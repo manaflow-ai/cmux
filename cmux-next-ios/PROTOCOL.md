@@ -2074,6 +2074,124 @@ The phone's link line names the path: "WireGuard direct", "WireGuard relay
 (and the same for WebRTC's TURN). cmux-mobile-host reports the path as
 `direct`, `turn`, `turn-tls`, `hop`, `https-relay` or `none` (`phone_up`, `phone_path`).
 
+## Starting cmux from a phone (`mac-standby-v1`; added 2026-12-04, off by default)
+
+When cmux is not running on a Mac (the person quit it, it crashed, or the Mac restarted and nobody
+opened it), a phone the person allowed on that Mac can start it in the background. The Mac setting
+**Let Your Phone Start cmux** (`mobile.startFromPhone`, off by default) turns it on; it applies only
+while `mobile.allowIPhoneConnections` is on and an account is signed in. Security: SECURITY.md
+"Starting cmux from a phone".
+
+Three parts: a **standby key** that the Mac's hostd makes and registers, a small **helper** (the
+bundled `cmux-mobile-host` run as `cmux-mobile-host standby`, a launchd agent of the app) that holds
+a **standby socket** with that key while cmux is closed, and a **wake** a paired phone signs with its
+identity key and the helper checks before it opens the app.
+
+### The standby folder
+
+`~/Library/Application Support/cmux-mobile-standby/<app bundle id>/` (0700), the same for the app
+and the helper (the helper gets the bundle id as `--bundle-id`, the app passes the folder to hostd as
+`CMUX_MOBILE_STANDBY_DIR`):
+
+- `standby-key`: the standby key, a P-256 private key as PKCS#8 DER, mode 0600. hostd makes it once.
+  It is not the Mac identity key and not a Stack token.
+- `standby.json`: what the helper needs, written by hostd (0600, no secret):
+  `{"version":1,"baseUrl":"https://…","buildSpace":"dev:<slug>"|null,"deviceId":"<mac uuid>","app":"/Applications/….app","phones":[{"id":"<phone link device id>","name":"<phone>","identityKey":"04…"}]}`.
+  `phones` are the phones this Mac paired (the app's `devices` line), rewritten on each change.
+- `wakes.jsonl`: one line per wake the helper judged, newest last, at most 200:
+  `{"atMs":N,"phoneDeviceId":"…","name":"…","result":"starting"|"running"|"refused","reason":"…"|null}`.
+
+### hostd control lines (app ↔ hostd)
+
+- app → hostd: `{"type":"standby","enabled":true|false}`, at each hostd start and on each change.
+  `true`: make the key if it is missing, `PUT /v1/devices/:deviceId/standby` with its public key,
+  write `standby.json`. `false`: `DELETE /v1/devices/:deviceId/standby` (best effort), remove
+  `standby.json` and `standby-key`.
+- hostd → app: `{"type":"standby_state","state":"on"|"off"|"failed","reason":"…"|null,"last_wake":{…a wakes.jsonl line…}|null}`
+  after each `standby` line, and again when `wakes.jsonl` changes while hostd runs. `reason` is one of
+  `register_failed`, `key_failed`, `write_failed` (hostd tries again every 30 s while the setting is on) or
+  `no_app`, `no_standby_dir` (this build cannot; no retry). The app registers a login item macOS refused again
+  every 30 s too, so Settings > Mobile says cmux keeps trying, or that this copy of cmux can't, and never asks
+  the person to turn the setting off and on.
+
+### HTTP
+
+| Method + path | Body / result |
+| --- | --- |
+| `PUT /v1/devices/:deviceId/standby` | `{publicKey}`: 65-byte uncompressed P-256 point (X9.63), 130 lowercase hex digits → `{standby:{deviceId, keyFingerprint, updatedAt}}` (`keyFingerprint`: first 8 bytes of SHA-256 of the point, hex). Owner only, a Mac only (`403 not_owner`, `404 not_found`, `400 bad_request`). Replaces an earlier key and closes a standby socket opened with it (4000 `replaced`). Kept in the user's hub (`macs` row), never in the database |
+| `DELETE /v1/devices/:deviceId/standby` | → `{deleted:true}`: forgets the key and closes the standby socket. `DELETE /v1/devices/:deviceId` and `DELETE /v1/me` forget it too |
+| `POST /v1/devices/:deviceId/wake` | A phone: `{phoneDeviceId, issuedAtMs, nonce, signature}` (below) → `200 {result, reason?}`, `result` one of `starting` (the helper opened cmux), `running` (cmux already runs), `refused` (with `reason`), `sent` (the helper did not answer within 8 s). `404 not_found` / `403 not_owner` for a device that is not the caller's Mac, `409 standby.unavailable` when that Mac has no open standby socket, `429 rate_limited` past 10 wakes a minute per user. The service never checks the signature (it has no phone keys): the helper does |
+
+### The standby socket `GET /v1/standby?deviceId=<mac uuid>`
+
+A WebSocket upgrade with no Stack token. It carries `X-Cmux-Build-Space` as every request of a dev
+build does, and `X-Cmux-Standby: v1 <issuedAtMs> <signature>`: the standby key's ECDSA P-256 SHA-256
+signature, raw `r || s` (128 lowercase hex digits), over the UTF-8 bytes of
+
+```text
+cmux-mobile standby v1\n<mac device id>\n<build space header value, or empty>\n<issuedAtMs>
+```
+
+The Worker looks up the device in that space (a Mac), and its owner's hub accepts the socket only
+when that Mac has a registered key, the signature verifies, `issuedAtMs` is within 120 s of the
+hub's clock and later than the last one it accepted for that Mac. Every refusal is the same
+`401 standby.refused`; more than 10 opens a minute for one Mac answer `429 rate_limited`.
+
+- One standby socket per Mac: a new one replaces the old (4000 `replaced`). It is separate from the
+  Mac's signaling socket: hostd's socket and the helper's socket are both open while cmux runs.
+- hub → helper: `{"type":"standby_hello","deviceId":"…"}` once accepted, and `wake` (below).
+- helper → hub: the application `ping` at least every 30 s (as signaling; a socket silent past
+  `GONE_MS` is closed 4005 `silent`) and `wake_result` frames. Anything else is answered
+  `{"type":"error","code":"bad_request"}`. A standby socket never sends or receives `signal`,
+  `presence`, `hello`, mailbox or relay frames, and is never a dial target.
+- Every Mac listing (`hello.macs`, `presence`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`,
+  `POST /v1/me/bootstrap`) carries `standby: true` while that Mac's standby socket is open, and omits
+  it otherwise. The hub sends the Mac's team a `presence` when the standby socket opens and when it
+  closes. `online` does not change: a Mac in standby is offline (no hostd).
+
+### Wake
+
+The phone signs with its identity key (the key it pairs with, "Pairing"; no prompt), raw `r || s`
+hex, over the UTF-8 bytes of
+
+```text
+cmux-mobile wake v1\n<mac device id>\n<phone link device id>\n<issuedAtMs>\n<nonce>
+```
+
+`nonce` is 16 random bytes as 32 lowercase hex digits. The hub forwards the body to the Mac's
+standby socket as `{"type":"wake","id":"<uuid>","request":{phoneDeviceId, issuedAtMs, nonce, signature}}`
+and waits at most 8 s for `{"type":"wake_result","id":"<uuid>","result":"starting"|"running"|"refused","reason":"…"}`.
+
+The helper refuses (`result: refused`) with `reason`:
+
+| `reason` | when |
+| --- | --- |
+| `not_paired` | `phoneDeviceId` is not in `standby.json`'s phones |
+| `bad_signature` | the signature does not verify with that phone's identity key |
+| `stale` | `issuedAtMs` is more than 120 s from the Mac's clock |
+| `replayed` | the nonce was seen in the last 10 minutes |
+| `rate_limited` | that phone woke this Mac less than 20 s ago, or 12 wakes were judged `starting` in the last hour |
+| `app_missing` | the app named in `standby.json` is gone |
+| `launch_failed` | LaunchServices refused to open it |
+
+Otherwise it answers `running` when a process runs the app's executable, else opens the app the way
+`open -g -j` does (LaunchServices; in the background, hidden, never activated: no window comes
+forward and nothing takes focus) and answers `starting`. Every judged wake is a `wakes.jsonl` line.
+
+### The phone
+
+A Mac listed offline with `standby: true` shows **Start cmux** in its offline state (Workspaces and
+Home). After `starting`, `running` or `sent` the phone says "Starting cmux on <Mac>…" until the Mac
+comes online (then "A Mac that is still starting" applies) or 90 s pass ("cmux didn't start on
+<Mac>"); a refusal says why. A request that gets no answer (no response from the service) is sent
+again on its own, freshly signed with a new nonce, after about 1 s and 3 s (jittered); it reached no
+Mac, so nothing started. A `429` is a refusal (`rate_limited`), never retried. After a failure the phone
+offers Start cmux again only where a new start can help (too many starts, no answer, a Mac slow to open
+cmux): a second start opens cmux on the Mac, so it is the person's choice. A refusal a new request gets
+too (`not_paired`, `app_missing`, `launch_failed`, others) and a Mac whose helper went away offer no
+button; the latter shows Start cmux again when the helper connects again. A Mac without `standby` shows
+the offline words as before. A phone that predates this ignores the field.
+
 ## Tailscale-only links (`tailnet`, `tailnet-v1`; added 2026-11-23, backward compatible)
 
 Settings → Transport → **Tailscale only**: the phone reaches its Macs at their

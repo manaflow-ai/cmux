@@ -487,6 +487,42 @@ async fn open_socket(
         .map_err(connect_error)
 }
 
+/// The Mac helper's standby socket (PROTOCOL.md "Starting cmux from a phone"):
+/// `GET /v1/standby?deviceId=<id>` with `X-Cmux-Standby: <header>` and no Stack token,
+/// through the same egress gate, proxy and trust store as the signaling socket.
+pub async fn connect_standby(
+    base_url: &str,
+    device_id: &str,
+    header: &str,
+    build_space: Option<&str>,
+) -> Result<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    SignalingError,
+> {
+    crate::install_crypto_provider();
+    let base = base_url.trim_end_matches('/');
+    let ws = if let Some(rest) = base.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = base.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        return Err(SignalingError::BadUrl(base_url.to_owned()));
+    };
+    let url = format!("{ws}/v1/standby?deviceId={}", encode_segment(device_id));
+    let mut request = url.into_client_request().map_err(|e| SignalingError::BadUrl(e.to_string()))?;
+    request.headers_mut().insert(
+        "x-cmux-standby",
+        header.parse().map_err(|_| SignalingError::BadUrl("standby header is not a header value".into()))?,
+    );
+    if let Some(space) = build_space {
+        request.headers_mut().insert(
+            crate::build_space::HEADER,
+            space.parse().map_err(|_| SignalingError::BadUrl("build space is not a header value".into()))?,
+        );
+    }
+    open_socket(request, crate::egress::Egress::default()).await
+}
+
 impl SignalingClient {
     /// Connect with `Authorization: Bearer <token>` and no build space.
     pub async fn connect(

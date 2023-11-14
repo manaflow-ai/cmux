@@ -137,6 +137,10 @@ public final class AppStore {
     public var macData: [String: MacDataMachine] = [:]
     /// Live mode: this phone's connection to each Mac it dials.
     public var macConnection: [String: MacConnection] = [:]
+    /// Live mode: which offline Macs this phone can start cmux on, and each start it asked for (``MacStarts``).
+    public var macStarts = MacStarts()
+    /// Asks a Mac to start cmux (the offline empty state's Start cmux); the live coordinator sets it.
+    @ObservationIgnored public var startMac: (@MainActor (String) -> Void)?
     /// What each Mac's host said it does (`version` service `capabilities`), for
     /// Macs this phone has linked to. Absent: unknown (older host, or never linked).
     public var macCapabilities: [String: Set<String>] = [:]

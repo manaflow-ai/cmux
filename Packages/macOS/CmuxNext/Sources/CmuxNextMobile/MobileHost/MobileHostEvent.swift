@@ -46,6 +46,9 @@ public enum MobileHostEvent: Sendable, Equatable {
     /// The owner removed this Mac from the account's devices; hostd exits and must not
     /// be restarted until the person allows iPhone connections again.
     case removed
+    /// Where starting cmux from a phone stands (`standby_state`, cmux-next-ios PROTOCOL.md
+    /// "Starting cmux from a phone").
+    case standbyState(MobileHostStandby)
     /// The service answered `not_owner` for this Mac's device id (another account registered it);
     /// hostd exits (status 79) so the app can start it again with a new id for this account.
     case deviceIDTaken
@@ -118,6 +121,9 @@ public enum MobileHostEvent: Sendable, Equatable {
             self = .removed
         case "device_not_owned":
             self = .deviceIDTaken
+        case "standby_state":
+            guard let state = wire.state.flatMap(MobileHostStandby.State.init(rawValue:)) else { return nil }
+            self = .standbyState(MobileHostStandby(state: state, reason: wire.reason, lastWake: wire.lastWake))
         default:
             return nil
         }
@@ -149,5 +155,7 @@ public enum MobileHostEvent: Sendable, Equatable {
         var request: UInt64?
         var tab: String?
         var url: String?
+        var state: String?
+        var lastWake: MobileHostStandby.Wake?
     }
 }

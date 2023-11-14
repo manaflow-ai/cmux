@@ -41,6 +41,9 @@ public struct MobileHostState: Sendable, Equatable {
     public var blockedSessionIDs: Set<String> = []
     public var sessionExposureAvailable = false
     public var sessionExposureKnown = false
+    /// Starting cmux from a phone, as hostd last reported it (nil until it does). The login item and its
+    /// files outlive hostd, so a stop keeps it.
+    public var standby: MobileHostStandby?
 
     public init(phase: Phase = .off) {
         self.phase = phase
@@ -98,6 +101,8 @@ public struct MobileHostState: Sendable, Equatable {
             }
         case .phoneDown(let session, _):
             phones.removeAll { $0.sessionID == session }
+        case .standbyState(let standby):
+            self.standby = standby
         }
     }
 

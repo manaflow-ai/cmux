@@ -80,6 +80,8 @@ public final class IPhoneHostService {
         var browserHosts: (any MobileHostBrowserHosting)?
         /// The app's simulator surface sources for the phone's streamed phone tabs; nil when it cannot stream simulators.
         var surfaceHosts: (any MobileHostSurfaceHosting)?
+        /// Starting cmux from a phone: the standby folder and the login item (``IPhoneHostStandby``).
+        var standby = IPhoneHostStandby.Setup()
         var cloudLinks: @Sendable () async -> MobileHostCloudLinks = { MobileHostCloudLinks() }
         /// Test-only (DEBUG): phones this tagged test instance trusts without the prompt.
         var pairingSeed: IPhonePairingSeed?
@@ -114,23 +116,6 @@ public final class IPhoneHostService {
         }
     }
 
-    /// hostd's launch for `account`: the app's daemon, chat roots, agent tab host and its own Chief.
-    static func launch(_ dependencies: Dependencies, executable: URL, account: Account, deviceID: String,
-                       deviceName: String, daemonSocket: String, chief: ChiefPlacement?) -> MobileHostLaunch {
-        var launch = MobileHostLaunch(
-            executable: executable, baseURL: dependencies.baseURL, teamID: account.teamID, userID: account.userID,
-            deviceID: deviceID, deviceName: deviceName, daemonSocket: daemonSocket,
-            stateDirectory: dependencies.stateDirectory, fileRoots: dependencies.fileRoots(),
-            stackProjectID: dependencies.stackProjectID, agentTabHost: dependencies.agentTabHost())
-        launch.browserHosts = dependencies.browserHosts != nil
-        launch.surfaceHosts = dependencies.surfaceHosts != nil
-        launch.simulatorSurfaces = dependencies.surfaceHosts?.streamsSimulators ?? false
-        launch.chiefSession = chief?.session
-        launch.chiefSocket = chief?.socket
-        launch.buildSpace = dependencies.buildSpace.space
-        return launch
-    }
-
     /// `mobile.allowIPhoneConnections`, as the settings file has it.
     private(set) var allowed = false
     /// Host-owned per-chat Remote Control policy. These are observed from the Rust host's replayable
@@ -154,7 +139,7 @@ public final class IPhoneHostService {
     /// account's list, read since it signed in, or iPhone connections are off (none may).
     @ObservationIgnored private(set) var phonesKnown = false
     /// The setting has been read once (``allowed`` false before that is not "off").
-    @ObservationIgnored private var allowedRead = false
+    @ObservationIgnored private(set) var allowedRead = false
     /// Why the last list read or removal failed, shown under the list; nil when it worked.
     private(set) var phonesError: String?
     /// The phones the signed-in user allowed on this Mac (cmux-next-ios verify/phone-approvals.md).
@@ -213,6 +198,8 @@ public final class IPhoneHostService {
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var followingAccount: Task<Void, Never>?
+    /// Starting cmux from a phone and the phone-link keep-awake (`mobile.startFromPhone`, `phone.keepAwakeWhileConnected`).
+    let standby = IPhoneHostStandby()
     /// The user and team hostd runs for now (the toggle on); a name or email change does not restart it.
     @ObservationIgnored private var running: String?
     /// Counts the starts ``reconcile()`` makes: a start lets the Mac sleep only while no newer one has
@@ -297,6 +284,7 @@ public final class IPhoneHostService {
                     || next.sessionExposureAvailable != before.sessionExposureAvailable {
                     sessionExposureRevision &+= 1
                 }
+                if next.phones.isEmpty != before.phones.isEmpty { self.standby.phoneLinksChanged(linked: !next.phones.isEmpty) }
                 if next.phase == .removed, before.phase != .removed { self.recordRemoval() }
                 if next.phase == .deviceIDTaken, before.phase != .deviceIDTaken { self.renewDeviceID() }
                 // The list follows what hostd reports: online, and each phone that comes or goes.
@@ -591,6 +579,7 @@ public final class IPhoneHostService {
         running = nil
         following?.cancel()
         followingAccount?.cancel()
+        standby.stop()
         applying?.cancel()
         identityRetry?.cancel()
         pairingWatch?.cancel()
@@ -658,6 +647,7 @@ public final class IPhoneHostService {
 
     private func reconcile() {
         updateKeepAwake()
+        standby.apply()
         let want = allowed ? account : nil
         let key = want.map { "\($0.userID)\u{0}\($0.teamID)" }
         // A Keychain wait leaves `running` nil with a retry pending: turning connections off or
@@ -753,8 +743,8 @@ public final class IPhoneHostService {
                 let name = await dependencies.computerName()
                 let chief = await dependencies.chief?()
                 guard !Task.isCancelled, self?.running == key else { return }
-                let launch = Self.launch(dependencies, executable: executable, account: want, deviceID: deviceID,
-                                         deviceName: name, daemonSocket: socket, chief: chief)
+                let launch = MobileHostLaunch.iPhoneHost(dependencies, executable: executable, account: want, deviceID: deviceID,
+                                                         deviceName: name, daemonSocket: socket, chief: chief)
                 await supervisor.start(.init(
                     launch: launch, accessToken: dependencies.accessToken, acpmux: dependencies.acpmux,
                     log: dependencies.stateDirectory.appendingPathComponent("cmux-mobile-host.log", isDirectory: false),

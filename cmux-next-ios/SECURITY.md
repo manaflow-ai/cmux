@@ -1696,6 +1696,63 @@ Policy: the `daemon` lane adds `notification-reply` with only `notification`,
 over-long text); hostd's mailbox applies a reply through the same policy as a
 link request.
 
+## Starting cmux from a phone (`mac-standby-v1`, 2026-12-04, off by default)
+
+A paired phone can start cmux on a Mac where it is not running (PROTOCOL.md "Starting cmux from a
+phone"). It is a new thing a phone can make a Mac do, so it is off until the person turns on
+Settings > Mobile > Let Your Phone Start cmux (`mobile.startFromPhone`). Decided by Aziz (iOS
+owner), 2026-12-04.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | One fixed thing: it opens this Mac's own cmux app (the path hostd wrote, the app hostd runs from) in the background, hidden, never activated. No argument, URL, file or environment from the phone reaches it. Nothing runs when cmux already runs. |
+| Mutates or destroys objects the session does not own? | No. Once cmux runs, the phone links to it as before: pairing, the Mac identity pin and every service's policy apply unchanged. |
+| Reads local state the remote should not see? | No. The phone learns only `starting`, `running`, `refused` and a fixed reason word. |
+
+What each credential can do:
+
+- **The helper holds no account credential.** It never sees the Stack refresh or access token, the
+  Mac identity key, a phone credential or the paired approval keys. It holds the **standby key**
+  (`standby-key`, 0600), which the service accepts only to open this one Mac's standby socket. With
+  it a holder can: show this Mac as `standby` to its owner's phones, and receive the owner's wake
+  requests for it (which phone asked, when). It cannot register a device, sign in, list devices,
+  open a signaling socket, take part in a dial, read the mailbox, send a push or touch another Mac.
+- **A stolen standby key** (someone who copied the file): the person's phones may show Start cmux
+  for this Mac while the thief holds the socket, and the thief learns when the person asks to start
+  it. Turning the setting off, signing out, turning iPhone connections off or removing the Mac
+  deletes the key on the service and closes that socket. No link to this Mac follows from it: links
+  need hostd's Stack token and the Mac identity key the phones pinned.
+- **A stolen Stack token** (or the service itself) can send wake requests, but cannot sign one: the
+  helper accepts only a signature by the identity key of a phone this Mac paired (Secure Enclave on
+  the phone). The worst a forged request does is nothing (`refused`).
+- **A malicious or lost paired phone** can start cmux on its owner's Mac, at most once per 20 s and
+  12 times an hour, hidden and unfocused: no window comes forward and nothing types. Removing the
+  phone (Settings > Mobile) takes it out of `standby.json` at once while cmux runs (the next
+  `devices` line), and turning the setting off stops all of it.
+- **Replays**: each request names this Mac and the phone, is valid for 120 s and its nonce once; a
+  captured request cannot start cmux again or start another Mac.
+
+What the Mac checks before it opens cmux, in order: the setting is on (`standby.json` exists; off
+removes it and unregisters the helper), the phone is one this Mac paired, the signature verifies
+with that phone's identity key, the request is fresh and unused, the rate limits, the app path
+exists, and cmux is not already running.
+
+What is logged: every judged wake is a line in `wakes.jsonl` (time, phone id and name, result,
+reason), and the Mac's Settings > Mobile shows the newest ("Started by Aziz's iPhone at 10:02").
+The service logs nothing new beyond its usual request lines.
+
+How the person turns it off: Settings > Mobile > Let Your Phone Start cmux, or
+`cmux settings set mobile.startFromPhone false`; turning iPhone connections off or signing out
+also turns it off. macOS lists the helper in System Settings > General > Login Items, where it can
+be turned off as well (the app then shows that it needs allowing).
+
+Not covered: a Mac that is asleep. Nothing on the internet reaches a sleeping Mac's processes, so
+no phone can wake it; "Wake for network access" wakes it only for devices on its own network
+through a Bonjour Sleep Proxy, which this link does not use. The Mac keeps itself awake instead
+(`phone.keepAwake`, and `phone.keepAwakeWhileConnected`, off by default: also on battery while a
+phone is connected). Before login after a restart nothing of the person's runs (FileVault), so
+the helper comes back only at login.
+
 ## Decisions for the person
 
 - Agent chats from the phone in the person's workspaces: acpmux lets a phone
