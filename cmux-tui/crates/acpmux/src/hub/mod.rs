@@ -1339,13 +1339,12 @@ pub struct Hub {
     /// `model_lists`, stale, for a profile with the same key until its probe answers
     /// (`model_probe.rs`).
     pub(super) acp_cached: StdMutex<HashMap<String, crate::live_models::AcpCachedEntry>>,
+    /// Serializes the snapshot and write so an older ACP list cannot land on disk last.
+    pub(super) acp_cache_write: StdMutex<()>,
     /// What each ACP harness's startup probe's `session/new` answered about a new chat's choices,
     /// by profile name: its `modes` and `configOptions`, as sent. A `_acpmux/harnesses` row's
     /// `reported` falls back to it until a chat of the harness reports (`start_mode.rs`).
     pub(super) probed_choices: StdMutex<HashMap<String, (Option<Value>, Option<Value>)>>,
-    /// Each agent's reasoning levels per model, from the level variants its model list names
-    /// (`model_catalog::variant_efforts`): the `efforts` of its rows in `_acpmux/models`.
-    pub(super) known_efforts: StdMutex<HashMap<String, HashMap<String, Vec<String>>>>,
     /// The model ids Codex chats reported that each live list lacked, by profile name, each
     /// already probed again for once (`recheck_live_models`).
     pub(super) live_rechecks: StdMutex<HashMap<String, std::collections::HashSet<String>>>,
@@ -1966,8 +1965,8 @@ impl Hub {
             cache_test_save_every_ms: AtomicU64::new(peer_cache::SAVE_EVERY_MS),
             model_lists: model_lists::ModelLists::default(),
             acp_cached: StdMutex::new(HashMap::new()),
+            acp_cache_write: StdMutex::new(()),
             probed_choices: StdMutex::new(HashMap::new()),
-            known_efforts: StdMutex::new(HashMap::new()),
             live_rechecks: StdMutex::new(HashMap::new()),
             live_ages: StdMutex::new(live_ages::LiveAges::default()),
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
