@@ -75,6 +75,8 @@ public final class HomeStore {
     @ObservationIgnored var agentMessages: [ConversationID: HomeAgentMessages] = [:]
     @ObservationIgnored var agentMessageReads: [ConversationID: Task<Void, Never>] = [:]
     @ObservationIgnored var agentMessageRefreshes: Set<ConversationID> = []
+    @ObservationIgnored var evidenceReads: [ConversationID: Task<Void, Never>] = [:]
+    @ObservationIgnored var evidenceRefreshes: Set<ConversationID> = []
     /// The agent-message folds the user expanded, by conversation (`toggleAgentMessages`).
     @ObservationIgnored var expandedAgentMessages: [ConversationID: Set<String>] = [:]
     /// Per conversation, each agent's newest report time the person opened in the agent pane (``markAgentSeen(_:in:)``).
@@ -280,6 +282,9 @@ public final class HomeStore {
         for read in agentMessageReads.values { read.cancel() }
         agentMessageReads.removeAll()
         agentMessageRefreshes.removeAll()
+        for read in evidenceReads.values { read.cancel() }
+        evidenceReads.removeAll()
+        evidenceRefreshes.removeAll()
         eventTask?.cancel()
         eventTask = nil
         agentStartTask?.cancel()
