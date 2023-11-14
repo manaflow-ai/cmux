@@ -21,6 +21,9 @@
 //! - Between turns, a session whose last turn was a Web turn is held to the
 //!   floor too (an agent's background request), until a local turn starts.
 //!   Both marks are read back when a host is adopted (`hosts.rs`).
+//! - A turn the phone the person paired here drives with its Full access on is held to none of
+//!   this, as a turn from the Mac app is not (`Hub::held_web_turn`, T45); turned off, or the
+//!   phone removed, the floor holds its turn at its next tool.
 //!
 //! Not covered here: approvals a harness keeps inside its own process
 //! (its settings' allow rules). A grant a client gave this process ("allow
@@ -134,6 +137,37 @@ impl Hub {
         }
     }
 
+    /// Whether `session`'s turn (or, between turns, its last one) is held to the floor's answers:
+    /// a Web turn ([`Self::web_turn`]), but one the owner's phone with Full access drives
+    /// ([`Hub::owner_phone_as_app`], T45). That turn is answered as a turn from the Mac app is:
+    /// the chat's policy, rules, allowance, reviewer and full access answer what they would, and
+    /// its reads and writes are the agent's own.
+    pub(super) fn held_web_turn(&self, session: &Session) -> bool {
+        Self::web_turn(session) && !self.owner_phone_as_app(Self::floor_device(session).as_deref())
+    }
+
+    /// Whether `session` runs a turn and that turn is held to no Web rule: a Local or Peer turn,
+    /// or one the owner's phone with Full access drives ([`Hub::owner_phone_as_app`]).
+    pub(super) fn turn_as_local(&self, session: &Session) -> bool {
+        session.turn().is_some_and(|t| !self.held_to_web(t.control, t.device.as_deref()))
+    }
+
+    /// The control and device a family prompt, a retry or an answer between `a` and `b` runs
+    /// under: Web when either one's turn (or last turn) is a Web one ([`Self::web_turn`]), so it
+    /// never runs, or lets the receiver run, below the floor; Local else. Its device is the
+    /// owner's paired phone that drove those Web turns, when one phone drove them all, so the
+    /// helper's turn is answered as the phone's own is: as the Mac app's while the phone's Full
+    /// access is on, and held again ([`Self::held_web_turn`], `hold_policies_again`) once it is
+    /// turned off or the phone removed (T45). Any other Web turn's helper runs held, no device.
+    pub(super) fn family_control(&self, a: &Session, b: &Session) -> (Control, Option<String>) {
+        let mut devices = [a, b].into_iter().filter(|s| Self::web_turn(s)).map(Self::floor_device);
+        let Some(first) = devices.next() else { return (Control::Local, None) };
+        let device = first.filter(|d| {
+            self.pairing.paired_phone(d) && devices.all(|o| o.as_deref() == Some(d.as_str()))
+        });
+        (Control::Web, device)
+    }
+
     /// Why a Web turn of `session` may not go on, or None: the floor
     /// cancelled this turn, its Web control ended (the sticky flag), or its
     /// current mode does not ask.
@@ -145,7 +179,9 @@ impl Hub {
         {
             return Some("remote.turn_cancelled");
         }
-        if session.floor.unsandboxed.load(Ordering::SeqCst) {
+        if session.floor.unsandboxed.load(Ordering::SeqCst)
+            && !self.owner_phone_as_app(device.as_deref())
+        {
             return Some("remote.unsandboxed_agent");
         }
         // The owner's own phone with Full access on drives the chat in the mode it has
@@ -177,7 +213,7 @@ impl Hub {
     /// gate's reason, shown in the chat on the phone too): the reason code, then the one thing
     /// that lifts it. A mode that does not ask runs from a paired device only when it is the
     /// owner's own phone with Full access on, so that refusal names the switch (Mac: Settings >
-    /// Mobile > Phones) instead of a bare code.
+    /// Devices, where each paired phone's Full access switch is) instead of a bare code.
     pub(super) fn floor_refusal_text(&self, session: &Session, reason: &str) -> String {
         let device = Self::floor_device(session);
         let own_phone = device.as_deref().is_some_and(|d| self.pairing.own_phone(d));
@@ -187,13 +223,13 @@ impl Hub {
                 "{reason}: this chat runs in a mode that does not ask, and a chat from your phone runs only in a mode that asks. Set default or plan, or prompt it from the Mac."
             ),
             "remote.mode_not_asking" if own_phone => format!(
-                "{reason}: this chat runs in a mode that does not ask, and Full access is off for this phone. Turn on Full access for it on the Mac (Settings > Mobile > Phones), or set an asking mode."
+                "{reason}: this chat runs in a mode that does not ask, and Full access is off for this phone. Turn on Full access for it on the Mac (Settings > Devices), or set an asking mode."
             ),
             "remote.mode_not_asking" => format!(
-                "{reason}: this chat runs in a mode that does not ask, and a paired device runs it only from your own phone with Full access on (Mac: Settings > Mobile > Phones). Prompt it from the Mac, or set an asking mode."
+                "{reason}: this chat runs in a mode that does not ask, and a paired device runs it only from your own phone with Full access on (Mac: Settings > Devices). Prompt it from the Mac, or set an asking mode."
             ),
             "remote.mode_left_asking_table" => format!(
-                "{reason}: this chat's mode left the asking modes during a turn from a paired device; set an asking mode on the Mac, or turn on Full access for your own phone (Settings > Mobile > Phones)."
+                "{reason}: this chat's mode left the asking modes during a turn from a paired device; set an asking mode on the Mac, or turn on Full access for your own phone (Mac: Settings > Devices)."
             ),
             _ => reason.to_owned(),
         }

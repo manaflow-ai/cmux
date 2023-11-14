@@ -16,8 +16,10 @@
 //!   (cmux-mobile-host) splices to this daemon. Never from a ticket: only
 //!   the person issues one (`_acpmux/pair_issue`), and the app holds it in
 //!   memory for that phone's link. Its connections are served as
-//!   `Origin::Web`, with every rule the shared dashboard token has, but they
-//!   name the phone, so its own Full-access setting (below) can cover them.
+//!   `Origin::Web` and name the phone. With its Full-access setting on (the
+//!   default) it is held to what the Mac app is held to
+//!   (`Hub::owner_phone_as_app`, T45); turned off, to every rule the shared
+//!   dashboard token has.
 //!
 //! A ticket is a bearer secret: single use, short-lived (15 minutes by
 //! default), revocable, and stored here only as its SHA-256. A device
@@ -34,7 +36,8 @@
 //! which is an attack vector you opt in to"); phones moved to on by default
 //! (Aziz, 2026-11-13: "Make it so that the default for all iphones is full
 //! access"), since only the person issues a phone's credential and a phone
-//! the person paired is the person's own. A chat a remote connection
+//! the person paired is the person's own. A chat a remote connection (but
+//! that phone with the setting on, which starts chats as the Mac app does)
 //! starts has the policy `ask` (`server/remote_guard.rs`), which holds it in
 //! a mode that asks (`hub/policy_mode.rs`). The person may let one `client`
 //! machine or `phone` move such a chat out of it (not one held by deny-all, and not a
@@ -521,6 +524,15 @@ impl Pairing {
         if id.starts_with(VOUCHED_PHONE_PREFIX) {
             return self.vouched().contains_key(id);
         }
+        self.paired_phone(id)
+    }
+
+    /// Whether device `id` is a live `phone` record of this machine's own store: the phone the
+    /// person paired here, on its own credential. Neither the Cloud mobile owner
+    /// ([`CLOUD_MOBILE_OWNER`]) nor a phone another daemon vouches for
+    /// ([`VOUCHED_PHONE_PREFIX`]) is one. Read from the store on every call, as
+    /// [`Pairing::own_phone`] is.
+    pub fn paired_phone(&self, id: &str) -> bool {
         self.lock()
             .store
             .devices

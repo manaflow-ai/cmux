@@ -111,7 +111,8 @@ fn a_remote_device_never_sees_an_incognito_workspace_and_cannot_act_on_it() {
         !ids["data"]["ids"].as_array().unwrap().iter().any(|row| row["id"] == private_id),
         "{ids}"
     );
-    // A resource read the phone splices never forward is refused outright.
+    // A resource read the Mac app sends is answered for the phone too (T45),
+    // without the incognito workspace.
     let request = resource_request(
         "wl",
         "workspace.list",
@@ -119,9 +120,12 @@ fn a_remote_device_never_sees_an_incognito_workspace_and_cannot_act_on_it() {
         None,
     );
     assert!(handle_connection_message(&mux, phone.0, &request, &phone.1, &phone.3));
-    let refused = pop_json(&phone.2);
-    assert_eq!(refused["ok"], false, "{refused}");
-    assert!(!refused.to_string().contains("private-space"), "{refused}");
+    let answered = pop_json(&phone.2);
+    assert_eq!(answered["ok"], true, "{answered}");
+    let text = answered.to_string();
+    assert!(text.contains(&normal), "the phone's workspace.list lists the normal one: {text}");
+    assert!(!text.contains(&private), "an incognito workspace reached the phone: {text}");
+    assert!(!text.contains("private-space"), "{text}");
 
     // Acting on it by id or key is refused as if it did not exist.
     for request in [
@@ -339,6 +343,204 @@ fn a_remote_devices_resource_replies_leave_out_incognito_workspaces() {
     let text = deleted.to_string();
     assert!(!text.contains(&private), "an incognito workspace reached the phone: {text}");
     assert!(!text.contains("private-space"), "{text}");
+    mux.shutdown();
+}
+
+/// The `sidebar.get` document `conn` is answered.
+fn sidebar_doc(mux: &Arc<Mux>, conn: &Conn, key: &str) -> Value {
+    // A read carries no idempotency key.
+    let params = json!({"machine": "current", "session": "current"});
+    let request = resource_request(key, "sidebar.get", params, None);
+    assert!(handle_connection_message(mux, conn.0, &request, &conn.1, &conn.3));
+    let reply = pop_json(&conn.2);
+    assert_eq!(reply["ok"], true, "{reply}");
+    let result = &reply["result"];
+    let doc = if result["value"]["items"].is_array() { &result["value"] } else { result };
+    assert!(doc["items"].is_array(), "no sidebar items: {reply}");
+    doc.clone()
+}
+
+/// The sidebar item of `workspace` in `doc`.
+fn sidebar_item(doc: &Value, workspace: &str) -> Option<Value> {
+    doc["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|item| {
+            item["body"]["type"] == "workspace" && item["body"].to_string().contains(workspace)
+        })
+        .cloned()
+}
+
+#[test]
+fn a_remote_device_sends_any_operation_but_never_reaches_an_incognito_sidebar_item() {
+    // T45: the phone sends every `cmux.protocol/2` operation the Mac app does
+    // (no phone-only allowlist); an incognito workspace's sidebar item stays
+    // out of what it reads and out of reach of what it moves.
+    let mux = test_mux();
+    let app = app(&mux);
+    let private = create(&mux, &app, "private-space", true);
+    let normal = create(&mux, &app, "normal-space", false);
+    let (registry_id, _) = mux.registry_identity();
+    let doc = sidebar_doc(&mux, &app, "get-app");
+    let missing: Vec<Value> = [&private, &normal]
+        .into_iter()
+        .filter(|workspace| sidebar_item(&doc, workspace).is_none())
+        .map(|workspace| json!({"session_id": registry_id, "workspace_id": workspace}))
+        .collect();
+    if !missing.is_empty() {
+        let adopted = v2(&mux, &app, "sidebar.adopt", json!({"refs": missing}), "adopt");
+        assert_eq!(adopted["ok"], true, "{adopted}");
+    }
+    let doc = sidebar_doc(&mux, &app, "get-app-2");
+    let private_item = sidebar_item(&doc, &private).expect("the app's sidebar has its item");
+    let normal_item = sidebar_item(&doc, &normal).expect("the app's sidebar has the normal item");
+    let private_id = private_item["id"].as_str().unwrap().to_string();
+    assert!(private_id.starts_with("itm_w_"), "a workspace item id: {private_item}");
+
+    let phone = phone(&mux);
+    // A read the phone's splices used to drop: answered, the incognito item left out.
+    let seen = sidebar_doc(&mux, &phone, "get-phone");
+    let text = seen.to_string();
+    assert!(sidebar_item(&seen, &normal).is_some(), "the phone sees the normal item: {text}");
+    assert!(!text.contains(&private), "an incognito workspace reached the phone: {text}");
+    assert!(!text.contains(&private_id), "an incognito sidebar item reached the phone: {text}");
+
+    // Moving the incognito item by its id is refused as an unknown object.
+    let to = json!({"section": private_item["section"], "index": 0});
+    let moved =
+        v2(&mux, &phone, "sidebar.move", json!({"items": [private_id], "to": to}), "move-private");
+    assert_eq!(moved["ok"], false, "the phone moved an incognito item: {moved}");
+    assert!(!moved.to_string().contains("private-space"), "{moved}");
+    let at = |doc: &Value| {
+        let items = doc["items"].as_array().cloned().unwrap_or_default();
+        items.iter().position(|item| item["id"] == json!(private_id))
+    };
+    let after = sidebar_doc(&mux, &app, "get-app-3");
+    assert_eq!(at(&after), at(&doc), "the incognito item moved: {after}");
+    let still = sidebar_item(&after, &private).unwrap_or_default();
+    assert_eq!(still["section"], private_item["section"], "{after}");
+
+    // A normal item moves, as it would from the Mac app.
+    let to = json!({"section": normal_item["section"], "index": 0});
+    let moved = v2(
+        &mux,
+        &phone,
+        "sidebar.move",
+        json!({"items": [normal_item["id"]], "to": to}),
+        "move-normal",
+    );
+    assert_eq!(moved["ok"], true, "{moved}");
+    mux.shutdown();
+}
+
+/// A read with no idempotency key; its reply.
+fn read(mux: &Arc<Mux>, conn: &Conn, operation: &str, key: &str) -> Value {
+    let params = json!({"machine": "current", "session": "current"});
+    let request = resource_request(key, operation, params, None);
+    assert!(handle_connection_message(mux, conn.0, &request, &conn.1, &conn.3));
+    pop_json(&conn.2)
+}
+
+#[test]
+fn a_remote_device_reads_an_unpruned_operation_only_while_no_workspace_is_incognito() {
+    // T45: no phone-only allowlist; a read whose answer this module does not
+    // prune (`held_while_incognito`) is answered to the phone as to the Mac
+    // app, but held while a workspace is incognito, so none reaches it.
+    let mux = test_mux();
+    let app = app(&mux);
+    let normal = create(&mux, &app, "normal-space", false);
+    let phone = phone(&mux);
+    let open = read(&mux, &phone, "session.snapshot", "snapshot-open");
+    assert_eq!(open["ok"], true, "no workspace is incognito: {open}");
+    assert!(open.to_string().contains(&normal), "{open}");
+    let private = create(&mux, &app, "private-space", true);
+    for operation in [
+        "session.snapshot",
+        "client.list",
+        "conversation.list",
+        "session.journal.restore.preview",
+        "session.journal.checkpoint.list",
+        "session.journal.segment.list",
+        "participant.avatar.get",
+        "chief.profile.list",
+    ] {
+        let held = read(&mux, &phone, operation, &format!("{operation}-held"));
+        assert_eq!(held["ok"], false, "{operation}: {held}");
+        assert_eq!(held["error"]["details"]["reason"], "incognito_unpruned", "{operation}: {held}");
+        assert!(!held.to_string().contains(&private), "{operation}: {held}");
+        assert!(!held.to_string().contains("private-space"), "{operation}: {held}");
+    }
+    let mac = read(&mux, &app, "session.snapshot", "snapshot-app");
+    assert_eq!(mac["ok"], true, "the Mac app's read: {mac}");
+    mux.shutdown();
+}
+
+/// T45 (review of #75512): every operation of the catalog, from a phone,
+/// while a workspace is incognito. Each one the connection's own handler
+/// answers without pruning is refused `incognito_unpruned`
+/// (`held_while_incognito`); the rest are answered as to the Mac app, and no
+/// answer names the incognito workspace.
+#[test]
+fn a_remote_device_walks_every_catalog_operation_and_never_reaches_an_incognito_workspace() {
+    let mux = test_mux();
+    let app = app(&mux);
+    let private = create(&mux, &app, "private-space", true);
+    let normal = create(&mux, &app, "normal-space", false);
+    let catalog: Value =
+        serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2).unwrap();
+    let operations = catalog["operations"].as_object().expect("the catalog's operations");
+    let mut held = Vec::new();
+    let mut replies = HashMap::new();
+    for (name, spec) in operations {
+        let parsed = serde_json::from_value::<ResourceOperation>(json!(name));
+        let operation = parsed.unwrap_or_else(|e| panic!("{name} is no operation: {e}"));
+        let phone = phone(&mux);
+        let id = format!("walk-{name}");
+        let key = (spec["idempotency"] == "required").then_some(id.as_str());
+        let params = json!({"machine": "current", "session": "current"});
+        let request = resource_request(&id, name, params, key);
+        handle_connection_message(&mux, phone.0, &request, &phone.1, &phone.3);
+        let reply = pop_json(&phone.2);
+        let text = reply.to_string();
+        assert!(!text.contains(&private), "{name} named the incognito workspace: {text}");
+        assert!(!text.contains("private-space"), "{name} named the incognito workspace: {text}");
+        let refused = reply["error"]["details"]["reason"] == "incognito_unpruned";
+        if crate::server::incognito_remote::held_while_incognito(operation) {
+            assert!(refused && reply["ok"] == false, "{name} was answered: {text}");
+            held.push(name.as_str());
+        } else {
+            assert!(!refused, "{name} was held: {text}");
+        }
+        replies.insert(name.as_str(), reply);
+    }
+    for operation in [
+        "session.events",
+        "session.journal.restore.preview",
+        "session.journal.checkpoint.list",
+        "session.journal.segment.list",
+        "sidebar_view.attach",
+        "client.list",
+        "conversation.history",
+        "participant.avatar.get",
+        "chief.profile.list",
+    ] {
+        assert!(held.contains(&operation), "{operation} is not held: {held:?}");
+    }
+    for operation in ["terminal.attach", "client.sizing.set", "conversation.send"] {
+        assert!(!held.contains(&operation), "{operation} is held");
+    }
+    // An operation that names no target acts on the current workspace, the incognito one: it is
+    // refused as an unknown workspace, and named, the normal one is the phone's to act on.
+    let refused = &replies["pane.create"];
+    assert_eq!(refused["error"]["code"], "selector.not_found", "{refused}");
+    let phone = phone(&mux);
+    let made = v2(&mux, &phone, "pane.create", json!({"workspace": normal}), "walk-pane-normal");
+    assert_eq!(made["ok"], true, "{made}");
+    // The walk reached the router: a pruned read is answered, the normal workspace in it.
+    let listed = read(&mux, &phone, "workspace.list", "walk-list");
+    assert_eq!(listed["ok"], true, "{listed}");
+    assert!(listed.to_string().contains(&normal), "{listed}");
     mux.shutdown();
 }
 

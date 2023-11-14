@@ -726,7 +726,7 @@ impl Hub {
         else {
             return Ok(false);
         };
-        let rules = !Self::web_turn(parent);
+        let rules = !self.held_web_turn(parent);
         // The parent as it is after the card: one that left full access meanwhile walks as it is now.
         self.subsession_folder_check(&parent.meta(), folder, Walk::Answered { rules }).await?;
         Ok(decided)
