@@ -222,7 +222,7 @@ pub(crate) fn start_in_login_session(
     // daemon needs to find its home and the agent CLIs (no secrets on disk).
     // Both against this command's folder: launchd starts the job in `/`.
     let cwd = std::env::current_dir().context("this command's folder")?;
-    let socket = std::env::var_os("ACPMUX_SOCKET");
+    let socket = crate::config::env_path("ACPMUX_SOCKET");
     let mut env: Vec<(String, String)> =
         super::login_placement::daemon_env(home, socket.as_deref(), &cwd)
             .into_iter()

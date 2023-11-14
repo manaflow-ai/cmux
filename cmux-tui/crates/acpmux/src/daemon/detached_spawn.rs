@@ -160,7 +160,7 @@ pub(super) fn spawn_detached(
     // override that its own environment would not reproduce, absolute: it changes into
     // its home before it binds (`login_placement::daemon_env`).
     let cwd = std::env::current_dir().context("this command's folder")?;
-    let socket = std::env::var_os("ACPMUX_SOCKET");
+    let socket = crate::config::env_path("ACPMUX_SOCKET");
     cmd.env_remove("ACPMUX_SOCKET");
     // A daemon a command starts has no owner app: only the app's launcher names one
     // (`daemon/owner_exit.rs`), so a CLI run from an agent or a harness never ties the new daemon
