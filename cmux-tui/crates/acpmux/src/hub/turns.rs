@@ -967,6 +967,9 @@ impl Hub {
         let (mut child, agent_sid) = match started {
             Ok(started) => started,
             Err(mut e) => {
+                // An agent that failed to start on the keychain or its preferences may be in a
+                // login that ended: that cause, not Sign in, is what the chat says.
+                Self::retype_if_login_ended(session, &mut e, false).await;
                 // A turn the shutdown settles writes no end of its own (`start_retry.rs`).
                 let failed = self.fail_unless_shutdown_settles(
                     session,
