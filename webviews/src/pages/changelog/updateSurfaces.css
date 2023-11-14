@@ -818,7 +818,7 @@
 /* The changes under What's New's areas (Leo 2026-11-08: "the sections should be more obvious what's
    what"): each area's glyph, name and count as What's New heads it (SheetPage's cls-area-head), so a
    click that opens the page lands under a header that reads the same. */
-/* Leo 2026-11-14 ("theese are kinda crappy looking icons and stuff"): the header, its count and the
+/* Leo 2026-11-14 ("theese are kinda poor looking icons and stuff"): the header, its count and the
    changes share one grid. The symbol takes a 16 px column (its 1:1 size, crisp at 1x and 2x), the
    name and its count follow it as What's New heads an area (styles.css .cls-area-head), and each
    change's text starts on the name's line, so nothing floats. */

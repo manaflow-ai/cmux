@@ -2,7 +2,7 @@
 import { defineExperiment } from "../../../experiments/experiment";
 
 /// How the sign-in card looks once a ChatGPT account signed in (DeviceSignInCard.tsx, `ChatGPTSignedIn`).
-/// Leo, 2026-11-25: "the signed in page for chatgpt looks like ass on our end it should just follow at
+/// Leo, 2026-11-25: "the signed in page for chatgpt looks bad on our end it should just follow at
 /// least basic styling or guidance for signed in with chatgpt type stuff". Every arm follows OpenAI's
 /// Sign in with ChatGPT guidance (developers.openai.com/siwc/ui-ux-guidelines): the ChatGPT mark on its
 /// own black (light) or white (dark) tile, the plan named as ChatGPT's and kept apart from cmux's, and a

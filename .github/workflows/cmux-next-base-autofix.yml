@@ -325,7 +325,7 @@ jobs:
           persist-credentials: false
 
       # A teammate's pull request runs no agent gate (scripts/ci/pr_author.py; Leo, 2026-11-29: "for everybody else,
-      # just keep shit normal"), so one that adds a `super` call merges without its table row and the base's
+      # just keep stuff normal"), so one that adds a `super` call merges without its table row and the base's
       # crash-class rules go red until someone probes on a Mac by hand: 41 h red from #58297 and #72918
       # (2026-12-01/02), four fix lanes. The base heals it here instead. Under a second, Linux only.
       - name: Super calls the ObjC selector table lacks
@@ -1053,7 +1053,7 @@ jobs:
   # (no warm build ...)"). The result goes to the autofix job as clippy.txt (the fixed:/left: lines) and
   # clippy.patch; base-autofix-repair.sh applies it, and runs clippy itself when this job did not finish.
   # Leo, 2026-11-29: "if they're not making progress or responsive in 10 minutes it de facto means there's some
-  # bullshit... you need to assist or you need to start up more lanes."
+  # nonsense... you need to assist or you need to start up more lanes."
   clippy-fix:
     name: cargo clippy --fix (read-only)
     needs: [window, push-preflight]
@@ -1187,7 +1187,7 @@ jobs:
   # fixed:/left: lines), cargo.patch and cargo.flags (the repairs it ran); base-autofix-repair.sh applies it, and
   # runs those repairs itself when this job did not finish, its patch no longer applies or the round is on a moved tip.
   # Leo, 2026-11-29: "if they're not making progress or responsive in 10 minutes it de facto means there's some
-  # bullshit... you need to assist or you need to start up more lanes."
+  # nonsense... you need to assist or you need to start up more lanes."
   cargo-repairs:
     name: cargo repairs (read-only, warm target)
     needs: [window, push-preflight]

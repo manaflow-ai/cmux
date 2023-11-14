@@ -14,7 +14,7 @@ import CmuxNextDesign
 /// `cmux settings set` no longer fails silently. The app turns it on with
 /// `SettingsController.start(announcingDiagnostics: true)`; Debug Settings
 /// `settings.diagnosticToast` shows it for 12 seconds or until closed. Off by default (Leo
-/// 2026-11-25: "make it stop showing the customization not applied/reviewd and shit popup
+/// 2026-11-25: "make it stop showing the customization not applied/reviewd and stuff popup
 /// tosts"): the refused value is shown inline at its Settings row, not popped.
 @MainActor
 final class SettingsDiagnosticToasts {

@@ -1151,7 +1151,7 @@ export function NewTabScreen(props: Props) {
       : inText;
     const sentAttachments = sent.attachments;
     // Only a verdict that already says signed out holds the prompt. A running check never does (Leo
-    // 2026-10-30: "I SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN
+    // 2026-10-30: "I should be always able to satrt new
     // CHATS"): it has no deadline and can take many seconds on a busy daemon; the turn reports a
     // missing sign-in itself.
     if (authBlocksSend(targetAuth)) {
@@ -2907,7 +2907,7 @@ export function NewTabScreen(props: Props) {
         ) : (
           starting !== undefined && (
             // Read out, not drawn: a visible line pushed the card while the chat started (Leo, 2026-11-01:
-            // "then the stupid ass layout shift"). Send's spinner shows the start.
+            // "then the stupid bad layout shift"). Send's spinner shows the start.
             <output className="acpmux-hidden-label">
               {t("switch.starting", {
                 agent: snapshot.catalog.find((entry) => entry.id === starting)?.name ?? starting,

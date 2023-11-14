@@ -459,7 +459,7 @@ const shellDisclosureChecks = {
 };
 
 /// A search call whose label (a long alternation) is cut at the row's edge until it is opened
-/// (ToolRow.tsx `is-whole-open`; Leo, ask-486cb2cec3: "why the fuck did you guys ffucking ellipsis
+/// (ToolRow.tsx `is-whole-open`; Leo, ask-486cb2cec3: "why did you guys ellipsis
 /// EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE").
 const CUT_PATTERN =
   "useAnchoredCollapse|useTranscriptDisclosure|holdFold|keepFold|foldToggleAt|ANCHORED_COLLAPSE_EVENT|trimmedFoldRoom";
@@ -4032,7 +4032,7 @@ export default agentPaneEntry({
       },
     },
     "cut-line-closed": {
-      note: "Leo, ask-486cb2cec3: \"why the fuck did you guys ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE\". A search call's long pattern cut at the row's edge, closed. Play: open Worked for.",
+      note: "Leo, ask-486cb2cec3: \"why did you guys ellipsis everything with no way to expand what was said to see\". A search call's long pattern cut at the row's edge, closed. Play: open Worked for.",
       checks: shellDisclosureChecks,
       snapshot: chat(cutLineRows),
       play: showCutLine(false),

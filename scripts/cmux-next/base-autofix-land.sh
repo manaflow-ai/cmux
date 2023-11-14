@@ -343,8 +343,8 @@ none" >/dev/null; then
     if [[ -z "$held" ]]; then
       if ((status == 75)); then
         # A base that keeps moving is no red: every push to it starts a run (cancel-in-progress: false keeps
-        # the newest pending one), and that run repairs these (Leo, 2026-11-20: "WHY IS LINT EVEN STOPPING
-        # SHIT INSTEAD OF JUST BEING OOPS").
+        # the newest pending one), and that run repairs these (Leo, 2026-11-20: "Why is lint even stopping
+        # stuff instead of just being oops").
         echo "$branch kept moving under every push; the run its newest push started repairs it."
         finish
       fi

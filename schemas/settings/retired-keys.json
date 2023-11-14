@@ -11,7 +11,7 @@
     {
       "key": "agentPane.display.sessionInfo.sections.carried",
       "reason": "Session Info no longer has a Carried memory section",
-      "why": "Leo: \"session info \\\"carried memory\\\" wtf get rid of it\". The section (session-info/CarriedSection.tsx) was removed, so its show/hide toggle has nothing to switch."
+      "why": "Leo: \"session info \\\"carried memory\\\" get rid of it\". The section (session-info/CarriedSection.tsx) was removed, so its show/hide toggle has nothing to switch."
     },
     {
       "key": "agents.modelRouter.model",
@@ -81,7 +81,7 @@
     {
       "key": "tabs.terminalFirst",
       "reason": "cmux Classic Mode was removed; New Tab opens the New Tab page, where a terminal is one pick",
-      "why": "One app for everyone (Lawrence 2026-10-30: \"wtf is cmux classic mode get rid of it\")."
+      "why": "One app for everyone (Lawrence 2026-10-30: \"what is cmux classic mode get rid of it\")."
     },
     {
       "key": "sidebar.showWorkspaceTabs",
@@ -227,7 +227,7 @@
       "since": "2026-11-23",
       "until": "2027-01-22",
       "values": [{"from": false, "to": "off"}],
-      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and bullshit that can be consolidated\"); read in this order while updates.automatic is unset."
+      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and nonsense that can be consolidated\"); read in this order while updates.automatic is unset."
     },
     {
       "key": "updates.installWhenIdle",
@@ -236,7 +236,7 @@
       "since": "2026-11-23",
       "until": "2027-01-22",
       "values": [{"from": true, "to": "idle"}],
-      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and bullshit that can be consolidated\"); read in this order while updates.automatic is unset."
+      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and nonsense that can be consolidated\"); read in this order while updates.automatic is unset."
     },
     {
       "key": "updates.downloadAutomatically",
@@ -245,7 +245,7 @@
       "since": "2026-11-23",
       "until": "2027-01-22",
       "values": [{"from": true, "to": "download"}, {"from": false, "to": "notify"}],
-      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and bullshit that can be consolidated\"); read in this order while updates.automatic is unset."
+      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and nonsense that can be consolidated\"); read in this order while updates.automatic is unset."
     },
     {
       "key": "agentPane.display.inspector.placement",
@@ -253,7 +253,7 @@
       "replaced_by": "agentPane.display.sessionInfo.placement",
       "since": "2026-11-02",
       "until": "2027-01-01",
-      "why": "Session Info's setting keys drop the Inspector name (#32184; Leo 2026-11-01: \"WHY THE F***ING HAS IT STILL BEEN CALLED INSPECTOR\")."
+      "why": "Session Info's setting keys drop the Inspector name (#32184; Leo 2026-11-01: \"WHY HAS IT STILL BEEN CALLED INSPECTOR\")."
     },
     {
       "key": "sidebar.showWorkspaceDirectory",

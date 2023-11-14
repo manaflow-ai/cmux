@@ -7,7 +7,7 @@ import CmuxNextTabs
 import CmuxNextTestSupport
 import Testing
 
-/// Leo 2026-10-20: "when I'm switching to and from workspaces, we shouldn't be having these wild-ass
+/// Leo 2026-10-20: "when I'm switching to and from workspaces, we shouldn't be having these wild
 /// layout shifts ... Already cached things just load immediately." A parked workspace keeps its size
 /// while hidden; when the window or the sidebar changed meanwhile, its chats showed their last
 /// frames at the old size on the first frame back, then jumped to the new one. The window keeps the

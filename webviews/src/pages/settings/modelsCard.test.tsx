@@ -1987,7 +1987,7 @@ test("older local account links retain their exact Models row", async () => {
   expect(rendered.container.querySelector("[data-link-missing]")).toBeNull();
 });
 
-// Leo, 2026-11-30: "it keeps trying to send me to the fucking gemini cli which has long since been deprecated in
+// Leo, 2026-11-30: "it keeps trying to send me to the gemini cli which has long since been deprecated in
 // favour of antigravity" (paraphrased in the PR). Connect with Antigravity on this Mac runs agy's own sign-in.
 test("Antigravity on this Mac signs in with agy, never Gemini CLI or an Accounts reauth", async () => {
   const rendered = await renderPage({

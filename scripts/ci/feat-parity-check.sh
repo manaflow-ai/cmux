@@ -298,8 +298,8 @@ PY
 fi
 
 # The two checks feat-cmux-next's ruleset requires, as fleet steps on our own Linux pool (Leo,
-# 2026-11-19: "200 minutes to queue for fucking what? Nobody fucking normal waits 200 fucking
-# minutes median." and "Stop making stupid fucking labels"). Each takes BASE, the commit the
+# 2026-11-19: "200 minutes to queue for what? Nobody normal waits 200
+# minutes median." and "Stop making stupid labels"). Each takes BASE, the commit the
 # change is compared with (the pull request's base tip; its merge base with HEAD when the
 # checkout can reach it), and runs its workflow job's own commands.
 required_base() { # BASE: fetch it when the checkout lacks it, then print the merge base (or BASE)

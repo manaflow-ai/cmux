@@ -1903,7 +1903,7 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_only_a_red_web_lint_tries_its_safe_fixes(self):
         # Leo, 2026-11-22: "hell, maybe even should've been automatic. how are our fixit type things for lint errors
-        # and random bullshit?" A red web lint runs scripts/ci/oops/fixit_lint.py (its `--fix`); any other red, or a
+        # and random nonsense?" A red web lint runs scripts/ci/oops/fixit_lint.py (its `--fix`); any other red, or a
         # green run, pays nothing, and the run's result is the gates' either way.
         work, out = self.prepared()
         saved = os.environ.get("FIXIT_COMPILE_HEAD_SHA")
@@ -3059,7 +3059,7 @@ if __name__ == "__main__":
 
 
 class MergedTreeCompile(unittest.TestCase):
-    """The landing verdict compiles the merged tree (Leo, 2026-11-29: "this is lint level shit you would've seen block
+    """The landing verdict compiles the merged tree (Leo, 2026-11-29: "this is lint level stuff you would've seen block
     scompiles and thereforeshouldnt merge"). cmux#67401 landed a private `ChatName` re-export at 11:48Z and cmux-tui
     stopped compiling on feat-cmux-next: the dispatch that posts cmux-next/fast-gates on the head merged with the tip
     ran no compile, and post never read one."""

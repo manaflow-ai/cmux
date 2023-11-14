@@ -1,10 +1,10 @@
 // l10n-allow-file: test fixture names, not shipped UI.
 // Session Info's sections move by drag and stay where they were put (Leo, 2026-10-29: "LITERALLY BE
-// THE EXACT SAME FUCKING SITUTAION AS BEFORE BUT NOW YOU CAN FUCKING FCLICK AND DRAG TO REARRANGE").
+// the exact same situtaion as before but now you can fclick and drag to rearrange").
 // - Its default layout does not change by accident: the three blocks and their sections, in order,
 //   are pinned here (the gallery's full chat, every section shown). A change to them changes this test.
 // - Dragging a section's six-dot handle past a neighbour's middle moves it there, anywhere in the
-//   panel, across blocks too (Leo, 2026-10-31: "THE CLICK DRAG" ... "WHERE IS MY FUCKING PARITY");
+//   panel, across blocks too (Leo, 2026-10-31: "The click drag" ... "Where is my parity");
 //   the order is saved on release and Escape puts it back. Up and Down Arrow on the handle move it
 //   one place, across a block's edge too, and the handle keeps focus.
 // - A hairline (a block's start) sits wherever two adjacent sections come from different blocks.

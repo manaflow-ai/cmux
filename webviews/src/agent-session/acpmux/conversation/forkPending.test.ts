@@ -200,7 +200,7 @@ test("a failed fork says so in a toast, not a transcript row", async () => {
 
 // A model switch in a started chat (Leo 2026-11-11: "if i switch to a different model in a chat, it
 // should just be able to seamlesly within the same pane do stuff and stop asking so much
-// bullshit"): the client forks the whole chat onto the picked harness and model, shows the pending
+// nonsense"): the client forks the whole chat onto the picked harness and model, shows the pending
 // line while acpmux starts the target harness, and opens the fork in this pane; a refusal or Cancel
 // rejects, so the composer keeps the message.
 test("forkTo forks the chat live onto the picked harness and model, shows pending, and opens it here", async () => {

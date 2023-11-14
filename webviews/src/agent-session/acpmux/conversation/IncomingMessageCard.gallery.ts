@@ -1,8 +1,8 @@
 // l10n-allow-file: gallery fixtures (sample messages and replies), not shipped UI.
 // Another agent's message to this chat as one disclosure line at the left among the tool rows where
 // it arrived (the sender's mark, its name, the message's first line and a chevron; the shared
-// DisclosureRow), whose panel holds the whole message, never cut (Leo, 2026-10-29: "why the fuck
-// did you guys ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE"), and a
+// DisclosureRow), whose panel holds the whole message, never cut (Leo, 2026-10-29: "why
+// did you guys ellipsis everything with no way to expand what was said to see"), and a
 // Claude Code task notification as one quiet line (IncomingMessageCard.tsx, incomingMessage.ts). A
 // message from a chat here also has Reply at the line's end; clicking the sender's name opens the
 // sender's chat and thread. Each message is its own line: several in a row never fold into one.

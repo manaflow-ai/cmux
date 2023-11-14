@@ -128,7 +128,7 @@ DRAIN_HORIZON_SECONDS = 120.0
 # DRAIN_ANYWAY: a caller that sets DRAIN_ANYWAY=1 (nightly.yml's legacy-identity sign) still drains a mini when none
 # frees up within the horizon, instead of signing on Blacksmith. Leo, 2026-10-30, when every legacy sign since #28555
 # queued on blacksmith-6vcpu-macos-26 (15 runners, all busy) and blacksmith-12vcpu-macos-26 (none online) while the
-# old feed sat a day behind: "JUST USE ONE OF THE EXISTING FUCKIBNG FLEET MINIS ... STOP FALLING ONLY TO A FUCKING
+# old feed sat a day behind: "Just use one of the existing fleet minis ... Stop falling only to a
 # BLACKSMITH THAT ISN'T AVAILABLE". A waiting nightly job comes first on the fleet (the rulebook), so the mini whose
 # busy runners finish soonest (a known estimate first, then the fewest busy runners, then by name) is drained; glaeda
 # still gives the job the whole mini or refuses it, and a refusal still sends the Blacksmith twin.

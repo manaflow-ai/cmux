@@ -34,7 +34,7 @@
 //! under the harness (`hub/idle_census.rs`). A Ctrl-B or a Bash `timeout` cannot hand a running
 //! shell to the daemon; only the hook, before it starts, can. A wait whose own bound is short
 //! (`--timeout 60`, [`QUICK_WAIT_SECS`]) is a read and runs as asked. Leo, on 60 such chats of
-//! about 190 awake on the fleet: "thats extremely dumb. simply clear th bullshit. theres noway
+//! about 190 awake on the fleet: "thats extremely dumb. simply clear th nonsense. theres noway
 //! tere's >100 of actually needed stuff much less >400".
 
 use cmux_json::JsonSet as _;

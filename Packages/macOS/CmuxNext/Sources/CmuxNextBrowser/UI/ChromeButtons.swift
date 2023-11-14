@@ -303,7 +303,7 @@ final class ChromeIconButton: ClickableButton {
         showedHoldMenu = true
         // From a run-loop callout, not the timer's main-actor job: a menu tracking inside a main-queue
         // job holds the main queue until it closes, and the click that closes it waits on everything
-        // queued meanwhile (Leo, 2026-10-29: "clicking out of a fucking context menu is sometimes slow").
+        // queued meanwhile (Leo, 2026-10-29: "clicking out of a context menu is sometimes slow").
         MainRunLoopBlock.perform { [weak self] in
             guard let self, window != nil else { return }
             isMenuOpen = true

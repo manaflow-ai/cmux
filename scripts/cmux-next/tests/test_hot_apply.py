@@ -2204,7 +2204,7 @@ class HotApplyFFI(unittest.TestCase):
 
 
     def test_a_relaunch_stays_behind_unless_the_app_was_in_front(self):
-        # Leo, 2026-10-31: "WHY THE F*** DOES THE DEV BUILD KEEP STEALING F*** FOCUS". A swap nobody watched
+        # Leo, 2026-10-31: "Why does the dev build keep stealing focus". A swap nobody watched
         # reopens the app behind the app the person types in; a person who was in the app gets it back in front.
         calls = []
 

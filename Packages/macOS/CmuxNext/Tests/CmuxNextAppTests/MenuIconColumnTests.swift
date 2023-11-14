@@ -7,7 +7,7 @@ import Testing
 
 /// design/menus.md, "Menus spend no width or height on nothing": in a menu whose rows carry icons every row has one,
 /// so no row starts its text an empty icon slot in (Leo 2026-11-22, the browser More menu's Show in Toolbar: "some
-/// bullshit left indent that indents for literally nothing. either get rid of the indent or give it an icon").
+/// nonsense left indent that indents for literally nothing. either get rid of the indent or give it an icon").
 @MainActor
 struct MenuIconColumnTests {
     private static func registry() -> ActionRegistry {

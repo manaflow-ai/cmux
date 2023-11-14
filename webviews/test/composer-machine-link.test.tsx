@@ -244,7 +244,7 @@ test("the model chip no longer reads Unavailable for a machine that is down", as
   ).toBeUndefined();
 });
 
-// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
+// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 // faster/percievably load faster". A link acpmux brings back on its own is not said until it has been
 // down LINK_DOWN_SAID_MS; a step a person must take is said at once; and one cause is said in one place.
 

@@ -198,7 +198,7 @@ test("the composer ring keeps Claude's breakdown details and uses a compact tool
 
 // Leo, 2026-10-28: "You don't have the compact session." Compact session in Session Info's Context:
 // only where the App hands a compact (the agent lists /compact and the chat can be sent to).
-// The composer ring's card has none (Leo, 2026-10-31: "JUST F***ING REMOVE COMPACT FROM THE F***ING
+// The composer ring's card has none (Leo, 2026-10-31: "Just remove compact from the
 // POPOVER").
 const compactButton = (container: ParentNode) =>
   [...container.querySelectorAll<HTMLButtonElement>(".acpmux-session-info-context__actions button")].find(
@@ -223,7 +223,7 @@ test("Session Info's Context offers Compact only with a compact, and sends it on
 });
 
 test("Session Info's Compact stays live while a turn runs, and its click sends /compact", async () => {
-  // Leo, 2026-10-31: "COMPACT BUTTON LITERALLY DOESN'T EVEN F***IN WORK". It was disabled while a
+  // Leo, 2026-10-31: "Compact button literally doesn't even work". It was disabled while a
   // turn ran, and his chats nearly always run; the /compact now queues behind the turn as one typed
   // in the composer does. The click goes through App.tsx's own path: compactThrough's chat.send.
   // Context is one line that opens the composer's context card (no Compact there, Lucas 2026-11-05);

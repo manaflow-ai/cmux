@@ -495,7 +495,7 @@ impl Hub {
     /// Why: one coordinator chat on Leo's Mac had run 8,594 tasks, so every list answered about
     /// 10 MB (a 1 KB tail each), and hooks that only ask "does anything still run" or "how is
     /// task X" asked it 55 times a minute: 270 MB a minute of views, JSON and socket writes, the
-    /// daemon at 150-190% of a core (Leo: "you guys are fucking using 100% cpu").
+    /// daemon at 150-190% of a core (Leo: "you guys are using 100% cpu").
     pub fn bg_list_where(
         &self,
         session: &Session,

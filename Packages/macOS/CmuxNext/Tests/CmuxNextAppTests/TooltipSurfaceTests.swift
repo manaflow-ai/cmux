@@ -217,7 +217,7 @@ import CmuxNextWakeupsTestSupport
     /// The tooltip is the shared overlay glass the hover cards draw (`Glass.makeOverlayPanel`), in
     /// the hovered view's theme, never a card fill; the opaque popup surface only under Reduce
     /// Transparency.
-    /// The glass is the hover surface setting's `glass` value (Leo 2026-11-24 named it: "wack ass glass";
+    /// The glass is the hover surface setting's `glass` value (Leo 2026-11-24 named it: "wack bad glass";
     /// the solid default is `HoverSurfaceStaysPutTests`).
     @Test func theSurfaceIsTheSharedGlassOrOpaqueUnderReduceTransparency() async throws {
         let hoverStore = TunableStore.shared

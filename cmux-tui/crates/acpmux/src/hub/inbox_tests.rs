@@ -2223,7 +2223,7 @@ fn the_ls_row_counts_new_messages_past_their_deadline_and_names_the_soonest() {
 /// A warm idle chat holds a report for [`WARM_HOLD_MS`] so what else comes goes in with it as one
 /// turn; a blocker, a fire notice and a message from its delegator still wake after the 2 s
 /// burst window, and a held report wakes the chat once it is [`WARM_HOLD_MS`] old. Leo,
-/// 2026-11-26: "us not getting fucking swamped by our own fucking wake-ups, our own tool calls".
+/// 2026-11-26: "us not getting swamped by our own wake-ups, our own tool calls".
 #[tokio::test]
 async fn a_warm_idle_chat_holds_a_report_for_company_and_blockers_still_wake() {
     let burst = now_ms().saturating_sub(WAKE_DEBOUNCE_MS + 1);

@@ -137,8 +137,8 @@
 .acpmux-menu-end{right:0;transform-origin:var(--transform-origin,bottom right)}
 .acpmux-menu-section+.acpmux-menu-section{margin-top:6px;padding-top:6px;box-shadow:inset 0 .5px 0 var(--acpmux-composer-edge)}
 .acpmux-menu-header{display:flex;align-items:center;min-height:24px;padding:0 var(--ds-space-fixed-2);color:var(--acpmux-composer-dim);font-size:var(--text-detail);letter-spacing:var(--text-detail--letter-spacing)}
-/* The composer's + menu (ComposerPlusMenu.tsx; Leo 2026-10-31: "our + button is ass" / "inside chat
-   and in the composer it's ass"), shaped as ChatGPT's: a short list in untitled groups split by the
+/* The composer's + menu (ComposerPlusMenu.tsx; Leo 2026-10-31: "our + button is bad" / "inside chat
+   and in the composer it's bad"), shaped as ChatGPT's: a short list in untitled groups split by the
    menu hairline (below), one width, and a bounded height that scrolls inside (useUiAnchor still caps
    it to the room the pane has). --popup-scroll-cap is that bound for popupHost.ts, so a list longer
    than it scrolls here rather than going past the window's edge as a flat native list. MenuPopup's

@@ -268,7 +268,7 @@ await requireBrowserLane("agent-pane-queue.test.ts", async () => {
       await page.close();
     });
 
-    // Leo, 2026-10-29: "Plus this fucking edit message thing. It doesn't even fucking work." The
+    // Leo, 2026-10-29: "Plus this edit message thing. It doesn't even work." The
     // right-click menu's Edit message opens the prompt in its row, and saving it updates the prompt
     // acpmux sends.
     test("the right-click menu's Edit message edits a queued prompt in its row, and saving updates the prompt acpmux will send", async () => {

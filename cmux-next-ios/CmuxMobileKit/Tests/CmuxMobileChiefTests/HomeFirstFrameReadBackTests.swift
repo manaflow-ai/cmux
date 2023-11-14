@@ -6,7 +6,7 @@ import Testing
 import UIKit
 @testable import CmuxMobileChief
 
-/// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up and load
+/// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 /// faster/percievably load faster". A read-back of Home's first frame after a relaunch: the real
 /// `ConversationsHome` in a window over a list kept by the last run, no Mac link at all. The first
 /// layout pass (the first frame, before any run loop turn) must already list the kept rows, not

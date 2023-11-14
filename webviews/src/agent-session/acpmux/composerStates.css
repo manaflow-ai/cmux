@@ -200,7 +200,7 @@
 }
 /* All cards in the bottom stack use the input's material. Extra text washes on individual
    cards otherwise change the wallpaper's tint at every seam.
-   ONE MATERIAL FAMILY (Leo 2026-11-21: "our shitty multi layer glass + web view. we need to properly
+   one material family (Leo 2026-11-21: "our poor multi layer glass + web view. we need to properly
    do that once and for all."): the composer and the pickers and menus it opens are one glass. The
    stack takes the popups' transient material (glass.css GLASS LEVELS, `.ui-popup.ui-glass`): their
    share, --ds-transient-web-tint (80% light, 72% dark), under their blur (32 px, the one saturation),

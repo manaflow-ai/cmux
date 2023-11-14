@@ -979,7 +979,7 @@ test("every model row with levels names one at rest, on the chat's own tab too",
   expect(sonnet.querySelector(".acpmux-quick-effort-now")?.textContent).toContain("Medium");
 });
 
-// Leo 2026-10-31: "WHY THE FUCK IS THERE NO FUCKING FAST MODE FOR FUCKIGN CODEX". Another tab's
+// Leo 2026-10-31: "Why is there no fast mode for codex". Another tab's
 // models get the same Fast mode row and effort column as the chat's own: the row holds the choice
 // (off as the menu opens) and a model picked there lands with it.
 test("another tab whose models honor Fast mode draws the Fast row and lands its pick with it", async () => {
@@ -1062,8 +1062,8 @@ test("another tab whose models honor Fast mode draws the Fast row and lands its 
   expect(picks.map(({ id, fast }) => ({ id, fast }))).toEqual([{ id: "sol", fast: true }]);
 });
 
-// Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL SHOW THESE AS SEPARATE
-// HARNESSES" / "THE FUCKING APP SERVER THE FUCKING SR" / "WHERE IS THE FUCKING ACCOUNTS". The
+// Leo 2026-10-31: "Hell why do you guys stillllllllllllllllllllll show these as separate
+// HARNESSES" / "The app server the sr" / "Where is the accounts". The
 // symbols row has one tab per model family; a family's routes (direct CLI, the SR route, the app
 // server, a work login) are an Account choice in the menu, never tabs.
 const route = (id: string, name: string, group: string, extra: Partial<QuickFamily> = {}): QuickFamily => ({

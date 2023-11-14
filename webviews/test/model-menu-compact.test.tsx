@@ -446,7 +446,7 @@ test("Account preserves the selected legacy route while hiding other unknown rou
   expect(cardRows(card).map(nameOf)).toEqual(["CLI login"]);
 });
 
-// Leo 2026-10-29: "Why the fuck did you remove the fucking account switcher?" #27151 renamed the
+// Leo 2026-10-29: "Why did you remove the account switcher?" #27151 renamed the
 // composer's Account row to Provider. The account switcher stays; Cmux routers in it say Provider,
 // so Leo's "change provider to cmux" still reads as a provider choice.
 test("the composer keeps its Account switcher, with Cmux routers named Provider", async () => {
@@ -529,7 +529,7 @@ test("a row's star stars and unstars its model, and ⌘D is left to Split Right"
 });
 
 test("every harness tab on the rail is a mark with no visible text, its name only its label", async () => {
-  // Leo 2026-10-31: "NOBODY FUCKING ASKED FOR THE HARNESSES TO HAVE FUCKING LABELED FUCKING TEXT ON
+  // Leo 2026-10-31: "Nobody asked for the harnesses to have labeled text on
   // THEM THAT'S THE POINT". A glyph-only harness (no brand mark behind it) draws its initial.
   const { rememberHarnessIcons } = await import("../src/agent-session/shared/harnessIcons");
   rememberHarnessIcons([{ id: "glyph-harness", iconSpec: { kind: "glyph", name: "terminal", source: "default" } }]);

@@ -93,7 +93,7 @@ billing on, the lint's subscription rules apply once the judged sources use Stor
 | `iap.review-notes` | 2.1(b) | billing off (`BillingGate`): the lane's notes promise "Plan", "Subscribe", "Restore Purchases", "Manage Subscription", the Sandbox or in-app purchases. Billing on: `review-notes-asc.txt` says the app sells nothing, or never names "Plan", "Restore Purchases", "Manage Subscription" or the Sandbox (the 2026-11-07 "could not locate the in-app purchases"). Lane internal-submission reads `review-notes-asc-internal.txt`; when the sources list its bundle (`dev.cmux.app.internal`) in `appsWithoutSubscriptions`, the rule inverts (the notes must name "Plan" and promise no "Subscribe", "Restore Purchases", "Manage Subscription" or Sandbox) and `iap.restore`, `iap.disclosure`, `iap.manage` and `metadata.subscription-terms` do not apply |
 
 The rules the common-rejections mapping added (Leo, 2026-11-22: "THERE ARE
-ENTIRE REPOS THAT WE CAN MAP FUCKING COMMON REJECTIONS AND APPLY SHIT TO OUR IOS
+entire repos that we can map common rejections and apply stuff to our IOS
 APP"):
 
 | Rule | Guideline | Catches |

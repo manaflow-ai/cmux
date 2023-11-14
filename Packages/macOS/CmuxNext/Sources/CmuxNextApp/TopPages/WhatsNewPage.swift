@@ -15,7 +15,7 @@ enum WhatsNewPage {
     /// the item.
     @discardableResult
     static func open(_ services: AppServices, in state: WindowState? = nil) -> Bool {
-        // Not behind Labs (Leo, 2026-10-29: "why the fuck does See What's New not fucking open the
+        // Not behind Labs (Leo, 2026-10-29: "why does See What's New not open the
         // What's New tab anymore"; 2026-10-30: "i dont like putting so much stuff in labs").
         guard ActionRunScope.viewChangeAllowed() else { return false }
         let center = services.updater.whatsNew

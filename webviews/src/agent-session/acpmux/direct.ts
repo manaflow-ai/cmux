@@ -954,7 +954,7 @@ function strayedFrom(watch: AttachWatch, replyOf?: unknown): boolean {
   );
 }
 /// One bounded page per older read, shown on arrival so long turns never block (Leo
-/// 2026-10-29: "I can't fucking scroll up past the current fucking turn after restarting").
+/// 2026-10-29: "I can't scroll up past the current turn after restarting").
 /// `readOlderAhead` serves repeats; `readWindow` lands whole.
 const OLDER_PAGES_PER_ASK = 1;
 /// The most big pages (OLDER_PAGE_BYTES) an older ask reads to bring a cut turn whole (`fetchOlder`):
@@ -4606,7 +4606,7 @@ export class AcpmuxDirectClient {
     // A chat drawn from the row store: its attach is the hold, which streams no transcript record
     // (rows/holdKinds.ts), so `lastSeq` stays where the attach left it and every record the turn
     // writes reads as missed. Reconnecting rebuilt the whole chat, again each quiet check, show or
-    // slow send (Leo, 2026-11-30: "keeps bouncing fucking reloading the entire fucking stack ovf
+    // slow send (Leo, 2026-11-30: "keeps bouncing reloading the entire stack ovf
     // messages above"). The store's own sub says when it ends (`chatRows.fell`).
     if (this.chatRows.holds(sessionId)) return done?.(false);
     const paneSeq = this.lastSeq;
@@ -4823,7 +4823,7 @@ export class AcpmuxDirectClient {
 
   /// Early attach's row (`askEarly`) when it beats the list for this chat and machine: the open
   /// skips the list. Busy acpmux paces it (hub/list_guard.rs, up to 15 s): cold opens waited 3-30 s
-  /// on a sub-second attach (Leo, 2026-10-30: "WHY DID IT TAKE 30 FUCKING SECONDS TO LOAD YOUR CHAT").
+  /// on a sub-second attach (Leo, 2026-10-30: "Why did it take 30 seconds to load your chat").
   /// List settles after (`listAfterOpen`). Undefined: list first or attach failed/mismatched.
   /// Remote wires wait for the list (`tab`).
   private async attachedBeforeList(early: EarlyAttach, listRead: Promise<unknown>): Promise<Session | undefined> {
@@ -16792,7 +16792,7 @@ export class AcpmuxDirectClient {
   }
   /// A pick of another harness's model (forkHold.ts; Leo 2026-11-11: "if i switch to a
   /// different model in a chat, it should just be able to seamlesly within the same pane do stuff
-  /// and stop asking so much bullshit"): acpmux forks the open chat as now onto `harness`, started
+  /// and stop asking so much nonsense"): acpmux forks the open chat as now onto `harness`, started
   /// on `model` (caller sets effort after), history shown by reference and carried with the first
   /// prompt (`acp.session.fork {live, harness}`); this pane opens the fork in place, no review, no
   /// tab. Resolves the fork's id once selected; rejects with acpmux's reason, or if the reader opened

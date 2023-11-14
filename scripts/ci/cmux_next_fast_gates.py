@@ -830,7 +830,7 @@ def fixit_lint(repo: Path, base: str, merge: str, deadline: float | None) -> Non
     """A red web lint (a finding, not a stall): its tools' own safe fixes, linted again, as a fixup patch
     (scripts/ci/oops/fixit_lint.py; off unless the workflow sets FIXIT_COMPILE_HEAD_SHA). Only after every gate has
     finished, since it edits the checkout and puts it back; never changes this run's result. Leo, 2026-11-22: "hell,
-    maybe even should've been automatic. how are our fixit type things for lint errors and random bullshit?\""""
+    maybe even should've been automatic. how are our fixit type things for lint errors and random nonsense?\""""
     seconds = FIXIT_LINT_SECONDS if deadline is None else min(FIXIT_LINT_SECONDS, deadline - time.monotonic())
     if seconds < 30:
         print(f"fixit-lint: {max(seconds, 0):.0f}s of the gates' budget left; not tried", flush=True)
@@ -993,7 +993,7 @@ def run(args: argparse.Namespace) -> int:
 # (tests/test_cmux_next_fast_gates.py holds the two equal). A dispatch (a merger's fresh gate on the pull request merged
 # with the current tip, the run whose verdict lands it) routes here, in resolve, so the merged tree is compiled before
 # the status says success. Before, the dispatch ran no compile at all: cmux#67401 (ChatName private re-export) landed
-# at 11:48Z on 2026-11-29 and cmux-tui stopped compiling on feat-cmux-next. Leo, 2026-11-29: "this is lint level shit
+# at 11:48Z on 2026-11-29 and cmux-tui stopped compiling on feat-cmux-next. Leo, 2026-11-29: "this is lint level stuff
 # you would've seen block scompiles and thereforeshouldnt merge".
 # The app build compiles the packages' ObjC/C/C++ targets too (CEFShim's .mm): cmux#68565 fixed forward a
 # shim_history_actor.mm break that no compile gate saw, since this matched only .swift.

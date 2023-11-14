@@ -2,7 +2,7 @@
 //! where the running app's frames, CPU and memory go over one window, in one report.
 //!
 //! Leo 2026-11-30: "we should be able to keep having opt in logs and whatever and have good tools (hell
-//! even have cmux doctor or some shit) output useful logs and timing measurements and be able to see
+//! even have cmux doctor or some stuff) output useful logs and timing measurements and be able to see
 //! where our frames and cpu/ram go", and "this will likewise help with detecting layout shifts or
 //! rerenders and what the most frequent callers of things are plus hot paths and whatnot".
 //!

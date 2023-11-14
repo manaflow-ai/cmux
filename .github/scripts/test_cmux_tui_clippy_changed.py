@@ -503,7 +503,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertIn("pkg-a", result.stdout)
 
     def test_a_lint_only_finding_passes_as_a_warning_annotation(self) -> None:
-        # Leo, 2026-11-20: "WHY IS LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS". A lint is reported, never a red.
+        # Leo, 2026-11-20: "Why is lint even stopping stuff instead of just being oops". A lint is reported, never a red.
         self.change("cmux-tui/crates/a/src/lib.rs")
         summary = self.tmp / "summary.md"
         result = self.run_check("--base", self.base, env_extra={"CLIPPY_JSON": "warn", "GITHUB_STEP_SUMMARY": str(summary)})
@@ -519,7 +519,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertIn("`cmux-tui/crates/a/src/lib.rs:3` clippy::needless_return", text)
 
     def test_lints_on_changed_lines_fails_on_a_lint_on_a_line_the_change_adds(self) -> None:
-        # Leo, 2026-11-29: "lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+        # Leo, 2026-11-29: "lint level stuff you would've seen block scompiles and thereforeshouldnt merge".
         # The fake lint is at crates/a/src/lib.rs:3; the change writes line 3.
         self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
         result = self.run_check("--base", self.base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "warn"})

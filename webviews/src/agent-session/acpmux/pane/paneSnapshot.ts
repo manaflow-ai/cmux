@@ -2808,7 +2808,7 @@ export function paneSnapshotEffect({
         // Switch to another harness's model in a started chat (forkHold.ts, the composer's send with
         // a held pick; the chat menu's Continue In… and `/continue`). Leo 2026-11-11: "if i
         // switch to a different model in a chat, it should just be able to seamlesly within the
-        // same pane do stuff and stop asking so much bullshit ... across any and all conditions of
+        // same pane do stuff and stop asking so much nonsense ... across any and all conditions of
         // workspaces/folders/models/provides/harnesses". acpmux forks the chat onto that harness and
         // model (history by reference, carried with the first prompt); this pane opens the fork in
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
