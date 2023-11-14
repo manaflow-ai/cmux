@@ -65,7 +65,7 @@ public struct DaemonLauncher: Sendable {
 
     /// `server ensure --json` output.
     public struct EnsureResult: Sendable, Hashable, Decodable {
-        /// `"running"` or `"started"`.
+        /// Running for reuse, started, restarted or replaced for a new owner.
         public var status: String
         public var session: String
         public var socket: String
@@ -102,6 +102,7 @@ public struct DaemonLauncher: Sendable {
     /// enforce a two-minute silence limit while allowing longer active restores.
     static let ensureRestoreCap: Duration = .seconds(150)
     private let environmentProvider: @Sendable () async -> [String: String]
+    private var ownerStarted: (@Sendable (EnsureResult) async -> Void)?
 
     public init(
         configuration: Configuration,
@@ -169,7 +170,7 @@ public struct DaemonLauncher: Sendable {
     /// deleted its executable (`ChiefConversationOwner.restartIfReplaced`).
     ///
     /// `ownerEnvironment`, when given, replaces `processEnvironment` as the base of the owner's
-    /// environment and runs only when `server ensure` spawns an owner, never here: the Chief's
+    /// environment. It runs before checking for an existing owner, never here. The Chief's
     /// (`ChiefConversationOwner.ownerEnvironment`) checks the acpmux executable's signature, a
     /// read of the whole file that held the main thread 2.86 s at launch.
     public static func forChief(
@@ -177,6 +178,7 @@ public struct DaemonLauncher: Sendable {
         stateDirectory: URL,
         bundle: Bundle = .main,
         processEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+        ownerStarted: (@Sendable (EnsureResult) async -> Void)? = nil,
         ownerEnvironment: (@Sendable () async -> [String: String])? = nil
     ) throws -> DaemonLauncher {
         let binary = try resolveBinary(bundle: bundle, environment: processEnvironment)
@@ -192,13 +194,25 @@ public struct DaemonLauncher: Sendable {
             filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
                                  processEnvironment: processEnvironment)
         }
+        var launcher: DaemonLauncher
         if let ownerEnvironment {
-            return DaemonLauncher(configuration: configuration, environment: {
-                chiefEnvironment(await ownerEnvironment()).merging(filesHost()) { _, host in host }
+            launcher = DaemonLauncher(configuration: configuration, environment: {
+                let owner = await ownerEnvironment()
+                var environment = chiefEnvironment(owner)
+                // The app replaces or removes this key in its owner provider.
+                // Never opt in from the raw process environment on the other path.
+                let tunables = "CMUX_NEXT_DEBUG_TUNABLES_FILE"
+                if let path = owner[tunables], path.hasPrefix("/") {
+                    environment[tunables] = path
+                }
+                return environment.merging(filesHost()) { _, host in host }
             })
+        } else {
+            let environment = chiefEnvironment(processEnvironment)
+            launcher = DaemonLauncher(configuration: configuration, environment: { environment.merging(filesHost()) { _, host in host } })
         }
-        let environment = chiefEnvironment(processEnvironment)
-        return DaemonLauncher(configuration: configuration, environment: { environment.merging(filesHost()) { _, host in host } })
+        launcher.ownerStarted = ownerStarted
+        return launcher
     }
 
     /// `CMUX_TUI_OWNER_LAUNCHER` for `server ensure` when the app at `bundleURL` is a DEV build that embeds
@@ -440,7 +454,11 @@ public struct DaemonLauncher: Sendable {
             )
             let ensured = try Self.parseEnsure(result)
             note?.end(.ready(pid: ensured.pid))
-            DaemonLaunchTimings.shared.mark(ensured.status == "started" ? DaemonLaunchTimings.spawned : DaemonLaunchTimings.reused)
+            // A competing ensure can win after the status probe. Only
+            // record the environment when this ensure started the owner.
+            let spawned = ["started", "restarted", "replaced"].contains(ensured.status)
+            if spawned { await ownerStarted?(ensured) }
+            DaemonLaunchTimings.shared.mark(spawned ? DaemonLaunchTimings.spawned : DaemonLaunchTimings.reused)
             return ensured
         } catch {
             note?.end(.exited)

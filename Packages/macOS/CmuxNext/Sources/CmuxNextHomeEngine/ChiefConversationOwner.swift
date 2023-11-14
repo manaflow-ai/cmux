@@ -59,7 +59,7 @@ public final class ChiefConversationOwner {
     /// (`brainsValue`). An owner that another build already started keeps
     /// its environment until it restarts.
     ///
-    /// Off the main actor, and only when `server ensure` spawns an owner (``start(bundle:environment:)``):
+    /// Off the main actor, when preparing a possible spawn (``start(bundle:environment:)``):
     /// `brainsValue` resolves acpmux, whose team-signature check reads the whole executable (2.86 s
     /// on the main thread at launch, cmuxterm-hq#6338). A refused acpmux still gives no `acpmux_bin`.
     @concurrent nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String],
@@ -69,11 +69,10 @@ public final class ChiefConversationOwner {
     }
 
     /// ``ownerEnvironment(home:process:resources:debugTunablesFile:)`` with `brains` already built (``OwnerEnvironmentPrefetch``).
-    /// Records the build space, so it runs only when an owner is spawned.
+    /// Preparing the environment does not mean the running owner adopted it.
     nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String], brains: String?,
                                              debugTunablesFile: URL? = nil) -> [String: String] {
         var environment = process
-        recordBuildSpace(home: home, environment: process)
         environment["CMUX_TUI_CHIEF_TOOLS_SOCKET"] = home.muxHome.appendingPathComponent("optchat/tools.sock").path
         environment["CMUX_TUI_CHIEF_BRAINS"] = brains
         if let debugTunablesFile {
@@ -119,6 +118,11 @@ public final class ChiefConversationOwner {
         do {
             launcher = try DaemonLauncher.forChief(session: home.session, stateDirectory: home.daemonStateDirectory,
                                                    bundle: bundle, processEnvironment: environment,
+                                                   ownerStarted: { result in
+                                                       await Self.recordBuildSpace(home: ownerHome, environment: environment,
+                                                                                   pid: result.pid, generation: result.generation,
+                                                                                   debugTunablesFile: debugTunablesFile)
+                                                   },
                                                    ownerEnvironment: {
                                                        Self.ownerEnvironment(home: ownerHome, process: environment,
                                                                              brains: await prefetch.value(),
@@ -172,40 +176,57 @@ public final class ChiefConversationOwner {
             // idle; a busy one (a Chief turn, an open `cmux chief` chat, another app or page) on a later owner event.
             // An owner an update replaced hands off to this build first (its successor starts with the
             // install key too, so no second restart is needed).
-            let restart: IdleOwnerRestart?
-            if let replaced = await Self.restartIfReplaced(launcher: launcher, connection: connection,
-                                                           identity: identity, logger: logger) {
-                restart = replaced
-            } else if let otherSpace = await Self.restartIfOtherSpace(home: self.home, environment: environment, launcher: launcher,
-                                                                      connection: connection, identity: identity, logger: logger) {
-                restart = otherSpace
-            } else {
-                restart = await Self.restartIfUnverified(home: self.home, launcher: launcher, connection: connection,
-                                                         identity: identity, logger: logger)
+            let checkOwner: @MainActor (DaemonIdentity) async -> RestartProbe? = { owner in
+                if let replaced = await Self.restartIfReplaced(launcher: launcher, connection: connection,
+                                                              identity: owner, logger: logger) {
+                    return { await replaced.attempt() }
+                }
+                if let otherSpace = await Self.restartIfOtherSpace(home: home, environment: environment,
+                                                                  debugTunablesFile: debugTunablesFile, launcher: launcher,
+                                                                  connection: connection, identity: owner, logger: logger) {
+                    return { await otherSpace.attempt() }
+                }
+                if let unverified = await Self.restartIfUnverified(home: home, launcher: launcher, connection: connection,
+                                                                  identity: owner, logger: logger) {
+                    return { await unverified.attempt() }
+                }
+                // Only a verified, current owner using the requested settings
+                // can rearm a later repair. Never loop on a broken successor.
+                if Self.mayRestartForInstallKey(home: home), !Task.isCancelled,
+                   let current = await connection.identity, Self.sameProcess(current, owner) {
+                    launcher.confirmChiefOwner(current)
+                }
+                return nil
             }
+            let restart = await checkOwner(identity)
             DaemonLaunchTimings.shared.mark("chief_owner.restart_checked")
             if let prepare = self.prepare { await prepare(connection) }
             DaemonLaunchTimings.shared.mark("chief_owner.prepared")
             self.attach(connection, identity: identity)
-            // The waiting restart probes off this loop, so Home's events never wait for it; the newest
-            // busy-ending event is enough (each one probes the owner afresh).
-            let restartFeed = restart.map { restart in
-                let (events, feed) = AsyncStream<DaemonEvent>.makeStream(bufferingPolicy: .bufferingNewest(1))
-                // task-owner: this run task; ends when the feed finishes below or the restart is decided
-                Task {
-                    for await event in events {
-                        if await restart.note(event) != .waiting { break }
-                    }
-                }
-                return feed
+            // Always attach immediately. A probe may need replies from this very event loop.
+            // Each wake carries the latest owner, even if it supersedes a reconnect in the buffer.
+            let (wakes, feed) = AsyncStream<DaemonIdentity>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            // task-owner: this run task finishes the feed and cancels the consumer when the connection ends.
+            let monitor = Task {
+                await Self.monitorRestarts(home: home, initial: identity, restart: restart, wakes: wakes, check: checkOwner)
             }
+            var current = identity
             do {
                 for try await envelope in connection.events {
-                    if IdleOwnerRestart.mayEndBusy(envelope.event) { restartFeed?.yield(envelope.event) }
+                    switch envelope.event {
+                    case .connected(let next, _):
+                        current = next
+                        feed.yield(next)
+                    case .overflow:
+                        feed.yield(current)
+                    default:
+                        if IdleOwnerRestart.mayEndBusy(envelope.event) { feed.yield(current) }
+                    }
                     self.handle(envelope.event, connection: connection)
                 }
             } catch {}
-            restartFeed?.finish()
+            feed.finish()
+            monitor.cancel()
             self.connection = nil
         }
     }

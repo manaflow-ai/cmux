@@ -49,7 +49,8 @@ extension ChiefConversationOwner {
         let restart = IdleOwnerRestart(probe: OwnerIdleProbe(connection)) {
             // Only the owner this connection found replaced: another owner process after a
             // reconnect is not (the pid fence would refuse it anyway).
-            guard await connection.identity?.pid == pid else { return false }
+            guard !Task.isCancelled, let current = await connection.identity,
+                  Self.sameProcess(current, identity) else { return false }
             let started = await launcher.handOffForUpdate(identity: identity, using: connection)
             logger.info("chief owner \(pid) runs a replaced build; hand off to this build: \(started ? "started" : "refused", privacy: .public)")
             return started
