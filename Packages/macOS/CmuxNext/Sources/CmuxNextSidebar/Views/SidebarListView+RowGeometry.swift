@@ -21,6 +21,8 @@ extension SidebarListViewComponents {
         var geometry: RowGeometry?
         /// Reads of ``inset``: a pass over the realized rows reads it once, not per row.
         var insetReads = 0
+        /// Collapsing rows have left the layout but still draw until their fold completes.
+        var foldingRows: [ObjectIdentifier: (view: SidebarRowView, level: Int)] = [:]
     }
     /// The list's row inset (``SidebarStyle/horizontalInset``). Each read derives it from the density, the text size and
     /// the glyph size, so a pass over many rows reads it once (``withRowGeometry(_:)``).
@@ -47,7 +49,7 @@ extension SidebarListViewComponents {
         defer { geometryPass.geometry = outer }
         return body()
     }
-    /// The one pill edge rule (``pillEdges(level:in:)``): a group header, its members and ungrouped rows at the same
+    /// The one pill edge rule (``pillFrame(level:header:y:height:)``): a group header, its members and ungrouped rows at the same
     /// level draw their fills from one left edge to one right edge, so a selected or hovered member's pill lines up
     /// with its header's bar on both sides (Lawrence 2026-12-06: "76203 is not left aligned with priority"). The
     /// members' rail runs in a lane of its own left of that edge (`SidebarStyle.groupRailOffset`), which no row's fill
@@ -55,16 +57,14 @@ extension SidebarListViewComponents {
     func frame(for row: SidebarRow) -> NSRect {
         // A block's region draws its own insets, as the band did.
         if case .block = row.key { return NSRect(x: 0, y: row.y, width: bounds.width, height: row.height) }
-        let geometry = rowGeometry
-        let edges = pillEdges(offset: indentOffset(for: row, in: geometry), in: geometry)
-        return NSRect(x: edges.lowerBound, y: row.y, width: edges.upperBound - edges.lowerBound, height: row.height)
+        return pillFrame(level: row.indentLevel, header: row.key.isGroupHeader, y: row.y, height: row.height)
     }
-    /// The left and right edge of a row's pill `offset` in from the list's inset (`SidebarIndent`): every row kind,
-    /// header or member, reads its frame from here. Rows end `rowTrailingTrim` short of the list's right inset, so a
-    /// row's pill never runs to the sidebar's edge (Leo 2026-10-20, Chrome's vertical tabs).
-    private func pillEdges(offset: CGFloat, in geometry: RowGeometry) -> ClosedRange<CGFloat> {
-        let minX = geometry.inset + offset
-        return minX...(minX + max(0, geometry.width - geometry.inset * 2 - offset - geometry.trailingTrim))
+    /// Recompute the capped indent even when only the departing row's level is available.
+    func pillFrame(level: Int, header: Bool, y: CGFloat, height: CGFloat) -> NSRect {
+        let geometry = rowGeometry
+        let offset = indentOffset(level: level, header: header, in: geometry)
+        let width = max(0, geometry.width - geometry.inset * 2 - offset - geometry.trailingTrim)
+        return NSRect(x: geometry.inset + offset, y: y, width: width, height: height)
     }
     /// The indent rule every row, rail, lifted card and drop line of this list uses.
     var indent: SidebarIndent {
@@ -74,12 +74,13 @@ extension SidebarListViewComponents {
     /// The width a level-0 row has: the indent cap is computed from it.
     var indentWidth: CGFloat { rowGeometry.indentWidth }
     /// How far `row` moves in from the list's inset.
-    func indentOffset(for row: SidebarRow) -> CGFloat { indentOffset(for: row, in: rowGeometry) }
-    private func indentOffset(for row: SidebarRow, in geometry: RowGeometry) -> CGFloat {
+    func indentOffset(for row: SidebarRow) -> CGFloat {
+        indentOffset(level: row.indentLevel, header: row.key.isGroupHeader, in: rowGeometry)
+    }
+    private func indentOffset(level: Int, header: Bool, in geometry: RowGeometry) -> CGFloat {
         let indent = geometry.indent
         // A folder's header sits at its parent's members' x, one step left of its own members (a group header
         // shares its members' level, `SidebarRow.indentLevel`).
-        let level = indent.indentsTopLevel && row.key.isGroupHeader ? row.indentLevel - 1 : row.indentLevel
-        return indent.offset(level: level, width: geometry.indentWidth)
+        return indent.offset(level: indent.indentsTopLevel && header ? level - 1 : level, width: geometry.indentWidth)
     }
 }

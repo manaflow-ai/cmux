@@ -28,7 +28,7 @@ import Testing
     }
 
     /// An ungrouped row, an open group with no color (its second member selected), a collapsed one, and a blue group.
-    static func sidebar() -> (SidebarView, NSWindow) {
+    static func sidebar(background: SidebarGroupBackgroundStyle = .auto) -> (SidebarView, NSWindow) {
         _ = NSApplication.shared
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         let plain = SidebarGroup(id: open, name: "No color", custom: GroupTint.noneWire,
@@ -40,7 +40,9 @@ import Testing
             SidebarSection(kind: .machine(machine), nodes: [.workspace(SidebarWorkspace(id: loose, title: "scratch")),
                                                             .group(plain), .group(shut), .group(blue)]),
         ], activeWorkspaceID: members[1])
-        let sidebar = SidebarView(model: model, design: DesignSettings())
+        let design = DesignSettings()
+        design.sidebarSections.groupHeaderBackground = background
+        let sidebar = SidebarView(model: model, design: design)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -81,6 +83,171 @@ import Testing
             #expect(block.frame == CGRect(x: header.minX, y: header.minY, width: max(header.maxX, last.maxX) - header.minX,
                                           height: last.maxY - header.minY), "block \(block.frame), header \(header), last \(last)")
             #expect(first.minX == scratch.minX, "members keep the ungrouped rows' left edge: no indent")
+        }
+    }
+
+    /// A sidebar drag changes the list's width without reloading its rows. A block left at the old width draws a
+    /// second rounded edge inside the wider header. A finishing fold must not put that edge back.
+    @Test(arguments: [SidebarGroupBackgroundStyle.auto, .card])
+    func groupEdgesFollowTheHeaderDuringLiveResize(_ background: SidebarGroupBackgroundStyle) throws {
+        try Self.withLook(.glass) {
+            let (sidebar, window) = Self.sidebar(background: background)
+            defer { window.close() }
+            let list = sidebar.list
+            try #require(list.model.groupHeaderDetails.background == background)
+            let reloads = list.reloads
+            let outset = background.drawsCard ? SidebarStyle.groupRailReach : 0
+            let openBlock = try Self.lineView(sidebar, Self.open)
+            openBlock.updateLayer()
+            for width in [CGFloat(224), 360, 224] {
+                let reads = list.insetReads
+                list.setFrameSize(NSSize(width: width, height: list.frame.height))
+                #expect(list.insetReads - reads <= 1)
+                #expect(list.reloads == reloads)
+                for id in [Self.open, Self.folded, Self.colored] {
+                    let header = try #require(list.rowViews[.group(id)]).frame
+                    let view = try Self.lineView(sidebar, id)
+                    let stored = try #require(list.groupLineViews.lines.first { $0.group == id })
+                    #expect(stored.frame == view.frame)
+                    if id == Self.colored && !background.drawsCard {
+                        #expect(view.frame.minX == SidebarGroupLine.railX(header))
+                        #expect(view.frame.width == SidebarStyle.groupBarWidth)
+                        continue
+                    }
+                    #expect(view.isBlock)
+                    #expect(view.frame.minX == header.minX - outset)
+                    #expect(view.frame.maxX == header.maxX + outset)
+                }
+                list.groupLineViews.land()
+                let header = try #require(list.rowViews[.group(Self.open)]).frame
+                #expect(openBlock.frame.width == header.width + 2 * outset)
+                if !background.drawsCard {
+                    openBlock.layoutSubtreeIfNeeded()
+                    #expect(!openBlock.rim.isHidden)
+                    #expect(openBlock.rim.frame == openBlock.bounds)
+                    let stroke = try #require(openBlock.rim.gradient.mask as? CAShapeLayer)
+                    let path = try #require(stroke.path)
+                    #expect(abs(path.boundingBoxOfPath.width - header.width) < 2)
+                }
+            }
+        }
+    }
+
+    /// A nested group drawn as its one workspace has no header to look up. Narrowing the list also caps its indent.
+    @Test(arguments: SidebarGroupBackgroundStyle.allCases)
+    func resizingNestedGroupsMatchesAFreshLayout(_ background: SidebarGroupBackgroundStyle) throws {
+        try Self.withLook(.glass) {
+            let parent = SidebarGroup(id: Self.open, name: "Parent", custom: GroupTint.noneWire,
+                                      workspaces: [SidebarWorkspace(id: Self.members[0], title: "First")])
+            var child = SidebarGroup(id: Self.folded, name: "Solo", custom: GroupTint.noneWire,
+                                     workspaces: [SidebarWorkspace(id: Self.members[1], title: "Solo")])
+            child.parent = parent.id
+            child.depth = 1
+            let (sidebar, window) = Self.sidebar(background: background)
+            defer { window.close() }
+            let list = sidebar.list
+            try #require(list.model.groupHeaderDetails.background == background)
+            let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
+            list.model.sections = [SidebarSection(kind: .machine(machine), nodes: [.group(parent), .group(child)])]
+            list.reload(animated: false, fromModel: true)
+            let solo = try #require(list.displayed.row(for: .workspace(Self.members[1])))
+            try #require(solo.standsForGroup)
+            for width in [CGFloat(155), 360] {
+                list.setFrameSize(NSSize(width: width, height: list.frame.height))
+                let expected = list.groupLines(list.displayed)
+                #expect(expected.count == 2)
+                #expect(list.groupLineViews.lines == expected)
+                for line in expected {
+                    let frames = list.groupLineViews.views(for: line.group).map(\.frame)
+                    #expect(frames.contains(line.frame))
+                    if let rail = line.rail { #expect(frames.contains(rail)) }
+                }
+            }
+
+            // The rows can disappear before the fade finishes. Retain the actual views and remove their anchors.
+            let views = list.groupLineViews.views(for: child.id)
+            let previous = list.displayed
+            let motion = list.groupLineViews.update([], from: list.groupLineViews.lines, in: list,
+                                                    above: list.decorations, animated: true)
+            defer { motion.leaving.forEach { $0.removeFromSuperview() } }
+            try #require(!views.isEmpty)
+            for view in views { try #require(motion.leaving.contains { $0 === view }) }
+            list.displayed = .empty
+            list.setFrameSize(NSSize(width: 155, height: list.frame.height))
+            list.displayed = previous
+            let expected = try #require(list.groupLines(previous).first { $0.group == child.id })
+            let frames = views.map(\.frame)
+            #expect(frames.contains(expected.frame))
+            if let rail = expected.rail { #expect(frames.contains(rail)) }
+        }
+    }
+
+    @Test(.enabled("needs an awake display for the closing spring") {
+        await SidebarInsertWhileDisplayAsleepTests.animatesHere()
+    })
+    func resizingWhileAMemberClosesPreservesItsFold() throws {
+        let previous = Motion.reduceMotionOverride
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = previous }
+        let (sidebar, window) = Self.sidebar()
+        defer { window.close() }
+        let list = sidebar.list
+        list.setFrameSize(NSSize(width: 224, height: list.frame.height))
+        let key = SidebarRowKey.workspace(Self.members[0])
+        let member = try #require(list.rowViews[key])
+        list.model.noteUserIntent()
+        list.model.setGroupCollapsed(Self.open, true)
+        try #require(list.rowViews[key] == nil && member.superview === list)
+        let clip = try #require(member.layer?.mask)
+        try #require(clip.name == SidebarListView.foldClipName)
+        let slot = clip.frame
+        let before = member.frame
+        for width in [CGFloat(360), 224] {
+            list.setFrameSize(NSSize(width: width, height: list.frame.height))
+            let header = try #require(list.rowViews[.group(Self.open)]).frame
+            #expect(member.frame.maxX == header.maxX)
+            #expect(member.closingEnd?.maxX == header.maxX)
+            #expect(member.frame.minY == before.minY)
+            #expect(member.frame.height == before.height)
+            #expect(member.layer?.mask === clip)
+            #expect(clip.frame.width == list.bounds.width)
+            #expect(clip.frame.minY == slot.minY)
+            #expect(clip.frame.height == slot.height)
+        }
+    }
+
+    /// Exercise the interval between the start of a fold or drag and its completion without relying on a spring timer.
+    @Test func resizingDuringFoldKeepsTheClipAndAlignsTheFadingBlock() throws {
+        try Self.withLook(.glass) {
+            let (sidebar, window) = Self.sidebar()
+            defer { window.close() }
+            let list = sidebar.list
+            let block = try Self.lineView(sidebar, Self.open)
+            let layer = try #require(block.layer)
+            let clip = CALayer()
+            clip.name = SidebarListView.foldClipName
+            clip.frame = CGRect(x: -block.frame.minX, y: 4, width: list.bounds.width, height: 37)
+            layer.mask = clip
+            list.setFrameSize(NSSize(width: 360, height: list.frame.height))
+            #expect(layer.mask === clip)
+            #expect(clip.frame.width == list.bounds.width)
+            #expect(clip.frame.minY == 4)
+            #expect(clip.frame.height == 37)
+
+            let current = list.groupLineViews.lines
+            let motion = list.groupLineViews.update(current.filter { $0.group != Self.open }, from: current,
+                                                    in: list, above: list.decorations, animated: true)
+            defer { motion.leaving.forEach { $0.removeFromSuperview() } }
+            try #require(motion.leaving.contains { $0 === block })
+            let before = block.frame
+            list.setFrameSize(NSSize(width: 224, height: list.frame.height))
+            let header = try #require(list.rowViews[.group(Self.open)]).frame
+            #expect(block.superview === list)
+            #expect(block.frame.maxX == header.maxX)
+            #expect(block.frame.minY == before.minY)
+            #expect(block.frame.height == before.height)
+            #expect(layer.mask === clip)
+            #expect(clip.frame.width == list.bounds.width)
         }
     }
 
