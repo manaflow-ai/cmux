@@ -379,6 +379,10 @@ pub struct PtyTerminalRuntime {
     /// Set when the terminal printed since the last ports pass
     /// (`mux/terminal_port_watch.rs`); the reader only sets it.
     pub(crate) port_mark: crate::mux::PortMark,
+    /// What the daemon last saw of the foreground job, for a hookless
+    /// agent CLI's session (`mux/hookless_agent.rs`); idle until the
+    /// terminal publishes.
+    pub(crate) hookless_probe: Mutex<crate::mux::HooklessProbe>,
     /// OSC 133 command tracking (`terminal-command-history-v1`); idle unless
     /// the daemon records terminal commands.
     pub(super) command_tracker: Mutex<crate::shell_history::CommandTracker>,
