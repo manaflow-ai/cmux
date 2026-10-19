@@ -394,6 +394,41 @@ import Testing
         #expect(closed.target(for: Self.notificationRow(terminalID: nil)) == nil)
     }
 
+    /// A terminal can show in several remote workspaces. Its row lands in
+    /// whichever of them is open on this Mac, not only the first one the graph
+    /// lists, matching how mirrored agent hooks are routed.
+    @MainActor @Test func usesEveryRemoteWorkspaceShowingTheTerminal() {
+        let opened = UUID(), openedPane = UUID()
+        let unrelated = UUID(), unrelatedPane = UUID()
+        let row = Self.notificationRow(terminalID: Self.terminalID)
+        let bound = CloudNotificationPlacementResolver(
+            machine: Self.machine,
+            projections: { _ in [] },
+            remoteWorkspaceIDs: { _ in ["remote-unopened", "remote-current"] },
+            boundWorkspaces: {
+                [CloudNotificationBoundWorkspace(workspaceID: opened, remoteWorkspaceID: "remote-current")]
+            }
+        )
+        #expect(bound.target(for: row)?.workspaceID == opened)
+        #expect(bound.target(for: row)?.panelID == nil)
+
+        let sortsFirst = SurfaceProjection(
+            resource: SurfaceResourceID(machine: Self.machine, kind: .terminal, key: Self.terminalID),
+            workspaceID: unrelated, panelID: unrelatedPane, remoteWorkspaceID: "remote-other"
+        )
+        let matching = SurfaceProjection(
+            resource: SurfaceResourceID(machine: Self.machine, kind: .terminal, key: Self.terminalID),
+            workspaceID: opened, panelID: openedPane, remoteWorkspaceID: "remote-current"
+        )
+        let projected = CloudNotificationPlacementResolver(
+            machine: Self.machine,
+            projections: { _ in [sortsFirst, matching] },
+            remoteWorkspaceIDs: { _ in ["remote-unopened", "remote-current"] },
+            boundWorkspaces: { [] }
+        )
+        #expect(projected.target(for: row)?.panelID == openedPane)
+    }
+
     @MainActor @Test func duplicateTerminalProjectionsUseTheCatalogsOrder() {
         let selected = UUID(), background = UUID(), selectedPane = UUID(), backgroundPane = UUID()
         let preferred = Self.projection(Self.terminalID, workspace: selected, panel: selectedPane)
@@ -405,6 +440,62 @@ import Testing
         let target = resolver.target(for: Self.notificationRow(terminalID: Self.terminalID))
         #expect(target?.workspaceID == selected)
         #expect(target?.panelID == selectedPane)
+    }
+
+    @MainActor @Test func duplicateTerminalProjectionsPreferTheRemoteWorkspaceIdentity() {
+        let localWorkspace = UUID(), cloudWorkspace = UUID()
+        let localPane = UUID(), cloudPane = UUID()
+        let local = Self.projection(
+            Self.terminalID,
+            workspace: localWorkspace,
+            panel: localPane
+        )
+        let cloud = Self.projection(
+            Self.terminalID,
+            workspace: cloudWorkspace,
+            panel: cloudPane
+        )
+        let remoteWorkspaceID = "remote-cloud-workspace"
+        var cloudProjection = cloud
+        cloudProjection.remoteWorkspaceID = remoteWorkspaceID
+        // The other duplicate claims a different remote workspace rather than
+        // no workspace at all, so this pins "the matching identity wins" and
+        // not the weaker "a present identity beats an absent one".
+        var localProjection = local
+        localProjection.remoteWorkspaceID = "remote-other-workspace"
+        let resolver = CloudNotificationPlacementResolver(
+            machine: Self.machine,
+            projections: { _ in [localProjection, cloudProjection] },
+            remoteWorkspaceID: { _ in remoteWorkspaceID },
+            boundWorkspaces: { [] }
+        )
+
+        let target = resolver.target(for: Self.notificationRow(terminalID: Self.terminalID))
+        #expect(target?.workspaceID == cloudWorkspace)
+        #expect(target?.panelID == cloudPane)
+    }
+
+    @MainActor @Test func duplicateMatchingProjectionsTakeTheFirstSortedPane() {
+        // Two projections in the same remote workspace is the ambiguous case.
+        // The pick has to be the first one the catalog hands back, so that the
+        // ring does not move between snapshots for the same input.
+        let firstWorkspace = UUID(), secondWorkspace = UUID()
+        let firstPane = UUID(), secondPane = UUID()
+        let remoteWorkspaceID = "remote-cloud-workspace"
+        var first = Self.projection(Self.terminalID, workspace: firstWorkspace, panel: firstPane)
+        first.remoteWorkspaceID = remoteWorkspaceID
+        var second = Self.projection(Self.terminalID, workspace: secondWorkspace, panel: secondPane)
+        second.remoteWorkspaceID = remoteWorkspaceID
+        let resolver = CloudNotificationPlacementResolver(
+            machine: Self.machine,
+            projections: { _ in [first, second] },
+            remoteWorkspaceID: { _ in remoteWorkspaceID },
+            boundWorkspaces: { [] }
+        )
+
+        let target = resolver.target(for: Self.notificationRow(terminalID: Self.terminalID))
+        #expect(target?.workspaceID == firstWorkspace)
+        #expect(target?.panelID == firstPane)
     }
 
     // MARK: Link pipe

@@ -25,14 +25,14 @@ extension CMUXCLI {
 
     static var agentInboxHelp: String {
         String(localized: "cli.help.agentInbox", defaultValue: """
-        Usage: cmux agent inbox [--surface <target>] [--state queued|delivered|read] [--limit <n>] [--mark-read] [--json]
+        Usage: cmux agent inbox [--surface <target>] [--state queued|delivered|read|failed] [--limit <n>] [--mark-read] [--json]
 
         List agent messages, newest first. Without --surface, lists messages for
         every surface. --mark-read marks the listed messages read.
         """)
     }
 
-    /// Handles `cmux agent message|inbox`. Returns false for other `agent`
+    /// Handles `cmux agent message|inbox|messages`. Returns false for other `agent`
     /// subcommands, which stay aliases of `cmux vm agent`.
     func runAgentMessageCommandIfMatched(
         commandArgs: [String],
@@ -55,6 +55,13 @@ extension CMUXCLI {
                 return true
             }
             try runAgentInbox(rest, client: client, jsonOutput: jsonOutput)
+            return true
+        case "messages":
+            if Self.agentMessageRequestsHelp(rest) {
+                print(Self.agentMessagesHelp)
+                return true
+            }
+            try runAgentMessagesSetting(rest, client: client, jsonOutput: jsonOutput)
             return true
         default:
             return false
@@ -184,7 +191,10 @@ extension CMUXCLI {
         if let state { params["state"] = state }
         if let limit {
             guard let value = Int(limit) else {
-                throw CLIError(message: "Invalid --limit value: \(limit)")
+                throw CLIError(message: String.localizedStringWithFormat(
+                    String(localized: "cli.agentMessage.invalidLimit", defaultValue: "Invalid --limit value: %@"),
+                    limit
+                ))
             }
             params["limit"] = value
         }
@@ -288,50 +298,62 @@ extension CMUXCLI {
         client: SocketClient,
         env: [String: String]
     ) -> Never {
-        let isStop = (input["hook_event_name"] as? String) == "Stop"
+        let hookEvent = input["hook_event_name"] as? String
+        let isStop = hookEvent == "Stop" || hookEvent == "StopFailure"
         let agentPID = env["CMUX_CLAUDE_PID"].flatMap { Int32($0) }
         let pollerKey = UUID().uuidString
         var registered = false
         var consecutiveFailures = 0
         while true {
-            if let agentPID, agentPID > 1, kill(agentPID, 0) != 0, errno == ESRCH {
-                exit(0)
-            }
-            do {
-                defer { client.close() }
-                let payload = try client.sendV2(
-                    method: "agent.message.poll",
-                    params: [
-                        "surface_id": surfaceId,
-                        "poller_key": pollerKey,
-                        "register": !registered,
-                        "mark_delivered_read": !registered && isStop,
-                    ],
-                    responseTimeout: 5
-                )
-                registered = true
-                consecutiveFailures = 0
-                if payload["status"] as? String == "superseded" {
+            AgentInboxPollIteration.withAgentInboxPollIteration {
+                if let agentPID, agentPID > 1, kill(agentPID, 0) != 0, errno == ESRCH {
                     exit(0)
                 }
-                if (payload["queued"] as? Int ?? 0) > 0, payload["held"] as? Bool != true {
-                    let text = Self.agentInboxClaim(
-                        surfaceId: surfaceId,
-                        via: "claude.wake",
-                        markDeliveredRead: false,
-                        client: client
+                do {
+                    defer { client.close() }
+                    let payload = try client.sendV2(
+                        method: "agent.message.poll",
+                        params: [
+                            "surface_id": surfaceId,
+                            "poller_key": pollerKey,
+                            "register": !registered,
+                            "mark_delivered_read": !registered && isStop,
+                        ],
+                        responseTimeout: 5
                     )
-                    if !text.isEmpty {
-                        FileHandle.standardError.write(Data((text + "\n").utf8))
-                        exit(2)
+                    registered = true
+                    consecutiveFailures = 0
+                    if payload["status"] as? String == "superseded" {
+                        exit(0)
                     }
+                    if (payload["queued"] as? Int ?? 0) > 0, payload["held"] as? Bool != true {
+                        let deferred = Self.agentInboxDeferredClaim(
+                            surfaceId: surfaceId,
+                            via: "claude.wake",
+                            pollerKey: pollerKey,
+                            client: client
+                        )
+                        if !deferred.text.isEmpty {
+                            FileHandle.standardError.write(Data((deferred.text + "\n").utf8))
+                            if let leaseID = deferred.leaseID {
+                                _ = Self.agentInboxAcknowledge(
+                                    surfaceId: surfaceId,
+                                    pollerKey: pollerKey,
+                                    leaseID: leaseID,
+                                    via: "claude.wake",
+                                    client: client
+                                )
+                            }
+                            exit(2)
+                        }
+                    }
+                } catch {
+                    // The app may be restarting. Keep trying while Claude lives,
+                    // for up to about ten minutes; a restarted app hands the
+                    // surface to the first poller that checks in.
+                    consecutiveFailures += 1
+                    if consecutiveFailures >= Self.agentInboxMaximumPollFailures { exit(0) }
                 }
-            } catch {
-                // The app may be restarting. Keep trying while Claude lives,
-                // for up to about ten minutes; a restarted app hands the
-                // surface to the first poller that checks in.
-                consecutiveFailures += 1
-                if consecutiveFailures >= Self.agentInboxMaximumPollFailures { exit(0) }
             }
             Thread.sleep(forTimeInterval: Self.agentInboxPollInterval)
         }
@@ -339,6 +361,49 @@ extension CMUXCLI {
 
     static let agentInboxPollInterval: TimeInterval = 2
     static let agentInboxMaximumPollFailures = 300
+
+    private static func agentInboxDeferredClaim(
+        surfaceId: String,
+        via: String,
+        pollerKey: String,
+        client: SocketClient
+    ) -> (text: String, leaseID: String?) {
+        let payload = try? client.sendV2(
+            method: "agent.message.claim",
+            params: [
+                "surface_id": surfaceId,
+                "via": via,
+                "mark_delivered_read": false,
+                "defer_delivery": true,
+                "poller_key": pollerKey,
+            ],
+            responseTimeout: 3
+        )
+        return (
+            payload?["text"] as? String ?? "",
+            payload?["lease_id"] as? String
+        )
+    }
+
+    @discardableResult
+    private static func agentInboxAcknowledge(
+        surfaceId: String,
+        pollerKey: String,
+        leaseID: String,
+        via: String,
+        client: SocketClient
+    ) -> Bool {
+        (try? client.sendV2(
+            method: "agent.message.ack",
+            params: [
+                "surface_id": surfaceId,
+                "poller_key": pollerKey,
+                "lease_id": leaseID,
+                "via": via,
+            ],
+            responseTimeout: 3
+        )) != nil
+    }
 
     private static func agentInboxClaim(
         surfaceId: String,
