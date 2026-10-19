@@ -28,7 +28,7 @@ pub(super) fn run(global: GlobalArgs, mut plan: RequestPlan) -> i32 {
         eprintln!("cmux: streams require --jsonl, --quiet, or human output");
         return 2;
     }
-    if let Err(error) = super::resolve::apply_global_route(&global, &mut plan.params) {
+    if let Err(error) = super::resolve::apply_global_route(&global, &mut plan) {
         eprintln!("cmux: {error}");
         return 2;
     }
@@ -122,6 +122,7 @@ pub(super) fn run(global: GlobalArgs, mut plan: RequestPlan) -> i32 {
     }
     if notify_desktop::drop_unsupported(&mut reader, &mut request)
         | super::launch_credential::attach(&mut reader, &socket, &mut request)
+        | list_order::apply(&mut plan, &mut request, &socket)
     {
         encoded = match encode_request(&request) {
             Ok(encoded) => encoded,
@@ -658,7 +659,7 @@ fn is_closed_list(plan: &RequestPlan) -> bool {
     )
 }
 
-fn print_success(value: &Value, output: OutputMode) -> i32 {
+pub(super) fn print_success(value: &Value, output: OutputMode) -> i32 {
     let result = match output {
         OutputMode::Quiet => Ok(()),
         OutputMode::Json => write_json_line(value),
@@ -990,6 +991,7 @@ fn human_key_rank(key: &str) -> usize {
 
 mod closed_view;
 mod hints;
+mod list_order;
 mod notify_desktop;
 mod sanitize;
 mod socket;
