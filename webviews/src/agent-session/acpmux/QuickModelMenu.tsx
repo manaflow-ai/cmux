@@ -4,6 +4,8 @@ import type { ChatAccountList, ChatAccounts } from "./chatAccounts";
 import type { Choice } from "./ComposerPickers";
 import type { SpeedSection } from "./EffortPicker";
 import { isDefaultChoice } from "./defaultChoice";
+import { UpdateNotes } from "./UpdateNotes";
+import type { Changelog } from "./harnessUpdates";
 import { useT } from "./i18n";
 import {
   Menu,
@@ -34,7 +36,8 @@ export type QuickMenu = {
   /// `models` alone and More models opens the full picker.
   families?: QuickFamilies;
   /// The chat's agent CLI has an update (hq#2569 #12): the last row starts it.
-  update?: { text: string; run(): void };
+  /// `changelog`: what the pending versions bring, read when the What's New submenu opens.
+  update?: { text: string; run(): void; changelog?: () => Promise<Changelog> };
 };
 
 /// A model row of any harness: `family` is the rail tab (harness) it belongs to.
@@ -350,6 +353,15 @@ export function QuickModelMenu({
       {!query && menu.update && (
         <>
           <MenuSeparator />
+          {menu.update.changelog && (
+            <Submenu
+              className="acpmux-quick-item acpmux-quick-sub acpmux-quick-notes"
+              popupClassName="acpmux-quick-menu acpmux-quick-notes-menu"
+              label={<span className="acpmux-menu-label">{t("changelog.whatsNew")}</span>}
+            >
+              <UpdateNotes load={menu.update.changelog} />
+            </Submenu>
+          )}
           <MenuItem className="acpmux-quick-item acpmux-quick-update" onSelect={() => menu.update?.run()}>
             <span className="acpmux-menu-label min-w-0 flex-1 truncate">{menu.update.text}</span>
             <span className="acpmux-quick-value">{t("harness.update")}</span>

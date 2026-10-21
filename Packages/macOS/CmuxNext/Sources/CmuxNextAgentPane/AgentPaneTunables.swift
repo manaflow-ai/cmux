@@ -250,6 +250,14 @@ public nonisolated struct AgentPaneTunables {
         help: "While a turn runs, each run of tool calls is one line: the newest call, then a summary once text follows.",
         default: true, code: "AgentPaneTunables.codexToolRuns")
 
+    /// Shows the agent CLI update offer as if the chat's CLI were two versions behind, with the real
+    /// changelog of the newest three (webviews simulateHarnessUpdate.ts), to see the offer, its
+    /// changelog card and the update flow on a current CLI. Rides the theme as ``codexToolRuns``.
+    public static let simulateHarnessUpdate = Tunable<Bool>.toggle(
+        "agentPane.debug.simulateHarnessUpdate", PageTunables.section, "Simulate pending harness update",
+        help: "The model picker offers an agent CLI update with the real changelog, as if the installed version were two behind.",
+        default: false, code: "AgentPaneTunables.simulateHarnessUpdate")
+
     /// Repaints every window when ``codexToolRuns`` changes, so open agent pages get it with the
     /// theme at once (as AppServices.observeBorders does for ``chatWidth``). The first theme push
     /// starts it (``AgentPaneTheme/values(_:motion:surface:)``).
@@ -257,8 +265,10 @@ public nonisolated struct AgentPaneTunables {
         guard codexToolRunsFollow == nil else { return }
         // task-owner: lives as long as the app; event-driven (Observation)
         codexToolRunsFollow = Task {
-            var last = (codexToolRuns.value, turnActionsPlacement.value)
-            for await on in ObservationStream({ (codexToolRuns.value, turnActionsPlacement.value) }) where on != last {
+            var last = (codexToolRuns.value, turnActionsPlacement.value, simulateHarnessUpdate.value)
+            for await on in ObservationStream({
+                (codexToolRuns.value, turnActionsPlacement.value, simulateHarnessUpdate.value)
+            }) where on != last {
                 last = on
                 ThemeStore.shared.repaintAll()
             }
@@ -364,6 +374,7 @@ public nonisolated struct AgentPaneTunables {
             sessionStatus.descriptor,
             sidebarPreviewVariant.descriptor,
             sideSessions.descriptor,
+            simulateHarnessUpdate.descriptor,
             suggestedTasks.descriptor,
             terminalButtonAdds.descriptor,
             browserOpensPreview.descriptor,

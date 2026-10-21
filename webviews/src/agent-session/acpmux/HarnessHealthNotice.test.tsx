@@ -8,6 +8,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { type HarnessHealth, HarnessHealthNotice, type UpdateOffer } from "./HarnessHealthNotice";
+import type { HarnessUpdated } from "./harnessUpdates";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -77,7 +78,12 @@ async function render(
   opened: Opened[] = [],
   harness = "codex",
   native: (method: string, params: Record<string, unknown>) => Promise<unknown> = () => new Promise(() => undefined),
-  extra: { turnRunning?: boolean; onUpdated?: () => void } = {},
+  extra: {
+    turnRunning?: boolean;
+    onUpdated?: () => void;
+    installed?: HarnessUpdated;
+    changelog?: (id: string, options: { from?: string; to?: string }) => Promise<unknown>;
+  } = {},
 ) {
   await act(async () => {
     root ??= createRoot(container);
@@ -271,4 +277,69 @@ test("a failed update says why inline, and Try Again runs it again", async () =>
   await answer(calls[2], new Error("Not supported here."), true);
   expect(text(container)).toContain("Couldn't update Codex: Not supported here.");
   expect(button(container, "dismiss")).not.toBeNull();
+});
+
+test("an update acpmux moved every chat to leaves no Restart Chat: the chat's receipt row says it", async () => {
+  const container = installDom();
+  const { calls, native } = host();
+  let updated = 0;
+  await render(container, outdated, [], "codex", native, { onUpdated: () => (updated += 1) });
+  await press(container, "update");
+  await answer(calls[0], { ok: true, version: "0.4.0", restart: { auto: true, now: 1, afterTurn: 0, failed: 0 } });
+  expect(notice(container)).toBeNull();
+  expect(button(container, "restart")).toBeNull();
+  expect(calls).toHaveLength(1);
+  expect(updated).toBe(1);
+});
+
+test("with restarting after updates off, an update another chat ran offers Restart Chat here", async () => {
+  const container = installDom();
+  const { calls, native } = host();
+  const heard: HarnessUpdated = {
+    harness: "codex",
+    name: "Codex",
+    from: "0.3.1",
+    to: "0.4.0",
+    at: 1,
+    restart: { auto: false, now: 0, afterTurn: 0, failed: 0 },
+  };
+  // Health read again after the update: current now, yet the chat still runs the old version.
+  const current = { ...outdated, version: "0.4.0", outdated: false };
+  await render(container, current, [], "codex", native, { installed: heard });
+  expect(text(container)).toContain("0.4.0");
+  await press(container, "restart");
+  expect(calls.map(({ method }) => method)).toEqual(["harness.restart"]);
+  // Another harness's update, or one acpmux restarted chats for, offers nothing.
+  await act(async () => root!.unmount());
+  root = undefined;
+  await render(container, current, [], "codex", native, { installed: { ...heard, harness: "claude", at: 2 } });
+  expect(notice(container)).toBeNull();
+  await render(container, current, [], "codex", native, {
+    installed: { ...heard, at: 3, restart: { ...heard.restart, auto: true } },
+  });
+  expect(notice(container)).toBeNull();
+});
+
+test("the offer reads its changelog from acpmux for the pending versions, once", async () => {
+  const container = installDom();
+  const asked: { id: string; options: unknown }[] = [];
+  const changelog = async (id: string, options: { from?: string; to?: string }) => {
+    asked.push({ id, options });
+    return {
+      source: "https://github.com/openai/codex/releases",
+      entries: [{ version: "0.4.0", items: ["Faster startup"] }, { version: "bad" }, "junk"],
+    };
+  };
+  await render(container, outdated, [], "codex", undefined, { changelog });
+  expect(offer?.changelog).toBeDefined();
+  const first = await offer!.changelog!();
+  await offer!.changelog!();
+  expect(asked).toEqual([{ id: "codex", options: { from: "0.3.1", to: "0.4.0" } }]);
+  expect(first).toEqual({
+    source: "https://github.com/openai/codex/releases",
+    entries: [
+      { version: "0.4.0", items: ["Faster startup"] },
+      { version: "bad", items: [] },
+    ],
+  });
 });

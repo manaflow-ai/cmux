@@ -25,6 +25,7 @@ const cssVariables: Record<keyof AgentSessionTheme, string | null> = {
   borders: null,
   chatWidth: null,
   codexToolRuns: null,
+  simulateHarnessUpdate: null,
   turnActionsPlacement: null,
   motion: null,
   statusIndicators: null,

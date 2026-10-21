@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { Spinner } from "./conversation/icons";
+import { cachedChangelog, type Changelog, type HarnessUpdated, readChangelog } from "./harnessUpdates";
 import { useT } from "./i18n";
 import { useNoticeTurn } from "./NoticeSlot";
 
@@ -39,8 +40,10 @@ function skip(id: string, version: string): void {
 }
 
 type Open = (params: { kind: "terminal"; text: string; cwd?: string; run: true }) => void;
-/// The host's calls (`callNative`): `harness.update {id}` -> `{ok, version?, error?}` (it waits for
-/// the real updater, which can take minutes) and `harness.restart {}` -> `{restarted, after_turn}`.
+/// The host's calls (`callNative`): `harness.update {id}` -> `{ok, version?, error?, restart?}` (it
+/// waits for the real updater, which can take minutes; `restart.auto`: acpmux moved every chat to
+/// the new version, so there is nothing left to do here) and `harness.restart {}` ->
+/// `{restarted, after_turn}`.
 type Native = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
 /// Where an update started from this card is (cx-1mbnu), for the card it was started from.
@@ -65,6 +68,9 @@ export type UpdateOffer = {
   latest: string;
   update(): void;
   skip(): void;
+  /// What the pending versions bring (`_acpmux/harness/changelog`), read on request (a hover or a
+  /// click on the offer); absent when the pane cannot ask acpmux.
+  changelog?: () => Promise<Changelog>;
 };
 
 export const UpdateOfferContext = createContext<UpdateOffer | undefined>(undefined);
@@ -88,6 +94,8 @@ export function HarnessHealthNotice({
   turnRunning = false,
   onUpdated,
   onOffer,
+  changelog,
+  installed,
 }: {
   health: HarnessHealth | undefined;
   /// The chat's agent now; a row for another (fetched before a switch) shows nothing.
@@ -102,6 +110,11 @@ export function HarnessHealthNotice({
   onUpdated?: () => void;
   /// The update on offer for the model chip, or undefined once there is none (or it started).
   onOffer?: (offer: UpdateOffer | undefined) => void;
+  /// `_acpmux/harness/changelog {id, ...}` on this Mac's acpmux, for the offer's preview.
+  changelog?: (id: string, options: { from?: string; to?: string }) => Promise<unknown>;
+  /// The newest agent CLI update any chat ran (`_acpmux/harness_updated`): with
+  /// `agents.restartChatsAfterUpdate` off, a chat on that harness offers Restart Chat.
+  installed?: HarnessUpdated;
 }) {
   const t = useT();
   const [dismissed, setDismissed] = useState<string>();
@@ -131,6 +144,19 @@ export function HarnessHealthNotice({
     setProgress(undefined);
     onUpdated?.();
   }, [waiting, turnRunning, key, onUpdated]);
+  // An update another chat (or auto-update) installed while the setting is off: this chat says so
+  // and offers Restart Chat, once per update.
+  const heard = useRef<number>(undefined);
+  useEffect(() => {
+    if (!installed || installed.restart.auto || installed.harness !== harness) return;
+    if (heard.current === installed.at) return;
+    heard.current = installed.at;
+    setProgress((now) =>
+      now?.phase === "updating"
+        ? now
+        : { key: `${installed.harness}:outdated:installed:${installed.at}`, phase: "updated", version: installed.to },
+    );
+  }, [installed, harness]);
   const ours = !!health && health.id === harness;
   // The offer (an outdated CLI nobody started updating) goes to the model chip, never this line.
   const offering = ours && kind === "outdated" && !state && key !== dismissed;
@@ -141,11 +167,18 @@ export function HarnessHealthNotice({
   const offerId = health?.id;
   const offerVersion = health?.version ?? "";
   const offerLatest = health?.latest ?? "";
+  const readLog = useRef(changelog);
+  readLog.current = changelog;
+  const canReadLog = !!changelog;
   useEffect(() => {
     if (!offerKey || !offerId) {
       offerOut.current?.(undefined);
       return;
     }
+    const load = () =>
+      cachedChangelog(`${offerId}:${offerVersion}:${offerLatest}`, async () =>
+        readChangelog(await readLog.current?.(offerId, { from: offerVersion, to: offerLatest })),
+      );
     offerOut.current?.({
       harness: offerId,
       agent: name,
@@ -153,8 +186,9 @@ export function HarnessHealthNotice({
       latest: offerLatest,
       update: () => actions.current.start(),
       skip: () => actions.current.skip(),
+      ...(canReadLog ? { changelog: load } : {}),
     });
-  }, [offerKey, offerId, offerVersion, offerLatest, name]);
+  }, [offerKey, offerId, offerVersion, offerLatest, name, canReadLog]);
   useEffect(() => () => offerOut.current?.(undefined), []);
   const line = ours && !offering && !!(kind || state) && !!key && key !== dismissed;
   const turn = useNoticeTurn("harness-health", kind === "signedOut" ? "error" : "update", line);
@@ -170,6 +204,14 @@ export function HarnessHealthNotice({
     native("harness.update", { id }).then(
       (value) => {
         const reply = record(value);
+        // acpmux moved every chat to the new version itself (this one now or when its turn
+        // ends); the chat's receipt row says so, and this card is done.
+        if (reply.ok === true && record(reply.restart).auto === true) {
+          setDismissed(key);
+          setProgress(undefined);
+          onUpdated?.();
+          return;
+        }
         if (reply.ok === true)
           setProgress({
             key,

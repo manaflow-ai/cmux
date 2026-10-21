@@ -151,6 +151,9 @@ import { ActivityLine } from "./conversation/ActivityLine";
 import { BackgroundTaskNote } from "./conversation/BackgroundTaskNote";
 import { IncomingMessageCard, IncomingNotice } from "./conversation/IncomingMessageCard";
 import { CompactionNote, FailoverNote } from "./conversation/CompactionNote";
+import { HarnessUpdatedNote } from "./conversation/HarnessUpdatedNote";
+import { useHarnessUpdate } from "./harnessUpdates";
+import { configureSimulateHarnessUpdate, useSimulatedHealth } from "./simulateHarnessUpdate";
 import { AgentPairNote } from "./conversation/AgentPairNote";
 import { SessionStartNote } from "./conversation/SessionStartNote";
 import {
@@ -810,6 +813,12 @@ const FailoverRow = memo(
   },
   (a, b) => a.row.id === b.row.id && a.row.version === b.row.version,
 );
+const HarnessUpdatedRow = memo(
+  function HarnessUpdatedRow({ row }: RowProps) {
+    return row.harnessUpdated ? <HarnessUpdatedNote update={row.harnessUpdated} /> : null;
+  },
+  (a, b) => a.row.id === b.row.id && a.row.version === b.row.version,
+);
 const AgentPairRow = memo(
   function AgentPairRow({ row }: RowProps) {
     return row.agentPair ? <AgentPairNote pair={row.agentPair} onResume={resumeAgentPair} /> : null;
@@ -961,6 +970,7 @@ const defaultRegistry: NativeRegistry = {
   backgroundTask: BackgroundTaskRow,
   compaction: CompactionRow,
   failover: FailoverRow,
+  harnessUpdated: HarnessUpdatedRow,
   agentPair: AgentPairRow,
   sessionStart: SessionStartRow,
   sessionOffer: SessionOfferRow,
@@ -1186,12 +1196,13 @@ const speaker = (kind: string, t: Translate) =>
   kind === "user" ? t("transcript.you") : kind === "assistant" ? t("transcript.agent") : undefined;
 const rowKind = (row: AcpmuxRow) => (isEditRow(row) ? "editedFiles" : row.kind);
 /// A row drawn as tool rows: tool calls and thoughts, a background task's end, a compaction, a
-/// failover or a session start note.
+/// failover, a harness update receipt or a session start note.
 const isStepRow = (row: AcpmuxRow | undefined) =>
   row !== undefined &&
   (row.kind === "backgroundTask" ||
     row.kind === "compaction" ||
     row.kind === "failover" ||
+    row.kind === "harnessUpdated" ||
     row.kind === "agentPair" ||
     row.kind === "sessionStart" ||
     (row.kind === "activity" && !isEditRow(row)));
@@ -3077,6 +3088,21 @@ function AcpmuxPane() {
   const healthStale = useRef(false);
   const [healthRecheck, setHealthRecheck] = useState(0);
   const recheckHealth = useCallback(() => setHealthRecheck((count) => count + 1), []);
+  // Any chat's agent CLI update (or auto-update) changes what this one's health says: read again.
+  const harnessUpdate = useHarnessUpdate();
+  const harnessUpdateAt = harnessUpdate?.at;
+  useEffect(() => {
+    if (harnessUpdateAt !== undefined) recheckHealth();
+  }, [harnessUpdateAt, recheckHealth]);
+  /// The offer's changelog preview, from this Mac's acpmux (none for a chat on another machine).
+  const readHarnessChangelog = useCallback(
+    async (id: string, options: { from?: string; to?: string; limit?: number }) => {
+      const client = directClient.current;
+      if (!client || !healthLocal) return { entries: [] };
+      return client.harnessChangelog(id, options);
+    },
+    [healthLocal],
+  );
   const healthRechecked = useRef(0);
   useEffect(() => {
     const recheck = () => {
@@ -3115,7 +3141,7 @@ function AcpmuxPane() {
     };
   }, [connected, healthHarness, healthLocal, healthRecheck, readHarnessHealth]);
   // Another chat's harness draws its last known health in this render (no notice popping in late).
-  const harnessHealth =
+  const knownHealth =
     healthHarness && healthLocal
       ? readHealth?.id === healthHarness
         ? readHealth
@@ -3123,6 +3149,8 @@ function AcpmuxPane() {
           ? knownHarnessHealth.get(healthHarness)
           : readHealth
       : undefined;
+  // Debug Settings "Simulate pending harness update": an offer with the real changelog.
+  const harnessHealth = useSimulatedHealth(knownHealth, readHarnessChangelog);
   // Every harness this Mac's acpmux last found signed out, for the model picker's rail (cx-ae9eb):
   // read once the pane's direct client connects (a restored pane connects after its first render),
   // and again when a Log In comes back.
@@ -4353,6 +4381,7 @@ function AcpmuxPane() {
         applyAgentTheme(theme as never);
         configureChatWidth(theme.chatWidth);
         configureCodexToolRuns(theme.codexToolRuns);
+        configureSimulateHarnessUpdate(theme.simulateHarnessUpdate);
         configureTurnActionsPlacement(theme.turnActionsPlacement);
       },
       applyShortcuts(labels) {
@@ -5965,6 +5994,8 @@ function AcpmuxPane() {
           turnRunning={snapshot.isWorking}
           onUpdated={recheckHealth}
           onOffer={setUpdateOffer}
+          changelog={readHarnessChangelog}
+          {...(harnessUpdate ? { installed: harnessUpdate } : {})}
         />
       )}
       <Notice id="missing-folder" tier="error" when={folderNeeded && !snapshot.sessionId}>

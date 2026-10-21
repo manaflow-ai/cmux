@@ -7,6 +7,7 @@ import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { compactTokens } from "../src/agent-session/acpmux/conversation/CompactionNote";
+import { lastHarnessUpdate } from "../src/agent-session/acpmux/harnessUpdates";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000c7";
 const START = Date.UTC(2026, 9, 18, 9, 0, 0);
@@ -85,7 +86,9 @@ function fakeDaemon(history: ReturnType<typeof record>, page = history.length) {
       });
     }
   };
-  return { open, push };
+  const notify = (method: string, params: unknown) =>
+    socket.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", method, params }) });
+  return { open, push, notify };
 }
 
 async function connect(daemon: ReturnType<typeof fakeDaemon>) {
@@ -162,6 +165,26 @@ test("a failover to the fallback harness is noted", async () => {
       .filter((row) => row.kind === "failover")
       .map((row) => row.failover),
   ).toEqual([{ from: "claude-sr2", to: "codex" }]);
+});
+
+test("an agent CLI update is a receipt row where the chat moved to it, and every pane hears the update", async () => {
+  const restart = { auto: true, now: 1, afterTurn: 0, failed: 0 };
+  const moved = { harness: "claude", name: "Claude Code", from: "2.1.303", to: "2.1.305", at: START, restart };
+  const daemon = fakeDaemon(
+    record([
+      ["mux", "user_message", { text: "hi" }],
+      ["mux", "turn_result", { status: "end_turn" }],
+      ["mux", "harness_updated", { ...moved, when: "now" }],
+    ]),
+  );
+  const { rows } = await connect(daemon);
+  expect(
+    rows()
+      .filter((row) => row.kind === "harnessUpdated")
+      .map((row) => row.harnessUpdated),
+  ).toEqual([{ name: "Claude Code", from: "2.1.303", to: "2.1.305", when: "now" }]);
+  daemon.notify("_acpmux/harness_updated", { ...moved, at: START + 1 });
+  expect(lastHarnessUpdate()).toEqual({ ...moved, at: START + 1 });
 });
 
 test("token counts read as thousands", () => {

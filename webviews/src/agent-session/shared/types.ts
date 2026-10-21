@@ -54,6 +54,9 @@ export type AgentSessionTheme = {
   /// acpmux codexToolRuns.ts). Native hosts send their default explicitly; absent keeps the
   /// browser fallback off. true opts in and false opts out.
   codexToolRuns?: boolean;
+  /// Show an agent CLI update offer with the real changelog, as if the installed version were two
+  /// behind (Debug Settings `agentPane.debug.simulateHarnessUpdate`, acpmux simulateHarnessUpdate.ts).
+  simulateHarnessUpdate?: boolean;
   /// The answer footer's copy/retry/fork controls: right by default, or left when selected by the host.
   turnActionsPlacement?: "left" | "right";
   /// The host's motion durations in seconds (MotionFade after ui.animationSpeed and Reduce

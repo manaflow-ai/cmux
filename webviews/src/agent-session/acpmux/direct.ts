@@ -48,6 +48,7 @@ import { isWarmableCwd } from "./warmFolders";
 import { SubagentFold, subagentsLeft } from "./subagents/subagentFold";
 import { WORKSPACE_CONTEXT } from "./workspaceContext";
 import { BOOKMARKS_KIND, bookmarksHeard } from "./threadMinimap/bookmarks";
+import { harnessUpdatedReceipt, harnessUpdateHeard } from "./harnessUpdates";
 import { type StartMode, startModeChanged } from "./startMode";
 import { sameSessionStart, sessionStartOf } from "./conversation/sessionStart";
 import { reduceAgentPair } from "./conversation/agentPairs";
@@ -1189,6 +1190,9 @@ export class AcpmuxDirectClient {
       this.onHarnessesChanged?.();
       startModeChanged();
     }
+    // An agent CLI update installed a new version (every watcher hears it once): the chat's health
+    // and update offer follow (harnessUpdates.ts); its receipt row comes as a mux record.
+    else if (notification.method === "_acpmux/harness_updated") harnessUpdateHeard(notification.params);
     // A new chat's start mode may have changed (a pick in any pane, a config reload, the
     // `agents.defaultPermissionMode` setting): pending chats ask acpmux again (startMode.ts).
     else if (notification.method === "_acpmux/start_mode_changed") startModeChanged();
@@ -2020,6 +2024,13 @@ export class AcpmuxDirectClient {
             kind: "failover",
             failover: { from: msg.from, to: msg.to },
           });
+        }
+      } else if (event.kind === "harness_updated") {
+        // acpmux moved this chat's agent CLI to a new version (hub/health_view/harness_updated.rs).
+        const receipt = harnessUpdatedReceipt(msg);
+        if (receipt) {
+          const id = `harness-updated-${event.seq}`;
+          this.rows.set(id, { id, version: 1, at: event.at, kind: "harnessUpdated", harnessUpdated: receipt });
         }
       } else if (event.kind === "session_offer") {
         // Off by default: off, an offer draws nothing (offer/offersShown.ts).
@@ -3018,6 +3029,11 @@ export class AcpmuxDirectClient {
       ...(options.rescan ? { rescan: true } : {}),
     });
     return Array.isArray(reply?.harnesses) ? reply.harnesses : [];
+  }
+  /// What harness `id`'s pending versions bring (`_acpmux/harness/changelog`): entries in
+  /// `(from, to]`, newest first; `from` defaults to the installed version, `to` to the newest.
+  async harnessChangelog(id: string, options: { from?: string; to?: string; limit?: number } = {}): Promise<unknown> {
+    return this.request("_acpmux/harness/changelog", { id, ...options });
   }
   /// The routes acpmux has (`_acpmux/route/list`) with `sessionId`'s active one: the composer's
   /// Account menu. Each route says whether it `serves` the session's harness family.

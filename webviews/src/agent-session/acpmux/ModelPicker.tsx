@@ -15,6 +15,7 @@ import { CheckIcon, ChevronIcon, PICKER_LABELS, SearchIcon } from "./ComposerPic
 import { Icon } from "./icons/Icon";
 import { currentLanguage, useT } from "./i18n";
 import { useUpdateOffer } from "./HarnessHealthNotice";
+import { UpdateOfferRow } from "./UpdateOfferRow";
 import { MODEL_PICKER_MIN_HEIGHT, pickerHeightBounds, type ModelPickerProps } from "./modelPickerLayout";
 import { modelSections } from "./modelSections";
 import { effortWords, fitsQuery, modelEffort, parseQuery } from "./modelQuery";
@@ -817,7 +818,15 @@ export function ModelPicker(props: ModelPickerProps) {
           }}
           menu={{
             ...quick,
-            ...(update && updateText ? { update: { text: updateText, run: update.update } } : {}),
+            ...(update && updateText
+              ? {
+                  update: {
+                    text: updateText,
+                    run: update.update,
+                    ...(update.changelog ? { changelog: update.changelog } : {}),
+                  },
+                }
+              : {}),
             // This harness's top models, the running one among them; a signed-out harness lists none.
             models:
               current && loginFor(current) === undefined
@@ -1172,27 +1181,16 @@ export function ModelPicker(props: ModelPickerProps) {
                 )}
               </PickerOptionList>
             </ScrollArea>
-            {update && (
-              <div className="acpmux-mp-update flex flex-none items-center gap-1 border-t-[0.5px] border-edge p-1.5 pl-2.5">
-                <span className="min-w-0 flex-1 truncate text-detail text-muted">{updateText}</span>
-                <button
-                  type="button"
-                  className={`acpmux-mp-update-run ${updateButton} ${rowFill(false)}`}
-                  onClick={() => {
-                    update.update();
-                    close();
-                  }}
-                >
-                  {t("harness.update")}
-                </button>
-                <button
-                  type="button"
-                  className={`acpmux-mp-update-skip ${updateButton} ${rowFill(false)}`}
-                  onClick={update.skip}
-                >
-                  {t("harness.skipVersion")}
-                </button>
-              </div>
+            {update && updateText && (
+              <UpdateOfferRow
+                offer={update}
+                text={updateText}
+                buttonClass={`${updateButton} ${rowFill(false)}`}
+                onUpdate={() => {
+                  update.update();
+                  close();
+                }}
+              />
             )}
             {fastMode && (
               <div className="flex-none border-t-[0.5px] border-edge p-1.5">

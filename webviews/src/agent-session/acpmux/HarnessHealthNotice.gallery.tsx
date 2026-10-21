@@ -3,6 +3,7 @@ import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { HarnessHealthNotice, type HarnessHealth, type UpdateOffer } from "./HarnessHealthNotice";
+import type { HarnessUpdated } from "./harnessUpdates";
 
 type Props = {
   health: HarnessHealth;
@@ -10,9 +11,11 @@ type Props = {
   updater?: "ok" | "fails" | "pending";
   /// A turn is running, so `harness.restart` holds the restart until it ends.
   midTurn?: boolean;
+  /// An update another chat ran while restarting chats after an update is off.
+  installed?: HarnessUpdated;
 };
 
-function GalleryHarnessHealthNotice({ health, updater = "ok", midTurn = false }: Props) {
+function GalleryHarnessHealthNotice({ health, updater = "ok", midTurn = false, installed }: Props) {
   const [opened, setOpened] = useState<string>();
   const [calls, setCalls] = useState<string[]>([]);
   const [offer, setOffer] = useState<UpdateOffer>();
@@ -41,6 +44,7 @@ function GalleryHarnessHealthNotice({ health, updater = "ok", midTurn = false }:
         native={native}
         turnRunning={midTurn}
         onOffer={setOffer}
+        {...(installed ? { installed } : {})}
       />
       {/* The model chip's update row stands in here: the offer is never a line over the chat. */}
       {offer && (
@@ -159,6 +163,20 @@ export default componentEntry<Props>({
       note: "A chat mid-turn restarts on the new version when the turn ends; the card says so.",
       props: { health: outdated, midTurn: true },
       play: runRestartAfterTurn,
+    },
+    "restart-setting-off": {
+      note: "Restart Chats Automatically After an Agent Update is off: an update another chat ran says the version is installed and offers Restart Chat.",
+      props: {
+        health: { ...outdated, version: "0.4.0", outdated: false },
+        installed: {
+          harness: "codex",
+          name: "Codex",
+          from: "0.3.1",
+          to: "0.4.0",
+          at: 1_760_000_000_000,
+          restart: { auto: false, now: 0, afterTurn: 0, failed: 0 },
+        },
+      },
     },
     "update-failed": {
       note: "A failed update shows the updater's error inline with Try Again and Not Now.",

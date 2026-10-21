@@ -39,6 +39,16 @@ export type AcpmuxCompaction = {
 /// acpmux moved the chat onto its fallback harness after a usage limit (a `failover` record).
 export type AcpmuxFailover = { from: string; to: string };
 
+/// acpmux moved the chat to a newly installed agent CLI version (a `harness_updated` record):
+/// `when` it restarts on it (`now`, `after-turn`, `failed`, or `manual`: the setting is off and the
+/// chat offers Restart Chat).
+export type AcpmuxHarnessUpdated = {
+  name?: string;
+  from?: string;
+  to: string;
+  when: "now" | "after-turn" | "failed" | "manual";
+};
+
 /// A message to this chat that acpmux holds while its pair is paused (`agent_pair_held`).
 export type AcpmuxHeldMessage = { promptId: string; text: string };
 
@@ -99,6 +109,8 @@ export type AcpmuxRow = {
   compaction?: AcpmuxCompaction;
   /// A failover row's harnesses.
   failover?: AcpmuxFailover;
+  /// A harness update receipt's versions.
+  harnessUpdated?: AcpmuxHarnessUpdated;
   /// An agent pair row's pause (conversation/AgentPairNote.tsx).
   agentPair?: AcpmuxAgentPair;
   /// A session start row's agent, version, model, route and folder.
@@ -585,6 +597,7 @@ function fallbackRowHeight(row: AcpmuxRow, width: number): number {
     row.kind === "backgroundTask" ||
     row.kind === "compaction" ||
     row.kind === "failover" ||
+    row.kind === "harnessUpdated" ||
     row.kind === "plan" ||
     row.kind === "typing"
   )

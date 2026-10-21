@@ -19,6 +19,32 @@ const update: UpdateOffer = {
   skip: () => undefined,
 };
 
+/// The same offer with what its pending versions bring (`_acpmux/harness/changelog`).
+const updateWithNotes: UpdateOffer = {
+  ...update,
+  changelog: async () => ({
+    source: "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md",
+    entries: [
+      {
+        version: "2.2.0",
+        date: "2026-10-18",
+        items: [
+          "Added `/rewind` to go back to an earlier point in the chat",
+          "Hooks can now block a tool call with a reason the model sees",
+          "Fixed a crash when a hook printed invalid JSON on a long line",
+          "Faster startup in large repositories",
+          "Improved `/status` output",
+        ],
+      },
+      { version: "2.1.6", date: "2026-10-15", items: ["Fixed MCP servers reconnecting in a loop after sleep"] },
+      {
+        version: "2.1.5",
+        items: ["Background tasks keep running when the terminal closes", "Fixed `--resume` picking the wrong session"],
+      },
+    ],
+  }),
+};
+
 const catalog: ModelPickerProps["catalog"] = [
   {
     id: "claude",
@@ -190,6 +216,9 @@ export default componentEntry<GalleryProps>({
     "agent-session/acpmux/QuickModelMenu.tsx#QuickModelMenu",
     "ui/ScrollArea.tsx#ScrollArea",
     "agent-session/acpmux/HarnessHealthNotice.tsx#UpdateOfferContext",
+    "agent-session/acpmux/UpdateOfferRow.tsx#UpdateOfferRow",
+    "agent-session/acpmux/ChangelogCard.tsx#ChangelogCard",
+    "agent-session/acpmux/UpdateNotes.tsx#UpdateNotes",
   ],
   styles: () => Promise.all([import("./styles.css"), import("./modelPicker.css")]),
   load: () =>
@@ -254,6 +283,15 @@ export default componentEntry<GalleryProps>({
       play: openQuick,
     },
     "quick-menu": { props: quick, play: openQuick },
+    // The compact menu's What's New submenu: the pending versions' changelog beside Update.
+    "quick-menu-whats-new": {
+      props: { ...quick, update: updateWithNotes },
+      play: async (ctx) => {
+        await openQuick(ctx);
+        await ctx.hover({ selector: ".acpmux-quick-notes" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-quick-notes-body .acpmux-changelog") !== null);
+      },
+    },
     // The rail's Codex tab: Codex's models in place; Effort and Account stay with the chat's harness.
     "quick-menu-rail": {
       props: quick,
@@ -296,6 +334,24 @@ export default componentEntry<GalleryProps>({
       play: async (ctx) => {
         await ctx.click({ role: "button", name: "Model" });
         await ctx.waitFor(() => ctx.document.querySelector(".acpmux-mp-update") !== null);
+      },
+    },
+    // Resting on the offer's text shows what the pending versions bring: a compact card.
+    "update-preview": {
+      props: { ...base, update: updateWithNotes },
+      play: async (ctx) => {
+        await ctx.click({ role: "button", name: "Model" });
+        await ctx.hover({ selector: ".acpmux-mp-update-notes" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-changelog-card .acpmux-changelog") !== null);
+      },
+    },
+    // A click opens the whole changelog inline above the row, with the full changelog's link.
+    "update-expanded": {
+      props: { ...base, update: updateWithNotes },
+      play: async (ctx) => {
+        await ctx.click({ role: "button", name: "Model" });
+        await ctx.click({ selector: ".acpmux-mp-update-notes" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-mp-changelog .acpmux-changelog-link") !== null);
       },
     },
     "numeric-search": {
