@@ -674,7 +674,8 @@ impl Hub {
             let handoff = session.input_handoff.clone().lock_owned().await;
             // The chat may be older than Claude's retention: its kept transcript (claude_keep.rs).
             if is_claude {
-                self.restore_claude_transcript(session, homes.claude.clone(), sid.clone()).await;
+                self.restore_claude_transcript(session, homes.claude.clone(), sid.clone(), true)
+                    .await;
             }
             let copy = match turn_cut {
                 Some(crate::config::TurnCut::Codex) => {
