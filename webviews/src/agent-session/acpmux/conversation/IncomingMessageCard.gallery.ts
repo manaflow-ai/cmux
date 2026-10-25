@@ -11,6 +11,7 @@
 import { agentPaneEntry, type ChipHostFixture } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
+import { translate } from "../i18n";
 import { sampleChart, sampleDiagram, sampleGradient } from "../mockFixture";
 
 const message = (
@@ -176,9 +177,14 @@ const actionsClear =
     else await ctx.focus({ selector: `${selector} .acpmux-row__copy` });
     const actions = row()!.querySelector<HTMLElement>(".cv-received-actions")!;
     await ctx.waitFor(() => getComputedStyle(actions).opacity === "1", { capMs: 1500 });
+    // The line's own Copy (MessageActions.tsx MessageCopy): a button of the action row named as it
+    // names it, outside Retry's split and apart from Pin; the row's floating Copy is not in this row.
+    const copy = [...actions.querySelectorAll<HTMLElement>(`:scope > button[aria-label="${translate("turn.copy")}"]`)];
+    if (copy.length !== 1 || !copy[0]!.getBoundingClientRect().width)
+      throw new Error("the line's actions have no Copy of their own");
     for (const [name, part] of [
-      ["Copy", "button[aria-label]"],
-      ["Retry", ".cv-message-retry"],
+      ["Retry", ".cv-message-retry > button:not(.cv-turn-retry-menu)"],
+      ["Retry's model menu", ".cv-message-retry .cv-turn-retry-menu"],
       ["Pin", ".cv-message-pin"],
     ] as const)
       if (!actions.querySelector<HTMLElement>(part)?.getBoundingClientRect().width)
