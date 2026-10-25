@@ -318,6 +318,29 @@ struct ChatDraftAttachmentsTests {
         #expect(kept.first?.data.flatMap { Data(base64Encoded: $0) } == Self.screenshot(2))
     }
 
+    /// The save keeps the latest of two chips with one id, so the latest's mark is the one kept:
+    /// the first mark goes and the latest picture stays where it was, never moved to the first mark.
+    @Test func aDuplicateIdKeepsTheLatestChipAtItsOwnMark() async throws {
+        let directory = try Self.directory()
+        defer {
+            AgentPaneDraftAttachments.shared = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+        AgentPaneDraftAttachments.shared = AgentPaneDraftAttachments(directory: directory)
+        let first = Chip(id: "same", kind: "image", name: "first.png", mimeType: "image/png", size: 3,
+                         data: Data([1, 1, 1]).base64EncodedString())
+        let latest = Chip(id: "same", kind: "image", name: "latest.png", mimeType: "image/png", size: 3,
+                          data: Data([2, 2, 2]).base64EncodedString())
+        let draft = AgentPaneDraft(text: "L\u{FFFC}M\u{FFFC}R", attachments: [first, latest])
+        #expect(try await Self.keep(draft, for: "duplicate-marks") == ["same"])
+
+        let restored = try await Self.ordered("duplicate-marks")
+        #expect(restored.text == "LM\u{FFFC}R")
+        #expect(restored.attachments.count == 1)
+        #expect(restored.attachments.first?.name == "latest.png")
+        #expect(restored.attachments.first?.data.flatMap { Data(base64Encoded: $0) } == Data([2, 2, 2]))
+    }
+
     @Test func aChatPastItsCapKeepsNothingAndBadCallsAreRefused() async throws {
         let directory = try Self.directory()
         defer {
