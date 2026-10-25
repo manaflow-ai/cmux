@@ -216,3 +216,69 @@ test("the person's U+FFFC just before a word and an attachment stays their text"
   expect(handle.current!.value()).toBe(draft);
   for (const markdown of changes) expect(markdown).toBe(draft);
 });
+
+// Review (Astra): a paste the surface left to the field went in as plain text and the editor then
+// read its token-shaped text as an attachment, though no node was pasted.
+test("pasted text shaped like an attachment's token stays text", async () => {
+  const text = `see ${inlineToken("one")} here`;
+  const changes: string[] = [];
+  const editor = await render(() => {}, {
+    value: "",
+    onChange: (markdown) => changes.push(markdown),
+    onBeforeInput: () => false,
+    isInlineAttachment: (id) => id === "one",
+  });
+  // The field's own paste path, as the clipboard's plain text and as a page's rich text.
+  act(() => handle.current!.pasteText(text));
+  paste(editor, { "text/plain": text, "text/html": `<b>${text}</b>` });
+  await settle();
+  expect(changes.length).toBeGreaterThan(0);
+  expect(editor.querySelector("[data-inline-attachment]")).toBeNull();
+  expect(editor.textContent).toBe(text + text);
+  // Undo and redo bring the text back as it was pasted.
+  act(() => handle.current!.undo());
+  act(() => handle.current!.redo());
+  await settle();
+  expect(editor.querySelector("[data-inline-attachment]")).toBeNull();
+  expect(editor.textContent).toBe(text + text);
+});
+
+// Review (Astra): a value cleared while the editor was still being made was dropped (an empty value
+// was never applied), so the editor came up with the old draft and `onReady` read it.
+test("a value cleared before the editor is made is the editor's document", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { MarkdownField } = await import("../src/agent-session/acpmux/MarkdownField");
+  root ??= createRoot(host);
+  const ready: string[] = [];
+  const changes: string[] = [];
+  const field = (value: string) => (
+    <MarkdownField
+      ref={handle}
+      value={value}
+      onChange={(markdown) => changes.push(markdown)}
+      onInlineViews={() => {}}
+      onReady={() => ready.push(handle.current!.value())}
+    />
+  );
+  act(() => root!.render(field(DRAFT)));
+  // Clear once the editor has drawn its first document, before it is made.
+  for (let turn = 0; turn < 2000 && !document.querySelector(".acpmux-md-field .acpmux-md"); turn++)
+    await (turn % 50 === 49 ? new Promise((resolve) => setTimeout(resolve, 0)) : Promise.resolve());
+  expect(ready).toEqual([]);
+  act(() => root!.render(field("")));
+  for (let turn = 0; turn < 200 && ready.length === 0; turn++) await settle();
+  expect(ready).toEqual([""]);
+  const editor = document.querySelector<HTMLElement>(".acpmux-md-field .acpmux-md")!;
+  expect(editor.textContent).toBe("");
+  expect(editor.querySelector("[data-inline-attachment]")).toBeNull();
+  expect(handle.current!.value()).toBe("");
+  expect(changes).toEqual([]);
+});
+
+test("undo after a draft is read back leaves its attachment placed", async () => {
+  const editor = await render(() => {});
+  act(() => handle.current!.undo());
+  await settle();
+  expect(editor.querySelector("[data-inline-attachment]")?.getAttribute("data-inline-attachment")).toBe("word");
+  expect(editor.textContent).toBe("see  here");
+});
