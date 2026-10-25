@@ -8,7 +8,13 @@
 // the text's order.
 import { type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { type ComposerAttachment, type DroppedKind, inlineTokenIds, orderedByMarks } from "../attachments";
+import {
+  inlineCopyParent,
+  inlineTokenIds,
+  orderedByMarks,
+  type ComposerAttachment,
+  type DroppedKind,
+} from "../attachments";
 import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { Spinner } from "../conversation/icons";
 import { useT } from "../i18n";
@@ -54,6 +60,9 @@ export function useInlineAttachments(options: Options) {
   const removed = useRef(new Map<string, ComposerAttachment>());
   /// Placeholders this composer placed in the text, until each is a chip or gone.
   const placed = useRef(new Set<string>());
+  /// Whether the editor is made (MarkdownField `onReady`); before it, a place it refused waits in `waiting`.
+  const ready = useRef(false);
+  const waiting = useRef<string[]>([]);
   const [views, setViews] = useState<ReadonlyMap<string, HTMLElement>>(() => new Map());
 
   // A value from outside (a chat's own draft, a send's clear) is not an edit: nothing is removed
@@ -87,7 +96,42 @@ export function useInlineAttachments(options: Options) {
       const ids = chips.map((chip) => chip.id);
       if (!ids.length || !placing()) return;
       for (const id of ids) placed.current.add(id);
-      if (!field.current?.insertInline(ids)) for (const id of ids) placed.current.delete(id);
+      if (field.current?.insertInline(ids)) return;
+      for (const id of ids) placed.current.delete(id);
+      // Before the editor is made nothing can go in: it goes in at the caret once it is (`onReady`).
+      if (!ready.current) waiting.current.push(...ids);
+    },
+    /// The field's editor is made (MarkdownField `onReady`): what was placed before it goes in now.
+    onReady() {
+      if (ready.current) return;
+      ready.current = true;
+      const { pending } = live.current;
+      // Only the ones still loading or attached: a chip cancelled meanwhile has no place to take.
+      const ids = waiting.current.filter(
+        (id) =>
+          pending.some((chip) => chip.id === id) || live.current.attachmentsRef.current.some((each) => each.id === id),
+      );
+      waiting.current = [];
+      if (!ids.length) return;
+      for (const id of ids) placed.current.add(id);
+      if (!live.current.field.current?.insertInline(ids)) for (const id of ids) placed.current.delete(id);
+    },
+    /// Whether a token's `id` names an attachment of this draft (MarkdownField `isInlineAttachment`),
+    /// so a word the person wrote between two U+FFFC stays their text: one staged or loading, one
+    /// taken out that an undo may bring back, or a copy (inlineCopyParent) of any of those, through
+    /// its copies. O(attachments) per id; nothing reads the transcript.
+    isAttachment(id: string) {
+      const { attachmentsRef, pending } = live.current;
+      for (let candidate: string | undefined = id; candidate; candidate = inlineCopyParent(candidate)) {
+        const known = candidate;
+        if (
+          removed.current.has(known) ||
+          attachmentsRef.current.some((attachment) => attachment.id === known) ||
+          pending.some((chip) => chip.id === known)
+        )
+          return true;
+      }
+      return false;
     },
     /// The prompt changed by an edit (MarkdownField `onChange`), to `markdown`.
     edited(markdown: string) {
@@ -109,12 +153,11 @@ export function useInlineAttachments(options: Options) {
           if (next.some((attachment) => attachment.id === id)) continue;
           // Undo, or a cut pasted back: the same attachment. A copy pasted beside its original: a
           // copy of it under the node's own id.
-          const root = id.split("~")[0]!;
-          const source =
-            removed.current.get(id) ??
-            next.find((attachment) => attachment.id === root) ??
-            removed.current.get(root) ??
-            next.find((attachment) => attachment.id.split("~")[0] === root);
+          let source: ComposerAttachment | undefined;
+          for (let candidate: string | undefined = id; candidate; candidate = inlineCopyParent(candidate)) {
+            source = removed.current.get(candidate) ?? next.find((attachment) => attachment.id === candidate);
+            if (source) break;
+          }
           if (source) next = [...next, { ...source, id }];
         }
         return orderedByMarks(next, now);
@@ -192,7 +235,15 @@ function InlineChip({
   const openImage = useContext(ImageViewerContext);
   const [thumb, setThumb] = useState(() => keptThumb(id));
   useEffect(() => {
-    if (!thumb && attachment) setThumb(keptThumb(attachment.id.split("~")[0]!) ?? keptThumb(attachment.id));
+    if (!thumb && attachment) {
+      let candidate: string | undefined = attachment.id;
+      let preview: ReturnType<typeof keptThumb>;
+      while (candidate && !preview) {
+        preview = keptThumb(candidate);
+        candidate = inlineCopyParent(candidate);
+      }
+      if (preview) setThumb(preview);
+    }
   }, [attachment, thumb]);
   // A node whose attachment is not here (yet: a chat's kept chips still on their way) draws nothing.
   if (!attachment && !pending) return null;
