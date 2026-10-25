@@ -389,8 +389,10 @@ public final class AgentPaneDraftAttachments {
         guard !original.isEmpty else { return text }
         var restoredIndices: [Int] = []
         var used = Set<Int>()
+        // The latest chip of an id is the one kept (AgentPaneAttachmentFiles.moveOut), so it keeps
+        // the latest unused mark of that id; an earlier duplicate's mark goes.
         for attachment in restored {
-            guard let index = original.indices.first(where: { !used.contains($0) && original[$0].id == attachment.id }) else {
+            guard let index = original.indices.last(where: { !used.contains($0) && original[$0].id == attachment.id }) else {
                 continue
             }
             used.insert(index)
