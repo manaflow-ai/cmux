@@ -146,4 +146,59 @@ await requireBrowserLane("agent-pane-attach-reorder.test.ts", async () => {
     expect(await order(page)).toEqual(["300", "400", "500"]);
     await page.close();
   });
+
+  /// Drags staged chip `from` to just inside chip `to`'s right edge, pressing at `grab` (its middle).
+  async function drag(page: Page, from: number, to: number, grab?: { x: number; y: number }) {
+    const chips = page.locator(".acpmux-attachment-image");
+    const start = (await chips.nth(from).boundingBox())!;
+    const end = (await chips.nth(to).boundingBox())!;
+    const x = grab?.x ?? start.x + start.width / 2;
+    const y = grab?.y ?? start.y + start.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 10, y, { steps: 3 });
+    await page.mouse.move(end.x + end.width - 4, y, { steps: 12 });
+    await page.mouse.up();
+  }
+
+  test("the prompt sends its images in the order they were dragged into", async () => {
+    const page = await newChat();
+    // What the page asks the in-page acpmux: the same module instance the app imported.
+    await page.evaluate(async () => {
+      const { MockAcpmuxSocket } = await import(/* @vite-ignore */ `${location.origin}/mock.ts`);
+      const sent: unknown[] = [];
+      const send = MockAcpmuxSocket.prototype.send;
+      MockAcpmuxSocket.prototype.send = function (this: unknown, raw: string) {
+        const message = JSON.parse(raw);
+        if (message.method === "session/prompt") sent.push(message.params);
+        return send.call(this, raw);
+      };
+      Object.assign(window, { sentPrompts: sent });
+    });
+    await staged(page);
+    await drag(page, 0, 2);
+    expect(await order(page)).toEqual(["400", "500", "300"]);
+    await page.locator(".acpmux-composer-prompt [contenteditable]").click();
+    await page.keyboard.type("in this order");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).sentPrompts.length === 1);
+    const images = await page.evaluate(() =>
+      ((window as any).sentPrompts[0].prompt as { type: string; name?: string }[])
+        .filter((block) => block.type === "image")
+        .map((block) => block.name),
+    );
+    expect(images).toEqual(["Shot 400.png", "Shot 500.png", "Shot 300.png"]);
+    await page.close();
+  });
+
+  test("a drag that starts on a chip's × moves it and removes nothing", async () => {
+    const page = await newChat();
+    await staged(page);
+    const chip = page.locator(".acpmux-attachment-image").nth(0);
+    await chip.hover();
+    const remove = (await chip.locator(".acpmux-attachment-remove").boundingBox())!;
+    await drag(page, 0, 2, { x: remove.x + remove.width / 2, y: remove.y + remove.height / 2 });
+    expect(await order(page)).toEqual(["400", "500", "300"]);
+    await page.close();
+  });
 });
