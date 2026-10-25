@@ -33,7 +33,7 @@ export const inlineAttachmentNode = $node(INLINE_NODE, () => ({
   attrs: { id: { default: "" } },
   parseDOM: [{ tag: "span[data-inline-attachment]", getAttrs: (dom) => ({ id: dom.dataset.inlineAttachment ?? "" }) }],
   toDOM: (node) => ["span", { "data-inline-attachment": node.attrs.id as string }],
-  // Read from the text's tokens after parsing (`inlinePlugin`): markdown has no syntax for it.
+  // Read from the text's tokens after parsing (`placeTokensIn`): markdown has no syntax for it.
   parseMarkdown: { match: () => false, runner: () => {} },
   toMarkdown: {
     match: (node) => node.type.name === INLINE_NODE,
@@ -56,14 +56,6 @@ function holds(content: Fragment, test: (node: ProseNode) => boolean): boolean {
   return found;
 }
 
-/// Whether an edit may have brought a placed attachment in, as a node or as its token's text (a
-/// value set from outside): what `normalize` looks at.
-const sliceMayPlace = (slice: Slice) =>
-  holds(
-    slice.content,
-    (node) => node.type.name === INLINE_NODE || (node.isText && node.text!.includes(INLINE_ATTACHMENT_MARK)),
-  );
-
 /// Whether a paste carries a placed attachment's own node: a copy of the prompt's text with one in
 /// it. A U+FFFC in other copied text (a page's bold run) is only text, and pastes as text.
 export const sliceHoldsInline = (slice: Slice) => holds(slice.content, (node) => node.type.name === INLINE_NODE);
@@ -78,15 +70,16 @@ function inlineNodes(doc: ProseNode): { id: string; pos: number }[] {
   return found;
 }
 
-/// A transaction turning each token in `state`'s text into its node, read against `known`;
-/// undefined where the editor has no such node. A token of an id the composer does not have is a
-/// node too, drawing nothing: the prompt sends it as nothing (attachments.ts placeInline).
-function tokensToNodes(state: EditorState, known: InlineKnown): Transaction | undefined {
-  const type = state.schema.nodes[INLINE_NODE];
-  if (!type) return undefined;
-  const tr = state.tr;
+/// `tr` with each token in its document's text turned into its node, read against `known`. A token
+/// of an id the composer does not have is a node too, drawing nothing: the prompt sends it as
+/// nothing (attachments.ts placeInline). Only a value set from the composer's side (the draft, a
+/// value from outside, MarkdownField.tsx setDocument) is read so: token text that was typed or
+/// pasted stays text, and undo and redo bring back nodes, never tokens.
+export function placeTokensIn(tr: Transaction, known: InlineKnown): Transaction {
+  const type = tr.doc.type.schema.nodes[INLINE_NODE];
+  if (!type) return tr;
   const tokens: { from: number; to: number; id: string }[] = [];
-  state.doc.descendants((node, pos, parent) => {
+  tr.doc.descendants((node, pos, parent) => {
     if (!node.isText || !node.text!.includes(INLINE_ATTACHMENT_MARK) || parent?.type.spec.code) return;
     for (const span of inlineTokenSpans(node.text!, known))
       tokens.push({ from: pos + span.from, to: pos + span.to, id: span.id });
@@ -95,24 +88,18 @@ function tokensToNodes(state: EditorState, known: InlineKnown): Transaction | un
   return tr;
 }
 
-/// After an edit that brought in placed attachments (a value set from outside, a paste, an undo):
-/// each token in the text becomes its node, and a second node of an id already in the prompt (a
-/// copy pasted beside its original) gets a copy's id, the original keeping its own.
-function normalize(
-  transactions: readonly Transaction[],
-  previous: EditorState,
-  state: EditorState,
-  known: InlineKnown,
-) {
+/// After an edit that brought in placed attachments' nodes (a value set from outside, a paste of the
+/// prompt's own copy, an undo): a second node of an id already in the prompt (a copy pasted beside
+/// its original) gets a copy's id, the original keeping its own.
+function normalize(transactions: readonly Transaction[], previous: EditorState, state: EditorState) {
   const brought = transactions.some((tr) =>
     tr.steps.some((step) => {
       const slice = (step as { slice?: Slice }).slice;
-      return slice ? sliceMayPlace(slice) : false;
+      return slice ? sliceHoldsInline(slice) : false;
     }),
   );
   if (!brought) return null;
-  const tr = tokensToNodes(state, known);
-  if (!tr) return null;
+  const tr = state.tr;
   // Where each id held before the edit is now: that node keeps it.
   const kept = new Map<string, number>();
   const mapped = (pos: number) => {
@@ -152,23 +139,14 @@ function nodeView(node: ProseNode, view: EditorView, views: InlineViews): NodeVi
   };
 }
 
-export function inlinePlugin(views: InlineViews, known: InlineKnown) {
+export function inlinePlugin(views: InlineViews) {
   return $prose(
     () =>
       new Plugin({
         props: { nodeViews: { [INLINE_NODE]: (node, view) => nodeView(node, view, views) } },
-        appendTransaction: (transactions, previous, state) => normalize(transactions, previous, state, known),
+        appendTransaction: (transactions, previous, state) => normalize(transactions, previous, state),
       }),
   );
-}
-
-/// The editor's first content (a draft read back: a chat reopened, a relaunch) comes in with no
-/// transaction: its tokens become their nodes here, outside undo's history. The field calls it once
-/// its editor is made (MarkdownField.tsx), so the change reads back as the same draft; a dispatch
-/// any sooner was read with no editor to write it, as an empty prompt.
-export function placeTokens(view: EditorView, known: InlineKnown) {
-  const tr = tokensToNodes(view.state, known);
-  if (tr?.docChanged) view.dispatch(tr.setMeta("addToHistory", false));
 }
 
 /// Places attachments `ids` at the selection, the caret after them; false where they cannot go (a

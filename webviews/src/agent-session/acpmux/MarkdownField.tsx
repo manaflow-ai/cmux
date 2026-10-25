@@ -11,7 +11,7 @@ import {
   inlinePlugin,
   insertInline,
   orderInline,
-  placeTokens,
+  placeTokensIn,
   removeInline,
   sliceHoldsInline,
 } from "./composer/inlineNode";
@@ -22,6 +22,7 @@ import {
   defaultValueCtx,
   editorViewCtx,
   editorViewOptionsCtx,
+  parserCtx,
   remarkCtx,
   remarkStringifyOptionsCtx,
   rootCtx,
@@ -35,7 +36,7 @@ import { redo, redoDepth, undo, undoDepth } from "@milkdown/kit/prose/history";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { splitListItem } from "@milkdown/kit/prose/schema-list";
 import { type EditorState, Plugin, Selection, TextSelection } from "@milkdown/kit/prose/state";
-import { Fragment, type Node as ProseNode, type Slice } from "@milkdown/kit/prose/model";
+import { Fragment, type Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
 import { $prose, getMarkdown, replaceAll } from "@milkdown/kit/utils";
@@ -136,8 +137,8 @@ export type MarkdownFieldProps = {
   onInlineViews?(views: ReadonlyMap<string, HTMLElement>): void;
   /// Whether `id` is one of the composer's attachments: the draft's tokens are read against it
   /// (composer/inlineNode.ts InlineKnown), so a U+FFFC the person wrote just before a word and an
-  /// attachment stays their text. Read when tokens become nodes (the editor made, a value set, a
-  /// paste, an undo); unset, every token-shaped run is taken for an attachment.
+  /// attachment stays their text. Read when a value's tokens become nodes (the editor made, a value
+  /// set from outside, `type`); unset, every token-shaped run is taken for an attachment.
   isInlineAttachment?(id: string): boolean;
   /// The surface's own key handling, which runs before the editor's keys (the omnibar word rules).
   plugins?: Plugin[];
@@ -484,6 +485,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     },
   });
   const inlineKnown = (id: string) => latest.current.isInlineAttachment?.(id) ?? true;
+  // Whether this field's editor was made with placed attachments (`placesInline` in `mount`).
+  const inlineOn = useRef(false);
 
   const mount = useCallback((root: HTMLDivElement | null) => {
     if (!root) return;
@@ -491,6 +494,10 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     // Placed attachments only in a field made with a place to draw them (`onInlineViews`): the
     // composer's, in either attachment view, so the view's switch never remakes the editor.
     const placesInline = latest.current.onInlineViews !== undefined;
+    inlineOn.current = placesInline;
+    // The value the editor's first document was made from: one given after it (a send cleared the
+    // draft while the editor was still being made) is applied once it is made, empty too.
+    let madeFrom: string | undefined;
     // A paste shows its end, the caret right after it (Leo 2026-10-20, as in Claude Code desktop).
     // Milkdown's clipboard plugin dispatches the paste without asking ProseMirror to scroll, so a
     // long paste left the field (it scrolls past eight lines) at the top. Set while a paste the
@@ -773,7 +780,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     void Editor.make()
       .config((ctx) => {
         ctx.set(rootCtx, root);
-        ctx.set(defaultValueCtx, known.current);
+        madeFrom = known.current;
+        ctx.set(defaultValueCtx, madeFrom);
         ctx.update(remarkStringifyOptionsCtx, (options) => ({
           ...options,
           bullet: "-" as const,
@@ -800,7 +808,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       .use(gfm)
       .use(history)
       .use(clipboard)
-      .use(placesInline ? [inlineAttachmentNode, inlinePlugin(inline.current, inlineKnown)] : [])
+      .use(placesInline ? [inlineAttachmentNode, inlinePlugin(inline.current)] : [])
       .create()
       .then((made) => {
         if (disposed) {
@@ -810,8 +818,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         editor.current = made;
         view.current = made.ctx.get(editorViewCtx);
         remark.current = made.ctx.get(remarkCtx);
-        if (known.current) setDocument(known.current);
-        if (placesInline) placeTokens(view.current, inlineKnown);
+        if (known.current || known.current !== madeFrom) setDocument(known.current, false);
         showPlaceholder(known.current);
         applyAttributes();
         if (pendingFocus.current) view.current.focus();
@@ -831,8 +838,21 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   /// so they go back where the caret goes. It drops a blank line at its end too: after a block
   /// that is not a paragraph (a quote put in for the reply), an empty paragraph takes the caret,
   /// so typing goes on below the block, not inside it.
-  const setDocument = (markdown: string) => {
-    editor.current?.action(replaceAll(markdown));
+  const setDocument = (markdown: string, undoable = true) => {
+    // A field with placed attachments reads the value's tokens as their nodes in the same edit
+    // (composer/inlineNode.ts placeTokensIn): undo and redo bring back nodes, and token text typed
+    // or pasted is never read so. The editor's first document (`undoable` false) is not an edit to
+    // undo: undo would bring back the tokens it was made with as text.
+    if (inlineOn.current)
+      editor.current?.action((ctx) => {
+        const parsed = ctx.get(parserCtx)(markdown);
+        const current = ctx.get(editorViewCtx);
+        if (!parsed) return;
+        const { tr, doc } = current.state;
+        tr.replace(0, doc.content.size, new Slice(parsed.content, 0, 0));
+        current.dispatch(placeTokensIn(tr, inlineKnown).setMeta("addToHistory", undoable));
+      });
+    else editor.current?.action(replaceAll(markdown));
     const current = view.current;
     if (!current) return;
     const tail = /[ \t]+$/.exec(markdown)?.[0];
