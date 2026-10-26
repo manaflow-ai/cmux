@@ -237,7 +237,7 @@ export function ReadReceipt({ row }: { row: AcpmuxRow }) {
 /// (`prompt`, as the agent got it) again. Under a prompt it shows on every one, as Claude's; at the
 /// end of another agent's message only on the last ended turn's (VirtualTranscript marks that row
 /// `data-retryable`; conversation.css).
-export function PromptRetry({ rowId, prompt }: { rowId: string; prompt: string }) {
+export function PromptRetry({ rowId, prompt, onMenuOpenChange }: { rowId: string; prompt: string; onMenuOpenChange?: (open: boolean) => void }) {
   const t = useT();
   const { retry, retryWith } = useContext(TurnActionsContext);
   if (!retry || !prompt) return null;
@@ -254,7 +254,7 @@ export function PromptRetry({ rowId, prompt }: { rowId: string; prompt: string }
         <Retry size={ROW_ICON} />
       </button>
       {retryWith && retryWith.models.length > 1 && (
-        <RetryModelMenu retryWith={retryWith} onPick={(model) => retryWith.retry(rowId, prompt, model)} />
+        <RetryModelMenu retryWith={retryWith} onPick={(model) => retryWith.retry(rowId, prompt, model)} onOpenChange={onMenuOpenChange} />
       )}
     </span>
   );
@@ -263,14 +263,15 @@ export function PromptRetry({ rowId, prompt }: { rowId: string; prompt: string }
 /// The row under a prompt the Chief sent (ChiefPromptBubble): its read receipt, its age, a dot,
 /// Copy and Retry, as under the person's own bubble.
 export function PromptActions({ row, text, pending }: { row: AcpmuxRow; text: string; pending?: ReactNode }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <div className="cv-user__actions">
+    <div className="cv-user__actions" data-hover-menu-open={menuOpen ? "true" : undefined}>
       {pending}
       <ReadReceipt row={row} />
       <MessageTime at={row.at} className="cv-user__time" />
       <MessageDot />
       <MessageCopy text={text} />
-      <PromptRetry rowId={row.id} prompt={row.resend ?? row.text ?? ""} />
+      <PromptRetry rowId={row.id} prompt={row.resend ?? row.text ?? ""} onMenuOpenChange={setMenuOpen} />
     </div>
   );
 }
@@ -288,11 +289,12 @@ export function SentActions({ text }: { text: string }) {
 /// The row at the end of another agent's message line (IncomingMessageCard.tsx IncomingMessageLine):
 /// its age, Copy, Retry and Pin. No read receipt: the message is the agent's to read.
 export function ReceivedActions({ row, text }: { row: AcpmuxRow; text: string }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <span className="cv-received-actions">
+    <span className="cv-received-actions" data-hover-menu-open={menuOpen ? "true" : undefined}>
       <MessageTime at={row.at} className="cv-user__time" />
       <MessageCopy text={text} />
-      <PromptRetry rowId={row.id} prompt={row.resend ?? row.text ?? ""} />
+      <PromptRetry rowId={row.id} prompt={row.resend ?? row.text ?? ""} onMenuOpenChange={setMenuOpen} />
       <PinButton rowId={row.id} />
     </span>
   );

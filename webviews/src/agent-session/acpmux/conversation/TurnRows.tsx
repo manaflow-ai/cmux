@@ -271,6 +271,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   // prompt row takes the button away first). A chat without the action (View Only, disconnected)
   // draws no Continue, so its footer is empty or not as it would be without one.
   const [resuming, setResuming] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   // A failure reads as the turn's answer does: its own block above the footer row, never squeezed
   // into it (Codex, Claude desktop). The row is one quiet line under the answer's left edge; it
   // shows on hover or keyboard focus, and always for a failed turn (VirtualTranscript marks the
@@ -312,7 +313,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
             <ArrowRight size={ROW_ICON} aria-hidden="true" />
           </button>
         )}
-        <span className="cv-turn-action-group">
+        <span className="cv-turn-action-group" data-hover-menu-open={menuOpen ? "true" : undefined}>
           {text && <MessageCopy text={text} />}
           {failed && retry && prompt && (
             <button
@@ -329,6 +330,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
             <RetryModelMenu
               retryWith={retryWith}
               onPick={(model) => retryWith.retry(row.retryRowId ?? "", prompt, model)}
+              onOpenChange={setMenuOpen}
             />
           )}
           {fork && seq !== undefined && (forkAny || seq === forkSeq) && (

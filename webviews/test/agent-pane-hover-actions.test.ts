@@ -28,6 +28,7 @@ await requireBrowserLane("agent-pane-hover-actions.test.ts", async () => {
     browser = await chromium.launch({ headless: true });
     await warmGalleryFrame(vite, "agent-pane.incoming-message", { browser, params: { variant: "hover-actions" } });
     await warmGalleryFrame(vite, "agent-pane.user-bubble", { browser, params: { variant: "hover-actions" } });
+    await warmGalleryFrame(vite, "agent-pane.retry-model-menu", { browser, params: { variant: "open" } });
   });
   afterAll(async () => {
     await browser?.close();
@@ -77,6 +78,21 @@ await requireBrowserLane("agent-pane-hover-actions.test.ts", async () => {
     expect(edges[0]).not.toBeNull();
     expect(edges[1]).not.toBeNull();
     expect(Math.abs(edges[0]!.x + edges[0]!.width - (edges[1]!.x + edges[1]!.width))).toBeLessThanOrEqual(1);
+    await page.close();
+  });
+
+  test("an open retry menu keeps its toolbar visible after the pointer leaves", async () => {
+    const port = (vite!.httpServer!.address() as { port: number }).port;
+    const page = await browser!.newPage({ viewport: { width: 1200, height: 700 } });
+    await page.goto(`http://127.0.0.1:${port}${galleryFrame("agent-pane.retry-model-menu", { variant: "open" })}`);
+    const fixture = page.locator("[data-hover-action-fixture]");
+    const actions = fixture.locator(".cv-user__actions");
+    await page.locator('[role="menu"]').waitFor();
+    await page.mouse.move(4, 4);
+    expect(await actions.evaluate((node) => getComputedStyle(node).opacity)).toBe("1");
+    await page.keyboard.press("Escape");
+    await page.mouse.move(4, 4);
+    expect(await actions.evaluate((node) => getComputedStyle(node).opacity)).toBe("0");
     await page.close();
   });
 });

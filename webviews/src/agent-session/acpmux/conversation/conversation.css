@@ -611,6 +611,7 @@
 }
 .cv-user:hover .cv-user__actions,
 .cv-user__actions:focus-within,
+.cv-user__actions[data-hover-menu-open="true"],
 .cv-user__actions--versions {
   opacity: 1;
 }
@@ -630,7 +631,8 @@
   opacity: 0;
 }
 .cv-received:hover .cv-received-actions,
-.cv-received-actions:focus-within {
+.cv-received-actions:focus-within,
+.cv-received-actions[data-hover-menu-open="true"] {
   opacity: 1;
 }
 /* Retry sends a prompt again: under every prompt (Leo's spec, as Claude's), at the end of another
@@ -1246,7 +1248,8 @@ pre.cv-math-source {
 }
 /* Not on hover: a prompt has Copy under its bubble and an answer in its turn's footer, so a hover
    showed two or three Copy buttons per turn. Keyboard focus and a selected range still show it. */
-.acpmux-row:focus-within .acpmux-row__copy,
+.acpmux-row:focus-visible .acpmux-row__copy,
+.acpmux-row .acpmux-row__copy:focus-visible,
 .acpmux-row[data-transcript-selected="true"] .acpmux-row__copy {
   opacity: 1;
 }
@@ -2695,6 +2698,7 @@ a.cv-sha:focus-visible {
 .acpmux-turnSummary:focus-visible .cv-turn-actions,
 .acpmux-turnSummary:hover .cv-turn-actions,
 .acpmux-turnSummary .cv-turn-actions:focus-within,
+.acpmux-turnSummary .cv-turn-actions:has([data-hover-menu-open="true"]),
 .acpmux-turnSummary .cv-turn-actions--failed,
 .acpmux-turnSummary .cv-turn-actions--resumable {
   opacity: 1;
