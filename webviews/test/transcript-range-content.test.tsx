@@ -121,16 +121,28 @@ test("keyboard range copy includes a finished answer once", async () => {
 });
 
 // A prompt drawn as the person's bubble has no floating Copy of its own (#24267), and an answer's
-// and its footer's Copy are the turn's, not the range's. Another agent's message, drawn as a line,
-// keeps its floating Copy, which copies the selected range.
+// and its footer's Copy are the turn's, not the range's. A task's result, drawn as a line, keeps its
+// floating Copy, which copies the selected range.
 test("button range copy includes a finished answer once", async () => {
+  const [prompt, answer, end] = completed("one", "Explain retries", "Retry **twice**.");
+  const result: AcpmuxRow = { ...prompt!, received: { offerId: "o1", childSessionId: "c1", title: "Retry lane" } };
+  expect(await copyRange([result, answer!, end!], "one-user", "one-end", "button")).toBe(
+    "Explain retries\n\nRetry **twice**.",
+  );
+});
+
+// Another agent's message has its Copy in its line's own actions, so the row has no floating one
+// (Leo 2026-10-26: "there is a freaking button, but you put it in the wrong spot. And now it
+// overlaps."). The row is still the range's tab stop: arrows extend it and Cmd-C copies it.
+test("a range from another agent's message copies from the keyboard", async () => {
   const [prompt, answer, end] = completed("one", "Explain retries", "Retry **twice**.");
   const message: AcpmuxRow = {
     ...prompt!,
     incoming: { kind: "message", message: { name: "Retry lane", text: "Explain retries", raw: "" } },
   };
-  expect(await copyRange([message, answer!, end!], "one-user", "one-end", "button")).toBe(
-    "Explain retries\n\nRetry **twice**.",
+  expect(await copyRange([message, answer!, end!], "one-user", "one-end")).toBe("Explain retries\n\nRetry **twice**.");
+  await expect(copyRange([message, answer!, end!], "one-user", "one-end", "button")).rejects.toThrow(
+    "no selected row has a floating Copy",
   );
 });
 

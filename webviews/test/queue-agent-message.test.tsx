@@ -209,6 +209,16 @@ test("the received card says when it is read and keeps the queue row's actions i
   expect(host.querySelector(".cv-received__body")?.textContent).toContain("CI is green on #24001");
   expect(host.querySelector(".cv-received__queued")?.textContent).toBe(t("message.readAfterTurn"));
   expect(host.querySelector(".acpmux-queued, .cv-spinner, [data-spinner]")).toBeNull();
+  // The line ends with the note, then its own Copy and the ⋯ menu, in the flow (Leo 2026-10-26: "there
+  // is a freaking button, but you put it in the wrong spot. And now it overlaps.").
+  const line = host.querySelector<HTMLElement>(".cv-received__line")!;
+  const tail = [...line.children].slice(-2);
+  expect(tail[0]!.classList.contains("cv-received__queued")).toBe(true);
+  expect(tail[1]!.classList.contains("cv-received-actions")).toBe(true);
+  const copy = [...line.querySelectorAll<HTMLButtonElement>(`button[aria-label="${t("turn.copy")}"]`)];
+  expect(copy).toHaveLength(1);
+  expect(copy[0]!.parentElement === tail[1]).toBe(true);
+  expect(tail[1]!.lastElementChild?.matches('[data-menu="queued-message"]')).toBe(true);
   await act(async () => host.querySelector<HTMLButtonElement>("button.cv-received__name")!.click());
   expect(calls).toEqual(["open s-1"]);
 

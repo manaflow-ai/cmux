@@ -10,6 +10,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
+import { translate } from "../i18n";
 
 const LANES: [string, string][] = [
   ["composer-caret", "Merged #24210; the caret keeps its place after paste."],
@@ -69,6 +70,70 @@ const pillNote = alternate(
   },
 );
 
+// Leo (2026-10-26), on a waiting message's header: "Why do you still have this bullshit gap between
+// things? ... There is no point in having this, this right side gap area ... there is a freaking
+// button, but you put it in the wrong spot. And now it overlaps." A long sender, the note, then the
+// line's own Copy and its ⋯ menu, at the card's right edge, at a wide and a 300px width.
+const HEADER_ID = "a-header";
+const headerText =
+  "nightly-next freshness: interim findings for (a) and (c), with (b)'s cause found. No single thing is to blame.";
+const headerChat = chat(running, {
+  isWorking: true,
+  queue: [
+    {
+      id: HEADER_ID,
+      prompt: headerText,
+      message: { name: "fanout-infra-lane-with-a-long-name", sessionId: "lane-h", text: headerText, raw: headerText },
+    },
+    own,
+  ],
+});
+/// Shows the header's actions by a hover (`pointer`) or from the keyboard (its own Copy), then checks
+/// it: no floating Copy on the row; exactly one Copy, in the line's own actions; the note, Copy and ⋯
+/// each clear of the others and inside the line, the line's last control at its right edge and the
+/// line's right edge at the card's. Throws otherwise.
+const headerClear =
+  (via: "pointer" | "keyboard", width?: number): Play =>
+  async (ctx) => {
+    const card = () => ctx.document.querySelector<HTMLElement>(`[data-queued-message="${HEADER_ID}"]`);
+    const row = () => card()?.closest<HTMLElement>(".acpmux-row") ?? null;
+    const copyLabel = translate("turn.copy");
+    await ctx.waitFor(() => card()?.querySelector(".cv-received__body"));
+    if (width) Object.assign(row()!.style, { right: "auto", width: `${width}px` });
+    const actions = card()!.querySelector<HTMLElement>(".cv-received__queued-actions")!;
+    if (via === "pointer") await ctx.hover({ selector: `[data-queued-message="${HEADER_ID}"] .cv-received__icon` });
+    else
+      await ctx.focus({
+        selector: `[data-queued-message="${HEADER_ID}"] .cv-received__queued-actions > button[aria-label="${copyLabel}"]`,
+      });
+    await ctx.waitFor(() => getComputedStyle(actions).opacity === "1", { capMs: 1500 });
+    if (row()!.querySelector(".acpmux-row__copy")) throw new Error("the row still has a floating Copy");
+    const copies = [...row()!.querySelectorAll<HTMLElement>(`button[aria-label="${copyLabel}"]`)];
+    if (copies.length !== 1 || copies[0]!.parentElement !== actions)
+      throw new Error(`expected one Copy, in the line's actions; found ${copies.length}`);
+    const line = card()!.querySelector<HTMLElement>(".cv-received__line")!.getBoundingClientRect();
+    const body = card()!.querySelector<HTMLElement>(".cv-received__body")!.getBoundingClientRect();
+    if (Math.abs(line.right - body.right) > 1)
+      throw new Error(`the line ends ${Math.round(body.right - line.right)}px before the card`);
+    const parts = [
+      ["the sender", card()!.querySelector<HTMLElement>(".cv-received__name")!],
+      ["the note", card()!.querySelector<HTMLElement>(".cv-received__queued")!],
+      ["Copy", copies[0]!],
+      ["the ⋯ menu", actions.querySelector<HTMLElement>('[data-menu="queued-message"]')!],
+    ] as const;
+    const boxes = parts.map(([label, element]) => ({ label, box: element.getBoundingClientRect() }));
+    for (const [index, a] of boxes.entries()) {
+      if (!a.box.width) throw new Error(`${a.label} is not drawn`);
+      if (a.box.right > line.right + 0.5 || a.box.left < line.left - 0.5) throw new Error(`${a.label} leaves the line`);
+      for (const b of boxes.slice(index + 1)) {
+        const overlap = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+        if (overlap > 0.5) throw new Error(`${a.label} overlaps ${b.label}`);
+      }
+    }
+    const last = boxes.at(-1)!.box.right;
+    if (last < line.right - 1) throw new Error(`the line keeps ${Math.round(line.right - last)}px empty at its end`);
+  };
+
 export default agentPaneEntry({
   id: "agent-pane.queued-agent-messages",
   title: "Queued messages from other agents",
@@ -110,6 +175,26 @@ export default agentPaneEntry({
         ctx.document.querySelector<HTMLButtonElement>('[data-menu="queued-message"]')!.click();
         await ctx.waitFor(() => ctx.document.querySelectorAll('[role="menuitem"]').length >= 4);
       },
+    },
+    header: {
+      note: "A waiting message with a long sender under the pointer: the sender, Read after this turn, then its own Copy and ⋯ at the card's right edge, none over another, no gap kept at the end.",
+      snapshot: headerChat,
+      play: headerClear("pointer"),
+    },
+    "header-keyboard": {
+      note: "The same header reached from the keyboard (its Copy): the actions show as for a hover.",
+      snapshot: headerChat,
+      play: headerClear("keyboard"),
+    },
+    "header-narrow": {
+      note: "The header in a 300px row: the sender's chip, then the note, give way, so Copy and ⋯ stay whole at the edge.",
+      snapshot: headerChat,
+      play: headerClear("pointer", 300),
+    },
+    "header-narrow-keyboard": {
+      note: "The 300px header reached from the keyboard.",
+      snapshot: headerChat,
+      play: headerClear("keyboard", 300),
     },
     "steer-waiting": {
       note: "A message an agent steered into the running turn that the agent has not read yet: its received card with Read after this step; Send now is in its ⋯ menu. No spinner row.",

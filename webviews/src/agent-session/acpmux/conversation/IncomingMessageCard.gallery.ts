@@ -11,6 +11,7 @@
 import { agentPaneEntry, type ChipHostFixture } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
+import { translate } from "../i18n";
 import { sampleChart, sampleDiagram, sampleGradient } from "../mockFixture";
 
 const message = (
@@ -141,6 +142,82 @@ const inlineName = alternate(
     preview.prepend(bold);
   },
 );
+
+// Leo (2026-10-25), on an auto-resumed chat's received line: "overlapping ui on right side too
+// there's a weird pin button or something with teh commands or whatever". A long sender and a long
+// retryable error as the line, on the last ended turn (so Retry shows), at a wide and a narrow width.
+// A row id acpmux logged (`user-<seq>`), so the message can carry a Pin (promptMarks.ts markSeq).
+const ACTIONS_ROW = "user-90417";
+const retryError =
+  "Your previous turn was cut off by a connection error (stream disconnected before completion: error sending request for url (https://api.anthropic.com/v1/messages)). Check what already finished, then continue.";
+const actionsChat = chat([
+  user("Keep the grid lane going while I'm away", 9),
+  assistant("Started grid-lane-with-a-much-longer-name; it will report here.", 8.5),
+  summary(8.5, { status: "completed" }),
+  user(retryError, 6, {
+    id: ACTIONS_ROW,
+    incoming: message("grid-lane-auto-resume-attempt-2-with-a-long-name", retryError, undefined, "child-5"),
+    untyped: true,
+  }),
+  summary(5.5, { status: "failed", retryRowId: ACTIONS_ROW }),
+]);
+/// The line's actions shown by a hover (`pointer`) or from the keyboard, which reaches its own Copy:
+/// age, Copy, Retry with its model menu, and Pin, each clear of the others and inside the line, the
+/// last one at the line's right edge (no slot kept for a floating Copy: the row has none, Leo
+/// 2026-10-26: "There is no point in having this, this right side gap area"); the preview cut
+/// before them. Retry and its menu are one split control (conversation.css .cv-turn-retry-menu sits
+/// 3px into Retry's empty padding, as in every turn footer), so they are measured as one. Throws otherwise.
+const actionsClear =
+  (via: "pointer" | "keyboard", width?: number): Play =>
+  async (ctx) => {
+    const selector = `.acpmux-row[data-row-id="${ACTIONS_ROW}"]`;
+    const row = () => ctx.document.querySelector<HTMLElement>(selector);
+    await ctx.waitFor(() => row()?.querySelector(".cv-received-actions .cv-message-pin"));
+    if (width) Object.assign(row()!.style, { right: "auto", width: `${width}px` });
+    if (via === "pointer") await ctx.hover({ selector: `${selector} .cv-received__icon` });
+    else
+      await ctx.focus({
+        selector: `${selector} .cv-received-actions > button[aria-label="${translate("turn.copy")}"]`,
+      });
+    if (row()!.querySelector(".acpmux-row__copy")) throw new Error("the row still has a floating Copy");
+    const actions = row()!.querySelector<HTMLElement>(".cv-received-actions")!;
+    await ctx.waitFor(() => getComputedStyle(actions).opacity === "1", { capMs: 1500 });
+    // The line's own Copy (MessageActions.tsx MessageCopy): a button of the action row named as it
+    // names it, outside Retry's split and apart from Pin; the row's floating Copy is not in this row.
+    const copy = [...actions.querySelectorAll<HTMLElement>(`:scope > button[aria-label="${translate("turn.copy")}"]`)];
+    if (copy.length !== 1 || !copy[0]!.getBoundingClientRect().width)
+      throw new Error("the line's actions have no Copy of their own");
+    for (const [name, part] of [
+      ["Retry", ".cv-message-retry > button:not(.cv-turn-retry-menu)"],
+      ["Retry's model menu", ".cv-message-retry .cv-turn-retry-menu"],
+      ["Pin", ".cv-message-pin"],
+    ] as const)
+      if (!actions.querySelector<HTMLElement>(part)?.getBoundingClientRect().width)
+        throw new Error(`the line's actions have no ${name}`);
+    const line = row()!.querySelector<HTMLElement>(".cv-received__line")!.getBoundingClientRect();
+    const units = new Map<Element, string>();
+    for (const button of row()!.querySelectorAll<HTMLElement>("button")) {
+      const box = button.getBoundingClientRect();
+      if (!box.width || box.top >= line.bottom || box.bottom <= line.top) continue;
+      if (getComputedStyle(button).visibility === "hidden") continue;
+      const unit = button.closest(".cv-message-retry") ?? button;
+      if (!units.has(unit)) units.set(unit, button.getAttribute("aria-label") ?? button.className);
+    }
+    const boxes = [...units].map(([unit, label]) => ({ label, box: unit.getBoundingClientRect() }));
+    for (const [index, a] of boxes.entries()) {
+      if (a.box.right > line.right + 0.5) throw new Error(`${a.label} runs past the line's right edge`);
+      for (const b of boxes.slice(index + 1)) {
+        const overlap = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+        if (overlap > 0.5) throw new Error(`${a.label} overlaps ${b.label}`);
+      }
+    }
+    const last = Math.max(...boxes.map((each) => each.box.right));
+    if (last < line.right - 1) throw new Error(`the line keeps ${Math.round(line.right - last)}px empty at its end`);
+    const preview = row()!.querySelector<HTMLElement>(".cv-received__preview");
+    const lane = actions.getBoundingClientRect();
+    if (preview && preview.getBoundingClientRect().right > lane.left + 0.5)
+      throw new Error("the preview runs under the actions");
+  };
 
 export default agentPaneEntry({
   id: "agent-pane.incoming-message",
@@ -417,6 +494,30 @@ export default agentPaneEntry({
       display: MINIMAL,
       snapshot: minimalChat,
       play: inlineName,
+    },
+    "auto-resume-actions": {
+      note: "Minimal Mode, a long sender and a long retryable error on the last turn, under the pointer: age, Copy, Retry with its model menu and Pin at the line's end, the preview cut before them, nothing over another or past the edge.",
+      display: MINIMAL,
+      snapshot: actionsChat,
+      play: actionsClear("pointer"),
+    },
+    "auto-resume-actions-keyboard": {
+      note: "The same line reached from the keyboard (the row's Copy): the line's actions show as for a hover, the row's Copy clear of Pin.",
+      display: MINIMAL,
+      snapshot: actionsChat,
+      play: actionsClear("keyboard"),
+    },
+    "auto-resume-actions-narrow": {
+      note: "The same line in a 300px row under the pointer: the preview goes first, then the sender's chip, so the actions stay whole and in the row.",
+      display: MINIMAL,
+      snapshot: actionsChat,
+      play: actionsClear("pointer", 300),
+    },
+    "auto-resume-actions-narrow-keyboard": {
+      note: "The 300px row reached from the keyboard.",
+      display: MINIMAL,
+      snapshot: actionsChat,
+      play: actionsClear("keyboard", 300),
     },
     "minimal-off": {
       note: "The same chat with Minimal Mode off: unchanged, each message's line over its card.",

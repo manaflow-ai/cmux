@@ -223,7 +223,8 @@ test("keyboard transcript selection copies source and reports copy success or fa
 // left??? just remove it". A prompt drawn as the person's bubble keeps only the Copy in the row under
 // its bubble; a tool row keeps its floating Copy and an answer still has none of its own.
 test("a sent prompt's row has exactly one Copy, the one under its bubble; tool and answer rows unchanged", async () => {
-  // Another agent's message is a user row drawn as a line, not the person's bubble: it keeps its Copy.
+  // Another agent's message is a user row drawn as a line, not the person's bubble: its one Copy is in
+  // its line's own actions (ReceivedActions), never a floating one over the line's end.
   const incoming: AcpmuxRow = {
     id: "selection-4",
     version: 1,
@@ -255,7 +256,12 @@ test("a sent prompt's row has exactly one Copy, the one under its bubble; tool a
     expect(row("selection-3").querySelector(".acpmux-row__copy")).not.toBeNull();
     expect(row("selection-3").getAttribute("data-floating-copy")).toBe("true");
     expect(row("selection-4").querySelector(".cv-user__bubble")).toBeNull();
-    expect(row("selection-4").querySelector(".acpmux-row__copy")).not.toBeNull();
+    expect(row("selection-4").querySelector(".acpmux-row__copy")).toBeNull();
+    expect(row("selection-4").hasAttribute("data-floating-copy")).toBe(false);
+    expect(copies("selection-4")).toHaveLength(1);
+    expect(copies("selection-4")[0]!.closest(".cv-received-actions")).not.toBeNull();
+    // The article itself is in the transcript's roving tab order, as the row's Copy was.
+    expect(row("selection-4").getAttribute("tabindex")).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     restore();
