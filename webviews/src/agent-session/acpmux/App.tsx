@@ -1430,7 +1430,7 @@ type TranscriptRange = { anchorId: string; focusId: string };
 
 /// Assistant and summary rows already expose the turn's copy action in TurnFooter, and a prompt
 /// drawn as the person's bubble has its Copy in the row under the bubble. Keep the floating action
-/// for tool rows and the user rows drawn as a line (another agent's message, a task's result); it
+/// for tool rows and a task's result, a user row drawn as a line; it
 /// shows only for keyboard focus and a selected range. A prompt's floating Copy sat alone at the
 /// row's top left, far from the bubble (Leo, 2026-10-21: "top left??? just remove it"); a selected
 /// range and Cmd-C still copy the prompt. The child view's "Subagent of" pill
@@ -1439,9 +1439,13 @@ type TranscriptRange = { anchorId: string; focusId: string };
 /// a selected range still copies it.
 /// A render row has none: the row's Copy sits at its top right, over the card's Open, and the card's
 /// panel copies the page.
+/// Another agent's message (delivered or waiting) has none: its Copy is in its line's own actions,
+/// and the row's sat over the line's end (Leo 2026-10-26: "there is a freaking button, but you put it
+/// in the wrong spot. And now it overlaps."). The article stays the row's tab stop and Cmd-C copies it.
 const transcriptHasFloatingCopy = (row: AcpmuxRow) =>
   row.kind !== "assistant" &&
   !isPromptBubbleRow(row) &&
+  row.incoming?.kind !== "message" &&
   row.kind !== RENDER &&
   row.kind !== "turnSummary" &&
   row.kind !== SUBAGENT_OF &&

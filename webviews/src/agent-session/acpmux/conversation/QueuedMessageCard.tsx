@@ -1,7 +1,7 @@
 // Another agent's message waiting in the queue (a `QUEUED_MESSAGE` row, queuedMessages.ts): its
 // received card, as it reads once delivered (collapsed in Minimal Mode as any is), with one quiet
-// "Read after this turn" at the line's end, never a spinner or a pulsing dot (Leo, 2026-10-25). Its
-// ⋯ menu keeps the queue row's actions: Steer (`send_now`, once), Edit message (into the composer,
+// "Read after this turn" before the line's own Copy and ⋯, never a spinner or a pulsing dot (Leo,
+// 2026-10-25). Its ⋯ menu keeps the queue row's actions: Steer (`send_now`, once), Edit message (into the composer,
 // images too), Open in side chat (a message without images), Move up/down, queueing, Delete.
 import { useContext, useState } from "react";
 import { useT } from "../i18n";
@@ -10,6 +10,7 @@ import type { AcpmuxRow, QueuedPromptImage } from "../model";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { setQueueing, useQueueing } from "../queueing";
 import { IncomingMessageLine } from "./IncomingMessageCard";
+import { MessageCopy } from "./MessageActions";
 import type { IncomingMessage } from "./incomingMessage";
 import { TurnActionsContext } from "./turnActions";
 
@@ -60,6 +61,7 @@ export function QueuedMessageCard({
   );
   const menu = (
     <span className="cv-received-actions cv-received__queued-actions">
+      <MessageCopy text={message.text} />
       <Menu onOpenChange={(open) => open && setOpened((count) => count + 1)}>
         <MenuButton
           className="cv-iconbtn cv-iconbtn--compact"
@@ -111,9 +113,9 @@ export function QueuedMessageCard({
         onReply={onReply}
         actions={
           <>
-            {menu}
-            {/* Last: a row's focus Copy (App.tsx) sits over the line's end, never over the menu. */}
+            {/* The note, then the line's own Copy and ⋯ at its end, all in the flow: nothing over them. */}
             <span className="cv-received__queued">{t("message.readAfterTurn")}</span>
+            {menu}
           </>
         }
         githubRepository={githubRepository}
