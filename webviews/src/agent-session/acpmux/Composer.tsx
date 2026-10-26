@@ -5,7 +5,15 @@ import "../../theme/messages.css";
 import type { ConnectKind, OffloadKind } from "./environments";
 import { useEscapingList } from "../../ui/popupHost";
 import type { AcpmuxSnapshot, QueueEdit } from "./model";
-import { type AttachmentError, type ComposerAttachment, type DroppedKind, type LinkItem } from "./attachments";
+import {
+  type AttachmentError,
+  type ComposerAttachment,
+  type DroppedKind,
+  type LinkItem,
+  bindMarks,
+  placeInline,
+  withoutInlineTokens,
+} from "./attachments";
 import type { UploadResult } from "./cloudUploads";
 import { cappedShellChips, shellAttachment, type ShellRun } from "./shell/shellRuns";
 import type { Project } from "./ProjectChooser";
@@ -81,6 +89,7 @@ import { type KeptAttachments, useKeptAttachments } from "./composer/keptAttachm
 import { holdWebSwap, takeWebSwapFocus, WEB_SWAP_FOCUS, WEB_SWAP_KEPT_TEXT } from "../../pages/shared/webSwap";
 import { usePasteAnywhere } from "./composer/pasteAnywhere";
 import { DropOverlay } from "./composer/DropOverlay";
+import { useInlineAttachments } from "./composer/inlineAttachments";
 import type { SendBlock } from "./useFolderTrustAsk";
 import { folder, promptSuggestion, type LivePullRequest, type PromptSuggestion } from "./promptSuggestion";
 import { useHeaderState } from "./header/headerState";
@@ -449,7 +458,7 @@ export function Composer({
   const locationSlotWasShown = useRef(false);
   const sendButton = useRef<HTMLButtonElement>(null);
   // Whether Esc stops a turn on a double press (escapeStop.ts).
-  const { showContextUsage, spellChecking, escapeDoublePress } = useComposerSettings();
+  const { showContextUsage, spellChecking, escapeDoublePress, attachmentView } = useComposerSettings();
   // The composer's look (composerLook.ts): with Claude's, the default, and the plain footer the mode,
   // model and effort sit in the quiet row and Send waits for a draft; Codex's keeps the box's one row.
   const look = useComposerLook();
@@ -509,9 +518,26 @@ export function Composer({
         .catch(() => {});
     },
     carries: () => carryPrompt.current || Boolean(switching),
+    place: (chips, kind) => inline.place(chips, kind),
   });
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
+  // What is pasted or dropped goes into the prompt's text too, at the caret (composer/inlineAttachments.tsx),
+  // in either attachment view: Settings' strip view only hides it there (ComposerBox attachmentView).
+  /// Whether the chat's kept chips are still on their way (useKeptAttachments, below).
+  const keptReading = useRef<() => boolean>(() => false);
+  const inline = useInlineAttachments({
+    field,
+    text,
+    attachments,
+    attachmentsRef,
+    setAttachments,
+    pending,
+    cancel,
+    retry,
+    reading: () => keptReading.current(),
+    placing: () => !shellRef.current.shell,
+  });
   // A prompt sent while a pasted screenshot is still being read goes once its chip is ready.
   const holdForAttachments = useSendWhenAttached(loading, sessionId);
   // The box makes a huge paste a chip; Paste as Plain Text keeps it raw (composer/pastedChips.ts).
@@ -551,7 +577,16 @@ export function Composer({
   useImperativeHandle(
     handle,
     () => ({
-      restore(restoredText, restoredAttachments) {
+      restore(sentText, sentAttachments) {
+        // It comes back as it went: its bare marks become its placed attachments' own again, by id
+        // (attachments.ts bindMarks), the attachments here before the text that names them.
+        const { text: restoredText, attachments: restoredAttachments } = bindMarks(sentText, sentAttachments);
+        const returning = new Set(restoredAttachments.map((back) => back.id));
+        if (returning.size)
+          attachmentsRef.current = [
+            ...restoredAttachments,
+            ...attachmentsRef.current.filter((attachment) => !returning.has(attachment.id)),
+          ];
         // What comes back goes first; what was typed or attached since stays after it.
         const typed = field.current?.value() ?? "";
         const next = typed.trim() ? `${restoredText}\n\n${typed}` : restoredText;
@@ -646,7 +681,13 @@ export function Composer({
     pendingCaret.current = initial.length;
   }, [sessionId, text, draft]);
   // The chat's own chips come back with its prompt; a switch carries the ones held (keptAttachments.ts).
-  useKeptAttachments(sessionId, attachments, setAttachments, keptAttachments, () => carryPrompt.current);
+  keptReading.current = useKeptAttachments(
+    sessionId,
+    attachments,
+    setAttachments,
+    keptAttachments,
+    () => carryPrompt.current,
+  ).reading;
   // WEB-SWAP: a web update reloads the page only when the prompt comes back as it is: text and
   // chips kept with the chat (composerDraft.ts, keptAttachments.ts), nothing being sent, read or
   // dictated, no shell mode (pages/shared/webSwap.ts).
@@ -731,7 +772,8 @@ export function Composer({
     };
   }, [sessionId, onUnsentDraft]);
   useEffect(() => {
-    unsentDraft.current?.push(text);
+    // Without its attachments' places: the host keeps a new chat's text, not its attachments.
+    unsentDraft.current?.push(withoutInlineTokens(text));
   }, [text, sessionId, onUnsentDraft]);
   const commands = snapshot.commands;
   const remote = remoteComposer(snapshot);
@@ -916,12 +958,15 @@ export function Composer({
     const fromSend = document.activeElement?.classList.contains("acpmux-send") ?? false;
     unsentDraft.current?.flush();
     const sent = attachments;
-    const taken = onSend(prompt, sent, steer);
+    // The attachments placed in the text go in its order, each at its token (attachments.ts placeInline).
+    const placed = placeInline(prompt, sent);
+    const taken = onSend(placed.text, placed.attachments, steer);
     if (taken === false) return false;
     const written = field.current?.value() ?? "";
     const clear = (rest = "") => {
       const went = new Set(sent.map((attachment) => attachment.id));
       setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
+      inline.sent(went);
       setAttachError(undefined);
       plusDraft.current = undefined;
       if (field.current && rest) field.current.type(rest);
@@ -1262,7 +1307,10 @@ export function Composer({
     enterShell(data.slice(1));
     return true;
   };
-  promptChange.current = edit;
+  promptChange.current = (markdown, at) => {
+    inline.edited(markdown);
+    edit(markdown, at);
+  };
   promptCaret.current = setCaret;
   promptKeyDown.current = keyDown;
   promptReturnInput.current = returnInput;
@@ -1593,6 +1641,8 @@ export function Composer({
       {dropHost && (
         <DropOverlay state={drop} onLanded={dropLanded} container={dropHost} landingTarget={landingTarget} />
       )}
+      {/* Each attachment placed in the prompt's text, drawn into its node (composer/inlineAttachments.tsx). */}
+      {inline.chips}
       <ComposerBox
         handle={box}
         boxRef={setComposerBox}
@@ -1629,6 +1679,8 @@ export function Composer({
           onKeyDown: stablePromptCallbacks.onKeyDown,
           onReturnInput: stablePromptCallbacks.onReturnInput,
           onCompositionChange: stablePromptCallbacks.onCompositionChange,
+          onInlineViews: inline.onInlineViews,
+          isInlineAttachment: inline.isInlineAttachment,
         }}
         attachments={attachments}
         pending={pending}
@@ -1636,14 +1688,16 @@ export function Composer({
         attachmentsRef={attachmentsRef}
         attachError={attachError}
         codex={snapshot.summary?.family === "codex" || snapshot.summary?.harness === "codex"}
+        attachmentView={attachmentView}
         onRemoveAttachment={(id) => {
-          setAttachments((current) => current.filter((item) => item.id !== id));
+          inline.remove(id);
           field.current?.focus();
         }}
         onCancelAttachment={(id) => {
-          cancel(id);
+          inline.cancel(id);
           field.current?.focus();
         }}
+        onReorderAttachment={inline.reorder}
         onRetryAttachment={retry}
         fieldMenu={fieldMenu}
         onFieldMenuOpen={noteSelection}
