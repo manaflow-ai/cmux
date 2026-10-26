@@ -1,3 +1,4 @@
+import { noteRowsChange, rowsChangeFrom } from "./rowChanges";
 // A turn in the transcript: the prompt, a "Worked for 15s" disclosure that holds
 // the commentary and tool calls, the final answer, the turn's edited files, then a footer.
 // A pure pass over the client's rows (direct.ts keeps them in event order), so the
@@ -193,7 +194,7 @@ export function turnViewFrom(
     const shared = previous.source;
     if (rows === shared) reuse = previous.starts.length;
     else {
-      let from = 0;
+      let from = rowsChangeFrom(rows, shared) ?? 0;
       while (from < rows.length && from < shared.length && rows[from] === shared[from]) from += 1;
       while (reuse < previous.starts.length && previous.starts[reuse]! < from) reuse += 1;
     }
@@ -228,6 +229,7 @@ export function turnViewFrom(
     dated = [];
     ends = [];
   }
+  const changedFrom = reuse > 0 ? out.length : 0;
   const first = starts.length;
   const fromStart = lead === 0;
   // Each turn is its prompt's index up to the next accepted prompt: its rows, and any prompt not
@@ -272,6 +274,7 @@ export function turnViewFrom(
       out.push(row);
     ends.push(out.length);
   }
+  if (previous) noteRowsChange(previous.rows, out, changedFrom);
   return {
     source: rows,
     expanded,

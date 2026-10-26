@@ -3,6 +3,7 @@ import React, {
   memo,
   Suspense,
   useCallback,
+  useContext,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -40,6 +41,7 @@ import {
   isBeforeFooter,
   isLastFooter,
   QUEUED_MESSAGE,
+  AGENT_MESSAGE_GROUP,
 } from "./model";
 import { ownQueue, queuedAttachments, queuedMessageRows } from "./conversation/queuedMessages";
 import { QueuedMessageCard, type QueuedMessageActionsValue } from "./conversation/QueuedMessageCard";
@@ -223,7 +225,7 @@ import {
 import { WriteKeys, type GitWriteOp } from "./changes/gitWrite";
 import { ToolRows, TurnFooter, WorkedFor } from "./conversation/TurnRows";
 import { PromptActions, ReceivedActions } from "./conversation/MessageActions";
-import { AgentNamesContext, agentNames } from "./conversation/agentNames";
+import { AgentNamesContext, agentNames, recipientName, shortId } from "./conversation/agentNames";
 import { stopReadingAloud } from "./conversation/readAloud";
 import { ANCHORED_COLLAPSE_EVENT, foldToggleAt, holdFold, keepFold, type FoldAnchor } from "./conversation/foldAnchor";
 import { settleTurnFold, startTurnFold, watchTurnFold, type TurnFold } from "./conversation/turnFold";
@@ -235,6 +237,10 @@ import { ActivityLine } from "./conversation/ActivityLine";
 import { BackgroundTaskNote } from "./conversation/BackgroundTaskNote";
 import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "./conversation/backgroundTaskOutput";
 import { IncomingMessageLine, IncomingNotice } from "./conversation/IncomingMessageCard";
+import { messagePreview } from "./conversation/AgentMessageRow";
+import { foldAgentMessageRows, newAgentMessageFoldCache } from "./conversation/agentMessageFolding";
+import { rowsChangeFrom } from "./conversation/rowChanges";
+import { holdHeader } from "./conversation/useAnchoredCollapse";
 import type { IncomingMessage } from "./conversation/incomingMessage";
 import { CompactionNote, FailoverNote, PolicyUnenforcedNote } from "./conversation/CompactionNote";
 import { AgentPairNote } from "./conversation/AgentPairNote";
@@ -283,7 +289,7 @@ import {
   type TurnView,
   turnViewFrom,
 } from "./conversation/turns";
-import { ArrowDown, ChevronRight } from "./conversation/icons";
+import { ArrowDown, Bot, ChevronRight } from "./conversation/icons";
 import { CopyButton } from "./conversation/CopyButton";
 import { PreviewCard } from "./conversation/PreviewCard";
 import { installWheelPassThrough } from "./wheelPassThrough";
@@ -863,6 +869,45 @@ function writeKeysFor(sessionId: string | undefined): WriteKeys | undefined {
 const openChangedFile = (path: string, where: "tab" | "editor") => callNative("file.open", { path, where });
 
 /// A prompt draws as the user typed it, in a bubble at the right; a reply as Markdown.
+const AgentMessageGroupRow = memo(
+  function AgentMessageGroupRow({ row, expanded, onToggleActivity }: RowProps) {
+    const t = useT();
+    const names = useContext(AgentNamesContext);
+    const header = useRef<HTMLButtonElement>(null);
+    const group = row.agentMessageGroup;
+    if (!group) return null;
+    const preview = messagePreview(row.text ?? "");
+    const namedLabel = t(group.direction === "sent" ? "message.groupSent" : "message.group", {
+      n: group.count,
+      names:
+        group.names
+          .map((name) => (group.direction === "sent" ? (recipientName(name, names) ?? shortId(name)) : name))
+          .join(", ") || t("message.unknown"),
+    });
+    return (
+      <button
+        ref={header}
+        type="button"
+        className="cv-agentmsg-group"
+        aria-expanded={expanded}
+        aria-label={namedLabel}
+        onClick={() => {
+          if (header.current) holdHeader(header.current);
+          onToggleActivity(row.id);
+        }}
+      >
+        <span className="cv-tool__icon cv-agentmsg-group__icon" aria-hidden="true">
+          <Bot size={16} />
+        </span>
+        <span className="cv-agentmsg-group__label">{namedLabel}</span>
+        {preview && <span className="cv-agentmsg-group__preview">{preview}</span>}
+        <ChevronRight size={14} strokeWidth={1.2} className={`cv-rotor${expanded ? " is-open" : ""}`} />
+      </button>
+    );
+  },
+  (a, b) => a.row.id === b.row.id && a.row.version === b.row.version && a.expanded === b.expanded,
+);
+
 const MessageRow = memo(
   function MessageRow({ row, githubRepository }: RowProps) {
     const t = useT();
@@ -1327,6 +1372,7 @@ const StartedSessionsRow = memo(
 
 const defaultRegistry: NativeRegistry = {
   user: MessageRow,
+  [AGENT_MESSAGE_GROUP]: AgentMessageGroupRow,
   assistant: MessageRow,
   activity: ToolActivityRow,
   [WORKED]: WorkedRow,
@@ -1876,7 +1922,7 @@ function TranscriptContext({
 }
 
 export function VirtualTranscript({
-  rows,
+  rows: inputRows,
   sessionId,
   onToggleActivity,
   onOpenDiff,
@@ -1977,6 +2023,18 @@ export function VirtualTranscript({
   showMinimap?: boolean;
 }) {
   const t = useT();
+  const agentMessageFoldCache = useRef(newAgentMessageFoldCache());
+  const rows = useMemo(
+    () => foldAgentMessageRows(inputRows, expanded, agentMessageFoldCache.current),
+    [inputRows, expanded],
+  );
+  const revealMessageId = find?.open ? find.matches[find.active]?.rowId : (reveal?.rowId ?? openAt?.rowId);
+  useLayoutEffect(() => {
+    const group = revealMessageId && agentMessageFoldCache.current.groupFor.get(revealMessageId);
+    if (group && !expanded.has(group)) onToggleActivity(group);
+    // A new Find/anchor target opens its containing group once, rather than reopening on every token.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealMessageId, reveal?.key, sessionId]);
   // Debug measurement (acpmuxPerf): off until the first debug call.
   const renderStart = acpmuxPerf.enabled ? performance.now() : 0;
   acpmuxPerf.span("vt.renders", 1);
@@ -2261,7 +2319,7 @@ export function VirtualTranscript({
   else if (knownFor.current !== rows) {
     // Rows before the first one that changed were all there last time.
     const previous = knownFor.current ?? [];
-    let from = 0;
+    let from = rowsChangeFrom(rows, previous) ?? 0;
     while (from < rows.length && from < previous.length && rows[from] === previous[from]) from += 1;
     rowsChange.current = { base: previous, rows, from };
     // A page of older history lands above the first row that was already there (a date divider

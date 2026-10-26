@@ -123,3 +123,68 @@ button.cv-agentmsg__name:focus-visible {
 .cv-agentmsg__output.cv-tool-output {
   margin: 0 0 6px 22.5px;
 }
+
+/* Received messages keep their existing Markdown glass card inside the shared disclosure shell. */
+.cv-received .cv-agentmsg__card {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  max-height: none;
+  overflow: visible;
+}
+
+/* A run of received messages uses one accessible disclosure row. Opening it restores the child
+   rows below, so each child keeps its own sender chip and action controls. */
+.cv-agentmsg-group {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--cv-tool-row-height);
+  padding: 0;
+  border: 0;
+  color: var(--cv-text-dim);
+  background: none;
+  font: inherit;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cv-agentmsg-group:hover,
+.cv-agentmsg-group:focus-visible {
+  color: var(--cv-text);
+}
+.cv-agentmsg-group:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--agent-accent) 55%, transparent);
+  outline-offset: -1.5px;
+}
+.cv-agentmsg-group__icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  margin-inline-end: 8px;
+  justify-content: center;
+  color: var(--cv-text-dim);
+}
+.cv-agentmsg-group__label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--cv-text);
+}
+.cv-agentmsg-group__preview {
+  min-width: 0;
+  margin-inline-start: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cv-agentmsg-group > .cv-rotor {
+  flex: none;
+  margin-inline-start: 4px;
+}
+
+/* The shared received line carries one persistent timestamp; the existing action slot keeps its controls. */
+.cv-received-actions .cv-user__time { display: none; }

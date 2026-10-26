@@ -1,16 +1,10 @@
 // l10n-allow-file: gallery fixtures (sample messages and replies), not shipped UI.
-// Another agent's message to this chat as one line at the left among the tool rows (the sender's
-// mark, its name as a chip) over a glass card with the message, cut to eight lines when longer (›
-// opens it whole), and a Claude Code task notification as one quiet line
-// (IncomingMessageCard.tsx, incomingMessage.ts). A message from a chat here also has Reply at the line's end, which
-// answers in place in the sender's chat and thread.
-// In cmux's Minimal Mode (`sidebar.minimal`) a closed message is one line (Leo 2026-10-24: "one line
-// is kind of enough sometimes for the ... preview of the message"): the minimal-* variants. A, the
-// chip, the first line and a chevron, ships; B (a fade and "+N lines") and C (the name inline, no
-// chip) are drawn here only, over the shipped line.
+// Agent messages start as a single compact row independently of sidebar.minimal. Opening the
+// disclosure shows the full selectable card, images, Details and reply editor. Gallery-only
+// minimal variants compare alternative sender and preview treatments.
 import { agentPaneEntry, type ChipHostFixture } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { SESSION_ID, assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
+import { SESSION_ID, activity, assistant, chat, session, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import { sampleChart, sampleDiagram, sampleGradient } from "../mockFixture";
 
 const message = (
@@ -86,9 +80,22 @@ const laneReport = [
   "The queued report should keep the table readable and show the sender above the bubble.",
 ].join("\n");
 
-// Minimal Mode's chat: a short report, a long one and one with links, each a line until opened.
+// The compact received-message chat: a short report, a long one and one with links, each a line
+// until opened, independent of the global sidebar.minimal setting.
 const MINIMAL = { "sidebar.minimal": true };
 const minimalTexts = [gridFix, report, openedText];
+const burstMessages = chat([
+  user("Ask the lanes for a complete status report", 9),
+  assistant("The lanes are reporting in.", 8.8),
+  summary(8.8, { status: "completed" }),
+  ...Array.from({ length: 20 }, (_, index) => {
+    const text = `Lane update ${index + 1}: check ${index + 1} is green and the handoff is ready.`;
+    return user(text, 8 - index * 0.08, {
+      incoming: message(`lane-${String(index + 1).padStart(2, "0")}`, text, undefined, `lane-${index + 1}`),
+      untyped: true,
+    });
+  }),
+]);
 const minimalChat = chat([
   user("Split the grid fix into its own chat and report back", 9),
   assistant("Started Grid fix and grid-lane; they will message this chat.", 8.5),
@@ -318,6 +325,30 @@ export default agentPaneEntry({
         assistant("sidebar-cleanup is in review; I'll merge it when the review passes.", 7.8),
         summary(7.8, { status: "completed" }),
       ]),
+    },
+    "20-sent-messages": {
+      note: "Twenty sent messages fold together. Open the group to keep each message's delivery state, copy action and full disclosure.",
+      snapshot: chat([
+        user("Send status to the lanes", 9),
+        activity(
+          Array.from({ length: 20 }, (_, index) =>
+            tool("SendMessage", "other", "completed", {
+              inputSummary: JSON.stringify({
+                to: `lane-${(index % 3) + 1}`,
+                message: `Status update ${index + 1}: all checks passed.`,
+              }),
+            }),
+          ),
+          8,
+        ),
+      ]),
+    },
+    "20-message-burst": {
+      note: [
+        "Consecutive runs of three or more received messages with no user turn fold into one group row.",
+        "The group opens to the same one-line rows, with each row's sender, preview, time and actions intact.",
+      ].join(" "),
+      snapshot: burstMessages,
     },
     reply: {
       note: "A message from a chat here, with its id and thread: its name opens it beside, and Reply answers in its thread.",
