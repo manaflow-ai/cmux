@@ -261,3 +261,10 @@ test("a sent prompt's row has exactly one Copy, the one under its bubble; tool a
     restore();
   }
 });
+
+test("pointer focus does not reveal a floating Copy; keyboard focus still can", async () => {
+  const css = await Bun.file(new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url)).text();
+  expect(css).not.toContain(".acpmux-row:focus-within .acpmux-row__copy");
+  expect(css).toContain(".acpmux-row:focus-visible .acpmux-row__copy");
+  expect(css).toContain(".acpmux-row .acpmux-row__copy:focus-visible");
+});
