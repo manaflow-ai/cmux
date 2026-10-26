@@ -40,6 +40,7 @@ import {
   isBeforeFooter,
   isLastFooter,
   QUEUED_MESSAGE,
+  AGENT_MESSAGE_GROUP,
 } from "./model";
 import { ownQueue, queuedAttachments, queuedMessageRows } from "./conversation/queuedMessages";
 import { QueuedMessageCard, type QueuedMessageActionsValue } from "./conversation/QueuedMessageCard";
@@ -235,6 +236,8 @@ import { ActivityLine } from "./conversation/ActivityLine";
 import { BackgroundTaskNote } from "./conversation/BackgroundTaskNote";
 import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "./conversation/backgroundTaskOutput";
 import { IncomingMessageLine, IncomingNotice } from "./conversation/IncomingMessageCard";
+import { messagePreview } from "./conversation/AgentMessageRow";
+import { foldAgentMessageRows, newAgentMessageFoldCache } from "./conversation/agentMessageFolding";
 import type { IncomingMessage } from "./conversation/incomingMessage";
 import { CompactionNote, FailoverNote, PolicyUnenforcedNote } from "./conversation/CompactionNote";
 import { AgentPairNote } from "./conversation/AgentPairNote";
@@ -283,7 +286,7 @@ import {
   type TurnView,
   turnViewFrom,
 } from "./conversation/turns";
-import { ArrowDown, ChevronRight } from "./conversation/icons";
+import { ArrowDown, Bot, ChevronRight } from "./conversation/icons";
 import { CopyButton } from "./conversation/CopyButton";
 import { PreviewCard } from "./conversation/PreviewCard";
 import { installWheelPassThrough } from "./wheelPassThrough";
@@ -863,6 +866,28 @@ function writeKeysFor(sessionId: string | undefined): WriteKeys | undefined {
 const openChangedFile = (path: string, where: "tab" | "editor") => callNative("file.open", { path, where });
 
 /// A prompt draws as the user typed it, in a bubble at the right; a reply as Markdown.
+const AgentMessageGroupRow = memo(
+  function AgentMessageGroupRow({ row, expanded, onToggleActivity }: RowProps) {
+    const t = useT();
+    const group = row.agentMessageGroup;
+    if (!group) return null;
+    const count = group.rows.length;
+    const latest = group.rows[count - 1]?.incoming;
+    const preview = latest?.kind === "message" ? messagePreview(latest.message.text) : "";
+    const names = [...new Set(group.rows.flatMap((child) => (child.incoming?.kind === "message" ? [child.incoming.message.name] : [])))];
+    const namedLabel = t("message.group", { n: count, names: names.join(", ") || t("message.unknown") });
+    return (
+      <button type="button" className="cv-agentmsg-group" aria-expanded={expanded} aria-label={namedLabel} onClick={() => onToggleActivity(row.id)}>
+        <span className="cv-tool__icon cv-agentmsg-group__icon" aria-hidden="true"><Bot size={16} /></span>
+        <span className="cv-agentmsg-group__label">{namedLabel}</span>
+        {preview && <span className="cv-agentmsg-group__preview">{preview}</span>}
+        <ChevronRight size={14} strokeWidth={1.2} className={`cv-rotor${expanded ? " is-open" : ""}`} />
+      </button>
+    );
+  },
+  (a, b) => a.row.id === b.row.id && a.row.version === b.row.version && a.expanded === b.expanded,
+);
+
 const MessageRow = memo(
   function MessageRow({ row, githubRepository }: RowProps) {
     const t = useT();
@@ -1327,6 +1352,7 @@ const StartedSessionsRow = memo(
 
 const defaultRegistry: NativeRegistry = {
   user: MessageRow,
+  [AGENT_MESSAGE_GROUP]: AgentMessageGroupRow,
   assistant: MessageRow,
   activity: ToolActivityRow,
   [WORKED]: WorkedRow,
@@ -1876,7 +1902,8 @@ function TranscriptContext({
 }
 
 export function VirtualTranscript({
-  rows,
+  rows: inputRows,
+  changedFrom,
   sessionId,
   onToggleActivity,
   onOpenDiff,
@@ -1908,6 +1935,9 @@ export function VirtualTranscript({
   showMinimap = true,
 }: {
   rows: AcpmuxRow[];
+  /// The first changed row in `rows`, from the turn/layout cache. A missing boundary invalidates
+  /// the fold cache so an earlier edit cannot masquerade as a tail token.
+  changedFrom?: number;
   sessionId?: string;
   /// Where the transcript opens instead of the latest message, when that row is loaded.
   openAt?: ScrollAnchor;
@@ -1977,6 +2007,11 @@ export function VirtualTranscript({
   showMinimap?: boolean;
 }) {
   const t = useT();
+  const agentMessageFoldCache = useRef(newAgentMessageFoldCache());
+  const rows = useMemo(
+    () => foldAgentMessageRows(inputRows, expanded, agentMessageFoldCache.current, changedFrom),
+    [inputRows, expanded, changedFrom],
+  );
   // Debug measurement (acpmuxPerf): off until the first debug call.
   const renderStart = acpmuxPerf.enabled ? performance.now() : 0;
   acpmuxPerf.span("vt.renders", 1);
@@ -4775,10 +4810,16 @@ function AcpmuxPane() {
   );
   // The last snapshot's turns and subagent rows: the next builds on them (turnViewFrom).
   const lastTurns = useRef<{ turns: TurnView; subagents: SubagentRows } | undefined>(undefined);
+  // The turn cache already knows the first output row it rebuilt. Carry that boundary into the
+  // message projection so a streamed token does not rediscover it by scanning the transcript.
+  const foldChangedFrom = useRef<number | undefined>(undefined);
   /// Debug Settings `agent.sessionStatus`: a running turn's activity line under its todo list.
   const sessionStatus = useSessionStatus();
   const turnRowsShown = useMemo(() => {
-    if (childRows) return withoutAskedCalls(withoutQuietThoughts(childRows), panelAsks);
+    if (childRows) {
+      foldChangedFrom.current = undefined;
+      return withoutAskedCalls(withoutQuietThoughts(childRows), panelAsks);
+    }
     const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
     // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
     const rows = subagentTray ? withSubagentLines(startedRows, doneLines.current, workflowLabsEnabled) : startedRows;
@@ -4796,6 +4837,7 @@ function AcpmuxPane() {
         },
         last?.turns,
       );
+      foldChangedFrom.current = turns.changedFrom;
       const subagents = subagentRowsFrom(turns.rows, expanded, last?.subagents);
       lastTurns.current = { turns, subagents };
       // After the turns: a live turn's status reads its last row, the call's included.
@@ -8213,6 +8255,7 @@ function AcpmuxPane() {
                                               {(find) => (
                                                 <VirtualTranscript
                                                   rows={transcriptRows}
+                                                  changedFrom={childRows ? undefined : foldChangedFrom.current}
                                                   sourceRows={childRows ? undefined : sourceRows}
                                                   working={snapshot.isWorking}
                                                   // Its stage positions Jump to latest; the Quick Composer's panel has no room for it.

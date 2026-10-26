@@ -86,9 +86,22 @@ const laneReport = [
   "The queued report should keep the table readable and show the sender above the bubble.",
 ].join("\n");
 
-// Minimal Mode's chat: a short report, a long one and one with links, each a line until opened.
+// The compact received-message chat: a short report, a long one and one with links, each a line
+// until opened, independent of the global sidebar.minimal setting.
 const MINIMAL = { "sidebar.minimal": true };
 const minimalTexts = [gridFix, report, openedText];
+const burstMessages = chat([
+  user("Ask the lanes for a complete status report", 9),
+  assistant("The lanes are reporting in.", 8.8),
+  summary(8.8, { status: "completed" }),
+  ...Array.from({ length: 20 }, (_, index) => {
+    const text = `Lane update ${index + 1}: check ${index + 1} is green and the handoff is ready.`;
+    return user(text, 8 - index * 0.08, {
+      incoming: message(`lane-${String(index + 1).padStart(2, "0")}`, text, undefined, `lane-${index + 1}`),
+      untyped: true,
+    });
+  }),
+]);
 const minimalChat = chat([
   user("Split the grid fix into its own chat and report back", 9),
   assistant("Started Grid fix and grid-lane; they will message this chat.", 8.5),
@@ -318,6 +331,13 @@ export default agentPaneEntry({
         assistant("sidebar-cleanup is in review; I'll merge it when the review passes.", 7.8),
         summary(7.8, { status: "completed" }),
       ]),
+    },
+    "20-message-burst": {
+      note: [
+        'Leo, 2026-10-26: "Consecutive runs of 3+ received messages with no user turn fold into one group row."',
+        "The group opens to the same one-line rows, with each row's sender, preview, time and actions intact.",
+      ].join(" "),
+      snapshot: burstMessages,
     },
     reply: {
       note: "A message from a chat here, with its id and thread: its name opens it beside, and Reply answers in its thread.",

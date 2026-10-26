@@ -141,6 +141,9 @@ export type TurnView = {
   dated: boolean[];
   ends: number[];
   rows: AcpmuxRow[];
+  /// First output row rebuilt for this snapshot. The transcript's incremental projections use this
+  /// boundary to update a streaming row without comparing the stable prefix again.
+  changedFrom: number;
 };
 
 /// ``turnView``, building on `previous`: the turns before the one holding the first row that
@@ -286,6 +289,7 @@ export function turnViewFrom(
     dated,
     ends,
     rows: out,
+    changedFrom: reuse > 0 ? out.length : 0,
   };
 }
 
