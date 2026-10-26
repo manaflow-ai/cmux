@@ -33,7 +33,7 @@ export function useKeptAttachments(
   setAttachments: (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => void,
   store: KeptAttachments | undefined,
   carrying: () => boolean,
-): void {
+): { reading(): boolean } {
   const [readFor, setReadFor] = useState<string>();
   /// The chips' ids the host holds for the chat as last written, and which of them it has contents for.
   const written = useRef<{ sessionId?: string; ids: string; stored: Set<string> }>({ ids: "", stored: new Set() });
@@ -204,6 +204,13 @@ export function useKeptAttachments(
       flushNow.current();
     };
   }, []);
+  /// Whether the shown chat's kept chips are still on their way from the host: its draft names them
+  /// (their places, composerDraft.ts) before they come (composer/inlineAttachments.tsx).
+  const [reading] = useState(() => () => {
+    const { sessionId, readFor, store } = shown.current;
+    return Boolean(sessionId && store && readFor !== sessionId);
+  });
+  return { reading };
 }
 
 const signature = (chips: readonly ComposerAttachment[]) => chips.map((chip) => chip.id).join("\n");
