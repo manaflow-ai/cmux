@@ -1,15 +1,16 @@
-// Manual hosted regression; intentionally outside the CI test registry.
+// Shared fake-remote regression for the browser test and standalone measurement/capture command.
 // Run from webviews: CMUX_BROWSER_TESTS=1 bun scripts/agent-pane/backward-anchor.harness.ts
 // l10n-allow-file: synthetic transcript and measurement diagnostics.
 import assert from "node:assert/strict";
 import path from "node:path";
 import { mkdir } from "node:fs/promises";
-import { chromium } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { createServer } from "vite";
 import { installPaintedFrames } from "../../test/support/paintedFrames";
 import { warmViteServer } from "../../test/support/warmDevServer";
 
-assert.equal(process.env.CMUX_BROWSER_TESTS, "1", "Run on a hosted browser worker only");
+export async function runBackwardAnchorRegression(): Promise<void> {
+assert.ok(process.env.CMUX_BROWSER_TESTS === "1" || process.env.CI === "true", "Run on a hosted browser worker only");
 const capture = process.env.CMUX_PAGING_CAPTURE_DIR;
 if (capture) await mkdir(capture, { recursive: true });
 const sessionId = "0190a000-0000-7000-8000-00000000bace";
@@ -37,6 +38,7 @@ type Params = { beforeSeq?: number; afterSeq?: number; limit?: number; kinds?: s
 const cursors: number[] = [];
 const held: (() => void)[] = [];
 let heldReady: (() => void) | undefined;
+let heldTimer: ReturnType<typeof setTimeout> | undefined;
 const sockets = new Set<{ send(data: string): void }>();
 let hold = true;
 const pageOf = (params: Params) => {
@@ -45,7 +47,18 @@ const pageOf = (params: Params) => {
   const limit = Math.min(params.limit ?? 80, 80);
   return { events: eligible.slice(-limit), hasMore: eligible.length > limit, lastSeq: events.length };
 };
-const daemon = Bun.serve({
+let daemon: ReturnType<typeof Bun.serve> | undefined;
+let vite: Awaited<ReturnType<typeof createServer>> | undefined;
+let browser: Browser | undefined;
+let context: BrowserContext | undefined;
+let page: Page | undefined;
+// The test timeout is longer than this deadline so resource cleanup runs before the test fails.
+const deadline = setTimeout(() => {
+  void Promise.allSettled([browser?.close(), vite?.close()]);
+  daemon?.stop(true);
+}, 100_000);
+try {
+daemon = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   fetch(request, server) {
     return server.upgrade(request, { data: undefined }) ? undefined : new Response("synthetic", { status: 426 });
@@ -70,26 +83,27 @@ const daemon = Bun.serve({
     },
   },
 });
-const vite = await createServer({
+vite = await createServer({
   configFile: path.resolve(import.meta.dir, "../../vite.config.acpmux-pane.mjs"),
   server: { port: 0, host: "127.0.0.1", strictPort: false }, logLevel: "error",
 });
-const browser = await chromium.launch({ headless: true });
-const context = await browser.newContext({ viewport: { width: 900, height: 760 },
+browser = await chromium.launch({ headless: true, timeout: 30_000 });
+context = await browser.newContext({ viewport: { width: 900, height: 760 },
   ...(capture ? { recordVideo: { dir: capture, size: { width: 900, height: 760 } } } : {}),
 });
-const page = await context.newPage();
+page = await context.newPage();
+page.setDefaultTimeout(15_000);
+page.setDefaultNavigationTimeout(30_000);
 const errors: string[] = [];
 page.on("pageerror", (error) => errors.push(error.message));
 // All waits are bounded, and all probes/observers stop explicitly before closing the page.
 const waitForHeld = async () => {
   if (!held.length) await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => { heldReady = undefined; reject(new Error("No beforeSeq request")); }, 10_000);
-    heldReady = () => { clearTimeout(timer); heldReady = undefined; resolve(); };
+    heldTimer = setTimeout(() => { heldReady = undefined; reject(new Error("No beforeSeq request")); }, 10_000);
+    heldReady = () => { clearTimeout(heldTimer); heldReady = undefined; resolve(); };
   });
   assert.ok(held.length, "the remote beforeSeq page was requested before reaching the hard edge");
 };
-try {
   await vite.listen();
   await warmViteServer(vite, "/");
   await installPaintedFrames(page);
@@ -203,11 +217,15 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(new Set(cursors).size, cursors.length);
 } finally {
-  await page.evaluate(() => {
+  await page?.evaluate(() => {
     (window as unknown as { pagingProbe?: { stop(): void } }).pagingProbe?.stop();
   }).catch(() => undefined);
-  await context.close();
-  await browser.close();
-  await vite.close();
-  daemon.stop(true);
+  clearTimeout(deadline);
+  clearTimeout(heldTimer);
+  heldReady = undefined;
+  await Promise.allSettled([context?.close(), browser?.close(), vite?.close()]);
+  daemon?.stop(true);
 }
+}
+
+if (import.meta.main) await runBackwardAnchorRegression();
