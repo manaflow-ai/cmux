@@ -1,96 +1,143 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { AGENT_MESSAGE_GROUP } from "../model";
+import { AGENT_MESSAGE_GROUP, type AcpmuxRow } from "../model";
 import { foldAgentMessageRows, newAgentMessageFoldCache } from "./agentMessageFolding";
-
-const received = (id: string): AcpmuxRow => ({
+import { noteRowsChange, rowsChangeFrom } from "./rowChanges";
+const received = (id: string, version = 1): AcpmuxRow => ({
   id,
-  version: 1,
+  version,
   at: 0,
   kind: "user",
   text: id,
-  incoming: { kind: "message", message: { name: `lane-${id}`, text: id, raw: id } },
+  incoming: { kind: "message", message: { name: `lane-${id}`, text: `${id}-${version}`, raw: id } },
 });
 const prompt = (id: string): AcpmuxRow => ({ id, version: 1, at: 0, kind: "user", text: id });
-
-test("folds only runs of three or more received messages and keeps the original rows", () => {
-  const rows = [
-    received("a"),
-    received("b"),
-    received("c"),
-    prompt("you"),
-    received("d"),
-    received("e"),
-  ];
-  const folded = foldAgentMessageRows(rows, new Set(), newAgentMessageFoldCache());
-  expect(folded.map((row) => row.id)).toEqual(["agent-message-group:a", "you", "d", "e"]);
-  expect(folded[0]?.kind).toBe(AGENT_MESSAGE_GROUP);
-  expect(folded[0]?.agentMessageGroup?.rows).toEqual(rows.slice(0, 3));
-});
-
-test("opening a group restores its one-line child rows and closing it returns one row", () => {
-  const rows = [received("a"), received("b"), received("c")];
-  const cache = newAgentMessageFoldCache();
-  const closed = foldAgentMessageRows(rows, new Set(), cache);
-  const open = foldAgentMessageRows(rows, new Set([closed[0]!.id]), cache);
-  expect(open.map((row) => row.id)).toEqual([closed[0]!.id, "a", "b", "c"]);
-  expect(open[0]?.agentMessageGroup?.expanded).toBe(true);
-});
-
-test("a streaming tail updates in place without reading or copying a 100k-row prefix", () => {
-  const prefix = Array.from({ length: 100_000 }, (_, index) => prompt(`p-${index}`));
-  const first = [...prefix, received("a")];
-  const cache = newAgentMessageFoldCache();
-  const expanded = new Set<string>();
-  const before = foldAgentMessageRows(first, expanded, cache);
-  let reads = 0;
-  const updated = new Proxy([...prefix, { ...received("a"), version: 2 }], {
-    get(target, property, receiver) {
-      if (typeof property === "string" && /^\d+$/.test(property)) reads += 1;
-      return Reflect.get(target, property, receiver);
+const sent = (id: string, count = 1): AcpmuxRow => ({
+  id,
+  version: 1,
+  at: 0,
+  kind: "activity",
+  items: Array.from({ length: count }, (_, index) => ({
+    kind: "tool",
+    text: "",
+    tool: {
+      id: `${id}-${index}`,
+      title: "SendMessage",
+      kind: "other",
+      status: "completed",
+      inputSummary: JSON.stringify({ to: `lane-${index}`, message: id }),
     },
+  })),
+});
+const expanded = new Set<string>();
+
+test("folds received and sent runs of 3+, ends at a user turn, and keeps original children", () => {
+  const rows = [received("a"), received("b"), received("c"), prompt("you"), received("d"), received("e"), sent("s", 3)];
+  const cache = newAgentMessageFoldCache();
+  const folded = foldAgentMessageRows(rows, expanded, cache);
+  expect(folded.map((row) => row.id)).toEqual(["agent-message-group:a", "you", "d", "e", "agent-message-group:s"]);
+  expect(folded[0]?.kind).toBe(AGENT_MESSAGE_GROUP);
+  expect(folded[0]?.agentMessageGroup).toMatchObject({
+    count: 3,
+    names: ["lane-a", "lane-b", "lane-c"],
+    direction: "received",
   });
-  const after = foldAgentMessageRows(updated, expanded, cache, updated.length - 1);
-  expect(after.length).toBe(before.length);
-  expect(after).toBe(before);
-  expect(after.at(-1)?.version).toBe(2);
-  expect(reads).toBeLessThan(8);
+  expect(folded.at(-1)?.agentMessageGroup).toMatchObject({ count: 3, direction: "sent" });
+  const open = foldAgentMessageRows(rows, new Set([folded[0]!.id, folded.at(-1)!.id]), cache);
+  expect(open.slice(1, 4)).toEqual(rows.slice(0, 3));
+  expect(open.at(-1)).toBe(rows.at(-1));
 });
 
-test("a missing change boundary invalidates the whole projection when an earlier row changed", () => {
-  const rows = [received("a"), prompt("you"), received("b")];
+test("100k stable rows plus a streaming row never read or copy the prefix, and retain the previous snapshot", () => {
   const cache = newAgentMessageFoldCache();
-  foldAgentMessageRows(rows, new Set(), cache);
-  const updated = [{ ...rows[0]!, version: 2 }, rows[1]!, { ...rows[2]!, version: 2 }];
-  const folded = foldAgentMessageRows(updated, new Set(), cache);
-  expect(folded.map((row) => row.version)).toEqual([2, 1, 2]);
+  let source: AcpmuxRow[] = [...Array.from({ length: 100_000 }, (_, index) => prompt(`p-${index}`)), received("tail")];
+  let previous = foldAgentMessageRows(source, expanded, cache);
+  for (let version = 2; version < 12; version += 1) {
+    const tail = received("tail", version);
+    let reads = 0;
+    const next = new Proxy(
+      Array.from({ length: source.length }, () => tail),
+      {
+        get(target, key, receiver) {
+          if (typeof key === "string" && /^\d+$/.test(key)) {
+            reads += 1;
+            if (+key < 100_000) throw new Error("stable prefix read");
+            return tail;
+          }
+          if (key === "slice" || key === Symbol.iterator) throw new Error("full prefix copy");
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    noteRowsChange(source, next, 100_000);
+    const folded = foldAgentMessageRows(next, expanded, cache);
+    expect(folded).not.toBe(previous);
+    expect(previous.at(-1)?.version).toBe(version - 1);
+    expect(folded.at(-1)).toBe(tail);
+    expect(rowsChangeFrom(folded, previous)).toBe(100_000);
+    expect(reads).toBeLessThan(20);
+    previous = folded;
+    source = next;
+  }
 });
 
-test("an explicit earlier boundary updates one row without rebuilding the stable prefix", () => {
-  const rows = Array.from({ length: 100_000 }, (_, index) => prompt(`p-${index}`));
+test("an earlier edit plus a tail edit updates both, with or without a supplied boundary", () => {
+  for (const supplied of [true, false]) {
+    const source = [received("a"), received("b"), received("c"), prompt("you"), received("tail")];
+    const cache = newAgentMessageFoldCache();
+    const previous = foldAgentMessageRows(source, expanded, cache);
+    const next = [received("a", 2), ...source.slice(1, -1), received("tail", 2)];
+    if (supplied) noteRowsChange(source, next, 0);
+    const folded = foldAgentMessageRows(next, expanded, cache);
+    expect(folded[0]?.version).toBeGreaterThan(previous[0]!.version);
+    expect(folded.at(-1)?.version).toBe(2);
+    expect(previous.at(-1)?.version).toBe(1);
+    const open = foldAgentMessageRows(next, new Set([folded[0]!.id]), cache);
+    expect(open[1]).toBe(next[0]);
+  }
+});
+
+test("structural changes, skipped boundaries and new senders invalidate membership", () => {
   const cache = newAgentMessageFoldCache();
-  const expanded = new Set<string>();
-  const before = foldAgentMessageRows(rows, expanded, cache);
-  const updated = rows.slice();
-  updated[42] = { ...updated[42]!, version: 2 };
-  const after = foldAgentMessageRows(updated, expanded, cache, 42);
-  expect(after).toBe(before);
-  expect(after[42]?.version).toBe(2);
-});
-
-test("a streamed child in a closed group updates its preview without regrouping", () => {
   const rows = [received("a"), received("b"), received("c")];
-  const cache = newAgentMessageFoldCache();
-  const expanded = new Set<string>();
-  const before = foldAgentMessageRows(rows, expanded, cache);
-  const incoming = rows[2]!.incoming!;
-  if (incoming.kind !== "message") throw new Error("test fixture is not a message");
-  const updated = [
-    ...rows.slice(0, 2),
-    { ...rows[2]!, version: 2, text: "c2", incoming: { ...incoming, message: { ...incoming.message, text: "c2" } } },
-  ];
-  const after = foldAgentMessageRows(updated, expanded, cache, 2);
-  expect(after).toBe(before);
-  expect(after[0]?.text).toBe("c2");
-  expect(after[0]?.agentMessageGroup?.rows[2]?.version).toBe(2);
+  foldAgentMessageRows(rows, expanded, cache);
+  const next = [rows[0]!, prompt("user"), rows[2]!];
+  noteRowsChange(rows, next, 1);
+  expect(foldAgentMessageRows(next, expanded, cache)).toEqual(next);
+  const arrived = [...rows, received("d")];
+  expect(foldAgentMessageRows(arrived, expanded, cache)[0]?.agentMessageGroup?.count).toBe(4);
+});
+
+test("producer boundaries include coalesced earlier edits and invalidate reordered history", async () => {
+  const { OrderedRows } = await import("../direct");
+  const rows = new OrderedRows();
+  for (let index = 0; index < 8; index += 1) {
+    rows.current = index + 1;
+    rows.set(`p${index}`, prompt(`p${index}`));
+  }
+  const first = rows.sorted();
+  rows.set("p6", { ...first[6]!, version: 2 });
+  rows.set("p2", { ...first[2]!, version: 2 });
+  const second = rows.sorted();
+  expect(rowsChangeFrom(second, first)).toBe(2);
+  rows.current = 0;
+  rows.set("older", prompt("older"));
+  const older = rows.sorted();
+  expect(rowsChangeFrom(older, second)).toBe(0);
+  expect(older[0]?.id).toBe("older");
+});
+
+test("turn projection publishes a safe output boundary for token and earlier-row revisions", async () => {
+  const { turnViewFrom } = await import("./turns");
+  const source = [prompt("u1"), received("a"), prompt("u2"), received("b"), prompt("u3"), received("c")];
+  const before = turnViewFrom(source, expanded);
+  for (const index of [source.length - 1, 1]) {
+    const next = source.slice();
+    next[index] = { ...next[index]!, version: 2 };
+    noteRowsChange(source, next, index);
+    const after = turnViewFrom(next, expanded, {}, before);
+    const from = rowsChangeFrom(after.rows, before.rows)!;
+    expect(from).toBeGreaterThanOrEqual(0);
+    expect(after.rows.slice(0, from)).toEqual(before.rows.slice(0, from));
+    expect(after.rows.some((row) => row.id === next[index]!.id && row.version === 2)).toBe(true);
+  }
 });

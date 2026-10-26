@@ -92,7 +92,7 @@ test("received messages default to a compact one-line row", async () => {
   const { toggle } = await line("normal-1");
   expect(host.querySelector(".cv-received__preview")?.textContent).toBe("Rebased onto main; ready for review.");
   expect(host.querySelector(".cv-received__body")).toBeNull();
-  expect(host.querySelector(".cv-received[data-minimal]")).toBeNull();
+  expect(host.querySelector(".cv-received")?.getAttribute("data-minimal")).toBe("true");
   expect(toggle().getAttribute("aria-label")).toBe(
     t("message.collapsedLabel", { from: "grid-lane", preview: "Rebased onto main; ready for review." }),
   );
@@ -127,7 +127,7 @@ test("in Minimal Mode the message is one line: the chip, then its first line, wh
   expect(toggle().getAttribute("aria-expanded")).toBe("true");
   expect(host.querySelector(".cv-received__preview")).toBeNull();
   expect(host.querySelector(".cv-received__body")?.textContent).toContain("CI is green.");
-  expect(toggle().getAttribute("aria-controls")).toBe(host.querySelector(".cv-agentmsg__card")!.id);
+  expect(toggle().getAttribute("aria-controls")).toBe(host.querySelector(".cv-received__body")!.id);
   // And closes it again (a page with no Web Animations closes at once).
   await act(async () => toggle().click());
   expect(toggle().getAttribute("aria-expanded")).toBe("false");
@@ -167,5 +167,32 @@ test("in Minimal Mode a closed message estimates as its line; one opened in this
     expect(height("chat-b")).toBe(closed);
   } finally {
     setMessageOpened("chat-a", "estimate-1", false);
+  }
+});
+
+test("the whole row toggles while the sender and nested actions remain independent", async () => {
+  const { toggle } = await line("whole-row");
+  const icon = host.querySelector<HTMLElement>(".cv-received__icon")!;
+  await act(async () => icon.click());
+  expect(toggle().getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelector(".cv-received__body")?.classList.contains("selectable")).toBe(true);
+  await act(async () => icon.click());
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a pointer disclosure still asks the transcript to hold its header", async () => {
+  const { ANCHORED_COLLAPSE_EVENT } = await import("../src/agent-session/acpmux/conversation/foldAnchor");
+  const { toggle } = await line("anchor-row");
+  let held = 0;
+  const hold = (event: Event) => {
+    held += 1;
+    event.preventDefault();
+  };
+  host.addEventListener(ANCHORED_COLLAPSE_EVENT, hold);
+  try {
+    await act(async () => toggle().click());
+    expect(held).toBe(1);
+  } finally {
+    host.removeEventListener(ANCHORED_COLLAPSE_EVENT, hold);
   }
 });
