@@ -58,6 +58,7 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, children }: Men
   const opener = useRef<Element | null>(null);
   const keyed = useRef(false);
   const captured = useRef(false);
+  const hoverToolbar = useRef<HTMLElement | null>(null);
   // Set by a mouse press that opened or closed the menu on its pointerdown; the press's mousedown
   // takes it (MenuButton).
   const pressed = useRef(false);
@@ -69,6 +70,13 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, children }: Men
       captured.current = true;
     }
     if (open === undefined) setInternalOpen(next);
+    if (next) {
+      hoverToolbar.current = trigger.current?.closest<HTMLElement>("[data-hover-toolbar]") ?? null;
+      hoverToolbar.current?.setAttribute("data-hover-menu-open", "true");
+    } else {
+      hoverToolbar.current?.removeAttribute("data-hover-menu-open");
+      hoverToolbar.current = null;
+    }
     onOpenChange?.(next);
   };
   const context: MenuContextValue = {
@@ -140,6 +148,8 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, children }: Men
   useLayoutEffect(() => {
     if (!isOpen) {
       captured.current = false;
+      hoverToolbar.current?.removeAttribute("data-hover-menu-open");
+      hoverToolbar.current = null;
       return;
     }
     if (captured.current) return;
@@ -148,6 +158,9 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, children }: Men
     const active = trigger.current?.ownerDocument.activeElement ?? null;
     opener.current = active?.closest(".ui-popup") ? null : active;
   }, [isOpen]);
+  useLayoutEffect(() => () => {
+    hoverToolbar.current?.removeAttribute("data-hover-menu-open");
+  }, []);
   return (
     <MenuContext value={context}>
       <BaseMenu.Root modal={false} open={isOpen} onOpenChange={setMenuOpen} onOpenChangeComplete={onOpenChangeComplete}>

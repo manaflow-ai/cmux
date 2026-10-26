@@ -612,6 +612,7 @@
 .cv-user:hover .cv-user__actions,
 .cv-user__actions:focus-within,
 .cv-user__actions[data-hover-menu-open="true"],
+.cv-user__actions[data-hover-toolbar][data-hover-menu-open="true"],
 .cv-user__actions--versions {
   opacity: 1;
 }
@@ -1754,7 +1755,8 @@ pre.cv-math-source {
   margin-inline-start: 0;
 }
 .acpmux-row[data-floating-copy="true"] > .acpmux-row__copy {
-  right: 24px;
+  right: auto;
+  inset-inline-end: 24px;
 }
 /* A thought in full (while it streams, or with a Debug choice that folds only long ones): a muted
    "Thinking" (or "Thought for 12s" once done) on its own line, then its text under the opened

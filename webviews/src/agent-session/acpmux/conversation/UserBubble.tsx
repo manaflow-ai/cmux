@@ -43,7 +43,6 @@ export function UserBubble({ row, text, pending }: { row: AcpmuxRow; text: strin
   const { edit, branches, fork, forkSeq, forkAny, promptTurns } = useContext(TurnActionsContext);
   const branch = branches?.of.get(row.id);
   const [editing, setEditing] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const through = edit?.seqs.get(row.id);
   // Fork goes through the prompt's own turn, as its right-click Fork does, so the new chat keeps it.
   const own = promptTurns?.get(row.id);
@@ -86,7 +85,7 @@ export function UserBubble({ row, text, pending }: { row: AcpmuxRow; text: strin
       {!row.failed && !row.queued && (text || pending) && (
         <div
           className={branch ? "cv-user__actions cv-user__actions--versions" : "cv-user__actions"}
-          data-hover-menu-open={menuOpen ? "true" : undefined}
+          data-hover-toolbar
         >
           {pending}
           {branch && branches && (
@@ -137,7 +136,7 @@ export function UserBubble({ row, text, pending }: { row: AcpmuxRow; text: strin
           )}
           {/* Not while it is still on its way: a second send would duplicate it. */}
           {!row.pending && row.delivery?.state !== "sending" && (
-            <PromptRetry rowId={row.id} prompt={resend} onMenuOpenChange={setMenuOpen} />
+            <PromptRetry rowId={row.id} prompt={resend} />
           )}
           {forkThrough !== undefined && (
             <ForkButton onFork={() => forkWithFeedback(forkThrough, () => fork!(forkThrough))} />

@@ -34,11 +34,9 @@ function ModelName({ name }: { name: string }) {
 export function RetryModelMenu({
   retryWith,
   onPick,
-  onOpenChange,
 }: {
   retryWith: NonNullable<TurnActions["retryWith"]>;
   onPick(model: string): void;
-  onOpenChange?: (open: boolean) => void;
 }) {
   const t = useT();
   const { latest, more } = retryModelSections(retryWith.models, retryWith.current, retryWith.harness, retryWith.top);
@@ -52,7 +50,7 @@ export function RetryModelMenu({
     </MenuRadioGroup>
   );
   return (
-    <Menu onOpenChange={onOpenChange}>
+    <Menu>
       <MenuButton
         className="cv-iconbtn cv-iconbtn--compact cv-turn-retry-menu"
         label={t("turn.retryWith")}
