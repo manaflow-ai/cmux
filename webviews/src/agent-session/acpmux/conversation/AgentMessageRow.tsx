@@ -6,7 +6,8 @@
 // caller adds under the card (a delivery line, Details, a reply editor). MessageCard.tsx draws an
 // outgoing message with it; IncomingMessageCard.tsx's line is the incoming one. The caller owns
 // whether it is open, so each direction keeps that across the virtualized transcript its own way.
-import { useId, type ReactNode, type Ref } from "react";
+import { useId, type ReactNode, type Ref, type MouseEvent } from "react";
+import { useAnchoredCollapse } from "./useAnchoredCollapse";
 import { ChevronRight } from "./icons";
 import "./AgentMessageRow.css";
 
@@ -21,6 +22,12 @@ export function messagePreview(text: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 240);
+}
+
+// Both directions keep nested actions independent of the row's pointer disclosure.
+export function toggleAgentMessageLine(event: MouseEvent<HTMLElement>, toggle: () => void): void {
+  if ((event.target as Element).closest("button, a, input, textarea, select, summary, [role=button]")) return;
+  toggle();
 }
 
 export function AgentMessageRow({
@@ -82,6 +89,7 @@ export function AgentMessageRow({
   attributes?: Record<`data-${string}`, string | undefined>;
 }) {
   const bodyId = useId();
+  const collapse = useAnchoredCollapse({ open, onOpenChange: onToggle, fadeIn: false });
   const [before = "", after = ""] = sentence.split("\u0000");
   return (
     <div
@@ -90,14 +98,15 @@ export function AgentMessageRow({
       data-open={open || undefined}
       {...attributes}
     >
+      {/* The disclosure button is the keyboard control; the wrapper extends its pointer hit area. */}
       <div
+        role="presentation"
         className={`cv-tool cv-agentmsg__line${direction === "received" ? " cv-received__line" : ""}${live ? " is-live" : " is-strong"}`}
-        onClick={(event) => {
-          if ((event.target as Element).closest("button, a, input, textarea, select, summary, [role=button]")) return;
-          onToggle();
-        }}
+        onClick={(event) => toggleAgentMessageLine(event, collapse.toggle)}
       >
-        <span className={`cv-tool__icon cv-agentmsg__icon${direction === "received" ? " cv-received__icon" : ""}`}>{icon}</span>
+        <span className={`cv-tool__icon cv-agentmsg__icon${direction === "received" ? " cv-received__icon" : ""}`}>
+          {icon}
+        </span>
         {/* The words toggle too, for the pointer; the toggle button is the control, and its label
             reads the line. */}
         {before.trim() && (
@@ -116,7 +125,11 @@ export function AgentMessageRow({
             {name}
           </button>
         ) : (
-          <span className={`cv-agentmsg__name is-plain${direction === "received" ? " cv-received__name" : ""}`} aria-hidden title={nameTitle}>
+          <span
+            className={`cv-agentmsg__name is-plain${direction === "received" ? " cv-received__name" : ""}`}
+            aria-hidden
+            title={nameTitle}
+          >
             {name}
           </span>
         )}
@@ -126,7 +139,11 @@ export function AgentMessageRow({
           </span>
         )}
         <button
-          ref={toggleRef}
+          ref={(node) => {
+            collapse.headerRef(node);
+            if (typeof toggleRef === "function") toggleRef(node);
+            else if (toggleRef) toggleRef.current = node;
+          }}
           type="button"
           className={`cv-agentmsg__toggle${direction === "received" ? " cv-received__toggle" : ""}`}
           aria-expanded={open}
@@ -134,21 +151,27 @@ export function AgentMessageRow({
           aria-label={label}
           onClick={(event) => {
             event.stopPropagation();
-            onToggle();
+            collapse.toggle();
           }}
         >
-          {!open && <span className={`cv-agentmsg__preview${direction === "received" ? " cv-received__preview" : ""}`}>{preview}</span>}
+          {!open && (
+            <span className={`cv-agentmsg__preview${direction === "received" ? " cv-received__preview" : ""}`}>
+              {preview}
+            </span>
+          )}
           <ChevronRight size={14} strokeWidth={1.2} className={`cv-tool__chevron cv-rotor${open ? " is-open" : ""}`} />
         </button>
         {meta}
         {actions}
       </div>
-      {open && (
-        <div id={bodyId} className="cv-agentmsg__card selectable">
-          {body}
+      {collapse.present && (
+        <div {...collapse.bodyProps}>
+          <div id={bodyId} className="cv-agentmsg__card selectable">
+            {body}
+          </div>
+          {under}
         </div>
       )}
-      {open && under}
     </div>
   );
 }

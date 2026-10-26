@@ -1,3 +1,4 @@
+import { noteRowsChange } from "./conversation/rowChanges";
 import type { SwitchPort } from "./harnessSwitch";
 import type {
   AcpmuxActivity,
@@ -844,6 +845,8 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   /// The array handed to snapshots. Metadata updates can emit without changing a transcript row;
   /// reuse this reference so the pane's derived rows stay memoized.
   private snapshot: AcpmuxRow[] | undefined;
+  private changeBase: AcpmuxRow[] | undefined;
+  private changedFrom = 0;
 
   /// Puts back the earlier object of each row a rebuild made again unchanged (same kind, version and
   /// plain fields: a turn's totals change with what was folded before it, not its version), so what
@@ -864,13 +867,21 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       if (this.ordered && at !== undefined) this.ordered[at] = old;
       changed = true;
     }
-    if (changed) this.snapshot = undefined;
+    if (changed) {
+      this.changeBase ??= this.snapshot;
+      this.changedFrom = 0;
+      this.snapshot = undefined;
+    }
   }
 
   override set(id: string, row: AcpmuxRow): this {
     const known = this.order.has(id);
     const unchanged = known && this.get(id) === row;
-    if (!unchanged) this.snapshot = undefined;
+    if (!unchanged) {
+      this.changeBase ??= this.snapshot;
+      this.changedFrom = Math.min(this.changedFrom, this.orderedIndex.get(id) ?? this.ordered?.length ?? 0);
+      this.snapshot = undefined;
+    }
     if (!known) {
       if (this.current !== undefined) {
         this.order.set(id, this.current);
@@ -901,6 +912,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       ordered.push(row);
       return;
     }
+    this.changedFrom = 0;
     this.ordered = undefined;
   }
 
@@ -927,6 +939,8 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   override delete(id: string): boolean {
     // Every text delta drops the typing row, which is usually gone already.
     if (!this.has(id)) return false;
+    this.changeBase ??= this.snapshot;
+    this.changedFrom = 0;
     this.ordered = undefined;
     this.snapshot = undefined;
     this.order.delete(id);
@@ -935,6 +949,8 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   }
 
   override clear(): void {
+    this.changeBase ??= this.snapshot;
+    this.changedFrom = 0;
     this.ordered = undefined;
     this.snapshot = undefined;
     this.order.clear();
@@ -954,6 +970,8 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   /// Moves the rows made without an event after every event, keeping their order: what a lag
   /// rebuild replayed happened before them.
   placeLocalLast(): void {
+    this.changeBase ??= this.snapshot;
+    this.changedFrom = 0;
     this.ordered = undefined;
     this.snapshot = undefined;
     const local = [...this.local].sort((a, b) => (this.order.get(a) ?? 0) - (this.order.get(b) ?? 0));
@@ -968,7 +986,13 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       );
       this.orderedIndex = new Map(this.ordered.map((row, index) => [row.id, index]));
     }
-    return (this.snapshot ??= this.ordered.slice());
+    if (!this.snapshot) {
+      this.snapshot = this.ordered.slice();
+      if (this.changeBase) noteRowsChange(this.changeBase, this.snapshot, this.changedFrom);
+      this.changeBase = undefined;
+      this.changedFrom = this.snapshot.length;
+    }
+    return this.snapshot;
   }
 }
 

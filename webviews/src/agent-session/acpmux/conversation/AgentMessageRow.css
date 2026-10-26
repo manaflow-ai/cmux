@@ -125,7 +125,7 @@ button.cv-agentmsg__name:focus-visible {
 }
 
 /* Received messages keep their existing Markdown glass card inside the shared disclosure shell. */
-.cv-received > .cv-agentmsg__card {
+.cv-received .cv-agentmsg__card {
   margin: 0;
   padding: 0;
   border-radius: 0;
@@ -142,7 +142,7 @@ button.cv-agentmsg__name:focus-visible {
   align-items: center;
   width: 100%;
   min-width: 0;
-  height: var(--cv-tool-row-height);
+  min-height: var(--cv-tool-row-height);
   padding: 0;
   border: 0;
   color: var(--cv-text-dim);
@@ -169,7 +169,10 @@ button.cv-agentmsg__name:focus-visible {
   color: var(--cv-text-dim);
 }
 .cv-agentmsg-group__label {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--cv-text);
 }
 .cv-agentmsg-group__preview {
@@ -182,3 +185,6 @@ button.cv-agentmsg__name:focus-visible {
   flex: none;
   margin-inline-start: 4px;
 }
+
+/* The shared received line carries one persistent timestamp; the existing action slot keeps its controls. */
+.cv-received-actions .cv-user__time { display: none; }

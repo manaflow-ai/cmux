@@ -3,6 +3,7 @@ import React, {
   memo,
   Suspense,
   useCallback,
+  useContext,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -224,7 +225,7 @@ import {
 import { WriteKeys, type GitWriteOp } from "./changes/gitWrite";
 import { ToolRows, TurnFooter, WorkedFor } from "./conversation/TurnRows";
 import { PromptActions, ReceivedActions } from "./conversation/MessageActions";
-import { AgentNamesContext, agentNames } from "./conversation/agentNames";
+import { AgentNamesContext, agentNames, recipientName, shortId } from "./conversation/agentNames";
 import { stopReadingAloud } from "./conversation/readAloud";
 import { ANCHORED_COLLAPSE_EVENT, foldToggleAt, holdFold, keepFold, type FoldAnchor } from "./conversation/foldAnchor";
 import { settleTurnFold, startTurnFold, watchTurnFold, type TurnFold } from "./conversation/turnFold";
@@ -238,6 +239,8 @@ import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "./
 import { IncomingMessageLine, IncomingNotice } from "./conversation/IncomingMessageCard";
 import { messagePreview } from "./conversation/AgentMessageRow";
 import { foldAgentMessageRows, newAgentMessageFoldCache } from "./conversation/agentMessageFolding";
+import { rowsChangeFrom } from "./conversation/rowChanges";
+import { holdHeader } from "./conversation/useAnchoredCollapse";
 import type { IncomingMessage } from "./conversation/incomingMessage";
 import { CompactionNote, FailoverNote, PolicyUnenforcedNote } from "./conversation/CompactionNote";
 import { AgentPairNote } from "./conversation/AgentPairNote";
@@ -869,16 +872,33 @@ const openChangedFile = (path: string, where: "tab" | "editor") => callNative("f
 const AgentMessageGroupRow = memo(
   function AgentMessageGroupRow({ row, expanded, onToggleActivity }: RowProps) {
     const t = useT();
+    const names = useContext(AgentNamesContext);
+    const header = useRef<HTMLButtonElement>(null);
     const group = row.agentMessageGroup;
     if (!group) return null;
-    const count = group.rows.length;
-    const latest = group.rows[count - 1]?.incoming;
-    const preview = latest?.kind === "message" ? messagePreview(latest.message.text) : "";
-    const names = [...new Set(group.rows.flatMap((child) => (child.incoming?.kind === "message" ? [child.incoming.message.name] : [])))];
-    const namedLabel = t("message.group", { n: count, names: names.join(", ") || t("message.unknown") });
+    const preview = messagePreview(row.text ?? "");
+    const namedLabel = t(group.direction === "sent" ? "message.groupSent" : "message.group", {
+      n: group.count,
+      names:
+        group.names
+          .map((name) => (group.direction === "sent" ? (recipientName(name, names) ?? shortId(name)) : name))
+          .join(", ") || t("message.unknown"),
+    });
     return (
-      <button type="button" className="cv-agentmsg-group" aria-expanded={expanded} aria-label={namedLabel} onClick={() => onToggleActivity(row.id)}>
-        <span className="cv-tool__icon cv-agentmsg-group__icon" aria-hidden="true"><Bot size={16} /></span>
+      <button
+        ref={header}
+        type="button"
+        className="cv-agentmsg-group"
+        aria-expanded={expanded}
+        aria-label={namedLabel}
+        onClick={() => {
+          if (header.current) holdHeader(header.current);
+          onToggleActivity(row.id);
+        }}
+      >
+        <span className="cv-tool__icon cv-agentmsg-group__icon" aria-hidden="true">
+          <Bot size={16} />
+        </span>
         <span className="cv-agentmsg-group__label">{namedLabel}</span>
         {preview && <span className="cv-agentmsg-group__preview">{preview}</span>}
         <ChevronRight size={14} strokeWidth={1.2} className={`cv-rotor${expanded ? " is-open" : ""}`} />
@@ -1903,7 +1923,6 @@ function TranscriptContext({
 
 export function VirtualTranscript({
   rows: inputRows,
-  changedFrom,
   sessionId,
   onToggleActivity,
   onOpenDiff,
@@ -1935,9 +1954,6 @@ export function VirtualTranscript({
   showMinimap = true,
 }: {
   rows: AcpmuxRow[];
-  /// The first changed row in `rows`, from the turn/layout cache. A missing boundary invalidates
-  /// the fold cache so an earlier edit cannot masquerade as a tail token.
-  changedFrom?: number;
   sessionId?: string;
   /// Where the transcript opens instead of the latest message, when that row is loaded.
   openAt?: ScrollAnchor;
@@ -2009,9 +2025,16 @@ export function VirtualTranscript({
   const t = useT();
   const agentMessageFoldCache = useRef(newAgentMessageFoldCache());
   const rows = useMemo(
-    () => foldAgentMessageRows(inputRows, expanded, agentMessageFoldCache.current, changedFrom),
-    [inputRows, expanded, changedFrom],
+    () => foldAgentMessageRows(inputRows, expanded, agentMessageFoldCache.current),
+    [inputRows, expanded],
   );
+  const revealMessageId = find?.open ? find.matches[find.active]?.rowId : (reveal?.rowId ?? openAt?.rowId);
+  useLayoutEffect(() => {
+    const group = revealMessageId && agentMessageFoldCache.current.groupFor.get(revealMessageId);
+    if (group && !expanded.has(group)) onToggleActivity(group);
+    // A new Find/anchor target opens its containing group once, rather than reopening on every token.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealMessageId, reveal?.key, sessionId]);
   // Debug measurement (acpmuxPerf): off until the first debug call.
   const renderStart = acpmuxPerf.enabled ? performance.now() : 0;
   acpmuxPerf.span("vt.renders", 1);
@@ -2296,7 +2319,7 @@ export function VirtualTranscript({
   else if (knownFor.current !== rows) {
     // Rows before the first one that changed were all there last time.
     const previous = knownFor.current ?? [];
-    let from = 0;
+    let from = rowsChangeFrom(rows, previous) ?? 0;
     while (from < rows.length && from < previous.length && rows[from] === previous[from]) from += 1;
     rowsChange.current = { base: previous, rows, from };
     // A page of older history lands above the first row that was already there (a date divider
@@ -4810,16 +4833,10 @@ function AcpmuxPane() {
   );
   // The last snapshot's turns and subagent rows: the next builds on them (turnViewFrom).
   const lastTurns = useRef<{ turns: TurnView; subagents: SubagentRows } | undefined>(undefined);
-  // The turn cache already knows the first output row it rebuilt. Carry that boundary into the
-  // message projection so a streamed token does not rediscover it by scanning the transcript.
-  const foldChangedFrom = useRef<number | undefined>(undefined);
   /// Debug Settings `agent.sessionStatus`: a running turn's activity line under its todo list.
   const sessionStatus = useSessionStatus();
   const turnRowsShown = useMemo(() => {
-    if (childRows) {
-      foldChangedFrom.current = undefined;
-      return withoutAskedCalls(withoutQuietThoughts(childRows), panelAsks);
-    }
+    if (childRows) return withoutAskedCalls(withoutQuietThoughts(childRows), panelAsks);
     const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
     // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
     const rows = subagentTray ? withSubagentLines(startedRows, doneLines.current, workflowLabsEnabled) : startedRows;
@@ -4837,7 +4854,6 @@ function AcpmuxPane() {
         },
         last?.turns,
       );
-      foldChangedFrom.current = turns.changedFrom;
       const subagents = subagentRowsFrom(turns.rows, expanded, last?.subagents);
       lastTurns.current = { turns, subagents };
       // After the turns: a live turn's status reads its last row, the call's included.
@@ -8255,7 +8271,6 @@ function AcpmuxPane() {
                                               {(find) => (
                                                 <VirtualTranscript
                                                   rows={transcriptRows}
-                                                  changedFrom={childRows ? undefined : foldChangedFrom.current}
                                                   sourceRows={childRows ? undefined : sourceRows}
                                                   working={snapshot.isWorking}
                                                   // Its stage positions Jump to latest; the Quick Composer's panel has no room for it.

@@ -10,7 +10,7 @@
 // chip) are drawn here only, over the shipped line.
 import { agentPaneEntry, type ChipHostFixture } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { SESSION_ID, assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
+import { SESSION_ID, activity, assistant, chat, session, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import { sampleChart, sampleDiagram, sampleGradient } from "../mockFixture";
 
 const message = (
@@ -330,6 +330,23 @@ export default agentPaneEntry({
         }),
         assistant("sidebar-cleanup is in review; I'll merge it when the review passes.", 7.8),
         summary(7.8, { status: "completed" }),
+      ]),
+    },
+    "20-sent-messages": {
+      note: "Twenty sent messages fold together. Open the group to keep each message's delivery state, copy action and full disclosure.",
+      snapshot: chat([
+        user("Send status to the lanes", 9),
+        activity(
+          Array.from({ length: 20 }, (_, index) =>
+            tool("SendMessage", "other", "completed", {
+              inputSummary: JSON.stringify({
+                to: `lane-${(index % 3) + 1}`,
+                message: `Status update ${index + 1}: all checks passed.`,
+              }),
+            }),
+          ),
+          8,
+        ),
       ]),
     },
     "20-message-burst": {

@@ -189,7 +189,7 @@ export type AcpmuxRow = {
   /// (conversation/incomingMessage.ts).
   incoming?: Extract<IncomingPrompt, { kind: "message" | "notice" | "hidden" }>;
   /// A display-only fold of adjacent received agent messages; original rows return when opened.
-  agentMessageGroup?: { rows: readonly AcpmuxRow[]; expanded: boolean };
+  agentMessageGroup?: { count: number; names: string[]; direction: "received" | "sent" };
   /// The prompt as the agent got it, when the row shows something else (an incoming message's
   /// body): what Retry sends again.
   resend?: string;
