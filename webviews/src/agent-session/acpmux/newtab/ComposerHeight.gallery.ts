@@ -40,6 +40,13 @@ const play = (candidate: string) => async (ctx: PlayContext) => {
     const field = ctx.document.querySelector<HTMLTextAreaElement>(FIELD);
     return field !== null && field.scrollHeight > field.clientHeight + 1;
   });
+  // New Tab focuses and selects its inherited location on first paint. Collapse that selection and
+  // blur after the draft has settled so public comparison captures show the ink, not focus chrome.
+  const field = ctx.document.querySelector<HTMLTextAreaElement>(FIELD);
+  if (field) {
+    field.setSelectionRange(field.value.length, field.value.length);
+    field.blur();
+  }
 };
 const ready = (height: number) => ({
   height,
