@@ -1,13 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample messages and replies), not shipped UI.
-// Another agent's message to this chat as one line at the left among the tool rows (the sender's
-// mark, its name as a chip) over a glass card with the message, cut to eight lines when longer (›
-// opens it whole), and a Claude Code task notification as one quiet line
-// (IncomingMessageCard.tsx, incomingMessage.ts). A message from a chat here also has Reply at the line's end, which
-// answers in place in the sender's chat and thread.
-// In cmux's Minimal Mode (`sidebar.minimal`) a closed message is one line (Leo 2026-10-24: "one line
-// is kind of enough sometimes for the ... preview of the message"): the minimal-* variants. A, the
-// chip, the first line and a chevron, ships; B (a fade and "+N lines") and C (the name inline, no
-// chip) are drawn here only, over the shipped line.
+// Agent messages start as a single compact row independently of sidebar.minimal. Opening the
+// disclosure shows the full selectable card, images, Details and reply editor. Gallery-only
+// minimal variants compare alternative sender and preview treatments.
 import { agentPaneEntry, type ChipHostFixture } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, activity, assistant, chat, session, summary, tool, user } from "../../../gallery/fixtures/acpmux";
@@ -351,7 +345,7 @@ export default agentPaneEntry({
     },
     "20-message-burst": {
       note: [
-        'Leo, 2026-10-26: "Consecutive runs of 3+ received messages with no user turn fold into one group row."',
+        "Consecutive runs of three or more received messages with no user turn fold into one group row.",
         "The group opens to the same one-line rows, with each row's sender, preview, time and actions intact.",
       ].join(" "),
       snapshot: burstMessages,

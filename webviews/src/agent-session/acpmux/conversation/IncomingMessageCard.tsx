@@ -152,8 +152,7 @@ export function IncomingMessageLine({
     return () => observer.disconnect();
     // Minimal Mode draws the card in a box of its own: measured again in the new one.
   }, [body, minimal]);
-  // Minimal Mode: closed, the line alone with the first line of the text; open, today's card.
-  // Only Minimal Mode's card folds: the normal card is drawn whatever `open` is.
+  // Closed, the line alone previews the text; opened, the full card is selectable.
   // It opens with no fade-in, its height alone moving; closing fades out (fold.ts).
   const collapse = useAnchoredCollapse({ open, onOpenChange: show, animates: () => minimal, fadeIn: false });
   const { headerRef } = collapse;
