@@ -24,6 +24,7 @@ final class PaletteContentView: NSView {
     /// Hosts the results and fades them out at the top or bottom while more
     /// are hidden there.
     private lazy var listHost = ScrollEdgeFadeView(scrollView: list)
+    private let loadingRows = PaletteLoadingRowsView()
     private let emptyTitle = PaletteText.label(Typography.bodyEmphasized, tone: .secondary)
     private let emptyHint = PaletteText.label(Typography.caption, tone: .tertiary)
     /// The page's line under the field (`PaletteModel.fieldHint`).
@@ -45,6 +46,11 @@ final class PaletteContentView: NSView {
     private var menuHeight: CGFloat = 0
     private var actionsMenuFadingOut = false
 
+    /// Test-visible state for the loading-state regression checks.
+    var loadingPlaceholdersVisible: Bool { !loadingRows.isHidden }
+    /// Test-visible state for the settled empty-state regression checks.
+    var emptyHintVisible: Bool { !emptyHint.isHidden }
+
     init(model: PaletteModel) {
         self.model = model
         super.init(frame: NSRect(origin: .zero, size: PaletteLayout.windowSize))
@@ -58,6 +64,7 @@ final class PaletteContentView: NSView {
         emptyHint.alignment = .center
         [topRule, bottomRule].forEach { $0.wantsLayer = true }
         fieldHint.isHidden = true
+        listHost.addSubview(loadingRows)
         [searchBar, fieldHint, topRule, listHost, emptyTitle, emptyHint, bottomRule, footer].forEach(body.addSubview)
         stage.addSubview(glass)
         stage.addSubview(actionsMenuView)
@@ -143,11 +150,12 @@ final class PaletteContentView: NSView {
             appliedScroll = scroll
             list.scrollToSelection()
         }
-        let showEmpty = sections.isEmpty && !model.isLoading && !model.awaitsRank
+        let showLoading = sections.isEmpty && (model.isLoading || model.awaitsRank)
+        loadingRows.isHidden = !showLoading
+        let showEmpty = sections.isEmpty && !showLoading
         listHost.isHidden = showEmpty
         emptyTitle.isHidden = !showEmpty
-        // The hint is about the typed search; a page that is empty with nothing typed shows only its title.
-        let hintHidden = !showEmpty || model.query.isEmpty
+        let hintHidden = !showEmpty
         if emptyHint.isHidden != hintHidden {
             emptyHint.isHidden = hintHidden
             needsLayout = true
@@ -236,6 +244,7 @@ final class PaletteContentView: NSView {
         y += Metrics.dividerThickness
         let listFrame = NSRect(x: 0, y: y, width: width, height: PaletteLayout.listHeight - fieldHintHeight)
         listHost.frame = listFrame
+        loadingRows.frame = listHost.bounds
         list.contentInsets = NSEdgeInsets(top: PaletteLayout.listInset, left: 0, bottom: PaletteLayout.listInset, right: 0)
         let titleHeight = PaletteText.height(emptyTitle)
         // With the hint hidden the title alone is centered (the negative height cancels its gap).
