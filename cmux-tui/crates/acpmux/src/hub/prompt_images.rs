@@ -692,6 +692,22 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_image_occurrences_keep_their_own_sources() {
+        let image = json!({"type": "image", "mimeType": "image/png", "data": "AQID"});
+        let blocks = vec![image.clone(), image];
+        let chrome = json!({"name": "Google Chrome"});
+        let finder = json!({"name": "Finder"});
+        let display = json!([
+            {"kind": "image", "blockIndex": 0, "source": chrome},
+            {"kind": "image", "blockIndex": 1, "source": finder},
+        ]);
+        let mut images = vec![decode(&blocks[0]).unwrap().1, decode(&blocks[1]).unwrap().1];
+        name_image_sources(&mut images, &blocks, Some(&display));
+        assert_eq!(images[0]["source"], chrome);
+        assert_eq!(images[1]["source"], finder);
+    }
+
+    #[test]
     fn inline_parts_keep_acp_order_without_attachment_bytes() {
         let image = json!({
             "type": "image",

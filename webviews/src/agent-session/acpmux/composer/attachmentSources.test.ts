@@ -97,6 +97,41 @@ test("a chip's source goes with its prompt block, and comes back from acpmux's p
   expect(normalizePromptContentPart({ kind: "file", name: "a", source: { name: "" } })).not.toHaveProperty("source");
 });
 
+test("strip mode keeps video sources and consumes duplicate image occurrences", () => {
+  const first: ComposerAttachment = {
+    id: "first",
+    kind: "image",
+    name: "same.png",
+    mimeType: "image/png",
+    size: 1,
+    data: "AQ==",
+    source: chrome,
+  };
+  const video: ComposerAttachment = {
+    id: "video",
+    kind: "link",
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+    size: 12,
+    path: "/tmp/clip.mp4",
+    source: { name: "QuickTime Player", bundleId: "com.apple.QuickTimePlayerX" },
+  };
+  const second: ComposerAttachment = { ...first, id: "second", source: { name: "Finder" } };
+  const blocks = [first, video, second].flatMap(attachmentBlocks);
+  expect(stripFileDisplay(blocks, [first, video, second])).toEqual([
+    { kind: "image", blockIndex: 0, source: chrome },
+    {
+      kind: "file",
+      blockIndex: 1,
+      name: "clip.mp4",
+      mimeType: "video/mp4",
+      size: 12,
+      source: video.source,
+    },
+    { kind: "image", blockIndex: 2, source: second.source },
+  ]);
+});
+
 test("Edit and Retry put a sent attachment back with its source", async () => {
   const restored = await restoreInline(
     {
