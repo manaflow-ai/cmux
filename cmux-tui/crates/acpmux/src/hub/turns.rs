@@ -8,6 +8,9 @@ use std::sync::atomic::Ordering;
 #[path = "agent_steer_window_tests.rs"]
 mod agent_steer_window_tests;
 
+#[path = "agent_steer_window.rs"]
+mod agent_steer_window;
+
 /// What the agent of `session` is sent for `blocks`: model-sized copies of its large images
 /// (`model_copies.rs`), then [`acp_prompt_blocks`]. No copy is made, or kept, for a turn a remote
 /// device controls: it is read from this machine's disk as the prompt's sender, who was local.
@@ -274,19 +277,10 @@ impl Hub {
             None => false,
         };
         let text = prompt_text(&blocks);
-        // Automatic messages may extend a turn only inside its original steering window.
-        // Once it expires, let existing work finish and drain the durable queue. Human steers
-        // and an explicit Send now remain available; neither activity nor new messages renew it.
         let agent = super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref());
-        let agent_window = if steer && agent.is_some() && !opts.steer_now {
-            Some(self.config.read().await.agent_steer_window())
-        } else {
-            None
-        };
+        let defer_agent =
+            self.defer_automatic_agent_steer(session, steer, opts.steer_now, agent.is_some()).await;
         let running = session.turn();
-        let defer_agent = agent_window
-            .zip(running.as_ref())
-            .is_some_and(|(window, turn)| now_ms().saturating_sub(turn.started_at) >= window);
         let steer_now =
             steer && !defer_agent && session.steering.load(Ordering::SeqCst) && running.is_some();
         if steer && opts.steer_only && !steer_now {

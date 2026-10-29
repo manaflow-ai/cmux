@@ -53,6 +53,12 @@ async fn agent_steer_window_drains_mixed_queue_without_cancelling_work() {
         .new_session(NewRequest { cwd: Some(temp.path().to_owned()), ..Default::default() })
         .await
         .unwrap();
+    let sender = hub
+        .new_session(NewRequest { cwd: Some(temp.path().to_owned()), ..Default::default() })
+        .await
+        .unwrap();
+    let provenance = crate::prompt_provenance::session_message(&sender.id, "worker", &session.id);
+    hub.set_agent_pair_guard(PairGuard { max_messages: 1, ..Default::default() });
     let mut events = hub.subscribe();
     let original = {
         let (hub, session) = (hub.clone(), session.clone());
@@ -76,7 +82,14 @@ async fn agent_steer_window_drains_mixed_queue_without_cancelling_work() {
     .await
     .unwrap();
     let original_turn = session.turn().unwrap().turn_id;
-    let (fresh, accepted) = admitted(&hub, &session, "fresh-agent", true, agent()).await;
+    let (fresh, accepted) = admitted(
+        &hub,
+        &session,
+        "fresh-agent",
+        true,
+        PromptOptions { provenance: Some(provenance.clone()), ..agent() },
+    )
+    .await;
     assert_eq!(accepted["steer"], true);
     assert_eq!(
         tokio::time::timeout(WAIT, fresh).await.unwrap().unwrap().unwrap()["stopReason"],
@@ -86,6 +99,15 @@ async fn agent_steer_window_drains_mixed_queue_without_cancelling_work() {
     // No sleep: age the original turn while its tool remains blocked. Activity and steers
     // must not renew the window, including on an adopted turn with an old started_at.
     session.turn.lock().unwrap().as_mut().unwrap().started_at = now_ms() - 60 * 60 * 1000;
+    let refused = hub
+        .prompt_with(
+            &session,
+            blocks("steer-only-refused"),
+            "test",
+            true,
+            PromptOptions { steer_only: true, provenance: Some(provenance), ..agent() },
+        )
+        .await;
     let (human, human_accepted) =
         admitted(&hub, &session, "human-steer", true, Default::default()).await;
     let human_answer = tokio::time::timeout(WAIT, human).await.unwrap().unwrap().unwrap();
@@ -98,15 +120,23 @@ async fn agent_steer_window_drains_mixed_queue_without_cancelling_work() {
     )
     .await;
     let explicit_answer = tokio::time::timeout(WAIT, explicit).await.unwrap().unwrap().unwrap();
-    let refused = hub
-        .prompt_with(
+    // Exercise the actual queued Send now path, not only request-level steerNow.
+    let (queued_now, queued_accepted) =
+        admitted(&hub, &session, "queued-send-now", true, agent()).await;
+    assert_eq!(queued_accepted["queued"], true);
+    let sent_now = hub
+        .queue_edit(
             &session,
-            blocks("steer-only-refused"),
-            "test",
-            true,
-            PromptOptions { steer_only: true, ..agent() },
+            &json!({"op": "send_now", "promptId": "queued-send-now"}),
+            Control::Local,
+            false,
+            None,
         )
-        .await;
+        .await
+        .unwrap();
+    assert_eq!(sent_now["sent"], "steer");
+    let queued_answer = tokio::time::timeout(WAIT, queued_now).await.unwrap().unwrap().unwrap();
+    assert_eq!(queued_answer["stopReason"], "steered");
     let (older, accepted) =
         admitted(&hub, &session, "older-unsteered", false, Default::default()).await;
     assert_eq!(accepted["queued"], true);
@@ -157,7 +187,21 @@ async fn agent_steer_window_drains_mixed_queue_without_cancelling_work() {
         );
     }
     assert!(!records.iter().any(|r| r.dir == "out" && r.kind == "session/cancel"));
+    assert!(
+        !records.iter().any(|r| r.kind == "agent_pair_paused"),
+        "a window-refused steer-only message must not trip the pair's full message cap"
+    );
     let starts = records.iter().filter(|r| r.kind == "turn_started").count();
     let ends = records.iter().filter(|r| r.kind == "turn_result").count();
     assert_eq!(starts, ends, "each actual turn has exactly one final outcome");
+}
+
+#[test]
+fn agent_steer_window_config_defaults_and_zero() {
+    let default: Config = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(default.agent_steer_window(), 600_000);
+    let immediate: Config = serde_json::from_value(json!({"agentSteerWindowMs": 0})).unwrap();
+    assert_eq!(immediate.agent_steer_window(), 0);
+    let custom: Config = serde_json::from_value(json!({"agentSteerWindowMs": 120_000})).unwrap();
+    assert_eq!(custom.agent_steer_window(), 120_000);
 }

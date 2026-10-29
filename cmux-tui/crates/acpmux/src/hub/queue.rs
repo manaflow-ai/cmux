@@ -339,6 +339,7 @@ impl Hub {
             control,
             trust_gate,
             interrupt: true,
+            steer_now: true,
             provenance,
             agent: run.agent.clone(),
             class: run.class,
