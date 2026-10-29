@@ -1,0 +1,24 @@
+.base-picker-loading-row {
+  cursor: default;
+  pointer-events: none;
+}
+
+.base-picker-placeholder {
+  display: inline-block;
+  height: 1em;
+  vertical-align: middle;
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, var(--cmux-diff-fg) 9%, transparent);
+}
+
+.base-picker-placeholder-heading {
+  width: 25%;
+}
+
+.base-picker-placeholder-name {
+  width: 55%;
+}
+
+.base-picker-loading-row:nth-child(odd) .base-picker-placeholder-name {
+  width: 40%;
+}

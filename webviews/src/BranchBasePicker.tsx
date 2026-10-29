@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import "./branchPickerLoading.css";
 import { Icon } from "./icons";
 import type { DiffViewerLabelResolver, DiffViewerLabelKey } from "./labels";
 import type { DiffTransport } from "./diff/transport";
@@ -195,6 +196,7 @@ export function BranchBasePicker({
   };
 
   const flat = buildFlatRows(groups, query, label);
+  const initialLoading = loadState === "loading" && groups === null;
   const clampedHighlight = flat.length === 0 ? 0 : Math.min(highlight, flat.length - 1);
 
   const openPopover = () => {
@@ -424,13 +426,32 @@ export function BranchBasePicker({
               ) : null}
               {/* Searchable command-palette listbox; a native select/datalist cannot
               render grouped rows with secondaries, pills, and matched bolding. */}
-              {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role */}
-              <div id={listboxId} className="base-picker-list" role="listbox" aria-label={label("branchPickerOpen")}>
+              <div
+                id={listboxId}
+                className="base-picker-list"
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+                role="listbox"
+                aria-label={label("branchPickerOpen")}
+                aria-busy={initialLoading}
+              >
                 {loadState === "error" ? (
                   <div className="base-picker-status base-picker-status-error">{label("branchPickerLoadFailed")}</div>
                 ) : null}
-                {loadState === "loading" ? (
-                  <div className="base-picker-status">{label("branchPickerLoading")}</div>
+                {initialLoading ? (
+                  <div className="base-picker-loading" aria-hidden="true">
+                    <div className="base-picker-group-header">
+                      <span className="base-picker-placeholder base-picker-placeholder-heading" />
+                    </div>
+                    {[0, 1, 2, 3].map((index) => (
+                      <div className="base-picker-row base-picker-loading-row" key={index}>
+                        <span className="base-picker-row-icon base-picker-placeholder" />
+                        <span className="base-picker-row-primary">
+                          <span className="base-picker-placeholder base-picker-placeholder-name" />
+                        </span>
+                        <span className="base-picker-row-check" />
+                      </div>
+                    ))}
+                  </div>
                 ) : loadState === "error" && flat.length === 0 ? null : flat.length === 0 ? (
                   <div className="base-picker-status">{label("branchPickerNoMatches")}</div>
                 ) : (
