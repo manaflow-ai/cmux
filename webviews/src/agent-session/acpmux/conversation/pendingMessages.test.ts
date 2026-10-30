@@ -123,3 +123,13 @@ test("the copy that shows carries its hidden copies' queue entries, so Dismiss t
   // Nothing folded: the rows as they came.
   expect(pendingMessagesRow([], [first, other])!.pendingMessages!.rows).toEqual([first, other]);
 });
+
+test("a waiting steer never hides a queued message with the same words, so sending it leaves none to resurface", () => {
+  const red = "#27128 own red fixed and pushed exact d60a3ddc";
+  const waiting = steer("s9", "nx-sidebar", red);
+  const behind = queued("q9", "nx-sidebar", red);
+  expect(pendingMessagesRow([waiting], [behind])!.pendingMessages!.rows).toEqual([waiting, behind]);
+  // The same prompt as a steer and in the queue is still one message.
+  const listed = queued("s9", "nx-sidebar", red);
+  expect(pendingMessagesRow([waiting], [listed])!.pendingMessages!.rows).toEqual([waiting]);
+});

@@ -12,7 +12,9 @@
 // Once the agent reads a message it leaves the group and draws where it was read.
 // The same message is shown once (Leo: "nx-sidebar #27128 own red fixed..." twice): by its prompt
 // id, else by its sender and whole text (a relay retried under a new id) when it carries no images
-// and its text is not acpmux's cut preview (two messages can share a preview's head). The
+// and its text is not acpmux's cut preview (two messages can share a preview's head), and only
+// within one kind: a waiting steer never hides a queued message with the same words, since sending
+// the steer would leave that queued one behind to show again. The
 // copy that shows carries the hidden copies' queue entries (`queuedMessage.twins`), so its Dismiss
 // takes back every copy and none comes back after it.
 //
@@ -34,11 +36,12 @@ const promptIdOf = (row: AcpmuxRow) => row.queuedMessage?.promptId ?? row.steerP
 /// images has none: two "See attached" with different images are two messages, only one prompt id is
 /// one. Nor has one whose words are acpmux's cut preview (a reload's queue list, direct.ts
 /// `mergeQueue`): two messages can share their first 200 characters, and folding them would hide one
-/// and let Dismiss or Send now on the other take it back too.
+/// and let Dismiss or Send now on the other take it back too. The key holds the row's kind: a steer
+/// and a queued message are only ever one message by their prompt id.
 function contentKey(row: AcpmuxRow): string | undefined {
   if (row.incoming?.kind !== "message" || row.images?.length || row.queuedMessage?.preview) return undefined;
   const { name, sessionId, text } = row.incoming.message;
-  return `${sessionId ?? name}\u0000${text.trim()}`;
+  return `${row.kind}\u0000${sessionId ?? name}\u0000${text.trim()}`;
 }
 
 /// `rows` with each message once: the first of those with one prompt id, or one sender and text.
