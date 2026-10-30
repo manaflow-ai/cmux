@@ -941,10 +941,16 @@ impl Hub {
         if map.get(key).is_some() {
             return 1;
         }
-        match map.iter().filter(|(id, r)| names_remote(id, r, key)).count() {
-            0 => map.values().filter(|r| remote_segment(r, key)).count(),
-            n => n,
+        // One pass: whole names and prefixes, else short names.
+        let (mut strict, mut short) = (0, 0);
+        for (id, r) in map.iter() {
+            if names_remote(id, r, key) {
+                strict += 1;
+            } else if strict == 0 && remote_segment(r, key) {
+                short += 1;
+            }
         }
+        if strict > 0 { strict } else { short }
     }
 
     /// [`Self::remote_matches`] without short names: how many peer sessions `key` names by id,
@@ -983,14 +989,19 @@ impl Hub {
         let (hit, by_short_name) = if let Some(r) = map.get(key) {
             (Some(row(r)), false)
         } else {
-            let mut matches: Vec<_> = map
-                .iter()
-                .filter(|(id, r)| names_remote(id, r, key))
-                .map(|(_, r)| row(r))
-                .collect();
+            // One pass over the rows, as before short names: whole names and prefixes, and the
+            // short-name candidates beside them (kept only while no whole name or prefix matched).
+            let (mut matches, mut shorts) = (Vec::new(), Vec::new());
+            for (id, r) in map.iter() {
+                if names_remote(id, r, key) {
+                    matches.push(row(r));
+                } else if matches.is_empty() && remote_segment(r, key) {
+                    shorts.push(row(r));
+                }
+            }
             let short = matches.is_empty();
             if short {
-                matches = map.values().filter(|r| remote_segment(r, key)).map(|r| row(r)).collect();
+                matches = shorts;
             }
             (if matches.len() == 1 { matches.pop() } else { None }, short)
         };
