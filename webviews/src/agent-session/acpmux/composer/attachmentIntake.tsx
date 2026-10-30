@@ -135,7 +135,13 @@ export type PendingAttachment = {
   /// Streaming to the session's machine (a file of any size): a send goes without waiting for it,
   /// and it stays for the next prompt (Leo, 2026-10-25: "...prevent new things from happening").
   uploading?: boolean;
+  /// A host source lookup is still pending; this keeps an upload from releasing Send early.
+  sourcePending?: boolean;
 };
+
+export function pendingAttachmentBlocksSend(chip: PendingAttachment): boolean {
+  return !chip.failed && (!chip.uploading || chip.sourcePending === true);
+}
 
 /// What Retry needs of a pending chip: its file and how it came in.
 /// Whether chip `chip` (an image whose original may still upload) was taken out of its chat's
@@ -235,7 +241,6 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     });
     const gesture = (gestures.current += 1);
     batches.current.add(batch);
-    setPending((chips) => [...chips, ...shown]);
     const paths = current.localPaths;
     /// The chip each file became, by index, for its original's path arriving later.
     const made: (string | undefined)[] = [];
@@ -250,6 +255,11 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     const asked = kind
       ? files.flatMap((file, index) => (isMadeFile(file) || fileSource[index] ? [] : [{ file, index }]))
       : [];
+    const sourceWaitingIds = new Set(asked.map(({ index }) => shown[index]!.id));
+    setPending((chips) => [
+      ...chips,
+      ...shown.map((chip) => (sourceWaitingIds.has(chip.id) ? { ...chip, sourcePending: true } : chip)),
+    ]);
     let answered = asked.length === 0;
     const answer = answered
       ? Promise.resolve()
@@ -261,6 +271,10 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
             if (source) fileSource[asked[at]!.index] = source;
           });
           answered = true;
+          if (sourceWaitingIds.size)
+            setPending((chips) =>
+              chips.map((chip) => (sourceWaitingIds.has(chip.id) ? { ...chip, sourcePending: false } : chip)),
+            );
         });
     const sourced = (index: number, attachment: ComposerAttachment): ComposerAttachment => {
       const source = fileSource[index];
@@ -416,7 +430,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
   const shown = pending.filter((chip) => chip.scope === scope);
   /// The chips still loading that a send waits for: a failed one waits for its Retry or x, and one
   /// streaming to the session's machine stays for the next prompt, neither holds the send.
-  const loading = shown.filter((chip) => !chip.failed && !chip.uploading).length;
+  const loading = shown.filter(pendingAttachmentBlocksSend).length;
   /// The chips not yet a chip or a failure, uploads included (useSendWhenAttached's `unsettled`).
   const unsettled = shown.filter((chip) => !chip.failed).length;
   /// The video chips whose poster and frames the host still reads, for a chat on this Mac: a send

@@ -470,14 +470,18 @@ pub(super) fn blocks_of(images: &[Value]) -> Vec<Value> {
 /// `{id, mimeType, name}`), so the transcript's thumbnail has it after a reload.
 fn name_image_sources(images: &mut [Value], blocks: &[Value], display_parts: Option<&Value>) {
     let display = validated_display_parts(display_parts, blocks);
-    for (block_index, part) in &display {
-        let Some(source) = part.get("source") else { continue };
-        let Some(id) = blocks.get(*block_index).and_then(id_of) else { continue };
-        for image in images
-            .iter_mut()
-            .filter(|image| image.get("id").and_then(Value::as_str) == Some(id.as_str()))
-        {
-            image.set("source", source.clone());
+    let mut used = HashSet::new();
+    for (block_index, block) in blocks.iter().enumerate() {
+        let Some(id) = id_of(block) else { continue };
+        let Some(image_index) = images.iter().enumerate().find_map(|(index, image)| {
+            (!used.contains(&index) && image.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .then_some(index)
+        }) else {
+            continue;
+        };
+        used.insert(image_index);
+        if let Some(source) = display.get(&block_index).and_then(|part| part.get("source")) {
+            images[image_index].set("source", source.clone());
         }
     }
 }

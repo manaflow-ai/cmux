@@ -288,7 +288,7 @@ export function stripFileDisplay(
   }
   const files = new Map(
     attachments.flatMap((file) =>
-      file.kind === "link" && !file.mimeType.startsWith("video/")
+      file.kind === "link" && (!file.mimeType.startsWith("video/") || file.source)
         ? attachmentBlocks(file).flatMap((block) =>
             block.type === "resource_link" ? [[block.uri, file] as const] : [],
           )
@@ -298,9 +298,10 @@ export function stripFileDisplay(
   const sourced = attachments.filter((image) => image.kind === "image" && image.source);
   return blocks.flatMap((block, blockIndex): DisplayPart[] => {
     if (block.type === "image") {
-      const image = sourced.find(
+      const at = sourced.findIndex(
         (one) => one.data === block.data && one.name === block.name && one.mimeType === block.mimeType,
       );
+      const image = at < 0 ? undefined : sourced.splice(at, 1)[0];
       return image?.source ? [{ kind: "image", blockIndex, source: image.source }] : [];
     }
     const previous = blocks[blockIndex - 1];
