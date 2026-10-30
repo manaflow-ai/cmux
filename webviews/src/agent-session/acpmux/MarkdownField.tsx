@@ -13,6 +13,7 @@ import {
   insertInline,
   orderInline,
   placeTokensIn,
+  placeWaiting,
   removeInline,
   sliceHoldsInline,
 } from "./composer/inlineNode";
@@ -97,6 +98,10 @@ export type MarkdownFieldHandle = {
   removeInline(id: string): void;
   /// Puts the attachments placed in the text in `ids`' order, each place in the text kept.
   orderInline(ids: readonly string[]): void;
+  /// The composer's attachments changed (`isInlineAttachment` reads them live): the tokens of a
+  /// value it set that were left as text, their ids not its attachments then, become their nodes
+  /// if they are now. No document work when none of those ids is known now.
+  placeWaiting(): void;
 };
 
 export type PlainPrompt = { value: string; selectionStart: number; selectionEnd: number };
@@ -139,7 +144,9 @@ export type MarkdownFieldProps = {
   /// Whether `id` is one of the composer's attachments: the draft's tokens are read against it
   /// (composer/inlineNode.ts InlineKnown), so a U+FFFC the person wrote just before a word and an
   /// attachment stays their text. Read when a value's tokens become nodes (the editor made, a value
-  /// set from outside, `type`); unset, every token-shaped run is taken for an attachment.
+  /// set from outside, `type`); unset, no id is one and every token-shaped run stays text. A value's
+  /// tokens of ids it does not know yet wait (`placeWaiting`): they become nodes when a new
+  /// `isInlineAttachment` knows them, or when the handle's `placeWaiting` is called.
   isInlineAttachment?(id: string): boolean;
   /// The surface's own key handling, which runs before the editor's keys (the omnibar word rules).
   plugins?: Plugin[];
@@ -485,9 +492,17 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       tellInlineViews();
     },
   });
-  const inlineKnown = (id: string) => latest.current.isInlineAttachment?.(id) ?? true;
+  const inlineKnown = (id: string) => latest.current.isInlineAttachment?.(id) ?? false;
   // Whether this field's editor was made with placed attachments (`placesInline` in `mount`).
   const inlineOn = useRef(false);
+  // The ids of a value's tokens left as text when it was set, not the composer's attachments then
+  // (composer/inlineNode.ts placeWaiting). Only a value the composer set has any: typed or pasted
+  // token text is never read as an attachment, then or later.
+  const waitingInline = useRef(new Set<string>());
+  const placeWaitingInline = () => {
+    if (inlineOn.current && view.current && waitingInline.current.size)
+      placeWaiting(view.current, inlineKnown, waitingInline.current);
+  };
 
   const mount = useCallback((root: HTMLDivElement | null) => {
     if (!root) return;
@@ -890,7 +905,10 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         if (!parsed) return;
         const { tr, doc } = current.state;
         tr.replace(0, doc.content.size, new Slice(parsed.content, 0, 0));
-        current.dispatch(placeTokensIn(tr, inlineKnown).setMeta("addToHistory", undoable));
+        waitingInline.current.clear();
+        current.dispatch(
+          placeTokensIn(tr, inlineKnown, { waiting: waitingInline.current }).setMeta("addToHistory", undoable),
+        );
       });
     else editor.current?.action(replaceAll(markdown));
     const current = view.current;
@@ -905,6 +923,9 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
     const tr = current.state.tr.insert(doc.content.size, schema.nodes.paragraph.create());
     current.dispatch(tr.setSelection(TextSelection.create(tr.doc, tr.doc.content.size - 1)));
   };
+
+  // A new `isInlineAttachment` may know ids a value's tokens wait for.
+  useLayoutEffect(placeWaitingInline, [isInlineAttachment]);
 
   // A value from outside (a send cleared it, the menu wrote a command) replaces the document.
   useLayoutEffect(() => {
@@ -1048,6 +1069,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         orderInline: (ids) => {
           if (view.current) orderInline(view.current, ids);
         },
+        placeWaiting: placeWaitingInline,
         element: () => wrapper.current,
         plainText: () => {
           const doc = view.current?.state.doc;

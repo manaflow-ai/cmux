@@ -21,7 +21,8 @@ export type InlineViews = { add(id: string, dom: HTMLElement): void; remove(id: 
 
 /// Whether `id` is one of the composer's attachments, which the text's tokens are read against
 /// (attachments.ts inlineTokenSpans): the person's U+FFFC just before a word and an attachment's
-/// token stays their text. Every id is taken for one where the composer does not say.
+/// token stays their text. Where the composer does not say, no id is one: every token-shaped run
+/// stays text until the composer names its attachments.
 export type InlineKnown = (id: string) => boolean;
 
 export const inlineAttachmentNode = $node(INLINE_NODE, () => ({
@@ -71,19 +72,28 @@ function inlineNodes(doc: ProseNode): { id: string; pos: number }[] {
   return found;
 }
 
-/// `tr` with each token in its document's text turned into its node, read against `known`. A token
-/// of an id the composer does not have is a node too, drawing nothing: the prompt sends it as
-/// nothing (attachments.ts placeInline). Only a value set from the composer's side (the draft, a
-/// value from outside, MarkdownField.tsx setDocument) is read so: token text that was typed or
-/// pasted stays text, and undo and redo bring back nodes, never tokens.
-export function placeTokensIn(tr: Transaction, known: InlineKnown): Transaction {
+/// How `placeTokensIn` reads a document beyond `known`: `only`, the ids it may place (the rest stay
+/// as they are); `waiting`, where it notes each token-shaped run's id it left as text, for
+/// `placeWaiting` to place once the composer has that attachment.
+export type PlaceTokensOptions = { only?: (id: string) => boolean; waiting?: Set<string> };
+
+/// `tr` with each token of a known id in its document's text turned into its node, read against
+/// `known` (attachments.ts inlineTokenSpans). A token-shaped run of any other id stays text: it may
+/// be the person's U+FFFC, a word, U+FFFC, and the prompt reads it the same way (placeInline). Only
+/// a value set from the composer's side (the draft, a value from outside, MarkdownField.tsx
+/// setDocument) is read so: token text that was typed or pasted stays text, and undo and redo bring
+/// back nodes, never tokens.
+export function placeTokensIn(tr: Transaction, known: InlineKnown, options: PlaceTokensOptions = {}): Transaction {
   const type = tr.doc.type.schema.nodes[INLINE_NODE];
   if (!type) return tr;
   const tokens: { from: number; to: number; id: string }[] = [];
   tr.doc.descendants((node, pos, parent) => {
     if (!node.isText || !node.text!.includes(INLINE_ATTACHMENT_MARK) || parent?.type.spec.code) return;
-    for (const span of inlineTokenSpans(node.text!, known))
-      tokens.push({ from: pos + span.from, to: pos + span.to, id: span.id });
+    for (const span of inlineTokenSpans(node.text!, known)) {
+      if (!span.known) options.waiting?.add(span.id);
+      else if (!options.only || options.only(span.id))
+        tokens.push({ from: pos + span.from, to: pos + span.to, id: span.id });
+    }
   });
   for (const token of tokens.reverse()) tr.replaceWith(token.from, token.to, type.create({ id: token.id }));
   return tr;
@@ -166,6 +176,18 @@ export function inlinePlugin(views: InlineViews) {
         appendTransaction: (transactions, previous, state) => normalize(transactions, previous, state),
       }),
   );
+}
+
+/// The tokens a value set from the composer's side left as text because their ids were not its
+/// attachments yet (`waiting`, from `placeTokensIn`), as nodes now that `known` has them; outside
+/// undo's history, as the value's own were. Nothing to do, no work on the document: the ids are
+/// checked first, and the document is read only when one of them is known now.
+export function placeWaiting(view: EditorView, known: InlineKnown, waiting: Set<string>) {
+  const ready = new Set([...waiting].filter(known));
+  if (!ready.size) return;
+  for (const id of ready) waiting.delete(id);
+  const tr = placeTokensIn(view.state.tr, known, { only: (id) => ready.has(id) });
+  if (tr.docChanged) view.dispatch(tr.setMeta("addToHistory", false));
 }
 
 /// Places attachments `ids` at the selection, the caret after them; false where they cannot go (a
