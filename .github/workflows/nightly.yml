@@ -5197,14 +5197,15 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: false
-      # verify-final-dmg-artifact.sh (this commit's) runs the build tree's verify-dmg-artifact.sh.
-      - name: Checkout publication tooling at the workflow commit
+      # Publication tooling from this workflow's own commit (see publish-nightly).
+      - &checkout-publication-tooling-a
+        name: Checkout publication tooling at the workflow commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .publish-tooling
-          sparse-checkout: scripts/ci/nightly-steps
+          sparse-checkout: scripts
 
       # The static DMG verifier runs the license check, which reads
       # ghostty-next/build.zig.zon.
@@ -5235,7 +5236,7 @@ jobs:
         env:
           POOL_SIGNED: ${{ needs.signer-dmg.result == 'success' }}
           NIGHTLY_BUILD: ${{ needs.build-nightly-app.outputs.daemon_build }}
-        run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg-artifact.sh
+        run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg.sh
 
       - name: Apple's checks of a pool-signed DMG and the app in it
         if: needs.signer-dmg.result == 'success'
@@ -5243,6 +5244,14 @@ jobs:
           CHANNEL_APP_NAME: ${{ needs.decide.outputs.app_name }}
           NIGHTLY_BUILD: ${{ needs.build-nightly-app.outputs.daemon_build }}
         run: bash scripts/ci/nightly-steps/signer-final-dmg-checks.sh
+
+      # Leo, 2026-10-29: "Just don't have that be the downloading thing." The app launched from a fresh
+      # home must stay up with Home rendered: a crash fails this job, so publish-nightly puts none of
+      # this build on the feed (scripts/ci/nightly-steps/launch-smoke-gate.sh; cannot-run never holds it).
+      - name: Launch smoke from a fresh home
+        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
+        timeout-minutes: 12
+        run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
 
       # Size of the app in the final DMG, by component, against
       # scripts/cmux-next/bundle-size-budget.json (plans/cmux-next/bundle-size-DESIGN.md).
@@ -5257,24 +5266,7 @@ jobs:
         env:
           # Chromium on demand ships no engine in the app (bundle-size-DESIGN.md 6).
           BUDGET_VARIANT: ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && 'arm64-cef-on-demand' || 'arm64' }}
-        run: |
-          set -euo pipefail
-          # The Linux checks job skips this macOS-only test of the release strip.
-          /bin/bash tests/test_strip_release_bundle_atom_info.sh
-          release="final-dmg/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg"
-          mnt="$RUNNER_TEMP/bundle-size-mnt"
-          mkdir -p "$mnt"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$release" >/dev/null
-          trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true' EXIT
-          app="$(find "$mnt" -maxdepth 1 -name '*.app' -print -quit)"
-          {
-            echo '### Bundle size'
-            echo '```'
-            python3 -I scripts/cmux-next/bundle-size.py report "$app" --dmg "$release"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          python3 -I scripts/cmux-next/bundle-size.py check "$app" --dmg "$release" \
-            --budget scripts/cmux-next/bundle-size-budget.json --variant "$BUDGET_VARIANT"
+        run: bash .publish-tooling/scripts/ci/nightly-steps/bundle-size-budget.sh
 
       - name: Upload tested DMG digests
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
@@ -5863,6 +5855,11 @@ jobs:
       - name: Verify recovered DMG artifact
         run: bash scripts/ci/nightly-steps/recover-verify-dmg.sh
 
+      # As verify-final-dmg-nightly: a recovered build that crashes at launch is never published.
+      - name: Launch smoke from a fresh home
+        timeout-minutes: 12
+        run: bash scripts/ci/nightly-steps/launch-smoke-gate.sh "recovered/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+
       - name: Upload tested DMG digests
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -5999,14 +5996,7 @@ jobs:
       # read the build's own source tree still run from the publish ref:
       # verify_remote_daemon_release.py, fetch-release-notes-span.sh,
       # release-notes.py, check_ghostty_vt_notices.py, ghostty_source_archive.py.
-      - &checkout-publication-tooling-a
-        name: Checkout publication tooling at the workflow commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .publish-tooling
-          sparse-checkout: scripts
+      - *checkout-publication-tooling-a
 
       # Release App first, github.token as the fallback (scripts/ci/gh_app_token.sh): the App is
       # its own actor, so a limit that every workflow's github.token shares does not refuse it.
@@ -6110,6 +6100,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-nightly-${{ steps.source.outputs.build_short_sha }}
+          retention-days: 7
           overwrite: true
           path: |
             nightly-out/${{ needs.decide.outputs.dmg_prefix }}*.dmg
