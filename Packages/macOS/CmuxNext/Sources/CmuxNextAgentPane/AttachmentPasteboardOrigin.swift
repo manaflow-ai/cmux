@@ -19,9 +19,12 @@ nonisolated extension AttachmentSource {
     /// Records on `pasteboard`, which cmux just wrote, that cmux wrote it (`org.nspasteboard.source`).
     @MainActor public static func claim(_ pasteboard: NSPasteboard, bundleId: String? = Bundle.main.bundleIdentifier) {
         guard let bundleId, isBundleId(bundleId) else { return }
-        // Declared on the item cmux just wrote first: a type that was never declared is not set.
-        pasteboard.addTypes([pasteboardSourceType], owner: nil)
-        pasteboard.setString(bundleId, forType: pasteboardSourceType)
+        // Write through the item cmux just put on the board. Named pasteboards can reject a
+        // pasteboard-level setString even though their item is writable; NSPasteboardItem also
+        // declares the source type as it writes it.
+        for item in pasteboard.pasteboardItems ?? [] {
+            if item.setString(bundleId, forType: pasteboardSourceType) { return }
+        }
     }
 
     /// The bundle identifier `pasteboard` says wrote its contents, or nil when it says none.
