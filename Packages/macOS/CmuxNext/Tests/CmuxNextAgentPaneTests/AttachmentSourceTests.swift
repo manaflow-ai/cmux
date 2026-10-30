@@ -61,10 +61,12 @@ struct AttachmentSourceTests {
         let board = NSPasteboard(name: NSPasteboard.Name("cmux-source-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
         board.clearContents()
-        board.setString("x", forType: .string)
+        let item = NSPasteboardItem()
+        #expect(item.setString("x", forType: .string))
+        #expect(board.writeObjects([item]))
         #expect(AttachmentSource.claimed(on: board) == nil)
         AttachmentSource.claim(board, bundleId: Self.own)
-        #expect(board.string(forType: AttachmentSource.pasteboardSourceType) == Self.own)
+        #expect(board.pasteboardItems?.first?.string(forType: AttachmentSource.pasteboardSourceType) == Self.own)
         #expect(AttachmentSource.claimed(on: board) == Self.own)
     }
 
