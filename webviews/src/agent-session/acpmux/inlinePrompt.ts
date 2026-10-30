@@ -295,7 +295,7 @@ export function stripFileDisplay(
         : [],
     ),
   );
-  const sourced = attachments.filter((image) => image.kind === "image" && image.source);
+  const sourced = attachments.filter((image) => image.kind === "image");
   return blocks.flatMap((block, blockIndex): DisplayPart[] => {
     if (block.type === "image") {
       const at = sourced.findIndex(

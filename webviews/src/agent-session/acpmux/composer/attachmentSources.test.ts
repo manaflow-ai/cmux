@@ -105,7 +105,7 @@ test("strip mode keeps video sources and consumes duplicate image occurrences", 
     mimeType: "image/png",
     size: 1,
     data: "AQ==",
-    source: chrome,
+    // This occurrence has no source; the following identical image must keep its own attribution.
   };
   const video: ComposerAttachment = {
     id: "video",
@@ -119,7 +119,6 @@ test("strip mode keeps video sources and consumes duplicate image occurrences", 
   const second: ComposerAttachment = { ...first, id: "second", source: { name: "Finder" } };
   const blocks = [first, video, second].flatMap(attachmentBlocks);
   expect(stripFileDisplay(blocks, [first, video, second])).toEqual([
-    { kind: "image", blockIndex: 0, source: chrome },
     {
       kind: "file",
       blockIndex: 1,
