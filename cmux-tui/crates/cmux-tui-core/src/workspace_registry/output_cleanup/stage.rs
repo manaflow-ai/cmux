@@ -453,14 +453,17 @@ fn kept_segment_records(
             .with_context(|| format!("journal segment {segment_id} actors are invalid"))?,
         None => BTreeMap::new(),
     };
-    Ok(records
+    records
         .into_iter()
         .filter(|record| record.kind != OUTPUT_KIND)
         .map(|record| {
             let actor = actors.remove(&record.sequence.to_string());
-            (record.sequence, record.kind, json[record.bytes].to_vec(), actor)
+            let bytes = json.get(record.bytes).with_context(|| {
+                format!("journal segment {segment_id} record {} is out of range", record.sequence)
+            })?;
+            Ok((record.sequence, record.kind, bytes.to_vec(), actor))
         })
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]

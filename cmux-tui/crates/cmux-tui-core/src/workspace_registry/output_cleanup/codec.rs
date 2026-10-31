@@ -71,8 +71,9 @@ pub(super) fn split_records(json: &[u8]) -> anyhow::Result<Vec<SplitRecord>> {
         position += 1;
     } else {
         loop {
-            let mut stream =
-                serde_json::Deserializer::from_slice(&json[position..]).into_iter::<RecordHead>();
+            let rest =
+                json.get(position..).context("journal segment ended inside its record array")?;
+            let mut stream = serde_json::Deserializer::from_slice(rest).into_iter::<RecordHead>();
             let head = stream
                 .next()
                 .context("journal segment ended inside its record array")?
