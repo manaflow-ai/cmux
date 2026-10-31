@@ -52,16 +52,45 @@ pub(crate) struct StageControl<'a> {
     pub(crate) on_pending: &'a dyn Fn(),
     /// Called before each segment; `false` stops staging.
     pub(crate) next_segment: &'a dyn Fn() -> bool,
+    /// Whether the owner is stopping. Also read while a read of the registry
+    /// runs, so a stop cuts a long scan (the live row counts) short instead
+    /// of holding the owner's shutdown until it ends.
+    pub(crate) stopped: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
+/// SQLite virtual machine steps between two stop checks during a read.
+const STOP_CHECK_STEPS: std::ffi::c_int = 10_000;
+
 /// Phase A for the registry at `db_path` (owned by the running process).
+/// Whatever fails once the owner is stopping (a read the stop cut short) is
+/// a stop: the staged work so far stays and the next start resumes it.
 pub(crate) fn stage_registry(
+    db_path: &Path,
+    control: &StageControl<'_>,
+) -> anyhow::Result<StageOutcome> {
+    match stage_registry_until_stopped(db_path, control) {
+        Err(_) if (control.stopped)() => Ok(StageOutcome::Stopped),
+        outcome => outcome,
+    }
+}
+
+/// Every read on `source` checks `stopped` as it runs and fails once it is
+/// true (SQLite's progress handler interrupts the statement).
+fn stop_reads_on(
+    source: &Connection,
+    stopped: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+) -> rusqlite::Result<()> {
+    source.progress_handler(STOP_CHECK_STEPS, Some(move || stopped()))
+}
+
+fn stage_registry_until_stopped(
     db_path: &Path,
     control: &StageControl<'_>,
 ) -> anyhow::Result<StageOutcome> {
     let source = open_registry_database_read_only(db_path)
         .with_context(|| format!("open workspace registry {}", db_path.display()))?;
     source.busy_timeout(Duration::from_secs(5))?;
+    stop_reads_on(&source, control.stopped.clone())?;
     if !output_present(&source)? {
         return Ok(StageOutcome::NotNeeded);
     }
@@ -376,7 +405,9 @@ fn count_live_rows(source: &Connection, staging: &Connection) -> anyhow::Result<
 type KeptRecord = (u64, String, Vec<u8>, Option<String>);
 
 /// The non-output records of one sealed segment with their stored actors.
-/// A segment whose kind map lists only output is not inflated.
+/// Every segment is inflated: its kind map is not proof that it holds only
+/// output, since a legacy kind backfill killed partway leaves a mixed
+/// segment with only some of its kinds, and records dropped here are gone.
 fn kept_segment_records(
     source: &Connection,
     segment_id: &str,
@@ -384,16 +415,6 @@ fn kept_segment_records(
     end: u64,
     record_count: i64,
 ) -> anyhow::Result<Vec<KeptRecord>> {
-    let (has_kinds, has_other): (bool, bool) = source.query_row(
-        "SELECT EXISTS(SELECT 1 FROM journal_segment_kinds WHERE segment_id = ?1),
-                EXISTS(SELECT 1 FROM journal_segment_kinds
-                       WHERE segment_id = ?1 AND kind != ?2)",
-        params![segment_id, OUTPUT_KIND],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    if has_kinds && !has_other {
-        return Ok(Vec::new());
-    }
     let (codec, content, uncompressed_bytes, sha256, actors_json) = source.query_row(
         "SELECT codec, content, uncompressed_bytes, sha256, actors_json
          FROM journal_segments WHERE segment_id = ?1",

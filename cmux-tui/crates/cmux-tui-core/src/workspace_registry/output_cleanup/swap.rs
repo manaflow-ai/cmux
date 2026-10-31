@@ -145,8 +145,15 @@ pub(crate) fn roll_back_swap(db_path: &Path, error: &anyhow::Error) -> anyhow::R
             pending.display()
         );
     }
+    // A sidecar left behind belongs to the cleaned file's pages: the next
+    // open would apply its WAL frames to the previous registry. One that
+    // cannot go (held open without delete sharing on Windows) refuses the
+    // start like a failed rename, and the next start tries again.
     for suffix in ["-wal", "-shm", "-journal"] {
-        let _ = remove_if_present(&sidecar_path(db_path, suffix));
+        remove_if_present(&sidecar_path(db_path, suffix)).context(
+            "clear the cleaned registry's sidecar before putting the previous registry back; \
+             the next start tries again",
+        )?;
     }
     let restored = fs::rename(previous_path(db_path), db_path);
     if let Some(parent) = db_path.parent() {

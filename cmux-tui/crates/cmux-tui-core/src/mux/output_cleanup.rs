@@ -27,6 +27,10 @@ struct Control {
 }
 
 impl Control {
+    fn is_stopped(&self) -> bool {
+        *self.stopped.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Waits up to `timeout` unless stopped first; false once stopped.
     fn wait(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
@@ -133,17 +137,19 @@ impl Mux {
 
 /// Phase A for the registry at `db_path`. True when the registry holds no
 /// stored output, so the caller records that the cleanup is done.
-fn run_output_cleanup(db_path: &Path, control: &Control, pending: &AtomicBool) -> bool {
+fn run_output_cleanup(db_path: &Path, control: &Arc<Control>, pending: &AtomicBool) -> bool {
     let pause = env_duration("CMUX_TUI_TEST_OUTPUT_CLEANUP_SEGMENT_PAUSE_MS");
     let started = Instant::now();
+    let stop_control = control.clone();
     let outcome = stage_registry(
         db_path,
         &StageControl {
             on_pending: &|| pending.store(true, Ordering::Release),
             next_segment: &|| match pause {
                 Some(pause) => control.wait(pause),
-                None => !*control.stopped.lock().unwrap_or_else(PoisonError::into_inner),
+                None => !control.is_stopped(),
             },
+            stopped: Arc::new(move || stop_control.is_stopped()),
         },
     );
     match outcome {
