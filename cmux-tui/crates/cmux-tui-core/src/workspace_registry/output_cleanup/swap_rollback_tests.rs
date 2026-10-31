@@ -54,3 +54,31 @@ fn a_failure_marker_beside_a_plain_registry_is_not_a_pending_rollback() {
     refuse_open_beside_backup(&db_path).unwrap();
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_rollback_whose_wal_cannot_be_removed_keeps_the_backup_aside() {
+    // The cleaned registry's WAL cannot go (a directory stands in for a
+    // file a reader holds without delete sharing on Windows). Its frames
+    // belong to the cleaned file's pages: the previous registry must not be
+    // put back beneath it.
+    let dir = temp_dir("wal-held");
+    let db_path = dir.join("workspace-registry.sqlite3");
+    fs::write(&db_path, b"cleaned").unwrap();
+    let previous = previous_path(&db_path);
+    fs::write(&previous, b"full").unwrap();
+    let wal = sidecar_path(&db_path, "-wal");
+    fs::create_dir_all(wal.join("held")).unwrap();
+
+    roll_back_swap(&db_path, &anyhow::anyhow!("test: did not serve")).unwrap_err();
+    assert_eq!(fs::read(&db_path).unwrap(), b"cleaned", "the backup was put back beneath the WAL");
+    assert_eq!(fs::read(&previous).unwrap(), b"full");
+    assert!(rollback_pending_path(&db_path).is_file(), "the rollback is recorded");
+    assert!(refuse_open_beside_backup(&db_path).is_err(), "no open uses the swapped registry");
+
+    // The next start, once the WAL can go, finishes it.
+    fs::remove_dir_all(&wal).unwrap();
+    finish_pending_rollback(&db_path).unwrap();
+    assert_eq!(fs::read(&db_path).unwrap(), b"full");
+    assert!(!rollback_pending_path(&db_path).exists());
+    fs::remove_dir_all(&dir).unwrap();
+}

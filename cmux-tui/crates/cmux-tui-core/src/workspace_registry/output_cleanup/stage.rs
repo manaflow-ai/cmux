@@ -441,3 +441,7 @@ fn kept_segment_records(
         })
         .collect())
 }
+
+#[cfg(test)]
+#[path = "stage_tests.rs"]
+mod tests;
