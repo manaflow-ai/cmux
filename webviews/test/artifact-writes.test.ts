@@ -337,3 +337,76 @@ test("completed immutable tool updates keep the cache current, including late co
 test.each(["html", "htm", "xhtml", "jsx", "tsx"])("%s fences keep A's shared HTML preview", (lang) => {
   expect(artifactKind(lang, page)).toBe("html");
 });
+
+const documentPage = "<!doctype html><html><title>Weather</title><p>Sunny</p></html>";
+const codexRecord = (rawInput: unknown, content: unknown[], id: string, title = "Edit 1 files"): Tool => {
+  const started = mergeToolItem(undefined, { title, kind: "edit", status: "in_progress", rawInput }, id, "");
+  return mergeToolItem(started, { status: "completed", content }, id, "done").tool!;
+};
+
+test("one file is one Open, however its recorded spellings name it", () => {
+  // The diff names the file one way and the whole input another way.
+  expect(
+    toolArtifacts(
+      call({
+        diffs: [{ path: "site/page.html", newText: page }],
+        inputSummary: JSON.stringify({ file_path: "./site//page.html", content: page }),
+      }),
+    ).map((artifact) => artifact.path),
+  ).toEqual(["site/page.html"]);
+  // Only the input knows the canonical path; the diff's own spelling still resolves to it.
+  expect(
+    toolArtifacts(
+      call({
+        diffs: [{ path: "page.html", newText: page }],
+        inputPath: { path: "./page.html", canonical: "/repo/page.html" },
+        inputSummary: JSON.stringify({ file_path: "./page.html", content: page }),
+      }),
+    ).map((artifact) => artifact.path),
+  ).toEqual(["/repo/page.html"]);
+});
+
+test("Codex provenance wins over a document-shaped edit diff", () => {
+  // An update recorded as a whole document is still an update.
+  expect(
+    toolArtifacts(
+      normalizedCodex(
+        [{ path: "/repo/weather.html", type: "update", additions: 3, deletions: 1 }],
+        [{ type: "diff", path: "/repo/weather.html", oldText: "old", newText: documentPage }],
+        "codex-update-document",
+      ),
+    ),
+  ).toEqual([]);
+  // A diff whose path the recorded changes never name does not open.
+  expect(
+    toolArtifacts(
+      normalizedCodex(
+        [{ path: "/repo/other.html", type: "add", additions: 1, deletions: 0 }],
+        [{ type: "diff", path: "/repo/weather.html", newText: documentPage }],
+        "codex-mismatch-document",
+      ),
+    ),
+  ).toEqual([]);
+});
+
+test("Codex's path-keyed change map is provenance too", () => {
+  const weather = "/repo/weather.html";
+  const diff = { type: "diff", path: weather, newText: page };
+  // Tagged and externally tagged adds open.
+  for (const [index, entry] of [{ type: "add", content: page }, { add: { content: page } }].entries())
+    expect(toolArtifacts(codexRecord({ changes: { [weather]: entry } }, [diff], `codex-map-add-${index}`))).toEqual([
+      { kind: "html", lang: "html", code: page, path: weather },
+    ]);
+  // Updates, deletes and mismatched paths in map form never open, even document-shaped.
+  for (const [index, changes] of [
+    { [weather]: { type: "update", unified_diff: "@@" } },
+    { [weather]: { update: { unified_diff: "@@" } } },
+    { [weather]: { type: "delete", content: "" } },
+    { "/repo/other.html": { type: "add", content: documentPage } },
+  ].entries())
+    expect(
+      toolArtifacts(
+        codexRecord({ changes }, [{ type: "diff", path: weather, newText: documentPage }], `codex-map-closed-${index}`),
+      ),
+    ).toEqual([]);
+});

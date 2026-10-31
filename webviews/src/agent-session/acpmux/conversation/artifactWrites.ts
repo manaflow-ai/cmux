@@ -22,7 +22,22 @@ type PathIndex = {
   canonicalByRawPath: Map<string, string>;
   diffCanonicalKeys: Set<string>;
 };
-type AddedProvenance = { rawPaths: Set<string>; canonicalKeys: Set<string> };
+// `named`: the call's recorded changes name at least one file, so they alone decide which diffs open.
+type AddedProvenance = { named: boolean; rawPaths: Set<string>; canonicalKeys: Set<string> };
+
+/// One spelling for a recorded path: no `.` segments, no repeated slashes, `..` folded where it can be.
+/// It never resolves against a directory, so a relative and an absolute spelling stay apart.
+function normalizePath(path: string): string {
+  const absolute = path.startsWith("/");
+  const parts: string[] = [];
+  for (const part of path.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === ".." && parts.length && parts[parts.length - 1] !== "..") parts.pop();
+    else if (part !== ".." || !absolute) parts.push(part);
+  }
+  const joined = parts.join("/");
+  return absolute ? `/${joined}` : joined || path;
+}
 
 function inputRecord(summary: string | undefined): RecordedInput | undefined {
   if (!summary) return undefined;
@@ -38,54 +53,69 @@ function inputRecord(summary: string | undefined): RecordedInput | undefined {
 function pathIndex(tool: Tool, diffs: readonly Diff[]): PathIndex {
   const canonicalByRawPath = new Map<string, string>();
   const diffCanonicalKeys = new Set<string>();
+  // Keyed by both the raw and the normalized spelling, so another spelling of the same path finds it.
+  const note = (path: string, canonical: string) => {
+    if (!canonicalByRawPath.has(path)) canonicalByRawPath.set(path, canonical);
+    const normal = normalizePath(path);
+    if (!canonicalByRawPath.has(normal)) canonicalByRawPath.set(normal, canonical);
+  };
   for (const diff of diffs) {
     if (diff.canonical === undefined) continue;
     diffCanonicalKeys.add(diff.canonical);
-    if (!canonicalByRawPath.has(diff.path)) canonicalByRawPath.set(diff.path, diff.canonical);
+    note(diff.path, diff.canonical);
   }
   for (const location of tool.locations ?? []) {
-    if (HTML_FILE.test(location.path) && location.canonical !== undefined && !canonicalByRawPath.has(location.path))
-      canonicalByRawPath.set(location.path, location.canonical);
+    if (HTML_FILE.test(location.path) && location.canonical !== undefined) note(location.path, location.canonical);
   }
   const input = tool.inputPath;
-  if (input && HTML_FILE.test(input.path) && !canonicalByRawPath.has(input.path))
-    canonicalByRawPath.set(input.path, input.canonical);
+  if (input && HTML_FILE.test(input.path)) note(input.path, input.canonical);
   return { canonicalByRawPath, diffCanonicalKeys };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+/// Whether one recorded Codex change is a whole add. The normalized list form carries its counts
+/// (`{ path, type: "add", additions, deletions: 0 }`); Codex's own path-keyed map carries the file
+/// change itself, tagged (`{ type: "add", content }`) or externally tagged (`{ add: { content } }`),
+/// whose add is the whole file.
+function wholeAdd(change: Record<string, unknown>, listed: boolean): boolean {
+  if (!listed && isRecord(change.add) && Object.keys(change).length === 1) return true;
+  if (change.type !== "add") return false;
+  const { additions, deletions } = change;
+  if (!listed && additions === undefined && deletions === undefined) return true;
+  return Number.isInteger(additions) && (additions as number) >= 0 && deletions === 0;
 }
 
 function addedProvenance(input: RecordedInput, index: PathIndex): AddedProvenance {
   const rawPaths = new Set<string>();
   const canonicalKeys = new Set<string>();
   const changes = input.changes;
-  if (!Array.isArray(changes)) return { rawPaths, canonicalKeys };
-  for (const value of changes) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-    const change = value as Record<string, unknown>;
-    const path = change.path;
-    const additions = change.additions;
-    const deletions = change.deletions;
-    if (
-      typeof path !== "string" ||
-      !path ||
-      !HTML_FILE.test(path) ||
-      change.type !== "add" ||
-      !Number.isInteger(additions) ||
-      (additions as number) < 0 ||
-      deletions !== 0
-    )
-      continue;
+  const entries: Array<[unknown, unknown, boolean]> = Array.isArray(changes)
+    ? changes.map((change) => [isRecord(change) ? change.path : undefined, change, true])
+    : isRecord(changes)
+      ? Object.entries(changes).map(([path, change]) => [path, change, false])
+      : [];
+  let named = false;
+  for (const [path, value, listed] of entries) {
+    if (typeof path !== "string" || !path || !isRecord(value)) continue;
+    named = true;
+    if (!HTML_FILE.test(path) || !wholeAdd(value, listed)) continue;
     rawPaths.add(path);
-    const canonical = index.canonicalByRawPath.get(path);
+    rawPaths.add(normalizePath(path));
+    const canonical = index.canonicalByRawPath.get(path) ?? index.canonicalByRawPath.get(normalizePath(path));
     if (canonical !== undefined) canonicalKeys.add(canonical);
     else if (index.diffCanonicalKeys.has(path)) canonicalKeys.add(path);
   }
-  return { rawPaths, canonicalKeys };
+  return { named, rawPaths, canonicalKeys };
 }
 
 function isCompleteAddedDiff(diff: Diff, provenance: AddedProvenance): boolean {
   if (diff.oldText != null || diff.fragment || diff.fromInput) return false;
   return (
-    provenance.rawPaths.has(diff.path) || (diff.canonical !== undefined && provenance.canonicalKeys.has(diff.canonical))
+    provenance.rawPaths.has(diff.path) ||
+    provenance.rawPaths.has(normalizePath(diff.path)) ||
+    (diff.canonical !== undefined && provenance.canonicalKeys.has(diff.canonical))
   );
 }
 
@@ -123,9 +153,16 @@ export function toolArtifacts(tool: Tool): Artifact[] {
   const input = inputRecord(tool.inputSummary);
   const partialEdit = PARTIAL_EDIT.test(tool.title);
   const diffs = (tool.diffs ?? []).filter((diff) => HTML_FILE.test(diff.path));
-  const provenance = partialEdit && input ? addedProvenance(input, pathIndex(tool, diffs)) : undefined;
+  const index = pathIndex(tool, diffs);
+  const provenance = partialEdit && input ? addedProvenance(input, index) : undefined;
+  // One file, one Open: a spelling with a recorded canonical path anywhere in the call takes it,
+  // and every other spelling is normalized first.
   const add = (file: { path: string; canonical?: string }, code: string) => {
-    const path = pathKey(file);
+    const normal = normalizePath(file.path);
+    const path =
+      pathKey(file) === file.path
+        ? (index.canonicalByRawPath.get(file.path) ?? index.canonicalByRawPath.get(normal) ?? normal)
+        : pathKey(file);
     if (!HTML_FILE.test(file.path) || !code.trim() || seen.has(path)) return;
     seen.add(path);
     found.push({ kind: "html", lang: "html", code, path });
@@ -134,7 +171,8 @@ export function toolArtifacts(tool: Tool): Artifact[] {
   for (const diff of diffs) {
     const wholeDiff = !diff.fragment || (diff.fromInput && diff.oldText == null);
     const completeAddedDiff = provenance ? isCompleteAddedDiff(diff, provenance) : false;
-    const completeEdit = partialEdit && completeEditDiff(diff, replacements);
+    // Recorded changes that name files decide on their own: an update or an unnamed path never opens.
+    const completeEdit = partialEdit && !provenance?.named && completeEditDiff(diff, replacements);
     if ((!partialEdit && wholeDiff) || completeAddedDiff || completeEdit) add(diff, diff.newText);
   }
 
