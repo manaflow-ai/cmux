@@ -108,14 +108,15 @@ export function inboxNotice(notice: string, provenance: Record<string, unknown>)
 }
 
 /// A thread's messages as acpmux records them (a notice's `messages`, `_acpmux/inbox_thread`), each
-/// without the broker label it came in (relayEnvelope.ts): every one is another agent's.
+/// without the broker label it came in (relayEnvelope.ts): every one is another agent's. An opened
+/// thread's sender is its `fromName`, the name alone; its `from` is the agent's words for it.
 export function inboxMessages(records: unknown[]): InboxMessage[] {
   return records.flatMap((m): InboxMessage[] => {
     const r = m as Record<string, unknown> | null;
     if (!r || typeof r.text !== "string") return [];
     return [
       {
-        from: text(r.from),
+        from: text(r.fromName) || text(r.from),
         text: withoutRelayEnvelope(r.text),
         ...(typeof r.promptId === "string" && { promptId: r.promptId }),
         ...(typeof r.at === "number" && { at: r.at }),
