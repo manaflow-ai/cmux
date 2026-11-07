@@ -2,7 +2,14 @@
 // acpmux's inbox notices next to each other draw as one (inboxNotice.ts `mergeInboxNotices`).
 import { expect, test } from "bun:test";
 import type { AcpmuxRow } from "../model";
-import { joinNotices, mergeInboxNotices, threadLabel, type InboxNotice, type InboxThread } from "./inboxNotice";
+import {
+  inboxMessages,
+  joinNotices,
+  mergeInboxNotices,
+  threadLabel,
+  type InboxNotice,
+  type InboxThread,
+} from "./inboxNotice";
 
 const thread = (threadId: string, from: string, count = 1, fields: Partial<InboxThread> = {}): InboxThread => ({
   threadId,
@@ -84,4 +91,12 @@ test("a joined thread keeps its messages whole only when both notices held them"
   const one = joinNotices({ threads: [whole("a")] }, { threads: [thread("pr:9", "b")] });
   expect(one.threads[0]?.messages).toBeUndefined();
   expect(one.threads[0]?.blocker).toBe(false);
+});
+
+test("an opened thread names each sender by its plain name, not the agent's words", () => {
+  // `_acpmux/inbox_thread` gives `fromName` for the transcript; `from` is what the agent reads.
+  const opened = [{ from: "dot (self-declared, unauthenticated)", fromName: "dot", text: "hello", at: 1 }];
+  expect(inboxMessages(opened)).toEqual([{ from: "dot", text: "hello", at: 1 }]);
+  // A daemon from before `fromName`: its `from` as given.
+  expect(inboxMessages([{ from: "lane-a", text: "hi" }])).toEqual([{ from: "lane-a", text: "hi" }]);
 });
