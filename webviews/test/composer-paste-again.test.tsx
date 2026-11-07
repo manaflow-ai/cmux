@@ -91,7 +91,7 @@ function Chips() {
 
 type Sent = { text: string; attachments: ComposerAttachment[] };
 
-async function openComposer(sent: Sent[] = []) {
+async function openComposer(sent: Sent[] = [], taken: () => boolean | Promise<void> = () => true) {
   const { createRoot } = await import("react-dom/client");
   const { Composer } = await import("../src/agent-session/acpmux/Composer");
   const handle = createRef<ComposerHandle>();
@@ -108,7 +108,7 @@ async function openComposer(sent: Sent[] = []) {
         chips={Chips}
         onSend={(text, attachments) => {
           sent.push({ text, attachments: attachments ?? [] });
-          return true;
+          return taken();
         }}
         onStop={() => {}}
         onProject={() => {}}
@@ -277,4 +277,33 @@ test("Paste as Plain Text of a block whose chip is held puts it in as text and k
   await paste(LOG);
   expect(chips(composer).map((chip) => chip.text)).toEqual([LOG]);
   expect(promptText()).toBe(LOG);
+});
+
+const HANDOFF = "From Codex:\nHandoff: the probe is red.\n\nDo not merge or deploy.\n\nTrace-ID: ask-77";
+const REPLY = "From Codex:\nThe probe is green now.\n\nTrace-ID: ask-78";
+
+// Review of #37191 (F2): a send the host takes late cleared every remembered paste when it settled,
+// so a paste put in while it was pending went with the next prompt as typed words. Only the sent
+// text's pastes go; the later one stays pasted (composer/pasteMarks.ts, ask-fa4c523fa8).
+test("a paste put in while a send is pending still goes as pasted with the next prompt", async () => {
+  const sent: Sent[] = [];
+  let take: () => void = () => {};
+  let first = true;
+  const composer = await openComposer(sent, () => {
+    if (!first) return true;
+    first = false;
+    return new Promise<void>((resolve) => (take = resolve));
+  });
+  await paste(HANDOFF);
+  await send(composer);
+  expect(sent).toHaveLength(1);
+  await paste(REPLY);
+  await act(async () => take());
+  await settle();
+  expect(promptText().trim()).toBe(REPLY);
+  await send(composer);
+  expect(sent).toHaveLength(2);
+  expect(promptBlocks(sent[1]!.text, sent[1]!.attachments).filter((block) => block.type === "text")).toEqual([
+    { type: "text", text: REPLY, _meta: { cmux: { pasted: true } } },
+  ]);
 });

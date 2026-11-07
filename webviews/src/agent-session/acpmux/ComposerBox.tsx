@@ -1,4 +1,4 @@
-import React, { useCallback, useImperativeHandle, useRef, useState, type RefObject } from "react";
+import React, { useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { type ComposerAttachment, inlineCopyId, inlineTokenIds } from "./attachments";
 import { composerCopy, forgetCopy, pastePlan, pastesPlaced, writeComposerCopy } from "./composer/composerCopy";
 import { useInlineAttachments } from "./composer/inlineAttachments";
@@ -9,6 +9,7 @@ import {
   type PendingAttachment,
 } from "./composer/attachmentIntake";
 import { isPasteAsPlainTextKey, usePastedChips } from "./composer/pastedChips";
+import type { PasteMemory } from "./composer/pasteMarks";
 import { ComposerFoot } from "./ComposerFoot";
 import { useComposerSettings } from "./composerSettings";
 import { useComposerLook } from "./composerLook";
@@ -29,10 +30,10 @@ export type ComposerBoxHandle = {
   plainPaste(): void;
   place(chips: readonly PendingAttachment[]): void;
   /// Attachments `ids` went with a prompt: gone from the text for good (composer/inlineAttachments.tsx).
-  /// The draft's remembered pastes went with it too.
+  /// The pastes that went go with the text they were in, as the draft's next edit drops it.
   sent(ids: Iterable<string>): void;
-  /// The pastes that went into the draft as text, newest last (composer/pasteMarks.ts).
-  pastes(): readonly string[];
+  /// The pastes still in the draft as text, at their places (composer/pasteMarks.ts).
+  pastes(): PasteMemory;
 };
 
 export type ComposerBoxProps = {
@@ -169,6 +170,9 @@ export function ComposerBox({
   if (!attachmentsRef) ownAttachments.current = attachments;
   // A huge paste is a chip; Paste as Plain Text keeps it raw (composer/pastedChips.ts).
   const pastedChips = usePastedChips(attachmentsRef ?? ownAttachments, setAttachments, prompt, onPasteFile);
+  // Each paste keeps its place as the draft changes, typed or set by the host (pasteMarks.ts).
+  const pastesEdited = pastedChips.edited;
+  useLayoutEffect(() => pastesEdited(field.value), [field.value, pastesEdited]);
   const plainPaste = useRef(pastedChips.plainPaste);
   plainPaste.current = pastedChips.plainPaste;
   const inline = useInlineAttachments({
@@ -200,10 +204,9 @@ export function ComposerBox({
         prompt.current?.plainPaste();
       },
       place: (chips) => inline.place(chips, "paste"),
-      sent: (ids) => {
-        inline.sent(ids);
-        pastedChips.pastes.current = [];
-      },
+      // A send that settles late keeps a paste put in while it was pending: only the sent text's
+      // pastes go, with the edit that clears it.
+      sent: (ids) => inline.sent(ids),
       pastes: () => pastedChips.pastes.current,
     }),
     [inline, pastedChips.pastes],

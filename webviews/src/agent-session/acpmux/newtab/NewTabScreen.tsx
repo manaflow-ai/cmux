@@ -42,6 +42,7 @@ import {
   useSendWhenAttached,
 } from "../composer/attachmentIntake";
 import { isPasteAsPlainTextKey, usePastedChips } from "../composer/pastedChips";
+import { markPastes } from "../composer/pasteMarks";
 import { DropOverlay } from "../composer/DropOverlay";
 import { AllChatsList, type LoadChatsPage } from "./AllChatsList";
 import { ChatCards } from "./ChatCards";
@@ -516,6 +517,9 @@ export function NewTabScreen(props: Props) {
     field,
     (file) => void attach([file], true, "paste"),
   );
+  // Each paste keeps its place as the draft changes (composer/pasteMarks.ts).
+  const pastesEdited = pastedChips.edited;
+  useLayoutEffect(() => pastesEdited(text), [text, pastesEdited]);
   useEffect(() => {
     if (carried?.attachments.length) setAttachments(carried.attachments);
   }, [carried, setAttachments]);
@@ -705,9 +709,11 @@ export function NewTabScreen(props: Props) {
     const isCommand =
       slash !== undefined &&
       (composerCommand(words, agent) !== undefined || snapshot.commands?.some((item) => item.name === slash));
+    // As in chat, each paste still in the text as pasted goes as a pasted block, never as typed
+    // words (composer/pasteMarks.ts): a handoff pasted before the chat starts too.
     const sent = isCommand
       ? { text: words, attachments: attachments.map(({ inline: _, ...attachment }) => attachment) }
-      : inText;
+      : markPastes(inText, pastedChips.pastes.current);
     const sentAttachments = sent.attachments;
     // Only a verdict that already says the harness is signed out holds the prompt back. A check
     // still running never does (Leo 2026-10-30: "I SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN

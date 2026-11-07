@@ -5,7 +5,7 @@ import type { ComposerAttachment } from "../attachments";
 import type { MarkdownFieldHandle } from "../MarkdownField";
 import type { MadeFile } from "./attachmentIntake";
 import { isLargePaste, PASTE_FILE_CHARS, PASTED_TEXT_NAME, pastedTextAttachment, pastedTextFile } from "../pastedText";
-import { remember } from "./pasteMarks";
+import { edited, NO_PASTES, pasted, type PasteMemory } from "./pasteMarks";
 
 /// How long after Paste as Plain Text starts its paste still counts as that one: the menu's goes
 /// through the host (`pane.edit`), which runs the web view's own paste. The prompt field keeps its
@@ -41,9 +41,9 @@ export function usePastedChips(
   /// How a held block pasted again opens its chip: the composer's own open (ComposerBox's inline
   /// hook), which keeps the chip for an undo first, as a click on the chip does. Unset, `expand`.
   const opens = useRef<((id: string) => void) | undefined>(undefined);
-  /// The pastes that went into the draft as text (a chip's text put back too): the prompt sends
-  /// each one still in it as pasted (pasteMarks.ts).
-  const pastes = useRef<string[]>([]);
+  /// The pastes that went into the draft as text (a chip's text put back too), each at its place:
+  /// the prompt sends each one still there as pasted (pasteMarks.ts).
+  const pastes = useRef<PasteMemory>(NO_PASTES);
   // Any paste ends Paste as Plain Text's turn, one of only files or images too (the field took a
   // text paste before this, at the document, hears it).
   useEffect(() => {
@@ -104,7 +104,7 @@ export function usePastedChips(
         return true;
       }
       if (raw() || !isLargePaste(text)) {
-        pastes.current = remember(pastes.current, text);
+        pastes.current = pasted(pastes.current, text);
         return false;
       }
       const same = attachments.current.find((held) => held.kind === "pasted" && held.text === text);
@@ -119,5 +119,9 @@ export function usePastedChips(
       return true;
     },
     expand,
+    /// The draft's text is `markdown` now: each paste keeps its place through the edit (pasteMarks.ts).
+    edited(markdown: string) {
+      pastes.current = edited(pastes.current, field.current?.agentText(markdown) ?? markdown);
+    },
   };
 }
