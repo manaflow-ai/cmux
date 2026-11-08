@@ -8,7 +8,10 @@ fn computer_use_outlines_return_to_their_place() {
         "route": "ax_press",
         "state": {"unchanged": false, "tree": "~ [3] button \"Save\" (was: disabled)"},
     }));
-    out.png_base64 = Some("AAAA".into());
+    out.image = Some(cmux_computer_use::frame::Image {
+        mime: cmux_computer_use::frame::MIME_PNG.into(),
+        base64: "AAAA".into(),
+    });
     let mut images = Vec::new();
     let value = from_content(&out.to_mcp()["content"], &mut images, false);
     assert_eq!(value["state"]["tree"], "~ [3] button \"Save\" (was: disabled)");

@@ -84,7 +84,7 @@ fn a_retried_call_id_does_not_click_twice() {
     // The retry returns the recorded action; the state after it came with the first reply only.
     assert!(first.body.get("state").is_some());
     first.body.as_object_mut().unwrap().remove("state");
-    first.png_base64 = None;
+    first.image = None;
     assert_eq!(first, second);
     assert_eq!(d.events().len(), 1);
     e.call(&ctx(Some("other")), "click", &args);
@@ -211,11 +211,11 @@ fn an_action_returns_the_window_after_it_in_one_reply() {
         state["tree"],
         "[1] window \"com.apple.Safari window\"\n  [2] button \"OK\"\nFocus: no element of this window has keyboard focus"
     );
-    assert!(out.png_base64.is_some());
+    assert!(out.image.is_some());
     assert_eq!(*slept.0.lock().unwrap(), vec![Duration::from_millis(120)]);
     // The action is recorded without the state: a retry returns it as it was.
     let again = e.call(&ctx(Some("c1")), "click", &json!({"window_id": "1", "element_id": "e1"}));
-    assert!(again.body.get("state").is_none() && again.png_base64.is_none());
+    assert!(again.body.get("state").is_none() && again.image.is_none());
     assert_eq!(d.events().len(), 1);
 }
 
@@ -232,7 +232,7 @@ fn the_settle_wait_stops_at_the_first_change() {
     assert_eq!(state["waited_ms"], 320);
     assert_eq!(*d.captures.lock().unwrap(), 4);
     assert_eq!(slept.0.lock().unwrap().len(), 3);
-    assert!(out.png_base64.is_some());
+    assert!(out.image.is_some());
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn the_settle_wait_never_passes_the_ceiling() {
     // Nothing redraws: unchanged at the ceiling, no image (the agent has it).
     assert_eq!(state["unchanged"], true);
     assert_eq!(state["waited_ms"], 1000);
-    assert!(out.png_base64.is_none());
+    assert!(out.image.is_none());
     assert_eq!(*d.captures.lock().unwrap(), 1 + 10);
 }
 
@@ -713,7 +713,7 @@ fn the_settle_wait_holds_while_the_app_still_signals() {
     );
     // Reads: 0 before, 1 (changed, not quiet), 2 (not quiet), 3, 3 (quiet).
     assert_eq!(out.body["state"]["unchanged"], false, "{}", out.body);
-    assert!(out.png_base64.is_some());
+    assert!(out.image.is_some());
     assert_eq!(*d.captures.lock().unwrap(), 1 + 4);
     assert_eq!(settled, Some(420));
     assert_eq!(slept.0.lock().unwrap().len(), 1 + 3);
@@ -821,7 +821,7 @@ fn observe_false_skips_the_state() {
         "click",
         &json!({"window_id": "1", "element_id": "e1", "observe": false}),
     );
-    assert!(out.body.get("state").is_none() && out.png_base64.is_none());
+    assert!(out.body.get("state").is_none() && out.image.is_none());
     assert!(slept.0.lock().unwrap().is_empty());
     assert_eq!(*d.captures.lock().unwrap(), 0);
 }
@@ -831,13 +831,13 @@ fn unchanged_screenshot_has_no_image() {
     let d = Arc::new(FakeDesktop::standard());
     let e = engine(d.clone(), PolicyConfig::default());
     let a = e.call(&ctx(None), "screenshot", &json!({"window_id": "1"}));
-    assert!(a.png_base64.is_some());
+    assert!(a.image.is_some());
     let b = e.call(&ctx(None), "screenshot", &json!({"window_id": "1"}));
     assert_eq!(b.body["unchanged"], true);
-    assert!(b.png_base64.is_none());
+    assert!(b.image.is_none());
     *d.paint.lock().unwrap() = 10;
     let c = e.call(&ctx(None), "screenshot", &json!({"window_id": "1"}));
-    assert!(c.png_base64.is_some());
+    assert!(c.image.is_some());
 }
 
 #[test]
@@ -900,10 +900,15 @@ fn off_refuses_everything_but_status() {
 #[test]
 fn mcp_shape() {
     let mut out = ToolOutput::ok(json!({"a": 1}));
-    out.png_base64 = Some("AAAA".into());
+    out.image = Some(Image { mime: frame::MIME_JPEG.into(), base64: "AAAA".into() });
     let v = out.to_mcp();
     assert_eq!(v["content"][1]["type"], "image");
+    assert_eq!(v["content"][1]["mimeType"], "image/jpeg");
     assert_eq!(v["isError"], false);
+    assert_eq!(ToolOutput::from_json(&out.to_json()), Some(out));
+    // A worker from before JPEG frames sends `png`.
+    let old = json!({"is_error": false, "code": null, "body": {}, "png": "AAAA"});
+    assert_eq!(ToolOutput::from_json(&old).unwrap().image.unwrap().mime, frame::MIME_PNG);
 }
 
 #[test]
@@ -1170,7 +1175,7 @@ fn the_state_is_withheld_when_the_app_is_denied_during_the_wait() {
     let out = e.call(&ctx(None), "click", &json!({"window_id": "1", "element_id": "e1"}));
     assert!(!out.is_error, "{:?}", out.body);
     assert_eq!(out.body["state"]["available"], false, "{}", out.body);
-    assert!(out.png_base64.is_none());
+    assert!(out.image.is_none());
     assert_eq!(*d.captures.lock().unwrap(), 0);
 }
 
@@ -1180,12 +1185,12 @@ fn a_replayed_action_makes_the_next_screenshot_carry_the_image() {
     let e = engine(d, PolicyConfig::default());
     let args = json!({"window_id": "1", "element_id": "e1"});
     let first = e.call(&ctx(Some("k")), "click", &args);
-    assert!(first.png_base64.is_some());
+    assert!(first.image.is_some());
     // The first reply was lost; the agent retries, then looks.
     e.call(&ctx(Some("k")), "click", &args);
     let shot = e.call(&ctx(None), "screenshot", &json!({"window_id": "1"}));
     assert_eq!(shot.body["unchanged"], false);
-    assert!(shot.png_base64.is_some());
+    assert!(shot.image.is_some());
 }
 
 fn settled(mode: &str) -> (Arc<FakeDesktop>, Engine, Arc<Slept>) {
@@ -1205,7 +1210,7 @@ fn anthropic_waits_two_seconds_then_always_returns_the_image() {
     assert_eq!(out.body["state"]["settle"], "anthropic");
     assert_eq!(out.body["state"]["waited_ms"], 2000);
     // Unchanged pixels still come back as an image, as Anthropic's tool returns one.
-    assert!(out.png_base64.is_some());
+    assert!(out.image.is_some());
     assert_eq!(*slept.0.lock().unwrap(), vec![ANTHROPIC_SCREENSHOT_DELAY]);
 }
 
@@ -1272,7 +1277,7 @@ fn openai_captures_at_once() {
     let out = e.call(&ctx(None), "press_key", &json!({"window_id": "1", "keys": "Return"}));
     assert_eq!(out.body["state"]["settle"], "openai");
     assert_eq!(out.body["state"]["waited_ms"], 0);
-    assert!(out.png_base64.is_some());
+    assert!(out.image.is_some());
     assert!(slept.0.lock().unwrap().is_empty());
 }
 
@@ -1293,7 +1298,7 @@ fn wait_defaults_to_two_seconds_and_caps_at_100() {
     let out = e.call(&ctx(None), "wait", &json!({"window_id": "1"}));
     assert!(!out.is_error, "{:?}", out.body);
     assert_eq!(out.body["waited_ms"], 2000);
-    assert!(out.body["state"].is_object() && out.png_base64.is_some());
+    assert!(out.body["state"].is_object() && out.image.is_some());
     assert_eq!(slept.0.lock().unwrap()[0], WAIT_DEFAULT);
     let out = e.call(&ctx(None), "wait", &json!({"window_id": "1", "duration": 1.5}));
     assert_eq!(out.body["waited_ms"], 1500);
@@ -1301,7 +1306,7 @@ fn wait_defaults_to_two_seconds_and_caps_at_100() {
     assert_eq!(out.code.as_deref(), Some("invalid_arguments"));
     // No window: a display screenshot.
     let out = e.call(&ctx(None), "wait", &json!({"ms": 0}));
-    assert!(!out.is_error && out.png_base64.is_some(), "{:?}", out.body);
+    assert!(!out.is_error && out.image.is_some(), "{:?}", out.body);
 }
 
 #[test]
@@ -1320,7 +1325,7 @@ fn batch_runs_in_order_and_returns_one_state() {
     assert!(!out.is_error, "{:?}", out.body);
     assert_eq!(out.body["completed"], 4);
     assert_eq!(out.body["stopped"], false);
-    assert!(out.body["state"].is_object() && out.png_base64.is_some());
+    assert!(out.body["state"].is_object() && out.image.is_some());
     let events = d.events();
     assert!(matches!(events[0], Event::Click { .. }));
     assert!(matches!(events[1], Event::Type { .. }));

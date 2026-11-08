@@ -54,7 +54,7 @@ pub fn map(outcome: Outcome) -> Outcome {
     let (body, detail, png) = match outcome {
         Outcome::Output(out) => {
             let detail = out.body.get("error").and_then(Value::as_str).map(str::to_owned);
-            (out.body, detail, out.png_base64)
+            (out.body, detail, out.image)
         }
         Outcome::Failed { message, .. } => (json!({}), Some(message), None),
         // Never locked (`locked_code` is None for it).
@@ -83,7 +83,7 @@ pub fn map(outcome: Outcome) -> Outcome {
         ]),
     );
     let body = Value::Object(map);
-    Outcome::Output(ToolOutput { is_error: true, code: Some(CODE.into()), body, png_base64: png })
+    Outcome::Output(ToolOutput { is_error: true, code: Some(CODE.into()), body, image: png })
 }
 
 /// Names `machines` (the person's machines that can take the call now, design L3's "remote"
