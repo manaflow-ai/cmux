@@ -26,8 +26,9 @@ pub fn of_this_process() -> Option<String> {
 }
 
 /// The harness family this process runs in when it is an agent harness's own shell outside
-/// acpmux (`_meta.acpmux.fromHarness`), else `None`.
-pub fn harness_of_this_process() -> Option<&'static str> {
+/// acpmux (`_meta.acpmux.fromHarness`), else `None`: Claude Code's or Codex's by their own
+/// variables, else the tool an `AI_AGENT` mark names, as [`harness_name`] names the sender.
+pub fn harness_of_this_process() -> Option<String> {
     let env = |key: &str| std::env::var(key).ok();
     if in_session(env) { None } else { harness_of(env) }
 }
@@ -52,15 +53,33 @@ pub fn in_an_agent_harness() -> bool {
 }
 
 fn harness_in(env: impl Fn(&str) -> Option<String>) -> bool {
-    harness_of(env).is_some()
+    marked_harness(env).is_some()
 }
 
 /// The harness whose shell this is, by the variable each sets in its commands' environment.
-fn harness_of(env: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+fn marked_harness(env: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
     [("CLAUDECODE", "claude"), ("CODEX_THREAD_ID", "codex")]
         .into_iter()
         .find(|(key, _)| env(key).is_some_and(|v| !v.trim().is_empty()))
         .map(|(_, harness)| harness)
+}
+
+/// The harness family a send names (`fromHarness`): a harness's own variable first, else the
+/// tool of the cross-harness `AI_AGENT` mark (`sender_harness::ai_agent`), lowercase, as the
+/// receiver's mark table keys it. A claim, like the sender's name.
+fn harness_of(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    if let Some(harness) = marked_harness(&env) {
+        return Some(harness.to_owned());
+    }
+    let claim = crate::sender_harness::ai_agent(&env)?;
+    let tool = claim.get("harness")?.as_str()?.trim();
+    let tool: String = tool
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(crate::sender_harness::MAX_FIELD_CHARS)
+        .collect::<String>()
+        .to_lowercase();
+    (!tool.is_empty()).then_some(tool)
 }
 
 fn agent_in(named: bool, env: impl Fn(&str) -> Option<String>) -> bool {
