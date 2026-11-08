@@ -133,10 +133,29 @@ mod tests {
         move |key| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| (*v).to_owned())
     }
 
+    // A tool that marks its commands with `AI_AGENT` and none of Claude Code's or Codex's
+    // variables names its harness family too, as `implicit` names it the sender (review of
+    // #37497: a generic `AI_AGENT` send lost `fromHarness`).
+    #[test]
+    fn an_ai_agent_shell_names_its_harness_family() {
+        assert_eq!(
+            harness_of(env(&[("AI_AGENT", "grokbot_1-2_agent")])).as_deref(),
+            Some("grokbot")
+        );
+        assert_eq!(
+            harness_of(env(&[("AI_AGENT", "Gemini-CLI_0-9_agent")])).as_deref(),
+            Some("gemini-cli")
+        );
+        let both = [("CODEX_THREAD_ID", "t-1"), ("AI_AGENT", "claude-code_2-1-310_agent")];
+        assert_eq!(harness_of(env(&both)).as_deref(), Some("codex"), "a harness's own marker wins");
+        assert_eq!(harness_of(env(&[("AI_AGENT", "_x")])), None);
+        assert_eq!(harness_of(env(&[("AI_AGENT", "  ")])), None);
+    }
+
     #[test]
     fn a_claude_code_or_codex_shell_is_an_agent_harness() {
-        assert_eq!(harness_of(env(&[("CODEX_THREAD_ID", "t-1")])), Some("codex"));
-        assert_eq!(harness_of(env(&[("CLAUDECODE", "1")])), Some("claude"));
+        assert_eq!(harness_of(env(&[("CODEX_THREAD_ID", "t-1")])).as_deref(), Some("codex"));
+        assert_eq!(harness_of(env(&[("CLAUDECODE", "1")])).as_deref(), Some("claude"));
         assert!(harness_in(env(&[("CLAUDECODE", "1")])));
         assert!(harness_in(env(&[("CODEX_THREAD_ID", "t-1")])));
         assert!(!harness_in(env(&[("CLAUDECODE", " ")])));
