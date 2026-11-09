@@ -5,8 +5,11 @@ import CmuxTerminalGhosttyRuntimeTestStubs
 import Testing
 @testable import CmuxTerminal
 
+/// Returns the number of Ghostty renderer rebuild calls recorded by the test stub.
 @_silgen_name("cmux_test_ghostty_renderer_rebuild_call_count")
 private func rendererRebuildCallCount() -> UInt32
+
+/// Configures whether the Ghostty test stub reports the renderer as realized.
 @_silgen_name("cmux_test_ghostty_renderer_realized_set_result")
 private func setRendererRealizedResult(_ result: Bool)
 
@@ -69,16 +72,14 @@ private func setRendererRealizedResult(_ result: Bool)
 
     /// Verifies that a rejected recovery rebuild remains retryable and recovers after the renderer mailbox drains.
     @Test func rejectedRecoveryRebuildRetriesAfterRendererMailboxDrains() {
-        let fixture = PresentedSurfaceFixture()
-        defer { fixture.tearDown() }
-        let surface = fixture.surface
         let scheduler = FakeRendererRealizationScheduler()
-        let callbackContext = makeRendererCallbackContextForTesting(on: surface) { surfaceID in
+        let fixture = PresentedSurfaceFixture { surfaceID in
             MainActor.assumeIsolated {
                 scheduler.scheduleRendererPresentationRepair(surfaceID: surfaceID)
             }
         }
-        registerRendererCallbacksForTesting(on: surface, runtimeSurface: fixture.runtimeSurface)
+        defer { fixture.tearDown() }
+        let surface = fixture.surface
 
         surface.rendererRuntimeSurfaceDidCreate(presentationReady: true)
         setRendererRealizedResult(false)
@@ -96,7 +97,7 @@ private func setRendererRealizedResult(_ result: Bool)
             surface.retryRendererPresentationAfterActivity(presentationReady: true)
         }
         terminalRendererEventCallback(
-            callbackContext.toOpaque(),
+            fixture.callbackContext.toOpaque(),
             GHOSTTY_RENDERER_EVENT_UPDATE_FRAME_END
         )
 
