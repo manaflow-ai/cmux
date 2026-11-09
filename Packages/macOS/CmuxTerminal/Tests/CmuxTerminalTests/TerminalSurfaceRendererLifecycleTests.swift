@@ -4,6 +4,7 @@ import CmuxTerminalGhosttyRuntimeTestStubs
 import Testing
 @testable import CmuxTerminal
 
+/// Returns the number of Ghostty renderer rebuild calls recorded by the test stub.
 @_silgen_name("cmux_test_ghostty_renderer_rebuild_call_count")
 private func rendererRebuildCallCount() -> UInt32
 
