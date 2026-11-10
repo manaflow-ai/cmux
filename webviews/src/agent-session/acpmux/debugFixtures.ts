@@ -3,6 +3,7 @@ export { syntheticRows } from "./synthetic";
 export { workedTurnRows } from "./workedTurn";
 export { incomingRows } from "./incomingFixture";
 export { linkRows } from "./linkFixture";
+export { mediaRows } from "./mediaFixture";
 export { organizationRows } from "./organizationFixture";
 export { toolSummaryRows } from "./toolSummaryFixture";
 export { SUBAGENT_TRAY_STEPS, subagentTrayRows } from "./subagentsFixture";

@@ -165,6 +165,7 @@ export function createAcpmuxDebug(
         workedTurnRows,
         incomingRows,
         linkRows,
+        mediaRows,
         organizationRows,
         toolSummaryRows,
         SUBAGENT_TRAY_STEPS,
@@ -203,7 +204,9 @@ export function createAcpmuxDebug(
                         ? waitingSteersRows(Date.now() - 90_000)
                         : fixture === "subagent-report"
                           ? subagentReportRows(Date.now() - 5_000_000)
-                          : syntheticRows(Math.max(3, Math.floor(count)), fixture === "short" ? "short" : "mixed");
+                          : fixture === "media"
+                            ? mediaRows(Math.max(1, Math.floor(count)), Date.now() - 3_600_000)
+                            : syntheticRows(Math.max(3, Math.floor(count)), fixture === "short" ? "short" : "mixed");
       const start = performance.now();
       const committed = acpmuxPerf.nextCommit();
       host.replaceRows(rows, fixture === "waiting-steers" ? WAITING_STEERS_SNAPSHOT : undefined);
