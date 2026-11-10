@@ -3,7 +3,7 @@
 // moved into the card, or a menu the card opened (Open in) is still open. Every link's card shares
 // it (LinkHoverCard.tsx): reply links, pull request chips and the pull request bars.
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type PointerEvent } from "react";
-import { HOVER_INTENT, HoverBridge, type Point } from "../../../ui/hoverIntent";
+import { HOVER_INTENT, HoverBridge, dismissOnReaderScroll, type Point } from "../../../ui/hoverIntent";
 import { focusRingShown } from "../../../ui/focusModality";
 
 export type HoverCard = ReturnType<typeof useHoverCard>;
@@ -126,6 +126,16 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell) {
     bridge.current?.stop();
     setOpen(false);
   }, []);
+
+  // The reader's scroll puts an open card away (ui/hoverIntent.ts dismissOnReaderScroll): it never
+  // rides its target across the transcript, over the composer. Its Open in menu, while open, keeps it.
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    return dismissOnReaderScroll(document, cardElement, () => {
+      if (!menuOpen.current) dismiss();
+    });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- cardElement reads only the bridge id ref
+  }, [open, dismiss]);
 
   return {
     open,

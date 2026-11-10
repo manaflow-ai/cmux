@@ -11,7 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AnchoredCard } from "../../../ui/Tooltip";
-import { HOVER_INTENT, HoverGroup, useHoverIntent } from "../../../ui/hoverIntent";
+import { HOVER_INTENT, HoverGroup, dismissOnReaderScroll, useHoverIntent } from "../../../ui/hoverIntent";
 import { type SessionHoverStore, useSessionHoverInfo } from "./sessionHover";
 import { SESSION_HOVER_DELAY, SessionHoverContext, hoverCardSide } from "./sessionHoverCardModel";
 import { SessionHoverContent } from "./SessionHoverCard";
@@ -60,6 +60,21 @@ export function useSessionHover(
     else setSwapped(null);
   }, [intent.shown]);
   useEffect(() => () => clearTimeout(leave.current), []);
+  // The reader's scroll puts a shown card away (ui/hoverIntent.ts dismissOnReaderScroll), as a link's
+  // card goes: it never rides its reference across the transcript, over the composer.
+  const shown = intent.shown;
+  useEffect(() => {
+    if (!shown) return;
+    return dismissOnReaderScroll(
+      shown.ownerDocument,
+      () => shown.ownerDocument.getElementById(cardId),
+      () => {
+        clearTimeout(leave.current);
+        leave.current = undefined;
+        dismiss();
+      },
+    );
+  }, [shown, cardId, dismiss]);
   // A chat that leaves the list takes its card and the reference's handlers with it, so no leave
   // or blur would put the card away: drop the hover now, or the chat coming back reopens it with
   // nothing on the reference (review of #36360, F1).

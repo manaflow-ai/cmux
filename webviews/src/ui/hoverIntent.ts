@@ -285,6 +285,30 @@ export interface HoverBridgeOptions {
 }
 
 /**
+ * Puts an open hover card away at the reader's first scroll gesture (a wheel or trackpad swipe, a
+ * touch drag) anywhere but inside the card; returns the stop. Title tooltips and a video's hover
+ * preview already go at a scroll; a card stayed and followed its target, so under a resting pointer
+ * it rode its row down the transcript and over the composer, whose area the page's in-place blur and
+ * the App's glass under the card then redrew each frame (Leo, 2026-11-08: "when I was hovering over a
+ * preview of a screenshot or whatever and then scrolling, I was getting these rapid flickers,
+ * re-renders of the composer area"), or slid under the pointer and took the wheel. The gesture, not
+ * the `scroll` event, so the transcript following a streamed reply leaves the card where it is.
+ */
+export function dismissOnReaderScroll(doc: Document, card: () => Element | null, dismiss: () => void): () => void {
+  const onGesture = (event: Event) => {
+    // A card's own list scrolls inside it.
+    if (event.target instanceof Node && card()?.contains(event.target)) return;
+    dismiss();
+  };
+  doc.addEventListener("wheel", onGesture, { capture: true, passive: true });
+  doc.addEventListener("touchmove", onGesture, { capture: true, passive: true });
+  return () => {
+    doc.removeEventListener("wheel", onGesture, true);
+    doc.removeEventListener("touchmove", onGesture, true);
+  };
+}
+
+/**
  * Keeps one hover card alive while the pointer crosses the gap to its portal. The bridge owns one
  * timer whose named stop condition is either the dwell completing or the pointer leaving the safe
  * union; callers do not need a separate open and close timer.
