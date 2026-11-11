@@ -85,7 +85,11 @@ impl Hub {
         // Harness discovery and launcher checks finish in the background; a new chat waits for
         // them only, never for another chat's adoption or log (`startup.rs`). Bounded: a
         // preparation that never ends answers with its phase, not silence.
-        self.wait_spawn_ready_within(super::startup::NEW_SESSION_STARTUP_WAIT).await?;
+        self.wait_spawn_ready_within(
+            super::startup::NEW_SESSION_STARTUP_WAIT,
+            "no session was created",
+        )
+        .await?;
         // Mutations wait for the complete index. A later durable check also refuses
         // malformed or partially written chats that the startup loader could not install.
         if caller_selected_id {

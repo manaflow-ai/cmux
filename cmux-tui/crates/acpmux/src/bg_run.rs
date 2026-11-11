@@ -390,9 +390,42 @@ pub fn label(description: Option<&str>, command: &str) -> String {
     cut
 }
 
+/// The shell's exit for a command it could not find (bash, dash and zsh alike).
+pub const NOT_FOUND_EXIT: i32 = 127;
+
+/// The command the last "not found" line of a shell in `text` names: bash's `bash: line 1:
+/// cmux-ci: command not found`, zsh's `zsh: command not found: cmux-ci`, dash's `sh: 1: cmux-ci:
+/// not found`. 2026-11-11: `cmux-ci` and `glaeda-gh` exited 127 in tasks started before the
+/// daemon read the login PATH, and their ends read like an ordinary failed test.
+pub fn not_found_command(text: &str) -> Option<String> {
+    text.lines().rev().find_map(|line| {
+        let line = line.trim();
+        let name = if let Some(head) = line.strip_suffix(": command not found") {
+            head.rsplit(": ").next()?
+        } else if let Some((_, tail)) = line.split_once("command not found: ") {
+            tail
+        } else {
+            // dash: the shell, its line number, the name.
+            let mut parts = line.strip_suffix(": not found")?.rsplitn(3, ": ");
+            let name = parts.next()?;
+            let number = parts.next()?;
+            parts.next()?;
+            if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            name
+        };
+        let name = label(None, name.trim().trim_matches(['`', '\'', '"']));
+        (!name.is_empty()).then_some(name)
+    })
+}
+
 /// A task's view (`hub/bg_tasks.rs` `bg_view`) as one summary line and a status: `running`,
 /// `ok` (exit 0) or `failed` (any other end). The condensed-tool contract: the line is the first
-/// line of every `bg_*` result and its `summary`, the status its `status`.
+/// line of every `bg_*` result and its `summary`, the status its `status`. An exit 127 says a
+/// command was not found, naming the one its output's "not found" line names
+/// (`commandNotFound`, [`not_found_command`]), so it never reads as the command's own failure:
+/// `(exit 127: command not found: cmux-ci)`.
 pub fn outcome(view: &serde_json::Value) -> (String, &'static str) {
     use serde_json::Value;
     let s = |k: &str| view.get(k).and_then(Value::as_str).unwrap_or_default();
@@ -422,6 +455,13 @@ pub fn outcome(view: &serde_json::Value) -> (String, &'static str) {
         "lost" => ("lost", " (its runner ended without recording an exit)".to_owned(), "failed"),
         _ => match int("exitCode") {
             Some(0) => ("finished", " (exit 0)".to_owned(), "ok"),
+            Some(n) if n == i64::from(NOT_FOUND_EXIT) => {
+                let end = match view.get("commandNotFound").and_then(Value::as_str) {
+                    Some(name) => format!(" (exit {n}: command not found: {name})"),
+                    None => format!(" (exit {n}: a command was not found)"),
+                };
+                ("finished", end, "failed")
+            }
             Some(n) => ("finished", format!(" (exit {n})"), "failed"),
             None => ("finished", String::new(), "failed"),
         },
