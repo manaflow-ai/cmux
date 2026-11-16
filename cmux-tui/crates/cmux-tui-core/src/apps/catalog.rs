@@ -228,6 +228,10 @@ impl Package {
                         super::page_keys::when_map(&op, &entry, key_overrides),
                     );
                 }
+                let shortcuts = super::shortcuts::shortcuts(&entry);
+                if !shortcuts.is_empty() {
+                    command.set("shortcuts", Value::Array(shortcuts));
+                }
                 Some(command)
             })
             .collect()
