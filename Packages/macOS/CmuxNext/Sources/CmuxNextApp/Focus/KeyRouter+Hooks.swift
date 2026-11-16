@@ -141,6 +141,14 @@ extension KeyRouter {
         guard let services, !services.linkHints.isActive, let controller = window(showing: tab),
               case .browserPage(_, let shown) = controller.focus.state.resolved, shown == services.cache.key(of: tab),
               Self.allows(.content, focus: controller.focus.state) else { return pageKeys.reset() }
+        // An installed extension's page key (`page_keys`, its catalog op's `keyboard` entry on a
+        // page) comes before cmux's own: the person installed it to have that key.
+        if let entry = AppCommandPalette.entries(services.apps).first(where: { $0.command.answers(pageKey: key.character, shift: key.shift) }) {
+            pageKeys.reset()
+            services.registry.track(AppCommandPalette.run(entry, services: services, origin: .user, arguments: ["tab": .string(shown)]))
+            return
+        }
+        guard services.settings?.snapshot.browserVimKeys != false else { return pageKeys.reset() }
         let context = keyContext(for: controller.focus.state, facts: Facts())
         let pageEntry = AppCommandPalette.entries(services.apps).first {
             $0.command.answers(pageKey: key.character, shift: key.shift, context: context)

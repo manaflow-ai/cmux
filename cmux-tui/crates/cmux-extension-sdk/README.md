@@ -78,6 +78,8 @@ cmux ext dev --once --json   # one round, for an agent's loop
 | `TYPE_ROLES`, `TextIn`, `Heading`, `Label`, `Body`, `SPACE`, `Space`, `RADIUS`, `DURATION` | The type roles (numeral, heading, title, label, body, caption, footnote), the spacing scale (0 2 4 6 8 12 16 20 24 32 48) the helpers use, the corner radii and the motion durations (ms). Each is generated from the app's own scales (`schemas/design-scale/scene-scale.json`, `scripts/cmux-next/gen-type-scale.py`), so an extension draws on the app's steps. Text goes through a role and gaps through `SPACE`; `cmux ext dev` warns on a size or gap off them, a raw or unknown color, more than two accents, low contrast, and in a widget more than four type roles or text with no line limit, each with its fix. `cmux ext design FILE` runs the same check on recorded scenes. |
 | `chatWidget(render)` | A chat widget (`cmux.chat.widget/1`): a card under each agent tool call whose name matches the manifest's `options.tools` (`*` matches any run of characters), and for widget parts an agent sends naming the extension. Render gets `{ surface: "chatWidget", widget: { key }, tool?: { name, title?, status?, input?, output? }, props? }`. cmux ships no widgets of its own; a missing, hidden or failing extension leaves the call as it was. Export the same render with `section(...)` to show it in the sidebar too. |
 | `command(run)` | A command an extension declares in `catalog.json`; runs from the palette, the CLI or another extension. |
+| `browserPage(ctx.cmux)` | The page of a browser tab cmux draws: `eval(script or fn, {tab?, args?})` runs a script in the page's own world and answers its value at once (a promise is not waited for), `state()`, `back()`, `forward()`, `reload()`, `navigate(url)`, `newTab(url)`. With no `tab`, the focused one. Scopes: `browser:execute` for `eval`, `browser:read` for `state`, `browser:write` for the rest. |
+| `pageKeys()`, `setPageKeys(bindings)`, `isPageKey(key)`, `PAGE_KEYS_STORAGE_KEY` | The person's page key bindings (below), kept with `storage:local`. |
 | `workspaces()`, `agents()`, `chats()` | Live lists: call one for the latest value; `.loading()`, `.error()`, `.refresh()`. One read however many views use it; re-read on the matching event. |
 | `recentChats({limit, state?, after?})` | The newest chats, at most `limit` (1 to 1000): a New Tab page's recent chats, a waiting-on-you list (`state: "input"`), or a page of All chats (`after` the last chat of the page before). cmux reads them from its ordered chat index, so a read costs the chats it returns, never a sort of every chat. Rows carry `preview`, the last reply. |
 | `on(stream, fn)` | Runs `fn` each time `stream` fires; returns the unsubscribe, and unsubscribes with the render that called it. An unknown stream throws at load. |
@@ -149,6 +151,32 @@ await host.settle()
 Every first-party extension with tests runs them this way as a fork, with only this package
 beside it (`bun first-party-apps/fork-check.ts`); `runtime-files.json` lists the runtime files the
 package ships.
+
+## Browser pages and page keys
+
+A command can answer a single key on a browser page. Give its catalog op a `keyboard` entry
+whose `when` is `browserFocused`:
+
+```json
+{ "name": "local.my_ext.follow", "export": "follow", "palette": { "title": "Follow a Link" },
+  "keyboard": [{ "key": "f", "when": "browserFocused" }] }
+```
+
+- cmux runs the command when the person presses the key on a page that left it alone while no
+  text field had focus, with `{tab}` (the page's tab) as its args. A key typed into a field
+  never reaches it.
+- A page key is a letter, `shift+` and a letter, or `/`. Chords are not routed from a page.
+- The op needs a palette entry: that is how cmux lists the extension's commands.
+- While the extension is installed and enabled, its page key wins over cmux's own single-key
+  browser keys (`f` link hints, `j`/`k` scrolling). Turn the extension off and cmux's come back.
+- The person rebinds them in the extension's own settings: `setPageKeys({"<op>": ["g"]})` saves
+  them under `PAGE_KEYS_STORAGE_KEY` and cmux routes the new keys at once. `[]` turns a key off,
+  `{}` puts back the catalog's, and a key cmux cannot route keeps the catalog's. Only an op
+  with a page key in its catalog can be given one.
+
+The command reaches the page with `browserPage(ctx.cmux)`. A page script must answer at once;
+work that outlives the call (a key listener, a fetch) stays in the page, on listeners the script
+adds. `examples/extensions/link-hints` labels links with it.
 
 ## Composer: slash commands and mentions
 
