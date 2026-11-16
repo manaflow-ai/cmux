@@ -65,8 +65,12 @@ final class AppsService {
             services.registry.track(AppCommandPalette.run(entry, services: services, origin: .user))
         }
         Task { [weak self] in
-            for await entries in ObservationStream({ [weak self] in
-                self.map { AppCommandPalette.entries($0).map { .init(app: $0.app.id, appName: $0.app.manifest.name.resolved(), command: $0.command) } } ?? []
+            for await entries in ObservationStream({ [weak self] () -> [AppCommandShortcuts.Entry] in
+                self.map { apps in
+                    AppCommandPalette.entries(apps).map {
+                        AppCommandShortcuts.Entry(app: $0.app.id, appName: $0.app.manifest.name.resolved(), command: $0.command)
+                    }
+                } ?? []
             }) {
                 shortcuts.apply(entries)
             }
