@@ -430,6 +430,7 @@ fn write_app(root: &Path, dir: &str, id: &str, scopes: Value) {
     let name = |verb: &str| format!("{family}.{verb}");
     let mut go = op(&name("go"), "go");
     go["palette"] = json!({ "title": "Go", "when": "paneFocused:editor" });
+    // A page key (page_keys.rs) and a chord (shortcuts.rs).
     go["keyboard"] = json!([{ "key": "g", "when": "browserFocused" }, { "key": "cmd+g" }]);
     let ops = [go, op(&name("crash"), "crash"), op(&name("focus"), "focusTab")];
     let catalog = json!({ "family": family, "operations": ops });
@@ -1223,7 +1224,8 @@ fn apps_list_lists_palette_commands_and_apps_run_runs_them() {
         demo["commands"],
         json!([{ "op": "demo.go", "title": "Go", "when": "paneFocused:editor",
                  "keys": [{ "key": "cmd+g" }], "page_keys": ["g"],
-                 "page_key_when": { "g": "browserFocused" } }])
+                 "page_key_when": { "g": "browserFocused" },
+                 "shortcuts": [{ "key": "g", "modifiers": ["cmd"] }] }])
     );
     let (tx, rx) = channel();
     f.supervisor.run(

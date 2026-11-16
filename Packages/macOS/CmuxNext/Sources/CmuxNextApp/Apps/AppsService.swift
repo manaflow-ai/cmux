@@ -59,6 +59,18 @@ final class AppsService {
     func start() {
         client.start()
         client.followKeyBindings(in: services.registry) // the apps' catalog shortcuts, the binding table's app layer
+        // Extension command chords are registry actions and follow the live app catalog.
+        let shortcuts = AppCommandShortcuts(registry: services.registry) { [weak services] app, op in
+            guard let services, let entry = AppCommandPalette.entries(services.apps).first(where: { $0.app.id == app && $0.command.op == op }) else { return }
+            services.registry.track(AppCommandPalette.run(entry, services: services, origin: .user))
+        }
+        Task { [weak self] in
+            for await entries in ObservationStream({ [weak self] in
+                self.map { AppCommandPalette.entries($0).map { .init(app: $0.app.id, appName: $0.app.manifest.name.resolved(), command: $0.command) } } ?? []
+            }) {
+                shortcuts.apply(entries)
+            }
+        }
         // task-owner: one off-main load of the bundled package directories and the scope table at launch
         Task { [client] in client.useBundledDirectories(await AppPlatformResources.bundledDirectories()) }
     }
