@@ -698,6 +698,7 @@
       ]
     },
     {
+<<<<<<< HEAD
       "name": "quitting",
       "section": "general",
       "group": {
@@ -817,6 +818,8 @@
       ]
     },
     {
+=======
+>>>>>>> fb2a03a0ebc (cmux NEXT: retire app.quitBehavior and app.confirmQuit (CMUX-630 follow-up))
       "name": "columns",
       "section": "general",
       "group": {

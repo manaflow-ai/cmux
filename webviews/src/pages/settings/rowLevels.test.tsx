@@ -18,6 +18,7 @@ afterEach(() => {
   page = null;
 });
 
+<<<<<<< ours
 test("a link to a key opens its home; an old Personalization link opens the page that draws it now", () => {
   expect(routeSection("notifications", "notifications.sound")).toBe("notifications");
   expect(routeSection("appearance", "appearance.backgroundOpacity")).toBe("appearance");
@@ -27,6 +28,14 @@ test("a link to a key opens its home; an old Personalization link opens the page
   expect(routeSection("personalization", "personalization.sounds")).toBe("notifications");
   expect(routeSection("personalization", "personalization.chief")).toBe("chief");
   expect(routeSection("personalization", null)).toBe("appearance");
+=======
+test("a link to a key Personalization draws opens Personalization, from any page", () => {
+  expect(routeSection("notifications", "notifications.sound")).toBe("personalization");
+  expect(routeSection("appearance", "appearance.backgroundOpacity")).toBe("personalization");
+  // Text Size is drawn by the density card there.
+  expect(routeSection("appearance", "appearance.metrics.chromeFontSize")).toBe("personalization");
+  expect(routeSection("general", "navigation.historyScope")).toBe("general");
+>>>>>>> theirs
 });
 
 test("Appearance's undo and reset cover only real categories, never General by fallback", () => {
