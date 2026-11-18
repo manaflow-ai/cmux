@@ -2024,6 +2024,10 @@ enum Command {
         /// notices were read and how fast (`mux/agent_notice_stats.rs`).
         #[serde(default)]
         stats: bool,
+        /// `notification-ledger-delta-v1`: the `version` of the reply the client holds;
+        /// the reply then holds only the rows changed since it.
+        #[serde(default)]
+        since: Option<String>,
     },
     /// The app's report of what it did with a notification's banner (shown, or
     /// suppressed and why); `list-notifications` rows carry it as `delivery`.
