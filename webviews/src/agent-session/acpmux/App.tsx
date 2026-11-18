@@ -219,6 +219,7 @@ import {
 import type { BrowseRequest } from "./browseProject";
 import { cloudRepositoryPick, cloudV2ChipFolder } from "./sourcePickerModel";
 import { noteHandedBack, onHandedBackRecorded, wasRecorded } from "./handedBack";
+import { prFeedbackDispatcher } from "./session-info/prFeedback";
 import { handBackQuotes, quoteIntoComposer, replayHeldForComposer, restoreComposerDraft } from "./composerRestore";
 import {
   linkAttachment,
@@ -6245,6 +6246,26 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         : undefined,
     [restartChat, compactOffered],
   );
+  /// Quote in Reply picks made while no composer is mounted (a Sandboxed receipt or handoff review):
+  /// they go in after the draft, in order, on mount (composerRestore.ts).
+  const heldQuotes = useRef<string[] | undefined>(undefined);
+  // Changes' Fix Failing Checks and Send Review Comments put acpmux's message into the chat's composer
+  // after what is typed, never sent (session-info/prFeedback.ts); an empty answer or a failure is a toast.
+  const [draftFeedback] = useState(() =>
+    prFeedbackDispatcher({
+      request: (url, kind) => {
+        const chat = sessionIdRef.current;
+        const client = directClient.current;
+        return {
+          answer: chat && client ? client.prFeedback(chat, url, kind) : Promise.reject(new Error()),
+          stillShown: () => sessionIdRef.current === chat,
+        };
+      },
+      quote: (markdown) => quoteIntoComposer(composerHandle, heldQuotes, markdown),
+      notice: (text) => notices.transient(text),
+      failed: (text) => notices.failed(text),
+    }),
+  );
   const sessionInfo = useSessionInfo({
     snapshot: sessionInfoSnapshot,
     split: sessionInfoSplit,
@@ -6289,6 +6310,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     onSaveEnvironment: undefined,
     // A failed MCP server's Reconnect in Connectors, where acpmux offers it (Claude Code chats).
     onReconnectMcp: snapshot.reconnectsMcp ? reconnectMcp : undefined,
+    onDraftFeedback: quick ? undefined : draftFeedback,
     remoteControl: sessionInfoRemoteControl,
     cloud: quick ? undefined : sessionInfoCloud,
     // A Usage row opens that chat, this Mac's or a peer's, beside this one or in the tab showing it.
@@ -7189,9 +7211,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     resumedPromptBack.current = cloudStart.key;
     if (cloudStart.task) restoreComposerDraft(composerHandle, heldBack, cloudStart.task, []);
   }, [cloudStart]);
-  /// Quote in Reply picks made while no composer is mounted (a Sandboxed receipt or handoff review):
-  /// they go in after the draft, in order, on mount (composerRestore.ts).
-  const heldQuotes = useRef<string[] | undefined>(undefined);
   // The subagent pane's composer (Composer.tsx `relay`) while shown: Quote in Reply goes there,
   // never held for the chat's composer.
   const subagentComposer = useRef<ComposerHandle | null>(null);

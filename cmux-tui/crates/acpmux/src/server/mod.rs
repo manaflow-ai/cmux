@@ -208,6 +208,7 @@ mod place;
 mod place_pending;
 pub(crate) mod place_set;
 mod plan_build;
+mod pr_feedback;
 mod processes;
 mod project_new;
 mod prompt_cancel;

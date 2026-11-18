@@ -716,6 +716,9 @@ pub const CAPABILITIES: &[Capability] = &[
         id: TRANSFER_UPLOADS,
         wire: &["_acpmux/transfer_receive", "_acpmux/transfer_write"],
     },
+    // A pull request's own failing checks or unresolved review comments as a composer draft
+    // (`server/pr_feedback.rs`).
+    Capability { id: "pr-feedback-v1", wire: &[method::MUX_PR_FEEDBACK] },
     // An agent CLI's own sign-in on this machine, for a chat's sign-in card (`agent_login.rs`).
     Capability {
         id: "agent-login-v1",

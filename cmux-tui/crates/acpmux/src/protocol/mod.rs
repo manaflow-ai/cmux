@@ -341,6 +341,7 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::AgentHomeResolveParams>(method::MUX_AGENT_HOME_RESOLVE, Request),
         keyed::<params::PromptCoachParams>(method::MUX_PROMPT_COACH, Request),
         keyed::<params::PullRequestActionParams>(method::MUX_PULL_REQUEST_ACTION, Request),
+        keyed::<params::PrFeedbackParams>(method::MUX_PR_FEEDBACK, Request),
         untyped(method::MUX_PROMPT_WITHDRAW, Request),
         untyped(method::MUX_INBOX_DIGEST, Request),
         untyped(method::MUX_SEND_QUEUE, Request),

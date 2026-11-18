@@ -471,6 +471,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::GhMerged(args)) => crate::cli::gh_merged::run(args).await,
         Some(Command::Ci(ci)) => crate::cli::ci_wait::run(ci, json_out).await,
         Some(Command::RunAsk { file }) => crate::run_ask::run_cli(file).await,
+        Some(Command::PrFeedback(args)) => crate::cli::pr_feedback::run(args, json_out).await,
         // Before anything that reads or writes the home: this runs as root.
         #[cfg(target_os = "linux")]
         Some(Command::DaemonEnroll { person_key_fd }) => {
