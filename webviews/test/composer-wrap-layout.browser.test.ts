@@ -19,6 +19,7 @@ await requireBrowserLane("composer-wrap-layout.browser.test.ts", async () => {
     height: number;
     suggestions?: number;
     devicePixelRatio: number;
+    controls: Array<{ left: number; top: number; bottom: number }>;
   };
 
   if (!(await probeEngineOrSkip("composer wrap", "chromium", chromium))) return;
@@ -245,6 +246,9 @@ await requireBrowserLane("composer-wrap-layout.browser.test.ts", async () => {
                 // The composer's zoom puts the field's height on fractional pixels, and its scroll
                 // offset (which holds the text's end) on whole device pixels: a subpixel apart.
               } else expect(Math.abs(current.textBottom - before.textBottom)).toBeLessThanOrEqual(1);
+              // In every painted frame, each control keeps its place off the box's bottom.
+              for (let index = 0; index < before.controls.length; index++)
+                expect(Math.abs(current.controls[index]!.bottom - before.controls[index]!.bottom)).toBeLessThan(0.5);
             };
             const stable = (current: Measurement, previous: Measurement, shrinking = false) => {
               still(current, shrinking);
