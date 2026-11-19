@@ -757,7 +757,8 @@
         "agentPane.display.statusVerbs.custom",
         "agentPane.display.harnessPlacement",
         "agentPane.display.rail.side",
-        "agentPane.display.commandLabels"
+        "agentPane.display.commandLabels",
+        "agentPane.display.experiments.composerV2"
       ]
     },
     {

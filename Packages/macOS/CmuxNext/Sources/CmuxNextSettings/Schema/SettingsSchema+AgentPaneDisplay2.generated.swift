@@ -350,6 +350,16 @@ nonisolated enum AgentPaneDisplaySettingsSchema {
                 default: .array(AgentPaneDisplaySettingsSchema.commandLabelsDefault.map { .string($0) }),
                 keywords: ["agent", "chat", "acp", "display", "reading", "command", "label", "rule", "preset", "background", "tray", "shell"]
             ).hiddenFromSettingsPage("a list of preset names and rule objects, edited in cmux-next.json"),
+            SettingDescriptor(
+                AgentPaneDisplaySettingsSchema.composerV2Path,
+                section: .appearance,
+                group: group,
+                title: SettingsText.keyed("settings.agentPane.display.experiments.composerV2", "Composer Refresh"),
+                help: SettingsText.keyed("settings.agentPane.display.experiments.composerV2.help", "A glass composer with mode chips, mention chips and a round send button. Still being shaped."),
+                kind: .toggle,
+                default: .bool(AgentPaneDisplaySettingsSchema.composerV2Default),
+                keywords: ["agent", "chat", "experiments", "composer", "labs", "glass"]
+            ),
         ]
     }
 }

@@ -1233,6 +1233,29 @@
             "shell"
           ],
           "page_hidden": "a list of preset names and rule objects, edited in cmux-next.json"
+        },
+        {
+          "key": "agentPane.display.experiments.composerV2",
+          "name": "composerV2",
+          "note": "The composer refresh, behind this switch while it is shaped (webviews agent-session/acpmux/composerV2.ts useComposerV2; its look is the composer-v2-look experiment's arm). Off by default; shown in Settings > Experimental (page-layout.json labs group).",
+          "title": {
+            "key": "settings.agentPane.display.experiments.composerV2",
+            "text": "Composer Refresh"
+          },
+          "help": {
+            "key": "settings.agentPane.display.experiments.composerV2.help",
+            "text": "A glass composer with mode chips, mention chips and a round send button. Still being shaped."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "agent",
+            "chat",
+            "experiments",
+            "composer",
+            "labs",
+            "glass"
+          ]
         }
       ]
     }

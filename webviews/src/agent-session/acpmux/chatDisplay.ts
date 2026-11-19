@@ -108,6 +108,9 @@ export const CHAT_MINIMAP_KEY = "agentPane.display.vscodeMinimap";
 /// (subagents/SubagentTray.tsx `plan`; Leo, 2026-11-03: "we said earlier the composer hat is kinda ok?").
 /// Not part of ChatDisplay: switching it measures no transcript row again.
 export const PINNED_PLAN_KEY = "agentPane.display.pinnedPlan";
+/// Settings > Experimental > Composer Refresh, off by default: the composer's V2 look (composerV2.ts
+/// `useComposerV2`, composerV2.css). Not part of ChatDisplay: switching it measures no transcript row again.
+export const COMPOSER_V2_KEY = "agentPane.display.experiments.composerV2";
 /// Settings > Agent Chat > Tuck Away Running Tray, off by default: the hat over the composer
 /// (subagents/SubagentTray.tsx) tucks away to a chevron at the top middle of the composer, shown on
 /// hover, which brings it back (subagents/TrayPullTab.tsx; Leo, 2026-11-04: "what if you wanted to
@@ -392,6 +395,7 @@ let current = DEFAULT_CHAT_DISPLAY;
 let raw: Values = {};
 let minimapOn = false;
 let pinnedPlanOn = false;
+let composerV2On = false;
 let trayTuckedOn = false;
 let trayHandle: TrayHandleSide = "middle";
 let unreadBanner: UnreadBannerMode = "off";
@@ -421,6 +425,7 @@ export function setChatDisplay(value: unknown): void {
   const next = resolveChatDisplay(raw);
   const minimap = raw[CHAT_MINIMAP_KEY] === true;
   const pinnedPlan = raw[PINNED_PLAN_KEY] === true;
+  const composerV2 = raw[COMPOSER_V2_KEY] === true;
   const trayTucked = raw[TRAY_TUCKED_KEY] === true;
   const storedBanner = raw[UNREAD_BANNER_KEY];
   const banner: UnreadBannerMode = isUnreadBannerMode(storedBanner) ? storedBanner : "off";
@@ -452,6 +457,7 @@ export function setChatDisplay(value: unknown): void {
     !facesChanged &&
     minimap === minimapOn &&
     pinnedPlan === pinnedPlanOn &&
+    composerV2 === composerV2On &&
     trayTucked === trayTuckedOn &&
     handle === trayHandle &&
     banner === unreadBanner &&
@@ -467,6 +473,7 @@ export function setChatDisplay(value: unknown): void {
   promptCoachOn = coach;
   minimapOn = minimap;
   pinnedPlanOn = pinnedPlan;
+  composerV2On = composerV2;
   trayTuckedOn = trayTucked;
   trayHandle = handle;
   unreadBanner = banner;
@@ -583,6 +590,11 @@ export const usePromptCoachOn = (): boolean =>
 const pinnedPlanSnapshot = () => pinnedPlanOn;
 /// Whether the running turn's todo list is pinned in the transcript (PINNED_PLAN_KEY) instead of the hat.
 export const useChatPinnedPlan = (): boolean => useSyncExternalStore(subscribe, pinnedPlanSnapshot, pinnedPlanSnapshot);
+const composerV2Snapshot = () => composerV2On;
+/// Whether Settings > Experimental > Composer Refresh is on (COMPOSER_V2_KEY); composerV2.ts adds the
+/// gallery's arm override and picks the look.
+export const useComposerV2Setting = (): boolean =>
+  useSyncExternalStore(subscribe, composerV2Snapshot, composerV2Snapshot);
 const trayTuckedSnapshot = () => trayTuckedOn;
 /// Whether the hat over the composer is tucked away to its pull tab (TRAY_TUCKED_KEY).
 export const useTrayTucked = (): boolean => useSyncExternalStore(subscribe, trayTuckedSnapshot, trayTuckedSnapshot);

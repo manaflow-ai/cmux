@@ -106,4 +106,7 @@ extension AgentPaneDisplaySettingsSchema {
     /// `agentPane.display.commandLabels`: How the chat's running tray names background commands no built-in rule knows (CommandLabelsSetting; webviews session-info/commandLabelSettings.ts): preset names and rules of one's own, edited as JSON.
     nonisolated static let commandLabelsPath = ["agentPane", "display", "commandLabels"]
     nonisolated static let commandLabelsDefault: [String] = []
+    /// `agentPane.display.experiments.composerV2`: The composer refresh, behind this switch while it is shaped (webviews agent-session/acpmux/composerV2.ts useComposerV2; its look is the composer-v2-look experiment's arm). Off by default; shown in Settings > Experimental (page-layout.json labs group).
+    nonisolated static let composerV2Path = ["agentPane", "display", "experiments", "composerV2"]
+    nonisolated static let composerV2Default = false
 }
