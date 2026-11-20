@@ -1,0 +1,13 @@
+.apps-publish-gallery {
+  display: grid;
+  grid-template-columns: minmax(110px, 30%) 1fr;
+  min-height: 340px;
+}
+.apps-publish-gallery aside,
+.apps-publish-gallery main { padding: 12px; }
+.apps-publish-gallery aside { border-inline-end: 1px solid var(--border); }
+.apps-publish-gallery header,
+.apps-publish-form footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.apps-publish-form { display: grid; gap: 10px; max-width: 300px; padding: 12px; }
+.apps-publish-form label { display: grid; gap: 4px; }
+.apps-publish-form footer { justify-content: flex-end; }
