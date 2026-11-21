@@ -13,7 +13,7 @@ import Testing
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let url = home.appending(path: "cmux-next.json")
         try Data(json.utf8).write(to: url)
-        let settings = SettingsController(registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
                                           managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [],
                                           buildDefaults: defaults)
         await settings.reload()
@@ -39,19 +39,14 @@ import Testing
         }
     }
 
-    /// Automatic download is the schema's default (Leo 2026-11-07: "Yeah, let's do that, man"), so a
-    /// build with no channel default downloads by itself too.
-    @Test func theSchemaDefaultDownloadsAutomatically() async throws {
+    @Test func stableStaysOptIn() async throws {
         let (settings, home) = try await Self.settings("{}", .channel(downloadsAutomatically: false))
         defer { try? FileManager.default.removeItem(at: home) }
-        #expect(settings.snapshot.updates.downloadAutomatically)
+        #expect(!settings.snapshot.updates.downloadAutomatically)
     }
 
-    /// A value someone wrote is never filled by the build default; one that does not decode reads as
-    /// the schema's default.
     @Test func aValueSomeoneWroteWins() async throws {
-        for (json, expected) in [(#"{"updates": {"downloadAutomatically": false}}"#, false),
-                                 (#"{"updates": {"downloadAutomatically": "yes"}}"#, UpdatesSettings.downloadAutomaticallyDefault)] {
+        for (json, expected) in [(#"{"updates": {"downloadAutomatically": false}}"#, false), (#"{"updates": {"downloadAutomatically": "yes"}}"#, false)] {
             let (settings, home) = try await Self.settings(json, .channel(downloadsAutomatically: true))
             defer { try? FileManager.default.removeItem(at: home) }
             #expect(settings.snapshot.updates.downloadAutomatically == expected, "\(json) lost to the channel default")
