@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_fish_startup_spawn_budget.py"
+lane = "macos-shell-fish"
+requirements = ["fish"]
