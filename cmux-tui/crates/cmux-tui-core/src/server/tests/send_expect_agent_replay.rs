@@ -36,6 +36,7 @@ fn reply(surface: SurfaceId) -> Command {
         expect_foreground: None,
         expect_agent: Some(cmd_terminal_io::ExpectAgent { session: Some("replay-session".into()) }),
         submit: false,
+        input_id: None,
         flow: None,
         key: None,
     })

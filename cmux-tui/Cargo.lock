@@ -3929,6 +3929,7 @@ dependencies = [
  "cmux-device-kind",
  "cmux-egress",
  "cmux-embed",
+ "cmux-fault",
  "cmux-feed-core",
  "cmux-file-lock",
  "cmux-flow-trace",
