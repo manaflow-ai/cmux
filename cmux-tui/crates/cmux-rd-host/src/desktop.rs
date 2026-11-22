@@ -195,7 +195,8 @@ impl Opening {
     /// The opened desktop at the session's Start, set to the session's start bitrate (the
     /// link's path picks it after the desktop opened), with when its open started and finished
     /// (µs). None when the session negotiated the other cursor choice: the open is left to
-    /// finish and drop itself (its capture stops) and the caller opens one with [`open`].
+    /// finish and drop itself (its capture stops) and the caller opens one with [`open`]; also None
+    /// when the early capture could not prove a frame with the newest exclusion list (below).
     pub fn finish(
         self,
         cursor_metadata: bool,
@@ -206,19 +207,27 @@ impl Opening {
         }
         let (opened, ready_us) =
             self.thread.join().unwrap_or_else(|_| (Err("opening the desktop panicked".into()), 0));
-        Some(opened.and_then(|(desktop, mut frames)| {
-            // SECURITY: the open ran before the app's list of windows to leave out may have
-            // arrived (`serve_session`), so a frame captured before it was applied must not be
-            // the first one sent.
-            desktop.wait_exclusions_applied()?;
-            let mut desktop = desktop;
-            frames.set_bitrate(start_kbps);
-            // What changed before Start: the session's first frame covers the whole screen.
-            let _ = desktop.drain(&mut Vec::new());
-            let halves =
-                (Box::new(desktop) as Box<dyn Desktop>, Box::new(frames) as Box<dyn FrameSource>);
-            Ok((halves, (self.started_us, ready_us)))
-        }))
+        let (mut desktop, mut frames) = match opened {
+            Ok(halves) => halves,
+            Err(e) => return Some(Err(e)),
+        };
+        // SECURITY: the open ran before the app's list of windows to leave out may have arrived
+        // (`serve_session`), so a frame captured before it was applied must not be the first one
+        // sent. When this stream cannot prove a frame at the newest list within the bound (a static
+        // screen sends none after the filter change; a window missing from ScreenCaptureKit's
+        // list is never applied), it is dropped and the caller opens afresh, whose filter is built
+        // from the current list as before the early open.
+        if let Err(e) = desktop.wait_exclusions_applied() {
+            eprintln!("cmux-rd host: early capture dropped, opening afresh: {e}");
+            drop((desktop, frames));
+            return None;
+        }
+        frames.set_bitrate(start_kbps);
+        // What changed before Start: the session's first frame covers the whole screen.
+        let _ = desktop.drain(&mut Vec::new());
+        let halves =
+            (Box::new(desktop) as Box<dyn Desktop>, Box::new(frames) as Box<dyn FrameSource>);
+        Some(Ok((halves, (self.started_us, ready_us))))
     }
 }
 

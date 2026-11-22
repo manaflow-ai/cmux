@@ -324,8 +324,10 @@ pub fn set_excluded_windows(ids: impl IntoIterator<Item = u32>) {
     spawn_apply_exclusions();
 }
 
-/// Runs [`apply_exclusions`] on its own thread. Each pass applies the newest list once it holds the
-/// live streams' lock, so updates that overlap still end on the last list sent.
+/// Runs [`apply_exclusions`] on its own thread. Passes of several threads do not overlap
+/// ([`apply_lock`], held for a whole [`apply_exclusions_once`], which reads the newest list and its
+/// generation under it), so the last `updateContentFilter` to complete is the newest list's and a
+/// stream's recorded generation never runs ahead of the filter it really carries.
 fn spawn_apply_exclusions() {
     let spawned =
         std::thread::Builder::new().name("cmux-rd-exclude".into()).spawn(apply_exclusions);
@@ -349,8 +351,19 @@ fn apply_exclusions() {
     eprintln!("cmux-rd host: an excluded window is not in ScreenCaptureKit's window list");
 }
 
+/// Serializes the passes of [`apply_exclusions_once`]: `updateContentFilter` answers are not
+/// ordered across threads, so two overlapping passes could finish with the older list in the
+/// stream while the newer generation was recorded.
+fn apply_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(Mutex::default)
+}
+
 /// One pass of [`apply_exclusions`]; false when an excluded window was not found (so not left out).
 fn apply_exclusions_once() -> bool {
+    // Held for the whole pass, so the list and generation read below are the ones this pass
+    // applies and no other pass's update is in flight.
+    let _pass = apply_lock().lock().unwrap_or_else(|p| p.into_inner());
     // The running streams, each retained, so the update below runs with the list unlocked: a slow
     // ScreenCaptureKit answer never holds a capture's start, restart or end.
     let streams: Vec<LiveStream> = {
@@ -416,7 +429,8 @@ fn apply_exclusions_once() -> bool {
             Ok(Ok(())) => {
                 // A list with a window ScreenCaptureKit did not know yet is not applied: a later
                 // pass (see [`apply_exclusions`]) records it once the window is found.
-                if complete {
+                // Only while still the newest generation; a newer list has a pass of its own.
+                if complete && current_exclusions().1 == generation {
                     let mut shared = shared.lock().unwrap_or_else(|p| p.into_inner());
                     shared.filter.completed(generation, crate::clock::now_ns() / 1000);
                 }
@@ -1344,10 +1358,7 @@ impl Capture {
             }
             let left = deadline.saturating_sub(crate::clock::now_ns());
             if left == 0 {
-                return Err(
-                    "no frame from the display within 3 s with the excluded windows left out"
-                        .into(),
-                );
+                return Err("no frame with the excluded windows left out within the bound".into());
             }
             wait_readable(&[self.wake_read.0], Some(left))?;
             self.clear_wakes();
@@ -1460,6 +1471,40 @@ mod tests {
         filter.completed(2, 900);
         filter.completed(1, 900);
         assert_eq!(filter.frame(600), 2);
+    }
+
+    #[test]
+    fn an_older_completion_never_certifies_an_older_list_as_newest() {
+        // Generation 2 completed first; a late generation 1 completion must not lower or replace it.
+        let mut filter = FilterGen::starting_at(0);
+        filter.completed(2, 100);
+        filter.completed(1, 200);
+        assert_eq!(filter.frame(300), 2);
+        // A stream whose newest list never applied (a window not found) stays at its start.
+        let never = FilterGen::starting_at(0);
+        assert_eq!(never.frame(300), 0);
+    }
+
+    #[test]
+    fn apply_passes_do_not_overlap() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let inside = Arc::new(AtomicUsize::new(0));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let inside = inside.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..50 {
+                        let _pass = apply_lock().lock().unwrap_or_else(|p| p.into_inner());
+                        assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0);
+                        std::thread::yield_now();
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
     }
 
     #[test]

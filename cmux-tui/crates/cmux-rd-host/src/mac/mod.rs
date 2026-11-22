@@ -32,6 +32,9 @@ use std::os::fd::RawFd;
 
 /// How long the host waits for the display's first frame before it gives up on a session.
 const FIRST_FRAME_TIMEOUT_NS: u64 = 3_000_000_000;
+/// How long an early-opened stream has, at Start, to show a frame with the newest exclusion list
+/// applied before the session opens a fresh capture instead.
+const EARLY_PROOF_TIMEOUT_NS: u64 = 1_000_000_000;
 /// H.264 level 5.2's macroblock rate (ITU-T H.264 Table A-1), the most the viewer decodes.
 const LEVEL_52_MACROBLOCKS_PER_S: u64 = 2_073_600;
 
@@ -155,10 +158,12 @@ pub fn open_halves(cfg: &SessionCfg, cursor_metadata: bool) -> Res<(MacDesktop, 
 
 impl MacDesktop {
     /// Blocks until the newest frame was captured with the app's newest exclusion list applied,
-    /// within [`FIRST_FRAME_TIMEOUT_NS`]: `desktop::Opening::finish` calls it at Start, because the
-    /// desktop opened before the app's `exclude_windows` line may have reached the stream.
+    /// within [`EARLY_PROOF_TIMEOUT_NS`]: `desktop::Opening::finish` calls it at Start, because the
+    /// desktop opened before the app's `exclude_windows` line may have reached the stream. An
+    /// error means the early stream cannot prove it (a static screen sends no frame after the
+    /// filter change, or a window is not in ScreenCaptureKit's list): the caller opens afresh.
     pub fn wait_exclusions_applied(&self) -> Res<()> {
-        self.capture.wait_filtered_frame(FIRST_FRAME_TIMEOUT_NS)
+        self.capture.wait_filtered_frame(EARLY_PROOF_TIMEOUT_NS)
     }
 }
 
