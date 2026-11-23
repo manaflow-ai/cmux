@@ -3,7 +3,8 @@
 // in each of its states, drawn with the real styles.css in Chromium, and the largest move of any chat row against
 // the connected state, in CSS px (Leo, 2026-11-21: "stop layout shifting"). Before the connection chip the
 // "Reconnecting…" line was a row above the composer and pushed the chat up by its height; now it is out of flow
-// and every state reads 0. test/support/noLayoutShift.ts is the jsdom form of the same check (the CI test).
+// and every state reads 0. The chip follows the link's state, not a clock: a drop draws nothing, and only a
+// failed attempt (`linkDown`) shows it. test/support/noLayoutShift.ts is the jsdom form of the same check (the CI test).
 //   HOST_LINE_SHOTS=dir (optional) saves a screenshot per state.
 //   bun bench/host-line-shift.bench.ts            ->  HOST-LINE-SHIFT {"max_px":0,"states":{…}}
 /// <reference types="bun" />
@@ -12,10 +13,9 @@ import { createElement, Fragment, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium } from "./browsers";
 import * as Host from "../src/agent-session/acpmux/HostError";
-import { RECONNECT_LINE_AFTER_MS } from "../src/agent-session/acpmux/hostRetry";
 
 const css = readFileSync(new URL("../src/agent-session/acpmux/styles.css", import.meta.url), "utf8");
-const LONG = RECONNECT_LINE_AFTER_MS + 2_000;
+const LONG = 60_000;
 const noop = () => undefined;
 // The slot exists from the chip's change on; before it the line was a row of the dock itself.
 const Slot: (props: { children?: ReactNode }) => ReactNode =
@@ -24,13 +24,10 @@ const Slot: (props: { children?: ReactNode }) => ReactNode =
 
 const states: Record<string, ReactNode> = {
   connected: createElement(Host.HostRecoveringLine, {}),
-  "reconnecting under 10 s": createElement(Host.HostRecoveringLine, {
-    relinkingSince: 0,
-    now: RECONNECT_LINE_AFTER_MS - 1,
-  }),
-  "reconnecting past 10 s": createElement(Host.HostRecoveringLine, { relinkingSince: 0, now: LONG }),
-  "chip: dot": createElement(Host.HostRecoveringLine, { relinkingSince: 0, now: LONG, variant: "dot" }),
-  "chip: corner": createElement(Host.HostRecoveringLine, { relinkingSince: 0, now: LONG, variant: "corner" }),
+  "link dropped (nothing drawn)": createElement(Host.HostRecoveringLine, { linkDown: false, now: LONG }),
+  "link down: chip": createElement(Host.HostRecoveringLine, { linkDown: true, now: LONG }),
+  "chip: dot": createElement(Host.HostRecoveringLine, { linkDown: true, now: LONG, variant: "dot" }),
+  "chip: corner": createElement(Host.HostRecoveringLine, { linkDown: true, now: LONG, variant: "corner" }),
   restoring: createElement(Host.HostRecoveringLine, { restoring: { waitedMs: LONG, at: 0 }, now: 0 }),
   "failed, self-retrying": createElement(Host.HostUnavailableLine, { message: "Can't connect." }),
   "failed, Retry": createElement(Host.HostUnavailableLine, {
