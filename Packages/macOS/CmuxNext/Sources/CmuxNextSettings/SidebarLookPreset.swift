@@ -1,7 +1,7 @@
 import CmuxNextDesign
 public import Foundation
 
-/// `sidebar.look`: the sidebar drawn like another app's (`claude`, `codex`, `studio`, `rex`), or cmux's own
+/// `sidebar.look`: the sidebar drawn like another app's (`claude`, `codex`, `studio`), or cmux's own
 /// (`cmux`, the default). A look is data: a shipped file of ordinary public settings
 /// (`Resources/sidebar-looks/<look>.json`, the theme-file shape), so a person can rebuild or change
 /// any look in cmux-next.json. It fills only the keys that cmux-next.json, the managed layers and the
@@ -11,7 +11,7 @@ public import Foundation
 /// trailing column or motion, so switching looks moves no pane.
 ///
 /// Swift reads the file (the folder is the app bundle's) and Rust reads the look and fills the root
-/// (cmux-config app_ops/effective.rs, `sidebar_look.entries`).
+/// (cmux-config app_ops/effective.rs, `sidebar_look.entries` and `sidebar_look.fill`).
 public nonisolated struct SidebarLookPreset {
     public nonisolated init() {}
     public static let folderName = "sidebar-looks"
@@ -36,17 +36,9 @@ public nonisolated struct SidebarLookPreset {
 
     /// `root` with every value of the look it picks whose key `root` leaves unset (unchanged for `cmux`).
     public static func filling(_ root: JSONValue, folder: URL? = bundledFolder) -> JSONValue {
-        applying(to: root, folder: folder).root
-    }
-
-    /// Keep the inherited group style from the same load, even when the person's file overrides it.
-    static func applying(to root: JSONValue, folder: URL?) -> (root: JSONValue, groupBackground: JSONValue?) {
-        guard let name = look(in: root) else { return (root, nil) }
-        let values = entries(of: name, folder: folder)
-        let filled = values.reduce(root) { root, entry in
-            root.value(at: entry.path) == nil ? root.setting(entry.value, at: entry.path) : root
-        }
-        return (filled, values.first { $0.path == SidebarSectionsSetting.groupHeaderBackgroundPath }?.value)
+        guard let name = look(in: root), let text = text(of: name, folder: folder) else { return root }
+        let reply = SettingsRust.answer("sidebar_look.fill", ["root": root, "name": .string(name), "text": .string(text)])
+        return reply["root"] ?? root
     }
 
     /// The text of look `name`'s file in `folder`, if it reads.
