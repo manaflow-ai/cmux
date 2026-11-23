@@ -6,10 +6,10 @@
 //!
 //! Each request names one rule (`rule`):
 //!
-//! - `fold`: one list's drawn entries with the workspaces marked Done, archived, settled and
-//!   automatic moved behind their fold rows at the end, and past the row limit the rest behind a
+//! - `fold`: one list's drawn entries with the workspaces marked Done, archived, shelved (the
+//!   working shelf), settled and automatic moved behind their fold rows at the end, and past the row limit the rest behind a
 //!   "Show N more" row (`foldingDone`). Fold rows are negative indices (`DONE_FOLD`,
-//!   `SHOW_MORE`, `ARCHIVED_FOLD`, `SETTLED_FOLD`, `AUTOMATIC_FOLD`) whose depth is their count.
+//!   `SHOW_MORE`, `ARCHIVED_FOLD`, `SETTLED_FOLD`, `AUTOMATIC_FOLD`, `WORKING_FOLD`) whose depth is their count.
 //! - `dragUnfolds`: whether a drag of rows unfolds every list (`dragUnfolds`).
 //! - `gapEntry`: the drawn entry a drop gap opens before in a list drawn out of model order.
 //! - `pathToMatch`: the groups a filter keeps above a group with a visible workspace.
@@ -37,6 +37,8 @@ pub const ARCHIVED_FOLD: i64 = -3;
 pub const SETTLED_FOLD: i64 = -4;
 /// The index `fold` gives the "Automatic (N)" row's entry.
 pub const AUTOMATIC_FOLD: i64 = -5;
+/// The index `fold` gives the "Working (N)" row's entry (`sidebar.workingShelf`).
+pub const WORKING_FOLD: i64 = -6;
 /// Space kept around a revealed active row (close-focus.md).
 pub const REVEAL_PADDING: f64 = 8.0;
 
@@ -64,6 +66,7 @@ pub struct Workspace {
 #[serde(rename_all = "camelCase")]
 pub enum FoldKind {
     Done,
+    Working,
     Settled,
     Automatic,
     Archived,
@@ -87,6 +90,8 @@ pub struct FoldOptions {
     pub folds_done: bool,
     pub folds_archived: bool,
     pub archive_section: bool,
+    /// Chats on the working shelf (`sidebar.workingShelf`, `shelf::plan`).
+    pub shelved: HashSet<String>,
     pub settled: HashSet<String>,
     pub automatic: HashSet<String>,
     pub tree: Option<FoldTree>,
@@ -105,6 +110,14 @@ impl FoldOptions {
 
     fn not_active(&self, ws: &Workspace) -> bool {
         self.active.as_deref() != Some(ws.id.as_str())
+    }
+
+    /// Whether `ws` draws behind its list's "Working (N)" row.
+    pub fn shelves(&self, ws: &Workspace) -> bool {
+        self.shelved.contains(&ws.id)
+            && self.not_active(ws)
+            && !self.filtering
+            && self.tree_lets_fold()
     }
 
     /// Whether `ws` draws behind its list's "Settled (N)" row.
@@ -153,8 +166,8 @@ pub fn fold(
     }
     let ws = |i: i64| at(workspaces, i).and_then(Option::as_ref);
     let mut shown = Vec::new();
-    let (mut done, mut settled, mut automatic, mut archived) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut done, mut working, mut settled, mut automatic, mut archived) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for run in runs(drawn) {
         // Swift compares optionals: with no active workspace, a run holding a group or an item
         // entry holds it too.
@@ -164,13 +177,17 @@ pub fn fold(
         match first {
             Some(w) if o.folds_archived && w.archived && !holds_active => archived.push(run),
             Some(w) if o.folds_done && w.done && !holds_active => done.push(run),
+            Some(w) if o.shelves(w) && !holds_active => working.push(run),
             Some(w) if o.settles(w) && !holds_active => settled.push(run),
             Some(w) if o.automates(w) && !holds_active => automatic.push(run),
             _ => shown.push(run),
         }
     }
     let mut listed = limiting(&shown, &ws, limits, o);
+    // Chats waiting on background work close the list's working rows first: they come back when
+    // they need you.
     for (kind, index, runs) in [
+        (FoldKind::Working, WORKING_FOLD, working),
         (FoldKind::Automatic, AUTOMATIC_FOLD, automatic),
         (FoldKind::Settled, SETTLED_FOLD, settled),
         (FoldKind::Done, DONE_FOLD, done),
@@ -239,6 +256,7 @@ pub fn drag_unfolds(dragged: &[Workspace], workspaces: &[Workspace], o: &FoldOpt
     let any_fold = o.folds_done
         || o.folds_archived
         || o.archive_section
+        || !o.shelved.is_empty()
         || !o.settled.is_empty()
         || !o.automatic.is_empty();
     if !any_fold || o.filtering {
@@ -248,6 +266,7 @@ pub fn drag_unfolds(dragged: &[Workspace], workspaces: &[Workspace], o: &FoldOpt
         o.not_active(w)
             && ((o.folds_done && w.done)
                 || ((o.folds_archived || o.archive_section) && w.archived)
+                || o.shelves(w)
                 || o.settles(w)
                 || o.automates(w))
     };

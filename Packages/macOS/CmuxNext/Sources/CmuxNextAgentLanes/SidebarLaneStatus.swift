@@ -40,6 +40,8 @@ enum SidebarLaneStatus {
                 let saysStep = SidebarTunables.nowLine.value
                 let local = SidebarTunables.laneFixture.value ? SidebarLaneFixture.lanes(workspace)
                     : SidebarLocalLanes.lanes(workspace, lanes: lanes, turns: turns)
+                // What its chats wait on (the working shelf, `sidebar.workingShelf`), whatever the lane toggles say.
+                row.backgroundWaits = local.reduce(0) { $0 + $1.backgroundWaits }
                 // Captures run no agents: sample subagents stand in (`sidebar.subagents.fixture`, Debug, off).
                 if SidebarTunables.subagentFixture.value { row.subagents = SidebarSubagentFixture.subagents(workspace) }
                 if let chiefAvatar {

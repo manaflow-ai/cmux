@@ -119,10 +119,14 @@ impl Hub {
                         ended.bg_ended_until_logged(&d, &s, &i)
                     })
                     .await;
+                    // It ended: one wait fewer (`background_waits.rs`), before the end is sent.
+                    hub.refresh_background_tasks_of(&session);
                     hub.bg_notify(&dir, &session, &id).await;
                 }
             });
         });
+        // It runs: the chat waits on it (`background_waits.rs`).
+        self.refresh_background_tasks_of(&record.session_id);
     }
 
     /// Stops watching the tasks of chat `session_id` (it is purged): their ends go nowhere, and

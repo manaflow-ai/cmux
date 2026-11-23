@@ -82,6 +82,9 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
     public let shortName: String?
     /// The git branch of the session's folder (acpmux `gitBranch`), when acpmux knows it.
     public let branch: String?
+    /// What the chat waits on that wakes it by itself (the summary's `backgroundWaits`: background tasks that notify,
+    /// watches to it, background subagents, working sub-sessions); 0 without any.
+    public let backgroundWaits: Int
 
     public init(id: String, name: String, title: String, peer: String?, parent: String?, state: State, since: Date?, error: String?,
                 workspaceID: String? = nil, harness: String? = nil, step: String? = nil, unread: Bool = false, project: String? = nil,
@@ -90,9 +93,10 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                 sidebarRequiresOpen: Bool = false,
                 turnPrompt: String? = nil, turnActivity: String? = nil,
                 chiefChildren: String? = nil, chiefParticipant: String? = nil,
-                agentSession: String? = nil, shortName: String? = nil, branch: String? = nil) {
+                agentSession: String? = nil, shortName: String? = nil, branch: String? = nil, backgroundWaits: Int = 0) {
         self.id = id
         self.branch = branch
+        self.backgroundWaits = backgroundWaits
         self.agentSession = agentSession
         self.shortName = shortName
         self.name = name
@@ -162,7 +166,8 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                                  chiefChildren: nonEmpty((summary["tags"] as? [String: Any])?["mux.children"]),
                                  chiefParticipant: nonEmpty((summary["tags"] as? [String: Any])?["cmux.chief.participant"]),
                                  agentSession: nonEmpty(summary["agentSessionId"]), shortName: nonEmpty(summary["shortName"]),
-                                 branch: nonEmpty(summary["gitBranch"]))
+                                 branch: nonEmpty(summary["gitBranch"]),
+                                 backgroundWaits: (summary["backgroundWaits"] as? NSNumber)?.intValue ?? 0)
     }
 
     /// A summary's epoch-milliseconds field as a date; nil when absent or not a number.

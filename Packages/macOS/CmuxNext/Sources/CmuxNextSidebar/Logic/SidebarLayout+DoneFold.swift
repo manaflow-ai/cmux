@@ -7,6 +7,9 @@ public nonisolated struct SidebarDoneFoldID: Hashable, Sendable {
     public enum Kind: String, Hashable, Sendable, Codable {
         /// Workspaces marked Done: the "Done (N)" row.
         case done
+        /// Chats waiting on background work (`sidebar.workingShelf`, ``SidebarLayoutOptions/shelved``): the
+        /// "Working (N)" row, before every other fold.
+        case working
         /// Settled chats (`sidebar.settleFinished`, ``SidebarLayoutOptions/settled``): the "Settled (N)" row, before the
         /// Done row.
         case settled
@@ -46,10 +49,18 @@ nonisolated extension SidebarLayoutOptions {
             && (sessionTree == nil || sessionTree?.hidesStarted == true)
     }
 
-    /// Clears every fold a drag or an external drop unfolds: Done, Archived and Settled. Archived rows stay
+    /// Whether `ws` draws behind its list's "Working (N)" row: a chat on the working shelf (``shelved``), not the active
+    /// one, and not while a filter shows matches where they are or the session tree nests rows.
+    func shelves(_ ws: SidebarWorkspace) -> Bool {
+        !shelved.isEmpty && shelved.contains(ws.id) && ws.id != activeWorkspaceID && filterMatches == nil
+            && (sessionTree == nil || sessionTree?.hidesStarted == true)
+    }
+
+    /// Clears every fold a drag or an external drop unfolds: Done, Archived, Working and Settled. Archived rows stay
     /// out of the sidebar (``archiveSection``): a drag never draws them back (cmux#51635).
     mutating func unfoldsAll() {
         (foldsDone, foldsArchived) = (false, false)
+        shelved = []
         settled = []
     }
 }
@@ -68,8 +79,10 @@ nonisolated extension SidebarLayout {
     static let archivedFoldIndex = -3
     /// The index `foldingDone` gives the "Settled (N)" row's entry (its depth is the fold's count).
     static let settledFoldIndex = -4
+    /// The index `foldingDone` gives the "Working (N)" row's entry (its depth is the fold's count).
+    static let workingFoldIndex = -6
 
-    /// `drawn` with its folds: Rust `sidebar_list_rules` rule `fold` (Done, Settled, Archived and "Show N more" entries
+    /// `drawn` with its folds: Rust `sidebar_list_rules` rule `fold` (Working, Done, Settled, Archived and "Show N more" entries
     /// at the list's end). `limits` names the entries the row limit counts and may hide.
     static func foldingDone(_ drawn: [(index: Int, depth: Int)], workspace: (Int) -> SidebarWorkspace?, fold id: SidebarDoneFoldID,
                             limits: (Int) -> Bool = { _ in true }, options o: SidebarLayoutOptions) -> [(index: Int, depth: Int)] {
@@ -111,7 +124,7 @@ nonisolated extension SidebarLayout {
     /// lineage by id.
     static func dragUnfolds(_ dragged: [SidebarWorkspace], workspace: (WorkspaceID) -> SidebarWorkspace? = { _ in nil },
                             options o: SidebarLayoutOptions) -> Bool {
-        guard o.foldsDone || o.foldsArchived || o.archiveSection || !o.settled.isEmpty, o.filterMatches == nil else { return false }
+        guard o.foldsDone || o.foldsArchived || o.archiveSection || !o.shelved.isEmpty || !o.settled.isEmpty, o.filterMatches == nil else { return false }
         let lineage = Set((o.sessionTree?.parents ?? [:]).flatMap { [$0.key, $0.value] }).sorted { $0.rawValue < $1.rawValue }
         let rule = ListRule(rule: "dragUnfolds", workspaces: lineage.compactMap { workspace($0).map(ListWorkspace.init) },
                             options: ListOptions(o, list: nil, parents: true), dragged: dragged.map(ListWorkspace.init))
@@ -134,12 +147,13 @@ nonisolated extension SidebarLayout {
     private static func entries(_ drawn: [(index: Int, depth: Int)]) -> [ListEntry] { drawn.map { ListEntry(index: $0.index, depth: $0.depth) } }
     private static func rules(_ rule: ListRule) -> ListReply? { RustSidebarClient.call("sidebar_list_rules", rule, as: ListReply.self) }
 
-    /// Appends the row of a `foldingDone` entry (`doneFoldIndex`, `settledFoldIndex`, `archivedFoldIndex` or `showMoreIndex`) at `y`: one
+    /// Appends the row of a `foldingDone` entry (`doneFoldIndex`, `workingFoldIndex`, `settledFoldIndex`, `archivedFoldIndex` or `showMoreIndex`) at `y`: one
     /// line, as a document item's row.
     static func appendFold(_ entry: Int, _ list: SidebarDoneFoldID, count: Int, parent: Int?, color: GroupColor?, last: Bool,
                            options o: SidebarLayoutOptions, to rows: inout [SidebarRow], y: inout CGFloat, metrics m: SidebarLayoutMetrics) {
         let more = entry == showMoreIndex
-        let id = list.of(entry == archivedFoldIndex ? .archived : entry == settledFoldIndex ? .settled : .done)
+        let id = list.of(entry == archivedFoldIndex ? .archived : entry == settledFoldIndex ? .settled
+            : entry == workingFoldIndex ? .working : .done)
         let open = more ? o.openShowMore.contains(id) : o.openDoneFolds.contains(id)
         let content = WorkspaceRowContent()
         let h = m.height(for: content)

@@ -25,17 +25,18 @@ nonisolated struct ListWorkspace: Encodable, Hashable, Sendable {
 /// `SidebarLayoutOptions` for one list's folds (`list`); `parents`: send the session tree's lineage (`dragUnfolds`).
 nonisolated struct ListOptions: Encodable, Hashable, Sendable {
     nonisolated struct Tree: Encodable, Hashable, Sendable { var parents: [String: String], hidesStarted: Bool }
-    var active: String?, filtering: Bool, foldsDone: Bool, foldsArchived: Bool, archiveSection: Bool, settled: [String]
+    var active: String?, filtering: Bool, foldsDone: Bool, foldsArchived: Bool, archiveSection: Bool, shelved: [String], settled: [String]
     var tree: Tree?, rowLimit: Int, open: [String], showMoreOpen: Bool
 
     init(_ o: SidebarLayoutOptions, list: SidebarDoneFoldID?, parents: Bool = false) {
         (active, filtering, rowLimit) = (o.activeWorkspaceID?.rawValue, o.filterMatches != nil, o.rowLimit)
         (foldsDone, foldsArchived, archiveSection) = (o.foldsDone, o.foldsArchived, o.archiveSection)
+        shelved = o.shelved.map(\.rawValue).sorted()
         settled = o.settled.map(\.rawValue).sorted()
         tree = o.sessionTree.map { t in
             Tree(parents: parents ? .init(uniqueKeysWithValues: t.parents.map { ($0.key.rawValue, $0.value.rawValue) }) : [:], hidesStarted: t.hidesStarted)
         }
-        let kinds: [(SidebarDoneFoldID.Kind, String)] = [(.done, "done"), (.settled, "settled"), (.archived, "archived")]
+        let kinds: [(SidebarDoneFoldID.Kind, String)] = [(.done, "done"), (.working, "working"), (.settled, "settled"), (.archived, "archived")]
         open = list.map { id in kinds.compactMap { o.openDoneFolds.contains(id.of($0.0)) ? $0.1 : nil } } ?? []
         showMoreOpen = list.map(o.openShowMore.contains) ?? false
     }
