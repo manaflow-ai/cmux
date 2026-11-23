@@ -664,15 +664,14 @@ class TriggerRunnerTests(unittest.TestCase):
         runs_on = next(line.strip() for line in workflow.splitlines()
                        if line.strip().startswith("runs-on:"))
         self.assertIn("'ubuntu-24.04'", runs_on)
-        # The one Linux label (scripts/ci/one_linux_label.py), an owned pool sized by load, never a fixed
-        # Blacksmith size that can stall (tests/test_ci_linux_single_size.py).
+        # The one Linux label (#48644): an own-branch run takes the owned `cmux-linux` pool, never a fixed
+        # Blacksmith size that can stall (tests/test_ci_linux_single_size.py). Only a fork's pull request
+        # takes the fork runner (vars.CI_FORK_LINUX_RUNNER, #50932), and a repository outside manaflow-ai a hosted one.
         self.assertNotIn("32vcpu", runs_on)
         self.assertNotIn("vars.LINUX_RUNNER", runs_on)
-        # Only a member of the Linux pool, so the nightly runner label policy can read it (HQ
-        # tests/test_runner_label_policy.py); a stale or unset pool takes the 4 vCPU member.
-        # It holds a write token, so it reads only the ephemeral_only pool (tests/test_ci_ephemeral_pool_readers.py).
-        self.assertNotIn("fromJSON(vars.RUNNER_POOLS).linux)", runs_on)
-        self.assertTrue(runs_on.endswith("|| fromJSON(vars.RUNNER_POOLS).linux_4 }}"), runs_on)
+        self.assertNotIn("vars.RUNNER_POOLS", runs_on)
+        self.assertIn("vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04'", runs_on)
+        self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
 
     def test_a_persons_dispatch_is_not_replaced_by_the_next_push(self):
         """Run 44328490608: a person's dispatch waited behind a running decide and the next push replaced it."""
