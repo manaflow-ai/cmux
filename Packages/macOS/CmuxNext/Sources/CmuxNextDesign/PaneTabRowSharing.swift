@@ -32,6 +32,8 @@ public protocol PaneTabRowSharing: AnyObject {
     /// the room the tabs leave free at their full width, past the tools' need (#53314). Called before
     /// ``setTabRow(height:trailingInset:)``; `.infinity` sets no limit.
     func setTabRowAccessoryRoom(_ points: CGFloat)
+    /// The view's tools drawn by the pane while a resize drag moves the row (``PaneTabRowStandIn``); nil otherwise.
+    var tabRowStandIn: PaneTabRowStandIn? { get }
 }
 
 extension PaneTabRowSharing {
@@ -39,6 +41,7 @@ extension PaneTabRowSharing {
     public var tabRowTakesLoneTab: Bool { false }
     public var tabRowHoleFill: CGColor? { nil }
     public func setTabRowAccessoryRoom(_ points: CGFloat) {}
+    public var tabRowStandIn: PaneTabRowStandIn? { nil }
 
     /// Points the strip gives up beside the view's tools in a row `room` wide (at most half of it).
     public func tabRowWidth(room: CGFloat) -> CGFloat { min(max(0, tabRowToolsWidth ?? 0), max(0, room / 2)) }
@@ -75,6 +78,7 @@ extension PaneTabRowSharing {
         setTabRowAccessoryRoom(accessoryRoom)
         setTabRow(height: height, trailingInset: height > 0 ? trailingInset : 0)
         toolbar?.paintTabRowHole(height > 0 ? tabRowHoleFill : nil, rim: PaneTabRowRim.height)
+        (toolbar as? PaneTabRowStandInHosting)?.placeTabRowStandIn(height > 0 ? tabRowStandIn : nil, from: self as? NSView)
     }
 }
 
@@ -155,6 +159,9 @@ extension NSView {
         let existing = layer?.sublayers?.first { $0.name == Self.tabRowHoleID }
         guard let fill else {
             existing?.removeFromSuperlayer()
+            // No row shared here (another tab shows, or a hole the row clears): no stand-in either; an offer places it
+            // again right after, in the same turn (``PaneTabRowSharing/offerTabRow(height:trailingInset:tabs:toolbar:in:)``).
+            (self as? PaneTabRowStandInHosting)?.placeTabRowStandIn(nil, from: nil)
             return
         }
         wantsLayer = true

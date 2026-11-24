@@ -20,6 +20,11 @@ export interface TabRow {
   /// their full width, past the tools (PaneContentView, TabRowAccessoryFit; #53314: the tabs fill the row first, the
   /// summary only gets what is left). Absent: no limit beyond the half of the row.
   readonly accessoryRoom?: number;
+  /// The App draws a native stand-in for the tools while a resize drag moves the row (AgentPaneTabRow's stand-in):
+  /// the page keeps drawing its own buttons and publishes their list for it (`pane.tabRowTools.set`). Leo, 2026-11-24:
+  /// "i want all our resizing at any cpu to be able to happen in lockstep ... the relevant ui elements like the top
+  /// right buttons."
+  readonly standInRowTools?: boolean;
 }
 
 /// Space between the last tab and the tools, in the width the page reports: the tools' own pitch, not a gutter.
@@ -41,6 +46,7 @@ export function setTabRow(value: unknown, view: string | null = null): void {
     nativeRowTools?: unknown;
     soloTab?: unknown;
     accessoryRoom?: unknown;
+    standInRowTools?: unknown;
   };
   const accessoryRoom =
     typeof raw.accessoryRoom === "number" && Number.isFinite(raw.accessoryRoom)
@@ -55,6 +61,7 @@ export function setTabRow(value: unknown, view: string | null = null): void {
           nativeRowTools: raw.nativeRowTools === true,
           soloTab: raw.soloTab === true,
           ...(accessoryRoom === undefined ? {} : { accessoryRoom }),
+          standInRowTools: raw.standInRowTools === true,
         }
       : NONE;
   // The native row draws over the page's top, so menus and popovers open below it (ui/popupInset.ts).
