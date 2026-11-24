@@ -66,7 +66,9 @@ pub async fn connect_websocket(
     let (socket, _) = tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
         .await
         .map_err(WebSocketError::Upgrade)?;
-    note(PathKind::of(&via, &host));
+    // Plain `ws://` ran no TLS, so nothing inspected it.
+    let path = if secure { PathKind::of(&via, &host) } else { PathKind::of_plain(&via) };
+    note(&host, path);
     Ok((socket, via))
 }
 
