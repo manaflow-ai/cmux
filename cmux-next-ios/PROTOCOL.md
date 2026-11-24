@@ -523,7 +523,10 @@ is forwarded, and the service never answers it.
   `set_cellular_path`). `upS`: seconds up. `lib`: the link library version.
   `egress` (optional): `proxy` or `inspected` when this network's link
   connections left through a proxy, or one that inspects TLS ("Corporate
-  networks"); absent when direct.
+  networks"); absent when direct. It is the path of the latest link
+  connection to each host on this network (a later direct or clean handshake
+  to that host clears it; a network change clears them all), the strongest
+  of them when hosts differ.
 - `echo`, `ack`, `spikeCount`, `spikes` (added 2026-11-24; absent when no key
   was typed): the keystroke round trips since the last stat, from the key's tap
   (`cmux-mobile-link/src/key_echo.rs`). `echo` (n, p50, p95, p99, max): tap to
@@ -541,6 +544,15 @@ is forwarded, and the service never answers it.
   transport (`cmux-mobile-link/src/outbox_wait.rs`). `echo` slow with
   `outboxUs` slow is the phone's own writer, not the network or the Mac.
   Clamped to 600000000.
+- Compatibility (old and new peers, both ways): fields added to v 1 are
+  optional and keep `v` at 1, because a service drops a frame whose `v` is
+  not 1. A phone older than a field sends no key; a service older than a
+  field never copies it (the log line is built from the words it knows); a
+  service drops an `egress` word or a field it does not know and keeps the
+  rest of the line. Only `v`, `transport`, `path`, `reason`, `pings` and
+  `lost` are required. Tests: `link_stat.rs`
+  `egress_is_optional_both_ways_and_keeps_version_one` and
+  `backend/test/link-stat.test.ts` "reads old and new phones alike".
 - Bounded: every stat is under 768 bytes; ms values are clamped to 600000.
   It names no user, device, session or address.
 - `portmap` (optional, added 2026-11-24): `{"by":"pcp"|"nat-pmp"|"upnp"|"unknown","used":bool}`,
@@ -1016,6 +1028,10 @@ effect, before its ack, so a redelivery, a lost ack or a killed process never ap
 10 minutes after the hold, with the P8 mailbox's default hold. The relay reads the id, the sender's device id,
 the sealed length and times; never the text (it holds no key). Nothing is written per keystroke: one storage
 write per send, one per ack.
+
+The record never crosses a wire to another peer or the service: it goes from
+the link library to the app on the same device, in one build, so a new
+outcome word (`proxy_refused`, `tls_rejected`) needs no version.
 
 ## Link (inside either transport)
 
