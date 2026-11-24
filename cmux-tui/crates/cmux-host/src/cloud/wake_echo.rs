@@ -40,6 +40,8 @@ struct Wake {
     echo_at: Option<u64>,
     /// The sockets that may have woken it, read at the resume (`wake_sockets.rs`).
     sockets: Option<Value>,
+    /// The resume's working-set prefetch (`resume_prefetch.rs`), only with the setting on.
+    prefetch: Option<Value>,
 }
 
 impl Wake {
@@ -60,6 +62,10 @@ impl Wake {
         // Absent from an old guest's block and from a wake with no table read.
         if let (Some(sockets), Some(obj)) = (&self.sockets, block.as_object_mut()) {
             obj.insert("sockets".to_owned(), sockets.clone());
+        }
+        // Optional in v1: a reader that does not know it ignores it (cmux-platform reads named keys).
+        if let Some(p) = &self.prefetch {
+            block["prefetch"] = p.clone();
         }
         block
     }
@@ -85,6 +91,7 @@ impl WakeEcho {
             input_at: None,
             echo_at: None,
             sockets: None,
+            prefetch: None,
         });
         ended
     }
@@ -124,6 +131,30 @@ impl WakeEcho {
         w.input_at = Some(input);
         w.echo_at = Some(echo);
         Some(self.finish(w, "echoed"))
+    }
+
+    /// Sets the wake's `prefetch` field. `resumed_at` names the wake it is for (`None`: the one being
+    /// measured). When that wake already finished, its kept block is rewritten and `(old, new)`
+    /// returned so the caller can swap a block not yet delivered.
+    pub fn set_prefetch(
+        &mut self,
+        resumed_at: Option<u64>,
+        prefetch: Value,
+    ) -> Option<(Value, Value)> {
+        if let Some(w) = self.cur.as_mut()
+            && resumed_at.is_none_or(|at| at == w.resumed_at)
+        {
+            w.prefetch = Some(prefetch);
+            return None;
+        }
+        let at = resumed_at?;
+        let done = self.done.as_mut()?;
+        if done["resumed_at"].as_u64() != Some(at) {
+            return None;
+        }
+        let old = done.clone();
+        done["prefetch"] = prefetch;
+        Some((old, done.clone()))
     }
 
     /// Runs the deadline: a wake with no echo by then ends as a `timeout`.
