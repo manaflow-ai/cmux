@@ -30,6 +30,11 @@ extension SidebarContainerView {
         handle.refreshStyle()
         // Full height unless the card's edge is the seam (``Metrics/cardEdgeIsSidebarSeam``: the default folder tab
         // keeps the line) and the chrome is unshaded (#41935: a separate sidebar surface keeps it too).
+        // Debug `sidebar.cornerMorph`: the tint parts sidebar and content, and the line would cut the joins.
+        guard !cornerMorphHidesLine else {
+            handle.lineMinY = .greatestFiniteMagnitude
+            return
+        }
         guard Metrics.cardEdgeIsSidebarSeam, DesignSettings.shared.sidebarSurface != .separate else {
             handle.lineMinY = 0
             return

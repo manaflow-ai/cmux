@@ -13,7 +13,7 @@ extension WindowRootView {
         }
         return Task { [weak self] in
             for await _ in ObservationStream({ () -> [CGFloat] in [Metrics.mainPaneGutter, Metrics.mainPaneCornerRadius,
-                                                Metrics.mainPaneChromeShade(isDark: false), Metrics.mainPaneChromeShade(isDark: true), Metrics.chromeShapeKey] }) {
+                                                Metrics.mainPaneChromeShade(isDark: false), Metrics.mainPaneChromeShade(isDark: true), Metrics.chromeShapeKey] + CornerMorphVariant.observedInputs }) {
                 self?.applyMainPane()
             }
         }
@@ -80,8 +80,7 @@ extension WindowRootView {
             NotificationCenter.default.post(name: Notification.Name.browserChildWindowPagesNeedUpdate, object: window)
         }
         let frosted = !backdrop.panesPaintBackground && !reduceTransparency()
-        cornerFlush.apply(content: contentHost, radius: radius, isDark: themeTokens.isDark, tokens: themeTokens,
-                          page: presentsPage, shade: mainPaneShade, in: self, frosted: frosted)
+        sidebar.applyCornerMorph(over: cornerFlush, content: contentHost, radius: radius, isDark: themeTokens.isDark, tokens: themeTokens, page: presentsPage, shade: mainPaneShade, in: self, frosted: frosted, leading: sidebarSide == .left) { [weak self] in self?.updateMainPaneShade() }
     }
 }
 

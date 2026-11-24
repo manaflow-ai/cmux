@@ -265,6 +265,7 @@ public nonisolated enum SidebarTunables {
             sectionTopFraction.descriptor,
             SidebarBusyUnreadMark.tunable.descriptor,
             SidebarChatsDesign.tunable.descriptor,
+            CornerMorphVariant.tunable.descriptor,
             SidebarFaviconStyle.tunable.descriptor,
             SidebarGroupHeaderStyle.tunable.descriptor,
             SpaceSwitcherStyle.tunable.descriptor,

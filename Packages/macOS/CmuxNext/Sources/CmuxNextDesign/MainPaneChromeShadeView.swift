@@ -54,6 +54,9 @@ public final class MainPaneChromeShadeView: NSView {
     private var dividers: [CGRect] = []
     /// The divider's line, in `Palette.chromeDivider` at ``Metrics/tabRowDividerStrength``, less the folders.
     private let dividerLayer = CAShapeLayer()
+    /// Debug `sidebar.cornerMorph`: what joins the card at its sidebar edge (`CornerMorph`); nil keeps the plain card.
+    private var morph: CornerMorph?
+    private var morphLeading = true
     private var cardsObservation: AnyObject?
     /// Repaints the divider on a live change to `chrome.dividerStrength` or `chrome.tabRowDivider` (Debug Settings), as the update and the
     /// appearance do.
@@ -113,10 +116,13 @@ public final class MainPaneChromeShadeView: NSView {
     /// runs under the unselected tabs only.
     public func update(card: CGRect, radius: CGFloat, alpha: CGFloat, squareTopCorners: Bool = false,
                        squareTopLeading: Bool = false, frosted: Bool = false, folders: [CGPath] = [],
-                       dividers: [CGRect] = [], islands: [IslandCutout] = []) {
+                       dividers: [CGRect] = [], islands: [IslandCutout] = [], morph: CornerMorph? = nil,
+                       leading: Bool = true) {
+        let morph = morph?.isEmpty == false ? morph : nil
         guard card != self.card || radius != self.radius || alpha != self.alpha || frosted != self.frosted
             || squareTopCorners != self.squareTopCorners || squareTopLeading != self.squareTopLeading
             || folders != self.folders || dividers != self.dividers || islands != self.islands
+            || morph != self.morph || leading != morphLeading
             || shade.frame != bounds || Metrics.floatingPanes else { return }
         self.card = card
         self.radius = radius
@@ -127,6 +133,19 @@ public final class MainPaneChromeShadeView: NSView {
         self.folders = folders
         self.dividers = dividers
         self.islands = islands
+        self.morph = morph
+        morphLeading = leading
+        rebuild()
+    }
+
+    /// Updates only the Debug `sidebar.cornerMorph` cutout, preserving the flush corner's current shade inputs.
+    public func updateMorph(_ morph: CornerMorph?, leading: Bool, alpha: CGFloat? = nil) {
+        let morph = morph?.isEmpty == false ? morph : nil
+        let nextAlpha = alpha ?? self.alpha
+        guard morph != self.morph || leading != morphLeading || nextAlpha != self.alpha else { return }
+        self.morph = morph
+        morphLeading = leading
+        self.alpha = nextAlpha
         rebuild()
     }
 
@@ -232,6 +251,9 @@ public final class MainPaneChromeShadeView: NSView {
             // One union per selected folder: a strip per top-row pane, so a handful at most.
             for folder in folders { hole = hole.union(folder) }
             outerPath = CGPath(rect: bounds, transform: nil).subtracting(hole)
+        } else if let morph {
+            // Leo 2026-11-05: "we need to have some sort of way to morph them together" (Debug `sidebar.cornerMorph`).
+            outerPath = CGPath(rect: bounds, transform: nil).subtracting(morph.surface(card: card, radius: radius, leading: morphLeading))
         } else {
             let path = CGMutablePath()
             path.addRect(bounds)
