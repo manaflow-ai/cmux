@@ -73,7 +73,10 @@ def secret_route_failure(route):
 class SecretRouteBoundary(unittest.TestCase):
     def test_routing_keys_never_follow_the_secretless_pool(self):
         root = WORKFLOW_ROOT
-        for name, job in (("ci.yml", "changes"), ("cmux-next-ios-kit.yml", "runner")):
+        # ci.yml's `changes` mints only a GitHub App token for API reads (no signing, notarization or release
+        # secret); Linux CI is one persistent pool (hq decisions/junctions.md 2026-11-20), so it names cmux-linux
+        # past its fork branch (test_changes_router_takes_the_persistent_linux_pool in tests/test_ci_runner_set.py).
+        for name, job in (("cmux-next-ios-kit.yml", "runner"),):
             with self.subTest(workflow=name, job=job):
                 text = (root / ".github/workflows" / name).read_text()
                 block = text.split(f"\n  {job}:\n", 1)[1]
@@ -177,8 +180,10 @@ class SecretRouteBoundary(unittest.TestCase):
         path = WORKFLOW_ROOT / ".github/workflows/backend.yml"
         cells = workflow_jobs.runs_on_cells(workflow_jobs.jobs(path)["migrations-push-guard"])
         self.assertTrue(cells, "migrations-push-guard: runs-on reads a matrix value nothing resolves, or is missing")
-        for route in cells:
-            self.assertIn("fromJSON(vars.RUNNER_POOLS).linux", route)
+        self.assertTrue(
+            any(route.endswith("'cmux-linux' }}") or "fromJSON(vars.RUNNER_POOLS).linux" in route for route in cells),
+            cells,
+        )
 
 
 @unittest.skipUnless(POLICY_ROOT, "set RUNNER_POOL_POLICY_ROOT to main's checked-out policy")
