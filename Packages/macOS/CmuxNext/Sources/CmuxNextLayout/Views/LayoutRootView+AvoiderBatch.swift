@@ -5,10 +5,14 @@ import CmuxNextDesign
 /// in them tells its content, which may ask the window to re-check every avoider (`WindowControlsAvoiders.refresh`):
 /// batched, a frame that moves N panes re-checks each avoider once, at its end, in the same turn (RESIZE VIDEOS F1).
 extension LayoutRootView {
-    /// One display frame of the layout (``advanceFrameBatched(_:)``), its avoider re-checks batched. A divider drag's
-    /// frame with a pointer waiting is a live resize step: it starts here, before its layout (``ResizeStepStart``).
+    /// One display frame of the layout (``advanceFrameBatched(_:)``), its avoider re-checks batched. A frame that writes
+    /// a divider drag's newest pointer is that drag's step (`ResizeStepTimes`): this tick, then the layout and commit of
+    /// its turn. It starts here, before its layout (``ResizeStepStart``).
     func advanceFrame(_ dt: Double) -> Bool {
-        ResizeStepStart.begin(if: screenViews.values.contains { $0.activeDrag?.waiting == true })
+        let waiting = screenViews.values.contains { $0.activeDrag?.waiting == true }
+        let step = ResizeStepTimes.beginStep(.divider, if: waiting)
+        defer { ResizeStepTimes.recordLive("tick", since: step) }
+        ResizeStepStart.begin(if: waiting)
         return WindowControlsAvoiders.batching(in: window) { advanceFrameBatched(dt) }
     }
 
