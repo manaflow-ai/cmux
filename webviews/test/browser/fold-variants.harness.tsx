@@ -459,13 +459,8 @@ async function run(
         await wheelScroll(reader);
       } else if (reader) {
         const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
-<<<<<<< ours
-        const reader = step.reader;
         // An `open` step expands a row and leaves the scroll where it is.
-        if (scroller && !("open" in reader))
-=======
         if (scroller)
->>>>>>> theirs
           scroller.scrollTop =
             "scrollBy" in reader
               ? scroller.scrollTop + reader.scrollBy

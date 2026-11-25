@@ -508,13 +508,8 @@ import {
   type CloudStartAnswer,
   cloudSendAfterCheck,
   pageOnOtherMachine,
-<<<<<<< ours
   pickOnlyNewChat,
   pickedChatCloudCall,
-=======
-  pickedChatCloudCall,
-  pickOnlyNewChat,
->>>>>>> theirs
 } from "./cloudRun";
 import { promptBeforeTyped, type CloudStartDraft } from "./cloudStartCarry";
 import { folderRunLocation, newChatRunLocation, defaultFolderFor } from "./runLocationDefault";
