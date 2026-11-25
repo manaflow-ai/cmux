@@ -123,6 +123,15 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             json!(rules::resume_dial(&request.machine, request.waiting))
         }
+        b"cloud_machine_redial_after_not_up" => {
+            #[derive(Deserialize)]
+            struct Request {
+                status: Status,
+                attempt: u32,
+            }
+            let request: Request = read(request)?;
+            json!({"afterMs": rules::redial_after_not_up(request.status, request.attempt)})
+        }
         b"cloud_machine_kept_for_pin" => {
             #[derive(Deserialize)]
             struct Request {
