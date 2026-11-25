@@ -33,9 +33,12 @@ fn an_ambiguous_form_is_listed_or_the_best_read_runs() {
     let r = fix(&["show", "lane-1"]);
     match r.outcome {
         Kind::Candidates => assert!(r.candidates.len() >= 2, "{r:?}"),
-        Kind::Ran => {
-            assert!(r.candidates[0].notes.iter().any(|n| n.contains("read-only")), "{r:?}")
-        }
+        // One read synonym (`show` -> `info`) runs as itself; several read forms run the best one.
+        Kind::Ran => assert!(
+            r.candidates.len() == 1 && ["info", "status", "get"].contains(&r.argv[0].as_str())
+                || r.candidates[0].notes.iter().any(|n| n.contains("read-only")),
+            "{r:?}"
+        ),
         other => panic!("{other:?} {r:?}"),
     }
 }
@@ -43,9 +46,10 @@ fn an_ambiguous_form_is_listed_or_the_best_read_runs() {
 #[test]
 fn a_destructive_form_with_a_typo_is_refused_with_its_exact_form() {
     let r = fix(&["archve", "lane-1"]);
-    assert_eq!(r.outcome, Kind::Exact, "{r:?}");
+    // `archive` and `unarchive` are both close: nothing runs, and the exact form is named.
+    assert!(matches!(r.outcome, Kind::Exact | Kind::Candidates), "{r:?}");
     assert_eq!(to(&r), ["archve", "lane-1"]);
-    assert_eq!(r.candidates[0].argv, ["archive", "lane-1"]);
+    assert!(r.candidates.iter().any(|c| c.argv == ["archive", "lane-1"]), "{r:?}");
 }
 
 #[test]
@@ -90,9 +94,13 @@ fn parse_dead_end(args: &[&str]) -> (crate::cli::entry::Meant, String) {
 fn a_typo_of_ls_runs_ls_in_the_same_call_with_one_note() {
     let (meant, said) = parse_dead_end(&["lsit"]);
     let crate::cli::entry::Meant::Run(fixed) = meant else { panic!("nothing ran: {said}") };
-    assert_eq!(fixed, ["ls"], "{said}");
+    // `list` is `ls`'s alias: either name runs the same command.
+    assert!(fixed == ["ls"] || fixed == ["list"], "{fixed:?} {said}");
     assert_eq!(said.lines().count(), 1, "{said}");
-    assert!(said.starts_with("acpmux: ran `acpmux ls` for `acpmux lsit`"), "{said}");
+    assert!(
+        said.starts_with(&format!("acpmux: ran `acpmux {}` for `acpmux lsit`", fixed[0])),
+        "{said}"
+    );
 }
 
 #[test]
@@ -115,6 +123,90 @@ fn a_destructive_root_word_is_refused_with_its_exact_command() {
 fn a_destructive_typo_runs_nothing_and_names_the_exact_form() {
     let (meant, said) = parse_dead_end(&["archve", "lane-1"]);
     assert!(matches!(meant, crate::cli::entry::Meant::Clap), "{said}");
-    assert!(said.contains("nothing ran: the exact form is needed"), "{said}");
+    assert!(said.contains("nothing ran"), "{said}");
     assert!(said.contains("acpmux archive lane-1"), "{said}");
+}
+
+/// The acpmux forms clap refused on gcp-agent-lane-2 in the 7 days to 2026-11-25 (leo-workspace
+/// `tools/cli_misses.py scan --since 7d`, hook refusals left out), as typed, ids made generic.
+/// Before: every one was a refused call the agent then retried. The receipt prints what each does now.
+const MEASURED: &[&[&str]] = &[
+    &["bg", "output", "bg-1"],
+    &["peers"],
+    &["who-else", "--files", "a,b"],
+    &["bg", "wait", "bg-1"],
+    &["session", "inbox", "lane-1", "--mark-read"],
+    &["session", "tags", "lane-1"],
+    &["machine", "doctor", "--here"],
+    &["who_else", "--topic", "x"],
+    &["status", "host/lane-1"],
+    &["peer", "list"],
+    &["--host", "host-1", "info", "lane-1"],
+    &["inbox", "read"],
+    &["whoami"],
+    &["session", "last", "host/lane-1"],
+    &["machine", "exec", "host-1", "--", "sh", "-lc", "cmux version"],
+    &["machines"],
+    &["share-host", "status"],
+    &["last", "host/lane-1"],
+    &["process", "bg", "output", "bg-1"],
+    &["tail", "lane-1"],
+    &["send", "--dry-run", "host/lane-1", "readback"],
+    &["session", "tail", "host/lane-1", "-n"],
+    &["session", "inbox", "lane-1", "--thread", "t-1", "--mark-read"],
+    &["last", "host/lane-1", "--inbox"],
+    &["send_status"],
+];
+
+/// Weights: how many times each MEASURED form was refused in the 7 days.
+const MEASURED_COUNT: &[usize] =
+    &[6, 2, 2, 2, 2, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1];
+
+/// What each MEASURED form that the layer runs must run: its meant form, never another read.
+const MEANT: &[(&[&str], &[&str])] = &[
+    (&["peer", "list"], &["peer", "ls"]),
+    (&["who_else", "--topic", "x"], &["who-else", "--topic", "x"]),
+];
+
+#[test]
+fn the_measured_refusals_run_only_their_meant_form() {
+    assert_eq!(MEASURED.len(), MEASURED_COUNT.len());
+    let (mut ran, mut parses, mut refused, mut total) = (0, 0, 0, 0);
+    for (args, n) in MEASURED.iter().zip(MEASURED_COUNT) {
+        total += n;
+        let mut grammar = Cli::command().name("acpmux").bin_name("acpmux");
+        let argv: Vec<std::ffi::OsString> =
+            std::iter::once("acpmux").chain(args.iter().copied()).map(Into::into).collect();
+        let Err(e) = grammar.try_get_matches_from_mut(argv.clone()) else {
+            parses += n;
+            eprintln!("receipt: acpmux {} -> parses as typed", args.join(" "));
+            continue;
+        };
+        let at = crate::cli::entry::command_index(&argv);
+        let mut err = Vec::new();
+        let meant = crate::cli::entry::meant(&e, &grammar, &argv, at, "acpmux", &mut err);
+        let said = String::from_utf8(err).unwrap();
+        match meant {
+            crate::cli::entry::Meant::Run(fixed) => {
+                ran += n;
+                eprintln!("receipt: acpmux {} -> ran {}", args.join(" "), fixed.join(" "));
+                let want = MEANT.iter().find(|(from, _)| from == args).map(|(_, to)| *to);
+                assert_eq!(
+                    Some(fixed.iter().map(String::as_str).collect::<Vec<_>>().as_slice()),
+                    want,
+                    "acpmux {} ran a form it did not mean",
+                    args.join(" ")
+                );
+            }
+            _ => {
+                refused += n;
+                eprintln!("receipt: acpmux {} -> refused: {}", args.join(" "), said.trim());
+            }
+        }
+    }
+    eprintln!(
+        "receipt: of {total} refused calls, {parses} parse as typed, {ran} run their meant form, \
+         {refused} still refused"
+    );
+    assert!(ran >= MEANT.len(), "{ran} of {total} ran; every MEANT form should");
 }

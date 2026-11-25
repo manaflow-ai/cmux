@@ -784,7 +784,7 @@ pub fn is_command(word: &str) -> bool {
 
 /// Index of the first argument after the program name that is not a global
 /// flag (`--json`, `--suppress-reads`); `argv.len()` when there is none.
-fn command_index(argv: &[OsString]) -> usize {
+pub(crate) fn command_index(argv: &[OsString]) -> usize {
     argv.iter()
         .skip(1)
         .position(|a| a != "--json" && a != "--suppress-reads")

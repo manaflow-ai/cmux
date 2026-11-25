@@ -83,7 +83,13 @@ fn trial(cmd: &mut Command, prog: &str, argv: &[String]) -> Option<clap::Error> 
     let full: Vec<String> = std::iter::once(prog.to_owned()).chain(argv.iter().cloned()).collect();
     match cmd.try_get_matches_from_mut(full) {
         Ok(_) => None,
-        Err(e) if eligible(e.kind()) => Some(e),
+        // A group named with no subcommand only prints its help: no form that runs.
+        Err(e)
+            if eligible(e.kind())
+                || e.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand =>
+        {
+            Some(e)
+        }
         Err(_) => None,
     }
 }
@@ -277,10 +283,12 @@ fn sub_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table, prog: &str) -> Vec<E
     if !out.is_empty() {
         return out;
     }
+    // A synonym may name a hidden subcommand: clap still takes it (`inspect` for acpmux's hidden `info`).
+    let every = sub_names(cmd, false);
     let syn: Vec<String> = tbl
         .mates(&tok, false)
         .into_iter()
-        .filter(|m| choices.iter().any(|c| c == m))
+        .filter(|m| *m != "help" && every.iter().any(|c| c == m))
         .map(str::to_owned)
         .collect();
     for m in dedup(syn) {
@@ -359,7 +367,9 @@ fn sub_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table, prog: &str) -> Vec<E
                 &mut out,
             );
         }
-        _ if out.is_empty() => {
+        // A word shaped like a command (letters, `-`, `_`) is a mistyped verb, not the rest a
+        // verb takes: `acpmux whoami` never runs `acpmux wait whoami`. The table's default still applies.
+        _ if out.is_empty() && !command_shaped(&tok) => {
             for c in cmd.get_subcommands().filter(|c| !c.is_hide_set() && c.get_name() != "help") {
                 let word = c.get_name().to_owned();
                 let mut full = path.clone();
@@ -380,6 +390,13 @@ fn sub_edits(argv: &[String], walk: &Walk<'_>, tbl: &Table, prog: &str) -> Vec<E
         _ => {}
     }
     out
+}
+
+/// Whether `word` reads as a command name: letters joined by `-` or `_`, no digits, paths or
+/// addresses (`whoami`, `send_status`; not `11296`, `lane-1`, `o/r#1`).
+fn command_shaped(word: &str) -> bool {
+    word.chars().any(|c| c.is_alphabetic())
+        && word.chars().all(|c| c.is_alphabetic() || c == '-' || c == '_')
 }
 
 fn context_string(e: &clap::Error, kind: ContextKind) -> Option<String> {
@@ -576,10 +593,30 @@ pub fn repair(cmd: &Command, prog: &str, argv: &[String], tbl: &Table) -> Repair
     }
     let fewest = parsed.iter().map(|p| p.notes.len()).min().unwrap_or(0);
     parsed.retain(|p| p.notes.len() == fewest);
+    // Two names of one command (`whoelse`, `who-else`) are one meaning, not a choice: a name the
+    // layer supplied is the command's own; a name the person typed (`peer` for `machine`) stays.
+    let mut seen: Vec<Vec<String>> = Vec::new();
+    parsed.retain_mut(|p| {
+        let key = canonical_argv(&built, &p.argv);
+        let fresh = !seen.contains(&key);
+        seen.push(key.clone());
+        for (i, now) in key.iter().enumerate() {
+            let was = p.argv[i].clone();
+            if was == *now || argv.contains(&was) {
+                continue;
+            }
+            for n in &mut p.notes {
+                *n = n.replace(&format!("`{was}`"), &format!("`{now}`"));
+            }
+            p.argv[i] = now.clone();
+        }
+        fresh
+    });
     parsed.truncate(MAX_SHOWN);
     if let [only] = parsed.as_slice() {
         let word = unsafe_in(&built, &only.argv, tbl, prog)
-            .or_else(|| argv.iter().find(|w| w.starts_with('-') && tbl.unsafe_word(w)).cloned());
+            .or_else(|| argv.iter().find(|w| w.starts_with('-') && tbl.unsafe_word(w)).cloned())
+            .or_else(|| supplied_write(&built, &argv, &only.argv, tbl, prog));
         if let Some(word) = word {
             return Repair {
                 outcome: Kind::Exact,
@@ -626,6 +663,78 @@ pub fn repair(cmd: &Command, prog: &str, argv: &[String], tbl: &Table) -> Repair
         };
     }
     Repair { outcome: Kind::Candidates, argv, candidates: parsed, error: first_text, word: None }
+}
+
+/// `argv` with each subcommand word as its command's own name (an alias as what it names).
+fn canonical_argv(root: &Command, argv: &[String]) -> Vec<String> {
+    let walk = walk::walk(root, argv);
+    let mut out = argv.to_vec();
+    for (k, level) in walk.levels.iter().enumerate() {
+        if let (Some(i), Some(next)) = (level.sub, walk.levels.get(k + 1)) {
+            out[i] = next.cmd.get_name().to_owned();
+        }
+    }
+    out
+}
+
+fn reading(word: &str, prog: &str, tbl: &Table) -> bool {
+    tbl.reads.iter().any(|r| r == word)
+        || tbl.cli_entry(prog).is_some_and(|e| e.safe.iter().any(|s| s == word))
+}
+
+/// The word the layer would supply that is not a known read, else None. A word it puts in (a
+/// subcommand or a choice: `docs pull` -> `docs sync`, `exec` -> `run`) runs only when it is a read
+/// (the table's `reads` or the CLI's `safe`), or is part of a subcommand path that ends in one
+/// (`land-status` -> `land status`): a write's verb is never supplied, whether or not the unsafe
+/// list names it. Flags and reordering supply no new word, and neither does respelling a typed
+/// word's separators or case (`who_else` -> `who-else`): the person typed it. The twin of
+/// `tools/intent.py`'s `_supplied_write`.
+fn supplied_write(
+    root: &Command,
+    typed: &[String],
+    new: &[String],
+    tbl: &Table,
+    prog: &str,
+) -> Option<String> {
+    let mut left: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for t in new.iter().filter(|t| !t.starts_with('-')) {
+        *left.entry(bare(t)).or_default() += 1;
+    }
+    for t in typed.iter().filter(|t| !t.starts_with('-')) {
+        if let Some(n) = left.get_mut(&bare(t)) {
+            *n -= 1;
+        }
+    }
+    left.retain(|_, n| *n > 0);
+    if left.is_empty() {
+        return None;
+    }
+    let walk = walk::walk(root, new);
+    let subs: Vec<usize> = walk.levels.iter().filter_map(|l| l.sub).collect();
+    let reads_at = subs.iter().copied().find(|&i| reading(&new[i], prog, tbl));
+    let leaf_reads = subs.last().is_some_and(|&i| reading(&new[i], prog, tbl));
+    let ok = |i: usize| {
+        reading(&new[i], prog, tbl)
+            || leaf_reads
+            || reads_at.is_some_and(|r| !subs.contains(&i) || i > r)
+    };
+    for (i, w) in new.iter().enumerate() {
+        if w.starts_with('-') {
+            continue;
+        }
+        if let Some(n) = left.get_mut(&bare(w)).filter(|n| **n > 0) {
+            *n -= 1;
+            if !ok(i) {
+                return Some(w.clone());
+            }
+        }
+    }
+    None
+}
+
+/// `word` without its separators or case: `who_else`, `who-else` and `WhoElse` are one typed word.
+fn bare(word: &str) -> String {
+    word.chars().filter(|c| *c != '-' && *c != '_').flat_map(char::to_lowercase).collect()
 }
 
 /// Whether `argv` runs a subcommand that only reads: its last subcommand word is in `reads` or the CLI's
