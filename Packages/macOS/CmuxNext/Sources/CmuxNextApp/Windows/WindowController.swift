@@ -535,7 +535,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         let start = inLiveResize ? ResizeStepTimes.beginStep(.window, input: NSApp.currentEvent?.timestamp) : nil
         ResizeStepStart.begin(if: inLiveResize)
         windowControlsAvoiders.batching(in: self) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) }
-        ResizeStepTimes.recordLive("set_frame", since: start)
+        ResizeStepTimes.recordLive("set_frame", since: start, detail: " x=\(Int(frame.minX)) w=\(Int(frame.width)) h=\(Int(frame.height))")
     }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
 
