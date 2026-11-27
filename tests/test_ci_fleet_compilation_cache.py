@@ -268,6 +268,25 @@ class FleetCacheTests(unittest.TestCase):
         self.assertEqual(result.returncode, 65)
         self.assertEqual(count.read_text().strip(), "2")
 
+    def test_the_crash_detector_finds_an_early_crash_in_a_large_log_under_pipefail(self):
+        """Nightly 46076637784's 109k-line log had the crash early; `awk | grep -q` under pipefail let grep
+        exit at the match, awk die writing to the closed pipe, and the detector say "no crash", so the
+        build never retried. The detector reads the log in one process and finds it."""
+        crash = "error: unexpected service error: The Xcode build system has crashed. Build again to continue."
+        log = self.root / "big-build.log"
+        filler = "".join(f"CompileSwift normal arm64 /src/File{i}.swift (in target 'cmux')\n" for i in range(20000))
+        lib = ROOT / "scripts/cmux-next/lib/compilation-cache.sh"
+        for body, expected in ((crash + "\n" + filler + "xcodebuild exit status: 65\n", 0),
+                               (filler + "xcodebuild exit status: 65\n" + crash + "\n", 1),
+                               (filler, 1)):
+            log.write_text(body)
+            result = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c",
+                 f"source '{lib}'; cmux_next_build_service_crashed '{log}' && echo crashed || echo clean"],
+                text=True, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "crashed" if expected == 0 else "clean")
+
     def test_the_job_summary_names_the_retry_s_cache_from_the_first_build(self):
         """Only a retry of a fleet-cache build is "after the fleet cache failed"; a cold-cache first build
         that hits the same diagnostic retries with the same local cache and says so."""
