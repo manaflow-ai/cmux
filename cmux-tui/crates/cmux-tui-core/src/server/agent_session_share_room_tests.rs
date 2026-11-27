@@ -514,6 +514,45 @@ fn an_account_redeem_answers_the_invitees_role_and_nothing_else_about_the_accoun
 }
 
 #[test]
+fn a_transferred_share_reconnects_with_the_same_guest_role() {
+    let room = FakeRoom::start(&[]);
+    let (_fake, mux, surface, mut owner) = bridged("room-transfer-share", &room);
+    let share = create(&mut owner, surface)["data"].clone();
+    let id = share["share_id"].as_str().unwrap();
+    let invite = owner.request(json!({"cmd":"agent-session-share-invite", "share_id":id,
+        "account":"tom@example.com", "role":"talk"}));
+    assert_eq!(invite["ok"], true, "{invite}");
+    let (conn, _) = room.host();
+    assert_eq!(room.frame(conn)["t"], "guests");
+    room.send(json!({"v":1,"t":"redeem","request_id":"before","attempt_id":"attempt-1",
+        "account":"tom@example.com","name":"Tom"}));
+    let redeemed = room.frame(conn);
+    let guest = redeemed["guest_id"].clone();
+    assert_eq!(redeemed["role"], "talk");
+
+    let directory = mux.session_state_directory();
+    let payload = shares(&mux)
+        .export_for_transfer(directory.as_deref(), SESSION)
+        .expect("the active share is carried by the move");
+    shares(&mux).detach_for_transfer(directory.as_deref(), SESSION).unwrap();
+    // Re-open the room host from the imported record after a source daemon handoff. The room's
+    // durable guest and role survive the host replacement, so a retry gets the same talk role.
+    super::super::stage_transferred_chat_shares(&mux, "aborted", SESSION, payload.clone()).unwrap();
+    assert!(shares(&mux).export_for_transfer(directory.as_deref(), SESSION).is_none());
+    super::super::finish_transferred_chat_shares(&mux, "aborted", false).unwrap();
+    super::super::stage_transferred_chat_shares(&mux, "moved", SESSION, payload).unwrap();
+    assert!(shares(&mux).export_for_transfer(directory.as_deref(), SESSION).is_none());
+    room.drop_host();
+    super::super::finish_transferred_chat_shares(&mux, "moved", true).unwrap();
+    let (again, _) = room.host();
+    assert_eq!(room.frame(again)["active"], json!([guest]));
+    room.send(json!({"v":1,"t":"redeem","request_id":"after","attempt_id":"attempt-1",
+        "account":"tom@example.com","name":"Tom"}));
+    let retried = room.frame(again);
+    assert_eq!((retried["guest_id"].clone(), retried["role"].clone()), (guest, json!("talk")));
+}
+
+#[test]
 fn a_kick_is_resent_until_the_room_acknowledges_it_and_a_revoke_ends_and_deletes() {
     let room = FakeRoom::start(&[]);
     let (_fake, _mux, surface, mut owner) = bridged("room-kick", &room);
@@ -1983,6 +2022,40 @@ fn state_of(room: &FakeRoom, conn: u64, client_id: &str) -> Value {
             return state;
         }
         assert!(Instant::now() < deadline, "a state of {client_id}");
+    }
+}
+
+/// A Drive guest's accepted prompts take no held slots. The same bound guest can stop the turn.
+#[test]
+fn the_room_reports_drive_prompts_sent_and_forwards_the_drivers_cancel() {
+    let room = FakeRoom::start(&[]);
+    let (fake, _mux, surface, mut owner) = bridged("relay-drive", &room);
+    let share = create(&mut owner, surface);
+    let id = share.pointer("/data/share_id").unwrap();
+    let (conn, _) = room.host();
+    room.next(conn, "guests");
+    let invite = owner.request(json!({"cmd":"agent-session-share-invite",
+        "share_id":id, "account":"ann@example.com", "role":"drive"}));
+    assert_eq!(invite.get("ok"), Some(&json!(true)), "{invite}");
+    let guest = owner.request(json!({"cmd":"agent-session-share-redeem",
+        "share_id":id, "account":"ann@example.com", "name":"Ann", "attempt_id":"a1"}));
+    assert_eq!(guest.pointer("/data/role"), Some(&json!("drive")), "{guest}");
+    let ann = guest.pointer("/data/guest_id").unwrap();
+    room.send(json!({"v":1, "t":"guest_joined", "guest_id":ann}));
+    assert_eq!(room.next(conn, "snapshot").get("to"), Some(ann));
+    for n in 0..17 {
+        let client_id = format!("c{n}");
+        room.send(json!({"v":1, "t":"guest_prompt", "guest_id":ann,
+            "client_id":client_id, "text":"hello"}));
+        assert_eq!(state_of(&room, conn, &client_id).get("state"), Some(&json!("sent")));
+    }
+    room.send(json!({"v":1, "t":"guest_cancel", "guest_id":ann}));
+    loop {
+        let frame = fake.frame();
+        if frame.get("method") == Some(&json!("session/cancel")) {
+            assert_eq!(frame.pointer("/params/sessionId"), Some(&json!(SESSION)));
+            break;
+        }
     }
 }
 
