@@ -44,7 +44,7 @@ struct CloudStartSession {
 
         /// The command that asks for this again, every word as the shell reads it back.
         var command: String {
-            CloudStartCore().launchCommand(.init(machineId: machineID, name: name, agent: agent, cwd: cwd, fromFolder: fromFolder, model: model)) + (connection.map { " --connection " + CloudStartCore.shellQuoted($0) } ?? "")
+            CloudStartCore().launchCommand(.init(machineId: machineID, name: name, agent: agent, cwd: cwd, fromFolder: fromFolder, model: model, connection: connection))
         }
 
         func asked(machine: String) -> CloudStartSessionStrings.Asked {
@@ -187,13 +187,12 @@ struct CloudStartSession {
 
     /// The run's arguments, checked: `--agent` is a harness id, `--cwd` an absolute folder, `--from-folder` one on this Mac.
     static func request(_ invocation: ActionInvocation) throws -> Request {
-        let connection = invocation["connection"]?.stringValue.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }; if let connection, !CloudSetup.isConnectionID(connection) { throw ActionFailure(message: "connection_invalid") }
         let checked = CloudStartCore().launchRun(agent: invocation["agent"]?.stringValue, cwd: invocation["cwd"]?.stringValue, name: invocation["name"]?.stringValue,
-                                                 model: invocation["model"]?.stringValue, machineId: invocation.target.flatMap { $0.kind == .machine ? $0.id : nil })
+                                                 model: invocation["model"]?.stringValue, machineId: invocation.target.flatMap { $0.kind == .machine ? $0.id : nil }, connection: invocation["connection"]?.stringValue)
         switch checked {
-        case .failure(let invalid): throw ActionFailure(message: invalid == .cwd ? CloudStartSessionStrings.cwdInvalid : CloudStartSessionStrings.agentInvalid)
+        case .failure(let invalid): throw ActionFailure(message: invalid == .cwd ? CloudStartSessionStrings.cwdInvalid : invalid == .connection ? "connection_invalid" : CloudStartSessionStrings.agentInvalid)
         case .success(let run): // the machine checks the model
-            return Request(machineID: run.machineId, name: run.name, agent: run.agent, cwd: run.cwd, fromFolder: try Self.fromFolder(invocation, cwd: run.cwd), model: run.model, connection: connection)
+            return Request(machineID: run.machineId, name: run.name, agent: run.agent, cwd: run.cwd, fromFolder: try Self.fromFolder(invocation, cwd: run.cwd), model: run.model, connection: run.connection)
         }
     }
 
