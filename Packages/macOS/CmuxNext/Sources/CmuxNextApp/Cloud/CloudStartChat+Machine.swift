@@ -136,9 +136,7 @@ extension CloudStartChat {
                 session = try await CloudMove(services: services).machine(invocation, within: reused == nil ? CloudStartSession.connectWait : CloudReusedMachine.connectWait, pick: pick)
             } catch {
                 _ = try? await pinned; _ = await routeAhead
-                if let reused, !(error is CancellationError), !Task.isCancelled {
-                    throw CloudReusedMachineStuck(machine: reused, title: shown?.machine.title ?? reused, cause: error)
-                }
+                if let reused, !(error is CancellationError), !Task.isCancelled { throw CloudReusedMachineStuck(machine: reused, title: shown?.machine.title ?? reused, cause: error) }
                 throw error
             }
             try await pinned
