@@ -164,3 +164,12 @@ test("a key and value list sits under its title and its fields shrink to fit", (
   expect(computed(".string-map-item > .field", "min-width", 380)).toBe("0");
   expect(computed(".string-map-item > [data-map-new-value]", "min-width", 380)).toBe("0");
 });
+
+// The narrow refined look gives every row label a 10rem flex basis (a readable label column beside a wide editor).
+// In a key and value row the label sits over its fields, so that basis is a height: 160 px of empty space between
+// "Saved Prompts" and its fields in the VM after-shot (Nov 28). The refined narrow block puts it back to auto there.
+test("a key and value list's title keeps its own height in a narrow refined pane", () => {
+  const label = '.settings .rows .row[data-kind="string_map"] > .row-main > .row-label';
+  expect(refined(".settings .rows .row-label", "flex-basis", 380)).toBe("10rem");
+  expect(refined(label, "flex-basis", 380)).toBe("auto");
+});
