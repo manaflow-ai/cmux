@@ -321,8 +321,15 @@ async function launchChrome(): Promise<{
   const exe = chrome || shell;
   if (!exe) throw new Error("sim-ladder: no Chrome (set CMUX_CHROME_HEADLESS_SHELL or install google-chrome)");
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "sim-ladder-"));
+  // Chrome dies with this process. An abort (SIGABRT, an OOM kill, `timeout -s KILL`) skips close() below, and Chrome
+  // lived on: a tabs 50/200/500 run aborted at its x200 rung left 348 Chrome processes holding 26 GB and the session's
+  // pids cap, so the next run and every shell in that session failed to fork. setpriv's death signal reaches the
+  // browser process; its renderers exit when the browser's IPC closes. Bun.spawn forks from the main thread, which
+  // lives as long as the process, so the signal fires only when the bench is gone.
+  const setpriv = Bun.which("setpriv");
   const proc = Bun.spawn(
     [
+      ...(setpriv ? [setpriv, "--pdeathsig", "KILL"] : []),
       exe,
       ...(shell ? [] : ["--headless=new"]),
       "--remote-debugging-port=0",
@@ -812,7 +819,8 @@ async function measure(
         ]),
       ),
   );
-  // The heap after the collection, one reading per renderer (its isolate), summed.
+  // The heap after the collection, one reading per renderer (its isolate), summed. A read that failed or timed out is
+  // NaN, not 0: chats x200 under load1 74 read 0 MB of a 2.3 GB heap and published a -1.03 heap ratio from it.
   const heaps = await Promise.all(
     items
       .filter((item, index) => index === 0 || item.page.url() !== items[0]!.page.url())
@@ -820,12 +828,16 @@ async function measure(
         Promise.race([
           item.cdp
             .send("Performance.getMetrics")
-            .then((m) => m.metrics.find((x) => x.name === "JSHeapUsedSize")?.value ?? 0)
-            .catch(() => 0),
-          new Promise<number>((resolve) => setTimeout(() => resolve(0), 3000)),
+            .then((m) => m.metrics.find((x) => x.name === "JSHeapUsedSize")?.value ?? Number.NaN)
+            .catch(() => Number.NaN),
+          new Promise<number>((resolve) => setTimeout(() => resolve(Number.NaN), 3000)),
         ]),
       ),
   );
+  if (heaps.some((bytes) => !Number.isFinite(bytes)))
+    console.log(
+      `SIM-LADDER   heap unread: ${heaps.filter((bytes) => !Number.isFinite(bytes)).length} of ${heaps.length} renderer(s) did not answer`,
+    );
   console.log(`SIM-LADDER   pss split MB ${pssSplit(pids)}`);
   return {
     cpu_ms_per_s: Math.round(CPU_WINDOWS > 3 || cycles ? Math.min(...windows) : Math.min(...thirds)),
@@ -858,6 +870,15 @@ const report: Record<string, unknown> = {
   load1: os.loadavg()[0],
 };
 const ratios: Record<string, number> = {};
+// The judged ratio: a metric's interval high end where it has one (ratioInterval, +-SIGMAS se), else its point ratio.
+// One run's point estimate is two noises divided (the CPU_WINDOWS note: one head read 1.44, 1.01 and 1.00, CI 4.0), so a
+// ladder that reads 1.0 by luck must not read met: perf labs judge a change on its interval over repeats (Chromium
+// Pinpoint, LLVM LNT), never on one sample. A metric no rung could read leaves the judged row unpublished (UNMEASURED).
+const judged: Record<string, number> = {};
+const unread: string[] = [];
+// sim_ladder.ratio_max's version, one ahead of the rest: its p95 became the interval high end (the point ratio is now
+// p50), so the cron rebases it instead of calling the change a regression; a later VERSION bump keeps it ahead.
+const RATIO_MAX_VERSION = VERSION + 1;
 
 /// The resident set of one process, MB.
 function rssMB(pid: number): number {
@@ -1076,7 +1097,22 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
     let count = axis === "chats" ? 1 : 0;
     let cycleBudgetMs = RUNGS.length * CYCLE_CAP_MS;
     for (const [i, rung] of RUNGS.entries()) {
-      while (count < rung) await add(count++);
+      while (count < rung) {
+        const startedMs = Date.now();
+        try {
+          await add(count);
+        } catch (error) {
+          // Where a ladder breaks is a result: name the item it broke on and what the browser held then.
+          const pids = renderers(rootPid);
+          const pss = pids.map((pid) => Math.round(rssMB(pid)));
+          console.log(
+            `SIM-LADDER broke ${axis} #${count} on the way to x${rung} after ${Date.now() - startedMs} ms | renderers ${pids.length}, largest ${Math.max(...pss)} MB`,
+          );
+          throw error;
+        }
+        if (count % 10 === 0) console.log(`SIM-LADDER   added ${axis} #${count} in ${Date.now() - startedMs} ms`);
+        count += 1;
+      }
       await focused.bringToFront();
       startChurn(RATE);
       const capMs = cycleBudgetMs - (RUNGS.length - 1 - i) * CYCLE_CAP_MS;
@@ -1116,6 +1152,14 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
   report[`${axis}_gc_cycles`] = Object.fromEntries(RUNGS.map((rung) => [rung, cycleCounts[rung] ?? null]));
   for (const metric of [...Object.keys(FLOOR), "frame_p95_ms"] as Metric[]) {
     const values = RUNGS.map((rung) => samples[rung]![metric]);
+    // A rung that could not read the metric gives it no ratio: "?" here, and no row a reader would take as measured.
+    if (values.some((value) => !Number.isFinite(value))) {
+      console.log(
+        `SIM-LADDER ${axis} ${metric} ${values.map((v) => (Number.isFinite(v) ? v : "?")).join(" / ")} | ratio ? (unread at a rung)`,
+      );
+      unread.push(`${axis}.${metric}`);
+      continue;
+    }
     // The CPU and script readings carry their standard error (whole cycles, or a rung's windows) where the run had one
     // at every rung; the rest are one reading after a collection.
     const se = RUNGS.every((rung) => ses[rung]?.[metric] !== undefined)
@@ -1127,6 +1171,7 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
     const high = (values[2]! - values[1]!) / (RUNGS[2]! - RUNGS[1]!);
     const ci = se && metric !== "frame_p95_ms" ? ratioInterval(metric, RUNGS, values, se) : undefined;
     const r2 = (n: number) => Math.round(n * 100) / 100;
+    judged[`${axis}.${metric}`] = ci ? Math.max(ratio, r2(ci.hi)) : ratio;
     console.log(
       `SIM-LADDER ${axis} ${metric} ${values.join(" / ")} | per item ${low.toFixed(2)} then ${high.toFixed(2)} | ratio ${ratio}` +
         (ci
@@ -1298,15 +1343,26 @@ try {
           );
       }
   }
-  if (!PROFILE) console.log(`SIM-LADDER ratio_max ${worst?.[1]} (${worst?.[0]})`);
-  if (worst)
+  const worstJudged = PROFILE ? undefined : Object.entries(judged).sort((a, b) => b[1] - a[1])[0];
+  if (!PROFILE) {
+    report.ratio_max_judged = worstJudged?.[1] ?? null;
+    report.worst_judged = worstJudged?.[0] ?? null;
+    report.unread = unread;
+  }
+  if (!PROFILE)
+    console.log(
+      `SIM-LADDER ratio_max ${worst?.[1]} (${worst?.[0]}) | judged (interval high end) ${worstJudged?.[1]} (${worstJudged?.[0]})` +
+        (unread.length ? ` | UNMEASURED, unread: ${unread.join(", ")}` : ""),
+    );
+  if (worst && worstJudged && !unread.length)
     perfRow({
       name: "sim_ladder.ratio_max",
-      p95: worst[1],
+      p50: worst[1],
+      p95: worstJudged[1],
       unit: "x",
       target: 1.2,
       floor: 0.1,
-      version: VERSION,
+      version: RATIO_MAX_VERSION,
     });
   console.log(`SIM-LADDER-JSON ${JSON.stringify(report)}`);
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(report, null, 2));
