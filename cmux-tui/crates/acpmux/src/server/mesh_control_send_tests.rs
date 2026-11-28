@@ -97,17 +97,17 @@ async fn a_start_rides_out_a_hub_that_fails_to_answer() {
         then: receipt("delivered", Some("s-1")),
     };
     let until = tokio::time::Instant::now() + START_WAIT;
-    let settled = settled(&hub, receipt("leased", None), until).await.unwrap();
-    assert_eq!(settled.state, "delivered");
-    assert_eq!(settled.detail.as_deref(), Some("s-1"));
+    let answer = settled(&hub, receipt("leased", None), until).await.unwrap();
+    assert_eq!(answer.state, "delivered");
+    assert_eq!(answer.detail.as_deref(), Some("s-1"));
     // Out of time, it says the start is pending (with its message id), not unavailable.
     let hub = Flaky {
         fails: std::sync::atomic::AtomicUsize::new(usize::MAX),
         then: receipt("delivered", Some("s-1")),
     };
     let until = tokio::time::Instant::now() + Duration::from_secs(10);
-    let settled = settled(&hub, receipt("leased", None), until).await.unwrap();
-    let pending = started(settled, "host-a", Some("w"), "k").unwrap_err();
+    let answer = settled(&hub, receipt("leased", None), until).await.unwrap();
+    let pending = started(answer, "host-a", Some("w"), "k").unwrap_err();
     assert_eq!(pending.data.unwrap()["reason"], "mesh.start_pending");
 }
 

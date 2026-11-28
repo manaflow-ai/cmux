@@ -226,8 +226,9 @@ async fn start_through(
     Ok(started)
 }
 
-/// `receipt`, waited on through the hub until it is delivered, refused or expired, or `wait`
+/// `receipt`, waited on through the hub until it is delivered, refused or expired, or `until`
 /// passes.
+///
 /// A hub that fails to answer for a while (a 503 `mesh.unavailable`) is asked again until
 /// `until`: the start may already be running there, so one failed read is not its answer.
 /// Before, the first failed read failed the `new` although the session started (a lane host,
