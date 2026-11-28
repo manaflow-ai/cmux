@@ -44,6 +44,9 @@ public protocol AgentSignInSource: AnyObject {
     /// The agent CLIs installed on this Mac with their sign-in (`recheck`: acpmux checks
     /// again). Empty when acpmux is not here or did not answer.
     func agentSignIns(recheck: Bool) async -> [OnboardingAgent]
+    /// acpmux looks for the agent CLIs again (its profiles and PATH): an install made outside cmux, such as the
+    /// `curl … | bash` the terminal's `claude` hint prints, is listed only after this (first-run findings N5).
+    func reloadAgents() async
     /// Types `id`'s login into a new terminal tab; false when no tab could open.
     func signInAgent(_ id: String) async -> Bool
     /// Installs `id`'s CLI through its vendor's official installer (`acpmux harness install`),
@@ -59,6 +62,8 @@ public protocol AgentSignInSource: AnyObject {
 }
 
 extension AgentSignInSource {
+    /// Nothing to reload by default: a source that reads the CLIs itself sees an install at once.
+    public func reloadAgents() async {}
     /// No route by default: Chief answers through the person's own Claude Code.
     public var chiefUsesRoute: Bool { false }
     /// No in-place sign-in by default.
@@ -176,7 +181,7 @@ public final class AgentsStepModel {
 
     /// A watched folder changed: one read at a time (a burst of writes, such as an installer's or Homebrew's, is
     /// one read, not one per entry).
-    private func installFolderChanged() {
+    func installFolderChanged() {
         guard !loading else { return }
         refresh(recheck: true)
     }

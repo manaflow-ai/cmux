@@ -328,13 +328,38 @@ import Testing
         #expect(provider.state["agents"]?.arrayValue?.first?["state"] == "missing")
 
         let reads = source.reads.count
-        source.agents = [OnboardingAgent(id: "claude", name: "Claude Code", brand: "claude", auth: .signedOut)]
+        // acpmux reads its harness list at start and on a reload: a read alone still says missing (the VM, Nov 28).
+        source.listedAfterReload = [OnboardingAgent(id: "claude", name: "Claude Code", brand: "claude", auth: .signedOut)]
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         try Data("#!/bin/sh\n".utf8).write(to: bin.appending(path: "claude"))
         await until { model.agents.contains { $0.id == "claude" } }
         #expect(source.reads.count > reads, "the install was read with no click and no focus")
         #expect(provider.state["agents"]?.arrayValue?.first?["state"] == "signedOut", "Install became Sign In")
         #expect(setup.needsChiefAgent, "signed out still needs the card")
+        #expect(source.reloads == 1, "acpmux looked for the CLIs again before the read")
+    }
+
+    /// An install that lands while a read is in flight (the installer writes during the card's own first read, or
+    /// during a focus refresh) is read once that read ends, not dropped: the card said Install until clicked.
+    @Test func anInstallDuringAReadIsReadAfterIt() async throws {
+        let setup = FirstRunSetup(defaults: try defaults(), skipsOnboarding: true)
+        let missing = OnboardingAgent(id: "claude", name: "Claude Code", brand: "claude", auth: .unknown, installed: false)
+        let source = MockAgentSignInSource(agents: [missing])
+        let model = setup.agents(source: source)
+        model.installFolders = []
+        defer { model.stop() }
+        model.refresh(recheck: false)
+        await until { model.loaded }
+
+        source.holdNextRead = true
+        model.refresh(recheck: true)
+        await until { source.heldRead != nil }
+        source.listedAfterReload = [OnboardingAgent(id: "claude", name: "Claude Code", brand: "claude", auth: .signedOut)]
+        model.installFolderChanged()
+        source.heldRead?.resume()
+        await until { model.agents.contains { $0.id == "claude" } }
+        #expect(model.agents.map(\.id) == ["claude"], "the change seen during the read was read after it")
+        #expect(source.reloads == 1)
     }
 
     /// The signed-out reply's Sign In (N5) runs Claude Code's login even when acpmux reads it as signed in (the turn
