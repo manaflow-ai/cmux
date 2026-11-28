@@ -1095,6 +1095,7 @@ async fn a_network_back_after_a_long_freeze_ends_the_park() {
     tokio::time::sleep(Duration::from_secs(10)).await;
     let mut generation = h.client.subscribe_generation();
     let before = *generation.borrow_and_update();
+    let trace = trace_states(&h.client);
     h.group.hang.store(true, Ordering::Release);
     source.hang.store(true, Ordering::Release);
     h.group.cut_all();
@@ -1114,7 +1115,12 @@ async fn a_network_back_after_a_long_freeze_ends_the_park() {
         .expect("the link was not reconnected")
         .unwrap();
     let took = returned.elapsed();
-    assert!(took < Duration::from_secs(1), "reconnected {took:?} after the network came back");
+    assert!(
+        took < Duration::from_secs(1),
+        "reconnected {took:?} after the network came back; source calls {}; states {:?}",
+        source.calls.load(Ordering::Acquire),
+        lock(&trace)
+    );
 }
 
 /// A network change in a raced round starts a fresh pass at once and keeps what is in flight:
