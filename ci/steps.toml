@@ -5063,6 +5063,7 @@ inputs = [
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
   "cmux-tui/crates/cmux-bundle/**",
+  "cmux-tui/crates/cmux-cloud-phone-acp/**",
   "cmux-tui/crates/cmux-cloud-wire/**",
   "cmux-tui/crates/cmux-deadline/**",
   "cmux-tui/crates/cmux-egress/**",
