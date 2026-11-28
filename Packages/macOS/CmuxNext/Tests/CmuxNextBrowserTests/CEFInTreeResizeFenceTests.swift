@@ -88,6 +88,22 @@ import Testing
         }
     }
 
+    /// Views window mode (a prototype): no resize holds the window's commit for a page, neither the window's own nor one
+    /// inside it. The user's rule (2026-11-28): resizing a window or a pane is never blocked by waiting for something, for
+    /// any reason; a page that has no frame at the new size yet shows its last one, and the frame it trails is measured on
+    /// the bench (vw_skip.py page trail).
+    @Test func inViewsWindowModeNoResizeHoldsTheWindowsCommitForAPage() {
+        InTreePages.shared.setForTesting(requested: true, engine: .supported, viewsWindow: true)
+        defer { InTreePages.shared.setForTesting(requested: nil) }
+        #expect(InTreePages.shared.isViewsWindow)
+        let (hosting, _, window) = makeInTree { CEFInTreeHosting(schedule: $0, resizeFences: $1) }
+        defer { window.close() }
+        hosting.pageViewResized()  // a resize inside the window (a divider drag frame)
+        window.setContentSize(NSSize(width: 520, height: 360))
+        hosting.pageViewResized()  // a resize of the window itself
+        #expect(fork.fences == 0, "a views window resize held the window's commit for a page's frame: \(fork.timeouts) ms")
+    }
+
     @Test func aFullScreenTransitionNeverHoldsTheWindowsCommit() {
         #expect(CEFInTreeHosting.fenceTimeoutMs(windowResized: true, fullScreenTransition: true, refreshMs: 8.33) == nil)
         #expect(CEFInTreeHosting.fenceTimeoutMs(windowResized: false, fullScreenTransition: true, refreshMs: 8.33) == nil)

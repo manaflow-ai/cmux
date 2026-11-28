@@ -139,12 +139,13 @@ public final class InTreePages {
     }
 
     #if DEBUG
-    /// Tests set the mode directly (the latch keeps the first value otherwise).
-    public func setForTesting(requested: Bool?, engine: Engine = .unknown) {
+    /// Tests set the mode directly (the latch keeps the first value otherwise); `viewsWindow` sets views window mode.
+    public func setForTesting(requested: Bool?, engine: Engine = .unknown, viewsWindow: Bool = false) {
         latched = requested
         buildDefault = false
         source = "test"
         self.engine = engine
+        viewsWindowLatched = viewsWindow
     }
     #endif
 }
