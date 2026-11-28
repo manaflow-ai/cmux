@@ -36,7 +36,8 @@ final class PagedListGalleryUITests: XCTestCase {
         shot(lab, "first-loading", when: any(lab.app, "lab.list.loading"), timeout: 5)
         lab.app.terminate()
         lab = open("down:firstfail")
-        shot(lab, "first-failed", when: any(lab.app, "lab.list.failed"))
+        // The failure shows past the quiet bound (10 s; the list reads the page again on its own meanwhile).
+        shot(lab, "first-failed", when: any(lab.app, "lab.list.failed"), timeout: 20)
         lab.app.terminate()
         for direction in ["down", "up"] {
             lab = open("\(direction):empty")
