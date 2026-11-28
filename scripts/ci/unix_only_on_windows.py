@@ -57,6 +57,12 @@ DEFAULT_CRATES = [
     "cmux-tui/crates/cmux-fault",  # an acpmux dev-dependency that --all-targets builds
     "cmux-tui/crates/cmux-tui-core",
     "cmux-tui/crates/cmux-tui",
+    # The rest of cmux-tui-windows-check.yml's `-p` list (tests/test_ci_unix_only_on_windows.py keeps
+    # the two in step): cmux-host's Windows red of 2026-11-27 (std::os::unix in agent_home_pull.rs)
+    # merged green because it was not read here.
+    "cmux-tui/crates/cmux-host",
+    "cmux-tui/crates/cmux-browser-host",
+    "cmux-tui/crates/cmux-tui-lib",
 ]
 
 # rustc's cfg set for x86_64-pc-windows-gnu in a debug `cargo check` (`rustc --print cfg`).

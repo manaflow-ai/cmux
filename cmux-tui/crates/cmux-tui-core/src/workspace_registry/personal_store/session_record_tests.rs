@@ -375,6 +375,8 @@ fn two_machines_putting_one_session_id_in_turn_journal_one_row_not_one_per_put()
 /// `gemini` on its PATH advertised `agent-session-start-endpoint-harness:gemini`, the rule had
 /// no `:`, and the app's `put-session` of each such machine was refused: "... was not saved for
 /// restore: cmux refused its record" (Leo's NIGHTLY, 2026-11-28, three lane machines).
+// Unix only, as the endpoint harnesses it lists (server/agent_session_attach.rs).
+#[cfg(unix)]
 #[test]
 fn every_capability_a_daemon_advertises_is_recorded() {
     let mut registry = WorkspaceRegistry::in_memory("session-record-advertised").unwrap();

@@ -38,6 +38,9 @@ pub mod computer_use_host;
 pub mod first_party_dir;
 #[cfg(all(test, unix))]
 mod fork_tests;
+// Unix only, as its users (server/forum_routed.rs, CloudServices.forum) and its crates
+// (cmux-forum-hosted, tokio, reqwest, rustls are [target.'cfg(unix)'.dependencies] entries).
+#[cfg(unix)]
 mod forum_owner;
 mod lock_rank;
 #[cfg(unix)]
