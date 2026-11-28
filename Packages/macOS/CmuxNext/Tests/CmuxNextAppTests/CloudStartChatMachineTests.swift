@@ -159,6 +159,34 @@ struct CloudStartChatMachineTests {
         #expect(try #require(CloudMoveFolder(chat: NSHomeDirectory())).isTooBroad)
     }
 
+    /// A list the daemon answered link-down (no `credential` provider after a launch's handoff, cmux#65793) is not
+    /// a list still loading: the pane shows it at once, naming the daemon's words, instead of rerunning twice into
+    /// the same refusal and ending on "Try again in a moment". A list that failed otherwise, or never answered,
+    /// keeps the list-unread rerun it had.
+    @Test func aLinkDownListSurfacesAtOnceAndAStillLoadingOneReruns() throws {
+        let core = CloudStartCore()
+        for code in ["unavailable", "provider.unavailable", "cmux.cloud.relay_unavailable"] {
+            let down = try #require(CloudMoveFailure.linkDown(CloudAppOpFailure(code: code, message: "needs the cmux Mac app connected")), "\(code)")
+            #expect(down.code == "cloud.app_not_connected")
+            #expect(down.message.contains("needs the cmux Mac app connected"))
+            #expect(down.message.contains("quit and reopen cmux"))
+            #expect(down.sendAgain, "the card keeps Retry for once the link registers again")
+            #expect(core.paneRecovery(code: down.code, message: down.message, retryable: true, reruns: 0, elapsedMs: 0) == .surface)
+        }
+        #expect(CloudMoveFailure.linkDown(nil) == nil)
+        #expect(CloudMoveFailure.linkDown(CloudAppOpFailure(code: "cmux.cloud.upstream_error", message: "busy", retryable: true)) == nil)
+        // Today's unread list (no code, Retry offered) still reruns on its own first.
+        do {
+            try CloudStartChat.checkAccount([Self.me, "team-a"], now: [Self.me, "team-a"], listCurrent: false)
+            Issue.record("an unread list passed")
+        } catch let unread as CloudMove.Failure {
+            #expect(unread.code == nil)
+            guard case .rerun = core.paneRecovery(code: unread.code, message: unread.message, retryable: unread.sendAgain, reruns: 0, elapsedMs: 0) else {
+                Issue.record("a list still loading no longer reruns"); return
+            }
+        }
+    }
+
     /// Proof run on a fresh staging machine (2026-11-01): its image's older cmux-tui refused the
     /// copy with `machine_outdated` and the first send failed with "Update the machine". That answer
     /// (about the machine, never this Mac's side) updates the machine and copies again; nothing else does.
