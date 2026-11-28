@@ -2,7 +2,8 @@
 """scripts/ci/ios_link_ffi.sh: the build fleet builds the framework, a fleet red is the step's red, and a copy is
 marked with its input key, so the job's next step reuses it.
 
-Only a run that cannot ask the fleet (no client, no OIDC token: a fork's pull request) builds on its Mac.
+Only a run that cannot ask the fleet (no client, no OIDC token: a fork's pull request) or gets no answer from it
+(timeout, unreachable, no output) builds on its Mac; a fleet red still fails the step.
 
 The `ios` job runs ios-kit (`ios_link_ffi.sh 8`) and then ios-phone-cells (`ios_link_ffi.sh 4`) in one checkout. Only
 a fleet copy was marked, so after a Mac fallback the second step built the framework again (1.9 min of Blacksmith run
@@ -108,7 +109,7 @@ exit "$rc"
 
 
 class FleetTest(Repo):
-    """The fleet is the builder: its copy is installed and marked; its red or no answer fails the step."""
+    """The fleet is the builder: its copy is installed and marked; its red fails the step; no answer builds on the Mac."""
 
     def setUp(self):
         super().setUp()
@@ -153,11 +154,31 @@ class FleetTest(Repo):
         self.assertEqual(self.builds(), 0)
         self.assertFalse((self.tmp / "link-ffi-fleet.key").exists())
 
-    def test_no_fleet_answer_fails_the_step_with_no_mac_build(self):
-        r = self.run_fleet(STUB_FLEET_RC="2")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("no answer from the build fleet", r.stdout)
-        self.assertEqual(self.builds(), 0)
+    def test_no_fleet_answer_builds_on_the_mac(self):
+        # cmux#59376 run 46198306598: the fleet job never started, `ios-build` timed out (124) twice, no test ran.
+        for rc in ("124", "2", "75"):
+            with self.subTest(rc=rc):
+                (self.tmp / "link-ffi-fleet.key").unlink(missing_ok=True)
+                before = self.builds()
+                r = self.run_fleet(STUB_FLEET_RC=rc)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("no answer from the build fleet", r.stdout)
+                self.assertIn("Mac fallback", r.stdout)
+                self.assertNotIn("::error", r.stdout)
+                self.assertEqual(self.builds(), before + 1)
+                self.assertEqual((self.tmp / "link-ffi-fleet.key").read_text().strip(), "k1")
+
+    def test_no_fleet_answer_then_a_failed_mac_build_keeps_its_exit(self):
+        r = self.run_fleet(STUB_FLEET_RC="124", STUB_BUILD_FAIL="1")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertFalse((self.tmp / "link-ffi-fleet.key").exists())
+
+    def test_fleet_exit_zero_without_output_builds_on_the_mac(self):
+        (self.dir / ".local/bin/cmux-ci").write_text("#!/usr/bin/env bash\necho \"$*\" >> \"$STUB_FLEET\"\nexit 0\n")
+        r = self.run_fleet()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Mac fallback", r.stdout)
+        self.assertEqual(self.builds(), 1)
 
     def test_hosted_mac_asks_the_oidc_route(self):
         (self.dir / ".local/bin/cmux-ci").rename(self.dir / ".local/bin/stub")
