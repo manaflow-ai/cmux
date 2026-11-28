@@ -171,12 +171,13 @@ GALLERIES = 2
 # prewarm shoots up to PREWARM_ENTRIES of the entries looks shot most in KEEP_H at each new feat-cmux-next tip, one
 # entry at a time and only while no look runs, on a gallery no look holds.
 CONTENT_CACHE_MB = 4096
-CONTENT_SCHEMA = "ui-preview-content/2"  # in every key: a change to what a shot depends on starts a new cache
+CONTENT_SCHEMA = "ui-preview-content/3"  # in every key: a change to what a shot depends on starts a new cache
 # The web shot cache's folder under shots/. A change to how a web shot is taken names a new one, so a before cached
 # under the old way is never paired with an after taken the new way. web-settled: shots wait for every finite
-# animation to end (ui-preview-settle.mjs); shots/web held frames caught mid-fade at a fixed 300 ms.
-WEB_SHOTS = "web-settled"
-OLD_WEB_SHOTS = ("web",)
+# animation to end (ui-preview-settle.mjs); shots/web held frames caught mid-fade at a fixed 300 ms. web-warmed: no
+# shot is an entry's first frame on a fresh vite (Gallery.warm_up); shots/web-settled held cold preshoot befores.
+WEB_SHOTS = "web-warmed"
+OLD_WEB_SHOTS = ("web", "web-settled")
 PREWARM_ENTRIES = 8
 KEEP_H = 36
 # The published census copy (ui-preview/HOST.json on now-census) goes through the broker's state_put, which refuses a
