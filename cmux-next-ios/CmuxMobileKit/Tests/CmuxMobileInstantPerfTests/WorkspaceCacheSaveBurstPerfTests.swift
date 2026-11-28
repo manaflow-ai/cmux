@@ -17,7 +17,7 @@ import Testing
 
 extension InstantPerfTests {
     @Suite("DSA bench: Workspaces cache save burst", .serialized)
-    struct WorkspaceCacheSaveBurstPerfTests {
+    struct WorkspaceCacheSaveBurstBenchTests {
         struct Run { var ms: Double; var writes: Int }
 
         static func snapshot(_ rows: [Workspace], step: Int) -> LiveSnapshot {
