@@ -350,7 +350,7 @@ struct CloudMove {
     }
 
     /// The machine the chat moves to, connected, never `except` (the one it leaves); a new one is sized for the chat (`pick`).
-    /// `progress` says which it reaches; a named machine has `within` to come up (``connected(_:_:within:)``).
+    /// `progress` says which it reaches; a named machine has `within` from now to settle, attach and link.
     func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil,
                  within limit: Duration = CloudStartSession.connectWait,
                  pick: () async -> CloudWorkPick?) async throws -> CloudMachineSession {
@@ -390,7 +390,6 @@ struct CloudMove {
         (await session.appLink.ownerLink == nil ? "none" : "owner", nil)
     }
 
-    /// `session` connected, its settle, attach and link all within `limit` from now.
     static func connected(_ session: CloudMachineSession, _ invocation: ActionInvocation,
                           within limit: Duration = CloudStartSession.connectWait) async throws -> CloudMachineSession {
         let deadline = ContinuousClock.now + limit
