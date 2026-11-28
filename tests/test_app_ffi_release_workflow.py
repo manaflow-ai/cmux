@@ -857,6 +857,21 @@ class RePinPublication(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(state["published"], [])
 
+    def test_a_kept_head_asks_the_fleet_for_its_app_compile(self):
+        # 2026-11-28, release run 46198581574: #65686 was kept at c55f0e5b with no fleet compile record of that head
+        # and no land row, so it sat past its hold and the pin fell 125 min behind. The keep asks for the compile by
+        # naming the pull request (a read with --pr submits it).
+        result, state = self.run_repin(head_age_min=20, checks=("success", "skipped", None), fleet_verdict="none")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept #1 at cccccccccccc", result.stdout)
+        self.assertIn("asked the build fleet for #1's app compile at cccccccccccc (cmux-next/compile): none",
+                      result.stdout)
+        asks = [r for r in state.get("fleet_reads", []) if "--pr" in r]
+        self.assertEqual(len(asks), 1, state.get("fleet_reads"))
+        self.assertEqual(asks[0][asks[0].index("--pr") + 1], "1")
+        self.assertEqual(asks[0][asks[0].index("--sha") + 1], "c" * 40)
+        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+
     def test_a_young_head_under_ci_is_kept_not_moved(self):
         # 2026-11-09: #39384 was moved five times in 4.5 hours; each move
         # cancelled its checks, nothing landed, and the pin fell 359 min behind.

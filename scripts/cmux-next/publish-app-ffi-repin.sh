@@ -520,6 +520,7 @@ held_pr() {
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
   if (( failed > 0 && running > 0 )); then
     echo "kept #$number at ${previous:0:12}: pushed $age min ago (hold $hold_min min), $failed failed check(s) with $running still running; it moves once they finish or the hold ends"
+    ask_compile "$number"
     return 0
   fi
   if (( failed > 0 )); then
@@ -527,6 +528,19 @@ held_pr() {
     return 1
   fi
   echo "kept #$number at ${previous:0:12}: pushed $age min ago (hold $hold_min min), no check failed; it lands first and its merge re-pins $TAG (app-ffi-repin.yml)"
+  ask_compile "$number"
+}
+# A kept head lands only after the build fleet's app compile of it (cmux-next/compile, the last required check), and
+# that compile is never asked for again once the head is kept. 2026-11-28: release run 46198581574 kept cmux#65686 at
+# c55f0e5b ("no check failed; it lands first") while the fleet had no record of that head ("fleet compile result ...
+# none"), no land row held it, and the app FFI pin fell 125 min behind (goal fix-running-ffi-pin, bound 120). A read
+# that names the pull request submits the compile when none is recorded (scripts/ci/fleet_compile_result.py), so each
+# keep asks for it; a head already compiled or compiling answers its record and nothing runs twice.
+ask_compile() {
+  local verdict
+  verdict="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$previous" --repo "$GITHUB_REPOSITORY" --pr "$1" \
+    --wait "${REPIN_KEEP_COMPILE_WAIT_S:-20}" --no-record 10 2>/dev/null)" || verdict=none
+  echo "asked the build fleet for #$1's app compile at ${previous:0:12} (cmux-next/compile): ${verdict:-none}"
 }
 # The labels (why: at label_open_repin's call before the pin push below) go on a kept PR too: the hold exits before
 # that push, and cmux#60965 was kept from 06:59Z with neither label, so its compile sat in the background tier.
