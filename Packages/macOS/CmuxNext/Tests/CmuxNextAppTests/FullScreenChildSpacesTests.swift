@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextDaemon
 @testable import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
@@ -14,15 +15,36 @@ import Testing
 /// Real ShellWindows, their real `addChildWindow` override and the real overlay host panel. A window's full screen
 /// transition is AppKit's will/did enter and exit notifications, which a test posts to a private center for its own
 /// window with the app's transition tracker on that center (`LiveResizeWindows`, as `LiveResizePerWindowTests`); a
-/// failed one is the call the window's delegate makes (`Motion.fullScreenTransitionFailed`).
+/// failed one is a call to the window's real delegate (`WindowController`), as AppKit makes it, since AppKit posts
+/// nothing for it. A window's close is a real `close()`, whose willClose AppKit posts to the app's center, with a
+/// tracker on that center as the app's is.
 @MainActor @Suite(.serialized, .closesItsWindows) struct FullScreenChildSpacesTests {
     /// `body` runs with the app's transition tracker on a private center.
-    private func tracked(_ body: (NotificationCenter) -> Void) {
+    private func tracked(_ body: (NotificationCenter) throws -> Void) rethrows {
         let center = NotificationCenter()
         let app = LiveResizeWindows.shared
         LiveResizeWindows.shared = LiveResizeWindows(center: center)
         defer { LiveResizeWindows.shared = app }
-        body(center)
+        try body(center)
+    }
+
+    /// `body` runs with a transition tracker on the app's own center, as the app's is, so it hears what AppKit itself
+    /// posts there (a window's willClose when it closes). The test posts nothing to that center.
+    private func trackedOnTheAppsCenter(_ body: () throws -> Void) rethrows {
+        let app = LiveResizeWindows.shared
+        LiveResizeWindows.shared = LiveResizeWindows()
+        defer { LiveResizeWindows.shared = app }
+        try body()
+    }
+
+    /// A main window with its real controller, which is the window's delegate, as the app makes them
+    /// (`FullScreenTransitionTests`). The services stay alive with the controller.
+    private func mainWindowController() throws -> (WindowController, AppServices) {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"full-screen-child-spaces","workspace_key":"fscs1"}"#.utf8))
+        let controller = WindowController(state: WindowState(record: record), services: services, frame: NSRect(x: 200, y: 200, width: 1100, height: 720))
+        return (controller, services)
     }
 
     private func shellWindow() -> ShellWindow {
@@ -101,8 +123,8 @@ import Testing
         }
     }
 
-    /// Auxiliary from willEnter (before AppKit moves the window to its new Space) until didExit; a failed enter (the
-    /// delegate's `windowDidFailToEnterFullScreen`, AppKit posts nothing for it) leaves the window windowed.
+    /// Auxiliary from willEnter (before AppKit moves the window to its new Space) until didExit, entering and leaving
+    /// twice. A failed enter or exit is the window's delegate (`aFailedTransitionEndsThroughTheWindowsOwnDelegate`).
     @Test func aChildPanelFollowsItsWindowAcrossTheTransitions() {
         tracked { center in
             let window = shellWindow()
@@ -110,20 +132,103 @@ import Testing
             window.addChildWindow(child, ordered: .above)
             #expect(!auxiliary(child))
 
+            for _ in 0..<2 {
+                post(NSWindow.willEnterFullScreenNotification, window, on: center)
+                #expect(auxiliary(child), "the child must be auxiliary before AppKit moves its window into the new full screen Space")
+                post(NSWindow.didEnterFullScreenNotification, window, on: center)
+                post(NSWindow.willExitFullScreenNotification, window, on: center)
+                #expect(auxiliary(child), "the child stays with its window while it leaves")
+                post(NSWindow.didExitFullScreenNotification, window, on: center)
+                #expect(!auxiliary(child))
+            }
+            #expect(child.collectionBehavior.isSuperset(of: [.transient, .ignoresCycle]))
+            child.close()
+            window.close()
+        }
+    }
+
+    /// AppKit posts nothing for a transition it gives up on; it calls the window's delegate, the real `WindowController`
+    /// here. After a failed enter the window is windowed, so its panels cannot join a full screen Space; after a failed
+    /// exit it is still in full screen, so its panels stay with it. AppKit puts `.fullScreen` in the style mask when an
+    /// enter starts, so the mask cannot tell the two apart: each delegate method says which one failed.
+    @Test func aFailedTransitionEndsThroughTheWindowsOwnDelegate() throws {
+        try tracked { center in
+            let (controller, services) = try mainWindowController()
+            let window = try #require(controller.window)
+            let delegate: any NSWindowDelegate = controller
+            let child = panel([.fullScreenAuxiliary, .transient])
+            window.addChildWindow(child, ordered: .above)
+            #expect(!auxiliary(child))
+
             post(NSWindow.willEnterFullScreenNotification, window, on: center)
-            #expect(auxiliary(child), "the child must be auxiliary before AppKit moves its window into the new full screen Space")
-            Motion.fullScreenTransitionFailed(window)
-            #expect(!auxiliary(child), "a failed enter leaves the window windowed")
+            #expect(auxiliary(child))
+            delegate.windowDidFailToEnterFullScreen?(window)
+            #expect(!auxiliary(child), "after a failed enter a windowed window's panel can join a full screen Space")
+            #expect(!Motion.isFullScreenTransitioning(window))
 
             post(NSWindow.willEnterFullScreenNotification, window, on: center)
             post(NSWindow.didEnterFullScreenNotification, window, on: center)
             post(NSWindow.willExitFullScreenNotification, window, on: center)
-            #expect(auxiliary(child), "the child stays with its window while it leaves")
-            post(NSWindow.didExitFullScreenNotification, window, on: center)
-            #expect(!auxiliary(child))
-            #expect(child.collectionBehavior.isSuperset(of: [.transient, .ignoresCycle]))
+            delegate.windowDidFailToExitFullScreen?(window)
+            #expect(auxiliary(child), "after a failed exit the full screen window's panel cannot stay in its Space")
+            #expect(!Motion.isFullScreenTransitioning(window))
+            #expect(child.collectionBehavior.contains(.transient))
+
             child.close()
+            controller.teardown()
             window.close()
+            _ = services
+        }
+    }
+
+    /// A marked panel taken off its window (the window's real `removeChildWindow`) has its own behavior again: a panel
+    /// cmux shows on its own, as the palette with no window under it, can show over a full screen Space as before. The
+    /// next window it comes under decides again. A marked panel that never declared the behavior never gets it.
+    @Test func aChildPanelTakenOffItsWindowHasItsOwnBehaviorAgain() {
+        tracked { center in
+            let a = shellWindow(), b = shellWindow()
+            let child = panel([.fullScreenAuxiliary, .transient])
+            a.addChildWindow(child, ordered: .above)
+            #expect(!auxiliary(child))
+            a.removeChildWindow(child)
+            #expect(child.parent == nil)
+            #expect(auxiliary(child), "a panel off its windowed window kept that window's rule")
+            #expect(child.collectionBehavior.contains(.transient))
+
+            post(NSWindow.willEnterFullScreenNotification, b, on: center)
+            b.addChildWindow(child, ordered: .above)
+            #expect(auxiliary(child))
+            b.removeChildWindow(child)
+            a.addChildWindow(child, ordered: .above)
+            #expect(child.parent === a)
+            #expect(!auxiliary(child), "a panel moved from a full screen window to a windowed one kept the behavior")
+
+            let plain = panel([.transient])
+            b.addChildWindow(plain, ordered: .above)
+            #expect(!auxiliary(plain), "a panel that never declared the behavior got it in full screen")
+            b.removeChildWindow(plain)
+            #expect(!auxiliary(plain), "a panel that never declared the behavior got it off its window")
+            post(NSWindow.didEnterFullScreenNotification, b, on: center)
+            post(NSWindow.willExitFullScreenNotification, b, on: center)
+            post(NSWindow.didExitFullScreenNotification, b, on: center)
+            for window in [child, plain] { window.close() }
+            a.close()
+            b.close()
+        }
+    }
+
+    /// The panels of a window that closes (a real `close()`; AppKit posts its willClose) have their own behavior again,
+    /// so a panel that outlives its window is not left with that window's rule.
+    @Test func aClosingWindowsPanelsHaveTheirOwnBehaviorAgain() {
+        trackedOnTheAppsCenter {
+            let window = shellWindow()
+            let child = panel([.fullScreenAuxiliary, .transient])
+            window.addChildWindow(child, ordered: .above)
+            #expect(!auxiliary(child))
+            window.close()
+            #expect(auxiliary(child), "the panel of a closed window kept that window's rule")
+            #expect(child.collectionBehavior.contains(.transient))
+            child.close()
         }
     }
 
