@@ -1718,21 +1718,30 @@ export function sameShape(a: unknown, b: unknown, depth: number): boolean {
   return true;
 }
 
-/// "New since you looked" draws above the "Worked for" that holds or just precedes it, never under
-/// it: the place the person left can fall before the turn's work, inside it or at its end, and the
-/// fold draws the last two the same way, under its line. A reply or a steer between them is
-/// something the person read, so the divider stays under that.
+/// "New since you looked" draws on the "Worked for" nearest it, above that line, never under it and
+/// never between two of the person's steers (Leo, 2026-11-28, of "8 new messages" between his steered
+/// messages: "put it on/replace the worked for divider line instead of going between my prompts"):
+/// the place the person left can fall before the turn's work, inside it, at its end or between steers.
+/// The walk crosses the person's own steers either way; a reply the person read stops it, so the
+/// divider stays under that. Of two lines the nearer wins, the one below on a tie (it heads the news).
 function sinceAboveWorked(body: AcpmuxRow[]): AcpmuxRow[] {
   const at = body.findIndex((row) => row.kind === SINCE_DIVIDER);
   if (at < 0) return body;
-  let worked = at - 1;
-  for (; worked >= 0 && body[worked]!.kind !== WORKED; worked -= 1) {
-    const row = body[worked]!;
-    if ((row.kind === "user" && !isReceivedLine(row)) || (isReply(row) && !row.foldedReply)) return body;
-  }
-  if (worked < 0) return body;
-  return [...body.slice(0, worked), body[at]!, ...body.slice(worked, at), ...body.slice(at + 1)];
+  const blocks = (row: AcpmuxRow) => (isReply(row) && !row.foldedReply) || (row.kind === "user" && !isOwnSteerRow(row));
+  let before = at - 1;
+  for (; before >= 0 && body[before]!.kind !== WORKED; before -= 1) if (blocks(body[before]!)) break;
+  const hasBefore = before >= 0 && body[before]!.kind === WORKED;
+  let after = at + 1;
+  for (; after < body.length && body[after]!.kind !== WORKED; after += 1) if (blocks(body[after]!)) break;
+  const hasAfter = after < body.length && body[after]!.kind === WORKED;
+  if (hasAfter && (!hasBefore || after - at <= at - before))
+    return [...body.slice(0, at), ...body.slice(at + 1, after), body[at]!, ...body.slice(after)];
+  if (!hasBefore) return body;
+  return [...body.slice(0, before), body[at]!, ...body.slice(before, at), ...body.slice(at + 1)];
 }
+
+/// The person's own steer: a prompt they sent, not a message another agent or the harness wrote.
+const isOwnSteerRow = (row: AcpmuxRow) => row.kind === "user" && !row.incoming && !row.received && !isReceivedLine(row);
 
 /// The agent's replies and the person's own steers: what a turn draws as it ran, with no work to fold.
 const isDialogue = (row: AcpmuxRow) =>

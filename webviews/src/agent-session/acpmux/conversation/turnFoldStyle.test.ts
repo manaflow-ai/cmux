@@ -268,3 +268,27 @@ test("a background command that failed stays in sight beside the closed Worked f
   const shown = ids(drawn("claude", new Set(), rows).filter((row) => row.kind !== "turnSummary"));
   expect(shown).toEqual([`${WORKED}-p`, "bg", "a"]);
 });
+
+// Leo, 2026-11-28: "i just saw "8 new messages" settle in between two of my steered messages instead of
+// going on the closest worked for. new or old, doesn't matter, just put it on/replace the worked for
+// divider line instead of going between my prompts".
+const steer = (id: string, at: number): AcpmuxRow => ({ id, version: 1, at, kind: "user", text: id, continued: true });
+test("New since you looked never settles between two steers: it goes on the closest Worked for", () => {
+  const rows = [
+    prompt,
+    work("w1", 1_000, 2),
+    steer("s1", 10_000),
+    since,
+    steer("s2", 11_000),
+    work("w2", 20_000, 3),
+    say("a", 50_000, "Done."),
+    end,
+  ];
+  for (const folds of [new Set<string>(), opened]) {
+    const shown = turnView(rows, folds, { now: 70_000, agentFamily: "codex" });
+    const at = shown.findIndex((row) => row.kind === SINCE_DIVIDER);
+    expect(at).toBeGreaterThan(-1);
+    const next = shown[at + 1];
+    expect(next?.kind).toBe(WORKED);
+  }
+});
