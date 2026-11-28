@@ -97,16 +97,6 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                     }
                 }
             }
-            // Screenshot rig: CMUX_MOBILE_FEED_SHOT_ANSWER=<event id> allows that permission request
-            // (the answered ask keeps its time; it may fold into its chat's stack).
-            if let event = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOT_ANSWER"], !event.isEmpty {
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(1.5))
-                    guard case .permission(let request) = store.item(id: event)?.kind,
-                          let option = request.options.first(where: \.isAllow) else { return }
-                    store.respond(event, option: option)
-                }
-            }
             // Screenshot rig: CMUX_MOBILE_FEED_SHOT_FILTER=needsYou|finished|errors|all picks the filter;
             // CMUX_MOBILE_FEED_SHOT_CAUGHT_UP=1 marks every open ask done (the "All caught up" state).
             let env = ProcessInfo.processInfo.environment
