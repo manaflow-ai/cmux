@@ -2794,6 +2794,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_next_live_feed_check.py
 
+      - name: Validate the acpmux soak holds a build whose bundled daemon hangs or stalls
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_acpmux_soak.py
+
       - name: Validate a nightly-next run reads its feed back before it says published
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_published_feed_check.py

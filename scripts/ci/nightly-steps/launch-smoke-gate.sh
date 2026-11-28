@@ -19,7 +19,9 @@
 # and a cookie store with rows (fresh_home_launch_smoke.py seed_cookie_sync_home; no keychain read).
 # A normal run is about 13 s longer; a hung attempt is still cut at LAUNCH_SMOKE_ATTEMPT_SECONDS.
 #
-#   pass        exit 0.
+#   pass        exit 0, once the bundled acpmux also passed its soak (acpmux_soak.py: restarts over chats
+#               with history, every chat at once, mixed load). A soak that hangs or stalls is exit 1 (cmux#65717);
+#               one that could not run is a warning.
 #   crash       exit 1: the app launched and then exited (by itself or a crash signal; a SIGTERM is
 #               another process's kill and is cannot-run), wrote a crash report or recorded an
 #               uncaught exception, on both of two attempts (nightly_next_launch_smoke.py verdict),
@@ -155,6 +157,25 @@ if silent:
       echo "::warning title=nightly-next launch smoke::$unjudged; the app launched and the build is not held"
       printf '\nDaemon: %s. The app launched; the build is not held.\n' "$unjudged" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     fi
+    # The bundled acpmux under load, headless (acpmux_soak.py): NIGHTLY 4614691423701 launched, rendered Home and
+    # connected its daemon, and its acpmux deadlocked on the first read of any chat with an agent message after
+    # the update's restart (cmux#65717). A stall or a hung call holds the build; a soak that could not run does not.
+    soak=0
+    if [ -f "$ci/acpmux_soak.py" ]; then
+      python3 -I "$ci/acpmux_soak.py" --dmg "$dmg" --out "$dir/acpmux-soak" || soak=$?
+    else
+      soak=3
+    fi
+    case "$soak" in
+      0) printf '\nacpmux soak: pass (restarts over chats with history, every chat at once, mixed load).\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}" ;;
+      1)
+        echo "::error title=nightly-next acpmux soak::the bundled acpmux stopped answering under the soak (a hung call or a runtime stall; $dir/acpmux-soak/report.json); this build is not published"
+        printf '\nacpmux soak: **stall**. See acpmux-soak/report.json and the stack files beside it.\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+        exit 1 ;;
+      *)
+        echo "::warning title=nightly-next acpmux soak::the acpmux soak could not run (exit $soak); the build is not held"
+        printf '\nacpmux soak: could not run (exit %s); the build is not held.\n' "$soak" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" ;;
+    esac
     # A pass is exit 0, said here: without it a summary line above that could not be written (the branch's last
     # command) gave its status to the script, and a build that passed was held with no error line.
     exit 0 ;;
