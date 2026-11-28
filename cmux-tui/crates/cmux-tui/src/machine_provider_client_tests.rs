@@ -1441,12 +1441,13 @@ fn hello_refused_for_its_version_is_a_typed_version_incompatible() {
                 ),
             );
         });
-        let error = ProviderClient::connect_authenticated(
+        let Err(error) = ProviderClient::connect_authenticated(
             &socket.path,
             token("provider-secret"),
             client_descriptor(),
-        )
-        .expect_err("a version refusal must not authenticate");
+        ) else {
+            panic!("a version refusal must not authenticate");
+        };
         let ProviderClientError::VersionIncompatible(refusal, Some(message)) = &error else {
             panic!("expected the typed refusal for {code:?}, got {error:?}");
         };
@@ -1476,12 +1477,13 @@ fn a_response_from_outside_the_range_is_a_typed_version_incompatible() {
         );
         stream.write_all(line.as_bytes()).expect("write newer frame");
     });
-    let error = ProviderClient::connect_authenticated(
+    let Err(error) = ProviderClient::connect_authenticated(
         &socket.path,
         token("provider-secret"),
         client_descriptor(),
-    )
-    .expect_err("a frame from outside the range must not authenticate");
+    ) else {
+        panic!("a frame from outside the range must not authenticate");
+    };
     let ProviderClientError::VersionIncompatible(refusal, None) = &error else {
         panic!("expected the typed refusal, got {error:?}");
     };
