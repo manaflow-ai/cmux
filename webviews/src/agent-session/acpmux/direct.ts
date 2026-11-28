@@ -1622,8 +1622,10 @@ export class AcpmuxDirectClient {
   /// asks (asks.ts `pendingReader`).
   private readonly asks = new AskTracker(
     pendingReader(
-      // Read when called: the field is set before the constructor's `gitRoute`.
+      // Read when called: the field is set before the constructor's `gitRoute`. A fed client asks
+      // nothing (`fed`): `read` gives undefined, and what the tracker holds stays.
       () => this.gitRoute === "native",
+      () => this.fedMode,
       (op, params) => postNative(op, params),
       (method, params) => this.request(method, params),
     ),
@@ -7892,7 +7894,7 @@ export class AcpmuxDirectClient {
     if (!live || !drawn || this.snapshotHold) return false;
     const sessions = this.sessionEntryList();
     if (!onlyOtherChatsTicked(drawn, sessions, this.selectedSessionId)) return false;
-    if (this.askedSessions !== this.sessions) {
+    if (!this.fedMode && this.askedSessions !== this.sessions) {
       this.askedSessions = this.sessions;
       this.asks.sessions(this.sessions);
     }
@@ -12462,8 +12464,10 @@ export class AcpmuxDirectClient {
     clearTimeout(this.otherChatsDraw);
     this.otherChatsDraw = undefined;
     this.otherChatsSince = undefined;
-    // A new session list (the watch's page, a reread): chats whose counts moved are read again.
-    if (this.askedSessions !== this.sessions) {
+    // A new session list (the watch's page, a reread): chats whose counts moved are read again. Not
+    // by a fed client (a chat folded ahead, a restored tab's tail, a guest's room): it has no
+    // connection, and its empty tracker would read every listed chat's asks from the host again.
+    if (!this.fedMode && this.askedSessions !== this.sessions) {
       this.askedSessions = this.sessions;
       this.asks.sessions(this.sessions);
     }

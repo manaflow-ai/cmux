@@ -82,6 +82,7 @@ test("an ask answered in a Chief chat leaves when the host's reread (the pane's 
   };
   const read = pendingReader(
     () => true,
+    () => false,
     async (_op, params) => {
       const entries = daemon[String(params.sessionId)];
       return entries ? { pending: entries } : null;
@@ -107,6 +108,7 @@ test("an ask answered in a Chief chat leaves when the host's reread (the pane's 
   const stale = new AskTracker(
     pendingReader(
       () => true,
+      () => false,
       async () => null,
       async () => undefined,
     ),
@@ -338,6 +340,7 @@ test("in the app a chat's open requests are read through the host op, never the 
   const daemon: string[] = [];
   const read = pendingReader(
     () => true,
+    () => false,
     async (op, params) => {
       host.push(`${op}:${String(params.sessionId)}`);
       return { pending: [{ permissionId: "p1" }] };
@@ -355,6 +358,7 @@ test("in the app a chat's open requests are read through the host op, never the 
   // In mock mode (an in-page daemon, no relay) it asks the daemon itself.
   const mock = pendingReader(
     () => false,
+    () => false,
     async () => undefined,
     async (method, params) => (method === "_acpmux/info" && params.sessionId === "s1" ? { pending: [] } : undefined),
   );
@@ -363,6 +367,7 @@ test("in the app a chat's open requests are read through the host op, never the 
   expect(
     await pendingReader(
       () => true,
+      () => false,
       async () => null,
       async () => undefined,
     )("s1"),
@@ -405,4 +410,18 @@ test("a chat closed or with nothing open keeps no read number, and a stale read 
   await settle();
   expect(ids(asks)).toEqual(["new"]);
   expect(held()).toBe(0);
+});
+
+test("a fed client (a chat folded ahead, a restored tail) reads no chat's asks from the host", async () => {
+  const host: string[] = [];
+  const daemon: string[] = [];
+  const read = pendingReader(
+    () => true,
+    () => true,
+    async (op) => void host.push(op),
+    async (method) => void daemon.push(method),
+  );
+  expect(await read("s1")).toBeUndefined();
+  expect(host).toEqual([]);
+  expect(daemon).toEqual([]);
 });
