@@ -50,10 +50,6 @@ public final class TerminalModel {
     /// The terminal surface is first responder: keys go to the PTY as typed.
     public internal(set) var directTyping = false
     public internal(set) var isScrolledUp = false
-    /// The last line sent from the phone, while its row is off screen: the
-    /// top strip shows it, and a tap there scrolls back to it
-    /// (`TerminalLastSentStrip`). Nil hides the strip.
-    public internal(set) var lastSentStripText: String?
     /// Whether the screen shows the Mac's terminal; anything else draws the
     /// connecting placeholder over it.
     public internal(set) var connectionState: TerminalConnectionState
@@ -948,7 +944,6 @@ public final class TerminalModel {
         // through the mirror as before.
         let submit = ComposerSubmit(text: composerText, pressReturn: true, fullScreenApp: isTUI)
         let text = composerText
-        controller?.noteSent(text)
         composerSending = true
         let viaDaemon = sendThroughSession(
             submit,
@@ -1048,7 +1043,6 @@ public final class TerminalModel {
     @discardableResult
     public func sendVoicePrompt(_ text: String) -> Bool {
         guard connectionState.composerNotSentNotice == nil else { return false }
-        controller?.noteSent(text)
         let submit = ComposerSubmit(text: text, pressReturn: true, fullScreenApp: isTUI)
         if sendThroughSession(
             submit,
@@ -1202,7 +1196,6 @@ public final class TerminalModel {
         pendingSend = nil
         attachmentPrestager.releaseClaimed()
         let submit = ComposerSubmit(attachmentPaths: paths, text: draft, pressReturn: pressReturn)
-        if pressReturn { controller?.noteSent(draft) }
         composerSendRefused = false
         composerSending = true
         let viaDaemon = sendThroughSession(
@@ -1575,12 +1568,6 @@ public final class TerminalModel {
 
     public func scrollToBottom() {
         controller?.scrollToBottom(animated: true)
-    }
-
-    /// The top strip's tap: back to the last line sent from the phone, with
-    /// a short scroll and a brief highlight on its row.
-    public func jumpToLastSent() {
-        controller?.jumpToLastSent()
     }
 }
 

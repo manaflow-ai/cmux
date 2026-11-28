@@ -40,9 +40,6 @@ import SwiftUI
 /// - `stills`: what a tab card's picture draws for math, a running tool's spinner and a menu, A (the
 ///   app's), B and C, each through `ImageRenderer` (`StillPictureGallery`).
 /// - `keybar`: the terminal key row's layouts, A (the default), B and C (`TerminalKeyBarGallery`).
-/// - `lastsent`: the terminal's top strip back to the last line sent (Leo 2026-11-23: "click (tap)
-///   the top bit of the terminal in phone to jump to that last sent bit"): A, the pill the page
-///   shows; B, a full-width bar; C, the top edge alone (`TerminalLastSentGallery`).
 /// - `favicons`: browser tab cards with no picture: today's globe, then the site monogram (A, Settings
 ///   → Advanced → Site Monograms on Tab Cards) and the variants it was picked from, B and C.
 /// - `quiet-before`, `quiet-a`, `quiet-b`, `quiet-c`: the places that said "Updating…" over rows
@@ -140,8 +137,6 @@ public struct RecoveryGalleryRoot: View {
                         CmuxMobileMacTheme.shared.matchesMac = true
                         CmuxMobileMacTheme.shared.apply(fixture, chatWallpaper: nil)
                     }
-            case "lastsent":
-                TerminalLastSentGallery()
             case "favicons":
                 SiteMonogramGallery()
             case "agentmark":

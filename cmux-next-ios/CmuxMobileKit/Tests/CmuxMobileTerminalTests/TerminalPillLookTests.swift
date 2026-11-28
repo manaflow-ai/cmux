@@ -5,9 +5,9 @@ import Testing
 import UIKit
 @testable import CmuxMobileTerminal
 
-/// The terminal's Jump to bottom and jump-to-last-sent pills take the terminal theme (Leo,
-/// 2026-11-24: "the jump to bottom and jump to top buttons in terminal on ios have not been
-/// themed"): a light Mac theme draws a light pill with dark text, not the old fixed dark gray.
+/// The terminal's Jump to bottom pill takes the terminal theme (Leo, 2026-11-24: "the jump to
+/// bottom and jump to top buttons in terminal on ios have not been themed"): a light Mac theme
+/// draws a light pill with dark text, not the old fixed dark gray.
 @MainActor
 @Suite struct TerminalPillLookTests {
     static func rgb(_ color: Color) -> (Int, Int, Int) {

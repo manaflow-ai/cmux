@@ -79,6 +79,57 @@ final class TerminalJumpToBottomUITests: XCTestCase {
         XCTAssertFalse(jump.exists, "a drag beside the pill scrolls the page to the bottom (was a dead zone)")
     }
 
+    /// Leo, 2026-11-23: "having that click not also register as me somehow
+    /// tapping into that chat box of the terminal". Neither the tap on the
+    /// pill nor a second tap where it was focuses the terminal or the
+    /// composer, and neither does a near miss just above the pill.
+    @MainActor
+    func testJumpToBottomTapNeverFocusesComposerOrTerminal() throws {
+        let app = launch()
+        let jump = app.buttons["terminal.jumpToBottom"]
+        let field = app.textViews["terminal.composer.field"]
+        XCTAssertTrue(scrollUp(app, until: jump), "scrolled up: Jump to bottom shows\n\(app.debugDescription)")
+        let spot = jump.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        attach(app, "pill-before-tap")
+        spot.tap()
+        // A second tap where the pill was, as a person does when the first felt missed.
+        spot.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5), "the tap went to the bottom")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard: neither tap went into the terminal or the composer")
+        XCTAssertNotEqual(field.value(forKey: "hasKeyboardFocus") as? Bool, true, "the composer did not take the focus")
+        attach(app, "after-double-tap")
+
+        // A near miss just above the pill is not a tap into the terminal either.
+        XCTAssertTrue(scrollUp(app, until: jump), "scrolled up again")
+        jump.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -8)).tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a near miss above the pill shows no keyboard")
+        XCTAssertNotEqual(field.value(forKey: "hasKeyboardFocus") as? Bool, true, "a near miss does not focus the composer")
+    }
+
+    /// Leo, 2026-11-23: "theres also these weird dead zones in the jump to
+    /// bottom in terminal". Every part of the drawn pill takes the tap: its
+    /// four corners (3 pt in) and its middle each go to the bottom.
+    @MainActor
+    func testEveryPartOfTheDrawnPillJumps() throws {
+        let app = launch()
+        let jump = app.buttons["terminal.jumpToBottom"]
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        XCTAssertTrue(scrollUp(app, until: jump), "scrolled up: Jump to bottom shows")
+        let pill = Self.visiblePill(in: jump.frame).insetBy(dx: 3, dy: 3)
+        let spots = [("top left", CGPoint(x: pill.minX, y: pill.minY)), ("top right", CGPoint(x: pill.maxX, y: pill.minY)),
+                     ("middle", CGPoint(x: pill.midX, y: pill.midY)),
+                     ("bottom left", CGPoint(x: pill.minX, y: pill.maxY)), ("bottom right", CGPoint(x: pill.maxX, y: pill.maxY))]
+        for (name, spot) in spots {
+            if !jump.exists { XCTAssertTrue(scrollUp(app, until: jump), "scrolled up again for the \(name)") }
+            origin.withOffset(CGVector(dx: spot.x, dy: spot.y)).tap()
+            XCTAssertTrue(jump.waitForNonExistence(timeout: 4), "a tap on the pill's \(name) (\(spot)) went to the bottom: no dead zone")
+            Thread.sleep(forTimeInterval: 0.7)
+            XCTAssertFalse(app.keyboards.firstMatch.exists, "the \(name) tap showed no keyboard")
+        }
+    }
+
     /// Keyboard up, the stack rides the keyboard: the pill stays above the
     /// key row, centered.
     @MainActor
@@ -315,6 +366,12 @@ final class TerminalJumpToBottomUITests: XCTestCase {
             if target.waitForExistence(timeout: 1) { return true }
         }
         return false
+    }
+
+    /// The pill as drawn inside its tap target (`TerminalJumpToBottomRow`:
+    /// `hitSlop` 28 pt each side, 28 pt tall, 8 pt above the target's bottom).
+    private static func visiblePill(in target: CGRect) -> CGRect {
+        CGRect(x: target.minX + 28, y: target.maxY - 8 - 28, width: target.width - 56, height: 28)
     }
 
     @MainActor
