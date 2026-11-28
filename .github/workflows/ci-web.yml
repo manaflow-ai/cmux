@@ -291,8 +291,16 @@ jobs:
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CI_REACT_APPS_FLEET: ${{ vars.CI_REACT_APPS_FLEET || '1' }}
           CI_REACT_APPS_FLEET_AUDIT: ${{ vars.CI_REACT_APPS_FLEET_AUDIT || '16' }}
+          # A post-merge batch (a dispatch with no `only`) runs shard 1 and half of shards 2..N, alternating by run
+          # number, so two consecutive batches cover every shard. 24 h to 2026-11-28 23Z: the batch's react-apps-check
+          # cost 2.44 runner-min per merged PR (130 shard jobs, 118 red); every shard hit CMUX_WEB_TEST_STOP_AT with
+          # its dev server files not run, so no batch reached a verdict (run 46181076635 shard 5: 51 files not run).
+          # A probe (`only` set) still runs the shard it names. CI_BATCH_REACT_HALF=0 runs every shard again.
+          CI_BATCH_REACT_HALF: ${{ vars.CI_BATCH_REACT_HALF || '1' }}
+          CALL_ONLY: ${{ inputs.only }}
         run: |
           picked=""
+          halved=""
           class_file="$RUNNER_TEMP/webviews-durations/pr-shard-class"
           rm -f "$class_file"
           # A full-ci (land-tier) head into feat-cmux-next picks too: its post-merge batch runs every shard and
@@ -315,6 +323,13 @@ jobs:
             picked="$(python3 scripts/ci/webviews_pr_shards.py --all --count "$REACT_APPS_SHARDS" --class-out "$class_file" \
               --full-why "$why" --summary "$summary")"
           fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -z "$CALL_ONLY" ] && [ "$CI_BATCH_REACT_HALF" != 0 ]; then
+            halved="$(python3 scripts/ci/webviews_batch_half.py --run-number "$GITHUB_RUN_NUMBER" --matrix "$picked")" || halved=""
+            if [ -n "$halved" ]; then
+              picked="$halved"
+              echo "Post-merge batch: shard 1 and the shards of parity $((GITHUB_RUN_NUMBER % 2)) (CI_BATCH_REACT_HALF=0 runs every shard)." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           echo "react-apps-check shards: $picked"
           echo "matrix=$picked" >> "$GITHUB_OUTPUT"
           echo "class=$(cat "$class_file" 2>/dev/null)" >> "$GITHUB_OUTPUT"
@@ -325,7 +340,7 @@ jobs:
           # than every shard; any failure leaves no list, and the early job keeps its whole affected list.
           rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
           shards="$(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); print(",".join(str(e["shard"]) for e in m) if len(m) < int(sys.argv[2]) else "")' "$picked" "$REACT_APPS_SHARDS")" || shards=""
-          if [ -n "$shards" ]; then
+          if [ -n "$shards" ] && [ -z "$halved" ]; then
             timeout 150 python3 scripts/ci/webviews_pr_shards.py --base HEAD^1 --head HEAD --count "$REACT_APPS_SHARDS" --files-of "$shards" \
               --direct-in "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" > "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" &&
               mv "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" "$RUNNER_TEMP/webviews-durations/pr-shard-files" ||
