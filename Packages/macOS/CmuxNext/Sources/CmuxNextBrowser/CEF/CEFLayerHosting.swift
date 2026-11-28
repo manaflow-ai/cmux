@@ -103,8 +103,8 @@ final class CEFLayerHosting {
     /// The first fork version with `cmux_browser_resize_fence` (API 32) on the Chromium 157 line: version 33 shipped
     /// there without 32, so a check for 32 would pass an engine that lacks it (the fork's CMUX-API.md).
     static let resizeFenceForkAPI: Int32 = 34
-    /// `CMUX_CEF_RESIZE_FENCE=0` keeps the fence off with an engine that has it (an A/B run on one engine).
-    nonisolated static let resizeFenceAllowed = ProcessInfo.processInfo.environment["CMUX_CEF_RESIZE_FENCE"] != "0"
+    /// Off: no resize waits on a page (``ResizeNeverWaitsTests``); `CMUX_CEF_RESIZE_FENCE=1` is a measured arm.
+    nonisolated static let resizeFenceAllowed = ProcessInfo.processInfo.environment["CMUX_CEF_RESIZE_FENCE"] == "1"
     /// The GPU's deadline for a page's frame at its new size, in ms (`CMUX_CEF_RESIZE_FENCE_MS`); 0 takes one refresh of
     /// the fastest display, at least 8 ms. The window's commit waits at most this and one refresh more, in the render
     /// server, never on the main thread.
@@ -144,8 +144,8 @@ final class CEFLayerHosting {
     private var pending = Pending.none
     private let isEnabled: () -> Bool
     private let schedule: Scheduler
-    /// The open window fences of this turn (``CEFRuntime/resizeFences``; tests pass their own).
-    private let resizeFences: CEFResizeFences
+    /// This turn's window fences (``CEFRuntime/resizeFences``) and whether resizes join them (``resizeFenceAllowed``).
+    private let resizeFences: CEFResizeFences, joinsFences: Bool
     private let makePage: (CGRect) -> CEFHostedPageView
     private let resizeDeadlineMs: () -> Int32
     private let liveResizeDeadlineMs: () -> Int32
@@ -223,8 +223,8 @@ final class CEFLayerHosting {
          holdsFocus: (() -> Bool)? = nil,
          afterCommit: @escaping Scheduler = { AfterFrameCommit().run($0) },
          afterFrameShown: Scheduler? = nil,
-         resizeFences: CEFResizeFences? = nil) {
-        self.resizeFences = resizeFences ?? CEFRuntime.shared.resizeFences
+         resizeFences: CEFResizeFences? = nil, joinsFences: Bool = CEFLayerHosting.resizeFenceAllowed) {
+        (self.resizeFences, self.joinsFences) = (resizeFences ?? CEFRuntime.shared.resizeFences, joinsFences)
         self.holdsFocus = holdsFocus ?? { false }
         self.afterCommit = afterCommit
         self.afterFrameShown = afterFrameShown
@@ -397,7 +397,7 @@ final class CEFLayerHosting {
     func pageViewResized() { // perf-hot: 0.05ms cef-geometry (each hosted page, each motion frame)
         // A detached page (``isDetached``: headless, off screen, in a divider drag) has no frame to present to the window's
         // fence, so joining it only costs the fence its whole deadline (nightly c6ff12463: 18 joins, 18 misses).
-        guard !isDetached, inPaneDrag ? !fenceMissedInDrag : commitResizeOwed, page != nil, let browser,
+        guard joinsFences, !isDetached, inPaneDrag ? !fenceMissedInDrag : commitResizeOwed, page != nil, let browser,
               let resizeFence = fork?.resizeFence,
               let view, let window = view.window, let layer = view.layer else { return }
         let start = CEFTrackerStats.now()
@@ -439,7 +439,7 @@ final class CEFLayerHosting {
 
     /// Whether a resize of the view can join the window's resize fence (``pageViewResized()``): the page is hosted, in a
     /// page window with a live browser, on an engine with the fence (fork API ``resizeFenceForkAPI``).
-    var joinsResizeFence: Bool { page != nil && browser != nil && fork?.resizeFence != nil }
+    var joinsResizeFence: Bool { joinsFences && page != nil && browser != nil && fork?.resizeFence != nil }
 
     /// The fork's tracker read the host view (`-cmuxClipPath`): it is attached
     /// to the page window now, so a refused request may succeed.
