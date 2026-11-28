@@ -197,7 +197,7 @@ import { liveToolOutput } from "./liveToolOutput";
 import { liveThought } from "./liveThought";
 import { remoteComposer } from "./remoteEditing";
 import { type ComposerHandle, type ComposerRelay, type ComposerWake } from "./Composer";
-import { takeExternalInto } from "./composer/externalAttach";
+import { noteStartRefused, takeExternalInto } from "./composer/externalAttach";
 import {
   FolderContinuation,
   folderContinuationRequest,
@@ -6894,6 +6894,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           // A prompt kept as its own failed row or in the transcript stays there; one a harness switch
           // handed back is in the composer already.
           if (keptInChat(error) || (error as { handedBack?: unknown } | null)?.handedBack === true) return;
+          noteStartRefused(error);
           if (composerHandle.current) composerHandle.current.restore(text, attachments);
           else heldBack.current = [...(heldBack.current ?? []), { text, attachments }];
         },
@@ -9592,6 +9593,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           if (!isCurrent()) return;
           if (!asks) return;
           if (folder) setProjectDraft(folder);
+          noteStartRefused(error);
           // Back in the chat composer ahead of anything typed there while the start was out, never
           // in its place (Composer `restore`); a composer not mounted yet gets it when it mounts.
           if (composerHandle.current) composerHandle.current.restore(text, attachments);
