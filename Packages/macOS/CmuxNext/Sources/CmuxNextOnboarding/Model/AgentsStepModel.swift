@@ -126,14 +126,16 @@ public final class AgentsStepModel {
         refresh(recheck: false)
     }
 
-    /// Reads the agents again (`recheck`: acpmux checks each sign-in again). The newest read wins.
-    public func refresh(recheck: Bool) {
+    /// Reads the agents again (`recheck`: acpmux checks each sign-in again; `reload`: acpmux first looks for the CLIs
+    /// again, for an install made outside cmux). The newest read wins.
+    public func refresh(recheck: Bool, reload: Bool = false) {
         read?.cancel()
         generation += 1
         let mine = generation
         loading = true
         // task-owner: one acpmux read for the shown step; a newer read or stop() cancels it.
         read = Task { [weak self, source] in
+            if reload { await source?.reloadAgents() }
             let fresh = await source?.agentSignIns(recheck: recheck) ?? []
             guard let self, !Task.isCancelled, mine == generation else { return }
             show(fresh)
@@ -147,7 +149,18 @@ public final class AgentsStepModel {
                 signInAfterRead = nil
                 signIn(id, even: true)
             }
+            readFolderChangeSeenDuringRead()
         }
+    }
+
+    /// A watched folder changed while a read was in flight; read again once it lands.
+    @ObservationIgnored private var folderChangedDuringRead = false
+
+    private func readFolderChangeSeenDuringRead() {
+        guard folderChangedDuringRead else { return }
+        folderChangedDuringRead = false
+        // The read just shown found the agent (the watch ended with it): nothing is waiting to be installed.
+        if installWatch != nil { installFolderChanged() }
     }
 
     /// The install whose read has not landed yet: the next read that lands (the install's own, or one
@@ -179,11 +192,12 @@ public final class AgentsStepModel {
         }
     }
 
-    /// A watched folder changed: one read at a time (a burst of writes, such as an installer's or Homebrew's, is
-    /// one read, not one per entry).
+    /// A watched folder changed: acpmux looks for the CLIs again, then the agents are read. One read at a time: a
+    /// change during a read is read once after it (a burst of writes, such as an installer's or Homebrew's, is one
+    /// more read, not one per entry, and not none).
     func installFolderChanged() {
-        guard !loading else { return }
-        refresh(recheck: true)
+        guard !loading else { return folderChangedDuringRead = true }
+        refresh(recheck: true, reload: true)
     }
 
     /// Sign In from outside the card (a signed-out Chief turn's card, first-run findings N5): the login runs now when
@@ -265,6 +279,7 @@ public final class AgentsStepModel {
             loading = false
             loaded = true
             finishInstall()
+            readFolderChangeSeenDuringRead()
         }
     }
 
@@ -273,6 +288,7 @@ public final class AgentsStepModel {
         read = nil
         installWatch = nil
         signInAfterRead = nil
+        folderChangedDuringRead = false
         loading = false
     }
 }

@@ -336,7 +336,7 @@ import Testing
         #expect(source.reads.count > reads, "the install was read with no click and no focus")
         #expect(provider.state["agents"]?.arrayValue?.first?["state"] == "signedOut", "Install became Sign In")
         #expect(setup.needsChiefAgent, "signed out still needs the card")
-        #expect(source.reloads == 1, "acpmux looked for the CLIs again before the read")
+        #expect(source.reloads >= 1, "acpmux looked for the CLIs again before the read")
     }
 
     /// An install that lands while a read is in flight (the installer writes during the card's own first read, or
