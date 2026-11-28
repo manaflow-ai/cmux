@@ -30,9 +30,9 @@ fn output_moves_the_deadline_without_a_wakeup() {
     assert!(tracker.due(start, IDLE_MS, &[view("t", false, 0, None)]).is_empty());
     let printed = start + 10 * MIN_MS;
     // The pass at the first deadline reads the newer output and sleeps until its deadline.
-    assert!(tracker
-        .due(start + IDLE_MS, IDLE_MS, &[view("t", false, 0, Some(printed))])
-        .is_empty());
+    assert!(
+        tracker.due(start + IDLE_MS, IDLE_MS, &[view("t", false, 0, Some(printed))]).is_empty()
+    );
     assert_eq!(tracker.next_deadline_ms(IDLE_MS), Some(printed + IDLE_MS));
     assert_eq!(
         tracker.due(printed + IDLE_MS, IDLE_MS, &[view("t", false, 0, Some(printed))]),

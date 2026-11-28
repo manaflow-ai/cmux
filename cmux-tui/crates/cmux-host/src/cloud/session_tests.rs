@@ -324,7 +324,7 @@ fn acp_from(daemon: &str, turns: u64) -> String {
 #[test]
 fn activity_turn_end_needs_every_daemons_promise() {
     use super::super::wire::{
-        ACTIVITY_CAPABILITY, ACTIVITY_TURNS_CAPABILITY, ACTIVITY_TURN_END_CAPABILITY,
+        ACTIVITY_CAPABILITY, ACTIVITY_TURN_END_CAPABILITY, ACTIVITY_TURNS_CAPABILITY,
     };
     let new = |daemon: &str, turns: u64| {
         json!({"acp_activity": {"turns": turns, "daemon": daemon, "turn_end": 1}}).to_string()

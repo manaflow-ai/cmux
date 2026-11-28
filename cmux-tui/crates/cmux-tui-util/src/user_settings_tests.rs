@@ -1,5 +1,5 @@
-use super::resume_agents_from_config_text as resume_agents;
 use super::NewWorkspacePlacement as Placement;
+use super::resume_agents_from_config_text as resume_agents;
 
 #[test]
 fn agents_resume_after_restart_unless_the_file_says_no() {
@@ -70,8 +70,8 @@ fn an_agent_switched_off_gets_no_cmux_tools_under_a_yes() {
 
 #[test]
 fn ultra_is_auto_unless_the_file_says_otherwise() {
-    use super::ultra_from_config_text as ultra;
     use super::UltraConnection::{Always, Auto, Off};
+    use super::ultra_from_config_text as ultra;
     assert_eq!(ultra(""), Auto);
     assert_eq!(ultra("{}"), Auto);
     assert_eq!(ultra(r#"{"remote": {"endSharingOnQuit": true}}"#), Auto);
@@ -91,8 +91,8 @@ fn ultra_is_auto_unless_the_file_says_otherwise() {
 
 #[test]
 fn tailnet_carrier_is_off_unless_the_file_names_direct_only_or_on() {
-    use super::tailnet_carrier_from_config_text as carrier;
     use super::TailnetCarrier::{DirectOnly, Off, On};
+    use super::tailnet_carrier_from_config_text as carrier;
     assert_eq!(carrier(""), Off, "no file: the default");
     assert_eq!(carrier("{}"), Off, "no key: the default");
     assert_eq!(carrier(r#"{"transport":{"tailnetCarrier":"direct-only"}}"#), DirectOnly);

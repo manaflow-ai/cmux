@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use super::*;
 use crate::attachment::OutboundQueue;
 use crate::forward::{
-    OutboundQueueError, CLOSE_OVERLOADED, MAX_OUTBOUND_QUEUE_BYTES, MAX_OUTBOUND_QUEUE_FRAMES,
+    CLOSE_OVERLOADED, MAX_OUTBOUND_QUEUE_BYTES, MAX_OUTBOUND_QUEUE_FRAMES, OutboundQueueError,
 };
 
 fn joined(slot: &str, circuit: &CircuitId) -> CircuitAttachment {
