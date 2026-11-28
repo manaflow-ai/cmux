@@ -215,7 +215,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         .scrollIndicators(.hidden)
         .trailingOverflowFade(width: 32)
         .padding(.vertical, 2)
-        .cmuxMobileSensoryFeedback(.selection, trigger: store.filter)
+        .sensoryFeedback(.selection, trigger: store.filter)
     }
 
     private func refreshErrorRow(_ message: String) -> some View {

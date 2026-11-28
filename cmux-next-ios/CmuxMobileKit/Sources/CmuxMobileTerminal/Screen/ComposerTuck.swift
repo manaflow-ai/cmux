@@ -14,7 +14,7 @@ import Foundation
 public enum ComposerTuck: String, CaseIterable, Sendable {
     /// Only the key row tucks; the harness's rows stay.
     case keys
-    /// Only the harness's status rows tuck; the key row stays over the keyboard.
+    /// Only the harness's status rows tuck; the key row stays.
     case chrome
     /// Both (the default).
     case both

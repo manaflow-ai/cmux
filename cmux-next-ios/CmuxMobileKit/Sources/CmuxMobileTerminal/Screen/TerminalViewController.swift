@@ -452,7 +452,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var lastGapOffsetY: CGFloat?
     private var resizeSettle = TerminalResizeSettle()
     private var settleTask: Task<Void, Never>?
-    /// The key row is folded (keyboard down, or Hide Toolbar): its height is 0.
+    /// Hide Toolbar, or the composer in use (`ComposerTuck`): the key row's height is 0.
     private var keyRowCollapsed: NSLayoutConstraint!
     /// The composer is closed or hidden: its height is 0.
     private var composerCollapsed: NSLayoutConstraint!
@@ -1744,9 +1744,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The terminal or the composer gained or lost focus.
     func inputFocusChanged() {
-        // The key row follows the soft keyboard (`keyRowFollowsKeyboard`), and tucks while the
-        // composer is in use (`ComposerTuck`): measured now, applied by the keyboard's own
-        // animation when it comes with one.
+        // The key row shows with or without focus (classic), and tucks while the composer is in
+        // use (`ComposerTuck`): measured now, applied by the keyboard's own animation when it
+        // comes with one.
         let inUse = model.composerFocused || (!model.composerText.isEmpty && !model.surfaceFocused)
         guard inUse != dock.composerInUse else { return }
         let showedKeyRow = dock.showsKeyRow
@@ -1798,14 +1798,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let shown = pageRows - (harnessChromeRows - tuckedRows)
         tuckProbe.accessibilityValue = "inUse=\(dock.composerInUse) prompt=\(dock.harnessPrompt) keys=\(dock.showsKeyRow) chrome=\(harnessChromeRows) tucked=\(tuckedRows) conversation=\(shown)"
         #endif
-    }
-
-    /// The key row rides the soft keyboard (`TerminalDockVisibility.showsKeyRow`):
-    /// when a keyboard notification changed whether it shows, its slot opens
-    /// or closes with the keyboard's movement, with no extra fade.
-    private func keyRowFollowsKeyboard(showedKeyRow: Bool) {
-        guard dock.showsKeyRow != showedKeyRow else { return }
-        dockChanged(fadesInKeyRow: false)
     }
 
     /// The model's composer or Hide Toolbar state changed: fold or unfold the
@@ -2920,7 +2912,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
             if model.isTUI { finder.rowsReplaced() }
         case .bell:
-            CmuxMobileTheme.standard.haptics.impact(.light, intensity: 1)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
     }
 
@@ -4879,10 +4871,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // In this app's points (an iPhone app on an iPad gets the iPad's keyboard in iPad points).
         let frame = keyboardDock.keyboardFrame(notified: notified, showing: true)
         let screen = view.window?.screen.bounds ?? UIScreen.main.bounds
-        let showedKeyRow = dock.showsKeyRow
         dock.keyboardWillShow(visibleHeight: max(0, screen.intersection(frame).height))
         setKeyBar(visible: dock.softKeyboard == .shown, note: note)
-        keyRowFollowsKeyboard(showedKeyRow: showedKeyRow)
         measured("keyboard-will") { keyboardWillMove(note) }
     }
 
@@ -4892,10 +4882,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willHide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         startKeyboardProbe(showing: false)
         #endif
-        let showedKeyRow = dock.showsKeyRow
         dock.keyboardWillHide()
         setKeyBar(visible: false, note: note)
-        keyRowFollowsKeyboard(showedKeyRow: showedKeyRow)
         measured("keyboard-will") { keyboardWillMove(note) }
     }
 
@@ -4930,10 +4918,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// hide): the dock's guide is already back at rest; the key row's
     /// keyboard glyph, a TUI's rows and the saved frame follow as after a hide.
     private func keyboardDropped() {
-        let showedKeyRow = dock.showsKeyRow
         dock.keyboardWillHide()
         dock.keyboardDidHide()
-        keyRowFollowsKeyboard(showedKeyRow: showedKeyRow)
         if model.keyboardVisible { model.keyboardVisible = false }
         // As keyboardDidHide: output held while the keyboard moved goes out.
         keyboardStopped()

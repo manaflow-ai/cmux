@@ -82,7 +82,7 @@ Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSI
 | Row | What broke | Root PR | Fix | Flow | Catching test | Would `cmux ios verify` have caught it |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Terminal stuck on its skeleton at first attach | cmux#53596 | cmux#56970 | terminal-first-attach | AttachWaitsForTheLinkTests, TerminalAttachFirstFrameUITests | yes |
-| 2 | Key row floats over terminal text when the keyboard shows or hides | cmux#53325 | cmux#56673, cmux#56712 (Aziz) | terminal-key-row-layout | TerminalKeyRowOnDemandUITests (now asserts the row sits on the keyboard), TerminalComposerDockUITests | yes |
+| 2 | Key row floats over terminal text when the keyboard shows or hides | cmux#53325 | cmux#56673, cmux#56712 (Aziz); 2026-11-28 Aziz undid #53325 and #56673, the row shows keyboard up or down again | terminal-key-row-layout | TerminalDockVisibilityTests, TerminalComposerDockUITests, TerminalDockInsetUITests | yes |
 | 3 | Workspace row stays highlighted after going back | cmux#53590 | cmux#56970; Aziz's cmux#57347 is a different design, Aziz decides | workspace-row-selection-clears | WorkspaceRowSelectionClearsUITests | yes |
 | 4 | App and kit tests stop compiling (7 cross-PR breaks) | several | cmux#55399 | compile-app-and-tests | build-for-testing on the merged tree | yes, base merged first |
 | 5 | UITests target, CmuxMobileLive and mobile-link Rust stop building | cmux#53596, #53746, #50638 x #54075 | cmux#55664, #55655 | compile-app-and-tests | build-for-testing, `cargo check -p cmux-mobile-link` | yes, base merged first |

@@ -7,7 +7,7 @@ tui and the weird little action buttons above the composer is a worthwhile endea
 
 - **In use:** the composer has focus, or it holds a draft while the terminal does not have focus.
 - **What tucks while it is in use:**
-  - The key row over the keyboard.
+  - The key row above the composer.
   - The rows at the bottom of a coding harness's screen that only repeat what the composer already shows:
     - the harness's own input box (its rules and its empty `❯`/`›` line);
     - its footer hints (`? for shortcuts`, the permission mode, the model and cwd);
@@ -44,7 +44,7 @@ rows, so the harness's rows slide under the composer and the keyboard. It happen
 | Variant | Key row | Harness rows | Note |
 |---|---|---|---|
 | `keys` | tucks | stay | The smallest change. The harness's own box still shows under the phone's composer. |
-| `chrome` | stays | tuck | The keys stay over the keyboard while composing; the conversation gets the rows. |
+| `chrome` | stays | tuck | The keys stay above the composer while composing; the conversation gets the rows. |
 | `both` (ships) | tucks | tuck | What Leo named: both swathes go, and both come back on a tap or a question. |
 
 `both` ships: it is the only variant that does both things the ask names. The screenshots of all

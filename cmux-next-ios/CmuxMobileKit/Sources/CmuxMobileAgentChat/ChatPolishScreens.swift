@@ -66,7 +66,7 @@ struct SessionInfoScreen: View {
         }
         .navigationTitle("Session Info")
         .navigationBarTitleDisplayMode(.inline)
-        .cmuxMobileSensoryFeedback(.success, trigger: copied)
+        .sensoryFeedback(.success, trigger: copied)
         .task { await reload() }
         .refreshable { await reload() }
         .chatDemoReceiver(store: store, surface: surface)
@@ -299,7 +299,7 @@ struct EventInspectorScreen: View {
             }
         }
         .searchable(text: $filter, prompt: "Filter")
-        .cmuxMobileSensoryFeedback(.success, trigger: copied)
+        .sensoryFeedback(.success, trigger: copied)
         .navigationTitle("Event Inspector")
         .navigationBarTitleDisplayMode(.inline)
     }

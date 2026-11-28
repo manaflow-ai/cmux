@@ -53,7 +53,7 @@ final class TerminalComposerBarUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 30), "composer field\n\(app.debugDescription)")
         Thread.sleep(forTimeInterval: 1.5)
 
-        // Keyboard down: the key row is away (#53325, it rides the keyboard).
+        // Keyboard down, empty.
         shoot(app, "\(look)-kbd-down-empty")
 
         // Keyboard up, empty: the row at its start, middle and end.

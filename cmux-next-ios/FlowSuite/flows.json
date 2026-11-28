@@ -55,10 +55,10 @@
     },
     {
       "id": "terminal-key-row-layout",
-      "title": "The terminal key row shows only with the keyboard, sits over it and above the composer, never over terminal text",
+      "title": "The terminal key row shows keyboard up or down, sits above the composer and over the keyboard, never over terminal text",
       "source": ["regression:2"],
-      "kit": [],
-      "ui": ["TerminalKeyRowOnDemandUITests", "TerminalComposerDockUITests"],
+      "kit": ["CmuxMobileTerminalTests/TerminalDockVisibilityTests"],
+      "ui": ["TerminalComposerDockUITests", "TerminalDockInsetUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "Packages/iOS/CmuxTabsKit/**"

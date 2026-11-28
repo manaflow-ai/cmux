@@ -28,13 +28,12 @@ public struct KeyBarClipping: Sendable {
     }
 }
 
-/// What the bottom dock shows. The key row is on demand: it rides the soft
-/// keyboard, as an iOS input accessory row does (Blink, Termius, the system
-/// keyboard's own bars), and is gone while the keyboard is down or a hardware
-/// keyboard replaced it. It used to show keyboard up or down (classic's dock;
-/// Leo, 2026-11-23: "why are those things always showing?"). The composer is
-/// open by default and can be closed with the compose key; Hide Toolbar takes
-/// both away (and the keyboard) until the next terminal tap.
+/// What the bottom dock shows (classic cmux iOS's dock): the key row is
+/// always there, keyboard up or down, except while the composer is in use
+/// (`ComposerTuck`); the composer is open by default and can
+/// be closed with the compose key; Hide Toolbar takes both away (and the
+/// keyboard) until the next terminal tap. The soft keyboard is tracked for the
+/// keyboard key's glyph: a hardware keyboard leaves none.
 public struct TerminalDockVisibility: Equatable, Sendable {
     /// The soft keyboard as its notifications last described it.
     public enum SoftKeyboard: Equatable, Sendable {
@@ -67,11 +66,11 @@ public struct TerminalDockVisibility: Equatable, Sendable {
         self.tuck = tuck
     }
 
-    /// Only over a docked soft keyboard: tapping the terminal raises the
-    /// keyboard and the row with it. While the composer is in use the row
-    /// tucks away (`ComposerTuck`), unless the harness asks a question.
+    /// Keyboard up or down (classic): only Hide Toolbar takes it away. While
+    /// the composer is in use the row tucks away (`ComposerTuck`), unless the
+    /// harness asks a question.
     public var showsKeyRow: Bool {
-        !chromeHidden && softKeyboard == .shown && !(tuck.tucksKeys && composerInUse && !harnessPrompt)
+        !chromeHidden && !(tuck.tucksKeys && composerInUse && !harnessPrompt)
     }
 
     /// Whether the harness's status rows tuck under the composer.
@@ -124,15 +123,16 @@ public struct ComposerDockState: Equatable, Sendable {
     }
 }
 
-/// The dock's metrics: classic's 28 pt key row of keys that hug their labels
-/// (glyph keys 32 pt wide) 4 pt apart. The composer's controls are 40 pt circles
-/// beside a field whose one line is 40 pt tall, with a 28 pt send circle inside
-/// it; 12 pt side insets. The stack rests 8 pt above the keyboard or the safe
-/// area. Plain numbers here, so the macOS test leg runs them.
+/// The dock's metrics (classic cmux iOS): a 28 pt key row of keys that hug
+/// their labels (glyph keys exactly 32 pt) 4 pt apart, 8 pt above the
+/// composer. The composer's controls are 40 pt circles beside a field whose one
+/// line is 40 pt tall, with a 28 pt send circle inside it; 12 pt side insets.
+/// The stack rests 8 pt above the keyboard or the safe area.
+/// Plain numbers here, so the macOS test leg runs them.
 public struct TerminalDockMetrics: Sendable {
-    public static let keyRowHeight: CGFloat = 44
-    public static let keySpacing: CGFloat = 6
-    public static let minKeyWidth: CGFloat = 44
+    public static let keyRowHeight: CGFloat = 28
+    public static let keySpacing: CGFloat = 4
+    public static let minKeyWidth: CGFloat = 32
     /// Between the key row and the composer.
     public static let keyRowGap: CGFloat = 8
     public static let horizontalInset: CGFloat = 12
@@ -162,12 +162,19 @@ public struct TerminalDockMetrics: Sendable {
         max(Self.control, (lineHeight + 2 * (Self.textInset + Self.fieldPadding)).rounded(.up))
     }
 
-    /// The whole stack at rest (the keyboard down): the one-line composer.
-    /// The key row shows only over the keyboard, so it is never part of the
-    /// rest the PTY's rows are measured against; counting it would resize the
-    /// PTY each time the keyboard came or went.
+    /// The whole stack at rest (key row, gap, one-line composer), as shown.
+    /// At rest the composer is not in use, so the key row's tuck while
+    /// composing (`ComposerTuck`) never resizes the PTY.
     public func restingStackHeight(lineHeight: CGFloat, visibility: TerminalDockVisibility) -> CGFloat {
-        visibility.showsComposer ? restingComposerHeight(lineHeight: lineHeight) : 0
+        var rest = visibility
+        rest.composerInUse = false
+        var height: CGFloat = 0
+        if rest.showsKeyRow { height += Self.keyRowHeight }
+        if rest.showsComposer {
+            height += restingComposerHeight(lineHeight: lineHeight)
+            if rest.showsKeyRow { height += Self.keyRowGap }
+        }
+        return height
     }
 }
 

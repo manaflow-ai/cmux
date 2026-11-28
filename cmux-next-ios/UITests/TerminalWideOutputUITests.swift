@@ -139,9 +139,9 @@ final class TerminalWideOutputUITests: XCTestCase {
         XCTAssertFalse(app.buttons["terminal.key.wide"].isHittable, "Wide View still hides the key row after rotation")
     }
 
-    /// Turns on Wide from the key row. The row shows only over the soft
-    /// keyboard (#53325), so a tap on the composer raises both first; Wide
-    /// sits at the row's end, by the zoom keys, so the row is scrolled to it.
+    /// Turns on Wide from the key row. A tap on the composer raises the
+    /// keyboard first; Wide sits at the row's end, by the zoom keys, so the
+    /// row is scrolled to it.
     /// The keyboard goes down again after (its key), so the terminal has the
     /// page's height for the swipes that follow (in landscape the keyboard
     /// leaves only a strip of rows).

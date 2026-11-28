@@ -149,9 +149,7 @@ final class LandscapeUITests: XCTestCase {
         // Recorded, not asserted: whether it moves depends on the grid's width, not on this code.
         print("LANDSCAPE d plain moved=\(plainMoved)")
 
-        // d3: Wide on (the key row's Wide key), then the same swipe. The key
-        // row shows only over the soft keyboard (#53325): with the keyboard
-        // down there was no Wide key to tap, and the grid stayed the phone's.
+        // d3: Wide on (the key row's Wide key), then the same swipe.
         TerminalWideOutputUITests.tapWideKey(app)
         demo = wait(probe, timeout: 15) { (Self.values($0)["cols"] ?? 0) >= 180 }
         let wideStart = Self.values(demo)

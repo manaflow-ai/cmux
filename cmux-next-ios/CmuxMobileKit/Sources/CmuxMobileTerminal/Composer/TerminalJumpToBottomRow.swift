@@ -57,7 +57,7 @@ struct TerminalJumpToBottomRow: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFillInLabel)
-                .cmuxMobileSensoryFeedback(.impact(weight: .light), trigger: taps)
+                .sensoryFeedback(.impact(weight: .light), trigger: taps)
                 .accessibilityLabel("Scroll to bottom")
                 .accessibilityIdentifier("terminal.jumpToBottom")
                 // The target's frame in the row: a touch in the row outside
