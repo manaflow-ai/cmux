@@ -56,7 +56,15 @@ struct TerminalComposer: View {
         // The state is the title pill's subtitle and Reconnect is in the page menu, both only past the quiet bound
         // (`TerminalModel.connectionLine`).
         VStack(alignment: .leading, spacing: 6) {
-            card
+            GlassEffectContainer(spacing: 0) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    attachMenu
+                    // Its own view: whether voice is offered reads the workspace (its agent), which every Mac
+                    // push changes; read here, each push re-rendered the composer and its field mid-typing.
+                    if voice.placement == .leading, let source = model.voiceSource { TerminalComposerVoiceSlot(source: source) }
+                    fieldContainer
+                }
+            }
         }
         .overlay(alignment: .topLeading) { floatingNotes }
         #if DEBUG
@@ -66,7 +74,7 @@ struct TerminalComposer: View {
             }
         }
         #endif
-        .padding(.horizontal, ComposerCardMetrics.horizontalInset)
+        .padding(.horizontal, TerminalDockMetrics.horizontalInset)
         // Always its own height, never the hosting view's current one (kept
         // from #41900): the hosting view takes a taller row's height a pass
         // after SwiftUI measures it, and a min-height frame offered less
@@ -143,7 +151,7 @@ struct TerminalComposer: View {
                     .accessibilityIdentifier("terminal.composer.attachmentError")
             }
         }
-        .padding(.leading, ComposerCardMetrics.rowInset + 8)
+        .padding(.leading, TerminalDockMetrics.control + 8)
         .padding(.bottom, 4)
         .fixedSize(horizontal: false, vertical: true)
         .alignmentGuide(.top) { $0[.bottom] }
@@ -187,35 +195,62 @@ struct TerminalComposer: View {
                 .accessibilityIdentifier("terminal.composer.autocorrect")
             }
         } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 17))
-                .composerControlCircle(Color.cmuxMobileFill)
+            ComposerCircleLabel(systemImage: "plus")
         }
+        .buttonStyle(.cmuxPressGlass)
         .accessibilityLabel("Add Attachment")
         .accessibilityIdentifier("terminal.composer.attach")
     }
 
-    /// The agent chat's card (``ComposerCard``): `+` (and voice when it sits left), the draft,
-    /// Send, on one row while the draft fits; attachments over them inside the card. On the
-    /// terminal theme's colors over the same Liquid Glass, so it reads as part of the pane.
-    private var card: some View {
-        ComposerCard(look: look.card, lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight) {
-            // Strip and text share the cap: the field gives the strip its
-            // height, and the page's inset leaves out what reaches above the
+    /// The field and its send circle share one rounded glass container; the
+    /// circle rides the last line as the field grows (classic, iMessage).
+    private var fieldContainer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Inside the field, where the text starts: one attachment sits
+            // over the draft's first letter, never in the far corner from send.
+            // Strip and text share the cap (#52712): the field gives the strip
+            // its height, and the page's inset leaves out what reaches above the
             // field's own height, so no row moves (Leo, 2026-11-23: "simply
             // have it within the top part of the composer. the inner area grows
             // at the top. no shift, nothing.").
             if !model.attachments.isEmpty {
                 AttachmentStrip(model: model)
+                    .padding(.leading, -AttachmentStrip.edgeInset)
                     .frame(height: ComposerHeightCap.stripHeight, alignment: .top)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-        } leading: {
-            HStack(spacing: 0) {
-                attachMenu
-                if voice.placement == .leading, let source = model.voiceSource { TerminalComposerVoiceSlot(source: source, ink: look.ink) }
-            }
-        } field: {
+            fieldRow
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, TerminalDockMetrics.fieldPadding)
+        // No vertical padding around the text: the text view runs from the
+        // field's top edge to its bottom edge (`textVerticalInset` keeps the
+        // text off them), so a scrolled draft is cut exactly at the edge. The
+        // rounded shape clips the cut lines at the corners too.
+        .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
+        .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        // Liquid Glass with a hairline border (Aziz, 2026-11-23: "someone also
+        // changed the composer bar input field and + button to not have a
+        // border and not look as glassy anymore, undo that"; the flat
+        // theme-colored fill came in #50740). Clear glass, not regular:
+        // regular glass changes its material with the shape's size, so the
+        // field turned a lighter gray once a draft passed three lines (Leo,
+        // 2026-11-21); clear glass looks the same at every height
+        // (TerminalComposerLookUITests: 1, 3, 4 and 8 lines).
+        .glassEffect(.clear.interactive(), in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous)
+                .strokeBorder(ComposerChrome.border, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        // One container element with its own id, so a test can find the field's glass
+        // (ComposerGlassColorUITests); on the bare content the id went to every element inside.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("terminal.composer.card")
+    }
+
+    private var fieldRow: some View {
+        HStack(alignment: .bottom, spacing: 8) {
             ComposerTextView(
                 text: $model.composerText,
                 placeholder: model.composerPlaceholder,
@@ -235,17 +270,11 @@ struct TerminalComposer: View {
                 stripReserve: ComposerHeightCap.stripReserve(hasAttachments: !model.attachments.isEmpty),
                 fieldRef: model.composerField
             )
-        } trailing: {
             primaryButton
+                .padding(.vertical, TerminalDockMetrics.fieldPadding)
         }
-        .foregroundStyle(look.ink)
-        // The card's own id (ComposerCard is one container element, #55113), so a test
-        // can find the card: ComposerGlassColorUITests samples its glass as the draft grows.
-        .accessibilityIdentifier("terminal.composer.card")
     }
 
-    /// The pane's colors: the Mac's terminal theme, else the app default.
-    private var look: TerminalPillLook { TerminalPillLook(theme: model.hostTheme) }
 
     /// Send, or with "In Send Button" and nothing to send, voice mode (the
     /// ChatGPT composer): one circle, never a disabled send beside a mic.
@@ -268,7 +297,8 @@ struct TerminalComposer: View {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(Color.cmuxMobileOnAccent)
                 .symbolEffect(.variableColor.iterative, isActive: active)
-                .composerControlCircle(Color.cmuxMobileAccent)
+                .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
+                .cmuxMobilePressBackground(Color.cmuxMobileAccent, in: Circle())
         }
         .buttonStyle(.cmuxPressFillInLabel)
         .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
@@ -284,24 +314,26 @@ struct TerminalComposer: View {
             ZStack {
                 if model.isUploading {
                     // Stop, never a dead spinner: the send can always be called off.
-                    CmuxSpinner(tint: Color.cmuxMobileOnSend).controlSize(.regular)
+                    CmuxSpinner(tint: Color.cmuxMobileOnAccent).controlSize(.regular)
                     Image(systemName: "stop.fill")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Color.cmuxMobileOnSend)
+                        .foregroundStyle(Color.cmuxMobileOnAccent)
                 } else {
                     Image(systemName: failed ? "exclamationmark" : "arrow.up")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(failed ? AnyShapeStyle(CmuxMobileTheme.standard.colors.onAccent.color) : canSend ? AnyShapeStyle(Color.cmuxMobileOnSend) : AnyShapeStyle(Color(uiColor: .tertiaryLabel)))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(failed ? AnyShapeStyle(CmuxMobileTheme.standard.colors.onAccent.color) : canSend ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.35)))
                         .contentTransition(.symbolEffect(.replace))
                 }
             }
-            // The agent chat's Send: a solid disc of the theme's Send color
-            // (`Color.cmuxMobileSend`, never a white disk). Tinted glass washed
-            // it out to a pale disc (Leo, 2026-11-22: "the send button is
-            // themed/coloured slightly oddly"). Empty (disabled): the faint fill.
-            .composerControlCircle(failed ? AnyShapeStyle(CmuxMobileTheme.standard.colors.danger.color)
-                                   : canSend || model.isUploading ? AnyShapeStyle(Color.cmuxMobileSend)
-                                   : AnyShapeStyle(Color.cmuxMobileFill))
+            .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
+            // ↑ (send) is the primary action: a solid disc of the accent (the
+            // Mac's when Match Mac is on), as the Mac composer's send. Tinted
+            // glass washed it out to a pale disc (Leo, 2026-11-22: "the send
+            // button is themed/coloured slightly oddly"). Empty (disabled): a
+            // faint disc of the text color. Failed: the theme's danger color.
+            .cmuxMobilePressBackground(failed ? AnyShapeStyle(CmuxMobileTheme.standard.colors.danger.color)
+                                       : canSend || model.isUploading ? AnyShapeStyle(Color.cmuxMobileAccent)
+                                       : AnyShapeStyle(ComposerChrome.idleFill), in: Circle())
             .animation(.smooth(duration: 0.2).unlessReduceMotion, value: canSend)
         }
         .buttonStyle(.cmuxPressFillInLabel)
@@ -558,10 +590,32 @@ private struct KeyBarFiredProbe: View {
 }
 #endif
 
-/// The composer's quiet chrome on the terminal theme's background.
+/// A 40 pt glass circle with an icon: the composer's + and, when turned on, voice.
+struct ComposerCircleLabel: View {
+    let systemImage: String
+    var foreground = AnyShapeStyle(Color.primary.opacity(0.78))
+    /// On (voice mode running): glass tinted like the send circle.
+    var tint: Color?
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(foreground)
+            .frame(width: TerminalDockMetrics.control, height: TerminalDockMetrics.control)
+            // A Liquid Glass circle ringed like the field (restored after
+            // #50740 made it a bare ring); on, the glass takes the accent.
+            .glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle)
+            .overlay { Circle().strokeBorder(tint == nil ? ComposerChrome.border : .clear, lineWidth: 1).allowsHitTesting(false) }
+            .contentShape(.circle)
+    }
+}
+
+/// The composer's chrome around its glass.
 enum ComposerChrome {
-    /// The field's and the + circle's hairline: it alone marks them.
-    static let border = Color.primary.opacity(0.16)
+    /// The field's and the + circle's hairline, over their glass.
+    static let border = Color.primary.opacity(0.22)
+    /// The disabled send disc.
+    static let idleFill = Color.primary.opacity(0.08)
 }
 
 extension View {
@@ -784,25 +838,20 @@ struct TerminalCameraPicker: UIViewControllerRepresentable {
 /// re-renders this circle alone, never the composer's field (ask-4a87599079).
 private struct TerminalComposerVoiceSlot: View {
     let source: any AgentVoiceSource
-    /// The terminal theme's ink, as on the card's other controls.
-    let ink: Color
     private let voice = AgentVoiceLauncher.shared
 
     var body: some View {
         if source.voiceAvailable, voice.isAvailable {
             let active = voice.isActive(source.voiceSourceID)
-            // The card's control circle (`composerControlCircle`), as the chat's composer draws it:
-            // filled and moving while voice runs here; a tap ends it.
             Button {
                 voice.toggle(source)
             } label: {
-                Image(systemName: "waveform")
-                    .font(.system(size: 17))
-                    .foregroundStyle(active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(ink))
+                ComposerCircleLabel(systemImage: "waveform",
+                                    foreground: active ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.78)),
+                                    tint: active ? Color.cmuxMobileAccent : nil)
                     .symbolEffect(.variableColor.iterative, isActive: active)
-                    .composerControlCircle(active ? Color.cmuxMobileAccent : Color.clear)
             }
-            .buttonStyle(.cmuxPressFillInLabel)
+            .buttonStyle(.cmuxPressGlass)
             .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
             .accessibilityIdentifier("terminal.composer.voice")
         }
