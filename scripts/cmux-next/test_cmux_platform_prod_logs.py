@@ -262,10 +262,45 @@ class GuardTests(unittest.TestCase):
         for leak in (VM, logs.base.tag(VM), "hunter2", "1795721451000"):
             self.assertNotIn(leak, text)
 
+    def test_cmux_vm_window_keeps_a_vm_create_lines_send_cause_and_drops_the_rest(self):
+        # cmux#65221: what the provider answered the create POST, and why a failed send failed (cmuxterm-hq#37692).
+        cut = event({"event": "vm_create", "vmId": VM, "ok": False, "createMs": 44512, "totalMs": 44600,
+                     "send": {"sendStatus": "none", "sendError": "timeout", "sendMs": 44500, "body": "hunter2"},
+                     "failStatus": "none", "createCut": True, "failKind": "hunter2"})
+        refused = event({"event": "vm_create", "vmId": VM, "ok": False, "createMs": 300, "totalMs": 420,
+                         "send": {"sendStatus": 503, "sendMs": 290}, "failStatus": 503, "createCut": False,
+                         "failKind": "capacity_overloaded"})
+        polled = event({"event": "vm_create", "vmId": VM, "ok": True, "createMs": 21000, "totalMs": 22000,
+                        "send": {"sendStatus": 202, "sendMs": 20010, "polls": 3, "pollFails": 0,
+                                 "lastPollStatus": 201, "sendError": "hunter2 " + VM},
+                        "failStatus": 9999})
+        path = event_file({"service": VM_PROD, "id": "window", "needles": "vm_create"})
+        try:
+            code, out, _, upload = run_main(["--from", "2026-11-26T19:30:30Z", "--from-event", path],
+                                            response={"result": {"events": {"events": [cut, refused, polled]}}})
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, _, rows = upload.call_args.args
+        logs_kept = [r["log"] for r in rows]
+        self.assertIn({"event": "vm_create", "ok": False, "createCut": True, "createMs": 44512, "totalMs": 44600,
+                       "send": {"sendStatus": "none", "sendError": "timeout", "sendMs": 44500},
+                       "failStatus": "none"}, logs_kept)
+        self.assertIn({"event": "vm_create", "ok": False, "createCut": False, "createMs": 300, "totalMs": 420,
+                       "send": {"sendStatus": 503, "sendMs": 290}, "failStatus": 503,
+                       "failKind": "capacity_overloaded"}, logs_kept)
+        self.assertIn({"event": "vm_create", "ok": True, "createMs": 21000, "totalMs": 22000,
+                       "send": {"sendStatus": 202, "sendMs": 20010, "polls": 3, "pollFails": 0,
+                                "lastPollStatus": 201}}, logs_kept)
+        text = json.dumps(rows) + out
+        for leak in (VM, logs.base.tag(VM), "hunter2", "9999"):
+            self.assertNotIn(leak, text)
+
     def test_cmux_vm_window_keeps_a_vm_start_lines_split_and_drops_its_ids(self):
         # handlers/vms.ts timedStart: startMs is the provider's start call, totalMs the handler's whole time.
         start = event({"event": "vm_start", "vmId": VM, "route": "start", "ok": True, "stateBefore": None,
-                       "stateAfter": "running", "ownMs": 140, "gateMs": 0, "startMs": 412, "totalMs": 1630})
+                       "stateAfter": "running", "ownMs": 140, "gateMs": 0, "rateMs": 120, "ownReadMs": 31,
+                       "startMs": 412, "totalMs": 1630})
         resume = event({"event": "vm_start", "vmId": VM, "route": "hunter2", "ok": False, "stateBefore": "hunter2 " + VM,
                         "stateAfter": "paused", "readMs": 88, "startMs": 300, "totalMs": 420})
         path = event_file({"service": VM_PROD, "id": "window", "needles": "vm_start"})
@@ -278,7 +313,7 @@ class GuardTests(unittest.TestCase):
         _, _, rows = upload.call_args.args
         logs_kept = sorted((r["log"] for r in rows), key=json.dumps)
         self.assertIn({"event": "vm_start", "ok": True, "route": "start", "stateAfter": "running", "ownMs": 140,
-                       "gateMs": 0, "startMs": 412, "totalMs": 1630}, logs_kept)
+                       "gateMs": 0, "rateMs": 120, "ownReadMs": 31, "startMs": 412, "totalMs": 1630}, logs_kept)
         self.assertIn({"event": "vm_start", "ok": False, "stateAfter": "paused", "readMs": 88, "startMs": 300,
                        "totalMs": 420}, logs_kept)
         text = json.dumps(rows) + out
@@ -313,6 +348,33 @@ class GuardTests(unittest.TestCase):
         for leak in (TEAM, VM, snap, "snp_hunter2", "hunter2", "1795721451000"):
             self.assertNotIn(leak, text)
         self.assertEqual(logs.window_needle(["cloud.snapshot.census"]), "cloud.snapshot.census")
+
+    def test_team_read_keeps_a_machines_cleanup_events_with_tagged_ids_only(self):
+        # cmux-platform CloudCore.ts: test reap, retention and purge write `{"event": ...}` lines; staging run
+        # 46197588168 kept 0 rows while its header counted 433 cloud.machine.test_reaped among the dropped.
+        stream = "cloud:" + TEAM
+        reaped = event({"level": "warn", "event": "cloud.machine.test_reaped", "stream": stream, "team": TEAM,
+                        "machine": VM, "name": "hunter2 box", "created_at": 1795721451000,
+                        "expires_at": 1795721452000, "origin": "Hunter2 CI"})
+        due = event({"level": "warn", "event": "cloud.machine.test_reap_due", "stream": stream, "team": TEAM,
+                     "machine": VM, "name": "hunter2", "created_at": 1795721451000, "hours": 6, "mode": "warn"})
+        purged = event({"event": "cloud.machine.purged", "reason": "cloud.quota.vm_limit", "stream": stream, "team": TEAM,
+                        "machine": VM, "deleted_at": 1795721451000, "status": "paused", "refused": None})
+        evict = event({"level": "warn", "event": "cloud.machine.evict_due", "stream": stream, "team": TEAM,
+                       "machine": VM, "reason": "Hunter2 words", "evict_at": 1795721451000, "mode": "sometimes"})
+        head, rows = logs.publish([reaped, due, purged, evict], ["cloud.machine"], TEAM)
+        tags = {"team": logs.base.tag(TEAM), "machine": logs.base.tag(VM), "stream": logs.base.tag(stream)}
+        self.assertEqual([r["log"] for r in rows], [
+            {"event": "cloud.machine.test_reaped", **tags, "has_expiry": True},
+            {"event": "cloud.machine.test_reap_due", **tags, "hours": 6, "mode": "warn"},
+            {"event": "cloud.machine.purged", **tags, "reason": "cloud.quota.vm_limit", "status": "paused"},
+            {"event": "cloud.machine.evict_due", **tags},
+        ])
+        self.assertNotIn("unlisted_msgs", head)
+        text = json.dumps(rows) + json.dumps(head)
+        for leak in (TEAM, VM, stream, "hunter2", "Hunter2", "1795721451000", "1795721452000"):
+            self.assertNotIn(leak, text)
+        self.assertEqual(logs.window_needle(["cloud.machine.test_reaped"]), "cloud.machine.test_reaped")
 
     def test_cmux_vm_window_keeps_the_create_queues_fields(self):
         # cmux#61073 limits/create-admission.ts: a refused create's line and a create sent without the queue.
@@ -721,6 +783,19 @@ class NeverBoundTests(unittest.TestCase):
                                       "run_ms": 2128, "steps": {"spare_claim": 90, "provider": 1700, "vm_api": 2050}})
         self.assertIn("cloud.create.approved", logs.PLATFORM_MSGS)
 
+
+    def test_carrier_delete_keeps_site_machine_and_callers(self):
+        """Production 2026-11-28 21:31:50Z: a probe's own new machine was deleted mid-request under its install, and no
+        kept line named the path that asked. cmux-platform#2614 logs cloud.carrier.delete at each platform delete."""
+        at = ("at Scaler.sweepEach (index.js:7463:15) < at async Scaler.alarm (index.js:900:3) < "
+              "at /srv/hunter2/x.js:1:1")
+        row = logs.line(event({"msg": "cloud.carrier.delete", "machine": VM, "site": "destroy", "at": at}))
+        self.assertEqual(row["log"]["site"], "destroy")
+        self.assertEqual(row["log"]["callers"], ["Scaler.sweepEach", "Scaler.alarm"])
+        self.assertIn("machine", row["log"])
+        self.assertNotIn("hunter2", json.dumps(row))
+        bare = logs.line(event({"msg": "cloud.carrier.delete", "machine": VM, "site": "size_mismatch"}))
+        self.assertNotIn("callers", bare["log"])
     def test_a_large_row_scan_keeps_its_table_counts_and_caller_names_only(self):
         """Staging 2026-11-28 04:40-05:06Z (ask-6b8661d57a): cmux-platform#2511's cloud.rows.scan_large was unlisted,
         so the read meant to name the CloudDO's CPU-heavy scan kept 0 rows."""
