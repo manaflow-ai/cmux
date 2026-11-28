@@ -8,8 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { DEFAULT_COMPOSER, setComposerSettings } from "./composerSettings";
 import { NoticeSlot } from "./NoticeSlot";
-import { OverloadNotice } from "./OverloadNotice";
-import { usePaneHostOverload } from "./useHostOverload";
+import { OverloadNotice, usePaneHostOverload } from "./OverloadNotice";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

@@ -41,11 +41,8 @@ jobs:
     # An owned Mac: the fleet controller answers only on the tailnet, and no owned Linux runner reached it (the
     # client fetch timed out in runs 46037691304 and 46039141923 here, and in each chief-evals fleet job on
     # 2026-11-27; #60707 met the same on the Swift fast tier). The job only submits the step and waits, on the
-    # same label as every other fleet driver (chief-evals, rivals-nightly, nightly-pr-build): mac-gateway, a tailnet
-    # Mac. Not cmux-mac with vars.CI_OVERFLOW_MAC: on 2026-11-28 the overflow sent run 46197818945 to
-    # blacksmith-6vcpu-macos-26, which has no route to the controller, after runs 46194667200 and 46195913072 sat
-    # on cmux-mac until "not acquired by Runner". Back to cmux-linux once that pool reaches the controller.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    # same label as cmux-next-batch.yml's fleet gateway. Back to cmux-linux once that pool reaches the controller.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
     # The display queue waits hours when busy (run 46102219213: source bundling 24 min, then 87 measurements
     # ahead; p90 of the exclusive class 517-764 min over 24 h). A 25-min queue wait cancelled every readback
     # before its turn, so the job waits up to 3 h for a display Mac, plus the step's 40 min. Run 46109116709 still
@@ -129,8 +126,9 @@ jobs:
           # The script prints its first CMR line (the host and DMG) before it does anything else, so a step with no
           # CMR line never ran it: the worker failed first. Run 46157120573's worker was refused its sign-in key
           # ("sign-in key not registered: controller status 403") and exited 1, which this read as a product
-          # failure.
-          if [[ "$status" != 0 ]] && ! grep -q '^CMR ' "$out/step.log"; then
+          # failure. Exit 75 (no display Mac within the queue wait) also has no CMR line, but it is its own class:
+          # run 46178733810 queued 3 h and this check called it "the worker failed" (exit 3), hiding the queue cause.
+          if [[ "$status" != 0 && "$status" != 75 ]] && ! grep -q '^CMR ' "$out/step.log"; then
             echo "::error::Cloud MVP readback: the worker failed before the script ran (step exit $status); the rig could not run it"
             exit 3
           fi

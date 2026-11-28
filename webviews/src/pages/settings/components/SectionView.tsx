@@ -28,8 +28,7 @@ import {
 } from "../cardRows";
 import { arrangeGroups } from "../rowLevels";
 import { Card } from "./cardModules";
-import { LinkMissing } from "./LinkLanding";
-import { useLinkLanding } from "./linkLandingModel";
+import { LinkMissing, useLinkLanding } from "./LinkLanding";
 
 /** One category: its title, the cards before its groups, the groups, the cards after, actions. */
 export function SectionView({

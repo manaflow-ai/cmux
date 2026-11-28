@@ -6,10 +6,9 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { failureKind } from "../failureCopy";
-import { classifyError, controlsIn, controlWay, etaIn, outOfAppWords, waitReason, clockIn } from "./classify";
+import { classifyError, clockIn, controlsIn, controlWay, etaIn, outOfAppWords, waitReason } from "./classify";
 import { measureCloudErgonomics } from "./measure";
-import { cloudErgonomicsStates } from "./states";
-import { KINDS, NOT_ON_CLOUD, TURN_FAILURE_FIXTURES, turnFailureRoute } from "./turnFailureFixtures";
+import { cloudErgonomicsStates, KINDS, NOT_ON_CLOUD, TURN_FAILURE_FIXTURES, turnFailureRoute } from "./states";
 
 const html = (body: string) => new JSDOM(`<!doctype html><body>${body}</body>`).window.document.body;
 

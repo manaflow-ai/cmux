@@ -7,9 +7,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { newWorktree } from "./startFolderModel";
-import { WorktreeSetupLine } from "./worktreeSetup";
-import { followWorktreeSetup, setupDuration, type SetupView } from "./worktreeSetupModel";
-import { forgetWorktreeSetup, rememberWorktreeSetup } from "./worktreeSetupStore";
+import {
+  WorktreeSetupLine,
+  followWorktreeSetup,
+  forgetWorktreeSetup,
+  rememberWorktreeSetup,
+  setupDuration,
+  type SetupView,
+} from "./worktreeSetup";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

@@ -19,7 +19,7 @@ import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import type { MessageRowLook } from "./messageRowLook";
-import type { GroupHoverLook } from "./messageGroupHoverModel";
+import type { GroupHoverLook } from "./MessageGroupHover";
 
 type Props = { look: MessageRowLook; hover?: GroupHoverLook };
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -105,8 +105,7 @@ export default componentEntry<Props>({
     const { acpmuxSendCall } = await import("./acpmuxSends");
     const { incomingPrompt } = await import("./incomingMessage");
     const { inboxNotice } = await import("./inboxNotice");
-    const { MessageGroupHover } = await import("./MessageGroupHover");
-    const { GroupHoverLookContext, hoverMessages } = await import("./messageGroupHoverModel");
+    const { GroupHoverLookContext, MessageGroupHover, hoverMessages } = await import("./MessageGroupHover");
     const { SubagentDoneLine } = await import("../subagents/SubagentDoneLine");
     const { DoneReportLookContext } = await import("../subagents/subagentDoneLineModel");
     const { SubagentNavContext } = await import("../subagents/subagentGroupModel");

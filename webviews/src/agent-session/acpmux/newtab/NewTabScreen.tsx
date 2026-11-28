@@ -46,8 +46,7 @@ import {
 } from "../sessionList";
 import { leaders } from "../leads";
 import { WorktreeFailure } from "../startFolder";
-import { NewProjectName, NewProjectFailure } from "./NewProjectName";
-import { NewProjectUnsupported } from "./newProjectUnsupported";
+import { NewProjectName, NewProjectFailure, NewProjectUnsupported } from "./NewProjectName";
 import {
   awaitProjectPreview,
   forgetProjectPreview,
@@ -118,8 +117,7 @@ import {
   attachedRows,
   commandRows,
 } from "./screenModel";
-import { SuggestionGlyph } from "./RowGlyph";
-import { rowGlyphName } from "./rowGlyphNames";
+import { SuggestionGlyph, rowGlyphName } from "./RowGlyph";
 import { Icon } from "../icons/Icon";
 import { useNoEntryMotion } from "./noEntryMotion";
 import { EnvironmentCard, SuggestionsCard } from "./StageCards";

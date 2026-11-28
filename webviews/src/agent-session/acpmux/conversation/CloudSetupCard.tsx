@@ -1,10 +1,9 @@
 import { useId } from "react";
 import { useT } from "../i18n";
-import { type CloudSetupAction, type CloudSetupNeed, cloudSetupAction, cloudSetupName } from "../cloudSetup";
+import { cloudSetupAction, cloudSetupName, type CloudSetupAction, type CloudSetupNeed } from "../cloudSetup";
 import type { ConnectProgress } from "../claudeConnect";
 import { ConnectCard, type ConnectCardLook } from "../ConnectCard";
-import { CloudSetupSteps } from "./CloudSetupSteps";
-import type { CloudSetupStepsLook } from "./cloudSetupStep";
+import { CloudSetupSteps, type CloudSetupStepsLook } from "./CloudSetupSteps";
 import { Spinner } from "./icons";
 
 export function CloudSetupCard({
