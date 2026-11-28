@@ -132,6 +132,18 @@ test("the checklist rows' durations use the same clock: seconds, then m:ss", () 
   ]);
 });
 
+test("a reused machine that did not connect says a new one is starting, until the machine is up", () => {
+  const replaced = { ...base, step: "machine", replaced: "my-dev-box" } as const;
+  const rows = startupChecklist(replaced, undefined, 20_000, "en");
+  expect(rows[0]).toMatchObject({
+    id: "machine",
+    status: "running",
+    detail: "my-dev-box didn't connect, so a new machine is starting",
+  });
+  const up = startupChecklist({ ...replaced, step: "folder" }, undefined, 20_000, "en");
+  expect(up[0].detail).toBeUndefined();
+});
+
 test("a machine waking from a pause or a resume says Waking machine, on its row and as the stage", () => {
   const waking = { ...base, step: "machine", waking: true } as const;
   const rows = startupChecklist(waking, undefined, 20_000, "en");

@@ -442,6 +442,13 @@ extension AgentPaneCloudStart {
         view.deliver([AgentPageEvent(kind: "cloudStartProgress", value: push)],
                      scripts: ["window.cmuxAcpmuxBridge?.cloudStartProgress?.(\(push.compactText));"])
     }
+
+    /// The card's machine step says the machine the start reused, `name`, did not connect and a new machine starts.
+    @MainActor public static func replaced(_ name: String, start key: String, to view: AgentPaneView) {
+        let push = JSONValue.object(["key": .string(key), "replaced": .string(name)])
+        view.deliver([AgentPageEvent(kind: "cloudStartProgress", value: push)],
+                     scripts: ["window.cmuxAcpmuxBridge?.cloudStartProgress?.(\(push.compactText));"])
+    }
 }
 
 extension AgentPaneModel {

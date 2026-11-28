@@ -117,6 +117,9 @@ public nonisolated struct CloudMoveCLI: Sendable {
         /// The ledger keeps a sent create's route (this cmux-tui and this app's Rust core both know it). Without it a
         /// retry could not tell a direct send from a relayed one, so every create of the start is the relay's.
         public var keepsCreateRoute: Bool = false
+        /// `machine` is one of the person's the plan reused on its own (no machine picked, none made for this send):
+        /// one that does not connect in time is skipped on a retry (the plan's `skip`), never this send's error.
+        public var reused: Bool = false
 
         public init(machine: String? = nil, newName: String? = nil, createKey: String, tabKey: String,
                     environmentId: String? = nil, setup: CloudStartSetup? = nil, targetPane: String? = nil,
@@ -136,7 +139,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
         /// The route to record with a send on `route`: nil for a ledger that keeps none (it takes no `--route`).
         public func recorded(_ route: CloudCreateRoute) -> CloudCreateRoute? { keepsCreateRoute ? route : nil }
 
-        enum CodingKeys: String, CodingKey { case machine, newName, createKey, tabKey, targetPane, createTeam, createSent, environmentId, ensuredEnvironment, setup, madeForSend, createRoute, keepsCreateRoute }
+        enum CodingKeys: String, CodingKey { case machine, newName, createKey, tabKey, targetPane, createTeam, createSent, environmentId, ensuredEnvironment, setup, madeForSend, createRoute, keepsCreateRoute, reused }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -154,6 +157,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
             // A route this app does not know is none: with the create sent, that is the relay (``CloudMachineRequest/createRoute(personsOwnCreate:team:)``).
             createRoute = try container.decodeIfPresent(String.self, forKey: .createRoute).flatMap(CloudCreateRoute.init(rawValue:))
             keepsCreateRoute = try container.decodeIfPresent(Bool.self, forKey: .keepsCreateRoute) ?? false
+            reused = try container.decodeIfPresent(Bool.self, forKey: .reused) ?? false
         }
     }
 

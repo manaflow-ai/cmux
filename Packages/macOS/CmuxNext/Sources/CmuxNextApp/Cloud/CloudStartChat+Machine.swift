@@ -19,7 +19,8 @@ extension CloudStartChat {
     /// or no machine is the person's to reuse), the account's listed machines, the store's others (`stored`), and the chat's folder, environment and token flag (`access`).
     static func planRequest(key: String, account: [String?], workspace: String?, user: String?, machines: [CloudMachineSession],
                             local: String? = nil, stored: [String], environment: String? = nil, access: Bool = false, reservationKey: String? = nil, machine: String? = nil,
-                            readiness: (choice: CloudSetup.Choice, machines: Set<String>), platform: String? = nil, ensureProject: Bool? = nil, size: CloudChatSize? = nil, bytes: Int64? = nil, planMax: CloudChatSize? = nil) -> String {
+                            readiness: (choice: CloudSetup.Choice, machines: Set<String>), platform: String? = nil, ensureProject: Bool? = nil, size: CloudChatSize? = nil, bytes: Int64? = nil, planMax: CloudChatSize? = nil,
+                            skip: [String] = []) -> String {
         let listed: [[String: Any]] = machines.map { session in
             let connected = session.daemon.connection != nil
             let chats = connected ? session.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
@@ -30,6 +31,7 @@ extension CloudStartChat {
         }
         var request: [String: Any] = ["key": key, "account": CloudStartCore().accountText(account), "loaded": true, "machines": listed,
                                       "stored": stored, "claude_machine_login": readiness.choice == .claudeMachineLogin, "credential_on_stdin": access, "reservation_key": reservationKey, "platform": platform, "ensure_project": ensureProject, "size": size?.requested, "bytes": bytes, "plan_max": planMax?.rawValue]
+        if !skip.isEmpty { request["skip"] = skip } // reused machines that did not connect: Rust makes a new one
         for (name, value) in [("user", user), ("workspace", workspace), ("local", local), ("environment", environment), ("machine", machine)] { request[name] = value }
         return (try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
@@ -53,9 +55,26 @@ extension CloudStartChat {
         throw CloudMove.Failure(message: check == .accountChanged ? CloudMoveStrings.startChatAccountChanged : CloudMoveStrings.startChatListUnread, sendAgain: check != .accountChanged) // a list not read yet may pass later (recover ListUnread: rerun)
     }
 
-    /// Connects the send's pinned machine or creates and pins one sized for the chat.
+    /// The person's machine a start reused on its own did not come up within ``CloudStartSession/reusedConnectWait``.
+    private struct ReusedMachineStuck: Error { let machine: String, title: String, cause: any Error }
+
+    /// Connects the send's pinned machine or creates and pins one sized for the chat. A machine the plan reused on its
+    /// own (the person picked none) that does not connect in time is left as it is, never stopped or deleted: the start
+    /// says so on its card and goes to a new machine (the plan's `skip`). A machine the person picked keeps its error and Retry.
     func machine(for start: AgentPaneCloudStart, from origin: Origin, cli: CloudMoveCLI, invocation: ActionInvocation,
-                 direct: Bool = true, pick: () async -> CloudWorkPick?) async throws -> (CloudMachineSession, CloudMoveCLI.StartChatPlan, AgentSessionAttachClient.ClaudeAuth?) {
+                 direct: Bool = true, skip: [String] = [], pick: () async -> CloudWorkPick?) async throws -> (CloudMachineSession, CloudMoveCLI.StartChatPlan, AgentSessionAttachClient.ClaudeAuth?) {
+        do {
+            return try await placed(for: start, from: origin, cli: cli, invocation: invocation, direct: direct, skip: skip, pick: pick)
+        } catch let stuck as ReusedMachineStuck {
+            guard !Task.isCancelled, !skip.contains(stuck.machine) else { throw stuck.cause }
+            services.cloud.logger.info("cloud start chat: the reused machine \(stuck.machine, privacy: .public) did not connect (\(CloudStrings.errorText(stuck.cause), privacy: .public)); making a new one")
+            asker?.replaced?(stuck.title)
+            return try await machine(for: start, from: origin, cli: cli, invocation: invocation, direct: direct, skip: skip + [stuck.machine], pick: pick)
+        }
+    }
+
+    private func placed(for start: AgentPaneCloudStart, from origin: Origin, cli: CloudMoveCLI, invocation: ActionInvocation,
+                        direct: Bool, skip: [String], pick: () async -> CloudWorkPick?) async throws -> (CloudMachineSession, CloudMoveCLI.StartChatPlan, AgentSessionAttachClient.ClaudeAuth?) {
         let (machines, cloud, account, workspace, connection) = (services.machines, services.cloud, origin.account, origin.workspace, origin.connection)
         await CloudWait.firstList(loaded: { cloud.hasLoadedCurrentMachines }, signedIn: { cloud.isSignedIn }) { _ = await cloud.refresh() } // Rust's `list_wait`; the card shows the machine step meanwhile
         try await importKeptSends(cli)
@@ -69,7 +88,8 @@ extension CloudStartChat {
         let request = Self.planRequest(key: start.key, account: account, workspace: workspace, user: cloud.auth.platformUserID,
                                        machines: machines.cloud.filter { listed.contains($0.machineID) }, local: start.home ? nil : start.uploadRoot ?? start.cwd,
                                        stored: machines.cloud.map(\.machine).keptForPin(listed: listed), environment: start.environment, access: access != nil,
-                                       reservationKey: reserved ? start.reservationKey : nil, machine: start.machine, readiness: origin.readiness, platform: cloud.configuration.artifactsAPIBaseURL()?.absoluteString, ensureProject: ensureProject, size: start.size, bytes: start.folderBytes, planMax: start.planMax)
+                                       reservationKey: reserved ? start.reservationKey : nil, machine: start.machine, readiness: origin.readiness, platform: cloud.configuration.artifactsAPIBaseURL()?.absoluteString, ensureProject: ensureProject, size: start.size, bytes: start.folderBytes, planMax: start.planMax,
+                                       skip: start.machine == nil ? skip : [])
         try Self.checkAccount(account, now: cloud.account, listCurrent: cloud.hasLoadedCurrentMachines)
         var plan = try Self.checked(await cli.startChatPlan(request: request, access: access, install: install))
         if let id = start.machine, plan.machine != id || !listed.contains(id) { throw CloudMove.Failure(message: CloudMoveStrings.noSuchMachine(id)) }
@@ -105,11 +125,13 @@ extension CloudStartChat {
                 throw failure
             } catch is CloudPersonCreate.Unavailable where direct && !plan.createSent && !Task.isCancelled { // the direct route refused before the op ran: the ledger gives the start a new key, which the relay takes
                 _ = try Self.checked(await cli.startChatCreateRefused(key: start.key, account: CloudStartCore().accountText(account), createKey: plan.createKey))
-                return try await machine(for: start, from: origin, cli: cli, invocation: invocation, direct: false, pick: pick)
+                return try await placed(for: start, from: origin, cli: cli, invocation: invocation, direct: false, skip: skip, pick: pick)
             }
             invocation.arguments["machine"] = .string(created.machineID)
         }
         let id = invocation.arguments["machine"]?.stringValue, text = CloudStartCore().accountText(account)
+        // The person's own machine the plan reused (they picked none, the send made none): bounded, and its failure goes to a new machine.
+        let reused = start.machine == nil && plan.reused && plan.machine != nil && plan.machine == id ? id : nil
         return try await cloud.startGate.entering(id ?? "") { try await cli.releasing(made: plan.madeForStart ? id : nil, key: start.key, account: text, sameAccount: { account == cloud.account }, delete: { try await cloud.deleteMachine($0) }) { // held from before its connect, so its handshake's automatic update never restarts it under the start (cmux#55519); a failed pin, attach or route deletes a machine made for this start
             // Beside the link's connect (nothing on the machine, cmux#45953): the pin, this Mac's own record, and a new machine's route report (no spare read it ahead), whose exec (1.9-2.5 s) ran after the 8-11 s connect until 2026-11-25; one that does not say the chat starts is read again after (leo: "when you press enter, the stuff should just start playing").
             let pinMachine = plan.machine == nil ? id : nil, key = start.key
@@ -117,7 +139,15 @@ extension CloudStartChat {
             async let routeAhead: String? = { @MainActor in if let pinMachine { await CloudMachineRoute(api: cloud.machineAPI, machineID: pinMachine).report() } else { nil } }()
             let shown = machines.session(id ?? ""); shown?.waking = asker?.waking; defer { shown?.waking = nil } // the card's "Waking machine" while it settles
             let session: CloudMachineSession
-            do { session = try await CloudMove(services: services).machine(invocation, pick: pick) } catch { _ = try? await pinned; _ = await routeAhead; throw error }
+            do {
+                session = try await CloudMove(services: services).machine(invocation, within: reused == nil ? CloudStartSession.connectWait : CloudStartSession.reusedConnectWait, pick: pick)
+            } catch {
+                _ = try? await pinned; _ = await routeAhead
+                if let reused, !(error is CancellationError), !Task.isCancelled {
+                    throw ReusedMachineStuck(machine: reused, title: shown?.machine.title ?? reused, cause: error)
+                }
+                throw error
+            }
             try await pinned
             timeline?.mark("machine.connect")
             let machineID = session.machineID, readAhead = session.machineID == pinMachine ? await routeAhead : nil

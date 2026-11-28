@@ -359,6 +359,11 @@ struct PlanRequest {
     /// nothing grows.
     #[serde(default)]
     plan_max: Option<String>,
+    /// Machines this send reused on its own (no `machine` picked) that did not connect in time:
+    /// a retry of the send leaves them, unstopped and undeleted, reuses none, and makes a new
+    /// machine. An explicit pick ignores it.
+    #[serde(default)]
+    skip: Vec<String>,
 }
 
 /// How `plan` asks the cmux platform for a workspace's machine: `ensure` with a credential.
@@ -472,19 +477,20 @@ fn plan_with_calls(
             )
             .is_none();
     }
+    // The automatic path only: a machine this send reused and found stuck is no candidate now.
+    let skipped = |id: &String| selected.is_none() && request.skip.contains(id);
+    let candidates: Vec<Candidate> =
+        request.machines.iter().filter(|vm| !skipped(&vm.id)).cloned().collect();
+    let stored: Vec<String> = request.stored.iter().filter(|id| !skipped(id)).cloned().collect();
     let planned = Ledger::update(ledger, |pins| {
+        if pins.machine(&send).is_some_and(|id| skipped(&id)) {
+            pins.forget(&send);
+        }
         let pinned = pins.machine(&send);
         let mut destination = if let Some(id) = selected {
             Destination::Machine(id.clone())
         } else {
-            pick::destination(
-                &send,
-                pins,
-                &request.machines,
-                &request.stored,
-                request.loaded,
-                environment,
-            )
+            pick::destination(&send, pins, &candidates, &stored, request.loaded, environment)
         };
         // A new send reuses the person's own machine, unless it asks for what that machine may not
         // be: a Cloud image of its own (`environment`: a machine boots in its image only when made),
@@ -496,15 +502,13 @@ fn plan_with_calls(
                 request.bytes,
                 request.plan_max.as_deref(),
             )
-            .is_none();
+            .is_none()
+            // A reused machine that never connected: this send makes a new one, never waits on another.
+            && !request.skip.iter().any(|id| skipped(id));
         if destination == Destination::New && reusable {
-            if let Some(id) = pick::reuse(
-                pins,
-                &request.machines,
-                &request.account,
-                workspace,
-                request.user.as_deref(),
-            ) {
+            if let Some(id) =
+                pick::reuse(pins, &candidates, &request.account, workspace, request.user.as_deref())
+            {
                 destination = Destination::Machine(id);
             }
         }
@@ -579,7 +583,10 @@ fn plan_with_calls(
                     credential.0,
                 );
             }
-            json!({"ok": true, "machine": id, "target_pane": pane, "ensured": made})
+            // `reused`: the send did not pick it and did not make it, so a machine that does not
+            // connect in time is left for another (`skip`), never this send's error.
+            let reused = selected.is_none() && made.is_null();
+            json!({"ok": true, "machine": id, "target_pane": pane, "ensured": made, "reused": reused})
         }
         Ok((Destination::New, _)) if ensures(&request, project_key.as_deref()) => {
             let ask = Ensure {

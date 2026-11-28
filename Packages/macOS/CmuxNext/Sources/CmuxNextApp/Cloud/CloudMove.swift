@@ -350,8 +350,9 @@ struct CloudMove {
     }
 
     /// The machine the chat moves to, connected, never `except` (the one it leaves); a new one is sized for the chat (`pick`).
-    /// `progress` says which it reaches.
+    /// `progress` says which it reaches; a named machine has `within` to come up (``connected(_:_:within:)``).
     func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil,
+                 within limit: Duration = CloudStartSession.connectWait,
                  pick: () async -> CloudWorkPick?) async throws -> CloudMachineSession {
         let machines = services.machines, others = machines.cloud.filter { $0.machineID != except }
         let named = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue
@@ -360,7 +361,7 @@ struct CloudMove {
             let id = named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named
             guard let session = machines.session(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
             progress?.reaching(session.machine)
-            return try await Self.connected(session, invocation)
+            return try await Self.connected(session, invocation, within: limit)
         }
         if invocation["newMachine"]?.boolValue != true, let live = others.first(where: { $0.daemon.connection != nil }) ?? others.first { // newMachine: the chat's own VM (``CloudPlaceDriver``)
             progress?.reaching(live.machine)
@@ -389,18 +390,22 @@ struct CloudMove {
         (await session.appLink.ownerLink == nil ? "none" : "owner", nil)
     }
 
-    static func connected(_ session: CloudMachineSession, _ invocation: ActionInvocation) async throws -> CloudMachineSession {
+    /// `session` connected, its settle, attach and link all within `limit` from now.
+    static func connected(_ session: CloudMachineSession, _ invocation: ActionInvocation,
+                          within limit: Duration = CloudStartSession.connectWait) async throws -> CloudMachineSession {
+        let deadline = ContinuousClock.now + limit
+        func left() -> Duration { max(.zero, deadline - ContinuousClock.now) }
         // A paused machine (idle auto-pause) resumes on this attach; a live one connects; a pause or resume in flight is
         // waited out (Rust's settle, ask-259986a6c4). A record that may be stale (paused behind the app) is read again first.
-        try await CloudHandlers.requireAttachableState(session, waitingOutResume: CloudStartSession.connectWait)
+        try await CloudHandlers.requireAttachableState(session, waitingOutResume: left())
         // A new machine that still binds: the app link's connect waits in the Cloud app server until it runs
         // (cloud.machine.upsert or its own read of that machine), never a list read from here.
         if session.daemon.connection == nil {
             await session.refreshIfMaybePaused()
-            try await CloudHandlers.requireAttachableState(session, waitingOutResume: CloudStartSession.connectWait)
+            try await CloudHandlers.requireAttachableState(session, waitingOutResume: left())
             if session.machine.status == .paused { session.attach(origin: CloudHandlers.connectOrigin(for: invocation)) } else { session.connect(origin: CloudHandlers.connectOrigin(for: invocation)) }
         }
-        let up = await session.linkUp(within: CloudStartSession.connectWait)
+        let up = await session.linkUp(within: left())
         if let failure = session.resumeFailure { throw Failure(message: failure, retry: .move(machineID: session.machineID)) }
         guard up, session.daemon.connection != nil, AgentTabStore.registryHost(of: session.daemon) != nil else {
             throw Failure(message: CloudMoveStrings.notConnected(session.machine.title, because: session.linkEnded == nil ? nil : session.linkRefusal.reason), retry: .move(machineID: session.machineID))

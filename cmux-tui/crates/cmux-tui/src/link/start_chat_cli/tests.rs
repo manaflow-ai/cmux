@@ -1260,6 +1260,49 @@ fn two_cloud_chats_share_one_machine() {
     assert_eq!(plan(&path, &request(&first, &json!([]), false))["machine"], json!("vm-a"));
 }
 
+/// A send that reused the person's machine on its own, which never connected, makes a new machine
+/// on its retry (`skip`), even beside another machine of theirs. The stuck machine has an ordinary
+/// name (no fleet prefix) and stays listed, unstopped. An explicit pick ignores `skip`.
+#[test]
+fn a_reused_machine_that_never_connected_is_skipped_on_the_automatic_path_only() {
+    let dir = scratch();
+    let path = ledger_in(dir.path());
+    let request = |key: &str, machines: &Value, extra: Value| {
+        let mut body = json!({"key": key, "account": ACCOUNT, "workspace": "ws-a", "user": ME,
+            "loaded": true, "machines": machines});
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        body.to_string()
+    };
+    let stuck = json!([
+        {"id": "vm-stuck", "title": "my-dev-box", "created_by": ME, "status": "paused"},
+    ]);
+    let send = key();
+    let first = plan(&path, &request(&send, &stuck, json!({})));
+    assert_eq!(first["machine"], json!("vm-stuck"), "{first}");
+    assert_eq!(first["reused"], json!(true), "{first}");
+    // The App waited, the machine never connected: the retry of the same send makes a new one,
+    // named apart from the stuck one, which the list still names.
+    let retry = plan(&path, &request(&send, &stuck, json!({"skip": ["vm-stuck"]})));
+    assert_eq!(retry["ok"], json!(true), "{retry}");
+    assert_eq!(retry["machine"], Value::Null, "{retry}");
+    assert_eq!(retry["new_name"], json!("cloud-chats"), "{retry}");
+    // Another machine of the person's is no wait on another maybe-stuck machine: a new one still.
+    let two = json!([
+        {"id": "vm-stuck", "title": "my-dev-box", "created_by": ME, "status": "running", "connected": true},
+        {"id": "vm-other", "title": "cloud-chats", "created_by": ME, "status": "paused"},
+    ]);
+    let other = key();
+    assert_eq!(plan(&path, &request(&other, &two, json!({})))["machine"], json!("vm-stuck"));
+    let moved = plan(&path, &request(&other, &two, json!({"skip": ["vm-stuck"]})));
+    assert_eq!(moved["machine"], Value::Null, "{moved}");
+    assert_eq!(moved["new_name"], json!("cloud-chats-2"), "{moved}");
+    // A machine the person picked is theirs to wait on: `skip` never moves it, and it is no reuse.
+    let picked =
+        plan(&path, &request(&key(), &two, json!({"machine": "vm-stuck", "skip": ["vm-stuck"]})));
+    assert_eq!(picked["machine"], json!("vm-stuck"), "{picked}");
+    assert_eq!(picked["reused"], json!(false), "{picked}");
+}
+
 /// A machine one workspace has is never given to another: not by a plan, and
 /// not by a pin (a send of workspace B pinned to A's machine runs there, but
 /// the machine stays A's alone).

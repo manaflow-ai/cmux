@@ -511,6 +511,15 @@ test("each step's clock starts when the page saw it begin, and a running copy ke
   expect(hosted?.machineStartedAt).toBe(500);
 });
 
+test("the host's replaced push names the stuck machine on its own start only", () => {
+  const machine = cloudStartPushed(begun(), { key: "k-1", step: "machine" });
+  const replaced = cloudStartPushed(machine, { key: "k-1", replaced: "my-dev-box" });
+  expect(replaced?.replaced).toBe("my-dev-box");
+  expect(replaced?.step).toBe("machine");
+  expect(cloudStartPushed(machine, { key: "k-2", replaced: "my-dev-box" })?.replaced).toBeUndefined();
+  expect(cloudStartPushed(machine, { key: "k-1", replaced: 7 })?.replaced).toBeUndefined();
+});
+
 test("the host's waking push says Waking machine on the machine step until it ends, keeping the step", () => {
   const machine = cloudStartPushed(begun(), { key: "k-1", step: "machine" });
   const waking = cloudStartPushed(machine, { key: "k-1", waking: true });

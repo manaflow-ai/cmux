@@ -140,6 +140,7 @@ function cloneDetail(operation: CloudStartupOperation | undefined, t: Translate,
 const DEFAULT_STARTUP_STRINGS: Record<string, string> = {
   "cloudStartup.machine": "Set up a Cloud machine",
   "cloudStartup.waking": "Waking machine",
+  "cloudStartup.replaced": "{machine} didn't connect, so a new machine is starting",
   "cloudStartup.clone": "Clone repository",
   "cloudStartup.setup": "Run setup script",
   "cloudStartup.setupHint": "Add a setup script to install dependencies and configure your environment.",
@@ -217,6 +218,8 @@ export function startupChecklist(
   };
   if (start.waking && (machine.status === "running" || machine.status === "pending"))
     machine.detail = t("cloudStartup.waking");
+  else if (start.replaced && (machine.status === "running" || machine.status === "pending"))
+    machine.detail = t("cloudStartup.replaced", { machine: start.replaced });
   const hasRepository =
     start.hasRepository ?? (Boolean(start.repository || start.folder || start.clone) && !start.home);
   const cloneStatus = operationStatus(start.clone);

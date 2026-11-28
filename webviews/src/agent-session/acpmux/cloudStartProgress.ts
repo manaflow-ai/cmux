@@ -88,6 +88,9 @@ export type CloudStartProgress = {
   /// The machine step waits out a pause or a resume in flight (the host's `waking`, decided by Rust's
   /// `cloud_move_settle`, ask-259986a6c4): the card says "Waking machine".
   waking?: boolean;
+  /// The machine this start reused on its own that did not connect in time (the host's `replaced`, its name): the
+  /// start goes to a new machine, and the card says why it makes one. The stuck machine is left as it is.
+  replaced?: string;
   harnessStartedAt?: number;
   harnessFinishedAt?: number;
   /// The git-seed status, forwarded from `git.seed.status`.
@@ -411,6 +414,8 @@ function pushedFields(current: CloudStartProgress | undefined, push: unknown): C
   const directHarnessFinished = number(fields.harnessFinishedAt ?? fields.harness_finished_at);
   if (fields.waking === true) next.waking = true;
   if (fields.waking === false) delete next.waking;
+  const replaced = line(fields.replaced, 64);
+  if (replaced) next.replaced = replaced;
   if (directMachineStarted !== undefined) next.machineStartedAt = directMachineStarted;
   if (directMachineFinished !== undefined) next.machineFinishedAt = directMachineFinished;
   if (directHarnessStarted !== undefined) next.harnessStartedAt = directHarnessStarted;

@@ -188,6 +188,10 @@ public struct AgentPaneCloudAsker: Sendable {
     /// ask-259986a6c4); nil where there is no card.
     public var waking: (@MainActor @Sendable (Bool) -> Void)?
 
+    /// Says on the card that the machine the start reused (its name) did not connect and a new one starts; nil where
+    /// there is no card.
+    public var replaced: (@MainActor @Sendable (String) -> Void)?
+
     public init(ask: @escaping @MainActor @Sendable (AgentPaneCloudAsk) async -> String?) { self.ask = ask }
 
     /// In the card of start `key` in the pane `view` that sent it.
@@ -202,6 +206,7 @@ public struct AgentPaneCloudAsker: Sendable {
             }
         }
         asker.waking = { [weak view] on in if let view { AgentPaneCloudStart.waking(on, start: key, to: view) } }
+        asker.replaced = { [weak view] name in if let view { AgentPaneCloudStart.replaced(name, start: key, to: view) } }
         return asker
     }
 
