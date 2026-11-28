@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46202120441",
+  "recorded_at": "2026-11-28T23:54:16Z",
+  "reason": "cmux-tui 3a1c1bf8475a changes the image's cmux-tui (pinned 2778ccff9252)",
+  "dry_run": false,
+  "cmux_tui": "3a1c1bf8475ab07b9644b686c13b0e0e47c24d04",
+  "fixes": [
+    {
+      "sha": "3a1c1bf8475ab07b9644b686c13b0e0e47c24d04",
+      "mergedAt": "2026-11-28T22:57:39Z",
+      "subject": "screen-share-vs: split Screen into the marker's draw and the composite (#65655)"
+    },
+    {
+      "sha": "b1670728051f5d26bf9becaeeeab9ff102b22c17",
+      "mergedAt": "2026-11-28T22:51:14Z",
+      "subject": "acpmux: NAT punch claim nonce so the dialer keeps its punched connection (#65112)"
+    },
+    {
+      "sha": "f4539416ec9cf9d665e501ef09706b95dfe0624f",
+      "mergedAt": "2026-11-28T22:49:36Z",
+      "subject": "bin/cmux: one copy of each shared embed (-350,592 B) (#64958)"
+    },
+    {
+      "sha": "8c9a889886adfd97ad08d87913d439763769a934",
+      "mergedAt": "2026-11-28T22:46:54Z",
+      "subject": "acpmux CLI: a call that parses skips the help examples walk (duress cpu leg start cost) (#64167)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-28T23:54:16Z",
+    "snapshot_id": "sh-12ea66562c6c489cb492d50671455a9e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46202120441): 35 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3f4ee103fb2b55bcb6c5624f9b03e502f360c46d",
+    "image": "cloud-native-auto-3a1c1bf8-46202120441-1",
+    "revision": "ci-46202120441-1",
+    "at": "2026-11-28T23:54:16Z"
+  },
+  "rolled_back": false
+}
