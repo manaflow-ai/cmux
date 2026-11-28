@@ -61,7 +61,7 @@ phone from its DEBUG launch environment (CMUX_MOBILE_STACK_REFRESH_TOKEN, adopte
 session), the Mac from its own token store file, written before its launch. The refresh token is
 never printed, and is in no argv and no artifact.
 """
-import argparse, calendar, glob, hashlib, json, math, os, plistlib, pwd, re, secrets, shutil, signal, socket, stat, statistics, subprocess, sys, threading, time
+import argparse, calendar, glob, hashlib, json, math, os, plistlib, pwd, re, secrets, shutil, signal, socket, stat, statistics, subprocess, sys, threading, time, traceback
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 sys.path.insert(0, os.path.join(ROOT, "scripts/cmux-next"))
@@ -1898,4 +1898,22 @@ if __name__ == "__main__":
         for line in sys.stdin:
             sys.stdout.write(redact(line))
         sys.exit(0)
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit as stop:
+        # A reason given as text (SystemExit("...")) goes to stderr, which the simulator step's log can
+        # lose (aws-m4pro-4, step 39e3f0d5: exit 1 right after "- pairing:", no reason). Say it on stdout
+        # and in SUMMARY.md too, so a failed run names its cause.
+        if isinstance(stop.code, str):
+            line = f"- FAIL: {stop.code}"
+            print(line, flush=True)
+            if "--summary" in sys.argv[1:-1]:
+                try:
+                    with open(sys.argv[sys.argv.index("--summary") + 1], "a") as f:
+                        f.write(line + "\n")
+                except OSError:
+                    pass
+        raise
+    except Exception:
+        traceback.print_exc(file=sys.stdout)  # the same reason: a traceback on stderr alone can be lost
+        raise
