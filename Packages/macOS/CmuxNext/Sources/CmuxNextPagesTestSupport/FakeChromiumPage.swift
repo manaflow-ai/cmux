@@ -25,6 +25,8 @@ public final class FakeChromiumPage: PageChromiumPage {
     public var resources: (@MainActor (URL, String?) async -> PageChromiumResponse)?
     /// The holes the host last asked for, in ``contentView``'s coordinates.
     public var occlusionRects: [CGRect] = []
+    /// Whether the page reports its pixels in the host window's layer tree (layer hosting); off: Chromium's child window.
+    public var drawsInHostLayer = false
     /// Every DevTools call, in order.
     public private(set) var calls: [(method: String, params: [String: any Sendable])] = []
     /// Deadlines requested by long-lived DevTools calls.
