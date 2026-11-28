@@ -51,6 +51,11 @@ const UNTHROTTLED = process.env.UNTHROTTLED === "1";
 /// ORCH_PROFILE=1: an unminified, source-mapped build and a CPU profile of the streaming window, its top functions per
 /// second (inclusive and self) printed after the rows. The profiler costs frame time: its run is not a row to publish.
 const PROFILE = process.env.ORCH_PROFILE === "1";
+/// ORCH_ROUNDS=N: N idle+streaming windows on the same page, rows from the median round by streaming p99 (all rounds in
+/// summary.json). One 30 s window's p99 is its ~18th-worst frame, so one host stall moves it: the fleet pool read 3.0, 7.9
+/// and 3.4 ms on three back-to-back runs of one commit (cmux#65689), and NOW reads the worst host's newest run.
+/// ORCH_PROFILE profiles only the first round.
+const ROUNDS = Math.max(1, Math.floor(Number(process.env.ORCH_ROUNDS ?? 1)));
 const FRAME_MS = 1000 / 60;
 /// The goal's bar: a frame that takes longer than this is over.
 const FRAME_BAR_MS = 16;
@@ -549,25 +554,37 @@ try {
     };
   };
 
-  // The floor: the same page with nothing streaming.
-  const idle = await frames(IDLE_SECONDS);
-  // All 16 children and the parent streaming.
-  startStream();
-  await Bun.sleep(1000);
-  const counted = { ...counts };
-  const cdp = PROFILE ? await context.newCDPSession(page) : undefined;
-  if (cdp) {
-    await cdp.send("Profiler.enable");
-    await cdp.send("Profiler.setSamplingInterval", { interval: 200 });
-    await cdp.send("Profiler.start");
-  }
-  const busy = await frames(SECONDS);
-  if (cdp) printProfile(((await cdp.send("Profiler.stop")) as { profile: CpuProfile }).profile, sourceMapper(out));
-  const streamed = {
-    events: counts.events - counted.events,
-    changes: counts.changes - counted.changes,
+  type Round = {
+    idle: Awaited<ReturnType<typeof frames>>;
+    busy: Awaited<ReturnType<typeof frames>>;
+    streamed: { events: number; changes: number };
   };
-  stopStream();
+  const rounds: Round[] = [];
+  for (let round = 0; round < ROUNDS; round++) {
+    // The floor: the same page with nothing streaming.
+    const idle = await frames(IDLE_SECONDS);
+    // All 16 children and the parent streaming.
+    startStream();
+    await Bun.sleep(1000);
+    const counted = { ...counts };
+    const cdp = PROFILE && round === 0 ? await context.newCDPSession(page) : undefined;
+    if (cdp) {
+      await cdp.send("Profiler.enable");
+      await cdp.send("Profiler.setSamplingInterval", { interval: 200 });
+      await cdp.send("Profiler.start");
+    }
+    const busy = await frames(SECONDS);
+    if (cdp) printProfile(((await cdp.send("Profiler.stop")) as { profile: CpuProfile }).profile, sourceMapper(out));
+    rounds.push({
+      idle,
+      busy,
+      streamed: { events: counts.events - counted.events, changes: counts.changes - counted.changes },
+    });
+    stopStream();
+  }
+  const roundP99 = (r: Round) => pct(r.busy.work, 0.99);
+  const byP99 = [...rounds].sort((a, b) => roundP99(a) - roundP99(b));
+  const { idle, busy, streamed } = byP99[Math.floor((byP99.length - 1) / 2)]!;
   const trayChildren = await page.evaluate(
     (names) => names.filter((name) => document.body.innerText.includes(name)).length,
     Array.from({ length: CHILDREN }, (_, i) => childName(i)),
@@ -600,6 +617,7 @@ try {
     events_per_s: streamed.events / SECONDS,
     changes_per_s: streamed.changes / SECONDS,
     children_named_on_page: trayChildren,
+    rounds: rounds.map((r) => ({ frame_ms_p99: roundP99(r), idle_frame_ms_p99: pct(r.idle.work, 0.99) })),
   });
   fs.writeFileSync(path.join(runDir, "summary.json"), JSON.stringify(summary, null, 2));
   fs.writeFileSync(path.join(runDir, "frames.json"), JSON.stringify({ busy, idle }));
