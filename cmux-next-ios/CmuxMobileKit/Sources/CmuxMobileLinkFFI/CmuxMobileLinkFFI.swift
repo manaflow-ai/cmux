@@ -12845,131 +12845,6 @@ public func FfiConverterTypeFeedInsertGroup_lower(_ value: FeedInsertGroup) -> R
 
 
 /**
- * One row order turned into another by moving a few rows.
- */
-public struct FeedMovePlan: Equatable, Hashable {
-    public var removed: [String]
-    /**
-     * From the last row to the first: each step's `before` row is already in its place.
-     */
-    public var steps: [FeedMoveStep]
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(removed: [String], 
-        /**
-         * From the last row to the first: each step's `before` row is already in its place.
-         */steps: [FeedMoveStep]) {
-        self.removed = removed
-        self.steps = steps
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension FeedMovePlan: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeFeedMovePlan: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedMovePlan {
-        return
-            try FeedMovePlan(
-                removed: FfiConverterSequenceString.read(from: &buf), 
-                steps: FfiConverterSequenceTypeFeedMoveStep.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: FeedMovePlan, into buf: inout [UInt8]) {
-        FfiConverterSequenceString.write(value.removed, into: &buf)
-        FfiConverterSequenceTypeFeedMoveStep.write(value.steps, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMovePlan_lift(_ buf: RustBuffer) throws -> FeedMovePlan {
-    return try FfiConverterTypeFeedMovePlan.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMovePlan_lower(_ value: FeedMovePlan) -> RustBuffer {
-    return FfiConverterTypeFeedMovePlan.lower(value)
-}
-
-
-/**
- * One step of a move edit: put `id` before `before` (none: after the last
- * row). `moved`: a shown row moving; else a new row.
- */
-public struct FeedMoveStep: Equatable, Hashable {
-    public var id: String
-    public var before: String?
-    public var moved: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(id: String, before: String?, moved: Bool) {
-        self.id = id
-        self.before = before
-        self.moved = moved
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension FeedMoveStep: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeFeedMoveStep: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedMoveStep {
-        return
-            try FeedMoveStep(
-                id: FfiConverterString.read(from: &buf), 
-                before: FfiConverterOptionString.read(from: &buf), 
-                moved: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: FeedMoveStep, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.id, into: &buf)
-        FfiConverterOptionString.write(value.before, into: &buf)
-        FfiConverterBool.write(value.moved, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMoveStep_lift(_ buf: RustBuffer) throws -> FeedMoveStep {
-    return try FfiConverterTypeFeedMoveStep.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMoveStep_lower(_ value: FeedMoveStep) -> RustBuffer {
-    return FfiConverterTypeFeedMoveStep.lower(value)
-}
-
-
-/**
  * What stacking needs to know of one Feed event.
  */
 public struct FeedStackItem: Equatable, Hashable {
@@ -25589,30 +25464,6 @@ fileprivate struct FfiConverterOptionTypeFeedInsertEdit: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeFeedMovePlan: FfiConverterRustBuffer {
-    typealias SwiftType = FeedMovePlan?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeFeedMovePlan.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeFeedMovePlan.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionTypeLastPlaceAnchor: FfiConverterRustBuffer {
     typealias SwiftType = LastPlaceAnchor?
 
@@ -26752,31 +26603,6 @@ fileprivate struct FfiConverterSequenceTypeFeedInsertGroup: FfiConverterRustBuff
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFeedInsertGroup.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeFeedMoveStep: FfiConverterRustBuffer {
-    typealias SwiftType = [FeedMoveStep]
-
-    public static func write(_ value: [FeedMoveStep], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeFeedMoveStep.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FeedMoveStep] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [FeedMoveStep]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeFeedMoveStep.read(from: &buf))
         }
         return seq
     }
@@ -28377,33 +28203,6 @@ public func cmuxLinkParse(url: String) -> ParsedCmuxLink?  {
 })
 }
 /**
- * The edit that moves `movers` (an ask that was answered leaves the pinned
- * group for its place in time, one that opened again goes back), with
- * inserts and removals beside them; none when any other row changes place
- * too (a re-sort), or when no mover or more than `limit` move at once.
- */
-public func feedMoveEdit(old: [String], new: [String], movers: [String], limit: UInt32) -> FeedMovePlan?  {
-    return try!  FfiConverterOptionTypeFeedMovePlan.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_feed_move_edit(
-        FfiConverterSequenceString.lower(old),
-        FfiConverterSequenceString.lower(new),
-        FfiConverterSequenceString.lower(movers),
-        FfiConverterUInt32.lower(limit),$0
-    )
-})
-}
-/**
- * The steps applied to `old` (what the list does to its snapshot).
- */
-public func feedMoveEditApplied(edit: FeedMovePlan, old: [String]) -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_feed_move_edit_applied(
-        FfiConverterTypeFeedMovePlan_lower(edit),
-        FfiConverterSequenceString.lower(old),$0
-    )
-})
-}
-/**
  * The edit when the rows both orders keep stay in the same order (a live
  * event, a done swipe); none when they do not (a re-sort), so the list
  * rebuilds the section instead.
@@ -29928,12 +29727,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_cmux_link_parse() != 54420) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_move_edit() != 55354) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_move_edit_applied() != 40757) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_snapshot_edit() != 17619) {
