@@ -125,17 +125,14 @@ public struct ComposerDockState: Equatable, Sendable {
 }
 
 /// The dock's metrics: classic's 28 pt key row of keys that hug their labels
-/// (glyph keys 32 pt wide) 4 pt apart. #53325 made it 44 pt (Leo, 2026-11-23:
-/// "the buttons are really small"); it is 28 pt again (Leo, 2026-11-25: "We can
-/// just bring it back to what the older size was"). Each key's hit area is its
-/// own cap, inside the row: none reaches the composer 8 pt below. The composer's
-/// controls are 40 pt circles beside a field whose one line is 40 pt tall, with
-/// a 28 pt send circle inside it; 12 pt side insets. The stack rests 8 pt above
-/// the keyboard or the safe area. Plain numbers here, so the macOS test leg runs them.
+/// (glyph keys 32 pt wide) 4 pt apart. The composer's controls are 40 pt circles
+/// beside a field whose one line is 40 pt tall, with a 28 pt send circle inside
+/// it; 12 pt side insets. The stack rests 8 pt above the keyboard or the safe
+/// area. Plain numbers here, so the macOS test leg runs them.
 public struct TerminalDockMetrics: Sendable {
-    public static let keyRowHeight: CGFloat = 28
-    public static let keySpacing: CGFloat = 4
-    public static let minKeyWidth: CGFloat = 32
+    public static let keyRowHeight: CGFloat = 44
+    public static let keySpacing: CGFloat = 6
+    public static let minKeyWidth: CGFloat = 44
     /// Between the key row and the composer.
     public static let keyRowGap: CGFloat = 8
     public static let horizontalInset: CGFloat = 12

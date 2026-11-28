@@ -33,15 +33,6 @@ struct TerminalComposer: View {
     @AppStorage(CmuxMobilePreferences.Key.terminalComposerAutocorrect)
     private var autocorrect = CmuxMobilePreferences.defaultTerminalComposerAutocorrect
 
-    #if DEBUG
-    /// The accessibility probes are opt-in so ordinary debug UI tests keep the same
-    /// view hierarchy and query cost as a production launch. The composer-edge test
-    /// enables them explicitly when it needs to inspect hit routing.
-    private var tapProbeEnabled: Bool {
-        ProcessInfo.processInfo.arguments.contains("-cmuxMobileComposerTapProbe")
-    }
-    #endif
-
     var body: some View {
         #if DEBUG
         let _ = InputLatencyTrace.shared?.count("composer_body")
@@ -67,13 +58,6 @@ struct TerminalComposer: View {
             }
         }
         .overlay(alignment: .topLeading) { floatingNotes }
-        #if DEBUG
-        .background(alignment: .bottomLeading) {
-            if tapProbeEnabled {
-                KeyBarFiredProbe(model: model)
-            }
-        }
-        #endif
         .padding(.horizontal, TerminalDockMetrics.horizontalInset)
         // Always its own height, never the hosting view's current one (kept
         // from #41900): the hosting view takes a taller row's height a pass
@@ -561,34 +545,6 @@ struct TerminalComposer: View {
         return UIImage(cgImage: image)
     }
 }
-
-#if DEBUG
-/// DEBUG, for TerminalComposerTapBleedUITests: which key-row keys fired ("count:id") and how
-/// many touches reached the joystick, so a test can tell that a tap on the composer reached no
-/// key. Its own view: only it reads the counters, never the composer's body.
-private struct KeyBarFiredProbe: View {
-    let model: TerminalModel
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Color.clear
-                .frame(width: 1, height: 1)
-                .accessibilityElement()
-                .accessibilityLabel("Key row probe")
-                .accessibilityValue("\(model.keyBarFired)|joystick:\(model.joystickEngine.touches)")
-                .accessibilityIdentifier("terminal.keyBar.fired")
-            // Where typed keys go: "terminal" while the surface has them, else "composer".
-            Color.clear
-                .frame(width: 1, height: 1)
-                .accessibilityElement()
-                .accessibilityLabel("Typing target probe")
-                .accessibilityValue(model.directTyping ? "terminal" : "composer")
-                .accessibilityIdentifier("terminal.typingTarget")
-        }
-        .allowsHitTesting(false)
-    }
-}
-#endif
 
 /// A 40 pt glass circle with an icon: the composer's + and, when turned on, voice.
 struct ComposerCircleLabel: View {
