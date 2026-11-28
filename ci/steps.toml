@@ -3607,6 +3607,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/app/health/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/join/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/live/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/machine_ports/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/nightly/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/skew/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/*",
