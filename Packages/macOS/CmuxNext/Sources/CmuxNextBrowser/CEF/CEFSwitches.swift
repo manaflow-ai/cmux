@@ -30,10 +30,10 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// Views window mode (`InTreePages.isViewsWindow`, a prototype): the fork adopts the cmux window as a Views widget
     /// window and shows each in-tree page as a views::WebView of it (`--cmux-views-window`).
     var viewsWindow = false
-    /// In views window mode, keep Chromium's AsyncLiveResize (`CMUX_NEXT_VIEWS_WINDOW_ASYNC_LIVE_RESIZE=1`). Off by default:
-    /// with it on, Chromium's window bridge waits for no frame at a window resize (its async path needs
-    /// NativeWidgetMacNSWindow's own frame interception, which an adopted window lacks); off, the bridge holds the
-    /// window's commit for the widget's frame at the new size, as Chrome's windows did before AsyncLiveResize.
+    /// In views window mode, keep Chromium's AsyncLiveResize (`CMUX_NEXT_VIEWS_WINDOW_ASYNC_LIVE_RESIZE=1`). Off by default.
+    /// Either way the bridge waits for no frame at a window resize: on, its async path needs NativeWidgetMacNSWindow's own
+    /// frame interception, which an adopted window lacks; off, the cmux window answers the fork's resize timeout with 0
+    /// (`ShellWindow.cmuxEmbedderResizeTimeout`), so the bridge never holds the window's commit for the widget's frame.
     var viewsWindowAsyncLiveResize = false
     /// Chromium presents a page's frame as soon as it has drawn it (`CEFFramePacing`), off by
     /// default: the Debug Settings read, taken at launch because Chromium reads its command line once.
