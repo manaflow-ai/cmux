@@ -426,10 +426,10 @@ pub fn call(name: &str, request: &Value) -> OpResult {
                 is_glass: bg.is_glass(),
             })
             .map_err(|e| OpError::Invalid(e.to_string()))?;
-            if !r.steps.is_empty() {
-                if let Some(object) = out.as_object_mut() {
-                    object.insert("painted".into(), json!(color(bg.painted(&rgbs(&r.steps)))));
-                }
+            if !r.steps.is_empty()
+                && let Some(object) = out.as_object_mut()
+            {
+                object.insert("painted".into(), json!(color(bg.painted(&rgbs(&r.steps)))));
             }
             Ok(out)
         }
