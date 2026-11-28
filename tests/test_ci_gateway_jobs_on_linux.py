@@ -6,8 +6,10 @@ holding a Mac mini for that wait buys nothing (Leo, 2026-11-26: "How about freei
 that don't need Mac's asap?"). The moved jobs fetch the controller's client with .github/actions/fleet-client
 (sha256-checked against the controller's manifest) and keep the same "no client, no verdict" path.
 
-GATEWAY_MAC is the jobs still on a glaeda-gateway label. It only shrinks: a new job on a gateway label fails here,
-and a listed job that left the label must leave the list.
+GATEWAY_MAC records the existing gateway jobs, including the pooled mac-gateway alias.
+It only shrinks; new jobs fail here except the single private-metadata exception below.
+The protected publication dispatcher is a bounded exception: its exact-run wait is tailnet-only
+(run 46093672748 attempt 2 timed out on Linux despite successful producer 46142229452).
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"
 
 GATEWAY_MAC = frozenset({
+    "cmux-next-agent-conn-chaos.yml#chaos-fleet",  # existing pooled gateway variable
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile",
     "cmux-next-ios-energy-nightly.yml#bench",
@@ -32,6 +35,7 @@ GATEWAY_MAC = frozenset({
     "cmux-next-iphone-clips.yml#record",
     "cmux-next-perf-bench.yml#bench",
     "cmux-next-perf-budgets.yml#measure",
+    "cmux-next-split-table.yml#measure-fleet",  # existing mac-gateway alias
     "cmux-next-stress-bench.yml#measure",
     "cmux-next-tab-switch.yml#frames",
     "fleet-compile-check.yml#compile-check",
@@ -41,6 +45,10 @@ GATEWAY_MAC = frozenset({
     "ios-sim-linux-build.yml#shots-fleet",  # #57700 took it by vars.CI_EVAL_STEP_GATEWAY; #54437 froze it to the label
     "screen-stream-eval.yml#eval",
 })
+
+# The protected helper cannot use the public feed: it has no exact-run wait selector.
+# This -fleet job holds one bounded gateway token, never the native worker host lock.
+PRIVATE_METADATA = frozenset({"ios-link-ffi-linux.yml#publication-snapshot-fleet"})
 
 MOVED = {
     "chief-evals.yml#fleet-ab": "scripts/measure/chief-evals.sh",
@@ -73,7 +81,7 @@ def reusable_gateway_jobs_the_hook_refuses(root: Path = WORKFLOWS) -> list[str]:
             continue
         for name, job in (document.get("jobs") or {}).items():
             runs_on = yaml.safe_dump((job or {}).get("runs-on", ""))
-            if ("glaeda-gateway" in runs_on or GATEWAY_VAR.search(runs_on)) and not name.endswith("-fleet"):
+            if (on_gateway(job or {}) or GATEWAY_VAR.search(runs_on)) and not name.endswith("-fleet"):
                 refused.append(f"{path.name}#{name}")
     return refused
 
@@ -87,16 +95,17 @@ def jobs():
 
 
 def on_gateway(job: dict) -> bool:
-    return "glaeda-gateway" in yaml.safe_dump(job.get("runs-on", ""))
+    runs_on = yaml.safe_dump(job.get("runs-on", ""))
+    return "glaeda-gateway" in runs_on or "mac-gateway" in runs_on
 
 
 class GatewayJobsOnLinuxTests(unittest.TestCase):
-    def test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks(self) -> None:
+    def test_no_new_gateway_jobs_except_the_private_metadata_wait(self) -> None:
         gateway = {key for key, job in jobs() if on_gateway(job)}
-        self.assertEqual(sorted(gateway - GATEWAY_MAC), [],
-                         "a new job on a glaeda-gateway label: a job that only runs the fleet client runs on cmux-linux "
+        self.assertEqual(sorted(gateway - GATEWAY_MAC - PRIVATE_METADATA), [],
+                         "an unlisted gateway job: a job with public controller access runs on cmux-linux "
                          "with .github/actions/fleet-client")
-        self.assertEqual(sorted(GATEWAY_MAC - gateway), [], "left the gateway label: drop it from GATEWAY_MAC")
+        self.assertEqual(sorted((GATEWAY_MAC | PRIVATE_METADATA) - gateway), [], "left the gateway label: drop it from GATEWAY_MAC")
 
     def test_a_gateway_job_in_a_reusable_workflow_ends_in_fleet(self) -> None:
         refused = set(reusable_gateway_jobs_the_hook_refuses())
@@ -110,9 +119,11 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
             call = "on:\n  workflow_call:\njobs:\n"
             (root / "fast-tier.yml").write_text(call + "  swift:\n    runs-on: ${{ vars.CI_COMPILE_CHECK_GATEWAY }}\n")
             (root / "tip.yml").write_text(call + "  compile:\n    runs-on: glaeda-gateway-xcode-26.6\n")
+            (root / "alias.yml").write_text(call + "  snapshot:\n    runs-on: mac-gateway\n")
+            (root / "alias-ok.yml").write_text(call + "  snapshot-fleet:\n    runs-on: mac-gateway\n")
             (root / "ok.yml").write_text(call + "  swift-fleet:\n    runs-on: glaeda-gateway-xcode-26.6\n")
             (root / "direct.yml").write_text("on:\n  workflow_dispatch:\njobs:\n  bench:\n    runs-on: glaeda-gateway-xcode-26.6\n")
-            self.assertEqual(reusable_gateway_jobs_the_hook_refuses(root), ["fast-tier.yml#swift", "tip.yml#compile"])
+            self.assertEqual(reusable_gateway_jobs_the_hook_refuses(root), ["alias.yml#snapshot", "fast-tier.yml#swift", "tip.yml#compile"])
 
     def test_moved_jobs_run_on_linux_with_the_checked_client(self) -> None:
         found = dict(jobs())
@@ -150,7 +161,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
-                         "&& 'glaeda-gateway-xcode-26.6' || 'cmux-linux' }}")
+                         "&& 'mac-gateway' || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:

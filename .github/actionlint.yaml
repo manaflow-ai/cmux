@@ -9,6 +9,8 @@ self-hosted-runner:
     # plain Mac with Xcode 26.6 reads vars.CI_OVERFLOW_MAC || 'cmux-mac'; the 60
     # shared Mac runners carry it.
     - cmux-mac
+    # Pooled gateway runners; bounded thin clients use a -fleet job id.
+    - mac-gateway
     - blacksmith-6vcpu-macos-15
     - blacksmith-6vcpu-macos-26
     - blacksmith-6vcpu-macos-latest
