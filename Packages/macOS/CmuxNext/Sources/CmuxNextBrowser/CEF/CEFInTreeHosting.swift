@@ -378,6 +378,7 @@ final class CEFInTreeHosting {
         let refreshMs = (NSScreen.screens.map(\.minimumRefreshInterval).min() ?? 1.0 / 60) * 1_000
         guard let wait = Self.fenceTimeoutMs(windowResized: windowResized || window.inLiveResize,
                                              fullScreenTransition: Motion.isFullScreenTransitioning(window),
+                                             viewsWindow: InTreePages.shared.isViewsWindow,
                                              refreshMs: refreshMs) else { return }
         let timeout = CEFLayerHosting.resizeFenceTimeoutOverrideMs > 0 ? CEFLayerHosting.resizeFenceTimeoutOverrideMs : wait
         resizeFences.join(window: window, layer: layer, timeoutMs: timeout, refreshMs: refreshMs) { port, done in
@@ -387,6 +388,9 @@ final class CEFInTreeHosting {
 
     /// How long a page resize holds the window's commit for the page's frame (``pageViewResized()``), in ms; nil holds
     /// nothing.
+    /// - Views window mode (a prototype) holds nothing, for any resize: resizing a window or a pane is never blocked by
+    ///   waiting for something (the user's rule, 2026-11-28). A page with no frame at the new size shows its last one;
+    ///   the cmux window also tells Chromium's window bridge a resize never waits (`ShellWindow.cmuxEmbedderResizeTimeout`).
     /// - A full screen transition holds nothing: AppKit animates a snapshot, and Chrome's window waits for no frame in
     ///   it either (`ShouldWaitInPreCommit`, crbug.com/875707).
     /// - A resize of the window itself waits up to one display frame (at least 8 ms), as before: the window and the page
@@ -397,8 +401,9 @@ final class CEFInTreeHosting {
     ///   frame. Measured on the other Mac (c76917cb, 120 fps recorder): no wait, 189 of 504 divider-drag frames a frame
     ///   stale; the full wait, 10 of 503 at the same frame count, but the user's heavy page dropped to about 28 of 60
     ///   frames a second with it (defects.md 8).
-    nonisolated static func fenceTimeoutMs(windowResized: Bool, fullScreenTransition: Bool, refreshMs: Double) -> Int32? {
-        if fullScreenTransition { return nil }
+    nonisolated static func fenceTimeoutMs(windowResized: Bool, fullScreenTransition: Bool, viewsWindow: Bool = false,
+                                           refreshMs: Double) -> Int32? {
+        if viewsWindow || fullScreenTransition { return nil }
         if windowResized { return Int32(max(8, refreshMs.rounded(.up))) }
         return Int32(max(1, (refreshMs * CEFResizeSyncDeadline.frameShare).rounded(.down)))
     }

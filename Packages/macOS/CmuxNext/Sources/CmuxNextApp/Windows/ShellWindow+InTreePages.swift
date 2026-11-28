@@ -18,6 +18,15 @@ extension ShellWindow {
                                                paneOf: { controller?.inTreePagePane(of: $0) }, routeTarget: routeTarget)
     }
 
+    /// Views window mode (a prototype): how long a resize of this window may hold its Core Animation commit for the page
+    /// compositor's frame at the new size, in seconds. The fork's Views bridge on this window asks through the
+    /// Objective-C runtime, as it asks a `CefNSWindow` (fork API 27, `cmux_embedder_resize_sync.patch`); unanswered,
+    /// Chromium held each window resize step for up to `kUIPaintTimeout` (500 ms) over a page with no frame yet. 0: a
+    /// resize never waits (the user's rule, 2026-11-28: resizing is never blocked by waiting for something), so Chromium
+    /// never synchronizes the commit in `UpdateWindowGeometry` and its pre-commit wait has no time. A page shows its last
+    /// frame until it draws at the new size. Nothing else asks: no other window of cmux carries a Views bridge.
+    @objc(cmuxEmbedderResizeTimeout) func cmuxEmbedderResizeTimeout() -> Double { 0 }
+
     /// Tab in an in-window modal overlay moves inside it (its panel's key view loop did).
     override func selectNextKeyView(_ sender: Any?) {
         if WindowOverlayHost.cycleInWindowModal(of: self, forward: true) { return }

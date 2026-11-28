@@ -111,6 +111,9 @@ import Testing
         #expect(CEFInTreeHosting.fenceTimeoutMs(windowResized: true, fullScreenTransition: false, refreshMs: 16.67) == 17)
         #expect(CEFInTreeHosting.fenceTimeoutMs(windowResized: false, fullScreenTransition: false, refreshMs: 8.33) == 4)
         #expect(CEFInTreeHosting.fenceTimeoutMs(windowResized: false, fullScreenTransition: false, refreshMs: 16.67) == 8)
+        // Views window mode holds nothing for any resize.
+        #expect(CEFInTreeHosting.fenceTimeoutMs(windowResized: true, fullScreenTransition: false, viewsWindow: true, refreshMs: 8.33) == nil)
+        #expect(CEFInTreeHosting.fenceTimeoutMs(windowResized: false, fullScreenTransition: false, viewsWindow: true, refreshMs: 8.33) == nil)
     }
 }
 
