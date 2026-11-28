@@ -18,7 +18,7 @@ import UIKit
     var proofField: ComposerReturnTextView? { get }
 }
 
-/// The composer height cap and zero-shift proof (DEBUG, `-cmux-mobile-composer-proof`).
+/// The composer height cap and attachment-shift proof (DEBUG, `-cmux-mobile-composer-proof`).
 /// It drives the screen's composer itself and reports on the `composer.proof.<screen>`
 /// element's value, which ComposerHeightCapUITests reads:
 /// - `h L=<lines> A=<attachments> kb=<up|down> card=<pt> frac=<card / space above the keyboard> caret=<in|out>`
@@ -102,7 +102,7 @@ import UIKit
             await pause(0.6)
         }
 
-        // Zero shift: rows do not move when attachments come or go.
+        // Shift: how far the rows move when attachments come or go.
         host.proofSetKeyboard(false)
         for count in [1, 20] {
             host.proofSetText(text(lines: count))

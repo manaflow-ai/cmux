@@ -71,20 +71,36 @@ public struct ComposerFieldHeight: Equatable, Sendable {
 }
 
 /// The tallest a composer gets, in lines of its text: past it the draft
-/// scrolls inside, as ChatGPT's iOS composer does (Leo, 2026-11-23: "composer
-/// growth in terminal view on ios is most certainly too high"; the terminal
-/// had classic cmux's 14 lines).
+/// scrolls inside. The agent chat stops at six; the terminal keeps classic
+/// cmux iOS's 14 (the iOS owner kept the classic design, 2026-11-13, and
+/// asked to undo #55892's six-line terminal cap, 2026-11-28).
 public enum ComposerHeightCap {
-    /// The chosen cap (`ComposerHeightCapUITests` gallery: 4, 6 and 8 lines).
+    /// The agent chat composer's cap (`ComposerHeightCapUITests` gallery: 4, 6 and 8 lines).
     public static let defaultLines = ComposerFieldHeight.defaultMaxLines
 
-    /// An attachment strip's height inside the composer: 56 pt tiles under
-    /// a 12 pt top inset (the terminal's and the chat's strips).
+    /// The terminal composer's cap: classic cmux iOS's 14 lines.
+    public static let defaultTerminalLines = 14
+
+    /// An attachment strip's height over the composer's field: 56 pt tiles
+    /// under a 12 pt top inset (the terminal's and the chat's strips).
     public static let stripHeight: CGFloat = 68
 
-    /// The cap in force: `-cmux-mobile-composer-max-lines N` picks a gallery
-    /// variant in DEBUG builds.
-    public static var lines: Int {
+    /// The agent chat's cap in force: `defaultLines`, or the DEBUG gallery's
+    /// `-cmux-mobile-composer-max-lines N`.
+    public static var lines: Int { galleryLines ?? defaultLines }
+
+    /// The terminal composer's cap in force: `defaultTerminalLines`, or the
+    /// DEBUG gallery's `-cmux-mobile-composer-max-lines N`.
+    public static var terminalLines: Int { galleryLines ?? defaultTerminalLines }
+
+    /// The room the field gives an attachment strip: none. The strip stacks
+    /// over the field and adds its own height to the composer, and the page
+    /// above moves up with it (as before #55892; the iOS owner asked to undo
+    /// it, 2026-11-28). With no reserve, `stripOverlap` is 0 on every screen.
+    public static func stripReserve(hasAttachments: Bool) -> CGFloat { 0 }
+
+    /// DEBUG `-cmux-mobile-composer-max-lines N`: a gallery variant of the cap.
+    private static var galleryLines: Int? {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         if let index = args.firstIndex(of: "-cmux-mobile-composer-max-lines"), index + 1 < args.count,
@@ -92,27 +108,6 @@ public enum ComposerHeightCap {
             return lines
         }
         #endif
-        return defaultLines
-    }
-
-    /// The terminal composer's cap: `lines`, or classic cmux's 14 under the
-    /// DEBUG `-cmux-mobile-composer-legacy` (the before row of the proof).
-    public static var terminalLines: Int { legacy ? 14 : lines }
-
-    /// The room the field gives an attachment strip: the strip's height, or
-    /// none under `-cmux-mobile-composer-legacy` (the strip stacked on top).
-    public static func stripReserve(hasAttachments: Bool) -> CGFloat {
-        hasAttachments && !legacy ? stripHeight : 0
-    }
-
-    /// DEBUG `-cmux-mobile-composer-legacy`: the composer as before the cap
-    /// (14 terminal lines; a strip that adds its height and moves the rows),
-    /// so one proof run measures before and after.
-    public static var legacy: Bool {
-        #if DEBUG
-        return ProcessInfo.processInfo.arguments.contains("-cmux-mobile-composer-legacy")
-        #else
-        return false
-        #endif
+        return nil
     }
 }

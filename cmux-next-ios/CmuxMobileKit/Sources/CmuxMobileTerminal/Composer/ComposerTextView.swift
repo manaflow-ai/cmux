@@ -6,8 +6,9 @@ import UIKit
 /// The composer's text field: a UITextView, so the screen controls what a
 /// SwiftUI TextField does not expose: the dark keyboard (iOS 27 no longer
 /// derives it from the field's trait), terminal-safe text traits, and growth
-/// upward from 1 line to the cap before it scrolls inside (`ComposerHeightCap`;
-/// the height rule is `ComposerFieldHeight`, shared with the agent chat composer).
+/// upward from 1 to 14 lines before it scrolls inside (classic cmux iOS,
+/// `ComposerHeightCap`; the height rule is `ComposerFieldHeight`, shared with
+/// the agent chat composer).
 ///
 /// Return starts a new line from either keyboard and only the send button
 /// sends (classic cmux iOS, `ComposerReturnStyle.message`); the key row's ⏎
@@ -41,9 +42,9 @@ struct ComposerTextView: UIViewRepresentable {
     /// Where the screen reads the field's strip overlap (`ComposerFieldRef`).
     var fieldRef: ComposerFieldRef?
 
-    /// Six lines, then the draft scrolls inside, as the chat composer and
-    /// ChatGPT's do (Leo, 2026-11-23: "composer growth in terminal view on ios
-    /// is most certainly too high"; it had classic cmux iOS's 14).
+    /// Classic cmux iOS's 14 lines (#41900 cut it to six; the iOS owner
+    /// kept the classic design, 2026-11-13, and asked to undo #55892's six,
+    /// 2026-11-28): `ComposerHeightCap.terminalLines`.
     static var maxLines: Int { ComposerHeightCap.terminalLines }
     /// Read so a live text size change updates the view (Codex QA F10): the
     /// insets follow the new line height and SwiftUI measures it again.
