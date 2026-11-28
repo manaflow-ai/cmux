@@ -111,6 +111,11 @@ const DRAWN_FROM: readonly { field: string; from: readonly string[]; why: string
     from: ["id"],
     why: "a reply-less turn's fold names the turns it joins by their fold keys, made from their prompts' ids",
   },
+  {
+    field: "worked.foldedPrompt",
+    from: ["id"],
+    why: "a turn's fold carries the prompt row it folds whole (conversation/turns.ts), named by its id",
+  },
 ];
 
 /// v1's snapshot of a corpus log: its records replayed through the direct client to the end.
