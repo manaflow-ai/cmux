@@ -42,11 +42,15 @@ class SelectTests(unittest.TestCase):
             "cmux-tui/crates/cmux-rd-link/src/lib.rs",
             "cmux-tui/crates/cmux-rd-proto/src/lib.rs",
             "cmux-tui/crates/cmux-transport/src/lib.rs",
+            "cmux-next-ios/App/SyntheticScreenShareProbe.swift",
+            "cmux-next-ios/UITests/SyntheticScreenSharingUITests.swift",
         ):
             with self.subTest(path=path):
                 result = self.sel(path)
                 self.assertIn("screen-share-synthetic-frames", result["flows"])
+                # Kit: decode only (no window scene in the SwiftPM host). UI: displayed pixels and p95.
                 self.assertIn("CmuxMobileBrowserStreamTests/SyntheticScreenSharingTests", result["kit"])
+                self.assertIn("SyntheticScreenSharingUITests", result["ui"])
 
     def test_screen_share_fast_gate_and_flow_paths_agree(self):
         sys.path.insert(0, str(fs.REPO / "scripts/ci"))

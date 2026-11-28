@@ -47,6 +47,8 @@ struct CmuxMobileApp: App {
         AnimationFrameBench.installIfRequested()
         // Opt-in transition measurements for SwipeBackWholePageUITests.
         WholePageProbe.startIfRequested()
+        // `CMUX_SCREEN_SHARE_SYNTHETIC=1`: synthetic screen-share frames to displayed pixels (SyntheticScreenSharingUITests).
+        SyntheticScreenShareProbe.startIfRequested()
         #endif
         // An update from the classic app (the same bundle id) left its Keychain items and
         // settings here: they are deleted once, before anything reads either, so this app
