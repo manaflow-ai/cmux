@@ -400,51 +400,39 @@ struct WorkspaceGridHeader: View {
     private let metrics = TabsKitTheme.mobile.metrics
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                source.exit()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: metrics.toolbarGlyph, weight: .medium))
-                    .foregroundStyle(theme.colors.label.color)
-                    .frame(width: metrics.overviewTopControl, height: metrics.overviewTopControl)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.cmuxPressGlass)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("Workspaces")
-            // The title takes the room between equal Back and More slots, keeping it centered.
+        ZStack {
             VStack(spacing: 1) {
                 Text(source.workspace?.title ?? "").font(.headline)
                     .accessibilityIdentifier("workspace.grid.title")
-                // The Mac's name gives way first: the tab count says when panes are hidden.
-                HStack(spacing: 0) {
-                    Text(macName).truncationMode(.tail)
-                    Text(macName.isEmpty ? tabCount : " · \(tabCount)").layoutPriority(1)
-                }
-                .font(.footnote).foregroundStyle(theme.colors.label2.color)
+                Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
-            .frame(maxWidth: .infinity)
-            Color.clear.frame(width: metrics.overviewTopControl, height: 1)
-                .allowsHitTesting(false)
+            .frame(maxWidth: 220)
+            HStack {
+                Button {
+                    source.exit()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: metrics.toolbarGlyph, weight: .medium))
+                        .foregroundStyle(theme.colors.label.color)
+                        .frame(width: metrics.overviewTopControl, height: metrics.overviewTopControl)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.cmuxPressGlass)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Workspaces")
+                Spacer()
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 4)
     }
 
-    private var macName: String {
+    private var macLine: String {
         guard let workspace = source.workspace else { return "" }
-        return source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
-    }
-
-    private var tabCount: String {
-        guard let workspace = source.workspace else { return "" }
+        let mac = source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
         let count = workspace.tabs.count
-        // Filtered: "3 of 7 tabs", so the hidden ones are never a surprise.
-        let shown = source.tabs.count
-        if shown < count { return "\(shown) of \(count) tabs" }
-        return count == 1 ? "1 tab" : "\(count) tabs"
+        return "\(mac) · \(count == 1 ? "1 tab" : "\(count) tabs")"
     }
 }
 

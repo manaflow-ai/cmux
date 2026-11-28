@@ -305,12 +305,12 @@
       ]
     },
     {
-      "id": "tab-overview-pane-filter",
-      "title": "The tab overview's pane filter: browsers show by default and the toolbar title stays centred (fix owned by Leo)",
+      "id": "tab-overview-every-tab",
+      "title": "The tab overview shows every tab (agents, terminals, browsers) with no pane filter, and its title stays centred",
       "source": ["regression:19"],
-      "kit": ["CmuxMobileWorkspacesTests/PaneFilterTests"],
-      "ui": ["PaneFilterUITests"],
-      "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**"]
+      "kit": ["CmuxMobileWorkspacesTests/TabOverviewEveryTabTests"],
+      "ui": ["TabOverviewEveryTabUITests"],
+      "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**", "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift"]
     },
     {
       "id": "terminal-loading-cover-above-composer",

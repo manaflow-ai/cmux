@@ -40,7 +40,6 @@ mod mac_reachability;
 mod mac_screen;
 mod mailbox_client;
 mod pair_requests;
-mod pane_filter;
 mod read_store;
 mod relay_hold;
 mod row_layout;
@@ -101,10 +100,6 @@ pub use mac_reachability::{
     mac_recovery_advanced, mac_recovery_combined, mac_recovery_timed_out,
 };
 pub use mac_screen::{MacScreenAnswer, MacScreenDisplay, MacScreenIceServer, MacScreenObserver, MacScreenRd};
-pub use pane_filter::{
-    PaneFilter, PaneFilterResult, PaneKind, PaneScope, pane_filter_apply, pane_filter_decode,
-    pane_filter_default, pane_filter_encode, pane_filter_shows,
-};
 pub use read_store::{PhoneReadKey, PhoneReadStore, PhoneReadStoreError};
 pub use row_spill::{RowSpillPages, row_spill_folder_name, row_spill_purge_runs};
 pub use share_approval::{ShareApprovalDraft, ShareAsk, share_approval_draft, share_approval_signed};
