@@ -67,6 +67,7 @@ struct TerminalChatToggleTests {
             #expect(!source.pairFaces(tab, in: workspace).offered)
             #expect(source.terminalChatItems(tab, in: workspace).isEmpty)
             #expect(!source.showsChatFace(tab, in: workspace))
+            #expect(source.kitTab(tab, in: workspace).barButton == nil)
         }
         source.openTerminalChatIfNeeded("s1")
         source.swapTerminalChat("s1", to: .chat)
@@ -102,6 +103,32 @@ struct TerminalChatToggleTests {
         #expect(source.activeTabID == "s1")
         // The page menu's row is the other face.
         #expect(source.terminalChatItems(tab, in: workspace).map(\.title) == ["Show Terminal"])
+    }
+
+    /// Leo, 2026-11-18: "I fucking hate the toggle placement ... you kind of just slapped it on the top
+    /// ... somewhere in the vicinity kind of makes sense ... I don't know if you want it shown all the
+    /// time". The control is the top bar pill's trailing button (gallery variant A), named for the face
+    /// it shows next, and a tap swaps in place; the page menu's row stays. Off a pair there is none.
+    @Test func thePillsTrailingButtonShowsTheOtherFaceAndSwaps() throws {
+        let backend = PairBackend(listings: [Self.watch])
+        let (_, source) = Self.make(backend, tabs: [Self.terminal("s1", agent: "claude", session: "h-1"),
+                                                    Self.terminal("s2", agent: nil, session: nil)])
+        let workspace = try #require(source.workspace)
+        let tab = try #require(source.workspaceTab("s1"))
+        let onTerminal = try #require(source.kitTab(tab, in: workspace).barButton)
+        #expect(onTerminal.accessibilityLabel == "Show Chat" && onTerminal.systemImage == "bubble.left")
+        source.performBarButton("s1")
+        #expect(source.showsChatFace(tab, in: workspace))
+        let onChat = try #require(source.kitTab(tab, in: workspace).barButton)
+        #expect(onChat.accessibilityLabel == "Show Terminal" && onChat.systemImage == "terminal")
+        source.performBarButton("s1")
+        #expect(!source.showsChatFace(tab, in: workspace))
+        #expect(source.terminalChatItems(tab, in: workspace).map(\.title) == ["Show Chat"])
+        // A plain terminal is no pair: its pill keeps the empty slot, and a tap does nothing.
+        let plain = try #require(source.workspaceTab("s2"))
+        #expect(source.kitTab(plain, in: workspace).barButton == nil)
+        source.performBarButton("s2")
+        #expect(!source.showsChatFace(plain, in: workspace))
     }
 
     /// A terminal that records the prompts typed into it, or refuses them (not attached).

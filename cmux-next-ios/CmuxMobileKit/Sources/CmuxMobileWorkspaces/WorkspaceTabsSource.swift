@@ -553,7 +553,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 address: .title(session, subtitle: "\(tab.title) · \(workspace.title)"),
                 // Back leaves the workspace: the tab has no history of its own.
                 navigation: TabsKitNavigationState(canGoBack: true),
-                features: [.history, .pageMenu]
+                features: [.history, .pageMenu],
+                barButton: terminalChatBarButton(tab, in: workspace)
             )
         case .terminal:
             let directory = tab.subtitle ?? workspace.directory
@@ -566,7 +567,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 address: .title(tab.title, subtitle: status ?? directory, monospaced: status == nil),
                 navigation: TabsKitNavigationState(canGoBack: true),
                 features: [.history, .pageMenu],
-                statusBarStyle: .lightContent
+                statusBarStyle: .lightContent,
+                barButton: terminalChatBarButton(tab, in: workspace)
             )
         case .browser:
             let model: (any BrowserTabState)? = native.model(tab: tab.id, macID: workspace.macID)
@@ -1854,6 +1856,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser { browser(tab).reloadOrStop() }
     }
 
+    /// The pill's trailing Show Chat / Show Terminal (`terminalChatBarButton`).
+    public func performBarButton(_ id: TabsKitTab.ID) {
+        swapToOtherFace(id)
+    }
+
     public func navigate(_ id: TabsKitTab.ID, to text: String) {
         guard let tab = workspaceTab(id), tab.kind == .browser else { return }
         browser(tab).navigate(to: text)
@@ -2844,7 +2851,17 @@ struct WorkspaceTabPage: View {
     let tabID: String
     let context: TabsKitContentContext
 
+    /// Settings → Terminal → Terminal and Chat Toggle: the pill's Show Chat / Show Terminal
+    /// button comes and goes with it at once (the tab fields read the key unobserved).
+    @AppStorage(CmuxMobilePreferences.Key.terminalChatToggle)
+    private var terminalChatToggleOn = CmuxMobilePreferences.defaultTerminalChatToggle
+
     var body: some View {
+        content
+            .onChange(of: terminalChatToggleOn) { _, _ in source.refreshTabs(preparingCards: false) }
+    }
+
+    @ViewBuilder private var content: some View {
         // The tab's own entry, not the workspace: a Mac publish re-runs the
         // page only when this tab changed.
         if tabID == WorkspaceTabsSource.screenSharingTabID {

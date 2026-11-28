@@ -241,13 +241,40 @@ extension WorkspaceTabsSource {
         }
     }
 
+    /// The other face's control in the top bar pill's trailing slot, on half of a pair (Leo,
+    /// 2026-11-18: "I fucking hate the toggle placement ... you kind of just slapped it on the
+    /// top ... somewhere in the vicinity kind of makes sense ... I don't know if you want it
+    /// shown all the time"). It is part of the bar, where the page's other controls are, not a
+    /// capsule over the page (#43111's, removed by #44819), and it folds away with the bar
+    /// while the page scrolls. Picked from `TerminalChatPlacementGallery`. The page menu's row
+    /// stays. Nil off a pair, and while the toggle setting is off (the default).
+    func terminalChatBarButton(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitBarButton? {
+        guard tab.kind == .terminal || tab.kind == .agent else { return nil }
+        let faces = pairFaces(tab, in: workspace)
+        guard faces.offered else { return nil }
+        let other: TabFace = face(of: tab, faces: faces) == .chat ? .terminal : .chat
+        return TabsKitBarButton(id: "toggleTerminalChat", systemImage: Self.faceGlyph(other),
+                                accessibilityLabel: other == .chat ? "Show Chat" : "Show Terminal")
+    }
+
+    /// The glyph of a face (the menu row's and the pill's).
+    static func faceGlyph(_ face: TabFace) -> String { face == .chat ? "bubble.left" : "terminal" }
+
+    /// Swap tab `tabID` to the face it does not show (the pill's trailing button).
+    func swapToOtherFace(_ tabID: String) {
+        guard let workspace, let tab = workspaceTab(tabID) else { return }
+        let faces = pairFaces(tab, in: workspace)
+        guard faces.offered else { return }
+        swapTerminalChat(tabID, to: face(of: tab, faces: faces) == .chat ? .terminal : .chat)
+    }
+
     /// The page menu's row on half of a pair (as the Mac's tab right-click offers it).
     func terminalChatItems(_ tab: WorkspaceTab, in workspace: Workspace) -> [TabsKitMenuItem] {
         let faces = pairFaces(tab, in: workspace)
         guard faces.offered else { return [] }
         let other: TabFace = face(of: tab, faces: faces) == .chat ? .terminal : .chat
         return [TabsKitMenuItem(id: "tab.toggleTerminalChat", title: other == .chat ? "Show Chat" : "Show Terminal",
-                                systemImage: other == .chat ? "bubble.left" : "terminal") { [weak self] in
+                                systemImage: Self.faceGlyph(other)) { [weak self] in
             self?.swapTerminalChat(tab.id, to: other)
         }]
     }
@@ -285,8 +312,9 @@ struct TerminalChatPair<Terminal: View, Chat: View>: View {
 }
 
 /// A terminal tab's page with its chat face (`WorkspaceTabPage`): the pair and the one request a
-/// chat face may need (`openTerminalChatIfNeeded`). The page menu's Show Chat / Show Terminal row
-/// swaps the faces; the page has no floating Chat | Terminal control (Aziz, 2026-11-16).
+/// chat face may need (`openTerminalChatIfNeeded`). The top bar pill's trailing button and the page
+/// menu's Show Chat / Show Terminal row swap the faces; the page has no floating Chat | Terminal
+/// control over it (Aziz, 2026-11-16).
 struct TerminalChatPage<Terminal: View>: View {
     let source: WorkspaceTabsSource
     let tab: WorkspaceTab

@@ -28,10 +28,15 @@ public struct TabsKitTab: Identifiable, Hashable, Sendable {
     /// appearance). For a web page use `TabsKitStatusBarStyle(over:)` with
     /// the page's top color.
     public var statusBarStyle: TabsKitStatusBarStyle?
+    /// A button in the capsule's trailing slot of a `.title` tab (which has no reload there):
+    /// shown with the expanded bar and gone with it when the bar collapses, so it is never
+    /// over the page on its own. A tap calls `TabsDataSource.performBarButton`. Nil: none.
+    public var barButton: TabsKitBarButton?
 
     public init(id: ID, kind: TabsKitTabKind, title: String, subtitle: String = "", systemImage: String = "globe",
                 address: TabsKitAddress, navigation: TabsKitNavigationState = TabsKitNavigationState(),
-                features: TabsKitTabFeatures = .web, statusBarStyle: TabsKitStatusBarStyle? = nil) {
+                features: TabsKitTabFeatures = .web, statusBarStyle: TabsKitStatusBarStyle? = nil,
+                barButton: TabsKitBarButton? = nil) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -41,6 +46,23 @@ public struct TabsKitTab: Identifiable, Hashable, Sendable {
         self.navigation = navigation
         self.features = features
         self.statusBarStyle = statusBarStyle
+        self.barButton = barButton
+    }
+}
+
+/// The capsule's trailing button on a `.title` tab (`TabsKitTab.barButton`).
+public struct TabsKitBarButton: Hashable, Sendable {
+    /// Stable id (UI tests read `tabsKit.barButton.<id>`).
+    public var id: String
+    /// SF Symbol drawn at the reload glyph's size.
+    public var systemImage: String
+    /// What VoiceOver reads (an action: "Show Chat").
+    public var accessibilityLabel: String
+
+    public init(id: String, systemImage: String, accessibilityLabel: String) {
+        self.id = id
+        self.systemImage = systemImage
+        self.accessibilityLabel = accessibilityLabel
     }
 }
 

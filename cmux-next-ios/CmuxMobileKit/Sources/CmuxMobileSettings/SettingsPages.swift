@@ -416,7 +416,7 @@ struct TerminalPage: View {
                 }
                 .accessibilityIdentifier("settings.terminalChatToggle")
             } footer: {
-                Text("Adds Show Chat and Show Terminal to a Claude Code or Codex tab's menu when both views can open.")
+                Text("Adds Show Chat and Show Terminal to a Claude Code or Codex tab's top bar and menu when both views can open.")
             }
             Section {
                 Toggle(isOn: $settings.terminalPlainScroll) {
