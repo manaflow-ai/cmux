@@ -42,8 +42,8 @@ jobs:
       CI_RUN_ALONE_ON_RED: "1"
     if: ${{ (inputs.only == '' || inputs.only == 'linux') && github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # pr-pipeline.yml's bound for the same job: every linux step runs here.
-    timeout-minutes: 1196
+    # pr-pipeline.yml's fixed ceiling for the same job (every linux step runs here); ci/run bounds each step.
+    timeout-minutes: 2880
     permissions:
       contents: read
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.
