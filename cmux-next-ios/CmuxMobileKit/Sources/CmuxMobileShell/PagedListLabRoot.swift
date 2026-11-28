@@ -13,7 +13,7 @@ private let theme = CmuxMobileTheme.standard
 ///   bottom, older pages above, a composer under it);
 /// - SCENARIO: `normal` (30-row pages, 0.4 s each, 20 pages), `slow` (6 s a page: the edge's
 ///   spinner shows), `fast` (50 pages at 0.05 s, for fling hitches), `end` (two pages, then the
-///   end), `empty`, `firstfail` (the first read fails once), `morefail` (the second page fails
+///   end), `empty`, `firstfail` (first-page reads fail for 12 s, past the quiet bound: the failed state shows, then the list's own retry loads), `morefail` (the second page fails
 ///   once), `live` (a new row arrives every 1.5 s), `stall` (the first page at once, then a read
 ///   that doesn't answer for 10 minutes: the edge's spinner stays, for a screenshot).
 /// `-cmux-mobile-gallery-appearance light|dark` picks the scheme; `-cmux-mobile-paged-lab-clean`
@@ -296,7 +296,9 @@ final class PagedLabSource: PagedListSource {
     typealias Item = PagedLabItem
 
     let scenario: PagedLabScenario
-    private var failedFirst = false
+    /// `firstfail`: first-page reads fail until then (set at the first read). Longer than the quiet
+    /// bound (``QuietStatusGate/threshold``), so the failed state shows before a retry answers.
+    private var firstFailsUntil: ContinuousClock.Instant?
     private var failedMore = false
     /// Every row, newest first, and the values the lab changed.
     private var order: [Int]
@@ -321,9 +323,10 @@ final class PagedLabSource: PagedListSource {
         // motion: not an animation; the lab's source answers after a network-like delay.
         try await Task.sleep(for: scenario == .stall && cursor != nil ? .seconds(600) : scenario.latency)
         let page = cursor.flatMap(Int.init) ?? 0
-        if scenario == .firstfail, cursor == nil, !failedFirst {
-            failedFirst = true
-            throw Failure()
+        if scenario == .firstfail, cursor == nil {
+            let until = firstFailsUntil ?? .now + .seconds(12)
+            firstFailsUntil = until
+            if ContinuousClock.now < until { throw Failure() }
         }
         if scenario == .morefail, page == 1, !failedMore {
             failedMore = true

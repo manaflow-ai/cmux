@@ -223,13 +223,15 @@ final class PagedListUITests: XCTestCase {
 
     // MARK: States
 
-    @MainActor func testFirstPageFailureThenTryAgain() {
+    /// A first page that keeps failing says why past the quiet bound (10 s), with no button, and the
+    /// list reads it again on its own (AutoRetry, #50367) until the rows come.
+    @MainActor func testFirstPageFailureRetriesOnItsOwn() {
         let app = launch("down:firstfail")
         let failed = app.descendants(matching: .any)["lab.list.failed"]
-        XCTAssertTrue(failed.waitForExistence(timeout: 10), "no first-page failure state")
+        XCTAssertTrue(failed.waitForExistence(timeout: 20), "no first-page failure state past the quiet bound")
+        XCTAssertFalse(failed.buttons.firstMatch.exists, "the first-page failure offers a button to tap")
         attach(app, "down-firstfail")
-        failed.buttons.firstMatch.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["lab.row.0"].waitForExistence(timeout: 10), "Try Again did not load rows")
+        XCTAssertTrue(app.descendants(matching: .any)["lab.row.0"].waitForExistence(timeout: 45), "the list did not read the first page again on its own")
         attach(app, "down-firstfail-recovered")
     }
 
