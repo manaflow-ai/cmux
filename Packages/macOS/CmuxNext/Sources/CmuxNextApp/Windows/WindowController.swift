@@ -550,14 +550,14 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     /// frame with the page over the focus ring; the notifications that
     /// follow the page would come a frame late.
     override func addChildWindow(_ childWin: NSWindow, ordered place: NSWindow.OrderingMode) {
-        // Only the overlay host panel and page windows belong here (debug and test builds record the rest); a panel joins full screen Spaces only with this window.
-        ChildWindowPolicy.admit(childWin, parent: self)
+        ChildWindowPolicy.admit(childWin, parent: self) // only the overlay host panel and page windows belong here (debug and test builds record the rest); a panel joins full screen Spaces only with this window
         ChromiumPageWindowMissionControl.keepOut(childWin) // a parked page's input window, 100 000 pt off, shrank Mission Control to nothing (cmux#48535)
         super.addChildWindow(childWin, ordered: place)
         if WindowOverlayLayer.isContent(childWin) { overlayLayer.evaluate() }
         WindowOverlayHost.childWindowsDidChange(of: self)
         if childWin.isChromiumPageWindow, let c = windowController as? WindowController { c.services.notifications.focusDidSettle(c.focus.state, in: c) } // a page window that took the keys first (a chat still loading) holds them only now, with no key change: look again (cmux#46908)
     }
+    override func removeChildWindow(_ childWin: NSWindow) { super.removeChildWindow(childWin); ChildWindowPolicy.release(childWin) } // a panel off this window gets its own full screen behavior back
 
     /// The display cycle's layout pass (`-[NSWindow layoutIfNeeded]`).
     /// Work that crosses windows (the overlay panel's planes, Chromium page

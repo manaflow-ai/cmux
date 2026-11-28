@@ -14,7 +14,8 @@ import Testing
 /// Real ShellWindows, their real `addChildWindow` override and the real overlay host panel. A window's full screen
 /// transition is AppKit's will/did enter and exit notifications, which a test posts to a private center for its own
 /// window with the app's transition tracker on that center (`LiveResizeWindows`, as `LiveResizePerWindowTests`); a
-/// failed one is the call the window's delegate makes (`Motion.fullScreenTransitionFailed`).
+/// failed one is the call the window's delegate makes (`Motion.fullScreenTransitionFailed`), and a window's close is
+/// AppKit's willClose notification, posted the same way.
 @MainActor @Suite(.serialized, .closesItsWindows) struct FullScreenChildSpacesTests {
     /// `body` runs with the app's transition tracker on a private center.
     private func tracked(_ body: (NotificationCenter) -> Void) {
@@ -112,7 +113,7 @@ import Testing
 
             post(NSWindow.willEnterFullScreenNotification, window, on: center)
             #expect(auxiliary(child), "the child must be auxiliary before AppKit moves its window into the new full screen Space")
-            Motion.fullScreenTransitionFailed(window)
+            Motion.fullScreenTransitionFailed(window, stillInFullScreen: false)
             #expect(!auxiliary(child), "a failed enter leaves the window windowed")
 
             post(NSWindow.willEnterFullScreenNotification, window, on: center)
@@ -124,6 +125,61 @@ import Testing
             #expect(child.collectionBehavior.isSuperset(of: [.transient, .ignoresCycle]))
             child.close()
             window.close()
+        }
+    }
+
+    /// A failed exit leaves the window in full screen, so its children stay auxiliary. The window's delegate says which
+    /// transition failed: AppKit puts `.fullScreen` in the style mask when an enter starts, so the mask cannot tell.
+    @Test func aFailedExitKeepsTheChildrenWithTheirFullScreenWindow() {
+        tracked { center in
+            let window = shellWindow()
+            let child = panel([.fullScreenAuxiliary, .transient])
+            window.addChildWindow(child, ordered: .above)
+            post(NSWindow.willEnterFullScreenNotification, window, on: center)
+            post(NSWindow.didEnterFullScreenNotification, window, on: center)
+            post(NSWindow.willExitFullScreenNotification, window, on: center)
+            Motion.fullScreenTransitionFailed(window, stillInFullScreen: true)
+            #expect(auxiliary(child), "a failed exit left the window in full screen without its panel")
+            #expect(!Motion.isFullScreenTransitioning(window))
+            child.close()
+            window.close()
+        }
+    }
+
+    /// A marked panel taken off its window has its own behavior again (a panel cmux shows on its own, as the palette with
+    /// no window under it, can show over a full screen Space as before), and the next window it comes under decides
+    /// again; so do the panels of a window that closes. A marked panel that never declared the behavior never gets it.
+    @Test func aChildPanelOffItsWindowHasItsOwnBehaviorAgain() {
+        tracked { center in
+            let a = shellWindow(), b = shellWindow()
+            let child = panel([.fullScreenAuxiliary, .transient])
+            a.addChildWindow(child, ordered: .above)
+            #expect(!auxiliary(child))
+            a.removeChildWindow(child)
+            #expect(auxiliary(child), "a panel off its windowed window kept that window's rule")
+            #expect(child.collectionBehavior.contains(.transient))
+
+            post(NSWindow.willEnterFullScreenNotification, b, on: center)
+            b.addChildWindow(child, ordered: .above)
+            #expect(auxiliary(child))
+            b.removeChildWindow(child)
+            a.addChildWindow(child, ordered: .above)
+            #expect(!auxiliary(child), "a panel moved from a full screen window to a windowed one kept the behavior")
+
+            post(NSWindow.willCloseNotification, a, on: center)
+            #expect(auxiliary(child), "the panel of a closing window kept that window's rule")
+            a.close()
+
+            let plain = panel([.transient])
+            b.addChildWindow(plain, ordered: .above)
+            #expect(!auxiliary(plain), "a panel that never declared the behavior got it in full screen")
+            b.removeChildWindow(plain)
+            #expect(!auxiliary(plain), "a panel that never declared the behavior got it off its window")
+            post(NSWindow.didEnterFullScreenNotification, b, on: center)
+            post(NSWindow.willExitFullScreenNotification, b, on: center)
+            post(NSWindow.didExitFullScreenNotification, b, on: center)
+            for window in [child, plain] { window.close() }
+            b.close()
         }
     }
 

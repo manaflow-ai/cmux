@@ -49,6 +49,10 @@ public struct ChildWindowPolicy {
         return check(child, parent: parent)
     }
 
+    /// `child` is no longer a child window of a main window (its `removeChildWindow` override, after AppKit detached
+    /// it): a marked panel that declared `.fullScreenAuxiliary` has it again until it comes under a main window again.
+    public static func release(_ child: NSWindow) { LiveResizeWindows.shared.release(child) }
+
     /// Records (and in strict mode stops at) a child that is neither the host
     /// panel, a page window nor a listed legacy panel. Returns whether it is allowed.
     @discardableResult
