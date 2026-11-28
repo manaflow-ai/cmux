@@ -63,7 +63,8 @@ struct EarlierPromptEditSheet: View {
                     TextEditor(text: $text)
                         .font(.body)
                         .frame(minHeight: 160)
-                        // Prompts are code-like: no capitals (full verify D5); autocorrect stays on, as on every GUI field (Leo, 2026-11-23).
+                        // Prompts are code-like: no autocorrect, no capitals (full verify D5).
+                        .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .focused($focused)
                         .accessibilityLabel("Message")
