@@ -67,7 +67,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Like the embedded terminal, iOS 26 also needs a gradient fallback:
     /// a bare top edge container alone does not obscure text under the clock.
     private let topFade = TopFadeView()
-    private let bottomScrim = BottomScrimView()
     /// The bottom stack's region (its top to the page's bottom: the stack and, in a tab, the
     /// toolbar under it), registered as the bottom scroll edge's container so rows scrolled
     /// under the composer, its status line or the error capsule blur instead of colliding with
@@ -280,7 +279,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if view.backgroundColor != fill { view.backgroundColor = fill }
         if topShelf.backgroundColor != .clear { topShelf.backgroundColor = .clear }
         topFade.ground = look?.groundColor
-        bottomScrim.ground = look?.groundColor
     }
 
     override func viewDidLoad() {
@@ -303,9 +301,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         scrollView.keyboardDismissMode = .interactive
         scrollView.alwaysBounceVertical = true
         scrollView.backgroundColor = .cmuxMobileBackground
-        // A hard edge: text scrolled under the header stops at it instead of showing through
-        // into the title (iOS release bar read-back, 2026-11-22, shot 08; tbd d-189cea06b1).
-        scrollView.topEdgeEffect.style = .hard
+        scrollView.topEdgeEffect.style = .soft
         list.scrollDelegate = self
         // Safari's bottom bar: a tap on the page while the field is being edited ends the
         // editing and lowers the keyboard (CMUX-34). The draft stays in the composer, and the
@@ -328,7 +324,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         topEdge.scrollView = scrollView
         topEdge.edge = .top
         topShelf.addInteraction(topEdge)
-        if #unavailable(iOS 27) {
+        // The iOS 26 gradient stays with the workspace chat, which has no navigation bar; a pushed
+        // chat's rows show under its bar through the bar's own soft edge.
+        if placement == .external, #unavailable(iOS 27) {
             topFade.isUserInteractionEnabled = false
             topFade.isAccessibilityElement = false
             view.addSubview(topFade)
@@ -404,15 +402,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             let dock = PassthroughView()
             dock.translatesAutoresizingMaskIntoConstraints = false
             dock.addSubview(hosted)
-            // The chat's ground under the composer, down to the keyboard (or the home indicator): the
-            // transcript never shows through the gap between the composer and the keyboard, as in the
-            // ChatGPT and Claude iPhone apps (Leo, 2026-11-23: "they properly darken the [...] space
-            // between the ios composer and the built in keyboard"). It rides the dock guide, so it moves
-            // in the keyboard's own animation and with an interactive dismissal's finger.
-            bottomScrim.isUserInteractionEnabled = false
-            bottomScrim.isAccessibilityElement = false
-            bottomScrim.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(bottomScrim)
             view.addSubview(dock)
             dockContainer = dock
             dock.interactiveHeight = 96
@@ -432,11 +421,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 rest,
                 height,
                 dockGuide.bottomAnchor.constraint(equalTo: dock.bottomAnchor),
-                bottomScrim.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                bottomScrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                bottomScrim.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                // Fades in over the composer's lower edge; solid from its bottom down.
-                bottomScrim.topAnchor.constraint(equalTo: dockGuide.bottomAnchor, constant: -BottomScrimView.fade),
             ])
             // A downward swipe on the composer takes the keyboard down too.
             let pan = UIPanGestureRecognizer(target: self, action: #selector(dockPanned(_:)))
@@ -1700,46 +1684,4 @@ extension ChatTranscriptController: ComposerProofHost {
     func proofSetKeyboard(_ up: Bool) { surface.composerFocused = up }
 }
 #endif
-#endif
-
-#if os(iOS)
-/// Clear at the top, the chat's ground from `fade` down: drawn from the composer's lower edge to the
-/// bottom of the screen, so the strip between the composer and the keyboard is the chat's own ground
-/// instead of transcript rows sliding through it.
-@MainActor
-private final class BottomScrimView: UIView {
-    /// How far above the composer's bottom edge the ground starts to fade in.
-    static let fade: CGFloat = 28
-
-    override class var layerClass: AnyClass { CAGradientLayer.self }
-
-    private var gradient: CAGradientLayer { layer as! CAGradientLayer }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: BottomScrimView, _: UITraitCollection) in
-            view.updateColors()
-        }
-        updateColors()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let solid = min(Self.fade, bounds.height) / max(bounds.height, 1)
-        gradient.locations = [0, NSNumber(value: Double(solid)), 1]
-    }
-
-    /// The chat look's ground while the chat follows the Mac (``CmuxMobileChatLook/groundColor``).
-    var ground: UIColor? {
-        didSet { if ground != oldValue { updateColors() } }
-    }
-
-    private func updateColors() {
-        let color = (ground ?? UIColor(Color.cmuxMobileBackground)).resolvedColor(with: traitCollection)
-        gradient.colors = [color.withAlphaComponent(0).cgColor, color.cgColor, color.cgColor]
-    }
-}
 #endif
