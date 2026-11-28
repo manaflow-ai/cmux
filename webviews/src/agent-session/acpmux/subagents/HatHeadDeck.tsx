@@ -194,13 +194,25 @@ function CommandChip({
   onEnter: () => void;
   onOpen: () => void;
 }) {
-  const [stopping, setStopping] = useState<"idle" | "stopping" | "failed">("idle");
+  const t = useT();
+  // Its stop's state, for the process it was asked of: a command that comes back under a new process
+  // id (the chip keeps its key, the call that started it) starts over, never inheriting the last one's.
+  const [stopState, setStopState] = useState<{ process?: string; state: "idle" | "stopping" | "failed" }>({
+    state: "idle",
+  });
+  const stopping = stopState.process === command.processId ? stopState.state : "idle";
   const onStop = (event: MouseEvent<HTMLSpanElement>) => {
     event.stopPropagation();
     if (!stop || stopping === "stopping") return;
-    setStopping("stopping");
-    stop().catch(() => setStopping("failed"));
+    const process = command.processId;
+    setStopState({ process, state: "stopping" });
+    // Taken: the chip leaves as the process ends. A kill acpmux took that left it running can be asked again.
+    stop().then(
+      () => setStopState({ process, state: "idle" }),
+      () => setStopState({ process, state: "failed" }),
+    );
   };
+  const label = stopping === "failed" ? t("subagents.stopFailed", { name: command.command }) : stopLabel;
   return (
     <span
       className="acpmux-hat-deck__mark acpmux-hat-command"
@@ -229,7 +241,7 @@ function CommandChip({
           aria-hidden="true"
           data-state={stopping}
           data-command-stop
-          title={stopLabel}
+          title={label}
           onClick={onStop}
         >
           {/* icon-scale-allow: the stop square rides inside the chip's one text line */}

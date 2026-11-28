@@ -668,7 +668,10 @@ export const SubagentTray = memo(function SubagentTray({
   // keeps today's marks.
   // The one-line hat (hatLine.experiment.ts) draws its own deck: after the words (`trail`), or leading
   // them (`lead`, `cards`). Its sentence never names a lone item, so a lone mark peeks too.
-  const lineDeck = lineHead && leading.length > 0 && lineLook !== "words" ? lineLook : undefined;
+  // Open, the lines under the header name each one with its mark in the icon column: the header
+  // draws no second row of marks after its words (cmux#65782: ">_ >_ >_ >_" after the sentence, over
+  // five lines whose marks stand in the column at the left).
+  const lineDeck = lineHead && !open && leading.length > 0 && lineLook !== "words" ? lineLook : undefined;
   const deck =
     leading.length > 0
       ? lineHead

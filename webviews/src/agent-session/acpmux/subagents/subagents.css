@@ -2961,7 +2961,12 @@ button.cv-subagent > :last-child {
 .acpmux-running-tray[data-line] > .acpmux-running-tray__head > .acpmux-running-tray__title {
   flex: 0 1 auto;
   min-width: 0;
-  margin-inline-start: calc(-1 * (var(--ds-space-1) + var(--grid-half-step)));
+  /* Its words start where the lines' marks and the composer's + do: the mark's inset in the icon box
+     (the box less the glyph, halved), not the box's own edge, which left the sentence 6-7px left of
+     every icon under it (cmux#65782). */
+  margin-inline-start: calc(
+    (var(--acpmux-tray-lead-box) - var(--acpmux-composer-glyph, 16px)) / 2 - var(--ds-space-1) - var(--grid-half-step)
+  );
   padding: calc(var(--grid-half-step) / 2) calc(var(--ds-space-1) + var(--grid-half-step));
   border-radius: var(--ds-radius-control, 6px);
   color: var(--agent-muted);

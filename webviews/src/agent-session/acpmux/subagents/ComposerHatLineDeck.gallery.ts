@@ -109,6 +109,31 @@ const COMMANDS = chat(
   { isWorking: true },
 );
 
+/// The same two commands opened beside a subagent that just finished (cmux#65782's second report): the
+/// header counts every line it lists, and its words start in the lines' column with no marks after them.
+const COMMANDS_DONE = chat(
+  [
+    user("Start the dev server and keep the tests watching", 6),
+    row(SUBAGENTS, 6, {
+      subagents: [
+        {
+          ...running("Find the ghost omnibar over the sidebar", 6, "Read Sidebar.tsx", "claude"),
+          state: "completed",
+          endedAt: minutesAgo(0),
+        },
+      ],
+    }),
+    activity(
+      [
+        command("cd webviews && bun run dev --port 5173", "Start the webviews dev server", 5),
+        command("cargo test -p acpmux --lib", "", 2),
+      ],
+      5,
+    ),
+  ],
+  { isWorking: true },
+);
+
 /// Each variant pins the one line and its arm, so a later default never changes what it shows.
 const pins = (arm: HatLineArm) => ({ "subagent-tray-fold-head": "line", "composer-hat-line-deck": arm });
 
@@ -204,6 +229,16 @@ export default agentPaneEntry({
       snapshot: COMMANDS,
       experiments: pins("trail"),
     },
+    "trail-commands-open": {
+      note: 'Opened, with a subagent that just finished (cmux#65782): the header reads "2 background commands running, 1 subagent finished", one part per kind of line it lists; its words start where the lines\' marks do, and no marks follow them.',
+      play: async (ctx: PlayContext) => {
+        await folded(ctx);
+        await ctx.click({ selector: ".acpmux-running-tray__head" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-running-tray[data-open]"));
+      },
+      snapshot: COMMANDS_DONE,
+      experiments: pins("trail"),
+    },
     "trail-ten": {
       note: 'Ten subagents, the pick: the sentence whole, then as many whole marks as fit. In the narrow pane the marks give way before a word does (Leo, 2026-11-27: "drop them away in favour of text when things shrink").',
       play: wordsWin,
@@ -223,7 +258,7 @@ export default agentPaneEntry({
       experiments: pins("trail"),
     },
     "trail-twenty-open": {
-      note: "Leo's case (ask-b6fc7a81c2): fourteen subagents and six commands, opened. The words turn ink, never the accent, with no chip; the panel button sits at the row's end, clear of \"+12 more\".",
+      note: "Leo's case (ask-b6fc7a81c2): fourteen subagents and six commands, opened. The words turn ink, never the accent, with no chip; open, the marks leave the header (the lines carry them) and the panel button sits at the row's end.",
       play: async (ctx: PlayContext) => {
         await folded(ctx);
         await ctx.click({ selector: ".acpmux-running-tray__head" });

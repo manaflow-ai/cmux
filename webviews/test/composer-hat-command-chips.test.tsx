@@ -51,7 +51,7 @@ trackReactScheduler();
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
-const { trayItems } = await import("../src/agent-session/acpmux/subagents/runningTray");
+const { finishedTrayItems, trayItems } = await import("../src/agent-session/acpmux/subagents/runningTray");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
 const { resetTrayOpenMemory } = await import("../src/agent-session/acpmux/subagents/trayFoldMemory");
 type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
@@ -138,7 +138,7 @@ describe("the one-line hat's background commands", () => {
       expect(names).toEqual(["Start the webviews dev server", "Testing acpmux"]);
       const times = chips().map((chip) => chip.querySelector(".acpmux-hat-command__time")?.textContent ?? "");
       expect(times[0]).toMatch(/1m/);
-      expect(times[1]).toMatch(/1\ds|\d+s/);
+      expect(times[1]).toMatch(/^1\ds$/);
       // The whole command is the chip's tooltip; no bare terminal mark is left on the line.
       expect(chips()[0]!.getAttribute("title")).toBe(claudeServer.command);
       expect(host.querySelectorAll(".acpmux-hat-deck__mark:not([data-command-chip]):not([data-blank])").length).toBe(0);
@@ -183,7 +183,47 @@ describe("the one-line hat's background commands", () => {
       expect(stopped).toEqual(["s/1"]);
       expect(opened).toEqual([]);
       expect(head()?.getAttribute("aria-expanded")).toBe("false");
-      expect(stop.getAttribute("data-state")).toBe("stopping");
+      // Taken: the stop can be asked again while the process still shows (acpmux ends it).
+      await act(async () => {});
+      expect(stop.getAttribute("data-state")).toBe("idle");
+    } finally {
+      await done();
+    }
+  });
+
+  test("a refused stop says so, and a later process of the same call starts over", async () => {
+    const { chips, click, render, done } = await mount(trayItems([], [claudeServer], [], true), {
+      stopProcess: async () => {
+        throw new Error("refused");
+      },
+    });
+    try {
+      const stop = () => chips()[0]!.querySelector<HTMLElement>("[data-command-stop]")!;
+      await click(stop());
+      await act(async () => {});
+      expect(stop().getAttribute("data-state")).toBe("failed");
+      expect(stop().getAttribute("title")).toContain("Couldn’t stop");
+      // The same call's command under a new process (the chip keeps its key): no inherited failure.
+      await render(trayItems([], [{ ...claudeServer, id: "s/9", processId: "s/9" }], [], true));
+      expect(stop().getAttribute("data-state")).toBe("idle");
+    } finally {
+      await done();
+    }
+  });
+
+  test("open, the header keeps only its words: the lines carry the marks, and it counts what ended", async () => {
+    const done_: Subagent = { ...reviewer, id: "agent-done", state: "completed", endedAt: now - 1_000 };
+    const { host, head, click, done } = await mount(trayItems([], [claudeServer, codexTests], [], true), {
+      finished: finishedTrayItems([done_], []),
+    });
+    try {
+      expect(host.querySelector(".acpmux-running-tray__title")?.textContent).toBe(
+        "2 background commands running, 1 subagent finished",
+      );
+      await click(head()!);
+      expect(head()?.getAttribute("aria-expanded")).toBe("true");
+      expect(host.querySelector(".acpmux-running-tray__head .acpmux-hat-deck")).toBeNull();
+      expect(host.querySelectorAll("[data-command-chip]").length).toBe(0);
     } finally {
       await done();
     }
