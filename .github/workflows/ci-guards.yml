@@ -2294,6 +2294,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_kit_bench_runs_after_red_step.py
 
+      - name: Validate kit simulator tests reuse the pool build
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_kit_sim_test_without_building.py
+
       - name: Validate iOS live lease ownership
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_lease_owner.py

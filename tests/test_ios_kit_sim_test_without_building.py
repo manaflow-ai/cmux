@@ -14,7 +14,6 @@ Leo, 2026-11-27 (ask-3ff6f851cf): "potentially the build/test dichotomy that xco
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -61,13 +60,13 @@ class ScriptTest(unittest.TestCase):
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", RUNNER_TEMP=tmp,
                        CMUX_DERIVED_DATA_SLOT=str(derived), GITHUB_OUTPUT=str(tmp_path / "out"),
                        GITHUB_STEP_SUMMARY=str(tmp_path / "summary"), XCB_LOG=str(log),
-                       KIT_SIM_PART="mac", CMUX_IOS_SIM_LINUX="shadow", KIT_SIM_PREBUILT=prebuilt)
+                       KIT_SIM_PART="mac", CMUX_IOS_SIM_LINUX="shadow", KIT_SIM_PREBUILT=prebuilt,
+                       KIT_SIM_BOUND_S="1")  # the watchdog's sleep holds stdout open until it ends
             done = subprocess.run(["bash", str(SCRIPT)], cwd=ROOT / "cmux-next-ios/CmuxMobileKit", env=env,
                                   capture_output=True, text=True, timeout=60)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             return log.read_text(encoding="utf-8").split()
 
-    @unittest.skipUnless(shutil.which("python3"), "needs python3")
     def test_pool_build_products_run_without_building(self):
         self.assertEqual(self.run_script("success", True), ["test-without-building"])
 
