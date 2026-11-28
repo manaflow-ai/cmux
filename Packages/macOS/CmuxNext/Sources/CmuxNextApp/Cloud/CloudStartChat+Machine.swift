@@ -55,22 +55,15 @@ extension CloudStartChat {
         throw CloudMove.Failure(message: check == .accountChanged ? CloudMoveStrings.startChatAccountChanged : CloudMoveStrings.startChatListUnread, sendAgain: check != .accountChanged) // a list not read yet may pass later (recover ListUnread: rerun)
     }
 
-    /// The person's machine a start reused on its own did not come up within ``CloudStartSession/reusedConnectWait``.
-    private struct ReusedMachineStuck: Error { let machine: String, title: String, cause: any Error }
-
-    /// Connects the send's pinned machine or creates and pins one sized for the chat. A machine the plan reused on its
-    /// own (the person picked none) that does not connect in time is left as it is, never stopped or deleted: the start
-    /// says so on its card and goes to a new machine (the plan's `skip`). A machine the person picked keeps its error and Retry.
+    /// Connects the send's pinned machine or creates and pins one sized for the chat. A reused machine that does not connect goes to a new one (``CloudReusedMachine``).
     func machine(for start: AgentPaneCloudStart, from origin: Origin, cli: CloudMoveCLI, invocation: ActionInvocation,
                  direct: Bool = true, skip: [String] = [], pick: () async -> CloudWorkPick?) async throws -> (CloudMachineSession, CloudMoveCLI.StartChatPlan, AgentSessionAttachClient.ClaudeAuth?) {
-        do {
-            return try await placed(for: start, from: origin, cli: cli, invocation: invocation, direct: direct, skip: skip, pick: pick)
-        } catch let stuck as ReusedMachineStuck {
-            guard !Task.isCancelled, !skip.contains(stuck.machine) else { throw stuck.cause }
+        try await CloudReusedMachine.run(skip: skip, attempt: { skip in
+            try await placed(for: start, from: origin, cli: cli, invocation: invocation, direct: direct, skip: skip, pick: pick)
+        }, replaced: { stuck in
             services.cloud.logger.info("cloud start chat: the reused machine \(stuck.machine, privacy: .public) did not connect (\(CloudStrings.errorText(stuck.cause), privacy: .public)); making a new one")
             asker?.replaced?(stuck.title)
-            return try await machine(for: start, from: origin, cli: cli, invocation: invocation, direct: direct, skip: skip + [stuck.machine], pick: pick)
-        }
+        })
     }
 
     private func placed(for start: AgentPaneCloudStart, from origin: Origin, cli: CloudMoveCLI, invocation: ActionInvocation,
@@ -140,11 +133,11 @@ extension CloudStartChat {
             let shown = machines.session(id ?? ""); shown?.waking = asker?.waking; defer { shown?.waking = nil } // the card's "Waking machine" while it settles
             let session: CloudMachineSession
             do {
-                session = try await CloudMove(services: services).machine(invocation, within: reused == nil ? CloudStartSession.connectWait : CloudStartSession.reusedConnectWait, pick: pick)
+                session = try await CloudMove(services: services).machine(invocation, within: reused == nil ? CloudStartSession.connectWait : CloudReusedMachine.connectWait, pick: pick)
             } catch {
                 _ = try? await pinned; _ = await routeAhead
                 if let reused, !(error is CancellationError), !Task.isCancelled {
-                    throw ReusedMachineStuck(machine: reused, title: shown?.machine.title ?? reused, cause: error)
+                    throw CloudReusedMachineStuck(machine: reused, title: shown?.machine.title ?? reused, cause: error)
                 }
                 throw error
             }

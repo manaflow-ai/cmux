@@ -504,9 +504,4 @@ struct CloudStartSession {
 
     /// How long a machine has to come up (Move to Cloud's own wait).
     static let connectWait: Duration = .seconds(180)
-
-    /// How long the person's machine a start reused on its own (they picked none) has to come up before the start goes
-    /// to a new machine instead (``CloudStartChat/machine(for:from:cli:invocation:direct:skip:pick:)``): the wait and
-    /// the new machine together stay inside the 180 s a start's machine had alone plus a new machine's own boot.
-    static let reusedConnectWait: Duration = .seconds(60)
 }
