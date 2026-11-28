@@ -10,8 +10,8 @@ private let theme = CmuxMobileTheme.standard
 /// opens at its newest row at the bottom). Rows are SwiftUI; the list under them is UIKit's
 /// (`PagedListController`), which reads ahead of the reader, never moves what they read when a page
 /// or a live row lands, keeps an `.up` list on its newest row through the keyboard and new rows,
-/// and draws the first page's loading, failure and empty states and the edge's spinner, Try Again
-/// and end.
+/// and draws the first page's loading, failure and empty states (a failed first page is read again
+/// on its own, ``AutoRetry``) and the edge's spinner, Try Again and end.
 ///
 /// Drive it from a ``PagedListModel``, or from a screen's own model (items, phase, edge, and the
 /// two actions). Options: a bottom accessory pinned to the keyboard (any view), how the rows answer
@@ -48,6 +48,9 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var animatesNewest = true
     var prefetch: (([Item]) -> Void)?
     var cancelPrefetch: (([Item]) -> Void)?
+    /// Reads a first page that failed again on its own (``AutoRetry``): a list never asks Try Again
+    /// for a read whose only answer is yes.
+    @State private var autoRetry = AutoRetry()
 
     public init(
         direction: PagedListDirection,
@@ -70,6 +73,17 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     }
 
     public var body: some View {
+        content
+            .autoRetry(autoRetry, failing: firstPageFailed) { await retry() }
+    }
+
+    /// The first page failed with nothing kept to draw (the state ``failedState(_:)`` shows).
+    private var firstPageFailed: Bool {
+        if case .failed = phase, items.isEmpty { return true }
+        return false
+    }
+
+    @ViewBuilder private var content: some View {
         if accessory != nil || indicator != nil {
             // UIKit lays out the rows, the accessory and the keyboard together: the host takes the
             // whole height and insets the rows itself.
@@ -108,14 +122,22 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
             .accessibilityIdentifier("\(identifier).loading")
     }
 
-    private func failedState(_ message: String) -> some View {
-        // The read replaces this state at once (a spinner), which would cancel a task owned by
-        // the button: the retry runs unowned.
-        EmptyState(symbol: "exclamationmark.triangle", title: failureTitle, message: "\(message)",
-                   retry: { [retry] in Task { await retry() } })
+    /// Nothing to decide: `autoRetry` reads the first page again on its own (#50367). The spinner
+    /// stays through a short failure; past the quiet bound the state says why, with no button.
+    @ViewBuilder private func failedState(_ message: String) -> some View {
+        if autoRetry.isQuietLineShown {
+            VStack(spacing: 0) {
+                EmptyState(symbol: "exclamationmark.triangle", title: failureTitle, message: "\(message)")
+                    .fixedSize(horizontal: false, vertical: true)
+                AutoRetryQuietLine(autoRetry)
+                    .padding(.top, 12)
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("\(identifier).failed")
+        } else {
+            loadingState
+        }
     }
 
     private var config: PagedListConfig<Item, Row> {
