@@ -14,14 +14,20 @@ export type InlinePart = { thought: boolean; text: string };
 
 /// The tag names models wrap their reasoning in.
 const NAMES = "think|thinking|thought|reasoning";
-/// An opening tag at the start of a line (spaces before it aside): a tag inside a sentence or inline
-/// code (`` `<think>` ``) is the model writing about tags, never one.
-const OPEN = new RegExp(`^[ \\t]*<(${NAMES})>`, "i");
-/// A closing tag with no opening one before it, alone at the start of a line: the template opened the
-/// block, so everything before it was reasoning.
-const ORPHAN_CLOSE = new RegExp(`^[ \\t]*</(${NAMES})>`, "i");
-/// A fenced code block's fence: tags inside one are code.
-const FENCE = /^[ \t]*(```|~~~)/;
+/// An opening tag at the start of a line (up to three spaces before it, as Markdown allows): a tag
+/// inside a sentence, inline code (`` `<think>` ``) or an indented code block is the model writing
+/// about tags, never one. Text may follow it on its line (Gemini's `<thought>**Heading**`) only where
+/// a block can open (``opensHere``).
+const OPEN = new RegExp(`^ {0,3}<(${NAMES})>`, "i");
+/// The same tag alone on its line, which opens a block anywhere.
+const OPEN_ALONE = new RegExp(`^ {0,3}<(${NAMES})>[ \t]*\r?\n?$`, "i");
+/// A closing tag with no opening one before it, alone on its line and followed by a blank line or
+/// the end (DeepSeek's `</think>\n\n`): the chat template opened the block, so everything before it
+/// was reasoning.
+const ORPHAN_CLOSE = new RegExp(`^ {0,3}</(${NAMES})>[ \t]*\r?\n?$`, "i");
+/// A fenced code block's fence (CommonMark): its marker run and what follows it. Tags inside one are code.
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const BLANK = /^[ \t]*\r?\n?$/;
 
 /// `text` as its reasoning and its reply, in order; undefined when it holds no reasoning block. An
 /// opening tag never closed (yet) makes the rest reasoning: the model is still thinking.
@@ -34,18 +40,24 @@ export function inlineParts(text: string): InlinePart[] | undefined {
     if (last && last.thought === thought) last.text += part;
     else parts.push({ thought, text: part });
   };
-  let fence: string | undefined;
+  // The open fence, by its marker character and length: only a run of the same character at least
+  // as long, with nothing after it, closes it.
+  let fence: { char: string; length: number } | undefined;
   let at = 0;
   let from = 0;
   let found = false;
+  // Whether a block may open on a line with text after its tag: at the start of the text, or right
+  // after another block, with only blank lines between.
+  const opensHere = () => !text.slice(from, at).trim() && (found || from === 0);
   while (at < text.length) {
     const end = text.indexOf("\n", at);
     const lineEnd = end < 0 ? text.length : end + 1;
     const line = text.slice(at, lineEnd);
-    const fenced = FENCE.exec(line);
+    const fenced = FENCE.exec(line.replace(/\r?\n$/, ""));
     if (fenced) {
-      if (fence === undefined) fence = fenced[1];
-      else if (fenced[1] === fence) fence = undefined;
+      const run = fenced[1]!;
+      if (fence === undefined) fence = { char: run[0]!, length: run.length };
+      else if (run[0] === fence.char && run.length >= fence.length && !fenced[2]!.trim()) fence = undefined;
       at = lineEnd;
       continue;
     }
@@ -53,37 +65,54 @@ export function inlineParts(text: string): InlinePart[] | undefined {
       at = lineEnd;
       continue;
     }
-    const orphan = !found && ORPHAN_CLOSE.exec(line);
-    if (orphan) {
-      // Everything before the line's close is reasoning; the rest of the line goes on as reply.
-      push(true, text.slice(from, at));
-      found = true;
-      at += orphan[0].length;
-      from = at;
-      continue;
+    if (!found && ORPHAN_CLOSE.test(line) && text.slice(0, at).trim()) {
+      const next = text.indexOf("\n", lineEnd);
+      const following = text.slice(lineEnd, next < 0 ? text.length : next + 1);
+      if (BLANK.test(following)) {
+        push(true, text.slice(from, at));
+        found = true;
+        at = from = lineEnd;
+        continue;
+      }
     }
     const open = OPEN.exec(line);
-    if (!open) {
+    if (!open || !(OPEN_ALONE.test(line) || opensHere())) {
       at = lineEnd;
       continue;
     }
     found = true;
     push(false, text.slice(from, at));
     const bodyStart = at + open[0].length;
-    const close = new RegExp(`</${open[1]}>`, "i").exec(text.slice(bodyStart));
+    const close = closeOf(text, bodyStart, open[1]!);
     if (!close) {
       push(true, text.slice(bodyStart));
       from = at = text.length;
       break;
     }
-    push(true, text.slice(bodyStart, bodyStart + close.index));
-    at = from = bodyStart + close.index + close[0].length;
+    push(true, text.slice(bodyStart, close.at));
+    at = from = close.end;
   }
   if (!found) return undefined;
   push(false, text.slice(from));
   return parts
-    .map((part) => ({ thought: part.thought, text: part.thought ? part.text.trim() : part.text.replace(/^\s+/, "") }))
+    .map((part) => ({
+      thought: part.thought,
+      // A reply's leading blank lines go, never its indentation (an indented code block's).
+      text: part.thought ? part.text.trim() : part.text.replace(/^(?:[ \t]*\r?\n)+/, ""),
+    }))
     .filter((part) => part.text.trim());
+}
+
+/// Where the block of `name` opened before `from` closes, counting the same tag opened inside it.
+function closeOf(text: string, from: number, name: string): { at: number; end: number } | undefined {
+  const tags = new RegExp(`<(/?)${name}>`, "gi");
+  tags.lastIndex = from;
+  let depth = 1;
+  for (let tag = tags.exec(text); tag; tag = tags.exec(text)) {
+    depth += tag[1] ? -1 : 1;
+    if (depth === 0) return { at: tag.index, end: tag.index + tag[0].length };
+  }
+  return undefined;
 }
 
 const split = new RowMemo<AcpmuxRow, readonly AcpmuxRow[] | null>();
@@ -113,6 +142,8 @@ function piecesOf(row: AcpmuxRow, parts: readonly InlinePart[]): AcpmuxRow[] {
         ...row,
         id: index === lastSaid ? row.id : `${row.id}:said-${index}`,
         text: part.text,
+        // Only the last of a final answer's words is the answer; the words before its reasoning are not.
+        ...(index !== lastSaid && { assistantPhase: row.assistantPhase === "final_answer" ? "commentary" : row.assistantPhase }),
         ...(row.streaming !== undefined && { streaming }),
       };
     return {
