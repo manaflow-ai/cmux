@@ -7,6 +7,7 @@ import io
 import json
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -366,11 +367,14 @@ class Plan(unittest.TestCase):
         _, pins, _ = run([(0, "ok")], leased={"w1"})
         self.assertEqual(pins, ["w2"])
         # Any other failure is the PR's result, not a reason to move.
-        out, pins, _ = run([(1, "test failed: K1")])
+        out, pins, _ = run([(1, "step 0123456789abcdef running\ntest failed: K1")])
         self.assertEqual((pins, out["result"]), (["w1"], "fail"))
+        # A step the controller never took (no step id) did not run: `error`, still no move (cmux#65607).
+        out, pins, _ = run([(1, "controller HTTP 503")])
+        self.assertEqual((pins, out["result"]), (["w1"], "error"))
         # --pin-strict never falls back off its worker.
         out, pins, _ = run([(1, refusal)], strict=True, leased={"w1"})
-        self.assertEqual((pins, out["result"]), (["w1"], "fail"))
+        self.assertEqual((pins, out["result"]), (["w1"], "error"))
 
     def test_leased_hosts_reads_the_active_leases(self):
         done = mock.Mock(returncode=0, stdout=json.dumps(
@@ -570,14 +574,14 @@ class Plan(unittest.TestCase):
         body = pr.render(rec)
         merges = {1: "m1", 2: "m2"}
         saved = (ios_verify.nightly_sha, ios_verify.search_prs, ios_verify.gh_json, ios_verify.in_nightly,
-                 ios_verify.fetch)
+                 ios_verify.fetch_read)
         try:
             ios_verify.nightly_sha = lambda: "n" * 40
             ios_verify.search_prs = lambda repo, q: [{"number": 1}, {"number": 2}]
             ios_verify.gh_json = lambda *a: ({"merge_commit_sha": merges[int(a[1].rsplit("/", 1)[1])]}
                                              if "/pulls/" in a[1] else [comment(body, login="x")])
             ios_verify.in_nightly = lambda sha, n: sha == "m2"
-            ios_verify.fetch = lambda step, into: [pathlib.Path("a.png")]
+            ios_verify.fetch_read = lambda step, into, timeout=None: ([pathlib.Path("a.png")], None)
             meta, shots = ios_verify.baseline("o/r", "feat-cmux-next", pathlib.Path("/nonexistent"))
             self.assertEqual((meta["pr"], meta["source"]), (2, "nightly"))
             ios_verify.in_nightly = lambda sha, n: False
@@ -585,7 +589,7 @@ class Plan(unittest.TestCase):
             self.assertEqual((meta["pr"], meta["source"]), (1, "merged"))
         finally:
             (ios_verify.nightly_sha, ios_verify.search_prs, ios_verify.gh_json, ios_verify.in_nightly,
-             ios_verify.fetch) = saved
+             ios_verify.fetch_read) = saved
 
 
 class VisualDiff(unittest.TestCase):
@@ -656,7 +660,7 @@ class VisualDiff(unittest.TestCase):
             views = [{"headRefOid": HEAD, "body": "outdated"},
                      {"headRefOid": HEAD, "body": old}]
             calls = []
-            def run(*args):
+            def run(*args, **kw):
                 calls.append(args)
                 if args[2] == "comment":
                     return self.URL + "\n"
@@ -786,7 +790,7 @@ class SimStepRoutingTest(unittest.TestCase):
     def test_run_step_asks_for_the_xcode_label(self):
         seen = {}
 
-        def fake_stream(cmd, tag):
+        def fake_stream(cmd, tag, env=None):
             seen["cmd"] = cmd
             return 0, "step: abcdef123456"
 
@@ -886,6 +890,41 @@ class SeededRegression(unittest.TestCase):
 
     def test_a_failed_run_still_fails(self):
         self.assertEqual(ios_verify.verdict([{"name": "sim", "result": "error"}], []), "fail")
+
+
+class GateRerun(unittest.TestCase):
+    """cmux#61741, 2026-11-28: the lane-gh broker refused the plain rerun of the passed ui proof status job, so the
+    gate never read the new record and cmux/ui-proof stayed failed."""
+
+    REFUSED = ("gh: lane-gh call rerun manaflow-ai/cmux: refused: job 140960974380 of run 46139109983 passed; a rerun "
+               "only repeats its answer, so nothing was rerun (`gh run rerun 46139109983 --force` sends it anyway)")
+
+    def fake(self, answers):
+        calls = []
+
+        def run(cmd, **_):
+            calls.append(cmd)
+            code, err = answers.pop(0)
+            return subprocess.CompletedProcess(cmd, code, "", err)
+        return run, calls
+
+    def test_broker_refusal_of_a_passed_job_reruns_with_force(self):
+        run, calls = self.fake([(1, self.REFUSED), (0, "")])
+        self.assertIn("--force", pr.rerun_gate_job("manaflow-ai/cmux", 46139109983, 140960974380, run=run))
+        self.assertEqual(calls[1][-1], "--force")
+        self.assertNotIn("--force", calls[0])
+
+    def test_plain_gh_success_never_sends_force(self):
+        run, calls = self.fake([(0, "")])
+        self.assertEqual(pr.rerun_gate_job("o/r", 1, 2, run=run), "reran")
+        self.assertEqual(len(calls), 1)
+
+    def test_other_failure_raises_with_its_stderr(self):
+        run, calls = self.fake([(1, "HTTP 403: Resource not accessible")])
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            pr.rerun_gate_job("o/r", 1, 2, run=run)
+        self.assertIn("403", caught.exception.stderr)
+        self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":

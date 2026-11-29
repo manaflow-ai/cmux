@@ -20,7 +20,6 @@ impl Hub {
         let (dir, _) = crate::routes::places(&*self.config.read().await);
         let found = crate::routes::find(dir.as_deref(), route_id)
             .map_err(|e| RpcError::invalid_params(format!("route {route_id}: {}", e.message())))?;
-        found.check_local_launch().map_err(|e| route_error(&e))?;
         if !found.serves(family) {
             return Err(RpcError::invalid_params(format!(
                 "route {route_id} does not serve the {family} harness"
@@ -80,7 +79,6 @@ impl Hub {
             _ => None,
         };
         let Some((id, scope)) = routes::spawn_route(
-            dir.as_deref(),
             &bindings,
             session.unwrap_or_default(),
             workspace,
@@ -119,15 +117,10 @@ impl Hub {
         let moved = route.clone();
         let before = route_account::home_var(&family).and_then(|var| env.get(var).cloned());
         let fam = family.clone();
-        let marker_root = self.vm_marker_root();
-        let spawn_env = env.clone();
-        let route_env = tokio::task::spawn_blocking(move || {
-            let gateway = cloud_gateway(&marker_root, &spawn_env);
-            routes::env_for_on(&route, &fam, &state, gateway.as_deref())
-        })
-        .await
-        .map_err(|e| RpcError::internal(e.to_string()))?
-        .map_err(|e| route_error(&e))?;
+        let route_env = tokio::task::spawn_blocking(move || routes::env_for(&route, &fam, &state))
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?
+            .map_err(|e| route_error(&e))?;
         routes::apply(env, &route_env);
         let chatgpt = moved.file.kind == routes::RouteKind::ChatgptPlan;
         if chatgpt {
@@ -486,15 +479,11 @@ impl Hub {
             // where it is.
             let family = crate::config::derive_family(&meta.harness, profile);
             let state2 = state.clone();
-            let marker_root = self.vm_marker_root();
             let found = found.clone();
-            tokio::task::spawn_blocking(move || {
-                let gateway = cloud_gateway(&marker_root, &Default::default());
-                routes::env_for_on(&found, &family, &state2, gateway.as_deref())
-            })
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?
-            .map_err(|e| route_error(&e))?;
+            tokio::task::spawn_blocking(move || routes::env_for(&found, &family, &state2))
+                .await
+                .map_err(|e| RpcError::internal(e.to_string()))?
+                .map_err(|e| route_error(&e))?;
         }
         if let (Some(found), Some(profile)) = (&found, &profile)
             && route_account::has_home(&meta)
@@ -723,7 +712,6 @@ fn local_chatgpt_route(
         return None;
     }
     let (id, _) = routes::spawn_route(
-        dir,
         &routes::bindings(home),
         &meta.id,
         meta.session_env.get("CMUX_WORKSPACE_ID").map(String::as_str),
@@ -789,7 +777,6 @@ impl Hub {
         // The route the spawn ran on (`routes::spawn_route`); a profile's own only for codex,
         // whose logins this moves between.
         let bound = routes::spawn_route(
-            dir.as_deref(),
             &routes::bindings(&state),
             &session.id,
             workspace,
@@ -927,22 +914,25 @@ pub(crate) fn route_error(e: &routes::RouteError) -> RpcError {
         other => RpcError::invalid_params(other.message().to_owned()),
     };
     match e.reason() {
-        Some(reason) => base.with_data(json!({"reason": reason})),
+        // A route refusal names its check, as `spawn::claude_route_unavailable` does: a start
+        // whose new machine is deleted next leaves nothing else that says which check fired
+        // (production probe 2026-11-29 10:00Z refused with no gate on an image with #66356).
+        Some(reason) => base.with_data(match route_gate(e) {
+            Some(gate) => json!({"reason": reason, "gate": gate}),
+            None => json!({"reason": reason}),
+        }),
         None => base,
     }
 }
 
-/// This machine's model plane origin when it is a cmux Cloud machine
-/// (`routes::cloud_gateway_origin`), read with the spawn's env over the daemon's.
-fn cloud_gateway(
-    root: &std::path::Path,
-    env: &std::collections::BTreeMap<String, String>,
-) -> Option<String> {
-    let var =
-        |k: &str| env.get(k).cloned().or_else(|| std::env::var(k).ok()).filter(|v| !v.is_empty());
-    let home =
-        var("HOME").map(std::path::PathBuf::from).or_else(dirs::home_dir).unwrap_or_default();
-    routes::cloud_gateway_origin(root, &home, &var)
+/// The check behind a `route.*` refusal (a code of lowercase, `.` and `_`, as the start passes on).
+fn route_gate(e: &routes::RouteError) -> Option<&'static str> {
+    match e {
+        routes::RouteError::Unavailable(_) => Some("route.binding.unavailable"),
+        routes::RouteError::NotFound(_) => Some("route.binding.not_found"),
+        routes::RouteError::BadParams(_) => Some("route.binding.invalid"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

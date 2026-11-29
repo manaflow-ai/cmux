@@ -390,7 +390,7 @@ jobs:
           if (( ${#packages[@]} )); then
             venv="$RUNNER_TEMP/python-checks-venv"
             python3 -m venv --system-site-packages "$venv"
-            "$venv/bin/python" -m pip install --disable-pip-version-check -q "${packages[@]}"
+            "$venv/bin/python" -m pip install --disable-pip-version-check -q ${packages[@]+"${packages[@]}"}
             echo "$venv/bin" >> "$GITHUB_PATH"
             export PATH="$venv/bin:$PATH"
           fi
