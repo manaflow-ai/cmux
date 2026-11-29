@@ -1,4 +1,17 @@
-use super::is_route_failure;
+use super::{gated_route_error, is_route_failure};
+use crate::routes::RouteError;
+
+#[test]
+fn a_spawn_route_refusal_names_its_gate() {
+    let gone = gated_route_error(&RouteError::NotFound("gone".into()), "route.spawn.gone");
+    let data = gone.data.expect("data");
+    assert_eq!(data["reason"], "route.not_found");
+    assert_eq!(data["gate"], "route.spawn.gone");
+    let env = gated_route_error(&RouteError::Unavailable("x".into()), "route.spawn.env");
+    assert_eq!(env.data.expect("data")["gate"], "route.spawn.env");
+    // A failure with no reason is not a route refusal: no gate either.
+    assert!(gated_route_error(&RouteError::Failed("io".into()), "route.spawn.env").data.is_none());
+}
 
 #[test]
 fn overloads_with_or_without_a_status_are_route_failures() {

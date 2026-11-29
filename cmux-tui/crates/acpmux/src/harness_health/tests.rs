@@ -330,10 +330,48 @@ async fn a_check_runs_its_subjects_a_few_at_a_time() {
             i
         }
     });
+    let person = crate::background_cli::PersonWaits::default();
     let out: Vec<usize> =
-        super::run_bounded(jobs, 2).await.into_iter().map(Result::unwrap).collect();
+        super::run_bounded(jobs, 2, crate::background_cli::Asker::Person, &person)
+            .await
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
     assert_eq!(out, (0..8).collect::<Vec<_>>());
     assert_eq!(most.load(Ordering::SeqCst), 2, "at most 2 at once, and the slots are used");
+}
+
+/// A background check's subjects share the daemon's background CLI budget
+/// (`background_cli::GATE`) whatever its own pool allows, each job is marked background (its
+/// CLIs start at background priority), and every one completes in order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_background_check_runs_within_the_daemons_background_cli_budget() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let jobs = (0..8).map(|i| {
+        let (running, most) = (running.clone(), most.clone());
+        move || {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            let marked = crate::background_cli::on_background_thread();
+            // Long enough for the others to try to get in.
+            for _ in 0..1000 {
+                std::thread::yield_now();
+            }
+            running.fetch_sub(1, Ordering::SeqCst);
+            (i, marked)
+        }
+    });
+    let person = crate::background_cli::PersonWaits::default();
+    let out: Vec<(usize, bool)> =
+        super::run_bounded(jobs, 4, crate::background_cli::Asker::Background, &person)
+            .await
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+    assert_eq!(out, (0..8).map(|i| (i, true)).collect::<Vec<_>>());
+    assert!(most.load(Ordering::SeqCst) <= crate::background_cli::budget());
 }
 
 /// Three profiles on one CLI ask its `--version` once per check.

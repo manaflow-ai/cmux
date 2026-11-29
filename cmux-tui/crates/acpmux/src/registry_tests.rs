@@ -209,10 +209,11 @@ fn archive_programs_named_apart_from_the_id_start_once_installed() {
     );
 }
 
-/// minion-code 0.1.44's `agent-client-protocol>=0.7.0` lets acp 1.x in, which no longer exports the
-/// `text_block` it imports, so its uvx start pins acp below 1; other uvx agents start unchanged.
+/// minion-code 0.1.44's `agent-client-protocol>=0.7.0` lets in acp versions missing names it imports
+/// (`text_block` from 1.0, `schema.AuthMethod` from 0.9), so its uvx start pins acp to 0.7.1-0.8.x;
+/// other uvx agents start unchanged.
 #[test]
-fn minion_code_uvx_start_pins_acp_below_1() {
+fn minion_code_uvx_start_pins_acp_to_the_range_it_imports_from() {
     let minion = r#"{"id": "minion-code", "name": "M", "version": "0.1.44", "distribution": {"uvx": {"package": "minion-code==0.1.44", "args": ["acp"]}}}"#;
     let reg = one(minion);
     assert_eq!(
@@ -221,7 +222,7 @@ fn minion_code_uvx_start_pins_acp_below_1() {
             argv: vec![
                 "/u/bin/uvx".into(),
                 "--with".into(),
-                "agent-client-protocol<1".into(),
+                "agent-client-protocol>=0.7.1,<0.9".into(),
                 "minion-code@0.1.44".into(),
                 "acp".into()
             ],
