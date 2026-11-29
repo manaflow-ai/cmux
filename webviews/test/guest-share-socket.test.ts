@@ -6,6 +6,7 @@ import type { EventRecord } from "../src/agent-session/acpmux/direct";
 import {
   backoffMs,
   type GuestEnd,
+  type GuestFork,
   type ShareListener,
   ShareSocket,
   type ShareSocketLike,
@@ -44,6 +45,7 @@ function room(unresolved: string[] = []) {
     pages: [] as number[][],
     ended: [] as GuestEnd[],
     presence: [] as string[][],
+    forks: [] as GuestFork[],
   };
   const states: string[] = [];
   const listener: ShareListener = {
@@ -54,6 +56,7 @@ function room(unresolved: string[] = []) {
     promptState: () => undefined,
     connection: (state) => states.push(state),
     ended: (reason) => seen.ended.push(reason),
+    fork: (fork) => seen.forks.push(fork),
   };
   const client = new ShareSocket(
     {
@@ -259,4 +262,53 @@ test("a tool call with no arguments (`rawInput: {}`) still reaches the transcrip
     ],
   });
   expect(r.seen.records).toEqual([1]);
+});
+
+test('fork(): sends {v:1,t:"fork"} on a synced socket only, with `through` when given', () => {
+  const r = room();
+  r.client.connect();
+  expect(r.client.fork()).toBe(false);
+  r.last().frame("snapshot", { records: [], watermark: 0 });
+  expect(r.client.fork()).toBe(true);
+  expect(r.client.fork(212)).toBe(true);
+  expect(r.last().sent).toEqual([
+    { v: 1, t: "fork" },
+    { v: 1, t: "fork", through: 212 },
+  ]);
+});
+
+test("fork_pending, fork_ready and fork_refused reach the page; malformed ones drop", () => {
+  const r = room();
+  r.client.connect();
+  r.last().frame("snapshot", { records: [], watermark: 0 });
+  r.last().frame("fork_pending", { fork_id: "f1", claim: "c1", expires_at: 1000 });
+  r.last().frame("fork_ready", { fork_id: "f1" });
+  // A view guest's refusal comes with no fork id; an unknown reason becomes share.refused.
+  r.last().frame("fork_refused", { reason: "share.view_only" });
+  r.last().frame("fork_refused", { fork_id: "f2" });
+  // No claim, no fork id: nothing the page could use.
+  r.last().frame("fork_pending", { fork_id: "f3" });
+  r.last().frame("fork_ready", {});
+  expect(r.seen.forks).toEqual([
+    { state: "pending", fork_id: "f1", claim: "c1", expires_at: 1000 },
+    { state: "ready", fork_id: "f1" },
+    { state: "refused", reason: "share.view_only" },
+    { state: "refused", fork_id: "f2", reason: "share.refused" },
+  ]);
+});
+
+test("forkAppUrl: the app's share-fork route carries the room origin, share, fork and claim", async () => {
+  const { forkAppUrl } = await import("../src/agent-session/guest/appLink");
+  const { roomOrigin } = await import("../src/agent-session/guest/GuestFork");
+  const origin = roomOrigin("wss://cmux.example/v1/chat-shares/abc/guest", "https://cmux.example/g/abc");
+  expect(origin).toBe("https://cmux.example");
+  const url = new URL(forkAppUrl("cmux-nightly", origin, { shareId: "abc", forkId: "f 1", claim: "c&1" }));
+  expect(url.protocol).toBe("cmux-nightly:");
+  expect(url.host || url.pathname.replace(/^\/\//, "")).toBe("share-fork");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    origin: "https://cmux.example",
+    share: "abc",
+    fork: "f 1",
+    claim: "c&1",
+  });
 });
