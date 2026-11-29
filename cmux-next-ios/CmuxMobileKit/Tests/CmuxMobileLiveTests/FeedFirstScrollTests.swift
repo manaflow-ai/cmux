@@ -98,12 +98,24 @@ import UIKit
             lastDone = controller.warmItemsDone
         }
         defer { FrameClock.shared.unsubscribe(token) }
-        // Many row shapes at once: the warm-up queues one item per new shape.
+        // Many row shapes at once: the warm-up queues one item per new shape, of the rows on screen
+        // and of the rows the table prefetches (about a screen ahead; rows further away are laid
+        // out when they come near).
         store.replaceAll(FeedStore.stressItems(count: 120, now: Date()))
         let queued = controller.warmQueueCount
         let deadline = Date().addingTimeInterval(8)
-        while Date() < deadline, controller.warmQueueCount > 0 || controller.warmItemsDone == 0 { await pause(0.02) }
-        await pause(0.1)
+        // Until the warm-up has been idle a while: nothing queued, no snapshot, layout batch or
+        // prefetch on its way (a prefetch's rows join the queue when their layouts come back).
+        var idleSince: Date?
+        var seen = -1
+        while Date() < deadline {
+            let busy = controller.warmQueueCount > 0 || controller.warmItemsDone == 0 || controller.hasPendingWork
+                || controller.isPrefetching || controller.warmItemsDone != seen
+            seen = controller.warmItemsDone
+            if busy { idleSince = nil } else if idleSince == nil { idleSince = Date() }
+            if let idleSince, Date().timeIntervalSince(idleSince) > 0.3 { break }
+            await pause(0.02)
+        }
         let state = "queued \(queued), done \(controller.warmItemsDone), left \(controller.warmQueueCount), passes \(controller.warmBatches), frames \(ticks), settled \(controller.rowsSettled)"
         let budgetItems = Int(FeedListController.warmBudget / 0.003) + 1
         // Enough items that the budget has to split them over frames, and frames to count them in:
