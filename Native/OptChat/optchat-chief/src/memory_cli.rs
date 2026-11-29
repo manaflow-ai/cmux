@@ -22,7 +22,12 @@ optchat-chief memory redescribe [--mux-home DIR] failed|ID...   the running host
 optchat-chief memory place [--daemon-socket S]            whether the memory can move over a projected folder (projection-v1) here
 optchat-chief memory hand-out --to MACHINE [--socket S --at REMOTE] DIR
                                                           the memory for another machine to project (host stopped; marks this home moved)
-optchat-chief memory take-in                              copy a mounted hand-out to this machine's disk (the host does it at start)";
+optchat-chief memory take-in                              copy a mounted hand-out to this machine's disk (the host does it at start)
+optchat-chief memory files [list]                         the Chief's memory files (notes/, loops/), one line each
+optchat-chief memory files show PATH                      one file's text (index.md: the index); notes/standing-rules.md holds your rules
+optchat-chief memory files edit PATH                      open the file in $VISUAL or $EDITOR (else vi); saved as your own edit
+optchat-chief memory files write PATH [--description TEXT] < FILE   replace the file with stdin
+optchat-chief memory files forget PATH                    remove the file (a note is never written again by the nightly review)";
 
 /// Runs `memory <verb>`; returns what to print.
 pub fn run(flags: &Flags, home: &Path, json: bool) -> Result<String, String> {
@@ -163,8 +168,139 @@ pub fn run(flags: &Flags, home: &Path, json: bool) -> Result<String, String> {
                 status.messages, status.built, status.view_lines, status.unbuilt
             ))
         }
+        Some("files") => files(flags, &paths, &words),
         _ => Err(USAGE.to_owned()),
     }
+}
+
+/// The `run` a person's own edit from the command line is saved with.
+pub const CLI_RUN: &str = "cli";
+
+/// `memory files ...`: read and edit the memory files (memory_files.rs) the Chief and
+/// its nightly review keep, so the person sees and corrects what it keeps about them
+/// (https://github.com/manaflow-ai/cmux/issues/66314). SQLite in WAL mode: safe while the
+/// host runs, and the next turn reads the new text.
+fn files(flags: &Flags, paths: &Paths, words: &[&str]) -> Result<String, String> {
+    let store = || crate::memory_files::MemoryFiles::open_in(&paths.root);
+    match words {
+        [] | ["list"] => {
+            let rows = store()?.list()?;
+            if rows.is_empty() {
+                return Ok("no memory files yet".to_owned());
+            }
+            Ok(crate::memory_files::index_text(&rows, usize::MAX))
+        }
+        ["show", path] => {
+            let store = store()?;
+            if path.trim() == "index.md" {
+                return Ok(store.read("index.md"));
+            }
+            match store.get(path.trim())? {
+                Some(row) => Ok(row.body),
+                None => Err(format!("no file {path}; `memory files list` names them")),
+            }
+        }
+        ["write", path] => {
+            let mut body = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut body)
+                .map_err(|e| format!("reading stdin: {e}"))?;
+            save(&store()?, path, &body, flags.value("description"))
+        }
+        ["edit", path] => {
+            let store = store()?;
+            let old = store.get(path.trim())?;
+            let before = old.as_ref().map(|r| r.body.clone()).unwrap_or_default();
+            let after = edit_in_editor(path, &before)?;
+            if after.trim_end() == before.trim_end() {
+                return Ok(format!("outcome: noop. {path} unchanged"));
+            }
+            if after.trim().is_empty() {
+                return Err(format!(
+                    "{path} is empty now; nothing saved (`memory files forget {path}` removes it)"
+                ));
+            }
+            save(&store, path, &after, flags.value("description"))
+        }
+        ["forget", path] => store()?.forget(path, CLI_RUN),
+        _ => Err(USAGE.to_owned()),
+    }
+}
+
+/// Saves `body` at `path` as the person's own edit, keeping the file's description
+/// unless `description` names a new one (a new file: its first line).
+pub fn save(
+    store: &crate::memory_files::MemoryFiles,
+    path: &str,
+    body: &str,
+    description: Option<&str>,
+) -> Result<String, String> {
+    let description = match description {
+        Some(d) => d.to_owned(),
+        None => match store.get(path.trim())? {
+            Some(row) => row.description,
+            None => first_line(body),
+        },
+    };
+    store.write(
+        path,
+        &description,
+        body,
+        crate::memory_files::Trust::Person,
+        CLI_RUN,
+    )
+}
+
+/// A new file's description: its first line of text, without Markdown heading marks.
+fn first_line(body: &str) -> String {
+    body.lines()
+        .map(|l| l.trim().trim_start_matches('#').trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("edited by hand")
+        .to_owned()
+}
+
+/// Opens `text` in the person's editor and answers what they saved.
+fn edit_in_editor(path: &str, text: &str) -> Result<String, String> {
+    // A private folder of our own (0700): the file may hold what the Chief knows of them.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("chief-memory-{}-{nanos}", std::process::id()));
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| format!("making {}: {e}", dir.display()))?;
+    }
+    let file = dir.join(path.trim().replace('/', "-"));
+    let saved = edit_file(&file, text, path);
+    let _ = std::fs::remove_dir_all(&dir);
+    saved
+}
+
+fn edit_file(file: &Path, text: &str, path: &str) -> Result<String, String> {
+    if !crate::memory_files::writable(path.trim()) {
+        return Err(format!(
+            "memory files edit: path must be notes/<topic>.md or loops/<task>.md, not {path}"
+        ));
+    }
+    std::fs::write(file, text).map_err(|e| format!("writing {}: {e}", file.display()))?;
+    let editor = crate::cli::env("VISUAL")
+        .or_else(|| crate::cli::env("EDITOR"))
+        .unwrap_or_else(|| "vi".to_owned());
+    // The editor may carry flags (`code --wait`): sh splits it as a shell would.
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!("{editor} \"$1\""))
+        .arg("sh")
+        .arg(file)
+        .status()
+        .map_err(|e| format!("starting {editor}: {e}"))?;
+    if !status.success() {
+        return Err(format!("{editor} exited with {status}; nothing saved"));
+    }
+    std::fs::read_to_string(file).map_err(|e| format!("reading {}: {e}", file.display()))
 }
 
 /// The hits as a JSON array: a message with its id, kind, date, snippet and
