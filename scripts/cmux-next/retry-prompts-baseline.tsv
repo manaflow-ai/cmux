@@ -64,7 +64,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/AgentShareStrings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/CloudStrings+Link.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/CloudStrings.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/PaletteVerbActions.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DensityTokenCatalog.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeEngineStrings+Abilities.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeEngineStrings+ComputerControl.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel/Conversations/HomeModelStrings.swift	2
@@ -152,8 +151,6 @@ cmux-tui/crates/acpmux/src/subsession_mcp.rs	1
 cmux-tui/crates/acpmux/src/usage_limit.rs	1
 cmux-tui/crates/cmux-automations/src/webhook.rs	2
 cmux-tui/crates/cmux-cloud-start-core/src/spending_write.rs	4
-cmux-tui/crates/cmux-design-core/src/toast/copy.rs	7
-cmux-tui/crates/cmux-design-core/src/tokens/density/catalog.rs	1
 cmux-tui/crates/cmux-git/src/native_hook.rs	1
 cmux-tui/crates/cmux-git/src/sync_barrier.rs	2
 cmux-tui/crates/cmux-home-rules/src/chief_settings/engine.rs	2

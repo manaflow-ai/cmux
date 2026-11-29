@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This machine restarted, losing the {harness} sign-in. Keep cmux open on your Mac to resend it, then send again."
+            "value" : "This Cloud machine lost your {harness} sign-in on restart. Keep cmux open on your Mac to resend, then retry."
           }
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "أُعيد تشغيل هذا الجهاز وفقد تسجيل دخول {harness}. افتح cmux على جهاز Mac لإعادة إرساله، ثم أرسل مجددًا."
+            "state" : "translated",
+            "value" : "فقد جهاز Cloud هذا تسجيل دخول {harness} عند إعادة التشغيل. أبقِ cmux مفتوحًا على Mac لإعادة إرساله، أعد المحاولة."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ova mašina se ponovo pokrenula i izgubila prijavu za {harness}. Otvori cmux na Macu da je ponovo pošalje, pa pošalji opet."
+            "state" : "translated",
+            "value" : "Cloud računar je pri restartu izgubio prijavu za {harness}. Ostavite cmux otvoren na Macu da je pošalje, pa pokušajte ponovo."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Denne maskine genstartede og mistede login til {harness}. Åbn cmux på din Mac for at sende det igen, og send så igen."
+            "state" : "translated",
+            "value" : "Cloud-maskinen mistede {harness}-login ved genstart. Hold cmux åben på din Mac, så det sendes igen, prøv så igen."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Diese Maschine wurde neu gestartet und hat die {harness}-Anmeldung verloren. Öffne cmux auf deinem Mac, um sie erneut zu senden, und sende dann noch einmal."
+            "state" : "translated",
+            "value" : "Die Cloud-Maschine verlor beim Neustart die {harness}-Anmeldung. Lass cmux am Mac offen, zum erneuten Senden; dann wiederholen."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Esta máquina se reinició y perdió el inicio de sesión de {harness}. Abre cmux en tu Mac para reenviarlo y vuelve a enviar."
+            "state" : "translated",
+            "value" : "Esta máquina Cloud perdió el acceso a {harness} al reiniciarse. Mantén cmux abierto en tu Mac para reenviarlo y reintenta."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cette machine a redémarré et a perdu la connexion {harness}. Ouvrez cmux sur votre Mac pour la renvoyer, puis renvoyez le message."
+            "state" : "translated",
+            "value" : "Cette machine Cloud a perdu la connexion {harness} au redémarrage. Gardez cmux ouvert sur le Mac pour la renvoyer, réessayez."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Questa macchina si è riavviata e ha perso l'accesso a {harness}. Apri cmux sul Mac per inviarlo di nuovo, poi invia ancora."
+            "state" : "translated",
+            "value" : "Questa macchina Cloud ha perso l’accesso a {harness} al riavvio. Tieni cmux aperto sul Mac per reinviarlo, poi riprova."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "このマシンが再起動し、{harness} のサインインが失われました。Mac で cmux を開いて再送してから、もう一度送信してください。"
+            "state" : "translated",
+            "value" : "この Cloud マシンは再起動時に {harness} のサインインを失いました。Mac で cmux を開いたままにすると再送信されます。その後、再試行してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ម៉ាស៊ីននេះបានចាប់ផ្ដើមឡើងវិញ ហើយបាត់ការចូលគណនី {harness}។ បើក cmux នៅលើ Mac របស់អ្នកដើម្បីផ្ញើវាម្ដងទៀត រួចផ្ញើម្ដងទៀត។"
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីន Cloud នេះបានបាត់បង់ការចូល {harness} ពេលចាប់ផ្ដើមឡើងវិញ។ ទុក cmux ឱ្យបើកនៅលើ Mac ដើម្បីផ្ញើម្ដងទៀត រួចសាកម្ដងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "이 머신이 다시 시작되어 {harness} 로그인이 사라졌습니다. Mac에서 cmux를 열어 다시 보낸 다음 다시 전송하세요."
+            "state" : "translated",
+            "value" : "이 Cloud 머신이 다시 시작되면서 {harness} 로그인을 잃었습니다. Mac에서 cmux를 열어 두면 다시 보내집니다. 그런 다음 다시 시도하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Denne maskinen startet på nytt og mistet påloggingen til {harness}. Åpne cmux på Macen for å sende den på nytt, og send deretter igjen."
+            "state" : "translated",
+            "value" : "Cloud-maskinen mistet {harness}-pålogging ved omstart. Hold cmux åpen på Macen så den sendes igjen, prøv så igjen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ta maszyna uruchomiła się ponownie i utraciła logowanie {harness}. Otwórz cmux na Macu, aby wysłać je ponownie, a potem wyślij jeszcze raz."
+            "state" : "translated",
+            "value" : "Ta maszyna Cloud utraciła logowanie {harness} po restarcie. Zostaw cmux otwarty na Macu, by wysłał je ponownie, i spróbuj ponownie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Esta máquina reiniciou e perdeu o login do {harness}. Abra o cmux no seu Mac para reenviá-lo e depois envie de novo."
+            "state" : "translated",
+            "value" : "Esta máquina Cloud perdeu o login do {harness} ao reiniciar. Mantenha cmux aberto no Mac para reenviar; tente de novo."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Эта машина перезапустилась и потеряла вход в {harness}. Откройте cmux на Mac, чтобы отправить его снова, затем отправьте ещё раз."
+            "state" : "translated",
+            "value" : "Эта машина Cloud потеряла вход в {harness} при перезапуске. Не закрывайте cmux на Mac, чтобы он отправил его снова, повторите."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "เครื่องนี้รีสตาร์ทและสูญเสียการลงชื่อเข้าใช้ {harness} เปิด cmux บน Mac ของคุณเพื่อส่งใหม่ แล้วส่งอีกครั้ง"
+            "state" : "translated",
+            "value" : "เครื่อง Cloud นี้ทำการลงชื่อเข้าใช้ {harness} หายไปเมื่อรีสตาร์ต เปิด cmux ไว้บน Mac เพื่อส่งอีกครั้ง แล้วลองใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bu makine yeniden başladı ve {harness} oturum açma bilgisini kaybetti. Yeniden göndermesi için Mac'inde cmux'u aç, sonra tekrar gönder."
+            "state" : "translated",
+            "value" : "Bu Cloud makinesi yeniden başlarken {harness} oturumunu kaybetti. Yeniden göndermesi için cmux'u Mac'te açık tutun, sonra tekrar deneyin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ця машина перезапустилася й втратила вхід у {harness}. Відкрийте cmux на Mac, щоб надіслати його знову, а потім надішліть ще раз."
+            "state" : "translated",
+            "value" : "Ця машина Cloud втратила вхід у {harness} під час перезапуску. Не закривайте cmux на Mac, щоб він надіслав знову, повторіть."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Máy này đã khởi động lại và mất thông tin đăng nhập {harness}. Mở cmux trên máy Mac để gửi lại, rồi gửi lại tin nhắn."
+            "state" : "translated",
+            "value" : "Máy Cloud mất đăng nhập {harness} khi khởi động lại. Giữ cmux mở trên Mac để gửi lại, thử lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "这台机器已重启，丢失了 {harness} 的登录信息。请在 Mac 上打开 cmux 重新发送，然后再次发送。"
+            "state" : "translated",
+            "value" : "这台 Cloud 机器重启时丢失了 {harness} 登录。请在 Mac 上保持 cmux 打开以重新发送，然后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "這台機器已重新啟動，遺失了 {harness} 的登入資訊。請在 Mac 上開啟 cmux 重新傳送，然後再傳送一次。"
+            "state" : "translated",
+            "value" : "這台 Cloud 機器重新啟動時遺失了 {harness} 登入。請在 Mac 上保持 cmux 開啟以重新傳送，然後重試。"
           }
         }
       }
