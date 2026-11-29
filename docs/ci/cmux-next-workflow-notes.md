@@ -5388,3 +5388,20 @@ compile's `phase=tip` probe took in #53465. That job now ends in about 4 s.
 A labeled head (and every later head of that pull request) still gets the check and waits for it. The verdict
 `awaiting_land` is no reason for the Mac Release compile (release-compile's `if`): the Release compile at land
 compiles the head. Undo: drop `--tier`, or set CMUX_CI_TIP_LAND_TIER=0 on the controller.
+
+## note-lane-host-heavy
+
+Above the `runs-on` of `cloud-journey-pr.yml`'s `journey` and `seed`, `cloudflare-relay.yml`'s relay job and
+`migrate-journey-pr.yml`'s `migrate`.
+
+leo-workspace `tools/lane_host_runners.py` starts ephemeral runners on the agent lane VMs' spare capacity
+(`fs-agent-lane-N-lhr-*`) for every job queued on bare `cmux-fleet-linux-x64`. Its containers run in `lhr.slice` at
+CPUWeight 20 so the VM's agents always win; a lane VM whose agents get busy mid-job starves a long cargo build until
+the job timeout, which GitHub reports as cancelled. Controller timing feed, 2026-11-28 22:06Z (the first lhr job) to
+2026-11-29 08:00Z: 65 jobs on lhr runners, 921 runner-min, 37 passed for 100 min; the rest failed or were cancelled.
+In 06:35-07:35Z on 11-29 cloud-journey `seed` hit its 50 min timeout twice (53, 51 min, stuck in "Build the journey's
+Linux cmux-tui"; the same job's median on the GCP pool is 13 min over 38 passes), `journey` once (51 min) and the
+relay once (32 min; median 4 min elsewhere). These jobs build the cmux-tui workspace, so they ask for
+`cmux-has-netem` beside the label, as note-206: every pool VM registers it, lhr runners register only
+`cmux-fleet-linux-x64` and Freestyle `fsr-*` VMs do not, so neither starts them. Light jobs on the bare label (the
+janitors, canaries) still use the lane VMs' spare capacity.
