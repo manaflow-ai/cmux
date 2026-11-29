@@ -156,7 +156,50 @@ async fn a_required_team_start_routes_past_a_per_home_file_without_the_origin() 
     assert_eq!(got[1], ("ANTHROPIC_API_KEY".to_owned(), PLACEHOLDER_KEY.to_owned()));
     // Another plane's per-home file still gets no team route from the image.
     std::fs::write(dir.join("model-plane.env"), "export OPENAI_BASE_URL='https://x/v1'\n").unwrap();
-    assert_eq!(required_team_pair(&inputs, |_| async { true }).await, None);
+    assert_eq!(required_team_pair(&inputs, |_| async { true }).await, Err("team.origin_missing"));
+}
+
+/// Each reason an explicit Cloud start finds no team route is its own `detail`: before, every one
+/// was a bare `route.unavailable`, and cloud-start-matrix run 46175907575's refused Claude rows
+/// could not say which (cmuxterm-hq goals/cloud-start-matrix.md).
+#[tokio::test]
+async fn a_required_team_start_names_which_precondition_is_missing() {
+    let no_env = |_: &str| None;
+    // Served: the base case the rest break one at a time.
+    let m = machine("team");
+    let inputs = Inputs { root: &m.root, home: &m.home, var: &no_env, broker: false };
+    assert!(required_team_pair(&inputs, |_| async { true }).await.is_ok());
+    // The host does not resolve.
+    assert_eq!(
+        required_team_pair(&inputs, |_| async { false }).await,
+        Err("team.origin_unresolvable")
+    );
+    // The origin is not https.
+    std::fs::write(
+        m.root.join("etc/cmux/model-plane.env"),
+        "export CMUX_CODEROUTER_URL='http://coderouter.cmux.internal'\n",
+    )
+    .unwrap();
+    assert_eq!(required_team_pair(&inputs, |_| async { true }).await, Err("team.origin_not_https"));
+    // No origin at all.
+    std::fs::write(m.root.join("etc/cmux/model-plane.env"), "").unwrap();
+    assert_eq!(required_team_pair(&inputs, |_| async { true }).await, Err("team.origin_missing"));
+    // Managed settings that choose the provider.
+    let m = machine("team");
+    let inputs = Inputs { root: &m.root, home: &m.home, var: &no_env, broker: false };
+    let managed = m.root.join(MANAGED_SETTINGS);
+    std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
+    std::fs::write(&managed, r#"{"env":{"ANTHROPIC_AUTH_TOKEN":"managed"}}"#).unwrap();
+    assert_eq!(
+        required_team_pair(&inputs, |_| async { true }).await,
+        Err("team.managed_provider_override")
+    );
+    // No image auth script (not a Cloud image); it wins over the override above.
+    std::fs::remove_file(m.root.join("etc/cmux/agent-auth.sh")).unwrap();
+    assert_eq!(
+        required_team_pair(&inputs, |_| async { true }).await,
+        Err("team.agent_auth_missing")
+    );
 }
 
 #[tokio::test]
