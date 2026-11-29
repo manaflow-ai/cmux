@@ -620,7 +620,7 @@ pub fn apply_saving(
             }
         }
     }
-    for project in plan.projects.iter().filter(|p| p.checked && wanted(&p.key)) {
+    for project in plan.projects.iter().filter(|p| p.checked && runs(&p.key, only)) {
         let key = project.key.clone();
         let Some(entry) = ledger.entry(&source, &key) else { continue };
         let (Some(machine), Some(started)) = (entry.machine_id.clone(), entry.started_ms) else {
