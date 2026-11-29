@@ -184,7 +184,7 @@ pub const MEDIA_REPAIR_ENV: &str = "CMUX_WG_ULTRA_MEDIA_REPAIR";
 
 /// Whether media follows its class's repair rule ([`MEDIA_REPAIR_ENV`]). Read
 /// once per process.
-fn media_follows_class() -> bool {
+pub(crate) fn media_follows_class() -> bool {
     static CLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CLASS.get_or_init(|| media_follows_class_from(std::env::var(MEDIA_REPAIR_ENV).ok().as_deref()))
 }
@@ -492,6 +492,9 @@ fn is_idle_keepalive(datagram: &[u8]) -> bool {
 
 /// Datagrams the loss window spans before it halves.
 const LOSS_WINDOW: u64 = 2000;
+/// Datagrams the window must hold before this side reports itself lossy to
+/// the peer: one lost of a handful is not 1 %.
+const LOSSY_MIN_DATAGRAMS: u64 = 100;
 
 /// Loss on the way in over a recent window of datagrams: `lost` of `total`,
 /// both halved when `total` passes [`LOSS_WINDOW`].
@@ -836,6 +839,12 @@ pub(crate) struct UltraUnderlay {
     /// Loss on the way in over about the last 1000 datagrams: what the
     /// screen class's repair threshold reads.
     window: LossWindow,
+    /// This side told the peer it loses more than 1 % on the way in
+    /// ([`UltraUnderlay::inbound_lossy`]).
+    reported_lossy: bool,
+    /// The peer's hello says it loses more than 1 % on the way in: loss in
+    /// the direction this side's media goes, which `window` cannot see.
+    peer_lossy: bool,
     /// What the meter saw since Auto last read it (`take_loss`).
     unread: LossSample,
     group: Option<Group>,
@@ -880,6 +889,8 @@ impl UltraUnderlay {
             floor: false,
             meter: LossMeter::default(),
             window: LossWindow::default(),
+            reported_lossy: false,
+            peer_lossy: false,
             unread: LossSample::default(),
             group: None,
             received: Kept::default(),
@@ -946,11 +957,37 @@ impl UltraUnderlay {
             // (49.5 on-time fps) against 2 (59.4) for 1.8x to 2x parity bytes.
             None => true,
             Some(Priority::Media) if !media_follows_class() => true,
-            Some(priority) => priority.braid_class().repairs_at(|| {
-                self.fold_loss();
-                self.window.above_one_percent()
-            }),
+            Some(priority) => priority.braid_class().repairs_at(|| self.class_loss(priority)),
         }
+    }
+
+    /// The loss a class's repair rule reads: above 1 % on the way in, and for
+    /// media (only under [`MEDIA_REPAIR_ENV`]) also the peer's report of loss
+    /// on its way in, the direction media goes.
+    fn class_loss(&mut self, priority: Priority) -> bool {
+        self.fold_loss();
+        self.window.above_one_percent() || (priority == Priority::Media && self.peer_lossy)
+    }
+
+    /// Whether to tell the peer this side loses more than 1 % on the way in
+    /// (counting what parity rebuilt as lost, so repair the report turns on
+    /// does not turn it off again): on above 1 % over at least
+    /// [`LOSSY_MIN_DATAGRAMS`], off again at or below 0.5 %, so loss near the
+    /// line does not send a hello every pass.
+    pub(crate) fn inbound_lossy(&mut self) -> bool {
+        self.fold_loss();
+        let window = self.window;
+        self.reported_lossy = if self.reported_lossy {
+            window.lost * 200 > window.total
+        } else {
+            window.total >= LOSSY_MIN_DATAGRAMS && window.above_one_percent()
+        };
+        self.reported_lossy
+    }
+
+    /// The peer's latest hello said whether it loses more than 1 % on the way in.
+    pub(crate) fn set_peer_lossy(&mut self, lossy: bool) {
+        self.peer_lossy = lossy;
     }
 
     fn send_with(&mut self, datagram: &[u8], priority: Option<Priority>) {
