@@ -1014,7 +1014,12 @@ struct DemoDriver {
         guard model.isUploading else { return step("live-attach no pending send") }
         model.cancelSend()
         guard !model.isUploading, model.composerText == draft, model.attachments.count == 1,
-              model.demoUploadState() == "none" else { return step("live-attach no cancelled draft") }
+              model.demoUploadState() == "none" else {
+            // Which of the four the cancel missed, so a red run names it (pair-e2e prints this line).
+            let kept = model.composerText == draft ? "kept" : "\(model.composerText.count) chars"
+            return step("live-attach no cancelled draft: uploading=\(model.isUploading) draft=\(kept) "
+                + "attachments=\(model.attachments.count) upload=\(model.demoUploadState())")
+        }
         model.demoRemoveFirstAttachment()
         let nonce = String(UUID().uuidString.prefix(8))
         let marker = "attach-\(nonce)"

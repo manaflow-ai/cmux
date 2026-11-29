@@ -1401,6 +1401,14 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
     bad = [("a refused appearance.accent \"purple\"", theme_file_text({**looks[current], "appearance.accent": "purple"})),
            ("a half-written file", theme_file_text(looks[current])[:20])]
     results, fallback_ok, seen = [], True, set()
+    # The refused-value toast is off by default since 2026-11-25 (Leo: "make it stop showing the
+    # customization not applied/reviewd and shit popup tosts"; Settings rows say it instead), so this
+    # leg turns it on for its own launch (Debug Settings `settings.diagnosticToast`), as a person who
+    # wants the notice does. Without it no save could ever be named, and the leg failed "NAMES NO FILE".
+    rpc("debug.tunables", {"action": "activate"})
+    toast_on = rpc("debug.tunables", {"action": "set", "key": "settings.diagnosticToast", "value": "untilClosed"})
+    if not (isinstance(toast_on, dict) and toast_on.get("value") == "untilClosed"):
+        results.append(f"debug.tunables set settings.diagnosticToast answered {json.dumps(toast_on)[:160]}")
     for what, text in bad:
         mark = time.monotonic()
         write_theme_file(themes_dir, text)
