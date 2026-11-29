@@ -1,4 +1,8 @@
 name: cmux ios verify (auto)
+# A dispatched run names its PR and head, so a reader (cmuxterm-hq tools/fleet-reconcilers/ios_fast_orphan.py, which
+# re-requests a head left waiting for its proof) can tell whether that head's verify is already queued or running.
+# Quoted: an unquoted " #" starts a YAML comment and cut the expression short (workflow start lint, run 46219355187).
+run-name: "${{ github.event_name == 'workflow_dispatch' && format('cmux ios verify #{0} at {1}', inputs.pr, inputs.sha) || github.workflow }}"
 
 # `cmux ios verify` on every iOS pull request head, by itself. pr-router.yml's ios-fast-status holds `cmux/ios-fast`
 # at "Build passed; ... no proof record" until a passing ios-flows record (scripts/ci/proof_record.py) sits on the
@@ -39,7 +43,6 @@ name: cmux ios verify (auto)
 # cache keyed ios-verify-parked-PR-HEAD-IDS. cmux-next-ios-verify-requeue.yml (scripts/ci/ios_verify_requeue.py) runs every 20
 # min on cmux-linux and dispatches the verify for each parked head still open; that run attaches to the steps by key,
 # posts the record if they ran, and parks again after 120 s if not.
-run-name: ${{ github.event_name == 'workflow_dispatch' && format('cmux ios verify PR {0} at {1}', inputs.pr, inputs.sha) || 'cmux ios verify (auto)' }}
 on:
   pull_request:
     branches: [feat-cmux-next]
@@ -194,12 +197,30 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
+          # The job token's pool is the repository's one installation hour, shared by every workflow; the pool App
+          # tokens are hours of their own. Read with each until one answers.
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          IOS_VERIFY_READ_TRIES: '3'
         run: |
           set -uo pipefail
           [[ "$PR" =~ ^[0-9]+$ && "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad input pr=$PR sha=$SHA"; exit 1; }
-          read -r state head base from < <(gh api "repos/$REPO/pulls/$PR" --jq \
-            '[.state, .head.sha, .base.ref, .head.repo.full_name] | @tsv') || {
-            echo "::error::pull request #$PR not read"; exit 1; }
+          # An unread pull request is no answer, never a skip: run 46211984867 (#65985 at 9285c3b1, 11-29 01:37Z) read
+          # "API rate limit exceeded for installation", took the error's first word "{" for the PR's state, skipped
+          # as "#65985 is {" and ended green with nothing verified, so cmux/ios-fast stayed pending. Now only a
+          # five-field answer counts; a read no token gets fails this job, so it is red and rerunnable, and the
+          # hq ios-fast-orphan reconciler requests the head again.
+          line=""
+          for try in $(seq 1 "$IOS_VERIFY_READ_TRIES"); do
+            for token in $TOKENS; do
+              line="$(GH_TOKEN="$token" gh api "repos/$REPO/pulls/$PR" --jq \
+                '[.state, .head.sha, .base.ref, .head.repo.full_name] | @tsv' 2>/dev/null)" || line=""
+              [[ "$line" =~ ^(open|closed)$'\t'[0-9a-f]{40}$'\t'[^[:space:]]+$'\t'[^[:space:]]+$ ]] && break 2
+              line=""
+            done
+            sleep $((try * 20))
+          done
+          [[ -n "$line" ]] || { echo "::error title=cmux ios verify (auto)::pull request #$PR not read with any token; nothing verified, rerun this job"; exit 1; }
+          IFS=$'\t' read -r state head base from <<< "$line"
           why=""
           [[ "$state" == open ]] || why="#$PR is $state"
           [[ -z "$why" && "$head" != "$SHA" ]] && why="#$PR moved to ${head:0:12}; that head has its own run"
