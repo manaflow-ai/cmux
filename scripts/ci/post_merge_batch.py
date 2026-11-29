@@ -164,7 +164,8 @@ RATE_LIMITED = re.compile(r"rate limit|HTTP 429|secondary rate", re.I)
 # unreadable") and ended the bisect: 3 of 20 probe judges on 11-26 23:00-00:15Z (runs 45909196492, 45910256924,
 # 45910283297), each a red that then stayed live with no culprit (cmuxterm-hq goals/base-batch-reverts-culprit.md).
 READ_RETRY_WAITS = (5, 20)
-TRANSIENT_READ = re.compile(r"HTTP 5\d\d|Server Error|connection reset|timed out|timeout|unexpected EOF", re.I)
+# "stream error ... CANCEL; received from peer" is GitHub dropping an HTTP/2 stream mid-answer (batch 46199718366's judge).
+TRANSIENT_READ = re.compile(r"HTTP 5\d\d|Server Error|connection reset|timed out|timeout|unexpected EOF|stream error|received from peer", re.I)
 
 
 def rate_limit_wait(now: float, reset: float | None, left: float) -> float:
@@ -1648,7 +1649,16 @@ def cmd_judge(args: argparse.Namespace) -> int:
     def jobs_of(rid: int) -> tuple[dict[str, tuple[str, str]], bool]:
         # new_reds and stuck_reds walk the same earlier runs: read each run's jobs once.
         if rid not in memo:
-            earlier = run_jobs(args.repo, rid)
+            try:
+                earlier = run_jobs(args.repo, rid)
+            except RuntimeError as e:
+                # One earlier run GitHub will not answer for (5xx, a dropped stream) past the read retries must not end the
+                # whole judge (batch 46199718366 judged nothing over run 46081509797): it reads as an unjudged run, which
+                # every walk already passes over, so a bisect looks one run further for its green.
+                if rid == args.run_id:
+                    raise
+                print(f"::warning::earlier run {rid} unreadable, passed over as unjudged: {str(e)[-200:]}", file=sys.stderr)
+                earlier = []
             step_memo[rid] = failing_steps(earlier)
             judged = any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in earlier)
             memo[rid] = (suite_verdicts(earlier, suites), judged)
