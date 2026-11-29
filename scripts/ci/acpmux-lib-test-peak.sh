@@ -5,7 +5,8 @@ set -uo pipefail
 shard="$1"
 cd "$(git rev-parse --show-toplevel)/cmux-tui"
 w="$(mktemp -d)"
-cat > "$w/wrap.py" <<'PY'
+cat > "$w/wrap" <<'PY'
+#!/usr/bin/env python3
 import sys, os, subprocess, resource, time
 args = sys.argv[1:]
 name = next((args[i + 1] for i, a in enumerate(args) if a == "--crate-name" and i + 1 < len(args)), "")
@@ -19,7 +20,9 @@ with open(os.environ["PEAK_LOG"], "a") as f:
     f.write(f"acpmux {kind} maxrss_gib={ru.ru_maxrss/1048576:.2f} wall_s={time.time()-t:.1f} rc={rc}\n")
 sys.exit(rc)
 PY
-export PEAK_LOG="$w/peak.log" RUSTC_WRAPPER="python3 $w/wrap.py"
+chmod +x "$w/wrap"
+# cargo runs RUSTC_WRAPPER as one path (no arguments), so the wrapper is an executable file.
+export PEAK_LOG="$w/peak.log" RUSTC_WRAPPER="$w/wrap"
 export CARGO_INCREMENTAL=0 CMUX_GHOSTTY_SRC="" GHOSTTY_ZIG_SOURCE=ghostty-next
 export CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG=0 CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS=16
 unset CMUX_ZIG ZIG
