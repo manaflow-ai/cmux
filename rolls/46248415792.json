@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46248415792",
+  "recorded_at": "2026-11-29T10:21:20Z",
+  "reason": "image inputs changed in c0fca34d5030522c0d5269fde7fc89bb039426bf..9790b243e6cf45fbc6c7a59245a331e23aa1e753; cmux-tui 7889b8f24411, the commit the Cloud machine channel serves (pinned c467467fae34)",
+  "dry_run": false,
+  "cmux_tui": "7889b8f2441156e1dfd14f0950c615ea3a2287dd",
+  "fixes": [
+    {
+      "sha": "9790b243e6cf45fbc6c7a59245a331e23aa1e753",
+      "mergedAt": "2026-11-29T09:38:28Z",
+      "subject": "cmux VM image: a second resolver operator on IPv4 behind the provider's (#67403)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T10:21:20Z",
+    "snapshot_id": "sh-4edb5e5ccb53403e943c40a0b35ac40f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46248415792): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4e3aa42ce150f9f9af4a90203eb9bda2762b80c3",
+    "image": "cloud-native-auto-7889b8f2-46248415792-1",
+    "revision": "ci-46248415792-1",
+    "at": "2026-11-29T10:21:20Z"
+  },
+  "rolled_back": false
+}
