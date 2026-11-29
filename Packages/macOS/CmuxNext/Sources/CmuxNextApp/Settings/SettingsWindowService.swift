@@ -182,14 +182,14 @@ final class SettingsWindowService: InternalPageProvider {
     }
 
     var machines: [SettingsListRow] {
-        let machines = services.machines
+        let machines = services.machines, personal = machines.local.store.personal, recorded = personal.sessionIcons.reduce(into: [String: String]()) { if let m = MachineRegistry.machineID(transport: $1.transport), $0[m] == nil { $0[m] = $1.id } } // one parse a rebuild, not one a row
+        func icon(_ id: String) -> String? { (machines.anyDaemon(machine: id)?.store.registryID ?? recorded[id]).flatMap { personal.sessionIcon($0)?.icon } }
         let ssh = machines.ssh.map { session in
             SettingsListRow.machine(id: session.machineID, title: session.host.label, subtitle: session.host.destination.description,
-                                    icon: machines.icon(machine: session.machineID), symbol: "server.rack",
-                                    isActive: Self.isConnected(session.daemon.store.connectionState))
+                                    icon: icon(session.machineID), symbol: "server.rack", isActive: Self.isConnected(session.daemon.store.connectionState))
         }
         let cloud = machines.cloud.map { session in
-            SettingsListRow.machine(id: session.machineID, title: session.machine.title, icon: machines.icon(machine: session.machineID),
+            SettingsListRow.machine(id: session.machineID, title: session.machine.title, icon: icon(session.machineID),
                                     symbol: "cloud", isActive: Self.isConnected(session.daemon.store.connectionState))
         }
         return ssh + cloud

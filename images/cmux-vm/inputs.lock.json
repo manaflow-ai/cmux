@@ -919,18 +919,17 @@
     },
     {
       "name": "cmux-rd",
-      "version": "0.2.10",
-      "pendingRelease": "0.2.11",
-      "url": "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.10/cmux-rd-0.2.10-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "d806b41d4d3940743592b8debe728afe8d7e4f0bcf46be19066ab114c3c1a11c",
-      "size": 13309333,
+      "version": "0.2.11",
+      "url": "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.11/cmux-rd-0.2.11-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "24fd7c260c0d4625d47a672b93f6b7230be5cf3b86e9aa617368126ce2946171",
+      "size": 13362670,
       "format": "tar.gz",
       "bin": {
         "cmux-rd": "bin/cmux-rd"
       },
       "versionArgs": [],
-      "checksumsUrl": "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.10/checksums.txt",
-      "checksumsName": "cmux-rd-0.2.10-x86_64-unknown-linux-gnu.tar.gz",
+      "checksumsUrl": "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.11/checksums.txt",
+      "checksumsName": "cmux-rd-0.2.11-x86_64-unknown-linux-gnu.tar.gz",
       "roles": [
         "desktop"
       ],
@@ -938,7 +937,7 @@
         "LICENSE",
         "THIRD_PARTY_LICENSES.md"
       ],
-      "source": "manaflow-ai/cmux release cmux-rd-v0.2.10 (2026-11-29; tag on a3f7bc9afc0a, feat-cmux-next at #66190; release run 46234105091). The cmux.rd/1 Linux host (cmux-tui/crates/cmux-rd-host, scripts/release.py), the crate version: since the previous release, the crate bump (#63946); the tag waited on #66190, which mints the tag with an App token (github.token was refused a ref on a workflow-changing commit). sha256 and size from checksums.txt and the release asset digest. Archive: LICENSE (GPL-3.0-or-later), THIRD_PARTY_LICENSES.md, bin/cmux-rd. OpenH264 is not in it: cmux-rd openh264-install fetches Cisco's binary on the machine."
+      "source": "manaflow-ai/cmux release cmux-rd-v0.2.11 (2026-11-29; released from #67155's merge commit 26b23a47b344, the crate bump with the WM-race fix, on feat-cmux-next). The cmux.rd/1 Linux host (cmux-tui/crates/cmux-rd-host, scripts/release.py), the crate version. sha256 from checksums.txt, size from the downloaded asset (its sha256 matches). Archive: LICENSE (GPL-3.0-or-later), THIRD_PARTY_LICENSES.md, bin/cmux-rd. OpenH264 is not in it: cmux-rd openh264-install fetches Cisco's binary on the machine."
     }
   ],
   "roles": {
