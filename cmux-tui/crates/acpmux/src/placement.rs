@@ -599,19 +599,44 @@ pub fn claude_signin_refusal(c: &Candidate) -> Option<String> {
         .then(|| "no Claude sign-in for a session started from another machine".to_owned())
 }
 
+/// Why a start of harness family `family` cannot go to `c` at `now` (Unix ms): for Claude,
+/// `claude_signin_refusal`; for every family, the host's sign-in census
+/// (`placement::sign_in::census`, its health's `signIn.<family>.state`) reads that harness signed
+/// out or expired there, on evidence still fresh counting the reading's own age (`health_at`).
+/// `None` for this machine: a local start signs in its own way, and its own failure says so.
+pub fn signin_refusal(c: &Candidate, family: &str, now: u64) -> Option<String> {
+    if family == "claude"
+        && let Some(why) = claude_signin_refusal(c)
+    {
+        return Some(why);
+    }
+    if c.local {
+        return None;
+    }
+    let since = c.health_at.map_or(0, |at| now.saturating_sub(at));
+    sign_in::broken(&c.health, family, since)
+}
+
 /// `candidates` without the hosts a start of harness family `family` cannot sign in on
-/// (`claude_signin_refusal`), each in `down` with why. Other families keep every host.
+/// (`signin_refusal`), each in `down` with why.
 pub fn signed_in(
     candidates: Vec<Candidate>,
     family: &str,
     down: &mut Vec<(String, String)>,
 ) -> Vec<Candidate> {
-    if family != "claude" {
-        return candidates;
-    }
+    signed_in_at(candidates, family, crate::store::now_ms(), down)
+}
+
+/// [`signed_in`] at `now` (Unix ms).
+pub fn signed_in_at(
+    candidates: Vec<Candidate>,
+    family: &str,
+    now: u64,
+    down: &mut Vec<(String, String)>,
+) -> Vec<Candidate> {
     let mut kept = Vec::with_capacity(candidates.len());
     for c in candidates {
-        match claude_signin_refusal(&c) {
+        match signin_refusal(&c, family, now) {
             Some(why) => down.push((c.name, why)),
             None => kept.push(c),
         }
@@ -1135,6 +1160,9 @@ pub fn place_demoting(
 
 #[path = "placement_cost.rs"]
 mod cost;
+
+#[path = "placement_sign_in.rs"]
+pub mod sign_in;
 
 #[cfg(test)]
 #[path = "placement_tests.rs"]

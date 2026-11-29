@@ -1036,6 +1036,60 @@ fn a_claude_pick_leaves_out_a_host_with_no_claude_sign_in() {
     assert!(claude_signin_refusal(&c("big", said_yes)).is_none());
 }
 
+/// A lane is never placed on a machine where its harness family cannot sign in: the roomiest
+/// host, whose Codex refresh token was refused (its census reads `signIn.codex` expired), is out
+/// of a Codex pick with why, and the lane goes to the next; a Claude start, whose sign-in there
+/// is fine, still goes to it. Evidence ages with the reading that carried it, and this machine
+/// keeps its own work (2026-11-29: `--machine auto` placed lanes on hosts whose harness login
+/// was broken, and each first turn failed with a 401).
+#[test]
+fn placement_skips_a_machine_whose_sign_in_for_the_harness_is_broken() {
+    let now = 10_000_000_000;
+    let mut roomy = health(40.0, 32, 1.0, 200.0, 0);
+    roomy["signIn"] = json!({"codex": {"state": "expired", "ageMs": 60_000,
+        "detail": "401 refresh_token_invalidated"}});
+    let mut roomy = c("big", roomy);
+    roomy.health_at = Some(now - 60_000);
+    let all = || vec![roomy.clone(), c("small", health(10.0, 8, 1.0, 200.0, 0))];
+    let names = |k: &[Candidate]| k.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+
+    let mut down = Vec::new();
+    let kept = signed_in_at(all(), "codex", now, &mut down);
+    assert_eq!(names(&kept), ["small"]);
+    let why = "codex has an expired sign-in here (seen 2 min ago: 401 refresh_token_invalidated)";
+    assert_eq!(down, [("big".to_owned(), why.to_owned())]);
+    let v = with_down(place(&kept, Some(&registry()), Work::Agent), &down);
+    assert_eq!(v["pick"], "small");
+    assert_eq!(host(&v, "big")["ok"], false);
+
+    let mut down = Vec::new();
+    assert_eq!(names(&signed_in_at(all(), "claude", now, &mut down)), ["big", "small"]);
+    assert!(down.is_empty());
+
+    // Evidence past `FRESH_MS` once the reading's own age counts keeps the machine in.
+    let later = now + sign_in::FRESH_MS;
+    assert_eq!(signed_in_at(all(), "codex", later, &mut Vec::new()).len(), 2);
+
+    let mut here = roomy.clone();
+    here.local = true;
+    assert!(signin_refusal(&here, "codex", now).is_none(), "this machine signs in its own way");
+}
+
+/// A Claude host can say both: no sign-in for a remote start, and a census entry. Either keeps it
+/// out of a Claude pick, and an expired Claude login says nothing of a Gemini start there.
+#[test]
+fn a_claude_census_entry_and_remote_false_both_refuse_a_claude_pick() {
+    let mut h = health(40.0, 32, 1.0, 200.0, 0);
+    h["signIn"] = json!({"claude": {"state": "signedOut", "ageMs": 0, "detail": "", "remote": true}});
+    let host = c("big", h);
+    let why = signin_refusal(&host, "claude", 0).unwrap();
+    assert_eq!(why, "claude is signed out here (seen 0 min ago)");
+    assert!(signin_refusal(&host, "gemini", 0).is_none());
+    let mut h = health(40.0, 32, 1.0, 200.0, 0);
+    h["signIn"] = json!({"claude": {"remote": false}});
+    assert!(signin_refusal(&c("big", h), "claude", 0).unwrap().contains("no Claude sign-in"));
+}
+
 /// A host whose RAM headroom past `reserved_gb` is short of one lane's measured peak has under one
 /// lane of room, however many `per_lane_gb` slices it holds: one lint, type check or rustc must fit
 /// (2026-11-29: a held GCP lane VM, 31 GB and no swap, hung when one lane's `tsgolint` reached

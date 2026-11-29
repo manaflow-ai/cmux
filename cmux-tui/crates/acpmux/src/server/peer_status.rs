@@ -119,8 +119,19 @@ pub(crate) async fn host_health_with(
     // (`claude_cloud_auth::remote_sign_in_missing`): said only when so, so an older reader and a
     // host that can run one read the same. The automatic pick leaves the host out of a Claude
     // start (`placement::claude_signin_refusal`).
-    if crate::claude_cloud_auth::remote_sign_in_missing_here() {
-        v.set("signIn", json!({"claude": {"remote": false}}));
+    // Beside it, each harness family whose sign-in is broken here (`placement::sign_in`): the
+    // pick leaves the host out of a start of that family (`placement::signin_refusal`).
+    let mut sign_in = hub.sign_in_census().await;
+    if crate::claude_cloud_auth::remote_sign_in_missing_here()
+        && let Some(map) = sign_in.as_object_mut()
+    {
+        let claude = map.entry("claude").or_insert_with(|| json!({}));
+        if let Some(claude) = claude.as_object_mut() {
+            claude.insert("remote".to_owned(), json!(false));
+        }
+    }
+    if sign_in.as_object().is_some_and(|o| !o.is_empty()) {
+        v.set("signIn", sign_in);
     }
     // What the machine health loop found wrong and could not fix
     // (`machine_health.rs`); none on a machine without the loop.
