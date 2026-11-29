@@ -3,7 +3,7 @@
 //! Claude Code's `system/init` waits for every server's list, so on a Cloud guest the slowest
 //! one is the chat's wait between its agent's first line and its init (the journey's "first
 //! turn split" names it, `scripts/cmux-next/cloud-journey.ts`).
-use super::Hub;
+use super::super::Hub;
 use serde_json::Value;
 
 impl Hub {

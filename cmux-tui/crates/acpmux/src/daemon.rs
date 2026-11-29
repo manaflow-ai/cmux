@@ -117,8 +117,6 @@ mod stop_causes;
 mod stop_watchdog;
 #[cfg(unix)]
 mod term_backstop;
-/// The daemon's hub once its start attached it (none in a plain CLI run).
-pub(crate) use term_backstop::attached_hub;
 pub(crate) use stop_watchdog::shutdown_time_left;
 pub(crate) mod supervision;
 #[cfg(unix)]
