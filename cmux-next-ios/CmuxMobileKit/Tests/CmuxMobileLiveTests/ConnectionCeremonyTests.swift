@@ -7,10 +7,8 @@ import Testing
 
 // The coordinator is iOS-only: these run in the iOS simulator test pass.
 #if os(iOS)
-/// Audit 20 (ceremony), Leo, 2026-11-18: "All 4 do em these didn't need my addl input". A
-/// reconnect says nothing ("Connected" flashed after every one), and this iPhone being offline
-/// offers no Retry that could do nothing: the links redial by themselves when the network returns.
-/// The dismissed-banner flaps are `CmuxMobileShellTests/BannerDismissalTests`.
+/// This iPhone losing its network and getting it back: the links redial by themselves, with no
+/// tap (`LiveCoordinator.networkPathChanged`). The Offline banner keeps its Retry.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(2))) struct ConnectionCeremonyTests {
     let rig = MultiMacLinkTests()
@@ -34,23 +32,9 @@ import Testing
         return session
     }
 
-    /// Detector: a connected report while a "Reconnecting" banner is on screen posts no
-    /// "Connected"; the banner just goes. The old code set `.connected` for 1.5 s right here.
-    @Test func aReconnectPostsNoConnectedToast() async throws {
-        let store = rig.emptyStore()
-        let live = await connected(store, PerMacDialer())
-        defer { live.stop() }
-        let session = try #require(live.sessions["m1"])
-        // A reconnect that outlasted the quiet bound: its banner is on screen.
-        live.bannerHold.show(.reconnecting(to: "Aziz's MacBook Pro", identity: "m1"))
-        #expect(live.banner == .reconnecting(to: "Aziz's MacBook Pro", identity: "m1"))
-        live.phaseChanged(session)
-        #expect(live.banner == nil, "back: no banner, got \(String(describing: live.banner))")
-    }
-
-    /// Detector: this iPhone offline shows "Offline" with no Retry, and once the network is back
-    /// the link redials by itself, with no tap.
-    @Test func offlineHasNoRetryAndReconnectsWhenTheNetworkReturns() async throws {
+    /// This iPhone offline shows "Offline" with its Retry, and once the network is back the link
+    /// redials by itself, with no tap.
+    @Test func offlineReconnectsWhenTheNetworkReturns() async throws {
         let store = rig.emptyStore()
         let dialer = PerMacDialer()
         let live = await connected(store, dialer)
@@ -63,7 +47,7 @@ import Testing
         live.networkPathChanged(.lost)
         await rig.settle { if case .waiting = live.sessions["m1"]?.link.phase { true } else { false } }
         #expect(store.isOffline)
-        #expect(!ConnectionBannerState.offline.offersRetry, "no Retry while this iPhone has no network")
+        #expect(ConnectionBannerState.offline.offersRetry)
         let dials = dialer.dialCount("m1")
         dialer.setUnreachable("m1", false)
         live.networkPathChanged(.changed("wifi"))

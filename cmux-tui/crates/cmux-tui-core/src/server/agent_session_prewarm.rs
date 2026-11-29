@@ -125,7 +125,7 @@ pub(in crate::server::agent_session_attach) fn prewarm(
     {
         return super::super::bad_field::refuse_field(writer, id, Some("claude_team_route"));
     }
-    if params.claude_machine_login && mux.control_clients.agent_sessions.starts.is_team_vm() {
+    if params.claude_machine_login && mux.control_clients().agent_sessions.starts.is_team_vm() {
         return refuse(writer, id, Refusal::PersonalConnectionOnTeamVm);
     }
     // Cloud opt-out and Disconnect withdraw by connection binding, and acpmux ends the pooled
