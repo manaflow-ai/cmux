@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Test struct literals: a Rust test builds a `Default` struct with `..Default::default()`, not by naming every field.
+
+A test literal that names every field compiles only while the struct keeps exactly those fields. One pull request
+adds a field and fixes every literal it can see; another, written before that field existed, adds a test that names
+the old fields. Each is green alone. Merged together the test target stops compiling (E0063 "missing field"), and
+the base is red until someone adds `same_build_installed: false` by hand:
+
+  - 2026-11-27: 4b997674 added `asked` to acpmux's `CapacityFallback`; three hub_integration literals did not name
+    it (fixed by cmux#63023).
+  - 2026-11-28: cmux#64636 added `UpdateOptions::same_build_installed`; cmux#64711 landed a test built before it
+    (E0063 at host_update_tests.rs:1058, fixed by cmux#65161).
+
+A literal ending in `..Default::default()` (a pattern ending in `..`) survives a new field, so this check fails a
+pull request that adds, in Rust test code, a struct literal or pattern of a struct that implements `Default` and
+does not end with `..`. Test code is a `tests/` directory, a `tests.rs` or `*_tests.rs` file, or a
+`#[cfg(test)] mod NAME { ... }` block. Only literals whose opening line the pull request adds count, so there is no
+baseline to keep. A name defined as a struct more than once counts only when every definition implements Default.
+
+  check_test_struct_literals.py check --base SHA [--head REF]   fail on literals BASE..HEAD adds
+  check_test_struct_literals.py list                            every such literal in the working tree (burn-down)
+
+The fast gates run `check` on every feat-cmux-next pull request merged with its base
+(scripts/ci/cmux_next_fast_gates.py). The pattern page is cmuxterm-hq
+docs/handbook/test-literal-names-every-field.md.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+TEST_PATH = re.compile(r"(^|/)tests/|(^|/)tests?\.rs$|_tests?\.rs$")
+STRUCT_DEF = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?struct\s+([A-Z]\w*)\s*(?:<[^{;]*>)?\s*(?:where[^{;]*)?\{")
+DERIVE_DEFAULT = re.compile(r"#\[derive\([^\]]*\bDefault\b")
+IMPL_DEFAULT = re.compile(r"\bimpl(?:\s*<[^>]*>)?\s+(?:[\w:]+::)?Default\s+for\s+([A-Z]\w*)\b")
+# `Name {` or `path::Name {`, not after a keyword that makes it a definition or a block.
+LITERAL = re.compile(r"(?<![\w:])((?:\w+::)*)([A-Z]\w*)\s*\{")
+NOT_LITERAL_BEFORE = re.compile(r"\b(struct|enum|union|impl|trait|for|mod|type|where|dyn|as)\s+(?:[\w:<>, ]*\s)?$|->[^{;]*$|\bfn\b[^{;]*$")
+VENDORED = re.compile(r"(^|/)(vendor|third_party|generated)(/|$)")
+CFG_TEST_MOD = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
+HOW = "end it with `..Default::default()` (a pattern: `..`) so a field another change adds does not break it"
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
+
+
+def strip_code(text: str) -> str:
+    """TEXT with comments, strings and char literals blanked to spaces (newlines kept), so offsets still line up."""
+    out = list(text)
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out[i:j] = " " * (j - i)
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out[i:j] = [ch if ch == "\n" else " " for ch in text[i:j]]
+            i = j
+        elif c == "r" and re.match(r'r#*"', text[i:i + 8]) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            hashes = re.match(r'r(#*)"', text[i:]).group(1)
+            end = text.find('"' + hashes, i + 2 + len(hashes))
+            j = n if end < 0 else end + 1 + len(hashes)
+            out[i:j] = [ch if ch == "\n" else " " for ch in text[i:j]]
+            i = j
+        elif c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            out[i:j] = [ch if ch == "\n" else " " for ch in text[i:j]]
+            i = j
+        elif c == "'":
+            m = re.match(r"'(\\.[^']*|[^\\'\n])'", text[i:i + 12])
+            if m:
+                out[i:i + m.end()] = " " * m.end()
+                i += m.end()
+            else:
+                i += 1  # a lifetime
+        else:
+            i += 1
+    return "".join(out)
+
+
+def close_brace(code: str, open_at: int) -> int:
+    """The offset of the `}` matching the `{` at OPEN_AT in comment- and string-free CODE (len(code) if none)."""
+    depth = 0
+    for j in range(open_at, len(code)):
+        if code[j] in "{([":
+            depth += 1
+        elif code[j] in "})]":
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(code)
+
+
+def has_rest(code: str, open_at: int, close_at: int) -> bool:
+    """Whether the braces at OPEN_AT..CLOSE_AT hold a top-level `..` (functional update or rest pattern)."""
+    depth = 0
+    j = open_at + 1
+    while j < close_at:
+        ch = code[j]
+        if ch in "{([":
+            depth += 1
+        elif ch in "})]":
+            depth -= 1
+        elif depth == 0 and code.startswith("..", j):
+            return True
+        j += 1
+    return False
+
+
+def default_structs(repo: Path, paths: list[str]) -> set[str]:
+    """Struct names whose every named-field definition in PATHS implements Default (derive or impl)."""
+    defined: dict[str, list[bool]] = {}
+    impls: set[str] = set()
+    for path in paths:
+        try:
+            text = (repo / path).read_text(errors="replace")
+        except OSError:
+            continue
+        if "struct" not in text and "Default" not in text:
+            continue
+        impls.update(IMPL_DEFAULT.findall(text))
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            m = STRUCT_DEF.match(line)
+            if not m:
+                continue
+            attrs = []
+            k = i - 1
+            while k >= 0 and (lines[k].lstrip().startswith(("#[", "///", "//", ")]", "#![")) or not lines[k].strip()
+                              or attrs and not lines[k].rstrip().endswith(("}", ";"))):
+                attrs.append(lines[k])
+                k -= 1
+                if len(attrs) > 40:
+                    break
+            defined.setdefault(m.group(1), []).append(bool(DERIVE_DEFAULT.search(" ".join(attrs))))
+    return {name for name, derives in defined.items() if all(d or name in impls for d in derives)}
+
+
+def test_spans(path: str, code: str) -> list[tuple[int, int]]:
+    """Offsets in CODE that are test code: the whole file for a test path, else each `#[cfg(test)] mod` block."""
+    if TEST_PATH.search(path):
+        return [(0, len(code))]
+    spans = []
+    for m in CFG_TEST_MOD.finditer(code):
+        brace = m.end() - 1
+        spans.append((brace, close_brace(code, brace)))
+    return spans
+
+
+def findings(path: str, text: str, defaults: set[str], lines: set[int] | None) -> list[tuple[int, str]]:
+    """(line, name) for each literal of a Default struct in PATH's test code without `..`; LINES limits the
+    opening lines considered (None: every line)."""
+    code = strip_code(text)
+    spans = test_spans(path, code)
+    if not spans:
+        return []
+    starts = [0]
+    for i, ch in enumerate(code):
+        if ch == "\n":
+            starts.append(i + 1)
+    found = []
+    for m in LITERAL.finditer(code):
+        name = m.group(2)
+        if name not in defaults:
+            continue
+        prefix = m.group(1).rstrip(":").rsplit("::", 1)[-1]
+        if prefix[:1].isupper() or prefix == "Self":
+            continue  # `Enum::Variant {` or `Type::Assoc`: not the struct of that name
+        at = m.start()
+        if not any(a <= at <= b for a, b in spans):
+            continue
+        line_start = code.rfind("\n", 0, at) + 1
+        if NOT_LITERAL_BEFORE.search(code[line_start:at]):
+            continue
+        lineno = code.count("\n", 0, at) + 1
+        if lines is not None and lineno not in lines:
+            continue
+        brace = m.end() - 1
+        close = close_brace(code, brace)
+        if not code[brace + 1:close].strip() or has_rest(code, brace, close):
+            continue
+        # A block after a condition (`if x == Name {`), not a literal: Rust forbids a bare struct literal there.
+        if re.search(r"\b(if|while|match|in)\b[^;{}]*$", code[line_start:at]) and not re.search(r"[=(,]\s*$", code[line_start:at]):
+            continue
+        found.append((lineno, name))
+    return found
+
+
+def rust_files(repo: Path) -> list[str]:
+    return [p for p in git(repo, "ls-files", "-z", "--", "*.rs").split("\0") if p and not VENDORED.search(p)]
+
+
+def added_lines(repo: Path, base: str, head: str) -> dict[str, set[int]]:
+    """Each Rust file BASE..HEAD adds or changes, with the line numbers (in HEAD) of its added lines."""
+    out = git(repo, "diff", "--unified=0", "--no-color", "--diff-filter=AMR", "-M", base, head, "--", "*.rs")
+    added: dict[str, set[int]] = {}
+    path = None
+    for line in out.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("@@") and path:
+            m = re.search(r"\+(\d+)(?:,(\d+))?", line)
+            start, count = int(m.group(1)), int(m.group(2) or 1)
+            added.setdefault(path, set()).update(range(start, start + count))
+    return added
+
+
+def read_at(repo: Path, head: str | None, path: str) -> str | None:
+    try:
+        if head is None:
+            return (repo / path).read_text(errors="replace")
+        return git(repo, "show", f"{head}:{path}")
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check")
+    c.add_argument("--base", required=True)
+    c.add_argument("--head", default="HEAD")
+    sub.add_parser("list")
+    ap.add_argument("--repo", default=".")
+    args = ap.parse_args(argv)
+    repo = Path(args.repo).resolve()
+    paths = rust_files(repo)
+    defaults = default_structs(repo, paths)
+    rows = []
+    if args.cmd == "list":
+        for path in paths:
+            text = read_at(repo, None, path)
+            if text and "{" in text:
+                rows += [(path, line, name) for line, name in findings(path, text, defaults, None)]
+        for path, line, name in rows:
+            print(f"{path}:{line}: {name}")
+        print(f"{len(rows)} test literal(s) of a Default struct name every field", file=sys.stderr)
+        return 0
+    head = None if args.head == "HEAD" else args.head
+    for path, lines in sorted(added_lines(repo, args.base, args.head).items()):
+        text = read_at(repo, head, path)
+        if text:
+            rows += [(path, line, name) for line, name in findings(path, text, defaults, lines)]
+    for path, line, name in rows:
+        print(f"::error file={path},line={line}::{path}:{line}: this test builds `{name}` (it implements Default) "
+              f"naming every field; {HOW}")
+    if rows:
+        print(f"test struct literals: {len(rows)} new literal(s) name every field of a Default struct "
+              f"(cmuxterm-hq docs/handbook/test-literal-names-every-field.md)", file=sys.stderr)
+        return 1
+    print("test struct literals: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
