@@ -140,16 +140,16 @@ public struct SkeletonList: View {
                 HStack(spacing: 12) {
                     if let leadingSquare {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.cmuxMobileContentFill(.inset))
+                            .fill(theme.colors.surfaceRaised)
                             .frame(width: leadingSquare, height: leadingSquare)
                     }
                     GeometryReader { proxy in
                         VStack(alignment: .leading, spacing: 8) {
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.cmuxMobileContentFill(.inset))
+                                .fill(theme.colors.surfaceRaised)
                                 .frame(width: proxy.size.width * 0.6, height: 14)
                             RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                .fill(Color.cmuxMobileContentFill(.inset))
+                                .fill(theme.colors.surfaceRaised)
                                 .frame(width: proxy.size.width * 0.4, height: 11)
                         }
                         .frame(maxHeight: .infinity, alignment: .center)
