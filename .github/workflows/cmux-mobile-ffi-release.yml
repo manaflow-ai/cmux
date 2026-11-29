@@ -93,8 +93,10 @@ jobs:
           set -euo pipefail
           [[ "$SOURCE" =~ ^[0-9a-f]{40}$ && "$CHECKSUM" =~ ^[0-9a-f]{64}$ && "$RUN_ID" =~ ^[0-9]+$ ]] \
             || { echo "::error::source, checksum and run_id must be a 40-hex sha, a 64-hex checksum and a run id" >&2; exit 1; }
-          read -r path branch sha event < <(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" \
-            --jq '[.path, .head_branch, .head_sha, .event] | @tsv')
+          run_line="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" \
+            --jq '[.path, .head_branch, .head_sha, .event] | @tsv')" \
+            || { echo "::error::run $RUN_ID not read" >&2; exit 1; }
+          IFS=$'\t' read -r path branch sha event <<< "$run_line"
           [[ "$path" == .github/workflows/cmux-mobile-ffi.yml && "$branch" == feat-cmux-next && "$sha" == "$SOURCE" \
              && ( "$event" == push || "$event" == workflow_dispatch ) ]] \
             || { echo "::error::run $RUN_ID is $path on $branch at $sha ($event), not cmux-mobile-ffi.yml on feat-cmux-next at $SOURCE" >&2; exit 1; }

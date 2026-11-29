@@ -22,12 +22,16 @@ optchat-chief memory redescribe [--mux-home DIR] failed|ID...   the running host
 optchat-chief memory place [--daemon-socket S]            whether the memory can move over a projected folder (projection-v1) here
 optchat-chief memory hand-out --to MACHINE [--socket S --at REMOTE] DIR
                                                           the memory for another machine to project (host stopped; marks this home moved)
+<<<<<<< Updated upstream
 optchat-chief memory take-in                              copy a mounted hand-out to this machine's disk (the host does it at start)
 optchat-chief memory files [list]                         the Chief's memory files (notes/, loops/), one line each
 optchat-chief memory files show PATH                      one file's text (index.md: the index); notes/standing-rules.md holds your rules
 optchat-chief memory files edit PATH                      open the file in $VISUAL or $EDITOR (else vi); saved as your own edit
 optchat-chief memory files write PATH [--description TEXT] < FILE   replace the file with stdin
 optchat-chief memory files forget PATH                    remove the file (a note is never written again by the nightly review)";
+=======
+optchat-chief memory take-in                              copy a mounted hand-out to this machine's disk (the host does it at start)";
+>>>>>>> Stashed changes
 
 /// Runs `memory <verb>`; returns what to print.
 pub fn run(flags: &Flags, home: &Path, json: bool) -> Result<String, String> {

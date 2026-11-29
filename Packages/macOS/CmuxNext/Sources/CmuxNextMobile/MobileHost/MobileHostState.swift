@@ -57,7 +57,11 @@ public struct MobileHostState: Sendable, Equatable {
         case .deviceIDTaken:
             phase = .deviceIDTaken
             phones = []
+<<<<<<< Updated upstream
         case .needToken, .needAcpmux, .needCloudLinks, .needSiteData, .pairRequest, .unpaired, .pairAnswer, .needBrowser, .browserStop, .needSurface, .surfaceStop:
+=======
+        case .needToken, .needAcpmux, .needCloudLinks, .pairRequest, .unpaired, .pairAnswer, .needBrowser, .browserStop, .needSurface, .surfaceStop:
+>>>>>>> Stashed changes
             break
         case .phoneUp(var link):
             link.since = now

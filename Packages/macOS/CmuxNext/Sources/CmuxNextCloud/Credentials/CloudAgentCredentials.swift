@@ -1,9 +1,14 @@
 public import CmuxNextDaemon
 public import Foundation
+<<<<<<< Updated upstream
 import CmuxNextCompat
 import CryptoKit
 import CmuxNextWakeups
 import os
+=======
+import CryptoKit
+import CmuxNextWakeups
+>>>>>>> Stashed changes
 
 /// One model connection's credential as this Mac's acpmux gives it for a Cloud chat
 /// (`_acpmux/connections/credential {id}` -> `{family, kind, env, expires_at}`,
@@ -254,16 +259,22 @@ public final class CloudAgentCredentials {
         return withdrawn.sorted()
     }
 
+<<<<<<< Updated upstream
     /// Whether it delivered the connection's credential now.
     @discardableResult
     private func reconcile(_ chat: ChatKey, delivery: KeyDelivery, state: ConnectionState) async -> Bool {
         guard keyDeliveries[chat]?.id == delivery.id, let separator = delivery.binding.firstIndex(of: ":") else { return false }
+=======
+    private func reconcile(_ chat: ChatKey, delivery: KeyDelivery, state: ConnectionState) async {
+        guard keyDeliveries[chat]?.id == delivery.id, let separator = delivery.binding.firstIndex(of: ":") else { return }
+>>>>>>> Stashed changes
         let id = String(delivery.binding[..<separator])
         let connection = state.connections.first { binding(connection: $0.id, instance: $0.credentialInstance) == delivery.binding }
         let disconnected = state.disconnected[id]?.contains { binding(connection: id, instance: $0) == delivery.binding } == true
         if disconnected || connection.map({ $0.canServeCloud && !$0.servesCloud }) == true {
             stopRefresh(chat)
             let outcome = await send(nil, to: chat, delivery: delivery)
+<<<<<<< Updated upstream
             guard keyDeliveries[chat]?.id == delivery.id else { return false }
             keyDeliveries[chat]?.withdrawalPending = outcome == .failed
             if outcome == .delivered && disconnected { keyDeliveries[chat] = nil }
@@ -284,6 +295,26 @@ public final class CloudAgentCredentials {
             if keyDeliveries[chat]?.id == delivery.id { delivery.onRefusal(failure) }
         } catch {}
         return false
+=======
+            guard keyDeliveries[chat]?.id == delivery.id else { return }
+            keyDeliveries[chat]?.withdrawalPending = outcome == .failed
+            if outcome == .delivered && disconnected { keyDeliveries[chat] = nil }
+            // Keep an opted-out connection tracked so the same open chat resumes on re-enable.
+            return
+        }
+        guard let connection, connection.servesCloud else { return }
+        keyDeliveries[chat]?.withdrawalPending = false
+        guard connection.enabled, connection.signedIn else { return }
+        do {
+            guard let credential = try await boundCredential(delivery.binding, model: delivery.model, harness: delivery.harness) else { return }
+            guard await send(credential, to: chat, delivery: delivery) == .delivered,
+                  keyDeliveries[chat]?.id == delivery.id else { return }
+            trackRefresh(credential, chat: chat, delivery: delivery)
+            delivery.onDelivered()
+        } catch let failure as Failure {
+            if keyDeliveries[chat]?.id == delivery.id { delivery.onRefusal(failure) }
+        } catch {}
+>>>>>>> Stashed changes
     }
 
     private func send(_ credential: CloudAgentCredential?, to chat: ChatKey, delivery: KeyDelivery) async
@@ -347,6 +378,7 @@ public final class CloudAgentCredentials {
         await keySync?.value
     }
 
+<<<<<<< Updated upstream
     /// One Cloud machine's live daemon handshake as the app sees it (nil while none is live).
     public struct MachineLink: Sendable, Equatable {
         public let machine: String
@@ -399,6 +431,8 @@ public final class CloudAgentCredentials {
         return sent
     }
 
+=======
+>>>>>>> Stashed changes
     public private(set) lazy var refresher = CloudAgentCredentialRefresher { [weak self] id in
         guard let self else { throw Failure.unavailable(connection: id) }
         return try await self.credential(forConnection: id)

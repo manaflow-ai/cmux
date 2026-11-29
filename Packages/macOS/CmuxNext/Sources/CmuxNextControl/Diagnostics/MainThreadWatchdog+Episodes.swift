@@ -103,6 +103,7 @@ extension MainThreadWatchdog {
         }
     }
 
+<<<<<<< Updated upstream
     /// This process's CPU in cores since the watchdog first sampled the stall of `beat`; nil for
     /// any other beat or when unread (``StallCause``: a starved stall's own queues or the host).
     func stallProcessCores(beat: UInt64) -> Double? {
@@ -110,6 +111,8 @@ extension MainThreadWatchdog {
         return counts.processCores(to: TaskEventCounts.current())
     }
 
+=======
+>>>>>>> Stashed changes
     /// The hang of `beat`'s load so far: the main thread's CPU (`cpuNanos`), the process's
     /// page-ins and the host's memory since the watchdog first sampled the stall, and the most
     /// host load seen meanwhile. Watchdog thread only.

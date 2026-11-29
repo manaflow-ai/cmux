@@ -69,7 +69,10 @@ import PackageDescription
 //     Stashed Tabs page's restore and delete; the App answers StashHost)
 //   CmuxNextAppInstallLink -> Compat, Daemon, Design (cmux.com's Open in cmux link: forwards it to the bundled
 //     `cmux apps install-link`, shows its consent card and runs Install only on the person's yes)
+<<<<<<< Updated upstream
 //   CmuxNextBrowserAutomation -> Browser, Compat, Wakeups, CCmuxAppFFI (the WebKit driver; its rules in Rust, cmux-browser-rules)
+=======
+>>>>>>> Stashed changes
 //   CmuxNextHistoryPages -> BrowserAutomation, DaemonService, Design, Pages, Settings, Stash, Wakeups (the React
 //     History and Stashed Tabs pages' native ops: Cookie Backups, stash restore and delete with Undo)
 //   CmuxNextAppHealth -> Compat, Control, Daemon, DaemonService, Design, Pages, Server, Settings, Wakeups (app health's
@@ -197,7 +200,11 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
+<<<<<<< Updated upstream
 // app-ffi-pin-checksum: e2b1bec03f7c9c209fadf4bd168b38306c9ad3e3cde2537f589d5e1796a3d9ff
+=======
+// app-ffi-pin-checksum: f8858d2c39450edc69baae390ebcf37c96be05610e399a91216a51a83b2ee47b
+>>>>>>> Stashed changes
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -247,10 +254,13 @@ let uiLayerPreviewProducts: [Product] = [
     // The UI shell's HomeEngine host (Prototypes/UiLayerHost cmux-ui-home --shoot) draws HomeEngine's playgrounds
     // from an incremental build of HomeEngine and what it needs, without the app composition root.
     .library(name: "CmuxNextUiHomeModules", targets: ["CmuxNextHomeEngine"]),
+<<<<<<< Updated upstream
     // The UI shell's Settings window and Cloud UI hosts (cmux-ui-settings, cmux-ui-cloud --shoot): one product per
     // module, so a push to one rebuilds only that module, what it needs and its small host.
     .library(name: "CmuxNextUiSettingsModules", targets: ["CmuxNextSettingsWindow"]),
     .library(name: "CmuxNextUiCloudModules", targets: ["CmuxNextCloudUI"]),
+=======
+>>>>>>> Stashed changes
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.
@@ -526,6 +536,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 // The free tier's App Attest provider is composed here (cx-ds09i).
                 .product(name: "CmuxAppAttest", package: "CmuxAppAttest"),
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
+<<<<<<< Updated upstream
+=======
+                // The signed approve answer format shared with the iPhone (cx-aocz).
+                .product(name: "CmuxFeedPushCore", package: "CmuxFeedPushCore"),
+>>>>>>> Stashed changes
                 .product(name: "CmuxHomeCore", package: "CmuxHomeCore"),
                 .product(name: "CmuxHomeRender", package: "CmuxHomeRender"),
                 .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
@@ -657,8 +672,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextFeedClient",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+<<<<<<< Updated upstream
                 // The feed push rules (cmux-feed-push-core) the approve check hashes and signs with.
                 "CCmuxAppFFI",
+=======
+>>>>>>> Stashed changes
                 "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
@@ -1041,8 +1059,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         // Header-only: the Screenshots pane's C ABI (cmux-screenshots); CCmuxAppFFI links the symbols.
         .target(name: "CCmuxScreenshots"),
+<<<<<<< Updated upstream
         // The link order probe (include/CmuxNextLinkOrder.h): empty unless a CMUX_LINK_ORDER_PROBE build.
         .target(name: "CmuxNextLinkOrder"),
+=======
+>>>>>>> Stashed changes
         // Chromium's EarlyMallocZoneRegistration, run first thing in main.
         .target(name: "CmuxNextMallocZone"),
         // QuartzCore's CALayerHost, declared for a typed call (layer-hosted Chromium pages).
@@ -3293,6 +3314,10 @@ let package = !targetsLinux ? Package(
         .package(path: "../../Shared/CmuxHomeCore"),
         // The one Chief list rule, shared with the iPhone's Home.
         .package(path: "../../Shared/CmuxChiefList"),
+<<<<<<< Updated upstream
+=======
+        .package(path: "../../Shared/CmuxFeedPushCore"),
+>>>>>>> Stashed changes
         .package(path: "../../Shared/CmuxHomeRender"),
         // Agent questions: one harness-neutral model (plans/cmux-next/agent-questions.md).
         .package(path: "../../Shared/CmuxAgentQuestion"),

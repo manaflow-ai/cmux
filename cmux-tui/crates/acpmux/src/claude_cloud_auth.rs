@@ -53,9 +53,36 @@ where
     F: FnOnce(String) -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
+<<<<<<< ours
+    if !inputs.owner_cloud_image() || !chooses_team(inputs, env, flag, cwd, true) {
+=======
     if !inputs.owner_cloud_image() || !chooses_team(inputs, env, flag, cwd, true) {
         return None;
     }
+    let origin = inputs.team_origin()?;
+    let base = inputs.model_plane_var("ANTHROPIC_BASE_URL").unwrap_or_else(|| origin.clone());
+    let key =
+        inputs.model_plane_var("ANTHROPIC_API_KEY").unwrap_or_else(|| PLACEHOLDER_KEY.to_owned());
+    cloud_pair(origin, base, key, resolves).await
+}
+
+/// An explicit Cloud start uses the image's team plane even if the profile carries a personal key.
+/// Managed settings can outrank our settings flag, so refuse if they control provider selection.
+pub(crate) async fn required_team_pair<F, Fut>(
+    inputs: &Inputs<'_>,
+    resolves: F,
+) -> Option<[(String, String); 2]>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    if !inputs.root.join("etc/cmux/agent-auth.sh").is_file()
+        || managed_provider_override(inputs.root)
+    {
+>>>>>>> theirs
+        return None;
+    }
+<<<<<<< ours
     let origin = inputs.team_origin()?;
     let base = inputs.model_plane_var("ANTHROPIC_BASE_URL").unwrap_or_else(|| origin.clone());
     let key =
@@ -156,6 +183,121 @@ pub(crate) fn joined_own_reason(
 /// The `--settings` flag's `env`, which Claude applies over the process env.
 fn flag_settings_env(flag: Option<&Map<String, Value>>) -> BTreeMap<String, String> {
     // A JSON `true` or number
+=======
+    let path = inputs.root.join("etc/cmux/model-plane.env");
+    let owner = inputs.owner_cloud_image();
+    let var = |key| {
+        if owner {
+            inputs.model_plane_var(key)
+        } else {
+            crate::codex_cloud_auth::file_var(&path, key)
+        }
+    };
+    // An owner image takes the origin as [`team_pair`] does (`team_origin`): a per-home file that
+    // kept only the OpenAI pair hides the image's origin from `model_plane_var`, and every
+    // explicit Cloud start refused with no route (production probe, 2026-11-28 07:45Z on).
+    let origin = if owner { inputs.team_origin() } else { var("CMUX_CODEROUTER_URL") }
+        .filter(|origin| origin.starts_with("https://"))?;
+    let base = var("ANTHROPIC_BASE_URL").unwrap_or_else(|| origin.clone());
+    let key = var("ANTHROPIC_API_KEY").unwrap_or_else(|| PLACEHOLDER_KEY.to_owned());
+    cloud_pair(origin, base, key, resolves).await
+}
+
+async fn cloud_pair<F, Fut>(
+    origin: String,
+    base: String,
+    key: String,
+    resolves: F,
+) -> Option<[(String, String); 2]>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let host = origin.trim_start_matches("https://").split(['/', '?', '#']).next()?.to_owned();
+    if host.is_empty() || !resolves(host).await {
+        return None;
+    }
+    Some([("ANTHROPIC_BASE_URL".to_owned(), base), ("ANTHROPIC_API_KEY".to_owned(), key)])
+}
+
+/// Claude team mode on a machine joined to the cmux hub that is not a Cloud image
+/// (`joined_model_plane.rs`): [`team_pair`]'s rules, but with no pin or `cr use` choice it stays
+/// own. `join` is the machine's join now (`joined_model_plane::now`); `resolves` answers whether
+/// the hub's host resolves. The pair is the hub origin and the public placeholder key; the
+/// machine credential goes in a header the egress proxy fills (`joined_model_plane::claude_headers`).
+pub async fn joined_pair<F, Fut>(
+    inputs: &Inputs<'_>,
+    env: &BTreeMap<String, String>,
+    flag: Option<&Map<String, Value>>,
+    cwd: &Path,
+    join: Option<&crate::joined_model_plane::Join>,
+    resolves: F,
+) -> Option<[(String, String); 2]>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let join = join.filter(|_| !inputs.owner_cloud_image())?;
+    if !chooses_team(inputs, env, flag, cwd, false) || !resolves(join.host().to_owned()).await {
+        return None;
+    }
+    Some([
+        ("ANTHROPIC_BASE_URL".to_owned(), join.origin().to_owned()),
+        ("ANTHROPIC_API_KEY".to_owned(), PLACEHOLDER_KEY.to_owned()),
+    ])
+}
+
+/// Why a joined launch that chose team still keeps own on purpose: a pair it sets itself, a
+/// managed credential, or an `own` pin over the choice ([`joined_pair`]'s rules before the hub's
+/// host is resolved). None: a [`joined_pair`] of None means the host did not resolve.
+pub(crate) fn joined_own_reason(
+    inputs: &Inputs<'_>,
+    env: &BTreeMap<String, String>,
+    flag: Option<&Map<String, Value>>,
+    cwd: &Path,
+) -> Option<&'static str> {
+    team_or_own(inputs, env, flag, cwd, false).err()
+}
+
+/// Whether a Claude launch on a joined machine has nothing to sign in with: no
+/// `CMUX_CLAUDE_AUTH` pin, no `cr use` choice, and no sign-in of its own, the one a Cloud image
+/// would send to its team plane ([`chooses_team`]'s unchosen rule). The joined plane is opt-in,
+/// so this launch would reach Claude's own host with no credential.
+pub(crate) fn joined_without_sign_in(
+    inputs: &Inputs<'_>,
+    env: &BTreeMap<String, String>,
+    flag: Option<&Map<String, Value>>,
+    cwd: &Path,
+) -> bool {
+    let pinned =
+        matches!((inputs.var)("CMUX_CLAUDE_AUTH").as_deref().map(str::trim), Some("own" | "team"));
+    !pinned && inputs.choice_for("claude").is_none() && chooses_team(inputs, env, flag, cwd, true)
+}
+
+/// Whether a Claude launch takes a team plane (module docs; [`team_pair`] and [`joined_pair`]):
+/// never over a pair the launch sets or a managed credential; then `CMUX_CLAUDE_AUTH=own|team`,
+/// then `cr use`'s choice; with neither, `unchosen_team` and no sign-in of its own.
+fn chooses_team(
+    inputs: &Inputs<'_>,
+    env: &BTreeMap<String, String>,
+    flag: Option<&Map<String, Value>>,
+    cwd: &Path,
+    unchosen_team: bool,
+) -> bool {
+    team_or_own(inputs, env, flag, cwd, unchosen_team).is_ok()
+}
+
+/// [`chooses_team`] with the reason a launch keeps own, in words for a log.
+fn team_or_own(
+    inputs: &Inputs<'_>,
+    env: &BTreeMap<String, String>,
+    flag: Option<&Map<String, Value>>,
+    cwd: &Path,
+    unchosen_team: bool,
+) -> Result<(), &'static str> {
+    let var = |k: &str| (inputs.var)(k).filter(|v| !v.is_empty());
+    // The flag settings' env, which Claude applies over the process env. A JSON `true` or number
+>>>>>>> theirs
     // (`"CLAUDE_CODE_USE_BEDROCK": true`) is the value Claude reads, as the launcher's check
     // (`agent-auth.sh` `cmux_claude_settings_has`) counts it.
     flag.and_then(|s| s.get("env"))
@@ -281,8 +423,23 @@ fn team_or_own(
             Some(_) => {}
             None if !unchosen_team => return Err("no choice is recorded"),
             None => {
+<<<<<<< ours
                 if saved_sign_in(inputs, env, &flag_env, flag, cwd) {
                     return Err("the launch has a sign-in of its own");
+=======
+                let mut env = env.clone();
+                env.entry("HOME".to_owned())
+                    .or_insert_with(|| inputs.home.to_string_lossy().into_owned());
+                env.extend(flag_env.clone());
+                let flag_helper = flag.is_some_and(|s| {
+                    HELPERS.iter().any(|h| s.get(*h).is_some_and(|v| v.as_str() != Some("")))
+                });
+                // A personal endpoint in a settings file (a proxy that signs requests itself)
+                // is the person's too, as one in the env or the flag is above.
+                let found = crate::claude_auth::find_in(&env, cwd);
+                if flag_helper || found.signed_in() || found.endpoint.is_some() {
+                    return Err("the launch has a sign-in of its own");
+>>>>>>> theirs
                 }
             }
         }
@@ -658,6 +815,7 @@ pub(crate) fn apply_team(
     env.extend(pair);
 }
 
+<<<<<<< ours
 /// The Claude pair the machine plane would fill (`cloud_model_plane::fill_*`) for an own-mode
 /// launch on a Cloud machine, put on the launch's unset list so it keeps its own sign-in. The
 /// plane resolves on any machine made with the team's edge rule, a spare readied while the team
@@ -697,3 +855,8 @@ pub(crate) fn drop_plane_pair(
 #[cfg(test)]
 #[path = "claude_cloud_auth_tests.rs"]
 mod tests;
+=======
+#[cfg(test)]
+#[path = "claude_cloud_auth_tests.rs"]
+mod tests;
+>>>>>>> theirs

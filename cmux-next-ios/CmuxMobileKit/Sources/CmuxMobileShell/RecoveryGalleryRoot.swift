@@ -27,8 +27,12 @@ import SwiftUI
 ///   unavailable on this account), then the variants it was picked from, B and C;
 /// - `cloudmachines`: Settings → Cloud → Cloud Machines with fixed machines, plan and snapshots;
 ///   `cloudmachines-held`: the same with a start and a new machine waiting for approval in the Feed.
+<<<<<<< Updated upstream
 /// - `vault-off`, `vault-pending`, `vault-on`: Settings → Cloud → Vault in each state, fixed data;
 ///   `vault-failed`: the same page when cmux Cloud can't be reached ("Couldn't load the vault").
+=======
+/// - `vault-off`, `vault-pending`, `vault-on`: Settings → Cloud → Vault in each state, fixed data.
+>>>>>>> Stashed changes
 /// - `theme-mocha`, `theme-solarized`, `theme-wallpaper`: the chrome under a Mac's theme (`MacThemeGallery`).
 /// - `chip`: the terminal's connection chip (Leo 2026-11-21: "a symbol or short thing,
 ///   not a sentence. stop layout shifting"): A, the top-center toast the terminal shows,
@@ -62,7 +66,10 @@ import SwiftUI
 /// - `agentmark`: a terminal agent's avatar beside a GUI agent chat's (Leo 2026-11-24: "both of them rn
 ///   are just claude icon"), every variant side by side; `agentmark-a` ... `agentmark-d`, one variant on
 ///   Feed-like rows (`AgentAvatarHostGallery`).
+<<<<<<< Updated upstream
 /// - `githubsignin`: Sign in with GitHub on a Cloud start and a chat's refused GitHub call (`GitHubSignInGallery`).
+=======
+>>>>>>> Stashed changes
 public struct RecoveryGalleryRoot: View {
     public static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-recovery-gallery")
@@ -122,7 +129,11 @@ public struct RecoveryGalleryRoot: View {
                 listChips
             case "quiet":
                 QuietUpdatingGallery(variant: variant ?? "a")
+<<<<<<< Updated upstream
             case "vault-off", "vault-pending", "vault-on", "vault-failed":
+=======
+            case "vault-off", "vault-pending", "vault-on":
+>>>>>>> Stashed changes
                 // Settings → Cloud → Vault, off, waiting for an approve, and on (`VaultModel.gallery`).
                 NavigationStack { VaultScreen(model: .gallery(state: String(scene.dropFirst(6)))) }
             case "cloudmachines-held":
@@ -147,8 +158,11 @@ public struct RecoveryGalleryRoot: View {
                 SiteMonogramGallery()
             case "agentmark":
                 AgentAvatarHostGallery(variant: variant)
+<<<<<<< Updated upstream
             case "githubsignin":
                 GitHubSignInGallery()
+=======
+>>>>>>> Stashed changes
             default:
                 states
             }

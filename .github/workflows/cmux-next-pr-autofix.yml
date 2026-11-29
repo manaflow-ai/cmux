@@ -124,7 +124,11 @@ on:
 permissions: {}
 
 concurrency:
+<<<<<<< Updated upstream
   group: cmux-next-pr-autofix-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+=======
+  group: cmux-next-pr-autofix-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}
+>>>>>>> Stashed changes
   cancel-in-progress: true
 
 env:
@@ -260,9 +264,12 @@ jobs:
             scripts/ci/pr_router.json
             scripts/ci/job-inputs-always.json
             scripts/ci/same_tree_reuse.json
+<<<<<<< Updated upstream
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py
             scripts/ci/gh_budget_wait.sh
+=======
+>>>>>>> Stashed changes
           )
           git ls-tree -r --format='%(objecttype) %(objectname)' "$BASE_SHA" -- scripts/cmux-next "${ci_helpers[@]}" | awk '$1 == "blob" { print $2 }' |
             git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head --recurse-submodules=no \
@@ -334,7 +341,11 @@ jobs:
           # cargo clippy --fix runs exactly when the clippy check (cmux-tui-spec.yml) does: its skip clause,
           # verbatim (affected-jobs.json pull_request_skip.follows; affected_jobs.py check holds them equal).
           # A feat-cmux-next pull request without full-ci skips both; its push runs the check and the base autofix.
+<<<<<<< Updated upstream
           AUTOFIX_GATE_CLIPPY: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) }}
+=======
+          AUTOFIX_GATE_CLIPPY: ${{ (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) }}
+>>>>>>> Stashed changes
         run: |
           set -euo pipefail
           # The base's copy, or the pull request's while the base has no actions area yet.
@@ -395,9 +406,12 @@ jobs:
             scripts/ci/pr_router.json
             scripts/ci/job-inputs-always.json
             scripts/ci/same_tree_reuse.json
+<<<<<<< Updated upstream
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py
             scripts/ci/gh_budget_wait.sh
+=======
+>>>>>>> Stashed changes
           )
           for helper in "${ci_helpers[@]}"; do
             mkdir -p "$context/$(dirname "$helper")"
@@ -1103,7 +1117,11 @@ jobs:
     # below), 25 otherwise. On 2026-11-23 17:43-23:43Z, 65 of 948 runs ran into the 40-minute limit (about 10,400
     # runner-min/day, a third of the job), 59 of them on Freestyle VMs stalled in the toolchain setups; with the
     # setups bounded below, 98 % of the window's successful runs finish within 22 minutes.
+<<<<<<< Updated upstream
     timeout-minutes: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && 40 || 25 }}
+=======
+    timeout-minutes: ${{ (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && 40 || 25 }}
+>>>>>>> Stashed changes
     permissions:
       contents: read
       pull-requests: read
@@ -1196,9 +1214,12 @@ jobs:
               scripts/ci/pr_router.json
               scripts/ci/job-inputs-always.json
               scripts/ci/same_tree_reuse.json
+<<<<<<< Updated upstream
               scripts/ci/ci_pool_tokens.py
               scripts/ci/gh_http.py
               scripts/ci/gh_budget_wait.sh
+=======
+>>>>>>> Stashed changes
             )
             {
               awk -F '\t' '$2 ~ /^scripts\/cmux-next\// { print $2 }' "$base_manifest"
@@ -1289,7 +1310,11 @@ jobs:
           # cargo clippy --fix runs exactly when the clippy check (cmux-tui-spec.yml) does: its skip clause,
           # verbatim (affected-jobs.json pull_request_skip.follows; affected_jobs.py check holds them equal).
           # A feat-cmux-next pull request without full-ci skips both; its push runs the check and the base autofix.
+<<<<<<< Updated upstream
           AUTOFIX_GATE_CLIPPY: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) }}
+=======
+          AUTOFIX_GATE_CLIPPY: ${{ (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) }}
+>>>>>>> Stashed changes
         run: |
           set -euo pipefail
           if git log -1 --format=%B "${{ github.event.pull_request.head.sha }}" | grep -q '^Autofix-Run: '; then
@@ -1488,7 +1513,10 @@ jobs:
           FMT: ${{ steps.areas.outputs.fmt }}
           JOB_INPUTS: ${{ steps.areas.outputs.jobinputs }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
+<<<<<<< Updated upstream
           PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
+=======
+>>>>>>> Stashed changes
           CLIPPY: ${{ steps.areas.outputs.clippy }}
           WEBVIEWS: ${{ steps.areas.outputs.webviews }}
           RUST_SETUP: ${{ steps.rust.outcome }}
@@ -1542,6 +1570,7 @@ jobs:
           if [[ "${IOSFFI:-}" == true ]] && grep -q -- '--ios-ffi)' "$AUTOFIX/base-autofix.sh"; then
             if [[ "${RUST_SETUP:-}" == failure ]]; then left "the iPhone app's uniffi Swift bindings" Rust; else args+=(--ios-ffi); fi
           fi
+<<<<<<< Updated upstream
           # The phone's API contract (phone-api.json, base-autofix.sh 5b2), once the base's script takes --phone-api: the
           # pull request that changes its inputs carries the regenerated file, so a merge never leaves feat-cmux-next stale
           # and every open pull request red on committed_contract_is_generated_and_compatible (#54186, then #59376 at
@@ -1549,6 +1578,8 @@ jobs:
           if [[ "${PHONEAPI:-}" == true ]] && grep -q -- '--phone-api)' "$AUTOFIX/base-autofix.sh"; then
             if [[ "${RUST_SETUP:-}" == failure ]]; then left "the phone API contract" Rust; else args+=(--phone-api); fi
           fi
+=======
+>>>>>>> Stashed changes
           [[ "${JOB_INPUTS:-}" == true ]] && grep -q -- '--job-inputs)' "$AUTOFIX/base-autofix.sh" && args+=(--job-inputs)
           [[ -s "$RUNNER_TEMP/webviews-fmt.patch" ]] && args+=(--webviews-fmt-patch "$RUNNER_TEMP/webviews-fmt.patch")
           [[ "$FMT" == true ]] || args+=(--no-fmt)

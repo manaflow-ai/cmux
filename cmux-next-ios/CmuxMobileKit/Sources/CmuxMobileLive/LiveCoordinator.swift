@@ -703,6 +703,7 @@ public final class LiveCoordinator {
 
     private func saveSnapshot() {
         guard let team = store.activeTeam, registeredTeamID == team.id else { return }
+<<<<<<< Updated upstream
         let live = team.macs.map(\.id).filter { store.macData[$0]?.source == .live }
         let key = SnapshotSaveGate.Key(team: team, workspacesRevision: store.workspacesRevision,
                                        pending: store.pendingWorkspaceIDs, liveMacIDs: live,
@@ -716,6 +717,24 @@ public final class LiveCoordinator {
         let next = Self.snapshotToSave(team: team, workspaces: store.workspaces, isPending: store.isPending,
                                        liveMacIDs: live, linkedMacID: key.linkedMacID, previous: snapshot,
                                        now: now, stampInterval: Self.snapshotStampInterval)
+=======
+        var saved = snapshot?.teamID == team.id ? snapshot?.workspaces ?? [:] : [:]
+        let macIDs = Set(team.macs.map(\.id))
+        saved = saved.filter { macIDs.contains($0.key) }
+        for mac in team.macs where store.macData[mac.id]?.source == .live {
+            let workspaces = store.workspaces.filter { $0.macID == mac.id && !store.isPending($0.id) }
+            // The same workspaces keep their stamp for up to a minute: a fresh `savedAt` on every
+            // save made each one differ from the last, so the guard below never held and every
+            // change anywhere rewrote the file. The stamp still says when they were last live,
+            // to the minute.
+            let now = Date()
+            if let held = saved[mac.id], held.workspaces == workspaces,
+               now.timeIntervalSince(held.savedAt) < Self.snapshotStampInterval { continue }
+            saved[mac.id] = .init(workspaces: workspaces, savedAt: now)
+        }
+        let next = LiveSnapshot(teamID: team.id, teamName: team.name, macs: team.macs,
+                                linkedMacID: focusedMacID ?? snapshot?.linkedMacID, workspaces: saved)
+>>>>>>> Stashed changes
         guard next != snapshot else { return }
         snapshot = next
         snapshots.save(next, accountID: userID)
@@ -1449,6 +1468,7 @@ public final class LiveCoordinator {
         #if canImport(CmuxMobileLinkFFI)
         pairRequests.background()
         #endif
+<<<<<<< Updated upstream
         // The cache's writes are spaced out (`LiveSnapshotStore.minimumWriteInterval`); the
         // app may be suspended or killed from here, so what the phone shows now goes to disk now.
         if snapshotSavePending {
@@ -1456,6 +1476,8 @@ public final class LiveCoordinator {
             saveSnapshot()
         }
         snapshots.writeSoon()
+=======
+>>>>>>> Stashed changes
     }
 
     /// The app's process (not a test): the connectivity incident watch follows UIKit's app state,

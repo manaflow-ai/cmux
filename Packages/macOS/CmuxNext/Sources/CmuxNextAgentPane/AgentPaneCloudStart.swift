@@ -443,6 +443,14 @@ extension AgentPaneCloudStart {
         view.deliver([AgentPageEvent(kind: "cloudStartProgress", value: push)],
                      scripts: ["window.cmuxAcpmuxBridge?.cloudStartProgress?.(\(push.compactText));"])
     }
+
+    /// Whether the card's machine step says "Waking machine": while the start's machine settles out of a pause or
+    /// a resume in flight, as Rust's `cloud_move_settle` answers (ask-259986a6c4). Keeps the step it is on.
+    @MainActor public static func waking(_ on: Bool, start key: String, to view: AgentPaneView) {
+        let push = JSONValue.object(["key": .string(key), "waking": .bool(on)])
+        view.deliver([AgentPageEvent(kind: "cloudStartProgress", value: push)],
+                     scripts: ["window.cmuxAcpmuxBridge?.cloudStartProgress?.(\(push.compactText));"])
+    }
 }
 
 extension AgentPaneModel {
@@ -491,11 +499,18 @@ extension AgentPaneModel {
         cloudSetUpWait?.cancel() // one wait per pane: a newer click replaces it
         let wait = Task { await onCloudSetUp(way, family, machine, environment) } // the model's own actor: it only awaits the App's wait
         cloudSetUpWait = wait
+<<<<<<< Updated upstream
         let result = await wait.value
         let current = cloudSetUpWait == wait
         if current { cloudSetUpWait = nil }
         if current, let failed = Self.setUpFailure(result) { return failed }
         guard case .success(let completion) = result, current, cloudSignInGeneration == generation else {
+=======
+        let completion = await wait.value
+        let current = cloudSetUpWait == wait
+        if current { cloudSetUpWait = nil }
+        guard let completion, current, cloudSignInGeneration == generation else {
+>>>>>>> Stashed changes
             return AgentPaneReply.failure(code: "cloud_sign_in_cancelled", message: "cloud_sign_in_cancelled")
         }
         keepCloudSignInGrant(key, generation: generation, completion: completion)
@@ -546,23 +561,36 @@ extension AgentPaneModel {
     }
 
     /// The model picker's setup has its own bounded wait and keeps no click for a start.
+<<<<<<< Updated upstream
     private func setUpCloudFromPicker(_ run: @escaping @MainActor () async -> Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>) async -> [String: Any] {
+=======
+    private func setUpCloudFromPicker(_ run: @escaping @MainActor () async -> CloudSetup.SetupCompletion?) async -> [String: Any] {
+>>>>>>> Stashed changes
         pickerSetUpWait?.cancel()
         let wait = Task { await run() }
         pickerSetUpWait = wait
         let deadline = DemandTimer(owner: "agent-pane-picker-cloud-set-up")
         deadline.schedule(after: Self.pickerSetUpLimit) { wait.cancel() }
+<<<<<<< Updated upstream
         let result = await wait.value
         deadline.cancel()
         let current = pickerSetUpWait == wait
         if current { pickerSetUpWait = nil }
         if current, let failed = Self.setUpFailure(result) { return failed }
         guard current, !wait.isCancelled, case .success = result else {
+=======
+        let completion = await wait.value
+        deadline.cancel()
+        let current = pickerSetUpWait == wait
+        if current { pickerSetUpWait = nil }
+        guard current, !wait.isCancelled, completion != nil else {
+>>>>>>> Stashed changes
             return AgentPaneReply.failure(code: "cloud_sign_in_cancelled", message: "cloud_sign_in_cancelled")
         }
         return AgentPaneReply.success(["ready": true])
     }
 
+<<<<<<< Updated upstream
     /// A set up whose in-place sign-in failed (cmux#63349): `cloud_setup_failed` with acpmux's code, so the card
     /// stops waiting, says why and offers Try again. Nil for any other end.
     static func setUpFailure(_ result: Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>) -> [String: Any]? {
@@ -570,6 +598,8 @@ extension AgentPaneModel {
         return AgentPaneReply.failure(code: "cloud_setup_failed", message: code)
     }
 
+=======
+>>>>>>> Stashed changes
     /// How long the picker's set up waits for a connection: the Set up Cloud card's (cloudSetup.ts `CLOUD_SETUP_LIMIT_MS`).
     static let pickerSetUpLimit: Duration = .seconds(600)
 

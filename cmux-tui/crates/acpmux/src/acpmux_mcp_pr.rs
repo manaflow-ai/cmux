@@ -407,6 +407,7 @@ fn newest_receipt(comments: &[Value]) -> Option<(Receipt, String)> {
     })
 }
 
+<<<<<<< ours
 /// A check run's job id: REST's `id`, a projection's `databaseId`, or the `/job/N` of its
 /// `detailsUrl` (what `gh pr view`'s rollup gives). GitHub hands job ids out in order, so a
 /// higher one is a newer run.
@@ -521,6 +522,120 @@ pub(crate) struct Checks {
 fn checks(rollup: &[Value]) -> Checks {
     let mut out = Checks::default();
     for c in newest_runs(rollup) {
+=======
+/// A check run's job id: REST's `id`, a projection's `databaseId`, or the `/job/N` of its
+/// `detailsUrl` (what `gh pr view`'s rollup gives). GitHub hands job ids out in order, so a
+/// higher one is a newer run.
+fn job_id(c: &Value) -> u64 {
+    if let Some(id) = c.get("databaseId").or(c.get("id")).and_then(Value::as_u64) {
+        return id;
+    }
+    let url = text(c, "detailsUrl").or(text(c, "details_url")).or(text(c, "html_url"));
+    url.and_then(|u| u.split("/job/").nth(1))
+        .and_then(|t| t.split(|ch: char| !ch.is_ascii_digit()).next())
+        .and_then(|d| d.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Where a run sorts among the runs of its name, oldest first: its job id, then its start time
+/// (a run not finished and not started yet is the newest: it was queued after the rest), then
+/// its place in the list.
+fn run_order(c: &Value, index: usize) -> (u64, String, usize) {
+    let started = text(c, "startedAt").or(text(c, "started_at")).unwrap_or_default();
+    let finished = text_or_empty(c, "status").eq_ignore_ascii_case("completed");
+    let time = if !started.is_empty() && !started.starts_with("0001-") {
+        started.to_owned()
+    } else if finished {
+        String::new()
+    } else {
+        "~".to_owned()
+    };
+    (job_id(c), time, index)
+}
+
+/// The runs a head's checks are judged by: of the check runs that share a name (and workflow,
+/// when the rollup names it), only the newest. A run the concurrency group cancelled, or an
+/// attempt a rerun replaced, stays in GitHub's list beside the run that replaced it; it is no
+/// verdict once a newer run of the check passed or is still running. Status contexts pass
+/// through: GitHub keeps one per context already. The order of the list is kept.
+pub(crate) fn newest_runs(rollup: &[Value]) -> Vec<&Value> {
+    let mut newest: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut keep = vec![true; rollup.len()];
+    for (i, c) in rollup.iter().enumerate() {
+        if text(c, "__typename") == Some("StatusContext") || c.get("context").is_some() {
+            continue;
+        }
+        let workflow = text(c, "workflowName").or(text(c, "workflow_name")).unwrap_or_default();
+        let key = format!("{workflow}\u{0}{}", text_or_empty(c, "name"));
+        match newest.get(&key).copied() {
+            Some(j) if rollup.get(j).is_some_and(|prev| run_order(prev, j) > run_order(c, i)) => {
+                if let Some(flag) = keep.get_mut(i) {
+                    *flag = false;
+                }
+            }
+            Some(j) => {
+                if let Some(flag) = keep.get_mut(j) {
+                    *flag = false;
+                }
+                newest.insert(key, i);
+            }
+            None => {
+                newest.insert(key, i);
+            }
+        }
+    }
+    // A concurrency group shared across workflows cancels one workflow's job for another's
+    // (manaflow-ai/cmux#50693): a cancel is also replaced by a newer same-named run of another
+    // workflow that passed or is still running. A newer red replaces nothing here: it is its
+    // own check's verdict.
+    let cancelled = |c: &Value| {
+        text_or_empty(c, "status").eq_ignore_ascii_case("completed")
+            && text_or_empty(c, "conclusion").eq_ignore_ascii_case("cancelled")
+    };
+    let failed = |c: &Value| {
+        text_or_empty(c, "status").eq_ignore_ascii_case("completed")
+            && matches!(
+                text_or_empty(c, "conclusion").to_ascii_uppercase().as_str(),
+                "FAILURE" | "TIMED_OUT" | "CANCELLED" | "STARTUP_FAILURE" | "ACTION_REQUIRED"
+            )
+    };
+    let survivors: Vec<usize> = newest.values().copied().collect();
+    for &i in &survivors {
+        let Some(c) = rollup.get(i) else { continue };
+        if !cancelled(c) {
+            continue;
+        }
+        let name = text_or_empty(c, "name");
+        if survivors.iter().any(|&j| {
+            let Some(t) = rollup.get(j) else { return false };
+            j != i
+                && text_or_empty(t, "name") == name
+                && !failed(t)
+                && run_order(t, j) > run_order(c, i)
+        }) && let Some(flag) = keep.get_mut(i)
+        {
+            *flag = false;
+        }
+    }
+    rollup.iter().zip(keep).filter_map(|(c, k)| k.then_some(c)).collect()
+}
+
+/// A head's checks, each judged by its newest run (`newest_runs`).
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Checks {
+    /// Names whose newest run failed.
+    pub failing: Vec<String>,
+    /// Names whose newest run was cancelled, with no newer run: no verdict, and none coming.
+    pub cancelled: Vec<String>,
+    pub pending: usize,
+    pub passed: usize,
+}
+
+/// The checks of a `statusCheckRollup`.
+fn checks(rollup: &[Value]) -> Checks {
+    let mut out = Checks::default();
+    for c in newest_runs(rollup) {
+>>>>>>> theirs
         let name = text(c, "name").or(text(c, "context")).unwrap_or("?").to_owned();
         let up = |k: &str| text_or_empty(c, k).to_ascii_uppercase();
         if text(c, "__typename") == Some("StatusContext") || c.get("context").is_some() {
@@ -536,6 +651,7 @@ fn checks(rollup: &[Value]) -> Checks {
             continue;
         }
         match up("conclusion").as_str() {
+<<<<<<< ours
             "SKIPPED" => out.no_verdict.push(name),
             "CANCELLED" => {
                 out.cancelled.push(name.clone());
@@ -543,10 +659,16 @@ fn checks(rollup: &[Value]) -> Checks {
             }
             "FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" => {
                 out.failing.push(name)
+=======
+            "CANCELLED" => out.cancelled.push(name),
+            "FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" => {
+                out.failing.push(name)
+>>>>>>> theirs
             }
             _ => out.passed = out.passed.saturating_add(1),
         }
     }
+<<<<<<< ours
     for names in [&mut out.failing, &mut out.cancelled, &mut out.no_verdict] {
         names.sort();
         names.dedup();
@@ -555,6 +677,16 @@ fn checks(rollup: &[Value]) -> Checks {
     let failing = out.failing.clone();
     out.cancelled.retain(|n| !failing.contains(n));
     out
+=======
+    for names in [&mut out.failing, &mut out.cancelled] {
+        names.sort();
+        names.dedup();
+    }
+    // A name failing in one workflow and cancelled in another is failing.
+    let failing = out.failing.clone();
+    out.cancelled.retain(|n| !failing.contains(n));
+    out
+>>>>>>> theirs
 }
 
 /// HOLD lines of the body and hold labels.
@@ -588,7 +720,11 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
     let state = s("state").to_ascii_uppercase();
     let repo = parse_url(s("url")).map(|(r, _)| r);
     let rollup = field(pr, "statusCheckRollup").as_array().map(Vec::as_slice).unwrap_or_default();
+<<<<<<< ours
     let Checks { failing, cancelled, no_verdict, pending, passed } = checks(rollup);
+=======
+    let Checks { failing, cancelled, pending, passed } = checks(rollup);
+>>>>>>> theirs
     let comments = field(pr, "comments").as_array().map(Vec::as_slice).unwrap_or_default();
     let review = newest_receipt(comments);
     let at_head = |r: &Receipt| !head.is_empty() && head.starts_with(&r.sha);
@@ -613,6 +749,7 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
                 format!("{} ({})", plural(failing.len(), "failing check"), cut(&failing))
             } else if pending > 0 {
                 format!("{} pending", plural(pending, "check"))
+<<<<<<< ours
             } else if !cancelled.is_empty() {
                 format!(
                     "{} with no newer run ({})",
@@ -620,6 +757,19 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
                     cut(&cancelled)
                 )
             } else if passed > 0 && no_verdict.is_empty() {
+=======
+            } else if !cancelled.is_empty() {
+                let mut names = cancelled.iter().take(NAMES_SHOWN).cloned().collect::<Vec<_>>();
+                if cancelled.len() > NAMES_SHOWN {
+                    names.push(format!("+{} more", cancelled.len().saturating_sub(NAMES_SHOWN)));
+                }
+                format!(
+                    "{} with no newer run ({})",
+                    plural(cancelled.len(), "cancelled check"),
+                    names.join(", ")
+                )
+            } else if passed > 0 {
+>>>>>>> theirs
                 "checks green".to_owned()
             } else if passed > 0 {
                 format!("checks green, {} gave no verdict", no_verdict.len())
@@ -657,6 +807,7 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
     if !failing.is_empty() {
         check_line.push_str(&format!(" ({})", failing.join(", ")));
     }
+<<<<<<< ours
     if !cancelled.is_empty() {
         check_line.push_str(&format!(", {} cancelled ({})", cancelled.len(), cancelled.join(", ")));
     }
@@ -664,6 +815,12 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
     if !no_verdict.is_empty() {
         check_line.push_str(&format!(" ({})", cut(&no_verdict)));
     }
+=======
+    if !cancelled.is_empty() {
+        check_line.push_str(&format!(", {} cancelled ({})", cancelled.len(), cancelled.join(", ")));
+    }
+    check_line.push_str(&format!(", {pending} pending"));
+>>>>>>> theirs
     lines.push(check_line);
     lines.push(match &review {
         None => "review: none".to_owned(),
@@ -688,8 +845,12 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
         "mergeable": mergeable,
         "mergeCommit": (!merge_commit.is_empty()).then_some(merge_commit),
         "failingChecks": failing,
+<<<<<<< ours
         "cancelledChecks": cancelled,
         "noVerdictChecks": no_verdict,
+=======
+        "cancelledChecks": cancelled,
+>>>>>>> theirs
         "pendingChecks": pending,
         "passedChecks": passed,
         "review": review.as_ref().map(|(r, by)| json!({

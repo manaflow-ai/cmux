@@ -88,11 +88,23 @@ final class DialogBroker {
     /// them (plans/cmux-next/passwords.md), so they cross with no fields.
     static func wire(_ kind: BrowserPromptKind) -> [String: Any] {
         switch kind {
+<<<<<<< Updated upstream
         case .alert(let message): ["kind": "alert", "message": message]
         case .confirm(let message): ["kind": "confirm", "message": message]
         case .textInput(let message, let defaultText):
             defaultText.map { ["kind": "textInput", "message": message, "defaultText": $0] } ?? ["kind": "textInput", "message": message]
         case .permission, .credentials, .openExternalApp, .noAppForScheme, .savePassword, .verificationOffer, .beforeUnload: ["kind": "personOnly"]
+=======
+        case .alert(let message): ("alert", message, "")
+        case .confirm(let message): ("confirm", message, "")
+        case .textInput(let message, let defaultText): ("prompt", message, defaultText ?? "")
+        // Permission and HTTP credential prompts stay the person's: an agent
+        // never answers them (credentials, plans/cmux-next/passwords.md).
+        // Nor is another app opened for an agent, nor a password saved, nor
+        // an email's verification code read or filled, nor a page's
+        // "Leave site?" answered (unsaved work is the person's).
+        case .permission, .credentials, .openExternalApp, .noAppForScheme, .savePassword, .verificationOffer, .beforeUnload: nil
+>>>>>>> Stashed changes
         }
     }
 }

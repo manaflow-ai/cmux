@@ -92,6 +92,48 @@ public final class SessionRegistration<Record: Hashable & Sendable> {
             self.onRetryDue?()
         }
     }
+<<<<<<< Updated upstream
+=======
+
+    /// Shows the notices no window could show yet (the owner calls it when a window appears).
+    public func showPendingNotices() {
+        for (session, message) in pendingNotices where notice(session, message) {
+            pendingNotices[session] = nil
+            pendingRefusals.remove(session)
+            shownNotices.insert(session)
+        }
+    }
+
+    private func takeBack(_ session: String) {
+        guard shownNotices.remove(session) != nil else { return }
+        withdraw(session)
+    }
+
+    // Keys live in Resources/SessionRegistration.xcstrings.
+    /// The home daemon refused the record (its message is in the log).
+    nonisolated static var refusedReason: String {
+        String(localized: "sessionRegistration.reason.refused", defaultValue: "cmux refused its record (details are in the log)",
+               table: "SessionRegistration", bundle: .localizedModule)
+    }
+
+    /// The home daemon did not answer, and the retries are spent.
+    nonisolated static var noAnswerReason: String {
+        String(localized: "sessionRegistration.reason.noAnswer", defaultValue: "cmux did not answer (details are in the log)",
+               table: "SessionRegistration", bundle: .localizedModule)
+    }
+
+    /// The home daemon refused to record a connected machine: the next launch does not restore it.
+    nonisolated static func notSavedForRestore(machine: String?, reason: String) -> String {
+        guard let machine, !machine.isEmpty else {
+            return String(format: String(localized: "sessionRegistration.notSaved.unnamed",
+                                         defaultValue: "This machine was not saved for restore: %@",
+                                         table: "SessionRegistration", bundle: .localizedModule), reason)
+        }
+        return String(format: String(localized: "sessionRegistration.notSaved",
+                                     defaultValue: "%1$@ was not saved for restore: %2$@",
+                                     table: "SessionRegistration", bundle: .localizedModule), machine, reason)
+    }
+>>>>>>> Stashed changes
 }
 
 /// What the app sends for one session (`put-session`): its name, sorted capabilities and transport.

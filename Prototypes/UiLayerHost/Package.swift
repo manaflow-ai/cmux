@@ -14,8 +14,11 @@ let package = Package(
         // A heavy module's scene host, built only when a push touches its module (ui-preview-worker.py
         // HEAVY_SCENES), so a leaf change never waits on it.
         .executable(name: "cmux-ui-home", targets: ["UiHomeHost"]),
+<<<<<<< Updated upstream
         .executable(name: "cmux-ui-settings", targets: ["UiSettingsHost"]),
         .executable(name: "cmux-ui-cloud", targets: ["UiCloudHost"]),
+=======
+>>>>>>> Stashed changes
     ],
     dependencies: [
         .package(path: "../../Packages/macOS/CmuxNext"),
@@ -41,6 +44,7 @@ let package = Package(
             ],
             path: "Sources/UiHomeHost"
         ),
+<<<<<<< Updated upstream
         .executableTarget(
             name: "UiSettingsHost",
             dependencies: [
@@ -57,6 +61,8 @@ let package = Package(
             ],
             path: "Sources/UiCloudHost"
         ),
+=======
+>>>>>>> Stashed changes
         .executableTarget(name: "UiLayerSourceWatcher", path: "Sources/UiLayerSourceWatcher"),
         .testTarget(name: "UiLayerHostTests", dependencies: ["UiLayerHost", "UiShellShootKit"]),
     ]

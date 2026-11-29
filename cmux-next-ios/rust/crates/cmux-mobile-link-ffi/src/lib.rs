@@ -9,7 +9,11 @@ use std::time::Duration;
 
 use cmux_mobile_link::api::ApiClient;
 use cmux_mobile_link::api::{HttpClient, IceCache, IceServer};
+<<<<<<< Updated upstream
 use cmux_mobile_link::link::ChannelSender;
+=======
+use cmux_mobile_link::link::{ChannelReceiver, ChannelSender};
+>>>>>>> Stashed changes
 use cmux_mobile_link::signaling::{AfterNetworkChange, after_network_change};
 use cmux_mobile_link::viewport::{PhoneViewport, ViewportReceiver};
 use cmux_mobile_link::{
@@ -30,7 +34,10 @@ mod cmux_link;
 mod composer_outbox;
 mod feed_list_edit;
 mod follow_camera;
+<<<<<<< Updated upstream
 mod harness_tuck;
+=======
+>>>>>>> Stashed changes
 mod lan;
 mod last_place;
 mod link_progress;
@@ -54,7 +61,10 @@ mod terminal_fit;
 mod terminal_prediction;
 mod terminal_projection;
 mod terminal_sizing_view;
+<<<<<<< Updated upstream
 mod terminal_stream;
+=======
+>>>>>>> Stashed changes
 mod vault;
 mod vnc;
 mod window_layout;
@@ -121,7 +131,10 @@ pub use terminal_fit::{
 };
 pub use terminal_prediction::{PredictedGlyph, PredictionLayout, TerminalPrediction};
 pub use terminal_projection::{ProjectionSegment, ProjectionStats, TerminalProjection};
+<<<<<<< Updated upstream
 pub use terminal_stream::{TerminalStreamFacts, TerminalStreamPlan, terminal_stream_plan};
+=======
+>>>>>>> Stashed changes
 pub use vnc::{VncJsonError, vnc_json};
 pub use window_layout::{WindowLayout, overview_columns, window_layout};
 pub use workspace_arrangement::{

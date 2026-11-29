@@ -73,10 +73,15 @@ public nonisolated struct ChiefBackend: Hashable, Sendable, Identifiable {
     /// (``Swift/String/chiefHarnessName``: `claude-cr` → "Claude (CodeRouter)"), never the raw id.
     /// Rust's `chief_settings.backendTitle`.
     public static func title(for id: String) -> String {
+<<<<<<< Updated upstream
         titles.value(HomeRuleLanguageKey(id)) {
             (try? HomeRules.call("chief_settings.backendTitle", ChiefNameRequest(id: id, strings: .official)))
                 ?? ChiefBackend(id: id)?.title ?? id.chiefHarnessName
         }
+=======
+        (try? HomeRules.call("chief_settings.backendTitle", ChiefNameRequest(id: id, strings: .official)))
+            ?? ChiefBackend(id: id)?.title ?? id.chiefHarnessName
+>>>>>>> Stashed changes
     }
 
     /// `title(for:)` and `badge(for:)` by harness and app language (the rules read `.official`'s
@@ -88,9 +93,17 @@ public nonisolated struct ChiefBackend: Hashable, Sendable, Identifiable {
     /// the default engine (no choice, `default`, or a Claude route such as `claude-cr`),
     /// else the engine's name (an unknown id made readable). Rust's `chief_settings.backendBadge`.
     public static func badge(for harness: String?) -> String? {
+<<<<<<< Updated upstream
         badges.value(HomeRuleLanguageKey(harness)) {
             let badge: String?? = try? HomeRules.call("chief_settings.backendBadge", BadgeRequest(harness: harness, strings: .official))
             return badge ?? nil
+=======
+        do {
+            let badge: String? = try HomeRules.call("chief_settings.backendBadge", BadgeRequest(harness: harness, strings: .official))
+            return badge
+        } catch {
+            return nil
+>>>>>>> Stashed changes
         }
     }
 

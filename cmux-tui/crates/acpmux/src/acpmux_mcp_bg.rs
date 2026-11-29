@@ -206,6 +206,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
             structured.set("summary", json!(line));
             structured.set("status", json!(status));
             let mut text = format!("{line}\n{}", summary(name, &structured)).trim_end().to_owned();
+<<<<<<< ours
             if let Some(note) = &note {
                 text = format!("{note}\n{text}");
                 structured.set("redirectedFrom", json!("run_wait"));
@@ -221,6 +222,15 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                 structured.set("droppedStage", json!(stage));
                 structured.set("commandAsGiven", json!(given));
             }
+=======
+            if let Some(note) = &note {
+                text = format!("{note}\n{text}");
+                structured.set("redirectedFrom", json!("run_wait"));
+            }
+            if let Some((bound, waited)) = &waited {
+                structured.set("wait", bound.view(*waited));
+            }
+>>>>>>> theirs
             if by_subagent && name == "bg_start" && structured.get("notify") == Some(&json!(true)) {
                 text.push_str(&format!("\n{SUBAGENT_END}"));
                 // Claude Code shows the structured result, not the text, when there is one.
@@ -593,6 +603,7 @@ fn truncating_stage(stage: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+<<<<<<< ours
     /// A trailing `| tail -40` or pager is dropped and named: on a background task it holds back
     /// every line until the command exits, so `bg_output` shows an empty log while it runs (proof,
     /// 2026-11-22: a 20 s command printing a line a second, read 8 s in, was 0 bytes through
@@ -739,6 +750,70 @@ mod tests {
         assert_eq!(read["totalBytes"], json!(0), "a read says how much output there is");
     }
 
+=======
+    /// A result carries the bytes once and the caller's own command only as far as it names the
+    /// task: no base64 copy of `text`, and a long command cut (measured waste in `trim_echo`).
+    #[test]
+    fn a_result_echoes_neither_the_bytes_twice_nor_a_whole_command() {
+        let long = format!("cargo test {}", "x".repeat(4000));
+        let mut r = json!({"id": "bg-1", "command": long, "state": "exited",
+            "text": "out\n", "data": "b3V0Cg==", "totalBytes": 4});
+        trim_echo("bg_output", &mut r);
+        assert_eq!(r.get("data"), None, "text already carries those bytes");
+        let kept = r["command"].as_str().unwrap();
+        assert!(kept.chars().count() <= CMD_KEPT, "{} chars", kept.chars().count());
+        assert!(kept.starts_with("cargo test x") && kept.ends_with('\u{2026}'));
+        assert!(r["commandCut"].as_str().unwrap().contains("full: true"));
+        // A command short enough to read back is left byte-identical: after a start that failed,
+        // reading it is how one checks what was stored.
+        let mut short = json!({"id": "bg-2", "command": "ls  -l\n", "text": "", "data": ""});
+        trim_echo("bg_output", &mut short);
+        assert_eq!(short["command"], json!("ls  -l\n"));
+        assert_eq!(short.get("commandCut"), None);
+        // The text line cuts it too, so one result never carries the command twice whole.
+        let line = task_line(&json!({"id": "bg-1", "state": "exited", "exitCode": 0,
+            "description": "a long one", "command": long, "tail": "out"}));
+        assert!(line.chars().count() < 200, "{line}");
+        assert!(line.contains("a long one: cargo test x") && line.contains('\u{2026}'));
+    }
+
+    /// A start's answer carries what the caller cannot know yet — the task's id, its pid, that
+    /// it is running — and none of the words the caller itself just wrote. Reading a task back
+    /// by id still answers with its command, for a caller that no longer has it in hand.
+    #[test]
+    fn a_start_receipt_echoes_none_of_the_callers_own_words() {
+        let as_the_daemon_answers = || {
+            json!({"id": "bg-1", "sessionId": "00000000-0000-4000-8000-000000000001",
+                "command": "cargo test -p acpmux", "cwd": "/tmp/checkout",
+                "description": "run the suite", "state": "running", "pid": 1234,
+                "startedAt": 1_795_506_015_665_i64, "notify": true, "endedAt": null,
+                "exitCode": null, "signal": null, "outputError": null, "startedBy": null,
+                "keptFromByte": 0, "resultLine": false, "tail": "", "totalBytes": 0})
+        };
+        let mut start = as_the_daemon_answers();
+        trim_echo("bg_start", &mut start);
+        let o = start.as_object().unwrap();
+        for key in ["command", "description", "sessionId", "cwd", "notify"] {
+            assert!(!o.contains_key(key), "{key} is read back to its own author: {start}");
+        }
+        for key in ["id", "pid", "state", "startedAt"] {
+            assert!(o.contains_key(key), "{key} was dropped: {start}");
+        }
+        let before = as_the_daemon_answers().to_string().len();
+        assert!(start.to_string().len() * 2 < before, "{start} of {before} bytes");
+        // A read of a task by id is not the turn that started it: the command comes back.
+        let mut read = as_the_daemon_answers();
+        trim_echo("bg_output", &mut read);
+        assert_eq!(read["command"], json!("cargo test -p acpmux"));
+        assert_eq!(read["description"], json!("run the suite"));
+        assert!(read.get("sessionId").is_none(), "still this chat's own id");
+        for key in ["endedAt", "exitCode", "keptFromByte", "resultLine", "tail"] {
+            assert!(read.get(key).is_none(), "{key} carries only its default: {read}");
+        }
+        assert_eq!(read["totalBytes"], json!(0), "a read says how much output there is");
+    }
+
+>>>>>>> theirs
     /// A list's outcome counts its tasks by status; the list runs while any task runs.
     #[test]
     fn a_lists_outcome_counts_its_tasks() {

@@ -47,7 +47,11 @@ extension UpdaterService {
             actions = [.install]
             // "What's in this build" (the popover's ``BuildPullRequests``): the staged span's PRs by area.
             if let prs = stagedPullRequests, !prs.isEmpty,
+<<<<<<< Updated upstream
                case .object(var members)? = UpdaterStrings.pullRequestsJSON(prs) {
+=======
+               case .object(var members)? = try? JSONValue.parse(JSONEncoder().encode(prs)) {
+>>>>>>> Stashed changes
                 members["title"] = .string(UpdaterStrings.pullRequestsTitle)
                 members["other"] = .string(UpdaterStrings.pullRequestsOther)
                 json["prs"] = .object(members)

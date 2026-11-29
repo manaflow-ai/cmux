@@ -45,6 +45,7 @@ _DECLARATION = re.compile(
     r"(?:struct|enum|class|actor|protocol|typealias)\s+(\w+)",
     re.M,
 )
+<<<<<<< Updated upstream
 
 
 def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -55,6 +56,8 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     if repeated:
         raise BindingError(f"an object repeats the key(s) {', '.join(repeated)}; merge them into one")
     return dict(pairs)
+=======
+>>>>>>> Stashed changes
 
 
 def load_bindings(path: Path) -> dict[str, Any]:

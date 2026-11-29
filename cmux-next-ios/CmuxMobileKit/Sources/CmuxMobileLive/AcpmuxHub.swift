@@ -2,9 +2,12 @@ import CmuxAgentQuestion
 import CmuxConnectivityTelemetry
 import CmuxMobileAgentChat
 import CmuxMobileArtifacts
+<<<<<<< Updated upstream
 #if os(iOS)
 import CmuxMobileDesign
 #endif
+=======
+>>>>>>> Stashed changes
 #if canImport(CmuxMobileLinkFFI)
 import CmuxMobileLinkFFI
 #endif
@@ -818,9 +821,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var readers = 0
     fileprivate var replay = AcpmuxReplay<AgentSessionEvent>(limit: AcpmuxSessionSource.replayEventLimit)
     private var lastSeq = 0
+<<<<<<< Updated upstream
     /// The chat keeps the name its chat showed (acpmux titles.rs `KEPT`, a fork's title): its agent's own
     /// title events never rename it here, as acpmux never takes them for it.
     private var keepsName = false
+=======
+>>>>>>> Stashed changes
     /// The `timeBreakdownVersion` of the last attach reply: sent back on the next attach, so a
     /// reopen with nothing new is not sent the chat's whole `timeBreakdown` again (cmux-tui
     /// acpmux `server/requests/time_breakdown_gate.rs`). The phone does not read the breakdown.
@@ -3160,7 +3166,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         if let detail = result["session"], let session = AcpmuxSession(detail) {
             summary.status = session.summaryStatus
+<<<<<<< Updated upstream
             keepsName = session.titleSource == "kept"
+=======
+>>>>>>> Stashed changes
             if let name = session.shownName { summary.name = name }
             // The chat's real name (never its prompt) for the header and the composer.
             if let name = session.chatName { emit(.update(.sessionInfo(title: name))) }

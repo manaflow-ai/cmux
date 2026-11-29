@@ -59,7 +59,11 @@ struct PageFactory {
         return page
     }
 
+<<<<<<< Updated upstream
     /// The Feed page (plans/cmux-next/feed-page.md) on `route` (`#/needs-you` for Chief Home, `#/inbox` for the Feed top page); nil only when the page resources
+=======
+    /// The Feed page (plans/cmux-next/feed-page.md) on `route` (`#/needs-you`, the only route the app opens now); nil only when the page resources
+>>>>>>> Stashed changes
     /// are missing. `cmux.feed.` goes to the daemon's feed client through the page relay, `cmux.app.` runs the page's actions (open an item, a
     /// GitHub action, Settings), `cmux.settings.hub.` (with Chief's `hub`) its integrations hub approval cards.
     func feedWebPage(route: String, hub: SettingsIntegrationsHub? = nil) -> PageWebView? {
@@ -114,7 +118,11 @@ struct PageFactory {
         let native = AppPageNativeProvider(services: services, page: .cloud)
         let cloud = Self.cloudProvider(cloud: services.cloud)
         native.forward = { op, params, context in try await cloud.call(op, params: params, context: context) }
+<<<<<<< Updated upstream
         let routes = [PageRoute(prefix: "cmux.cloud.", provider: cloud), PageRoute(prefix: "cmux.app.", provider: native), PageRoute(prefix: BillingStatusPageProvider.op, provider: BillingStatusPageProvider { [weak services] in services?.cloud.isSignedIn == true ? services?.accounts.billingClient : nil })]
+=======
+        let routes = [PageRoute(prefix: "cmux.cloud.", provider: cloud), PageRoute(prefix: "cmux.app.", provider: native), PageRoute(prefix: BillingStatusPageProvider.op, provider: BillingStatusPageProvider { [weak services] in services?.cloud.isSignedIn == true ? services?.accounts.client : nil })]
+>>>>>>> Stashed changes
         let attributes = ["cloud-machines-layout": PageTunables.cloudMachinesLayout.value.rawValue]
         let page = services.pageHostPool.claim(.cloud, routes: routes,
                                                documentAttributes: attributes,

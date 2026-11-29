@@ -27,6 +27,7 @@ public enum ActionTargetVisibility {
         ActionTargetTitles.setPaletteReason(id, in: registry) { quiet(ActionInvocation()) }
     }
 
+<<<<<<< Updated upstream
     /// Shows `shown`'s row in a target's context menu while `when` holds and `other`'s otherwise, so a
     /// pair placed side by side reads as one row (the workspace row's Mark as Read or Mark as Unread by
     /// its unread dot, #44931; `ContextMenuEssentials.exclusiveRows`). The palette, the CLI and MCP keep both.
@@ -38,6 +39,8 @@ public enum ActionTargetVisibility {
         hide(other, in: registry, when: quiet)
     }
 
+=======
+>>>>>>> Stashed changes
     /// Leaves a bound action out of every menu, the menu bar's and the right-click ones, while `hidden`
     /// returns true; the palette, keys, the CLI and MCP keep offering it (the space rows while the person
     /// has one space). Read each time a menu is built or opens, so a change shows at the next look.

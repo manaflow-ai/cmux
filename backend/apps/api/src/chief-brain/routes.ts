@@ -324,6 +324,7 @@ const handleGithub = async (request: Request, env: Env, agent: string): Promise<
   const message = String((r.json as { error?: unknown } | null)?.error ?? "the GitHub call failed")
   return fail({ status: r.status, code: r.status === 503 ? "unavailable" : r.status === 400 ? "validation.invalid" : "upstream", message })
 }
+<<<<<<< ours
 
 /**
  * The Chief's computer for its owner only (cmux issue 31488): a session of the chief's owner, or an install whose
@@ -389,3 +390,70 @@ const handleComputerControl = async (request: Request, env: Env, agent: string, 
   if (r.status === 200) return ok({ done: r.done, control: r.control })
   return fail({ status: r.status, code: r.code, message: r.error, ...(r.state ? { extra: { state: r.state } } : {}) })
 }
+=======
+
+/**
+ * The Chief's computer for its owner only (cmux issue 31488): a session of the chief's owner, or an install whose
+ * grant covers mutate-own; never a member, never the Chief's own token. Read only: nothing here starts, wakes or
+ * drives the VM, and no Freestyle key or token leaves the Worker.
+ */
+const computerPlanRefused = () => fail({ status: 403, code: "cloud.plan.required", message: "a Chief's computer needs cmux NEXT Plus, Pro or Max", extra: { details: planRequiredDetails() } })
+
+const handleComputer = async (request: Request, env: Env, agent: string, path: "computer" | "computer/screen"): Promise<Response> => {
+  if (request.method !== "GET") return fail({ status: 405, code: "method_not_allowed", message: "GET" })
+  const caller = await callerOf(request, env, "read")
+  if ("status" in caller) return fail(caller)
+  const p = caller.principal
+  if (p.kind !== "session" && !(p.grant_classes ?? []).includes("mutate-own")) return fail({ status: 403, code: "auth.forbidden", message: "grant does not cover mutate-own" })
+  // One answer for a Chief that does not exist and one the caller does not own: no existence probe.
+  if (!(await chiefOwnedBy(env, agent, p))) return fail({ status: 404, code: "not_found", message: "no such chief" })
+  const sandboxes = sandboxesOf(env, agent)
+  if (path === "computer") return ok(await sandboxes.ccComputerStatus(agent, p.user!))
+  if (!(await sandboxes.ccComputerEntitled(p.user!))) return computerPlanRefused()
+  const shot = await sandboxes.ccComputerScreen(agent)
+  if (shot.status !== 200) return fail({ status: shot.status, code: shot.status === 409 ? "computer.asleep" : shot.status === 404 ? "not_found" : "computer.unreachable", message: shot.error, ...(shot.state ? { extra: { state: shot.state } } : {}) })
+  const bytes = Uint8Array.from(atob(shot.image), (c) => c.charCodeAt(0))
+  return new Response(bytes, { headers: { "content-type": "image/jpeg", ...NO_STORE } })
+}
+
+/**
+ * The person drives the Chief's computer (the control lease, sandbox-computer.ts): take over, hand back, and input
+ * while they hold it. Only the owner's own signed-in session: an install grant (a Mac or a Chief acting with
+ * mutate-own) is refused with computer.user_origin_required, so a Chief can never take its own computer from the
+ * person or type as them. Anyone who is not the owner gets the same 404 as for no Chief.
+ */
+const handleComputerControl = async (request: Request, env: Env, agent: string, path: "computer/control" | "computer/input"): Promise<Response> => {
+  if (request.method !== "POST") return fail({ status: 405, code: "method_not_allowed", message: "POST" })
+  // `read` as the other owner-mutating Chief routes (brain PUT, github, peer): callerOf's risk class gates only install
+  // grants, and every install grant is refused just below; a session passes any class, so the owner check is what holds.
+  const caller = await callerOf(request, env, "read")
+  if ("status" in caller) return fail(caller)
+  const p = caller.principal
+  if (p.kind !== "session" || p.agent !== undefined) return fail({ status: 403, code: "computer.user_origin_required", message: "only the owner's signed-in session takes over or drives the Chief's computer" })
+  if (!(await chiefOwnedBy(env, agent, p))) return fail({ status: 404, code: "not_found", message: "no such chief" })
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
+  if (!body || typeof body !== "object" || Array.isArray(body)) return fail({ status: 400, code: "validation.invalid", message: "body is a JSON object" })
+  const sandboxes = sandboxesOf(env, agent)
+  // Driving the computer is for Plus, Pro and Max (sandbox-plan.ts COMPUTER_PLANS); hand_back and provision (which
+  // answers its own refusal) are not gated here.
+  if (path === "computer/control" && body.action !== "take_over" && body.action !== "hand_back" && body.action !== "provision") return fail({ status: 400, code: "validation.invalid", message: "action must be take_over, hand_back or provision" })
+  const ungated = path === "computer/control" && (body.action === "hand_back" || body.action === "provision")
+  if (!ungated && !(await sandboxes.ccComputerEntitled(p.user!))) return computerPlanRefused()
+  if (path === "computer/control") {
+    if (body.action === "provision") {
+      // A computer is a Chief sandbox at Freestyle: only where the Claude Code route is configured (vm.ts), never a
+      // deployment without its key, snapshot or switch.
+      if (!ccConfigured(env)) return fail({ status: 409, code: "computer.unavailable", message: "a Chief's computer is not available on this server" })
+      const r = await sandboxes.ccComputerProvision(agent, p.user!)
+      if (r.status === 200) return ok({ computer: r.computer })
+      if (r.status === 202) return Response.json({ ok: true, value: { provisioning: true } }, { status: 202, headers: NO_STORE })
+      return fail({ status: r.status, code: r.code, message: r.error })
+    }
+    const r = await sandboxes.ccComputerControl(agent, body.action as "take_over" | "hand_back")
+    return r.status === 200 ? ok({ control: r.control }) : fail({ status: r.status, code: r.code, message: r.error })
+  }
+  const r = await sandboxes.ccComputerInput(agent, body)
+  if (r.status === 200) return ok({ done: r.done, control: r.control })
+  return fail({ status: r.status, code: r.code, message: r.error, ...(r.state ? { extra: { state: r.state } } : {}) })
+}
+>>>>>>> theirs

@@ -63,6 +63,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
+<<<<<<< ours
 #[path = "session_move_hub.rs"]
 mod hub;
 pub(crate) use hub::move_out;
@@ -329,6 +330,269 @@ async fn settle_arrivals(observer: &Client, outcomes: &mut [Outcome]) {
     }
 }
 
+=======
+#[path = "session_move_hub.rs"]
+mod hub;
+pub(crate) use hub::move_out;
+#[path = "session_move_link.rs"]
+mod link;
+
+#[path = "session_move_interrupts.rs"]
+mod interrupts;
+#[path = "session_move_preflight.rs"]
+mod preflight;
+use link::SLOW_COPY;
+#[path = "session_move_files.rs"]
+mod files;
+#[path = "session_move_snapshot.rs"]
+pub(crate) mod snapshot;
+#[path = "session_move_target_ask.rs"]
+mod target_ask;
+
+/// `--timeout`'s default: the longest an `--after-turn` move waits for the running turn.
+pub(crate) const DEFAULT_TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// How often a move that waits on something says what (`waiting`).
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `fut`, with a line on stderr every [`PROGRESS_EVERY`] while it runs naming the chat and the
+/// step it waits on: no step of a move is silent for longer (a `--cwd --after-turn` move once
+/// sat 12 minutes with no output).
+async fn waiting<T>(chat: &str, step: &str, fut: impl std::future::Future<Output = T>) -> T {
+    progress_every(PROGRESS_EVERY, fut, |secs| eprintln!("{}", progress_line(chat, step, secs)))
+        .await
+}
+
+/// `move: CHAT: STEP (Ns so far)`.
+fn progress_line(chat: &str, step: &str, secs: u64) -> String {
+    format!("move: {chat}: {step} ({secs}s so far)")
+}
+
+/// Runs `fut`, calling `tick` with the whole seconds waited every `every` until it ends.
+async fn progress_every<T>(
+    every: std::time::Duration,
+    fut: impl std::future::Future<Output = T>,
+    mut tick: impl FnMut(u64),
+) -> T {
+    tokio::pin!(fut);
+    let start = tokio::time::Instant::now();
+    let mut ticks = tokio::time::interval_at(start + every, every);
+    loop {
+        tokio::select! {
+            out = &mut fut => return out,
+            _ = ticks.tick() => tick(start.elapsed().as_secs()),
+        }
+    }
+}
+
+/// How much longer than `--timeout` this client waits for the daemon's own bounded wait to
+/// answer before it gives up itself (a daemon too old to read the bound waits 15 minutes).
+const TURN_TIMEOUT_SLACK: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// [`super::transfer::begin_move`] for the chat `name`, every wait said: with `--after-turn`,
+/// a line every 5 s naming the turn it waits for, and an end at `args.turn_timeout` that names
+/// the chat and the step.
+async fn begin_waiting(
+    src: &mut MoveEnd<'_>,
+    id: &str,
+    name: &str,
+    watch: Option<Value>,
+    args: &MoveArgs,
+    staged: Option<&super::transfer::Staged>,
+) -> Result<super::transfer::Begun> {
+    // Neither flag: a running turn moves with the chat, between its tool calls.
+    if !args.interrupt && !args.after_turn {
+        let live =
+            super::transfer::begin_move_live(src, id, watch, super::transfer::TOOL_WAIT, staged);
+        return waiting(name, "freezing the chat for its move", live).await;
+    }
+    let running = (args.interrupt, args.after_turn);
+    let bound = args.after_turn.then_some(args.turn_timeout);
+    let begin = super::transfer::begin_staged(src, id, watch, running, staged, bound);
+    let Some(bound) = bound else {
+        return waiting(name, "freezing the chat for its move", begin).await;
+    };
+    let step = format!("waiting for its running turn to end (at most {}s)", bound.as_secs());
+    match tokio::time::timeout(bound + TURN_TIMEOUT_SLACK, waiting(name, &step, begin)).await {
+        Ok(Ok(begun)) => Ok(begun),
+        // The daemon's own bound (`hub/transfer_out.rs` `transfer_begin`) ended the wait.
+        Ok(Err(e)) if format!("{e:#}").contains("did not end within") => {
+            Err(e.context(after_turn_failed(name, bound)))
+        }
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(anyhow!("{}", after_turn_failed(name, bound))),
+    }
+}
+
+/// What an `--after-turn` move that ended without the turn says: the chat, the step, the bound.
+fn after_turn_failed(name: &str, bound: std::time::Duration) -> String {
+    format!(
+        "{name}: step `wait for the running turn` gave up: its turn did not end within {}s \
+         (--timeout); nothing moved. Try again later, raise --timeout, or pass --interrupt",
+        bound.as_secs()
+    )
+}
+
+/// How long a move waits, after its commit, for this machine to list the chat reachable on the
+/// target (`await_arrival`), and how often it asks. The row is there within a poll or two of
+/// the commit while the link is up; the bound is for a link on its way back (connecting,
+/// reconnecting, degraded). A link that is offline (never reached and its attempts failed,
+/// removed, or its token refused) ends the wait at once (`link_gone`): no row comes from it
+/// within the bound, and waiting it out cost every such move the whole 5 s.
+const ARRIVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const ARRIVAL_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The key this machine lists the moved chat `there` under once it runs on `target`
+/// (`Hub::rows_by_key`): `TARGET/ID`, the peer's mirrored row, or the bare id when the target
+/// is this machine (`--from` a peer to here). Never the bare id for a peer: a move keeps the
+/// chat's id, so that names the closed row the source keeps, which no wait turns into a peer's.
+fn arrival_key(target: &Target, there: &str) -> String {
+    if target.ssh.is_empty() { there.to_owned() } else { format!("{}/{there}", target.name) }
+}
+
+/// Whether `reply` (`_acpmux/info` with `sessionIds`, `row: true`) lists the moved chat `id` as
+/// a reachable row of a peer: a peer's row, not a last-known copy (`stale`), its link up
+/// (`peerState` connected or degraded, as `ls` reads it, `cli/ls_table.rs`). `Err`: why not yet.
+fn arrived(reply: &Value, id: &str) -> Result<(), String> {
+    let rows = reply.get("rows").and_then(Value::as_array).into_iter().flatten();
+    let mut why = "not listed here yet".to_owned();
+    for row in rows
+        .filter(|r| r.is_object())
+        .filter(|r| r.get("sessionId").and_then(Value::as_str).is_none_or(|s| s == id))
+    {
+        let state = row.get("peerState").and_then(Value::as_str);
+        if row.get("peer").and_then(Value::as_str).is_none_or(str::is_empty) {
+            if row.get("status").and_then(Value::as_str) != Some("closed") {
+                return Ok(());
+            }
+            why = "listed here as closed".to_owned();
+        } else if row.get("stale").and_then(Value::as_bool) == Some(true) {
+            why = format!("listed as its last-known copy (peer {})", state.unwrap_or("down"));
+        } else if let Some(s) = state.filter(|s| !matches!(*s, "connected" | "degraded")) {
+            why = format!("peer {s}");
+        } else {
+            return Ok(());
+        }
+    }
+    Err(why)
+}
+
+/// Why the peer `name` in a `_acpmux/peers` answer will not list a moved chat within the
+/// arrival bound: its link is offline (never reached and its attempts failed, or removed), or
+/// a person must act (its token refused, the peer too old). None while it is up or on its way.
+fn link_gone(peers: &Value, name: &str) -> Option<String> {
+    let peer = peers
+        .get("peers")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|p| p.get("name").and_then(Value::as_str) == Some(name))?;
+    let link = peer.get("link").or_else(|| peer.get("state")).and_then(Value::as_str)?;
+    if !matches!(link, "offline" | "authFailed" | "updateRequired") {
+        return None;
+    }
+    Some(match peer.get("error").and_then(Value::as_str) {
+        Some(error) => format!("peer {link}: {error}"),
+        None => format!("peer {link}"),
+    })
+}
+
+/// Waits, at most `bound`, asking every `poll` (one request for all still waited on), until
+/// `observer` lists every moved chat in `there` as reachable on its new machine (`arrived`): a move
+/// that ends before then leaves `ls` showing it unknown, its peer reconnecting, though it runs
+/// there. One wait for all the chats of a move, not one per chat. Returns the ids not listed by
+/// the bound, each with why.
+async fn await_arrival(
+    observer: &Client,
+    entries: &[(String, String)],
+    bound: std::time::Duration,
+    poll: std::time::Duration,
+) -> Vec<(String, String)> {
+    let deadline = tokio::time::Instant::now() + bound;
+    let mut left = entries.to_vec();
+    // Chats already named late because their peer link is offline.
+    let mut done: Vec<(String, String)> = Vec::new();
+    loop {
+        let keys: Vec<&str> = left.iter().map(|(key, _)| key.as_str()).collect();
+        let reply = observer
+            .request(method::MUX_INFO, json!({"sessionIds": keys, "row": true}))
+            .await
+            .map_err(|e| format!("{e:#}"));
+        let mut late = Vec::new();
+        for (key, id) in &left {
+            let why = match &reply {
+                Ok(r) => arrived(r, id).err(),
+                Err(e) => Some(e.clone()),
+            };
+            if let Some(why) = why {
+                late.push((key.clone(), id.clone(), why));
+            }
+        }
+        if late.is_empty() || tokio::time::Instant::now() + poll > deadline {
+            return done
+                .into_iter()
+                .chain(late.into_iter().map(|(_, id, why)| (id, why)))
+                .collect();
+        }
+        // A chat whose peer link is offline is not coming within the bound: name it now.
+        let mut gone = Vec::new();
+        if late.iter().any(|(key, _, _)| key.contains('/'))
+            && let Ok(peers) = observer.request("_acpmux/peers", json!({})).await
+        {
+            late.retain(|(key, id, _)| {
+                let peer = key.split_once('/').map(|(peer, _)| peer);
+                match peer.and_then(|peer| link_gone(&peers, peer)) {
+                    Some(why) => {
+                        gone.push((id.clone(), why));
+                        false
+                    }
+                    None => true,
+                }
+            });
+        }
+        done.extend(gone);
+        if late.is_empty() {
+            return done;
+        }
+        left = late.into_iter().map(|(key, id, _)| (key, id)).collect();
+        tokio::time::sleep(poll).await;
+    }
+}
+
+/// After the moves: done only once this machine lists each moved chat where it went,
+/// reachable, else `ls` right after shows it unknown, its peer reconnecting (item D). One wait
+/// for them all; a chat still not listed at the bound is named, and still moved.
+async fn settle_arrivals(observer: &Client, outcomes: &mut [Outcome]) {
+    let there: Vec<(String, String)> = outcomes
+        .iter()
+        .filter(|o| o.moved)
+        .filter_map(|o| Some((o.arrival_key.clone()?, o.there.clone()?)))
+        .collect();
+    let who = match there.as_slice() {
+        [] => return,
+        [(_, id)] => outcomes
+            .iter()
+            .find(|o| o.there.as_deref() == Some(id.as_str()))
+            .map_or_else(|| id.clone(), |o| o.name.clone()),
+        many => format!("{} chats", many.len()),
+    };
+    let step = "waiting until this machine lists it reachable where it went";
+    let late =
+        waiting(&who, step, await_arrival(observer, &there, ARRIVAL_WAIT, ARRIVAL_POLL)).await;
+    for o in outcomes.iter_mut().filter(|o| o.moved && o.arrival_key.is_some()) {
+        let why = late.iter().find(|(id, _)| o.there.as_deref() == Some(id.as_str()));
+        o.reachable = Some(why.is_none());
+        if let Some((_, why)) = why {
+            eprintln!(
+                "move: {}: moved to {}, but this machine does not list it reachable there \
+                 ({why}); it runs there, and `acpmux ls` shows it once the link is up",
+                o.name,
+                o.host.as_deref().unwrap_or("?"),
+            );
+        }
+    }
+}
+
+>>>>>>> theirs
 pub(crate) struct MoveArgs {
     pub sessions: Vec<String>,
     pub host: String,
@@ -513,10 +777,57 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
             || args.leave_dirty
             || args.host == "auto")
     {
+<<<<<<< ours
         bail!(
             "a move from a hub machine needs a named target or local and supports --after-turn, --interrupt and --timeout"
         );
     }
+    let drive_here = holders.iter().any(Option::is_none);
+    if drive_here && matches!(source, Source::Here) && names_here(&args.host, &here) {
+        bail!("the chats are on this machine already: name another machine");
+=======
+        bail!(
+            "a move from a hub machine needs a named target or local and supports --after-turn, --interrupt and --timeout"
+        );
+>>>>>>> theirs
+    }
+<<<<<<< ours
+    let hub_target = if drive_here
+        && matches!(source, Source::Here)
+        && args.host != "auto"
+        && peer_ssh(&peers, &args.host).is_none()
+    {
+        if args.carry_changes {
+            bail!("--carry-changes does not go through the team hub yet: commit, or --leave-dirty");
+        }
+        // The hub's own reason goes in the message: "not listed" and "not read yet" need
+        // different next steps, and `{}` of a context shows only the outer line.
+        Some(hub::resolve(&src, &args.host).await.map_err(|e| {
+            anyhow!(
+                "{} is neither an ssh peer of this daemon nor a machine the team hub lists ({e:#})",
+                args.host
+            )
+        })?)
+    } else {
+        None
+    };
+    let mut targets = if drive_here && hub_target.is_none() {
+        let here_target = match &source {
+            Source::Peer { .. } if names_here(&args.host, &here) => Some(Target {
+                name: here.clone(),
+                ssh: String::new(),
+                probed: Some(local_daemon()?),
+            }),
+            _ => None,
+        };
+        let mut targets = Targets::with_here(&args.host, &peers, here_target)?;
+        targets.observer = Some(local.clone());
+        targets.exclude_source(&source, crate::placement::load_registry().as_ref())?;
+        Some(targets)
+    } else {
+        None
+    };
+=======
     let drive_here = holders.iter().any(Option::is_none);
     if drive_here && matches!(source, Source::Here) && names_here(&args.host, &here) {
         bail!("the chats are on this machine already: name another machine");
@@ -556,6 +867,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     } else {
         None
     };
+>>>>>>> theirs
     let mut outcomes = Vec::new();
     let mut rows = Vec::new();
     let mut hub_outcomes = Vec::new();
@@ -1061,6 +1373,7 @@ async fn move_steps(
     let record = match prepared {
         Ok(record) => record,
         Err(e) => {
+<<<<<<< ours
             super::transfer::abort_move(&mut src_end, &id, &begun).await;
             return Err(e);
         }
@@ -1090,9 +1403,39 @@ async fn move_steps(
         Ok(moved) => moved,
         Err(e) => {
             dst_end.close().await;
+=======
+            super::transfer::abort_move(&mut src_end, &id, &begun).await;
+>>>>>>> theirs
             return Err(e);
         }
     };
+<<<<<<< ours
+=======
+    let there = record.get("cwd").and_then(Value::as_str).map(str::to_owned);
+    let finished = waiting(
+        &name,
+        "copying the chat to the target",
+        super::transfer::finish_move(
+            &mut src_end,
+            &mut dst_end,
+            &dst_init,
+            &id,
+            &begun,
+            there,
+            None,
+            record,
+        ),
+    )
+    .await;
+    src_end.close().await;
+    let moved = match finished {
+        Ok(moved) => moved,
+        Err(e) => {
+            dst_end.close().await;
+            return Err(e);
+        }
+    };
+>>>>>>> theirs
     targets.placed(&target.name);
     o.moved = true;
     o.there = moved.get("sessionId").and_then(Value::as_str).map(str::to_owned);
@@ -1120,9 +1463,15 @@ async fn move_steps(
     Ok(())
 }
 
+<<<<<<< ours
 /// The frozen chat's folder made on the target: the checkout read again (it may have changed
 /// before the freeze), its branch pushed, the folder made there. Returns the move's record
 /// (`movedTo`) and whether the folder there is the chat's own (`plan::same_folder`). The client of the target's daemon is `target_ask::open`'s, from before the freeze.
+=======
+/// The frozen chat's folder made on the target: the checkout read again (it may have changed
+/// before the freeze), its branch pushed, the folder made there. Returns the move's record
+/// (`movedTo`). The client of the target's daemon is `target_ask::open`'s, from before the freeze.
+>>>>>>> theirs
 async fn prepare(
     cwd: &Path,
     home: &Path,
@@ -1131,7 +1480,11 @@ async fn prepare(
     args: &MoveArgs,
     source: &Source,
     o: &mut Outcome,
+<<<<<<< ours
 ) -> Result<(Value, bool)> {
+=======
+) -> Result<Value> {
+>>>>>>> theirs
     let checkout = checkout_unless_named(cwd, args, source).await?;
     let mut folder = plan::plan_folder(
         cwd,
@@ -1144,6 +1497,7 @@ async fn prepare(
     .map_err(|e| anyhow!(e))?;
     let mut record = json!({"host": target.name});
     let mut carry = None;
+<<<<<<< ours
     let mut at = None;
     let mut bundle = None;
     let mut packed: Option<Vec<u8>> = None;
@@ -1202,6 +1556,59 @@ async fn prepare(
                     None => push_branch(&top, to, lane.as_deref()),
                     Some(ssh) => push_branch_on(ssh, &top, to, lane.as_deref()),
                 })
+=======
+    let mut at = None;
+    let mut bundle = None;
+    let mut packed: Option<Vec<u8>> = None;
+    // The commit the target's folder is made at, whether the folder has uncommitted work, and
+    // its checkout's top folder on the source.
+    let mut base: Option<(String, bool, PathBuf)> = None;
+    if let (Folder::Bundle { branch, dirty, .. }, Some(c)) = (&folder, &checkout) {
+        // No origin: the repository goes itself, read after the freeze.
+        let read = tokio::task::spawn_blocking({
+            let (top, ssh) = (c.top.clone(), source.ssh().map(str::to_owned));
+            move || read_bundle(ssh.as_deref(), &top)
+        })
+        .await??;
+        record.set("branch", json!(branch));
+        record.set("commit", json!(read.0));
+        record.set("bundled", json!(true));
+        base = Some((read.0.clone(), *dirty, c.top.clone()));
+        bundle = Some(read);
+    }
+    if let (Folder::Plain { .. }, None, None) = (&folder, &checkout, &args.cwd) {
+        // Not in a git checkout, and the folder is not named on the target: its files go too
+        // (never the home folder itself).
+        if cwd != home {
+            let read = tokio::task::spawn_blocking({
+                let (dir, ssh) = (cwd.to_path_buf(), source.ssh().map(str::to_owned));
+                move || files::pack_folder(ssh.as_deref(), &dir)
+            })
+            .await??;
+            match read {
+                files::Packed::Files(bytes) => {
+                    record.set("filesCopied", json!(bytes.len()));
+                    packed = Some(bytes);
+                }
+                files::Packed::TooBig(n) => bail!(
+                    "{} is {n} bytes packed, over the {} a move carries: pass --cwd to run the chat in a folder that is already there, or send the folder with `cmux link seed`",
+                    cwd.display(),
+                    files::MAX_BYTES
+                ),
+                files::Packed::Missing => {}
+            }
+        }
+    }
+    if let (Folder::Worktree { branch, dirty, snapshot, .. }, Some(c)) = (&folder, &checkout) {
+        // A shared branch (main, master, origin's HEAD) is never pushed: its HEAD goes under a ref
+        // of this move's own, and the target checks that commit out detached.
+        let dest = if *snapshot { snapshot_ref() } else { format!("refs/heads/{branch}") };
+        let commit = tokio::task::spawn_blocking({
+            let (top, dest, ssh) = (c.top.clone(), dest.clone(), source.ssh().map(str::to_owned));
+            move || match ssh {
+                None => push_branch(&top, &dest),
+                Some(ssh) => push_branch_on(&ssh, &top, &dest),
+>>>>>>> theirs
             }
         })
         .await??;
@@ -1269,6 +1676,7 @@ async fn prepare(
             }
         }
     })
+<<<<<<< ours
     .await;
     if let Some((dest, _, top)) = at {
         // The target has the commit (or failed to): the move's own ref is not left on origin.
@@ -1283,6 +1691,22 @@ async fn prepare(
     if let Some(carry) = carry.filter(|c| {
         !c.patch.is_empty() || !c.staged_patch.is_empty() || !c.intent_to_add.is_empty()
     }) {
+=======
+    .await;
+    if let Some((dest, _, top)) = at {
+        // The target has the commit (or failed to): the move's own ref is not left on origin.
+        let ssh = source.ssh().map(str::to_owned);
+        let _ = tokio::task::spawn_blocking(move || match ssh {
+            None => drop_ref(&top, &dest),
+            Some(ssh) => drop_ref_on(&ssh, &top, &dest),
+        })
+        .await;
+    }
+    let there = there??;
+    if let Some(carry) = carry.filter(|c| {
+        !c.patch.is_empty() || !c.staged_patch.is_empty() || !c.intent_to_add.is_empty()
+    }) {
+>>>>>>> theirs
         tokio::task::spawn_blocking({
             let (host, there) = (target.ssh.clone(), there.clone());
             move || apply_carry(&host, &there, &carry)
@@ -1291,8 +1715,12 @@ async fn prepare(
     }
     o.cwd = Some(there.clone());
     record.set("cwd", json!(there));
+<<<<<<< ours
     let same = plan::same_folder(&folder, args.cwd.is_some(), packed_files, args.carry_changes);
     Ok((record, same))
+=======
+    Ok(record)
+>>>>>>> theirs
 }
 
 /// The checkout `cwd` is in, unless `--cwd` names the folder there (no checkout is carried).
@@ -1385,6 +1813,7 @@ fn checkout_on(ssh: &str, cwd: &Path) -> Result<Option<Checkout>> {
     parse_checkout(&out.stdout)
 }
 
+<<<<<<< ours
 /// The move's git writes for the chat name its lane ([`lane_of`]); lane-gh's service identity is
 /// not the lane's, so it is dropped (as `lane_move_rescue.py` does for its push).
 fn named(command: &mut StdCommand, lane: Option<&str>) {
@@ -1405,10 +1834,18 @@ fn script_input(top: &Path, dest: &str, lane: Option<&str>) -> String {
 pub(crate) const PUSH_SCRIPT: &str = r#"read -r top; read -r dest; read -r lane || lane=""
 case "$lane" in "") ;; *[!A-Za-z0-9._-]*) exit 2;; *) LANE_GH_LANE=$lane; export LANE_GH_LANE; unset LANE_GH_SERVICE;; esac
 case "$dest" in refs/heads/*|refs/acpmux/moves/*) ;; *) exit 2;; esac
+=======
+/// The fixed script that pushes HEAD on a source machine, never forced: the checkout and the
+/// full ref it goes to (`refs/heads/BRANCH`, or a [`SNAPSHOT_REFS`] one) on stdin; prints the
+/// commit pushed.
+pub(crate) const PUSH_SCRIPT: &str = r#"read -r top; read -r dest
+case "$dest" in refs/heads/*|refs/acpmux/moves/*) ;; *) exit 2;; esac
+>>>>>>> theirs
 head=$(git -C "$top" rev-parse HEAD) || exit 2
 git -C "$top" push --quiet origin "HEAD:$dest" || exit 3
 printf '%s\n' "$head""#;
 
+<<<<<<< ours
 /// The fixed script that deletes a move's own [`SNAPSHOT_REFS`] ref on origin, best effort; its
 /// stdin as [`PUSH_SCRIPT`]'s.
 const DROP_REF_SCRIPT: &str = r#"read -r top; read -r dest; read -r lane || lane=""
@@ -1433,10 +1870,39 @@ fn drop_ref_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) {
     );
 }
 
+=======
+/// The fixed script that deletes a move's own [`SNAPSHOT_REFS`] ref on origin, best effort.
+const DROP_REF_SCRIPT: &str = r#"read -r top; read -r dest
+case "$dest" in refs/acpmux/moves/*) ;; *) exit 2;; esac
+git -C "$top" push --quiet origin ":$dest""#;
+
+/// Deletes the snapshot ref `dest` from origin, from the checkout `top` here; best effort.
+fn drop_ref(top: &Path, dest: &str) {
+    let input = format!("{}\n{dest}\n", top.display());
+    let _ = run_here(DROP_REF_SCRIPT, input.as_bytes());
+}
+
+/// [`drop_ref`] on the ssh host `ssh`.
+fn drop_ref_on(ssh: &str, top: &Path, dest: &str) {
+    let input = format!("{}\n{dest}\n", top.display());
+    let _ = crate::cli::hosts::Remote::exec(
+        &crate::cli::hosts::SshRemote(ssh),
+        DROP_REF_SCRIPT,
+        Some(input.as_bytes()),
+    );
+}
+
+>>>>>>> theirs
 /// [`push_branch`] on the ssh host `ssh`.
+<<<<<<< ours
 fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Result<String> {
     let branch = dest.strip_prefix("refs/heads/").unwrap_or(dest);
     let input = script_input(top, dest, lane);
+=======
+fn push_branch_on(ssh: &str, top: &Path, dest: &str) -> Result<String> {
+    let branch = dest.strip_prefix("refs/heads/").unwrap_or(dest);
+    let input = format!("{}\n{dest}\n", top.display());
+>>>>>>> theirs
     let out = crate::cli::hosts::Remote::exec(
         &crate::cli::hosts::SshRemote(ssh),
         PUSH_SCRIPT,
@@ -1638,17 +2104,35 @@ fn checkout_of(cwd: &Path) -> Result<Option<Checkout>> {
     Ok(Some(Checkout { top, branch, origin, dirty: !status.is_empty(), default_branch }))
 }
 
+<<<<<<< ours
 /// Pushes HEAD of `top` to the full ref `dest` on `origin` (`refs/heads/BRANCH`, or a
 /// [`SNAPSHOT_REFS`] one), never forced: a branch that moved on there refuses the move rather
 /// than losing either side. The push names the chat's lane `lane` ([`named`]). Returns the
 /// commit pushed.
 fn push_branch(top: &Path, dest: &str, lane: Option<&str>) -> Result<String> {
     let branch = dest.strip_prefix("refs/heads/").unwrap_or(dest);
+=======
+/// Pushes HEAD of `top` to the full ref `dest` on `origin` (`refs/heads/BRANCH`, or a
+/// [`SNAPSHOT_REFS`] one), never forced: a branch that moved on there refuses the move rather
+/// than losing either side. Returns the commit pushed.
+fn push_branch(top: &Path, dest: &str) -> Result<String> {
+    let branch = dest.strip_prefix("refs/heads/").unwrap_or(dest);
+>>>>>>> theirs
     let head = git(top, &["rev-parse", "HEAD"]).ok_or_else(|| anyhow!("no HEAD commit"))?;
+<<<<<<< ours
     let mut push = StdCommand::new("git");
     push.arg("-C").arg(top).args(["push", "--quiet", "origin"]).arg(format!("HEAD:{dest}"));
     named(&mut push, lane);
     let out = push.output().context("git push")?;
+=======
+    let out = StdCommand::new("git")
+        .arg("-C")
+        .arg(top)
+        .args(["push", "--quiet", "origin"])
+        .arg(format!("HEAD:{dest}"))
+        .output()
+        .context("git push")?;
+>>>>>>> theirs
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let why = push_refusal(&err);

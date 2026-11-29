@@ -56,7 +56,10 @@ public struct WorkspaceAutoNameReader {
                 terminal: @escaping @MainActor (TabModel) -> NewWorkspaceName.Tab, turns: AgentTurnStateStore = .shared,
                 hold: WorkspaceAutoNameHold, allowsLegacyDefaults: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in true },
                 homeShellTitle: @escaping @MainActor (WorkspaceModel) -> String? = { _ in nil },
+<<<<<<< Updated upstream
                 onThisMac: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in false },
+=======
+>>>>>>> Stashed changes
                 cloudStarts: AgentCloudStartTitles = AgentCloudStartTitles(),
                 shown: @escaping @MainActor (TabModel) -> TabModel? = { _ in nil }) {
         self.enabled = enabled

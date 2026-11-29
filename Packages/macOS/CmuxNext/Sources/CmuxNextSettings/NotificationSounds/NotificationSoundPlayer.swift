@@ -17,11 +17,15 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
     private var maxSeconds: Double = 0
     private let clock: any Clock<Duration>
     private let load: Loader
+<<<<<<< Updated upstream
     private let alertSound: @MainActor () -> String?
+=======
+>>>>>>> Stashed changes
 
     /// - Parameters:
     ///   - clock: The stop deadlines' clock; tests pass their own.
     ///   - load: Makes a sound; `NSSound` by default.
+<<<<<<< Updated upstream
     ///   - alertSound: The file of the person's alert sound, which `"default"` plays when no banner
     ///     carries it; nil falls back to `NSSound.beep()`.
     public init(clock: any Clock<Duration> = ContinuousClock(),
@@ -29,6 +33,10 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
                 alertSound: @escaping @MainActor () -> String? = NotificationSoundPlayer.systemAlertSound) {
         self.clock = clock
         self.alertSound = alertSound
+=======
+    public init(clock: any Clock<Duration> = ContinuousClock(), load: @escaping Loader = NotificationSoundPlayer.nsSound) {
+        self.clock = clock
+>>>>>>> Stashed changes
         self.load = load
     }
 
@@ -58,6 +66,7 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
         }
     }
 
+<<<<<<< Updated upstream
     /// A sound still playing (or kept for its next play) follows the new master volume at once, keeping
     /// its own share of it (https://github.com/manaflow-ai/cmux/issues/66101).
     public func retune(from old: Double, to new: Double) {
@@ -67,6 +76,8 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
         }
     }
 
+=======
+>>>>>>> Stashed changes
     public func use(files: [String: URL], maxSeconds: Double) {
         if files != self.files {
             // A file replaced under the same name loads again.
@@ -83,12 +94,15 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
         return sound
     }
 
+<<<<<<< Updated upstream
     /// The person's alert sound file (System Settings > Sound > Alert sound), nil when they never
     /// picked one.
     public static func systemAlertSound() -> String? {
         UserDefaults.standard.string(forKey: "com.apple.sound.beep.sound").flatMap { $0.isEmpty ? nil : $0 }
     }
 
+=======
+>>>>>>> Stashed changes
     /// The app's loader: a kept file or a path by reference (NSSound reads the file when it plays);
     /// a name is the system's cached lookup, copied so this instance's volume never changes another
     /// player's.

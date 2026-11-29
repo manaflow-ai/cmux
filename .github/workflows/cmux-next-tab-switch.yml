@@ -39,10 +39,13 @@ name: cmux-next tab switch (advisory)
 # would start within QUEUE_WAIT_S); otherwise it records "not measured: the display queue is busy" and ends in
 # seconds, and the verdict reads not measured. An unreadable table submits anyway (fail open), and QUEUE_WAIT_S
 # bounds the wait.
+<<<<<<< Updated upstream
 # That skip left the check measuring nothing: 20 of 20 sampled frames jobs in the 25 h to 2026-11-28 09:53Z skipped
 # with 43-108 exclusive steps queued. Now a busy queue gets one detached step per WINDOW_H-hour window (the frames
 # job's env): it waits its turn on the fleet, not on this runner, and the display Mac posts its verdict as check run
 # REPORT_CHECK on the measured commit. At most 24/WINDOW_H steps a day; vars.CI_TAB_SWITCH_WINDOW_H=0 turns it off.
+=======
+>>>>>>> Stashed changes
 # In the 24 hours to 2026-11-17 08:27Z the frames job ran 354 times at p50 60.2 min: 220 "successes" were the client
 # waiting out --queue-timeout 3600 with 60 exclusive steps ahead and returning no report, and none of 354 returned
 # one. Each wait held one of its mini's two gateway tokens (glaeda docs/CMUX_MINI_RUNNER.md, gatewayRunners), which
@@ -198,7 +201,10 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BASE_SHA: ${{ needs.scope.outputs.base_sha }}
           PR: ${{ github.event.pull_request.number || 'push' }}
+<<<<<<< Updated upstream
           EVENT: ${{ github.event_name }}
+=======
+>>>>>>> Stashed changes
           FLEET_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
           # A busy display queue skipped every idle-priority run: 20 of 20 sampled frames jobs in the 25 h to
           # 2026-11-28 09:53Z read "skip: 43-108 exclusive steps queued", so nothing was ever measured. Then the
@@ -394,7 +400,11 @@ jobs:
           fi
           if [[ "$step_exit" == skipped ]]; then
             why="$(cat "$RUNNER_TEMP/tab-switch/skipped" 2>/dev/null || echo "the display queue was busy")"
+<<<<<<< Updated upstream
             unmeasured "No measurement result is available for this request: $why."
+=======
+            unmeasured "The display Macs could not start this step within the queue wait, so the frames job did not submit it: $why."
+>>>>>>> Stashed changes
           fi
           if [[ "$step_exit" == "$CANNOT_MEASURE_EXIT" ]]; then
             unmeasured "The harness could not measure on its worker (exit $step_exit, for example no Screen Recording grant): see the frames job."

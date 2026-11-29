@@ -107,7 +107,11 @@ final class SidebarBridge {
             guard let found = services?.machines.workspace(id: id.rawValue) else { return [] }
             return timelines.entries(found.0, agents: found.1.store.agents, limit: limit)
         }
+<<<<<<< Updated upstream
         container.sidebarView.tabPictures = { [weak services] in await services?.previews.previewImage(for: .init($0.rawValue), maxPixelSize: $1, prompts: true) }; container.sidebarView.tabPicturesRefreshInterval = PanePictures.isEnabled ? .seconds(1) : .seconds(3)  // #51768
+=======
+        container.sidebarView.tabPictures = { [weak services] in await services?.previews.previewImage(for: .init($0.rawValue), maxPixelSize: $1) }; container.sidebarView.tabPicturesRefreshInterval = PanePictures.isEnabled ? .seconds(1) : .seconds(3)  // #51768
+>>>>>>> Stashed changes
         // The React update surfaces: the staged card's highlights popover and the Updated card (cx-urd.61.2).
         container.sidebarView.updateSurfaces = UpdateSurfaceIslands(services: services)
         appSections?.releaseAll()
@@ -167,7 +171,10 @@ final class SidebarBridge {
         // change (new space and its rows together).
         // The band's layout comes with the rows it projects too (cx-odqn): a pinned workspace leaves the list in the turn it joins the band.
         sameTurn.observe(listsRows: true, showsFirstRunAtOnce: seededProfiles == nil, {
+<<<<<<< Updated upstream
             // bridge-ok: Chief faces are lookups (ChiefMascotPicks memo, HomeStore.chiefIDs); PerChiefPetTests times 1,100 rows.
+=======
+>>>>>>> Stashed changes
             let (listed, launching, failed) = Self.passSections(services, window: windowState, feed: feed, faces: faces, rows: feed.laneRowSource(chiefAvatar: { [weak services] in SidebarChiefAvatar(home: services?.home.chiefFace(of: $0)) }))
             // Not the creates' rows (PendingWorkspaceRows): they draw from the press (its redraws below), and a walk reads them as it shows.
             return ((PendingWorkspaceRows.shared.listing(listed, in: windowState.id, machines: machines, doc: services.sidebarDoc), services.sidebarCustomization.rowDecorations,

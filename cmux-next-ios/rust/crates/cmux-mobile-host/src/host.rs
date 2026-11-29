@@ -67,6 +67,7 @@ pub fn set_fetch_after_wake(on: bool) {
     FETCH_AFTER_WAKE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+<<<<<<< Updated upstream
 /// The timelines of this process's latest answers, newest last, so a test
 /// can read why an answer took its time from its marks (where the ICE
 /// servers came from, whether `wg-resp` waited for the STUN gather) and
@@ -90,6 +91,8 @@ pub fn answer_timeline(session_id: &str) -> Option<Timeline> {
     kept.iter().rev().find(|(id, _)| id == session_id).map(|(_, timeline)| timeline.clone())
 }
 
+=======
+>>>>>>> Stashed changes
 /// Where an answer's ICE servers came from (its timeline mark).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IceOrigin {

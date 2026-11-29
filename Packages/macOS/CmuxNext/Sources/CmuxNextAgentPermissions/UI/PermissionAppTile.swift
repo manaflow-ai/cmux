@@ -6,7 +6,11 @@ import CmuxNextDesign
 /// file URL (what System Settings' lists accept).
 final class PermissionAppTile: NSView, NSDraggingSource {
     private let appURL: URL
+<<<<<<< Updated upstream
     /// The row's icon and its drag image: Computer Use's tile for the helper, else the app's own icon.
+=======
+    /// The app's own icon, else Computer Use's (``ComputerUseAppIcon``): the row and its drag image.
+>>>>>>> Stashed changes
     private let image: NSImage
     private lazy var hover = ChromeHover(self)
 
@@ -16,7 +20,11 @@ final class PermissionAppTile: NSView, NSDraggingSource {
     ///     (``ComputerUseAppIcon``), not the helper bundle's icon (blank in a copy an older build staged).
     init(appURL: URL, computerUseHelper: Bool = false) {
         self.appURL = appURL
+<<<<<<< Updated upstream
         image = computerUseHelper ? ComputerUseAppIcon.image(forApp: appURL) : NSWorkspace.shared.icon(forFile: appURL.path)
+=======
+        image = ComputerUseAppIcon.image(forApp: appURL)
+>>>>>>> Stashed changes
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let icon = NSImageView(image: image)

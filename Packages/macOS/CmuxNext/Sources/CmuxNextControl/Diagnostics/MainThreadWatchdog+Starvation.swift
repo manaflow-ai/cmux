@@ -34,7 +34,10 @@ extension MainThreadWatchdog {
         let sentAt = uptime()
         let cpuAt = busy.mainThreadCPUNanos()
         let memoryAt = HostMemory.current()
+<<<<<<< Updated upstream
         let countsAt = TaskEventCounts.current()
+=======
+>>>>>>> Stashed changes
         // main-async-allow: the probe measures the main dispatch queue's own answer delay, so it must be a raw GCD hop (no scheduler between).
         DispatchQueue.main.async { [self] in
             let answeredAt = uptime()
@@ -42,21 +45,32 @@ extension MainThreadWatchdog {
             let cpuNow = busy.mainThreadCPUNanos()
             let cpu = cpuAt.flatMap { start in cpuNow.map { $0 > start ? $0 - start : 0 } }
             noteProbeAnswered(sentAt: sentAt, delayNanos: delay, cpuNanos: cpu, memoryAt: memoryAt,
+<<<<<<< Updated upstream
                               processCores: { countsAt?.processCores(to: TaskEventCounts.current()) },
+=======
+>>>>>>> Stashed changes
                               host: { HostLoad.peak(host, HostLoad.current()) })
         }
     }
 
     /// The main queue answered a probe sent at `sentAt` after `delayNanos`, with the main thread
     /// using `cpuNanos` meanwhile on a host at `host` load (`memoryAt`: the host's memory when it
+<<<<<<< Updated upstream
     /// was sent, the base of the hang file's memory line; `processCores`: this process's CPU in cores
     /// since it was sent, read off the main thread, which tells our own queues from the host's load). A delay past the hang threshold (2 s)
+=======
+    /// was sent, the base of the hang file's memory line). A delay past the hang threshold (2 s)
+>>>>>>> Stashed changes
     /// with a `starved` verdict is recorded: a stall record, a fault line and a hang file. A
     /// `blocked` delay is the stall path's to record, and a hang reported meanwhile already has
     /// its record. Check for overlap at answer time so a later hang cannot suppress this one.
     func noteProbeAnswered(sentAt: UInt64, delayNanos: UInt64, cpuNanos: UInt64?, memoryAt: HostMemory? = nil,
+<<<<<<< Updated upstream
                            observedAt: Date = Date(), processCores: @escaping @Sendable () -> Double? = { nil },
                            host: @escaping @Sendable () -> HostLoad?) {
+=======
+                           observedAt: Date = Date(), host: @escaping @Sendable () -> HostLoad?) {
+>>>>>>> Stashed changes
         guard delayNanos >= hangNanos, lastHangUptime.load(ordering: .acquiring) < sentAt else {
             probeOutstanding.store(false, ordering: .releasing)
             return
@@ -64,12 +78,20 @@ extension MainThreadWatchdog {
         probeReportQueue.async { [self] in
             defer { probeOutstanding.store(false, ordering: .releasing) }
             recordStarvation(sentAt: sentAt, delayNanos: delayNanos, cpuNanos: cpuNanos, memoryAt: memoryAt,
+<<<<<<< Updated upstream
                              observedAt: observedAt, processCores: processCores(), host: host())
+=======
+                             observedAt: observedAt, host: host())
+>>>>>>> Stashed changes
         }
     }
 
     private func recordStarvation(sentAt: UInt64, delayNanos: UInt64, cpuNanos: UInt64?, memoryAt: HostMemory?,
+<<<<<<< Updated upstream
                                   observedAt: Date, processCores: Double?, host: HostLoad?) {
+=======
+                                  observedAt: Date, host: HostLoad?) {
+>>>>>>> Stashed changes
         let duration = Duration.nanoseconds(Int64(clamping: delayNanos))
         let cpu = cpuNanos.map { Duration.nanoseconds(Int64(clamping: $0)) }
         guard StallVerdict.classify(wall: duration, mainThreadCPU: cpu, host: host) == .starved else { return }
@@ -87,7 +109,11 @@ extension MainThreadWatchdog {
             // Below the nested runs' keys (which count down from the top), far above heartbeat beats.
             let key = UInt64.max / 2 - probeSequence.add(1, ordering: .relaxed).newValue
             let memory = memoryAt.flatMap { start in HostMemory.current().map { HostMemoryDelta(from: start, to: $0) } }
+<<<<<<< Updated upstream
             let load = HangLoad(mainThreadCPU: cpu, host: host, memory: memory, processCores: processCores)
+=======
+            let load = HangLoad(mainThreadCPU: cpu, host: host, memory: memory)
+>>>>>>> Stashed changes
             recorder.begin(beat: key, elapsed: duration, main: [], others: [], load: load, observedAt: observedAt)
             recorder.update(beat: key, duration: duration, ongoing: false, load: load)
         }

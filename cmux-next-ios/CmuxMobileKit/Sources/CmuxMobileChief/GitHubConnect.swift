@@ -59,6 +59,7 @@ public final class GitHubConnect {
     /// come from a chat's Connect GitHub: with a repository the API decides what covers it, so an
     /// active connection elsewhere does not end it; `connected: true` is done and opens nothing;
     /// GitHub's return opens `returnTo`. The Mac's `connect(repo:returnTo:)` is the same.
+<<<<<<< Updated upstream
     /// How a ``connect(repo:returnTo:)`` ended.
     public enum Outcome: Equatable, Sendable {
         /// GitHub already covers it: nothing was opened.
@@ -72,13 +73,21 @@ public final class GitHubConnect {
     @discardableResult
     public func connect(repo: String? = nil, returnTo: String? = nil) async -> Outcome {
         guard !working, let account = account() else { return .failed }
+=======
+    public func connect(repo: String? = nil, returnTo: String? = nil) async {
+        guard !working, let account = account() else { return }
+>>>>>>> Stashed changes
         working = true
         defer { working = false }
         failure = nil
         do {
             state = Self.state(try await account.read("integration.list"))
             forgetFinishedAttempt()
+<<<<<<< Updated upstream
             if case .connected = state, repo == nil { return .covered }
+=======
+            if case .connected = state, repo == nil { return }
+>>>>>>> Stashed changes
             guard state != .unavailable else {
                 failure = String(localized: "GitHub isn't set up on this cmux Cloud.")
                 return .failed
@@ -94,12 +103,18 @@ public final class GitHubConnect {
                 // Already covered: nothing to open; the list says so.
                 connectKey = nil
                 state = Self.state(try await account.read("integration.list"))
+<<<<<<< Updated upstream
                 return .covered
             }
             // An installation that has not accepted the App's updated permissions answers its
             // settings page (`accept_url`), where the person accepts them.
             let raw = object?["authorize_url"] as? String ?? object?["accept_url"] as? String
             guard let raw, let url = Self.installationURL(raw) else {
+=======
+                return
+            }
+            guard let raw = object?["authorize_url"] as? String, let url = Self.installationURL(raw) else {
+>>>>>>> Stashed changes
                 connectKey = nil
                 failure = AccountCloud.Failure.badReply.description
                 return .failed
@@ -138,8 +153,12 @@ public final class GitHubConnect {
     }
 
     /// Only the GitHub pages `integration.connect` answers may open (the Mac's check): the App's
+<<<<<<< Updated upstream
     /// installation page, its page for one owner, GitHub's OAuth authorize page, and an
     /// installation's settings page (a person's or an org's), where updated permissions are accepted.
+=======
+    /// installation page, its page for one owner, and GitHub's OAuth authorize page.
+>>>>>>> Stashed changes
     public nonisolated static func installationURL(_ raw: String) -> URL? {
         guard let url = URL(string: raw), url.scheme == "https", url.host() == "github.com",
               url.user == nil, url.password == nil, url.port == nil,
@@ -152,8 +171,11 @@ public final class GitHubConnect {
         #"^/apps/[A-Za-z0-9-]+/installations/new$"#,
         #"^/apps/[A-Za-z0-9-]+/installations/new/permissions$"#,
         #"^/login/oauth/authorize$"#,
+<<<<<<< Updated upstream
         #"^/settings/installations/[0-9]+$"#,
         #"^/organizations/[A-Za-z0-9-]+/settings/installations/[0-9]+$"#,
+=======
+>>>>>>> Stashed changes
     ]
 }
 

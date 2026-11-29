@@ -51,13 +51,17 @@ public nonisolated struct BrowserDownloadPolicy: Sendable {
     /// main thread): a look at a name that is not there does not ask for
     /// access, and the engine then asked on the main thread (WebKit issues
     /// the file's sandbox extension there), freezing the app the same way.
+<<<<<<< Updated upstream
     /// The engine then writes in a staging folder outside `directory`
     /// (`BrowserDownloadPlacement.stagingFolder`, made off the main thread
     /// too), so WebKit's sandbox extension is never for a protected folder.
+=======
+>>>>>>> Stashed changes
     @MainActor
     public static func place(chosen: URL?, suggestedFilename: String, directory: URL,
                              reservations: BrowserDownloadReservations = .shared,
                              probe: @escaping @Sendable (URL) -> DownloadDestination.Entry = DownloadDestination.entry(at:),
+<<<<<<< Updated upstream
                              mayWrite: @escaping @Sendable (URL) -> Bool = DownloadDestination.mayWrite(in:),
                              stagingFolder: @escaping @Sendable (URL) -> URL? = BrowserDownloadPlacement.stagingFolder(for:))
         async -> Result<BrowserDownloadPlacement, PlaceFailure> {
@@ -74,6 +78,15 @@ public nonisolated struct BrowserDownloadPolicy: Sendable {
         }.value
         guard ready.0 else { return .failure(.folderDenied) }
         let staging = ready.1
+=======
+                             mayWrite: @escaping @Sendable (URL) -> Bool = DownloadDestination.mayWrite(in:))
+        async -> Result<BrowserDownloadPlacement, PlaceFailure> {
+        // The save panel already asked before replacing the chosen file.
+        if let chosen { return .success(BrowserDownloadPlacement(finalURL: chosen, chosen: chosen, reservations: reservations)) }
+        guard await Task.detached(priority: .userInitiated, operation: { mayWrite(directory) }).value else {
+            return .failure(.folderDenied)
+        }
+>>>>>>> Stashed changes
         // Another download can take a name while this one looks: look again
         // with the names held now (a bounded number of times).
         for _ in 0..<8 {
@@ -82,6 +95,7 @@ public nonisolated struct BrowserDownloadPolicy: Sendable {
                 firstFreeURL(in: directory, suggestedFilename: suggestedFilename, held: held, probe: probe)
             }.value
             switch found {
+<<<<<<< Updated upstream
             case .failure(let failure):
                 if let staging { rmdir(staging.path(percentEncoded: false)) }
                 return .failure(failure)
@@ -92,6 +106,14 @@ public nonisolated struct BrowserDownloadPolicy: Sendable {
             }
         }
         if let staging { rmdir(staging.path(percentEncoded: false)) }
+=======
+            case .failure(let failure): return .failure(failure)
+            case .success(let url) where !reservations.contains(url):
+                return .success(BrowserDownloadPlacement(finalURL: url, chosen: nil, reservations: reservations))
+            case .success: continue
+            }
+        }
+>>>>>>> Stashed changes
         return .failure(.noFreeName)
     }
 

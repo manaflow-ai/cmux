@@ -3334,6 +3334,7 @@ fn prepare_gathered(
     Ok(Prepared { own_endpoints: endpoints, stun, turn, hop, pending, own_relay_now, turn_missed })
 }
 
+<<<<<<< Updated upstream
 /// Relay first ([`init_before_gather`]): the relay allocations (TURN, and
 /// the hop PoP when one is configured) start now as tasks of their own,
 /// beside the STUN gather on the other half of the link, so a tunnel that
@@ -3418,6 +3419,8 @@ fn prepare_partial(
     Prepared { own_endpoints: endpoints, stun, turn, hop, pending, own_relay_now: false, turn_missed }
 }
 
+=======
+>>>>>>> Stashed changes
 /// The phone's WireGuard dial: its TURN allocation is `early` (started
 /// beside the signaling reconnect or open) or one it starts now, beside
 /// the STUN gather.
@@ -3449,6 +3452,10 @@ pub(super) fn dial_wireguard<'a>(
         }
         let socket = bind_udp().map_err(transport_error)?;
         let port = socket.local_addr().map_err(transport_error)?.port();
+<<<<<<< Updated upstream
+=======
+        let mut gather = Box::pin(gather_dial(&socket, options, early));
+>>>>>>> Stashed changes
         // Relay first (RFD 0142 R1, disco over the relay): `wg-init` goes now
         // with this side's host endpoints, and STUN and TURN run beside the
         // Mac's answer instead of before it. What they find follows as the
@@ -3456,6 +3463,7 @@ pub(super) fn dial_wireguard<'a>(
         // WireGuard, riding the relay once it is joined), as the Mac's own
         // answer already does ([`answer_trickles`]).
         let init_first = init_before_gather(options);
+<<<<<<< Updated upstream
         // The relay allocations run beside the STUN gather. Relay first keeps
         // them tasks of their own, so a tunnel that starts before they land
         // takes them over; the dial that gathers first waits for them all
@@ -3467,6 +3475,9 @@ pub(super) fn dial_wireguard<'a>(
             (Some(gather_dial(&socket, options, early).await), None, tokio::task::JoinSet::new())
         };
         let mut gather = init_first.then(|| Box::pin(gather_endpoints(&socket, options, stun_side)));
+=======
+        let mut done = if init_first { None } else { Some(gather.as_mut().await) };
+>>>>>>> Stashed changes
         let (private_key, public_key) = keypair();
         let (init, prepared) = match done.take() {
             Some(done) => {
@@ -3528,6 +3539,7 @@ pub(super) fn dial_wireguard<'a>(
         let relay_ticket;
         let classes_agreed;
         let screen_agreed;
+<<<<<<< Updated upstream
         // Relay first: what the gather beside the answer has found so far.
         let mut stun_done: Option<Gathered> = None;
         let (mut turn_done, mut hop_done) = (Allocated::default(), None::<HopCarrier>);
@@ -3553,6 +3565,14 @@ pub(super) fn dial_wireguard<'a>(
                 }
                 Some(result) = pending.join_next(), if gathering && !pending.is_empty() => {
                     take_allocation(result, &mut turn_done, &mut hop_done);
+=======
+        let (peer_key, peer_endpoints, peer_ip, peer_relayed, peer_relayed_tls, peer_version, peer_relay) = loop {
+            let event = tokio::select! {
+                event = events.next() => event,
+                // Relay first: the gather that runs beside the answer.
+                done = &mut gather, if init_first && prepared.is_none() => {
+                    prepared = Some(prepare_gathered(options, done)?);
+>>>>>>> Stashed changes
                     continue;
                 }
             };
@@ -3624,6 +3644,7 @@ pub(super) fn dial_wireguard<'a>(
             abort_early(early_join.as_ref());
             return Err(DialError::Unexpected("peer overlay address collides".into()));
         }
+<<<<<<< Updated upstream
         // The answer came before the gather beside it ended. Relay first
         // starts the tunnel now, on what is in: the tunnel's socket asks STUN
         // again and the TURN allocation lands in the session, both announced
@@ -3651,6 +3672,13 @@ pub(super) fn dial_wireguard<'a>(
                 }
                 prepare_gathered(options, (gathered, turn_done, hop_done, pending))?
             }
+=======
+        // The answer came before the gather beside it ended: the tunnel takes
+        // the socket only once STUN is done with it (bounded by its clock).
+        let prepared = match prepared {
+            Some(prepared) => prepared,
+            None => prepare_gathered(options, gather.as_mut().await)?,
+>>>>>>> Stashed changes
         };
         drop(gather);
         let Prepared { own_endpoints, stun, turn, hop, pending, own_relay_now, turn_missed } = prepared;
@@ -3690,12 +3718,16 @@ pub(super) fn dial_wireguard<'a>(
         let tunnel = start_tunnel(signaling, spec, options)?;
         options.timeline.mark("tunnel_started");
         tunnel.session.follow(events.session);
+<<<<<<< Updated upstream
         if stun_late {
             // STUN had not answered yet: the tunnel's socket asks again, and
             // what it finds follows (the relay allocations follow on their
             // own, below).
             tunnel.session.gather_after_offer(options.timeline.clone());
         } else if init_first {
+=======
+        if init_first {
+>>>>>>> Stashed changes
             // `wg-init` carried host endpoints only: the reflexive and TURN
             // ones go now, through signaling and inside the tunnel.
             options.timeline.mark("endpoints_trickled");
@@ -3901,6 +3933,7 @@ impl Dialer for WireGuardDialer {
                 // Host endpoints now; the STUN (and TURN) gather runs after
                 // `wg-resp`, on the tunnel's socket (gather_after_answer).
                 let endpoints = offered(host_endpoints(port, options), options);
+<<<<<<< Updated upstream
                 options.timeline.mark("answer_host_endpoints");
                 (Gathered { endpoints, stun: Vec::new(), answered: 0 }, None)
             } else {
@@ -3908,6 +3941,11 @@ impl Dialer for WireGuardDialer {
                 // `wg-resp` waited for this gather (STUN, maybe TURN).
                 options.timeline.mark("answer_gathered");
                 gathered
+=======
+                (Gathered { endpoints, stun: Vec::new(), answered: 0 }, None)
+            } else {
+                gather_for_answer(&socket, options).await
+>>>>>>> Stashed changes
             };
             let wants_turn = !trickle && (no_plain_udp(options) || gathered.udp_looks_blocked());
             // A STUN answer came after all: the early allocation is dropped
@@ -4099,7 +4137,11 @@ mod tests {
         let reliable = super::super::reliable_agreed(&on, &lanes);
         assert!(reliable);
         assert!(!tunnel_input_lane(&on, &lanes, reliable));
+<<<<<<< Updated upstream
         let plain = DialOptions { reliable: false, ..on };
+=======
+        let plain = DialOptions { reliable: false, ..on.clone() };
+>>>>>>> Stashed changes
         let reliable = super::super::reliable_agreed(&plain, &lanes);
         assert!(tunnel_input_lane(&plain, &lanes, reliable), "a plain link keeps its lane");
     }

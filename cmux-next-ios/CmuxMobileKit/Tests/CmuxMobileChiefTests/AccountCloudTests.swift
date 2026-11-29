@@ -257,20 +257,30 @@ import Testing
         #expect(GitHubConnect.installationURL("https://github.com/login/oauth/access_token") == nil)
     }
 
+<<<<<<< Updated upstream
     /// The pages integration.connect answers open; nothing else does (the Mac's check), plus an
     /// installation's settings page, where updated permissions are accepted.
     @Test func connectGitHubOpensTheThreeConnectPagesOnly() {
         for good in ["https://github.com/apps/cmux/installations/new?state=s",
                      "https://github.com/settings/installations/42",
                      "https://github.com/organizations/acme/settings/installations/42",
+=======
+    /// The three pages integration.connect answers open; nothing else does (the Mac's check).
+    @Test func connectGitHubOpensTheThreeConnectPagesOnly() {
+        for good in ["https://github.com/apps/cmux/installations/new?state=s",
+>>>>>>> Stashed changes
                      "https://github.com/apps/cmux/installations/new/permissions?target_id=4242&state=s",
                      "https://github.com/login/oauth/authorize?client_id=Iv1.abc&state=s"] {
             #expect(GitHubConnect.installationURL(good)?.absoluteString == good)
         }
         for bad in ["http://github.com/login/oauth/authorize", "https://github.com.evil.test/login/oauth/authorize",
                     "https://user@github.com/login/oauth/authorize", "https://github.com:8443/login/oauth/authorize",
+<<<<<<< Updated upstream
                     "https://github.com/apps/cmux/installations/new/permissions/more", "https://github.com/settings/installations/42/x",
                     "https://github.com/organizations/acme/settings/installations/abc"] {
+=======
+                    "https://github.com/apps/cmux/installations/new/permissions/more", "https://github.com/settings/installations/42"] {
+>>>>>>> Stashed changes
             #expect(GitHubConnect.installationURL(bad) == nil, "\(bad)")
         }
     }
@@ -288,6 +298,7 @@ import Testing
         #expect(Service.params("integration.connect")?["repo"] as? String == "acme/web")
         #expect(Service.params("integration.connect")?["return_to"] as? String == "cmux://session/ses-01")
         #expect(model.state == .connected(["octo"]))
+<<<<<<< Updated upstream
     }
 
     /// An installation that has not accepted the App's updated permissions: the connect answers its
@@ -302,6 +313,8 @@ import Testing
         #expect(outcome == .opened)
         #expect(opened.map(\.absoluteString) == ["https://github.com/organizations/acme/settings/installations/42"])
         #expect(model.failure == nil)
+=======
+>>>>>>> Stashed changes
     }
 
     @Test func connectGitHubDoesNothingWhenConnected() async {

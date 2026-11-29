@@ -200,7 +200,11 @@ permissions:
 concurrency:
   # github.workflow is the caller's name when billing-nightly.yml calls this,
   # so a push or dispatch here never queues against (and cancels) the nightly.
+<<<<<<< Updated upstream
   group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+=======
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}
+>>>>>>> Stashed changes
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -556,10 +560,13 @@ jobs:
               chown -R "$OWNER" /w/Packages
               exit "$status"'
 
+<<<<<<< Updated upstream
       - name: Remove the job-owned postgres
         if: ${{ always() && steps.route.outputs.web == 'true' }}
         run: docker rm -f "cmux-billing-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >/dev/null 2>&1 || true
 
+=======
+>>>>>>> Stashed changes
   ios-billing:
     name: ios-billing
     needs: billing

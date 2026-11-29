@@ -64,14 +64,21 @@ pub struct Frame {
     /// Set when the link's writer has handed this frame to its transport
     /// (`ChannelSender::send_marked`); never on the wire.
     pub flushed: Option<FlushMark>,
+<<<<<<< Updated upstream
     /// When the link's outbox took this frame, for its outbox wait
     /// ([`crate::outbox_wait`]); never on the wire.
     pub queued_at: Option<tokio::time::Instant>,
+=======
+>>>>>>> Stashed changes
 }
 
 impl Frame {
     pub fn new(channel: u32, kind: FrameType, payload: impl Into<Bytes>) -> Self {
+<<<<<<< Updated upstream
         Self { channel, kind, payload: payload.into(), flushed: None, queued_at: None }
+=======
+        Self { channel, kind, payload: payload.into(), flushed: None }
+>>>>>>> Stashed changes
     }
 
     /// Compress a held write independently. The four-byte size keeps queue

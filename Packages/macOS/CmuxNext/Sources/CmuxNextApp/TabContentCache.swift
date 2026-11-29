@@ -56,7 +56,10 @@ final class TabContentCache {
     /// on demand for its hover card.
     var lastFrames = TerminalLastFrames()
     var pageFrames: BrowserPageFrames? // browser pages' last pictures, shown on a restored tab's first show
+<<<<<<< Updated upstream
     var cardPictures: BrowserPageFrames?; lazy var terminalCards = TerminalCardPictures { [weak self] key, image in if self?.terminals[key] != nil { self?.keepCardPicture(image, for: key) } } // terminals' and chats' last card pictures on disk, for a tab not shown since the relaunch (#56159)
+=======
+>>>>>>> Stashed changes
     /// Releases terminals whose daemon tree dropped their tab (a closed workspace).
     let goneTabs = GoneTabWatch(); let attachAhead = TerminalAttachAhead<DaemonTerminalIO> { $0.close() } // and visible terminals attached ahead of their surfaces (startup-tti)
     /// Browser pages' hover card thumbnails (R131), at most `PreviewImageCache.pagePixelSize`
@@ -306,11 +309,15 @@ final class TabContentCache {
             if crashedPages.contains(key), !startedDeferred.contains(key) { return deferred(tab, url: url) }
             onRestoredPageStart?(key)
         }
-        guard tab.browserEngine == BrowserEngineTag.cef.rawValue else { return tracked(browserTabs.historyStarts.page(tab, url: url, cache: self) ?? browser(for: key, url: url, loadsAfterFrame: ProvisionalTab.isProvisional(surface: tab.surface)), tab) }
+        guard tab.browserEngine == BrowserEngineTag.cef.rawValue else { return coverRestored(tracked(browserTabs.historyStarts.page(tab, url: url, cache: self) ?? browser(for: key, url: url, loadsAfterFrame: ProvisionalTab.isProvisional(surface: tab.surface)), tab), tab) }
         if let reason = browserTabs.cefUnavailable() { return chromiumUnavailable(tab, url: url, reason: reason) }
         if !pendingBrowsers.contains(key), let page = ChromiumNewTabNow(cache: self).page(tab, url: url) { return tracked(install(page, for: key), tab) }
         guard pendingBrowsers.insert(key).inserted, cef.notePoint("page_task") else { return nil }
+<<<<<<< Updated upstream
         let standIn = restoringStandIn(tab, url: url) // a restored tab's address while its page is made
+=======
+        let standIn = restoringStandIn(tab, url: url) // a restored tab's last picture and address while its page is made
+>>>>>>> Stashed changes
         Task {
             defer { pendingBrowsers.remove(key) }
             let page: any BrowserTab
@@ -327,7 +334,11 @@ final class TabContentCache {
             (page as? CEFTab)?.refusesDownloadsUntilGesture = !browserTabs.wasOpenedHere(tab) // a restored page's own load downloads nothing
             if let standIn, browsers[key]?.tab === standIn {
                 swapPage(key, with: page, asleep: standIn.state) // tracks the page by id and tells the pane
+<<<<<<< Updated upstream
                 standIn.handOver(to: page)
+=======
+                standIn.handOver(to: page, cap: Self.relaunchStandInCap)
+>>>>>>> Stashed changes
                 if let tab = browserTabs.tabModel(key), let notice = browserTabs.takeNotice(for: tab) { browsers[key]?.state.showNotice(notice) }
                 return
             }
@@ -529,7 +540,11 @@ final class TabContentCache {
         if let owner = ledger.remove(key), displacing { presenters[owner]?.value?.surfaceWasDisplaced(key) }
         applyLifecycle(lifecycle.send(.removed(key)))
         pendingMounts[key] = nil; framedStandIns.remove(key); pendingBrowsers.remove(key); standInTerminals.forget(key)
+<<<<<<< Updated upstream
         if displacing { pageFrames?.remove(key); cardPictures?.remove(key); terminalCards.forget(key) } // a closed tab's last pictures go with it
+=======
+        if displacing { pageFrames?.remove(key) } // a closed tab's last picture goes with it
+>>>>>>> Stashed changes
         hibernation?.forget(key)
         agentMarks.forget(key)
         pageRequests.services?.remoteViewPages.forget(key)

@@ -55,10 +55,14 @@ nonisolated enum ContextMenuEssentials {
         // Archive Workspace (Archive or Unarchive for the row) sits in the closing section just above
         // Close Workspace, as the reference chat apps end their row menus with Archive (#48536: it
         // was only under More, so people did not find it).
+<<<<<<< Updated upstream
         // Mark as Read / Mark as Unread follow Pin, as in classic (#44931: 8611011c8add moved them into
         // Options ▸, then #19754 under More); the App shows the one that fits the row (`exclusiveRows`).
         .workspaceRow: Rows(top: [.action("renameWorkspace"), .action("palette.toggleWorkspacePin"),
                                   .action("palette.markWorkspaceRead"), .action("palette.markWorkspaceUnread"), .choices("palette.workspaceColor"),
+=======
+        .workspaceRow: Rows(top: [.action("renameWorkspace"), .action("palette.toggleWorkspacePin"), .choices("palette.workspaceColor"),
+>>>>>>> Stashed changes
                                   .action("workspace.newBelow"), .action("home.messageAbout"), .folder(.move, [])],
                             group: [.choices("moveWorkspaceToGroup"), .action("groupSelectedWorkspaces"), .action("removeWorkspaceFromGroup")],
                             close: ["workspace.toggleArchive", "closeWorkspace"], beforeMore: copyFolder),

@@ -235,15 +235,21 @@ public final class LiveSnapshotStore: @unchecked Sendable {
     public func loadFirstScreen(accountID: String) -> LiveSnapshot? {
         let legacy = legacyFile(accountID)
         if FileManager.default.fileExists(atPath: legacy.path) { try? FileManager.default.removeItem(at: legacy) }
+<<<<<<< Updated upstream
         if hasUnwritten(accountID) { flush() }
+=======
+>>>>>>> Stashed changes
         guard let teamID = lastTeamID(accountID) else { return nil }
         return loadFirstScreen(accountID: accountID, teamID: teamID)
     }
 
     /// `loadFirstScreen` for one team the phone has shown before (a switch to it draws these rows).
     public func loadFirstScreen(accountID: String, teamID: String) -> LiveSnapshot? {
+<<<<<<< Updated upstream
         // A save of this account not written yet is what the phone last saw: write it first.
         if hasUnwritten(accountID) { flush() }
+=======
+>>>>>>> Stashed changes
         guard let data = try? Data(contentsOf: headFile(accountID, teamID: teamID)) else { return nil }
         guard let head = try? JSONDecoder().decode(Head.self, from: data), head.format == Self.formatVersion,
               head.teamID == teamID else {

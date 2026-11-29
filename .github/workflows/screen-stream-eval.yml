@@ -81,8 +81,11 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             /scripts/measure/screen-stream-eval/
+<<<<<<< Updated upstream
             /scripts/measure/budget_gate/
             /docs/benches/relevance-map.toml
+=======
+>>>>>>> Stashed changes
             /.gitmodules
           sparse-checkout-cone-mode: false
       - name: the last daily run with results
@@ -97,6 +100,7 @@ jobs:
           # from the default branch), so they are workflow_dispatch runs by github-actions[bot]. A run the
           # budget gate failed still measured, so the newest completed run with the same targets (its
           # name, this workflow's run-name) whose results artifact is still kept counts, whatever its conclusion.
+<<<<<<< Updated upstream
           # Through `gh api`, as the other mac-gateway jobs read the API: a bare urllib request from this
           # runner got "HTTP Error 403: Forbidden" on every daily run of 2026-11-28 (46180501019,
           # 46180773625, 46196062879) and dropped the body that names why; gh's error keeps it.
@@ -106,6 +110,12 @@ jobs:
               if done.returncode != 0:
                   raise RuntimeError(f"gh api {path.split('?')[0]}: {(done.stderr or done.stdout).strip()[:300]}")
               return json.loads(done.stdout)
+=======
+          api = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions"
+          def get(path):
+              request = urllib.request.Request(f"{api}/{path}", headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"})
+              return json.load(urllib.request.urlopen(request, timeout=30))
+>>>>>>> Stashed changes
           targets = os.environ["TARGETS"]
           title = "screen stream eval" if targets == "rd,webrtc" else f"screen stream eval ({targets})"
           found = ""
@@ -159,6 +169,7 @@ jobs:
           # on an unlocked console (worker screen_share.eval_launcher); the top-level screen_share grants are
           # the Computer Use helper's, and Macs read as granted from them failed the eval's preflight (exit 3).
           # The iPhone viewer target boots an iOS simulator, so it also needs the simulator label.
+<<<<<<< Updated upstream
           # A worker named by the input or vars.SCREEN_STREAM_EVAL_WORKER is strictly pinned, so one that is
           # offline or lacks the eval grants holds the step in the queue until QUEUE_TIMEOUT: runs
           # 46137161090 and 46137162688 (2026-11-28) sat 8 h pinned to cmux-austin-mini-0 (offline), and
@@ -186,6 +197,8 @@ jobs:
           ' "$named" "$TARGETS" || true)
             [ -n "$WORKER" ] || echo "::warning title=screen stream eval::named worker $named is offline or lacks the labels for targets $TARGETS; resolving a granted worker instead"
           fi
+=======
+>>>>>>> Stashed changes
           if [ -z "$WORKER" ]; then
             WORKER=$("$client" workers --online --label gui-session-v1 2>/dev/null | python3 -I -c '
           import json, sys
@@ -196,8 +209,12 @@ jobs:
           iphone = ",iphone-sim," in "," + sys.argv[1] + ","
           def ok(w):
               labels = w.get("labels", [])
+<<<<<<< Updated upstream
               return (w.get("state", "online") == "online" and not w.get("pool")
                       and "measure" in labels and "screen-eval-granted" in labels
+=======
+              return ("measure" in labels and "screen-eval-granted" in labels
+>>>>>>> Stashed changes
                       and (not iphone or "simulator" in labels))
           names = sorted((n for n, w in rows.items() if ok(w)),
                          key=lambda n: (n != "cmux20-bench", bool(rows[n].get("claim_paused")), n))
@@ -217,6 +234,7 @@ jobs:
           print(" ".join(rows.get(sys.argv[1], {}).get("labels", [])))
           ' "$WORKER" || true)
           [[ " $labels " == *" bench "* ]] && target+=(--label bench)
+<<<<<<< Updated upstream
           [ -n "$WORKER" ] && target+=(--target-worker "$WORKER")
           # The grants travel as labels, so the pin is a preference, not a strict one: a strict pin to one
           # Mac whose claims a runner job or host lock keeps paused held the step 8 h (runs 46137161090 and
@@ -255,6 +273,20 @@ jobs:
             kill "$follower" 2>/dev/null || true
             wait "$follower" 2>/dev/null || true
           fi
+=======
+          # A strict pin never moves to another worker (that one would lack the console grants).
+          [ -n "$WORKER" ] && target+=(--target-worker "$WORKER")
+          [ -n "$WORKER" ] && "$client" run --help 2>/dev/null | grep -q -- --pin-strict && target+=(--pin-strict)
+          # A queue wait past its bound ends the client with 75 and leaves the step queued; the step is
+          # then cancelled below, so a paused or drained worker never holds this runner without end.
+          "$client" run --help 2>/dev/null | grep -q -- --queue-timeout && target+=(--queue-timeout "$QUEUE_TIMEOUT")
+          "$client" run --class exclusive --measurement --label measure --label gui-session-v1 ${target[@]+"${target[@]}"} \
+            --script scripts/measure/screen-stream-eval.sh --ref "$sha" --timeout 7200 \
+            --artifact artifacts/screen-stream-eval/results.json \
+            --arg="targets=$TARGETS" --arg="samples=$SAMPLES" --arg="repeats=$REPEATS" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+          out=artifacts/screen-stream-eval
+          mkdir -p "$out"
+>>>>>>> Stashed changes
           step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
           if [[ "$status" -eq 75 && -n "$step" ]]; then
             echo "::error title=screen stream eval::step $step waited past ${QUEUE_TIMEOUT} s in the fleet queue (worker ${WORKER:-any}); cancelled, nothing measured"

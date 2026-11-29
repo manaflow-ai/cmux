@@ -30,7 +30,11 @@ public nonisolated struct KeychainCookieBackupKey: CookieBackupKeySource {
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         add[kSecAttrLabel as String] = "cmux cookie backup key"
         let status = loginKeychain.withoutUI { SecItemAdd(add as CFDictionary, nil) }
+<<<<<<< Updated upstream
         if try CookieBackupKeyRules.addStep(status) == "useFresh" { return SymmetricKey(data: fresh) }
+=======
+        if status == errSecSuccess { return SymmetricKey(data: fresh) }
+>>>>>>> Stashed changes
         // Another process made it first: use that one.
         if let existing = try read() { return SymmetricKey(data: existing) }
         throw CookieBackupError("the cookie backup key could not be stored in the Keychain (status \(status))")

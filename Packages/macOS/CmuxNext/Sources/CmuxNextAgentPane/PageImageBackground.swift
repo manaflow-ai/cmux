@@ -58,6 +58,7 @@ enum PageImageBackground {
         return context.makeImage() ?? image
     }
 
+<<<<<<< Updated upstream
     /// `page` drawn over `background` (what the window shows under it, stretched to the page's pixel size), alpha kept
     /// where the background itself is see-through: a hover card's picture of a chat over a glass or picture ground
     /// (``AgentPaneView/cardPicture(maxPixelWidth:)``). Any thread.
@@ -73,6 +74,8 @@ enum PageImageBackground {
         return context.makeImage() ?? page
     }
 
+=======
+>>>>>>> Stashed changes
     /// `page` drawn over `color` at the snapshot's pixel size when `color` is opaque; `page`
     /// itself, clear pixels kept, when the page is transparent (`color` with alpha below 1).
     @MainActor

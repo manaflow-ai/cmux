@@ -1482,6 +1482,7 @@
               "type": "DaemonGeneration"
             }
           },
+<<<<<<< Updated upstream
           "response": "generate",
           "response_order": [
             "accepted",
@@ -1508,6 +1509,9 @@
               ]
             }
           }
+=======
+          "response": "hand-written"
+>>>>>>> Stashed changes
         },
         "set-default-colors": {
           "name": "SetDefaultColorsRequest",
@@ -1584,6 +1588,7 @@
         },
         "remote-host-app": {
           "name": "RemoteHostAppRequest",
+<<<<<<< Updated upstream
           "response": "generate",
           "response_order": [
             "socket",
@@ -1601,6 +1606,9 @@
               "type": "Int32"
             }
           }
+=======
+          "response": "hand-written"
+>>>>>>> Stashed changes
         },
         "subscribe": {
           "name": "SubscribeRequest",
@@ -1651,6 +1659,7 @@
             "approve"
           ],
           "response": "hand-written"
+<<<<<<< Updated upstream
         },
         "set-personal-terminal": {
           "name": "SetPersonalTerminalRequest",
@@ -1711,6 +1720,8 @@
               ]
             }
           }
+=======
+>>>>>>> Stashed changes
         }
       }
     },
@@ -2152,7 +2163,11 @@
       }
     },
     "Tabs": {
+<<<<<<< Updated upstream
       "$comment": "Hand-written still, with the emitter feature each needs: set-terminal-keep, set-terminal-tail-pin, terminal-last-command and terminal-resume-command (a request that takes exactly one of several targets: a one-of target enum with a custom encode), create-terminal {detached} (constant fields), new-frontend-browser-tab (a bound TabPlace wire type and the owner and transaction fields), terminal-resources (a request-level custom init that filters its arguments, and a private(set) field), SetFrontendBrowserTabProfileRequest (a deliberate second type for update-frontend-browser-tab, beside the generated UpdateFrontendBrowserTabRequest).",
+=======
+      "$comment": "Hand-written still: set-terminal-keep, set-terminal-tail-pin, terminal-last-command and terminal-resume-command (an enum target), create-terminal {detached} (constant fields), new-frontend-browser-tab, new-remote-terminal-tab and terminal-resources (their inits do work), process-info (a failable init), SetFrontendBrowserTabProfileRequest (a second type for update-frontend-browser-tab).",
+>>>>>>> Stashed changes
       "requests": {
         "close-surface": {
           "name": "CloseTabRequest",
@@ -2375,6 +2390,7 @@
             }
           },
           "response": "CloseTabsResult"
+<<<<<<< Updated upstream
         },
         "process-info": {
           "name": "TerminalProcessInfoRequest",
@@ -2419,6 +2435,8 @@
             }
           },
           "response": "hand-written"
+=======
+>>>>>>> Stashed changes
         }
       },
       "enums": {
@@ -2427,6 +2445,7 @@
             "Why tabs or a workspace close (`close-reason-v1`); `.sessionEnd` keeps them out of closed history."
           ]
         }
+<<<<<<< Updated upstream
       },
       "objects": {
         "SetTerminalKeepResult": {
@@ -2653,6 +2672,12 @@
     },
     "TerminalIO": {
       "$comment": "Hand-written still: the clipboard subscribe and reply, release-attached-view-size, set-size-counts, detach-attached-view, resize-attached-view and snapshot (the schema adds a capability the app lacks); set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work).",
+=======
+      }
+    },
+    "TerminalIO": {
+      "$comment": "Hand-written still: set-attach-visibility, clear-history, the clipboard subscribe and reply, cancel-creating-input, release-attached-view-size, set-size-counts, detach-attached-view, resize-attached-view and snapshot (the schema adds a capability the app lacks); set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work); terminal-find (the schema adds max_matches and page_rows).",
+>>>>>>> Stashed changes
       "enums": {},
       "requests": {
         "send-key": {
@@ -2771,6 +2796,7 @@
             }
           },
           "response": "hand-written"
+<<<<<<< Updated upstream
         },
         "terminal-find": {
           "name": "TerminalFindRequest",
@@ -2908,11 +2934,17 @@
           "doc": [
             "`terminal-clipboard-subscribe` data."
           ]
+=======
+>>>>>>> Stashed changes
         }
       }
     },
     "Workspace": {
+<<<<<<< Updated upstream
       "$comment": "Hand-written still: create (the schema gates it on workspace-registry-v1, which the app does not check before sending). put-blob is generated; its Data init base64-encodes in an extension.",
+=======
+      "$comment": "Hand-written still: create (the schema gates it on workspace-registry-v1, which the app does not check before sending), put-blob (its init base64-encodes).",
+>>>>>>> Stashed changes
       "enums": {},
       "requests": {
         "get-blob": {
@@ -3002,6 +3034,7 @@
           },
           "response": "WorkspaceMetadataResult"
         },
+<<<<<<< Updated upstream
         "put-blob": {
           "name": "PutBlobRequest",
           "doc": [
@@ -3014,6 +3047,8 @@
           "fields": {},
           "response": "IconAssetBlob"
         },
+=======
+>>>>>>> Stashed changes
         "close-workspace": {
           "name": "CloseWorkspaceRequest",
           "workspace_ref": true,
@@ -3428,7 +3463,11 @@
             "`conversation-search` (`conversation-search-v1`): Home-only search over the",
             "text of the caller's conversations, newest first (the shared read model)."
           ],
+<<<<<<< Updated upstream
           "response": "generate",
+=======
+          "response": "hand-written",
+>>>>>>> Stashed changes
           "order": [
             "query",
             "limit"
@@ -3439,6 +3478,7 @@
             }
           }
         },
+<<<<<<< Updated upstream
         "conversation-thread": {
           "name": "ConversationThreadRequest",
           "doc": [
@@ -3468,6 +3508,8 @@
           },
           "response": "ConversationThread"
         },
+=======
+>>>>>>> Stashed changes
         "conversation-typing": {
           "name": "ConversationTypingRequest",
           "doc": [
@@ -3753,6 +3795,7 @@
               ]
             }
           }
+<<<<<<< Updated upstream
         },
         "ConversationSearchHit": {
           "type": "ConversationSearchHit",
@@ -3768,6 +3811,8 @@
             "created_at",
             "snippet"
           ]
+=======
+>>>>>>> Stashed changes
         }
       }
     },
@@ -3869,10 +3914,15 @@
         },
         "list-terminal-commands": {
           "name": "ListTerminalCommandsRequest",
+<<<<<<< Updated upstream
           "allow_unadvertised_capability": "terminal-command-history-v1",
           "doc": [
             "`list-terminal-commands`: reads unexpired terminal commands after an optional id.",
             "Legacy daemons served this without advertising terminal-command-history-v1; preserve the app's ungated read."
+=======
+          "doc": [
+            "`list-terminal-commands`: reads unexpired terminal commands after an optional id."
+>>>>>>> Stashed changes
           ],
           "order": [
             "after_id",
@@ -4923,6 +4973,7 @@
           "doc": [
             "What a new pane holds: a terminal or a browser (`pane-browser-kind-v1`)."
           ]
+<<<<<<< Updated upstream
         },
         "ColumnDockEdge": {
           "doc": [
@@ -4939,6 +4990,8 @@
           "doc": [
             "What the column is for (`dock-column-role-v1`): the agent chat column."
           ]
+=======
+>>>>>>> Stashed changes
         }
       },
       "requests": {
@@ -5151,6 +5204,27 @@
             "url"
           ]
         }
+<<<<<<< Updated upstream
+=======
+      },
+      "enums": {
+        "ColumnDockEdge": {
+          "doc": [
+            "The viewport edge a column is docked to (`columns[].dock.edge`)."
+          ]
+        },
+        "ColumnDockMode": {
+          "doc": [
+            "How a docked column shows (`columns[].dock.mode`): `docked` takes its width out of the scrolling",
+            "area, `overlay` floats above the scrolling columns."
+          ]
+        },
+        "ColumnDockRole": {
+          "doc": [
+            "What the column is for (`dock-column-role-v1`): the agent chat column."
+          ]
+        }
+>>>>>>> Stashed changes
       }
     },
     "Shell": {

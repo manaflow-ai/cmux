@@ -34,12 +34,18 @@ extension AcpmuxEnvironment {
 }
 
 extension AcpmuxHost {
+<<<<<<< Updated upstream
     /// Joins the Settings startup path, then reads the connections. Cancellation ends only this
     /// caller's wait on shared daemon startup.
+=======
+    /// Joins the Settings startup path and gives readiness plus the connection read five seconds
+    /// together. Cancellation ends only this caller's wait on shared daemon startup.
+>>>>>>> Stashed changes
     public func readyCloudConnections() async -> [CloudSetup.Connection]? {
         await readyCloudCredentialConnections()?.connections
     }
 
+<<<<<<< Updated upstream
     /// How long the read waits for acpmux to be ready (``readyEnvironment()``): a loaded Mac's daemon is waited out,
     /// as the host's own lookup is (#28083). One 5 s deadline over readiness and the read together came back unread
     /// on a Mac at load 63-73 on 15 cores, though the read itself answers in tens of milliseconds, and the Cloud start
@@ -63,5 +69,12 @@ extension AcpmuxHost {
         }
         if read == nil { logger.error("cloud connections unread: the read failed or missed its deadline after \(began.duration(to: .now), privacy: .public)") }
         return read
+=======
+    package func readyCloudCredentialConnections() async -> CloudAgentCredentials.ConnectionState? {
+        try? await withAgentPaneDeadline(.seconds(5), label: "cloud connections") {
+            let environment = try await self.readyEnvironment()
+            return await environment.cloudCredentialConnections(deadline: nil)
+        }
+>>>>>>> Stashed changes
     }
 }

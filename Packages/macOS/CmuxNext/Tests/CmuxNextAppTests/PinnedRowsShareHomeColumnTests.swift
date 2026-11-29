@@ -4,6 +4,7 @@ import AppKit
 import CmuxNextTestSupport
 import Testing
 
+<<<<<<< ours
 /// https://github.com/manaflow-ai/cmux/issues/38061, second pass. After https://github.com/manaflow-ai/cmux/pull/38089
 /// centered the pin under Home's house, a tagged build still showed two defects (dark, 2x, measured from the window's
 /// pixels): the pin drew in a 12 pt square, its ink 9 pt across under the house's 14.5, and a pinned workspace with its
@@ -17,6 +18,12 @@ import Testing
 /// under Home's glyph and as large as the house; a text-only pinned row's title starts at Home's label x; a pinned row's
 /// own icon or dot centers one column after the pin and its title one column after Home's label. At 1x and 2x, every
 /// density, Minimal Mode and text size.
+=======
+/// Pinned rows beside Home in the sidebar document's top: https://github.com/manaflow-ai/cmux/issues/38061 lined a
+/// pinned row's leading pin up under Home's house. Leo 2026-11-23 (ask c-b5d3e0efb6) took the pin away: a pinned row
+/// leads as its workspace row does, its own icon (if any) in the leading column and its title after it, at 1x and 2x,
+/// every density, Minimal Mode and text size.
+>>>>>>> theirs
 @MainActor @Suite(.serialized, .closesItsWindows) struct PinnedRowsShareHomeColumnTests {
     nonisolated struct Case: CustomTestStringConvertible, Sendable {
         var density: SidebarDensity
@@ -115,6 +122,7 @@ import Testing
         }
     }
 
+<<<<<<< ours
     /// A pinned group's pin draws on the same line and at the same size as a pinned workspace row's: centered under Home's
     /// glyph, its ink as large as the house's. It centered on the icon column's middle, which (glyphs 1 to 2 pt
     /// under the column's width) sits 1 pt right of the line Home and the pinned rows share.
@@ -130,9 +138,23 @@ import Testing
             let centerLine = homeInk.minX + SidebarStyle.rowGlyphOpticalSide / 2
             let rowPin = try HomePinnedRowAlignmentTests.item(list, Self.plain.id)
             let rowInk = list.convert(try #require(rowPin.pinInkFrame, "the text-only pinned row draws no pin"), from: rowPin)
+=======
+    /// Leo 2026-11-23, ask c-b5d3e0efb6 ("it puts a symbol at the left. immediately questionable"): no pinned row and
+    /// no pinned group header draws a pin; each leads as its unpinned row does.
+    @Test(arguments: cases, DensityPreset.allCases)
+    func noPinnedRowOrGroupDrawsAPin(_ c: Case, preset: DensityPreset) throws {
+        try Self.at(c, preset: preset) {
+            let (list, window) = Self.list(scale: c.scale, pinnedGroup: true)
+            defer { window.contentView = nil; window.close() }
+            for item in Self.pins {
+                let row = try HomePinnedRowAlignmentTests.item(list, item.id)
+                #expect(row.pinSquareFrame == nil, "\(c.testDescription): \(item.id.rawValue) draws a pin")
+            }
+>>>>>>> theirs
             let header = try #require(list.rowViews[.group(Self.pinnedGroupID)] as? GroupHeaderRowView, "no pinned group header")
             header.needsLayout = true
             header.layoutSubtreeIfNeeded()
+<<<<<<< ours
             let groupInk = list.convert(try #require(header.pinInkFrame, "the pinned group draws no pin"), from: header)
             let tolerance = 1 / c.scale
             #expect(abs(groupInk.midX - centerLine) <= tolerance,
@@ -154,12 +176,26 @@ import Testing
         try Self.at(c, preset: preset) {
             let (list, window) = Self.list(scale: c.scale)
             defer { window.contentView = nil; window.close() }
+=======
+            #expect(header.pinSquareFrame == nil, "\(c.testDescription): the pinned group header draws a pin")
+        }
+    }
+
+    /// A pinned row with its own icon (an emoji, a shown page's favicon) draws it in the leading column and starts its
+    /// title at Home's label x, as its workspace row does.
+    @Test(arguments: cases, DensityPreset.allCases)
+    func aPinnedRowWithAnIconStartsItsTitleAtHomesLabel(_ c: Case, preset: DensityPreset) throws {
+        try Self.at(c, preset: preset) {
+            let (list, window) = Self.list(scale: c.scale)
+            defer { window.contentView = nil; window.close() }
+>>>>>>> theirs
             let home = try HomePinnedRowAlignmentTests.item(list, Self.home.id)
             let homeInk = list.convert(try #require(home.glyphInkFrame, "Home drew no glyph"), from: home)
             // Home's house starts on its glyph square's leading edge and runs past its trailing edge (wider than tall,
             // Lucas 2026-11-24): the center line is the square's middle, not the house's.
             let centerLine = homeInk.minX + SidebarStyle.rowGlyphOpticalSide / 2
             let homeX = list.convert(home.titleFrame, from: home).minX
+<<<<<<< ours
             // One column step: from Home's icon column to its label, as from the pin's column to the next one.
             let step = homeX - list.convert(home.leadingColumnFrame, from: home).minX
             let tolerance = 1 / c.scale
@@ -174,6 +210,9 @@ import Testing
             var iconMids: [(String, CGFloat)] = [], titles: [(String, CGFloat)] = []
             for item in Self.pins {
                 let name = item.id.rawValue
+=======
+            for item in [Self.emoji, Self.page] {
+>>>>>>> theirs
                 let row = try HomePinnedRowAlignmentTests.item(list, item.id)
                 let pin = list.convert(try #require(row.pinInkFrame, "\(c.testDescription): \(name) draws no pin"), from: row)
                 #expect(abs(pin.midX - centerLine) <= tolerance,
@@ -205,6 +244,7 @@ import Testing
             }
         }
     }
+<<<<<<< ours
 
     /// A pinned group with its own icon keeps its pin where an iconless pinned group draws it, with the icon in the next
     /// column and its name after that (https://github.com/manaflow-ai/cmux/issues/42431: the icon took the pin's place).
@@ -297,4 +337,6 @@ import Testing
     }
 
     struct PinnedGroupsMissing: Error, CustomStringConvertible { var description: String { "no pinned group headers laid out" } }
+=======
+>>>>>>> theirs
 }

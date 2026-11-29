@@ -675,6 +675,7 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
         }
         _ => {}
     }
+<<<<<<< ours
     input.pointer("/tool_input/command").and_then(Value::as_str)?;
     if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
         return None;
@@ -735,6 +736,53 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
         return run_vm_answer(&input, &wrapped);
     }
     let config = crate::agent_tools::mcp_config_path(home, session);
+=======
+    input.pointer("/tool_input/command").and_then(Value::as_str)?;
+    if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
+        return None;
+    }
+    let self_words = || {
+        let this = crate::self_command::SelfCommand::current()
+            .unwrap_or_else(|_| crate::self_command::SelfCommand::new("acpmux".into(), Vec::new()));
+        let mut words = vec![this.exe.to_string_lossy().into_owned()];
+        words.extend(this.args_lossy::<&str>(&[]));
+        words
+    };
+    // Harness magic `sharedCache` (RFD 0158 §9, `ci_log_cache.rs`): a CI log read goes through
+    // this machine's cache of finished logs. The rewritten call is the one every later rule
+    // reads; with nothing else to say, the answer is the rewrite itself.
+    let mut input = input;
+    let shared = shared_cache(&mut input, &self_words);
+    // Harness magic `speculative` (RFD 0158 §4, `spec_exec.rs`): a check the daemon already ran
+    // ahead of the lane is served from that run while the tree is as it was.
+    let shared = speculative(&mut input, &self_words) || shared;
+    let shared_answer = |input: &Value| shared.then(|| updated_answer(input)).flatten();
+    let command = input.pointer("/tool_input/command").and_then(Value::as_str)?;
+    // A heavy build or test on a Cloud machine with AutoCloud on runs on a fork (RFD 0144
+    // piece 3): the class is read from the text first, so no other call reads the settings.
+    // With `CMUX_WORK_PLACER=1` the work placer decides instead, from this host's samples
+    // (`placement/work_wire.rs`); off, nothing changes.
+    let run_vm = crate::placement::run_vm::heavy_class(command)
+        .and_then(|_| {
+            let machine = crate::placement::sub_fork::this_machine();
+            let on = crate::placement::run_vm::run_vms_on();
+            if crate::placement::work_place::enabled() {
+                return crate::placement::work_wire::hook_goes(on, machine.as_deref(), command);
+            }
+            crate::placement::run_vm::goes(on, machine.as_deref(), command)
+        })
+        .map(|_| crate::placement::run_vm::wrap(&self_words(), command));
+    let background =
+        input.pointer("/tool_input/run_in_background").and_then(Value::as_bool) == Some(true);
+    let slow = !background && slow_reason(command).is_some() && slow_foreground_on();
+    if !background && !slow {
+        let Some(wrapped) = run_vm else {
+            return subagent_mark(&input).or_else(|| shared_answer(&input));
+        };
+        return run_vm_answer(&input, &wrapped);
+    }
+    let config = crate::agent_tools::mcp_config_path(home, session);
+>>>>>>> theirs
     let route = std::fs::read(&config)
         .ok()
         .and_then(|raw| serde_json::from_slice(&raw).ok())
@@ -774,10 +822,43 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
             return Some(marked.unwrap_or(answer));
         }
     }
+<<<<<<< ours
+    match &run_vm {
+        Some(wrapped) => run_vm_answer(&input, wrapped),
+        None => subagent_mark(&input).or_else(|| shared_answer(&input)),
+=======
     match &run_vm {
         Some(wrapped) => run_vm_answer(&input, wrapped),
         None => subagent_mark(&input).or_else(|| shared_answer(&input)),
     }
+}
+
+/// Rewrites `input`'s command through the shared CI log cache when the feature is on and the
+/// command reads a log (`ci_log_cache::rewrite`); whether it did.
+fn shared_cache(input: &mut Value, self_words: &dyn Fn() -> Vec<String>) -> bool {
+    let Some(command) = input.pointer("/tool_input/command").and_then(Value::as_str) else {
+        return false;
+    };
+    // The text test first, so no other call reads the settings.
+    if !command.contains("gh run view") || !crate::ci_log_cache::enabled() {
+        return false;
+    }
+    let mut words = self_words();
+    words.extend([crate::ci_log_cache::SUBCOMMAND.to_owned(), "--".to_owned()]);
+    let Some(rewritten) =
+        crate::ci_log_cache::rewrite(command, &crate::agent_tools::quoted(&words))
+    else {
+        return false;
+    };
+    match input.pointer_mut("/tool_input/command") {
+        Some(slot) => {
+            *slot = json!(rewritten);
+            true
+        }
+        None => false,
+>>>>>>> theirs
+    }
+<<<<<<< ours
 }
 
 /// Rewrites `input`'s command through the shared CI log cache when the feature is on and the
@@ -859,6 +940,63 @@ fn run_vm_answer(input: &Value, wrapped: &str) -> Option<Value> {
             "updatedInput": tool_input,
         }}))
     })
+=======
+}
+
+/// Rewrites `input`'s command through `spec-serve` when the feature is on and a kept run of
+/// that command in the call's folder exists; whether it did.
+fn speculative(input: &mut Value, self_words: &dyn Fn() -> Vec<String>) -> bool {
+    let (Some(command), Some(cwd)) = (
+        input.pointer("/tool_input/command").and_then(Value::as_str),
+        input.get("cwd").and_then(Value::as_str),
+    ) else {
+        return false;
+    };
+    if input.pointer("/tool_input/run_in_background").and_then(Value::as_bool) == Some(true)
+        || !crate::spec_exec::is_check(command)
+        || !crate::spec_exec::has_record(std::path::Path::new(cwd), command)
+        || !crate::spec_exec::enabled()
+    {
+        return false;
+    }
+    let mut words = self_words();
+    words.extend([crate::spec_exec::SUBCOMMAND.to_owned(), "--".to_owned()]);
+    let Some(rewritten) = crate::spec_exec::rewrite(command, &crate::agent_tools::quoted(&words))
+    else {
+        return false;
+    };
+    match input.pointer_mut("/tool_input/command") {
+        Some(slot) => {
+            *slot = json!(rewritten);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The answer that runs `input`'s tool input as it now is, permission as before.
+fn updated_answer(input: &Value) -> Option<Value> {
+    let tool_input = input.get("tool_input").filter(|t| t.is_object())?.clone();
+    Some(json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "updatedInput": tool_input,
+    }}))
+}
+
+/// The call rewritten to run `wrapped` (`acpmux run-vm -- CMD`) in its place, everything else
+/// as it was, with a subagent's mark when it has one.
+fn run_vm_answer(input: &Value, wrapped: &str) -> Option<Value> {
+    let mut tool_input = input.get("tool_input").filter(|t| t.is_object())?.clone();
+    tool_input.set("command", json!(wrapped));
+    let mut call = input.clone();
+    call.set("tool_input", tool_input.clone());
+    subagent_mark(&call).or_else(|| {
+        Some(json!({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "updatedInput": tool_input,
+        }}))
+    })
+>>>>>>> theirs
 }
 
 /// Whether `key` is new to the chat's denied calls: then it is added (true); a repeat is taken

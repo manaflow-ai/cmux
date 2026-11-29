@@ -52,7 +52,10 @@ pub mod pair_requests;
 pub mod pairing;
 pub mod path_probe;
 pub mod peer;
+<<<<<<< Updated upstream
 pub mod personal_trim;
+=======
+>>>>>>> Stashed changes
 pub mod phone_frames;
 pub mod phone_page;
 pub mod policy;

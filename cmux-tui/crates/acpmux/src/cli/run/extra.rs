@@ -175,10 +175,211 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             if json_out {
                 print_json(&v)
             } else {
+<<<<<<< ours
                 println!("{}", crate::cli::soft_delete::kill_line(purge, now, &v))
             }
             Ok(())
         }
+        Command::Undelete { session } => {
+            let client = connect(true).await?;
+            crate::cli::soft_delete::undelete(&client, &session, json_out).await
+        }
+        Command::Deleted => {
+            let client = connect(true).await?;
+            crate::cli::soft_delete::deleted(&client, json_out).await
+        }
+        Command::PauseAgent { session } => {
+            let client = connect(true).await?;
+            unsupported_pause(&client)?;
+            let id = resolve_id(&client, &session).await?;
+            let v = client.request(method::MUX_PAUSE, json!({"sessionId": id})).await?;
+            if json_out {
+                print_json(&v);
+            } else if v.get("paused").and_then(Value::as_bool) == Some(true) {
+                println!(
+                    "paused: its agent exited in {} ms; its next prompt or `acpmux session wake {session}` resumes the same conversation",
+                    v.get("exitMs").unwrap_or(&Value::Null)
+                );
+            } else if v.get("reason").and_then(Value::as_str) == Some("paused") {
+                println!("already paused");
+            } else {
+                println!("not running: it is stopped, and its next prompt resumes it");
+            }
+            Ok(())
+        }
+        Command::PlaceSession(args) => place_session(args, json_out).await,
+        Command::WakeAgent { session } => {
+            let client = connect(true).await?;
+            unsupported_pause(&client)?;
+            let id = resolve_id(&client, &session).await?;
+            let v = client.request(method::MUX_WAKE, json!({"sessionId": id})).await?;
+            if json_out {
+                print_json(&v);
+            } else if v.get("woke").and_then(Value::as_bool) == Some(true) {
+                println!(
+                    "resumed its conversation in {} ms",
+                    v.get("tookMs").unwrap_or(&Value::Null)
+                );
+            } else if v.get("reason").and_then(Value::as_str) == Some("running") {
+                println!("not paused: its agent is running");
+            } else {
+                println!("not paused: it is stopped, and its next prompt resumes it");
+            }
+            Ok(())
+        }
+        Command::SessionHold {
+            session,
+            held,
+            fleet,
+            allow,
+            set_allow,
+            reason,
+            status,
+            hold_for,
+            thaw_order,
+        } => {
+            let client = connect(true).await?;
+            if !client.daemon_lists(crate::hub::session_hold::FEATURE) {
+                return Err(crate::cli::errors::AppError::new(
+                    crate::cli::errors::Code::Runtime,
+                    "session_hold_unsupported",
+                    "the running daemon predates `session hold`: restart it on the installed \
+                     acpmux, then retry",
+                )
+                .into());
+            }
+            if fleet {
+                fn allow_of(v: &Value) -> Vec<String> {
+                    v.pointer("/fleetHold/allow")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                        .unwrap_or_default()
+                }
+                fn shown(a: &[String]) -> String {
+                    if a.is_empty() { "none".to_owned() } else { a.join(", ") }
+                }
+                // Read first: `--allow` adds to what is there, and the change is printed.
+                let before = client.request(method::MUX_FLEET_HOLD, json!({})).await?;
+                let hold_now = serde_json::from_value::<crate::hub::session_hold::FleetHold>(
+                    before.get("fleetHold").cloned().unwrap_or_default(),
+                )
+                .unwrap_or_default();
+                let active = hold_now.active(crate::store::now_ms());
+                if status {
+                    if json_out {
+                        print_json(&before);
+                    } else if active {
+                        println!("{}", crate::cli::hold_line::fleet_hold_line(&hold_now, None));
+                        println!("allowed: {}", shown(&allow_of(&before)));
+                    } else {
+                        println!("fleet hold off");
+                    }
+                    return Ok(());
+                }
+                // `--allow` adds to a hold that is on; with none on it is no order to start one
+                // (2026-11-25: `hold --fleet --allow X` meant to admit X started a hold that idled
+                // every other chat on the host). `--set-allow`, or `hold --fleet` alone, starts one.
+                if held && !active && !allow.is_empty() && set_allow.is_none() {
+                    if json_out {
+                        print_json(&json!({"fleetHold": hold_now, "changed": false,
+                            "reason": "no_fleet_hold"}));
+                    } else {
+                        println!(
+                            "fleet hold off: --allow only adds to a hold that is on, so nothing \
+                             changed. To start a hold that lets only these run: `acpmux session \
+                             hold --fleet --set-allow {}`",
+                            allow.join(",")
+                        );
+                    }
+                    return Ok(());
+                }
+                let was = if active { allow_of(&before) } else { Vec::new() };
+                let next = crate::hub::session_hold::next_allow(&was, set_allow.as_deref(), &allow);
+                let mut p = json!({"on": held, "allow": next});
+                if held {
+                    let for_ms = match hold_for.as_deref().map(str::trim) {
+                        None => crate::hub::session_hold::DEFAULT_FOR_MS,
+                        Some("never" | "0") => 0,
+                        Some(text) => crate::cli::run::ls::parse_duration_ms(text)?,
+                    };
+                    cmux_json::JsonSet::set(&mut p, "forMs", json!(for_ms));
+                    let by = std::env::var("ACPMUX_SESSION_NAME")
+                        .ok()
+                        .or_else(|| std::env::var("ACPMUX_SESSION_ID").ok())
+                        .filter(|v| !v.trim().is_empty())
+                        .unwrap_or_else(|| "person".to_owned());
+                    cmux_json::JsonSet::set(&mut p, "by", json!(by));
+                }
+                let reason = reason.or_else(|| {
+                    held.then(|| before.pointer("/fleetHold/reason").and_then(Value::as_str))
+                        .flatten()
+                        .map(str::to_owned)
+                });
+                if let Some(reason) = reason {
+                    cmux_json::JsonSet::set(&mut p, "reason", json!(reason));
+                }
+                if let Some(order) = thaw_order.filter(|_| held) {
+                    let order: Vec<&str> =
+                        order.iter().map(|o| o.trim()).filter(|o| !o.is_empty()).collect();
+                    cmux_json::JsonSet::set(&mut p, "thawOrder", json!(order));
+                }
+                let v = client.request(method::MUX_FLEET_HOLD, p).await?;
+                if json_out {
+                    print_json(&v);
+                } else if v.pointer("/fleetHold/on").and_then(Value::as_bool) == Some(true) {
+                    let now = allow_of(&v);
+                    let set: crate::hub::session_hold::FleetHold =
+                        serde_json::from_value(v["fleetHold"].clone()).unwrap_or_default();
+                    println!(
+                        "{}",
+                        crate::cli::hold_line::fleet_hold_line(
+                            &set,
+                            v.get("held").and_then(Value::as_u64)
+                        )
+                    );
+                    println!("allowed before: {}", shown(&was));
+                    println!("allowed now:    {}", shown(&now));
+                    let dropped: Vec<_> =
+                        was.iter().filter(|a| !now.contains(a)).cloned().collect();
+                    if !dropped.is_empty() {
+                        println!("dropped (--set-allow): {}", dropped.join(", "));
+                    }
+                } else {
+                    println!("fleet hold off");
+                }
+                return Ok(());
+            }
+            let Some(session) = session else {
+                anyhow::bail!("name a session, or pass --fleet");
+            };
+            let id = resolve_id(&client, &session).await?;
+            let v = client
+                .request(method::MUX_SESSION_HOLD, json!({"sessionId": id, "held": held}))
+                .await?;
+            if json_out {
+                print_json(&v);
+            } else if held {
+                println!(
+                    "held{}: messages wait in its inbox; its person's prompt, opening it, or `acpmux session release {session}` lets it run",
+                    if v.get("paused").and_then(Value::as_bool) == Some(true) {
+                        ", its agent paused"
+                    } else {
+                        ""
+                    }
+                );
+            } else {
+                println!("released: it runs its next prompt");
+=======
+                println!("{}", crate::cli::soft_delete::kill_line(purge, now, &v))
+>>>>>>> theirs
+            }
+            Ok(())
+        }
+<<<<<<< ours
+        Command::RouteDeath { session, facts, show_facts } => {
+            super::route_death::run(session, facts, show_facts).await
+        }
+=======
         Command::Undelete { session } => {
             let client = connect(true).await?;
             crate::cli::soft_delete::undelete(&client, &session, json_out).await
@@ -374,6 +575,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::RouteDeath { session, facts, show_facts } => {
             super::route_death::run(session, facts, show_facts).await
         }
+>>>>>>> theirs
         Command::RestartAgent { session } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
@@ -565,6 +767,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         }
         Command::Succeed { session, names } => {
             let client = connect(true).await?;
+<<<<<<< ours
             let id = crate::cli::resolve::control_id(&client, &session).await?;
             let v = client
                 .request(method::MUX_SUCCEED, json!({"sessionId": id, "names": names}))
@@ -676,6 +879,144 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 return Ok(());
             };
             let wire = crate::cli::icon_input::wire(&icon).await?;
+=======
+            let id = crate::cli::resolve::control_id(&client, &session).await?;
+            let v = client
+                .request(method::MUX_SUCCEED, json!({"sessionId": id, "names": names}))
+                .await?;
+            if json_out {
+                print_json(&v);
+            } else {
+                let added: Vec<&str> =
+                    v["added"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                println!("{id} answers to {}", added.join(", "));
+            }
+            Ok(())
+        }
+        Command::Role { cmd } => {
+            let client = connect(true).await?;
+            let (op, params) = match cmd {
+                RoleCmd::Ls => ("ls", json!({"op": "ls"})),
+                RoleCmd::Claim { address, session } => {
+                    let id = crate::cli::resolve::control_id(&client, &session).await?;
+                    ("claim", json!({"op": "claim", "sessionId": id, "address": address}))
+                }
+                RoleCmd::Release { address, session } => {
+                    let id = crate::cli::resolve::control_id(&client, &session).await?;
+                    ("release", json!({"op": "release", "sessionId": id, "address": address}))
+                }
+            };
+            let v = client.request(method::MUX_ROLE, params).await?;
+            if json_out {
+                print_json(&v);
+                return Ok(());
+            }
+            match op {
+                "ls" => {
+                    for row in v["sessions"].as_array().into_iter().flatten() {
+                        let roles: Vec<&str> = row["roles"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|r| r["address"].as_str())
+                            .collect();
+                        let succeeds: Vec<&str> = row["succeeds"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .collect();
+                        println!(
+                            "{}\troles: {}\tsucceeds: {}",
+                            row["name"].as_str().unwrap_or_default(),
+                            if roles.is_empty() { "-".into() } else { roles.join(", ") },
+                            if succeeds.is_empty() { "-".into() } else { succeeds.join(", ") },
+                        );
+                    }
+                }
+                "claim" => println!(
+                    "{} holds {}",
+                    v["sessionId"].as_str().unwrap_or_default(),
+                    v["address"].as_str().unwrap_or_default()
+                ),
+                _ => println!(
+                    "{} gave up {}",
+                    v["sessionId"].as_str().unwrap_or_default(),
+                    v["address"].as_str().unwrap_or_default()
+                ),
+            }
+            Ok(())
+        }
+        Command::Frame { session, built } => {
+            let client = connect(true).await?;
+            let id = crate::cli::resolve::control_id(&client, &session).await?;
+>>>>>>> theirs
+            let v = client
+<<<<<<< ours
+                .request(method::MUX_RENAME, json!({"sessionId": id, "newIcon": wire}))
+=======
+                .request(method::MUX_TURN_FRAMES, json!({"sessionId": id, "built": built}))
+>>>>>>> theirs
+                .await?;
+            if json_out {
+<<<<<<< ours
+                print_json(&v);
+            } else {
+                match serde_json::from_value::<crate::session_icon::SessionIcon>(
+                    v.get("icon").cloned().unwrap_or_default(),
+                ) {
+                    Ok(icon) => println!("{}", icon.describe()),
+                    Err(_) => println!("cleared"),
+                }
+            }
+            Ok(())
+        }
+        Command::Rename { session, new_name, handle, icon } => {
+            let client = connect(true).await?;
+            let id = if handle {
+                crate::cli::resolve::control_id(&client, &session).await?
+            } else {
+                resolve_id(&client, &session).await?
+            };
+            let mut params = if handle {
+                json!({"sessionId": id, "newHandle": new_name})
+            } else {
+                json!({"sessionId": id, "newName": new_name})
+            };
+            if let (Some(icon), Some(fields)) = (icon, params.as_object_mut()) {
+                fields.insert("newIcon".into(), json!(crate::cli::icon_input::wire(&icon).await?));
+            }
+            let v = client.request(method::MUX_RENAME, params).await?;
+            if json_out {
+=======
+                print_json(&v);
+            } else if v.get("asked").and_then(Value::as_bool) == Some(true) {
+                let turn = v.get("turnId").and_then(Value::as_str).unwrap_or_default();
+                println!("frame asked for turn {turn}");
+            } else {
+                let why = v.get("reason").and_then(Value::as_str);
+                println!("no frame: {}", why.unwrap_or("the daemon took none"));
+            }
+            Ok(())
+        }
+        Command::Icon { session, icon } => {
+            let client = connect(true).await?;
+            let id = crate::cli::resolve::control_id(&client, &session).await?;
+            let Some(icon) = icon else {
+                let v = client.request(method::MUX_INFO, json!({"sessionId": id})).await?;
+                if json_out {
+                    print_json(&v.get("icon").cloned().unwrap_or_default());
+                    return Ok(());
+                }
+                match serde_json::from_value::<crate::session_icon::SessionIcon>(
+                    v.get("icon").cloned().unwrap_or_default(),
+                ) {
+                    Ok(icon) => println!("{}", icon.describe()),
+                    Err(_) => println!("none (its harness mark)"),
+                }
+                return Ok(());
+            };
+            let wire = crate::cli::icon_input::wire(&icon).await?;
             let v = client
                 .request(method::MUX_RENAME, json!({"sessionId": id, "newIcon": wire}))
                 .await?;
@@ -708,6 +1049,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             let v = client.request(method::MUX_RENAME, params).await?;
             if json_out {
+>>>>>>> theirs
                 print_json(&v)
             } else if handle {
                 println!(
@@ -1197,6 +1539,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             crate::cli::shutdown::run(end_agents, keep_agents, restart, json_out).await
         }
         Command::DaemonRestart => crate::cli::shutdown::restart(json_out).await,
+<<<<<<< ours
         Command::DaemonExpectRelaunch { within, reason } => {
             let home = crate::config::home();
             crate::daemon::owner_relaunch::expect_in(
@@ -1225,6 +1568,33 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::DaemonPrune { apply } => crate::daemon::prune::run_command(apply, json_out).await,
         #[cfg(not(unix))]
         Command::DaemonPrune { .. } => Err(anyhow!("daemon prune runs on macOS and Linux only")),
+=======
+        Command::DaemonExpectRelaunch { within, reason } => {
+            let home = crate::config::home();
+            crate::daemon::owner_relaunch::expect_in(
+                &home,
+                std::time::Duration::from_secs(within),
+                &reason,
+            )?;
+            let path = crate::daemon::owner_relaunch::path_in(&home);
+            if json_out {
+                println!("{}", serde_json::json!({"marker": path, "within": within.min(300)}));
+            } else {
+                println!("relaunch expected within {}s ({})", within.min(300), path.display());
+            }
+            Ok(())
+        }
+        Command::DaemonFelt => crate::cli::daemon_felt::run(json_out).await,
+        Command::DaemonWatchdogHold => crate::cli::watchdog_hold::run().await,
+        Command::DaemonPlacement { message } => crate::cli::daemon_placement::run(&message).await,
+        Command::DaemonStats { by, since, top } => {
+            crate::cli::daemon_stats::run(by, &since, top, json_out).await
+        }
+        #[cfg(unix)]
+        Command::DaemonPrune { apply } => crate::daemon::prune::run_command(apply, json_out).await,
+        #[cfg(not(unix))]
+        Command::DaemonPrune { .. } => Err(anyhow!("daemon prune runs on macOS and Linux only")),
+>>>>>>> theirs
         Command::DaemonService { action } => crate::cli::daemon_service::run(action, json_out),
         Command::Config { show_token, set } => {
             let path = Config::path();

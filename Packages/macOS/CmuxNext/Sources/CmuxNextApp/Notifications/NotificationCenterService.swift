@@ -298,10 +298,17 @@ final class NotificationCenterService {
     }
 
     /// Opens the tab of `surface` (banner click) and reads it per policy.
+<<<<<<< Updated upstream
     func open(surface: SurfaceID?, banner: String? = nil) {
         guard let services, let surface, let store = store(ofBanner: banner) else { return } // a launch click can land before its tab loads: wait up to 15 s
         desktop.whenFound(limit: .seconds(15), find: { [weak self] in _ = store.tabListRevision; return self?.locate(surface: surface, in: store) }, missed: { [weak self] in self?.note("open: surface \(surface.rawValue) not found after 15 s") }) { [weak self] located in
             AppActionContext(services: services).reveal(located, front: true); services.agentTabs.existingView(located.tab.id)?.focusAsk(); self?.interacted(.open, tab: located.tab)
+=======
+    func open(surface: SurfaceID?) {
+        guard let services, let surface else { return } // a launch click can land before its tab loads: wait up to 15 s
+        desktop.whenFound(limit: .seconds(15), find: { [weak self] in _ = services.daemon.store.tabListRevision; return self?.locate(surface: surface, in: services.daemon.store) }, missed: { [weak self] in self?.note("open: surface \(surface.rawValue) not found after 15 s") }) { [weak self] located in
+            AppActionContext(services: services).reveal(located, front: true); services.agentTabs.existingView(located.tab.id)?.focusAsk(); self?.interacted(.open, tabID: located.tab.id)
+>>>>>>> Stashed changes
         }
     }
 
@@ -508,9 +515,17 @@ final class NotificationCenterService {
 
     // MARK: Arrival
 
+<<<<<<< Updated upstream
     private func arrived(_ notification: DaemonNotification, from daemon: DaemonService) { // a banner of another machine's names it (`bannerMachine`)
         let located = notification.surface.flatMap { locate(surface: $0, in: daemon.store) }, machine = daemon.isLocal ? nil : daemon.machineID
         arrive(notification, located: located, workspace: located == nil ? daemon.store.workspace(namedBy: notification) : nil, machine: machine)
+=======
+    private func arrived(_ notification: DaemonNotification) {
+        guard let services else { return }
+        let store = services.daemon.store
+        let located = notification.surface.flatMap { locate(surface: $0, in: store) }
+        arrive(notification, located: located, workspace: located == nil ? store.workspace(namedBy: notification) : nil)
+>>>>>>> Stashed changes
     }
 
     /// One arrival on `located` (nil: its tab is not in the store). `workspace`: the workspace a
@@ -634,7 +649,11 @@ final class NotificationCenterService {
                  workspaceName: located.workspace.displayName, sound: digest == nil ? decision.sound : nil, volume: decision.soundVolume,
                  program: program, headline: digest.map { String(localized: "notifications.finishedBurst.title", defaultValue: "\($0.count) agents finished",
                                                                        table: "NotificationsPanel", bundle: .module.inAppLanguage) },
+<<<<<<< Updated upstream
                  owner: located.tab, machine: machine)
+=======
+                 owner: located.tab)
+>>>>>>> Stashed changes
         }
         if !decision.desktop, let sound = decision.sound { soundGate.player.play(sound, volume: decision.soundVolume, banner: notification.desktop) }
         if let kind = desktop.announce(notification, decision: decision, appActive: services?.appActiveSource() ?? false, paneIsViewed: isViewed(located.tab.id),

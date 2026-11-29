@@ -34,7 +34,11 @@ extension HomeService {
         homeWorkspaceTask?.cancel()
         homeWorkspaceStep = "ensure_home"
         chiefTabStep = .notStarted
+<<<<<<< Updated upstream
         let generation = ensure.begin(); DebugTimings.markLaunch("home.ensure_home_start")
+=======
+        let generation = ensure.begin()
+>>>>>>> Stashed changes
         // task-owner: one ensure_home, then at most one conversation create and one tab create
         homeWorkspaceTask = Task { [weak self] in
             defer { self?.ensureOwner.end(generation) }

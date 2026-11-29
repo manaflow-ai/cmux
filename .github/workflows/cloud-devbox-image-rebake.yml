@@ -63,9 +63,12 @@ on:
       - web/scripts/devbox-agent-launch.ts
       - web/scripts/devbox-agent-launch.py
       - web/scripts/check-devbox-image-reachable.ts
+<<<<<<< Updated upstream
       # A promote PR merging records its inputs here: the run it triggers bakes the inputs
       # that landed while that PR was in flight (the plan skipped them, see "Plan").
       - web/services/vms/images/rebake-state.json
+=======
+>>>>>>> Stashed changes
   workflow_dispatch:
     inputs:
       force:

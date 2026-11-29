@@ -43,7 +43,12 @@ public nonisolated struct SidebarItemInfo: Hashable, Sendable {
     public var textOnly = false
     /// The item's icon is its workspace's shown tab's (``SidebarWorkspace/iconFromShownTab``), not the workspace's own.
     public var iconFromShownTab = false
+<<<<<<< Updated upstream
     /// A workspace in Pinned drawn as a row: a pin leads it, before its icon and title (#63247).
+=======
+    /// A pin leading the row, before its icon and title. The sidebar's own rows leave it off: a pinned workspace leads
+    /// as its list row does (Leo 2026-11-23, ask c-b5d3e0efb6: "it puts a symbol at the left").
+>>>>>>> Stashed changes
     public var leadingPin = false
     /// The open workspace a workspace tile names: its row shows a workspace row's hover controls, the ✕, the ⋮ and
     /// Unpin (`SidebarItemRowView+HoverActions`). Nil for every other item.
@@ -170,7 +175,10 @@ extension SidebarBuiltIn {
         case .chief: "sparkles"
         case .automations: "clock.badge.checkmark"
         case .forum: "text.bubble"
+<<<<<<< Updated upstream
         case .feed: "list.bullet.rectangle"
+=======
+>>>>>>> Stashed changes
         }
     }
 
@@ -195,7 +203,10 @@ extension SidebarBuiltIn {
         case .chief: .sparkles
         case .automations: .automation
         case .forum: .agentChatList
+<<<<<<< Updated upstream
         case .feed: nil
+=======
+>>>>>>> Stashed changes
         }
     }
 
@@ -222,7 +233,10 @@ extension SidebarBuiltIn {
         case .chief: SectionStrings.chief
         case .automations: SectionStrings.automations
         case .forum: SectionStrings.forum
+<<<<<<< Updated upstream
         case .feed: SectionStrings.feed
+=======
+>>>>>>> Stashed changes
         }
     }
 
@@ -236,6 +250,7 @@ extension SidebarBuiltIn {
 
     public var defaultInfo: SidebarItemInfo { SidebarItemInfo(title: title, symbol: symbol, icon: icon, caption: caption) }
 
+<<<<<<< Updated upstream
     /// ``defaultInfo``, hidden for the App Store while it is hidden until it is ready, and for the Forum and the Feed
     /// while their experiments are off.
     /// - Parameters:
@@ -249,6 +264,19 @@ extension SidebarBuiltIn {
         if self == .appStore, !showsStore { info.isHidden = true }
         if self == .forum, !showsForum { info.isHidden = true }
         if self == .feed, !showsFeed { info.isHidden = true }
+=======
+    /// ``defaultInfo``, hidden for the App Store while it is hidden until it is ready, and for the Forum while its
+    /// experiment is off.
+    /// - Parameters:
+    ///   - showsStore: Whether the App Store shows (`CmuxConfigSnapshot.showsAppStore`, Labs on).
+    ///   - showsForum: Whether the Forum shows (`CmuxConfigSnapshot.showsForum`, `experiments.forum` on).
+    /// - Returns: The built-in's presentation; the App Store's is hidden when `showsStore` is false, the Forum's
+    ///   when `showsForum` is false.
+    public func defaultInfo(showsStore: Bool, showsForum: Bool = false) -> SidebarItemInfo {
+        var info = defaultInfo
+        if self == .appStore, !showsStore { info.isHidden = true }
+        if self == .forum, !showsForum { info.isHidden = true }
+>>>>>>> Stashed changes
         return info
     }
 }

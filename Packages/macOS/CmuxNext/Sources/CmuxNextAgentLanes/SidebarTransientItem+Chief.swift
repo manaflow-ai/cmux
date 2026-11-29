@@ -41,7 +41,11 @@ extension SidebarTransientItem {
             .sorted { ($0.subagentNumber ?? .max, $0.name) < ($1.subagentNumber ?? .max, $1.name) }
         var items: [SidebarTransientItem] = []
         var anchors = chiefAnchors
+<<<<<<< Updated upstream
         for lane in subagents where (showsIdle || lane.state != .idle) && (showsDead || !lane.isDead) {
+=======
+        for lane in subagents where showsIdle || lane.state != .idle {
+>>>>>>> Stashed changes
             var row = SidebarItemInfo(title: lane.subagentTitle, symbol: "person.crop.circle",
                                       brand: SidebarItemInfo.agentBrand(forHarness: lane.harness))
             row.agentColor = SidebarItemInfo.stableAgentColor(for: lane.id)

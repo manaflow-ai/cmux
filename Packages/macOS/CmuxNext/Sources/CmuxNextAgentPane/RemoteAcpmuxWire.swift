@@ -106,8 +106,11 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         var told: Set<String> = []
         /// The latest ``noteChat(_:)``: an older note whose owner check answered later is dropped, never written over it.
         var noted = 0
+<<<<<<< Updated upstream
         /// Where ``noteChat(_:)`` last delivered (each host and session id it noted): the detach on close goes to the same.
         var notedAt: [(host: String, session: String)] = []
+=======
+>>>>>>> Stashed changes
     }
 
     /// The token of this wire on each note (`AgentTurnStateStore.wireKey`): the store holds a Cloud chat's turn state
@@ -148,7 +151,10 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private let host: String?
     private let chatNoted: ChatNoted?
     private let chatOwned: ChatOwned?
+<<<<<<< Updated upstream
     private let hostCall: HostCall?
+=======
+>>>>>>> Stashed changes
     private let milestone: Milestone?
     /// The daemon's own store host (`registry:<id>`) when the tab's `host` names another (an
     /// `install:` tab of that machine): its links are noted under both, so a lookup by either finds them.
@@ -159,12 +165,19 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     public init(client: any AgentSessionRemoteClient, session: String, host: String? = nil, linksAlias: String? = nil,
                 trust: Trust? = nil, ownerCloud: OwnerCloud? = nil, cloudRepository: CloudRepository? = nil,
                 cloudRepositoryStart: CloudRepositoryStart? = nil, machineSignIn: Bool = true,
+<<<<<<< Updated upstream
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil,
                 hostCall: HostCall? = nil) {
         start = nil
         self.chatNoted = chatNoted
         self.chatOwned = chatOwned
         self.hostCall = hostCall
+=======
+                claudeSignedIn: (@Sendable () async -> Void)? = nil, chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil) {
+        start = nil
+        self.chatNoted = chatNoted
+        self.chatOwned = chatOwned
+>>>>>>> Stashed changes
         milestone = nil
         servesLogin = false
         self.machineSignIn = machineSignIn
@@ -187,11 +200,18 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                 cloudRepositoryStart: CloudRepositoryStart? = nil, servesLogin: Bool = false, servesSide: Bool = false,
                 machineSignIn: Bool = true, machineLogin: MachineLogin? = nil,
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, milestone: Milestone? = nil,
+<<<<<<< Updated upstream
                 chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil, hostCall: HostCall? = nil) {
         self.start = start
         self.chatNoted = chatNoted
         self.chatOwned = chatOwned
         self.hostCall = hostCall
+=======
+                chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil) {
+        self.start = start
+        self.chatNoted = chatNoted
+        self.chatOwned = chatOwned
+>>>>>>> Stashed changes
         self.milestone = milestone
         self.servesLogin = servesLogin && machineSignIn
         self.machineSignIn = machineSignIn
@@ -721,8 +741,12 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private func noteChat(_ summary: [String: Any]) {
         // A read-only view (a teammate's chat, observe mode) never names this Mac's tabs or workspaces.
         // Only its name fields, each capped, cross to the main actor: never its icon bytes or any other field.
+<<<<<<< Updated upstream
         var names = Self.chatNames(summary)
         names[Self.wireKey] = wireToken
+=======
+        let names = Self.chatNames(summary)
+>>>>>>> Stashed changes
         guard let host, let chatNoted, !isReadOnly, JSONSerialization.isValidJSONObject(names),
               let data = try? JSONSerialization.data(withJSONObject: names) else { return }
         // A tab whose record holds another name of the chat (its session name) reads it under that name too, and a Cloud
@@ -736,6 +760,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         // The wire held weakly (its `Mutex` state cannot be captured by value): a closed wire's late note is dropped.
         let deliver: @Sendable () -> Void = { [weak self] in
             MainDelivery().run {
+<<<<<<< Updated upstream
                 guard let self, var summary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
                 // Checked and recorded under one lock: a close after it detaches what this note writes (its detach is
                 // delivered on the main actor after this), and a close before it drops this note.
@@ -748,6 +773,10 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                     return true
                 }
                 guard current else { return }
+=======
+                guard let self, self.state.withLock({ $0.noted }) == note,
+                      var summary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+>>>>>>> Stashed changes
                 for host in hosts { chatNoted(summary, host) }
                 if let alias {
                     summary["sessionId"] = alias
@@ -769,9 +798,12 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         for key in ["sessionId", "title", "titleSource", "lastPrompt", "name", "harness", "family", "displayName"] {
             if let text = summary[key] as? String { names[key] = capped(text) }
         }
+<<<<<<< Updated upstream
         // The turn state (`AgentTurnStateStore.remoteIndicators`): one short word and a flag, never anything else.
         if let indicator = summary["indicator"] as? String, indicator.utf8.count <= 16 { names["indicator"] = indicator }
         if let unread = summary["unread"] as? Bool { names["unread"] = unread }
+=======
+>>>>>>> Stashed changes
         if let former = summary["formerNames"] as? [Any] {
             names["formerNames"] = former.suffix(8).compactMap { ($0 as? String).map(capped) }
         }

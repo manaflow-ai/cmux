@@ -365,6 +365,7 @@ export async function ccSandbox(b: ChiefBrainDO, agent: string, raw: unknown, le
   try {
     if (req.action === "list") return { status: 200, json: { vms: await live(b), max: capOf(b, agent), plan: planOf(env) } }
     if (req.action === "cap") return { status: 200, json: { cap: capOf(b, agent), live: (await live(b)).length, plan: planOf(env) } }
+<<<<<<< ours
     // Sandboxes and a computer are cmux Cloud: the owner's plan first (sandbox-plan.ts).
     const paid = req.action === "create" || req.action === "fork"
     if (paid && !(await ownerEntitled(b, owner))) return PLAN_REQUIRED()
@@ -373,6 +374,16 @@ export async function ccSandbox(b: ChiefBrainDO, agent: string, raw: unknown, le
       const r = COMPUTER_PLAN_REQUIRED()
       return { status: r.status, json: { code: r.code, error: r.error, details: r.details } }
     }
+=======
+    // Sandboxes and a computer are cmux Cloud: the owner's plan first (sandbox-plan.ts).
+    const paid = req.action === "create" || req.action === "fork"
+    if (paid && !(await ownerEntitled(b, owner))) return PLAN_REQUIRED()
+    // The Chief's own computer, every verb on it (setup, screenshot, click, ...): Plus, Pro or Max only.
+    if (req.action === "computer" && !(await ownerComputerEntitled(b, owner))) {
+      const r = COMPUTER_PLAN_REQUIRED()
+      return { status: r.status, json: { code: r.code, error: r.error, details: r.details } }
+    }
+>>>>>>> theirs
     if (req.action === "create") return await create(b, agent, owner, req)
     if (SNAP_ACTIONS.includes(String(req.action))) return await snapshotVerb(b, String(req.action), req)
     if (!VM_ACTIONS.includes(String(req.action))) return { status: 400, json: { error: `action must be ${ACTIONS}` } }

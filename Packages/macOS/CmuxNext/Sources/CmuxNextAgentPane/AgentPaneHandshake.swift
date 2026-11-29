@@ -25,8 +25,13 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// The coded fields: everything but ``connection``, which never reaches the page.
     private enum CodingKeys: String, CodingKey {
         case protocolVersion, transport, sessionId, newSession, newTab, cwd, draft, prompt, promptAttachments, promptTicket, harness, model, effort, peer, adopt, surface,
+<<<<<<< Updated upstream
              linkScheme, sessionMustExist, revealTurn, subagentPane, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake,
              workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudHandoffs, cloudRepositoryAvailable, cloudStartHandoff, autoCloudStartKey, cloudStartResume, cloudTurnRewind, cloudFolderAdd
+=======
+             linkScheme, sessionMustExist, revealTurn, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake,
+             workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudHandoffs, cloudRepositoryAvailable, cloudStartHandoff, autoCloudStartKey, cloudTurnRewind, cloudFolderAdd
+>>>>>>> Stashed changes
     }
 
     public var protocolVersion: Int
@@ -121,9 +126,12 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     public var cloudStartHandoff: String?
     /// UUID of the Auto placement that started this Cloud chat. Handed out once with its prompt.
     public var autoCloudStartKey: String?
+<<<<<<< Updated upstream
     /// The Cloud start this pane's earlier page sent, still running or ended unseen (``AgentPaneCloudStartResume``): a
     /// page built again shows it, never an empty New Tab. Pages that predate it ignore it.
     public var cloudStartResume: AgentPaneCloudStartResume?
+=======
+>>>>>>> Stashed changes
     /// The past turns of the device-wide chat a new chat opened for (cx-khns1): the page shows
     /// them read-only until the chat has a session. Pages that predate it ignore it.
     public var pastTurns: [AgentPanePastTurn]?

@@ -305,8 +305,12 @@ extension AgentPaneRequest {
             self = .painted(fromKeptTail: params?["drewKeptTail"] as? Bool ?? false,
                             settled: params?["settled"] as? Bool ?? false,
                             copy: params?["copy"] as? Bool ?? false,
+<<<<<<< Updated upstream
                             live: params?["live"] as? Bool ?? false,
                             newTabDrawn: params?["newTabDrawn"] as? Bool)
+=======
+                            live: params?["live"] as? Bool ?? false)
+>>>>>>> Stashed changes
         case "pane.renderFailed":
             self = .renderFailed
         case "pane.inputEchoed":
@@ -433,9 +437,12 @@ extension AgentPaneRequest {
                 var pick = AgentPaneRememberedPick(agent: agent, model: model, folder: folder)
                 // A pick for a Cloud machine: Cloud's own last pick, apart from this Mac's.
                 pick.forCloud = params?["place"] as? String == "cloud"
+<<<<<<< Updated upstream
                 if pick.forCloud {
                     pick.effort = (params?["effort"] as? String).flatMap { !$0.isEmpty && $0.count <= 128 ? $0 : nil }
                 }
+=======
+>>>>>>> Stashed changes
                 self = .rememberNewTab(pick)
             } else if let started = params?["started"] as? String, started.hasPrefix("/"), started.count <= 4096 {
                 // The project of a chat the person picked and started (a page choice like the agent pick).

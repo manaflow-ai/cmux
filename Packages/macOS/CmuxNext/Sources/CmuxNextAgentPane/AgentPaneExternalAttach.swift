@@ -38,6 +38,7 @@ public final class AgentPaneExternalAttach {
     private var attempts = 0
     public nonisolated static let openingLimit: Duration = .seconds(10)
     private let now: () -> ContinuousClock.Instant
+<<<<<<< Updated upstream
     private let clock: any Clock<Duration>
 
     /// How the App sends stranded files again (`ExternalOpenController.attachToChat(_:from:)`), so they
@@ -55,6 +56,10 @@ public final class AgentPaneExternalAttach {
     private var retryTask: Task<Void, Never>?
 
     public init() { now = { .now }; clock = ContinuousClock() }
+=======
+
+    public init() { now = { .now } }
+>>>>>>> Stashed changes
 
     /// The files of routes the App parked before they reached this route, and why the oldest waits
     /// (no window, no pane, Home shown): `chat.composer.get`'s `waiting.parked` and `parked_why`.
@@ -69,10 +74,14 @@ public final class AgentPaneExternalAttach {
     }
 
     /// A test's clock, for files that waited past ``openingLimit``.
+<<<<<<< Updated upstream
     init(now: @escaping () -> ContinuousClock.Instant, clock: any Clock<Duration> = ContinuousClock()) {
         self.now = now
         self.clock = clock
     }
+=======
+    init(now: @escaping () -> ContinuousClock.Instant) { self.now = now }
+>>>>>>> Stashed changes
 
     /// Puts `urls` into `target`'s composer, or, with no target, a new chat's: `openChat` opens one
     /// and calls back with its page once it is made (nil when it is not), answering false when it
@@ -82,8 +91,11 @@ public final class AgentPaneExternalAttach {
                        openChat: (@escaping @MainActor (AgentPaneView?) -> Void) -> Bool,
                        show: @escaping @MainActor (AgentPaneView) -> Void) {
         guard !urls.isEmpty else { return }
+<<<<<<< Updated upstream
         // Files a person sent get the retries anew; a retry's own attach keeps counting them.
         if !retrying { spacing.reset() }
+=======
+>>>>>>> Stashed changes
         if let waiting = opening {
             if now() - waiting.since < Self.openingLimit {
                 opening = (waiting.urls + urls, waiting.claimed ?? claimed, waiting.since, waiting.attempt)
@@ -95,8 +107,11 @@ public final class AgentPaneExternalAttach {
         }
         let kept = stranded
         stranded = nil
+<<<<<<< Updated upstream
         retryTask?.cancel()
         retryTask = nil
+=======
+>>>>>>> Stashed changes
         let urls = (kept?.urls ?? []) + urls, claimed = kept?.claimed ?? claimed
         if let target { return deliver(urls, claimed: claimed, to: target, show: show) }
         attempts += 1
@@ -121,6 +136,7 @@ public final class AgentPaneExternalAttach {
 
     private func strand(_ urls: [URL], claimed: String?) {
         stranded = ((stranded?.urls ?? []) + urls, stranded?.claimed ?? claimed)
+<<<<<<< Updated upstream
         retryStranded()
     }
 
@@ -143,6 +159,8 @@ public final class AgentPaneExternalAttach {
             defer { retrying = false }
             retry(kept.urls, kept.claimed)
         }
+=======
+>>>>>>> Stashed changes
     }
 
     /// Whether files wait for a new chat (``attach(_:claimed:target:openChat:show:)``).

@@ -302,6 +302,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Jump to bottom's animated scroll, while it runs (CMUX-10).
     private var glide: BottomGlide?
     /// What the dock shows (key row, composer) and the soft keyboard's state.
+<<<<<<< Updated upstream
     private var dock = TerminalDockVisibility(tuck: ComposerTuck.current)
     /// Rows at the document's end that only repeat the harness's status (its input box, footer,
     /// spinner), tucked under the composer while it is in use (`ComposerTuck`): the page's
@@ -313,6 +314,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// `-cmux-mobile-tuck-probe`: a UI test reads the tuck here (`TerminalComposerTuckUITests`).
     private let tuckProbe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     #endif
+=======
+    private var dock = TerminalDockVisibility()
+>>>>>>> Stashed changes
     /// The old grid's rows, kept on the composer until the Mac's replay at
     /// the page's new rows is in (`TerminalTUIGridHold`). The soft keyboard
     /// never changes the rows (`TerminalGridSizing`); a chrome change does.
@@ -1758,6 +1762,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The terminal or the composer gained or lost focus.
     func inputFocusChanged() {
+<<<<<<< Updated upstream
         // The key row follows the soft keyboard (`keyRowFollowsKeyboard`), and tucks while the
         // composer is in use (`ComposerTuck`): measured now, applied by the keyboard's own
         // animation when it comes with one.
@@ -1812,6 +1817,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let shown = pageRows - (harnessChromeRows - tuckedRows)
         tuckProbe.accessibilityValue = "inUse=\(dock.composerInUse) prompt=\(dock.harnessPrompt) keys=\(dock.showsKeyRow) chrome=\(harnessChromeRows) tucked=\(tuckedRows) conversation=\(shown)"
         #endif
+=======
+        // The key row follows the soft keyboard, not focus (`keyRowFollowsKeyboard`).
+>>>>>>> Stashed changes
     }
 
     /// The key row rides the soft keyboard (`TerminalDockVisibility.showsKeyRow`):
@@ -3517,11 +3525,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             echoMeter = TerminalFirstEcho()
         }
         #endif
+<<<<<<< Updated upstream
         if model.connectionState.isAttached {
             LaunchMarks.shared.mark("terminal_ready")
             // R2: the first frame of the Mac's attached terminal since the last tap.
             LaunchMarks.shared.firstContent("terminal", cached: false)
         }
+=======
+        if model.connectionState.isAttached { LaunchMarks.shared.mark("terminal_ready") }
+>>>>>>> Stashed changes
         if model.connectionState.isAttached,
            !LaunchMarks.shared.has("terminal_first_row_frame"),
            let text = surface.activeAreaText(),

@@ -435,6 +435,7 @@ public final class MockTerminalSession: TerminalSession {
         resumeParked()
     }
 
+<<<<<<< Updated upstream
     // MARK: Streaming (as a Mac terminal's session does)
 
     /// Nobody sees the page (`setStreaming(false)`): nothing reaches the
@@ -472,6 +473,8 @@ public final class MockTerminalSession: TerminalSession {
         await withCheckedContinuation { resumeWaiters.append($0) }
     }
 
+=======
+>>>>>>> Stashed changes
     // MARK: Host load
 
     /// `HostLoadSim`: a heavy tick writes a build's status line over the top
@@ -504,6 +507,7 @@ public final class MockTerminalSession: TerminalSession {
     private func write(_ text: String) {
         // The Mac's history records every write, shown or not.
         if macResize != nil, !isAlternateScreen { record(text) }
+<<<<<<< Updated upstream
         show(text)
     }
 
@@ -524,6 +528,9 @@ public final class MockTerminalSession: TerminalSession {
 
     /// Output to the screen: what the transport would deliver.
     private func deliverOutput(_ data: Data) {
+=======
+        let data = Data(text.utf8)
+>>>>>>> Stashed changes
         #if DEBUG
         // No link in mock mode: the shell's output is what the transport would deliver.
         ReceivedByteCount.shared.add(data.count)
@@ -774,7 +781,11 @@ public final class MockTerminalSession: TerminalSession {
             busy = false
             program = .agentWheel
             setAlternate(true, program: "claude")
+<<<<<<< Updated upstream
             show(Self.htopMouse)
+=======
+            handler?(.output(Data(Self.htopMouse.utf8)))
+>>>>>>> Stashed changes
             fullTranscript = (1...400).map(Self.fullRow)
             fullOffset = 0
             fullTick = 0
@@ -846,7 +857,11 @@ public final class MockTerminalSession: TerminalSession {
             full.scrolling = parts.contains("scroll")
             program = .agentFull(full)
             setAlternate(true, program: "claude")
+<<<<<<< Updated upstream
             if mouse { show(Self.htopMouse) }
+=======
+            if mouse { handler?(.output(Data(Self.htopMouse.utf8))) }
+>>>>>>> Stashed changes
             write(full.render(columns: columns, rows: rows))
             let task = Task { [weak self] in
                 while !Task.isCancelled {

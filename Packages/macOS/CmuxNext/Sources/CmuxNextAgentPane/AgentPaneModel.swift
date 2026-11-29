@@ -109,8 +109,11 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onRememberNewTab: ((AgentPaneRememberedPick) -> Void)?
     /// Cloud's last pick as the app keeps it (``NewTabChoiceMemory/cloudStartedProject``, the same defaults).
     @ObservationIgnored public var cloudPick: @MainActor () -> String? = { NewTabChoiceMemory().cloudStartedProject }
+<<<<<<< Updated upstream
     /// Cloud's own agent pick as the app keeps it (``NewTabChoiceMemory/cloudAgent``, the same defaults).
     @ObservationIgnored public var cloudAgentPick: @MainActor () -> AgentPaneLastPicks.Pick? = { NewTabChoiceMemory().cloudAgent }
+=======
+>>>>>>> Stashed changes
     /// The new tab page's style switch picked a template.
     @ObservationIgnored public var onEditNewTab: ((AgentPaneNewTabEdit) -> Void)?
     /// The location bar picked an open tab or workspace (`tab.jump`).
@@ -217,7 +220,11 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onCloudSignIn: (@MainActor () async -> Bool)?
     /// The Set up Cloud card's way in, then the wait for a connection serving the family (``CloudSetup/setUp(_:family:)``);
     /// The result binds the retry to its Cloud placement. Nil means the wait ended or Cloud is unavailable.
+<<<<<<< Updated upstream
     @ObservationIgnored public var onCloudSetUp: (@MainActor (CloudSetup.Action, String, String?, String?) async -> Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>)?
+=======
+    @ObservationIgnored public var onCloudSetUp: (@MainActor (CloudSetup.Action, String, String?, String?) async -> CloudSetup.SetupCompletion?)?
+>>>>>>> Stashed changes
     /// Per family a Cloud chat runs, readiness and the reason when disconnected (``CloudSetup/served()``); nil when Cloud is unavailable.
     @ObservationIgnored public var onCloudServed: (@MainActor (String?, String?) async -> CloudSetup.Readiness)?
     /// Opens Settings > Cloud > Cloud models for the picker's Connect (``CloudSetup/connect(family:)``); nil when Cloud is unavailable.
@@ -236,7 +243,11 @@ public final class AgentPaneModel {
             return
         }
         ownsCloudConnectionMachine = { setup.ownsMachine?($0) == true }
+<<<<<<< Updated upstream
         onCloudSetUp = { await setup.setUpResult($0, family: $1, machine: $2, environment: $3) }
+=======
+        onCloudSetUp = { await setup.setUp($0, family: $1, machine: $2, environment: $3) }
+>>>>>>> Stashed changes
         onCloudServed = { await setup.served(machine: $0, environment: $1) }
         onCloudSetupState = { await setup.serving() }
         onCloudConnect = { setup.connect(family: $0, machine: $1, environment: $2, recoverySession: $3) }
@@ -255,9 +266,15 @@ public final class AgentPaneModel {
     /// This pane's browser sign-in while a `cloud.signIn` waits on it; an expired `cloud.signInCancel` cancels it.
     @ObservationIgnored var cloudSignInBrowser: Task<Bool, Never>?
     /// This pane's Set up Cloud wait while a `cloud.setUp` waits on it; `cloud.signInCancel` cancels it.
+<<<<<<< Updated upstream
     @ObservationIgnored var cloudSetUpWait: Task<Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>, Never>?
     /// The model picker's set up wait (`cloud.setUp` with no key), apart from the card's ``cloudSetUpWait``.
     @ObservationIgnored var pickerSetUpWait: Task<Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>, Never>?
+=======
+    @ObservationIgnored var cloudSetUpWait: Task<CloudSetup.SetupCompletion?, Never>?
+    /// The model picker's set up wait (`cloud.setUp` with no key), apart from the card's ``cloudSetUpWait``.
+    @ObservationIgnored var pickerSetUpWait: Task<CloudSetup.SetupCompletion?, Never>?
+>>>>>>> Stashed changes
     /// The click a `cloud.signIn` kept once it signed in, for the page's one send again of that start
     /// (``AgentPaneModel/takeCloudSignInGrant(_:)``); `cloud.signInCancel` drops it.
     @ObservationIgnored var cloudSignInGrant: (key: String, generation: Int, until: ContinuousClock.Instant, completion: CloudSetup.SetupCompletion)?
@@ -739,10 +756,14 @@ public final class AgentPaneModel {
             // A New Tab page's composer is not the launch's front chat.
             if newTab == nil { AgentPaneLaunchTimings.shared.inputEchoed(at: echoedAt) }
             return AgentPaneReply.success()
+<<<<<<< Updated upstream
         case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn):
             // A context arrives before the lazy screen. Never release or capture the preserved
             // composer on that empty frame; the page reports again after the screen mounts.
             if newTab != nil, newTabDrawn == false { return AgentPaneReply.success() }
+=======
+        case .painted(let fromKeptTail, let settled, let copy, let live):
+>>>>>>> Stashed changes
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
             if settled, newTab == nil { AgentPaneLaunchTimings.shared.mark("agent_pane.painted_settled") }
             // The page's own app drew the chat (not the inert saved copy): what the relaunch bench times as
@@ -784,7 +805,11 @@ public final class AgentPaneModel {
             guard sessionId == nil, let newTab = newTabForPage, let object = newTabReply(newTab, always: true) else { return AgentPaneReply.success() }
             return AgentPaneReply.success(["newTab": object])
         // Cloud's last pick names a folder of this Mac or a repository: a chat on another machine gets none.
+<<<<<<< Updated upstream
         case .newTabCloudPick: return AgentPaneReply.success(remoteChat ? [:] : Self.cloudPickReply(folder: cloudPick(), agent: cloudAgentPick()))
+=======
+        case .newTabCloudPick: return AgentPaneReply.success(remoteChat ? [:] : cloudPick().map { ["cloudStarted": $0] } ?? [:])
+>>>>>>> Stashed changes
         // Another machine's chats are not this Mac's: only a local page's list warms the next page.
         case .newTabWarm(let warm): if !remoteChat { AgentPaneNewTab.warmed = warm }; return AgentPaneReply.success()
         case .newTabInputReady(let token): guard newTab?.inputToken == token else { return Self.unsupported("newTab.inputReady") }; onNewTabInputReady?(token); return AgentPaneReply.success()

@@ -351,8 +351,11 @@ private struct CloudMachineChatsScreen: View {
     @State private var starting = false
     @State private var startFailed = false
     @State private var startError = ""
+<<<<<<< Updated upstream
     /// The last start was refused for want of GitHub on the machine: its Sign in with GitHub card.
     @State private var gitHubNeed: GitHubSignInNeed?
+=======
+>>>>>>> Stashed changes
     /// A New Chat tap made before the relay was ready.
     @State private var startQueue = CloudChatStartQueue()
     /// How many of the machine's chats the list draws, newest first (Show Older Chats adds a page).
@@ -397,6 +400,7 @@ private struct CloudMachineChatsScreen: View {
                 }
             } else {
                 List {
+<<<<<<< Updated upstream
                     if let need = gitHubNeed {
                         // Back from GitHub, the start runs again.
                         GitHubSignInCard(need: need) {
@@ -407,6 +411,8 @@ private struct CloudMachineChatsScreen: View {
                         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                         .listRowBackground(Color.clear)
                     }
+=======
+>>>>>>> Stashed changes
                     if relay?.hub.isReady == true, let cause = listError {
                         Text(cause).foregroundStyle(.secondary)
                         // retry-prompt-ok: a list read that failed on a live link has no automatic redo; reading it is the person's call
@@ -568,6 +574,7 @@ private struct CloudMachineChatsScreen: View {
     /// failed start keeps the prompt here for Try Again.
     private func startFirst() {
         guard firstPrompt != nil, !startedFirst, let relay, relay.hub.isReady, !starting else { return }
+<<<<<<< Updated upstream
         starting = true
         Task {
             defer { starting = false }
@@ -607,18 +614,57 @@ private struct CloudMachineChatsScreen: View {
     /// The new chat opens as soon as the machine started it; the Mac shows the same tab.
     private func startChat() {
         guard let relay, relay.hub.isReady, !starting else { return }
+=======
+>>>>>>> Stashed changes
         starting = true
         Task {
             defer { starting = false }
             do {
+<<<<<<< Updated upstream
                 selectedSession = try await relay.startChat()
                 gitHubNeed = nil
+=======
+                let session = try await relay.startChat()
+                startedFirst = true
+                unsentPrompt = firstPrompt
+                unsentFirst = session
+                onFirstStarted()
+                sendFirst()
+                selectedSession = session
+>>>>>>> Stashed changes
             } catch {
                 // No GitHub access on the machine: one Sign in with GitHub card, not an alert.
                 if let need = (error as? CloudChatStartError)?.github {
                     gitHubNeed = need
                     return
                 }
+                startError = (error as? CloudChatStartError)?.message ?? "The Cloud machine didn't start the chat."
+                startFailed = true
+            }
+        }
+    }
+
+    /// Sends the first message once the started chat is listed.
+    private func sendFirst() {
+        guard let session = unsentFirst, let prompt = unsentPrompt, let store = relay?.store(sessionID: session) else { return }
+        unsentFirst = nil
+        unsentPrompt = nil
+        store.send(prompt: prompt)
+    }
+
+    private func newChatTapped() {
+        if startQueue.tap(ready: relay?.hub.isReady == true, starting: starting) == .start { startChat() }
+    }
+
+    /// The new chat opens as soon as the machine started it; the Mac shows the same tab.
+    private func startChat() {
+        guard let relay, relay.hub.isReady, !starting else { return }
+        starting = true
+        Task {
+            defer { starting = false }
+            do {
+                selectedSession = try await relay.startChat()
+            } catch {
                 startError = (error as? CloudChatStartError)?.message ?? "The Cloud machine didn't start the chat."
                 startFailed = true
             }

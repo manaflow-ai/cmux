@@ -177,7 +177,10 @@ extension SettingsModels {
         guard chatgptAttempt == attempt else { return }
         setChatGPT(attempt: nil, error: error)
         dismissSignInPage?("chatgpt:\(attempt)")
+<<<<<<< Updated upstream
         if let error { onSignInFailed?("codex", error) }
+=======
+>>>>>>> Stashed changes
     }
 
     /// Connect Claude in one click (Leo, 2026-11-25: no copy and paste at all): acpmux runs
@@ -306,7 +309,10 @@ extension SettingsModels {
         guard claudeTokenAttempt == attempt else { return }
         setClaudeToken(attempt: nil, phase: nil, error: error, saved: saved)
         dismissSignInPage?("claude-token:\(attempt)")
+<<<<<<< Updated upstream
         if let error { onSignInFailed?("claude", error) }
+=======
+>>>>>>> Stashed changes
     }
 
     /// Save an API key in the Keychain and send its reference to the connection owner.
@@ -375,6 +381,32 @@ extension SettingsModels {
 
     /// Whether TOKEN reads as a Claude setup token (``ClaudeSetupToken/isValid(_:)``).
     nonisolated static func isClaudeToken(_ token: String) -> Bool { ClaudeSetupToken.isValid(token) }
+
+    nonisolated static func isModelAPIKey(_ key: String) -> Bool {
+        isOneWord(key) && !key.hasPrefix("sk-ant-oat")
+    }
+
+    /// TOKEN with every space, tab, line break and invisible space (zero-width, BOM) taken out. A setup
+    /// token never holds whitespace, so a pasted one loses only what the copy added.
+    nonisolated static func withoutWhitespace(_ secret: String) -> String {
+        String(String.UnicodeScalarView(secret.unicodeScalars.filter { scalar in
+            !scalar.properties.isWhitespace && !invisibleSpaces.contains(scalar.value)
+        }))
+    }
+
+    /// Zero-width space, non-joiner, joiner, word joiner and BOM: not whitespace to Unicode, but a paste adds them.
+    nonisolated private static let invisibleSpaces: Set<UInt32> = [0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF]
+
+    /// Whether TOKEN reads as a Claude setup token: `sk-ant-oat`, two digits, a dash, then base64url
+    /// (letters, digits, `-`, `_`), as webviews' `claudeSetupToken.ts` checks it.
+    nonisolated static func isClaudeToken(_ token: String) -> Bool {
+        guard token.hasPrefix(claudeTokenPrefix), token.utf8.count <= keyLimit else { return false }
+        let rest = Array(token.utf8.dropFirst(claudeTokenPrefix.utf8.count))
+        guard rest.count > 3, rest[0] >= 0x30, rest[0] <= 0x39, rest[1] >= 0x30, rest[1] <= 0x39, rest[2] == 0x2D else { return false }
+        return rest.dropFirst(3).allSatisfy { byte in
+            (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) || byte == 0x2D || byte == 0x5F
+        }
+    }
 
     /// One line of printable characters with no spaces, as a key or token is; the Keychain line must not break.
     nonisolated static func isOneWord(_ secret: String) -> Bool {

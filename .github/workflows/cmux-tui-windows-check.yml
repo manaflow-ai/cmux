@@ -146,8 +146,11 @@ on:
       - "schemas/motion-scale/motion-scale.json"
       - "schemas/type-scale/type-scale.json"
       - "schemas/design-scale/scene-scale.json"
+<<<<<<< Updated upstream
       - "schemas/sidebar-layout-engine/vectors.json"
       - "schemas/sidebar-layout-fold/vectors.json"
+=======
+>>>>>>> Stashed changes
       - "schemas/sidebar-hover-card-rules/vectors.json"
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
@@ -181,7 +184,10 @@ on:
       - "webviews/bench/link-profiles.json"
       - "webviews/src/apps/scene/extTemplateScenes.json"
       - "webviews/test/fixtures/adopted-codex-turn.events.json"
+<<<<<<< Updated upstream
       - "Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h"
+=======
+>>>>>>> Stashed changes
       - "schemas/settings/source/page-layout.json"
       - "docs/mdm/cmux-example.mobileconfig"
       - "docs/mdm/com.manaflow.cmux.intune.plist"
@@ -360,7 +366,11 @@ jobs:
           for targets in "-p cmux-tui-core -p cmux-tui -p acpmux" \
                          "-p acpmux --all-targets" \
                          "-p cmux-tui-core --lib --tests" \
+<<<<<<< Updated upstream
                          "-p cmux-tui-lib -p cmux-tui --lib --bins --tests" \
+=======
+                         "-p cmux-tui --lib --bins --tests" \
+>>>>>>> Stashed changes
                          "-p cmux-host --lib --bins --tests" \
                          "-p cmux-browser-host --lib --bins" \
                          "-p cmux-browser-host --lib --profile test"; do

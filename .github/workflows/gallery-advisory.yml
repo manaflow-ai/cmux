@@ -130,8 +130,12 @@ jobs:
         run: |
           set -euo pipefail
           test -f scripts/ci/visual_baseline.py || exit 0  # a base before the baseline check
+<<<<<<< Updated upstream
           hold=(); grep -q -- '"--hold"' scripts/ci/visual_baseline.py && hold=(--hold)  # a base before --hold
           python3 scripts/ci/visual_baseline.py post --repo "$REPOSITORY" --sha "$HEAD_SHA" --state pending ${hold[@]+"${hold[@]}"} \
+=======
+          python3 scripts/ci/visual_baseline.py post --repo "$REPOSITORY" --sha "$HEAD_SHA" --state pending \
+>>>>>>> Stashed changes
             --description "Rendering the gallery before/after for this head" --target-url "$RUN_URL"
       - name: Mark the gallery section stale
         env:
@@ -513,6 +517,7 @@ jobs:
           fetch-depth: 1
           filter: blob:none
           sparse-checkout-cone-mode: false
+<<<<<<< Updated upstream
           # cargo loads every package of the cmux-tui workspace, and cmux-tui links workers/cmux-vm/cli by path
           # (tests/test_ci_sparse_cargo_path_deps.py).
           sparse-checkout: |
@@ -520,6 +525,11 @@ jobs:
             /cmux-tui/
             /workers/cmux-vm/cli/
             /first-party-apps/cloud/server/
+=======
+          sparse-checkout: |
+            /scripts/ci/
+            /cmux-tui/
+>>>>>>> Stashed changes
             /.github/actions/
       - name: Download the receipt
         continue-on-error: true
@@ -591,9 +601,12 @@ jobs:
             scripts/ci/pr_status.py
             scripts/ci/gallery_select.py
             scripts/ci/visual_baseline.py
+<<<<<<< Updated upstream
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py
             scripts/ci/gh_budget_wait.sh
+=======
+>>>>>>> Stashed changes
             .gitmodules
           sparse-checkout-cone-mode: false
       - name: Download the receipt
@@ -608,6 +621,7 @@ jobs:
         with:
           name: visual-baseline-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/baseline
+<<<<<<< Updated upstream
       # The gallery section reads the pull request's head over the API when git could not; pr_status.py's write keeps github.token.
       # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
       # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/
@@ -629,6 +643,8 @@ jobs:
         run: |
           if [[ -f "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" ]]; then bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install
           else echo "::warning::the base has no gh_budget_wait.sh; gh calls in this job do not move pools or wait"; fi
+=======
+>>>>>>> Stashed changes
       - name: Update the PR's gallery section
         env:
           GH_TOKEN: ${{ github.token }}

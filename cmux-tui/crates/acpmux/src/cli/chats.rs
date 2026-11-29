@@ -382,6 +382,41 @@ pub fn warm_text(warmed: &Value) -> String {
     out
 }
 
+/// `chats warm`'s reply as lines: what came back, then each part left compressed and each chat
+/// skipped, with why.
+pub fn warm_text(warmed: &Value) -> String {
+    let n = |key: &str| warmed.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let mut out = if n("segments") == 0 {
+        "No compressed chat history to bring back.\n".to_owned()
+    } else {
+        format!(
+            "Brought back {} compressed parts of {} chats ({:.1} MB on disk now, {:.1} MB before).\n",
+            n("segments"),
+            n("chats"),
+            n("rawBytes") as f64 / 1_048_576.0,
+            n("compressedBytes") as f64 / 1_048_576.0,
+        )
+    };
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+    for left in warmed.get("left").and_then(Value::as_array).into_iter().flatten() {
+        let segment = left.get("segment").and_then(Value::as_u64);
+        let at = segment.map(|s| format!(" part {s:06}")).unwrap_or_default();
+        out.push_str(&format!(
+            "Stays compressed: chat {}{at}: {}\n",
+            text(left, "chat"),
+            text(left, "error")
+        ));
+    }
+    for skipped in warmed.get("skipped").and_then(Value::as_array).into_iter().flatten() {
+        out.push_str(&format!(
+            "Skipped chat {}: {}\n",
+            text(skipped, "chat"),
+            text(skipped, "reason")
+        ));
+    }
+    out
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

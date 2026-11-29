@@ -148,6 +148,13 @@ struct StallVerdictTests {
         watchdog.episodes = recorder
 
         // Under the hang threshold, or blocked (CPU used), or on a calm Mac: not this probe's record.
+<<<<<<< ours
+        watchdog.noteProbeAnswered(sentAt: 1, delayNanos: 1_000_000_000, cpuNanos: 0, host: { [overloaded] in overloaded })
+        watchdog.noteProbeAnswered(sentAt: 1, delayNanos: 3_000_000_000, cpuNanos: 2_900_000_000, host: { [overloaded] in overloaded })
+        watchdog.noteProbeAnswered(sentAt: 1, delayNanos: 3_000_000_000, cpuNanos: 1_000_000, host: { [calm] in calm })
+        watchdog.probeReportQueue.sync {}
+        #expect(watchdog.log.records().isEmpty)
+=======
         watchdog.noteProbeAnswered(sentAt: 1, delayNanos: 1_000_000_000, cpuNanos: 0, host: { [overloaded] in overloaded })
         watchdog.noteProbeAnswered(sentAt: 1, delayNanos: 3_000_000_000, cpuNanos: 2_900_000_000, host: { [overloaded] in overloaded })
         watchdog.noteProbeAnswered(sentAt: 1, delayNanos: 3_000_000_000, cpuNanos: 1_000_000, host: { [calm] in calm })
@@ -168,10 +175,32 @@ struct StallVerdictTests {
         watchdog.lastHangUptime.store(10, ordering: .releasing)
         watchdog.probeReportQueue.resume()
         watchdog.probeReportQueue.sync {}
+>>>>>>> theirs
+
+<<<<<<< ours
+        // With the reporter unable to run, the main thread can still finish its answer.
+        let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        watchdog.probeOutstanding.store(true, ordering: .releasing)
+        watchdog.probeReportQueue.suspend()
+        watchdog.noteProbeAnswered(sentAt: 1, delayNanos: 3_000_000_000, cpuNanos: 1_000_000, observedAt: observedAt) { [overloaded] in
+            #expect(!Thread.isMainThread)
+            return overloaded
+        }
+        #expect(watchdog.log.records().isEmpty)
+        let outstandingWhilePaused = watchdog.probeOutstanding.load(ordering: .acquiring)
+        #expect(outstandingWhilePaused)
+        watchdog.lastHangUptime.store(10, ordering: .releasing)
+        watchdog.probeReportQueue.resume()
+        watchdog.probeReportQueue.sync {}
 
         let outstandingAfterReport = watchdog.probeOutstanding.load(ordering: .acquiring)
         #expect(!outstandingAfterReport)
         let record = try #require(watchdog.log.records().first)
+=======
+        let outstandingAfterReport = watchdog.probeOutstanding.load(ordering: .acquiring)
+        #expect(!outstandingAfterReport)
+        let record = try #require(watchdog.log.records().first)
+>>>>>>> theirs
         #expect(record.details["verdict"] == JSONValue.string("starved"))
         #expect(record.details["cause"] == nil)  // this process's CPU was not read: no cause claimed
         #expect(record.duration == .seconds(3))
@@ -193,9 +222,15 @@ struct StallVerdictTests {
         #expect(watchdog.log.records().count == 2)
 
         // A hang the watchdog already reported in that window keeps its own record.
+<<<<<<< ours
         watchdog.lastHangUptime.store(30, ordering: .releasing)
         watchdog.noteProbeAnswered(sentAt: 25, delayNanos: 3_000_000_000, cpuNanos: 0, host: { [overloaded] in overloaded })
         watchdog.probeReportQueue.sync {}
         #expect(watchdog.log.records().count == 2)
+=======
+        watchdog.noteProbeAnswered(sentAt: 5, delayNanos: 3_000_000_000, cpuNanos: 0, host: { [overloaded] in overloaded })
+        watchdog.probeReportQueue.sync {}
+        #expect(watchdog.log.records().count == 1)
+>>>>>>> theirs
     }
 }

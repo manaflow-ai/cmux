@@ -42,6 +42,7 @@ public nonisolated struct HomeChiefNames: Hashable, Sendable {
     /// The name `conversation`'s Chief shows, given its record's name; nil when neither names it.
     /// Rust's `chief_settings.namesOf`.
     public func name(of conversation: ConversationID, record: String?) -> String? {
+<<<<<<< Updated upstream
         let request = OfRequest(state: state, conversation: conversation.rawValue, record: record)
         return Self.names.value(request) {
             do {
@@ -50,6 +51,14 @@ public nonisolated struct HomeChiefNames: Hashable, Sendable {
             } catch {
                 return record.flatMap(Self.trimmed)
             }
+=======
+        do {
+            let name: String? = try HomeRules.call("chief_settings.namesOf",
+                                                   OfRequest(state: state, conversation: conversation.rawValue, record: record))
+            return name
+        } catch {
+            return record.flatMap(Self.trimmed)
+>>>>>>> Stashed changes
         }
     }
 
@@ -101,7 +110,11 @@ public nonisolated struct HomeChiefNames: Hashable, Sendable {
         var event: Event
     }
 
+<<<<<<< Updated upstream
     private nonisolated struct OfRequest: Encodable, Hashable, Sendable {
+=======
+    private nonisolated struct OfRequest: Encodable {
+>>>>>>> Stashed changes
         var state: State
         var conversation: String
         var record: String?

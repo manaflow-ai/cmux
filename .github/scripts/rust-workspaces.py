@@ -439,6 +439,7 @@ def short_tmpdir():
     raise last if last else RuntimeError("no scratch directory")
 
 
+<<<<<<< Updated upstream
 GIB = 1024 ** 3
 # One cargo job (a rustc, or a GNU ld linking a test binary) per this many GiB of memory budget.
 GIB_PER_JOB = 2
@@ -487,6 +488,8 @@ def cargo_jobs(cores: int, cgroup_bytes: int | None, available_bytes: int | None
     return max(1, min(cores, min(budgets) // (GIB_PER_JOB * GIB)))
 
 
+=======
+>>>>>>> Stashed changes
 def run(repo: Path, root: str) -> int:
     entry = next((entry for entry in load_list(repo) if entry.get("root") == root and entry.get("run") is True), None)
     if entry is None:

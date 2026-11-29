@@ -232,8 +232,11 @@ public actor AgentSessionAttachClient {
         var btw = false
         /// `agent-session-page-bytes-v1`.
         var pageBytes = false
+<<<<<<< Updated upstream
         /// `agent-session-host-call-v1` (cmux#66086).
         var hostCall = false
+=======
+>>>>>>> Stashed changes
     }
 
     /// A start that needs the app's person key in that machine's acpmux (cx-0w0jj): `instance`
@@ -1200,8 +1203,12 @@ public actor AgentSessionAttachClient {
                             steer: identity.supports(DaemonCapability.agentSessionSteer.rawValue),
                             queueDecision: identity.supports(DaemonCapability.agentSessionQueueDecision.rawValue),
                             btw: identity.supports(DaemonCapability.agentSessionBtw.rawValue),
+<<<<<<< Updated upstream
                             pageBytes: identity.supports(DaemonCapability.agentSessionPageBytes.rawValue),
                             hostCall: mode == .attach && identity.supports(DaemonCapability.agentSessionHostCall.rawValue))
+=======
+                            pageBytes: identity.supports(DaemonCapability.agentSessionPageBytes.rawValue))
+>>>>>>> Stashed changes
             _ = try await DaemonConnection.perform(
                 // `agent-session-presence-v1` echoed: the daemon then streams presence (an app
                 // from before it would end its attachment on an event it does not know).

@@ -19,6 +19,7 @@ extension AgentPaneView {
     /// clear-area-keeping picture (``PageWebView/picture(maxPixelWidth:)``, a PNG in Chromium) laid over the chat's own
     /// ground, the color the pane shows under its page. ``pageImage()`` is a JPEG in Chromium: the chat page is clear
     /// over that ground, so its picture came out flat white (capture of 2026-11-23); nil when there is none.
+<<<<<<< Updated upstream
     ///
     /// Where that ground is see-through (a glass window, a backdrop picture), the page is laid over what the window
     /// shows under the chat, as the window server composited it (``NSWindow/ownCapturePlan(of:)``): the card shows the
@@ -29,11 +30,15 @@ extension AgentPaneView {
     public func cardPicture(maxPixelWidth: CGFloat) async -> CGImage? {
         let ground = performWithTheme { AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }
         let under = PageImageBackground.isOpaque(ground) ? nil : underPageCapture()
+=======
+    public func cardPicture(maxPixelWidth: CGFloat) async -> CGImage? {
+>>>>>>> Stashed changes
         let shot: CGImage?
         if let page { shot = await page.picture(maxPixelWidth: maxPixelWidth) } else {
             shot = await pageSnapshot()?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
         guard let shot else { return nil }
+<<<<<<< Updated upstream
         if let under, let background = await under.value {
             return await Task.detached(priority: .userInitiated) { PageImageBackground.laid(shot, over: background) }.value
         }
@@ -48,6 +53,12 @@ extension AgentPaneView {
         return Task.detached(priority: .userInitiated) { NSWindow.capture(plan) }
     }
 
+=======
+        let ground = performWithTheme { AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }
+        return PageImageBackground.flattened(shot, over: ground)
+    }
+
+>>>>>>> Stashed changes
     /// Whether a saved picture of a page (`AgentPaneLaunchImages`) may stand in for it under the
     /// pane: one that keeps clear pixels always, one with no alpha only when the page paints an
     /// opaque background. The draw side of ``pageImage()``'s rule, so a picture an older version saved

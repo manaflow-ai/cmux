@@ -138,7 +138,11 @@ struct TabHoverCardLines: Equatable {
         }
         guard item.hover.kind != .other else { return nil }
         // Nothing measured: the dash stays, never "Zero KB" or the app-side terminal estimate alone.
+<<<<<<< Updated upstream
         guard let tab, measured(tab), tab.usage.memoryBytes > 0 else { return Strings.hoverMemory("–") }
+=======
+        guard let tab, measured(tab) else { return Strings.hoverMemory("–") }
+>>>>>>> Stashed changes
         let memory = ResourceFormat.memory(tab.usage.memoryBytes)
         if let cpu = tab.usage.cpu, cpu >= notableCPU { return Strings.hoverMemoryCPU(memory, ResourceFormat.cpu(cpu)) }
         return Strings.hoverMemory(memory)

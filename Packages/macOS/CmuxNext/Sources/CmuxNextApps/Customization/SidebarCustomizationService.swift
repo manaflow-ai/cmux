@@ -132,7 +132,11 @@ public final class SidebarCustomizationService: SidebarCustomization {
     /// Every `Group` node naming its row by `row` (the id) or `title`, read as a decoration (later nodes win).
     /// `title` is read too: a rows view that names rows by title (the documented example, the example
     /// looks) decorated nothing while only `row` was read.
+<<<<<<< Updated upstream
     nonisolated static func decorations(_ scene: AppScene) -> [String: SidebarRowDecoration] {
+=======
+    static func decorations(_ scene: AppScene) -> [String: SidebarRowDecoration] {
+>>>>>>> Stashed changes
         var out: [String: SidebarRowDecoration] = [:]
         for node in scene.nodes.values where node.type == .group {
             var props: [String: String] = [:]
@@ -146,7 +150,11 @@ public final class SidebarCustomizationService: SidebarCustomization {
     /// `{choreography: "glyph", trigger?}` (the same, with a trigger), or `{choreography: <a
     /// cmux.particles/1 document>, trigger?}`, which the app host's validator checked with the scene
     /// (a refused one arrives as null and plays nothing). Nil for anything else.
+<<<<<<< Updated upstream
     nonisolated static func glyph(_ indicator: AppJSON?) -> SidebarRowGlyph? {
+=======
+    static func glyph(_ indicator: AppJSON?) -> SidebarRowGlyph? {
+>>>>>>> Stashed changes
         if indicator?.stringValue == "glyph" { return SidebarRowGlyph() }
         guard let members = indicator?.objectValue, let choreography = members["choreography"] else { return nil }
         let trigger = members["trigger"]?.stringValue.flatMap { $0.isEmpty ? nil : String($0.prefix(32)) }
@@ -155,6 +163,7 @@ public final class SidebarCustomizationService: SidebarCustomization {
         return SidebarRowGlyph(document: text, trigger: trigger)
     }
 
+<<<<<<< Updated upstream
     /// `decorations(_:)` on the cooperative pool, so a scene change never encodes rows on the main actor.
     @concurrent nonisolated static func decorationsOffMain(_ scene: AppScene) async -> [String: SidebarRowDecoration] {
         decorations(scene)
@@ -163,6 +172,13 @@ public final class SidebarCustomizationService: SidebarCustomization {
     nonisolated private static func compactText(_ value: AppJSON) -> String? {
         let encoder = JSONEncoder()
         // The order is read: equal documents must give equal text for SidebarRowGlyph's Equatable.
+=======
+    private static func compactText(_ value: AppJSON) -> String? {
+        // main-actor-ok: one choreography the app host already validated (at most 16 particles,
+        // MAX_DOCUMENT_BYTES 32 KiB).
+        let encoder = JSONEncoder()
+        // main-actor-ok: the order is read: equal documents must give equal text for SidebarRowGlyph's Equatable.
+>>>>>>> Stashed changes
         encoder.outputFormatting = [.sortedKeys]
         return (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) }
     }

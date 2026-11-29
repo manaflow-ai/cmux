@@ -81,6 +81,7 @@ public actor MobileHostSupervisor {
     /// The last `tab_picture` line of each browser tab's part (`"<surface>-<part>"`): sent on every
     /// change and to each new hostd, until the tab closes (``forgetTabPictures(surface:)``).
     private var tabPictureLines: [String: Data] = [:]
+<<<<<<< Updated upstream
     /// Default-off opt-in and in-flight exports; data is never retained here.
     private var siteDataHandoffEnabled = false
     private var siteDataTasks: [UUID: Task<Void, Never>] = [:]
@@ -89,6 +90,9 @@ public actor MobileHostSupervisor {
     private var siteDataTimeouts: [UInt64: DemandTimer] = [:]
     private var hasSiteDataExporter = false
     /// The account the running hostd serves, nil with none running.
+=======
+    /// The account the running hostd serves (its launch's user), nil with none running.
+>>>>>>> Stashed changes
     private var processUser: String?
     private let clock: any Clock<Duration>
     private let now: @Sendable () -> Date
@@ -161,7 +165,10 @@ public actor MobileHostSupervisor {
 
     /// Ends the current run and waits for its hostd to exit.
     private func halt() async {
+<<<<<<< Updated upstream
         cancelSiteData()
+=======
+>>>>>>> Stashed changes
         let task = run
         run = nil
         task?.cancel()
@@ -390,8 +397,11 @@ public actor MobileHostSupervisor {
                     let links = await inputs.cloudLinks()
                     if let line = MobileHostLaunch.cloudLinksLine(request: request, links: links) { child.send(line) }
                 }
+<<<<<<< Updated upstream
             case let .needSiteData(request):
                 readSiteData(child, inputs: inputs, request: request)
+=======
+>>>>>>> Stashed changes
             case .pairRequest, .unpaired, .pairAnswer:
                 await pairingQueue.send(event)
             case let .needBrowser(request, tab, url):
@@ -423,7 +433,10 @@ public actor MobileHostSupervisor {
 
     /// Send initial state and start the independent token and acpmux lookups.
     private func handOver(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply, acpmux: MobileHostAcpmuxSupply) async {
+<<<<<<< Updated upstream
         child.send(MobileHostLaunch.siteDataHandoffLine(enabled: siteDataHandoffEnabled && inputs.siteData != nil))
+=======
+>>>>>>> Stashed changes
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }
         if let phoneCredentialsLine { child.send(phoneCredentialsLine) }
@@ -432,6 +445,7 @@ public actor MobileHostSupervisor {
         for line in tabPictureLines.values { child.send(line) }
         await tokens.request()
         await acpmux.request()
+<<<<<<< Updated upstream
     }
 
     /// The person's explicit opt-in. Defaults off, replays across hostd restarts.
@@ -493,6 +507,8 @@ public actor MobileHostSupervisor {
         siteDataTasks[readID]?.cancel()
         siteDataTimeouts.removeValue(forKey: request)?.cancel()
         child?.send(MobileHostLaunch.siteDataFailedLine(request: request))
+=======
+>>>>>>> Stashed changes
     }
 
     /// Starts a browser host for hostd without holding up its other requests.

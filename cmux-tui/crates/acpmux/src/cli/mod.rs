@@ -23,10 +23,16 @@ pub mod command_host;
 pub mod command_new;
 pub mod command_session;
 pub(crate) mod consent_admin;
+<<<<<<< ours
 pub mod consent_grant;
 pub mod daemon_felt;
 pub mod daemon_heap;
 pub mod daemon_placement;
+=======
+pub mod consent_grant;
+pub mod daemon_felt;
+pub mod daemon_placement;
+>>>>>>> theirs
 pub mod daemon_service;
 pub mod daemon_stats;
 pub mod desktop;
@@ -63,8 +69,12 @@ pub mod host_ssh_key;
 pub mod host_steps;
 pub mod host_vault;
 pub mod hosts;
+<<<<<<< ours
 pub(crate) mod icon_fit;
 pub(crate) mod icon_input;
+=======
+pub(crate) mod icon_input;
+>>>>>>> theirs
 pub mod join_input;
 pub(crate) mod last_reply;
 pub mod ledger;
@@ -110,8 +120,12 @@ pub mod resume_here;
 pub mod resume_here_ask;
 pub mod retry;
 pub mod run;
+<<<<<<< ours
 pub mod run_elsewhere_carrier;
 pub mod search_all;
+=======
+pub mod search_all;
+>>>>>>> theirs
 pub(crate) mod select;
 pub(crate) mod send_notice;
 pub(crate) mod send_relay;

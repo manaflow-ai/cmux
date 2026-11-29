@@ -66,13 +66,81 @@ public nonisolated struct MenuBarMenuSpec: Sendable {
     ///   - isBound: Whether the build binds an action (`ActionRegistry.action(for:)`).
     /// - Returns: The rows, never starting or ending with a separator.
     public func items(for state: MenuBarMenuState, isBound: (ActionID) -> Bool) -> [Item] {
+<<<<<<< Updated upstream
         let request: [String: Any] = [
             "op": "menu_bar_items", "state": state.json, "locale": Bundle.localizedModule.preferredLocalizations.first ?? "",
             "bound": Self.actionIDs.filter { isBound(ActionID(rawValue: $0)) },
+=======
+        var out: [Item] = []
+        for section in sections(for: state) {
+            let rows = Self.bound(section, isBound: isBound)
+            guard rows.contains(where: { if case .header = $0 { false } else { true } }) else { continue }
+            if !out.isEmpty { out.append(.separator) }
+            out += rows
+        }
+        return out
+    }
+
+    /// `rows` without unbound actions, in submenus too, and without a separator left at an end
+    /// or next to another.
+    private static func bound(_ rows: [Item], isBound: (ActionID) -> Bool) -> [Item] {
+        var out: [Item] = []
+        for row in rows {
+            switch row {
+            case .action(let id, _, _) where !isBound(id): continue
+            case .sessionAction(let id, _, _, _) where !isBound(id): continue
+            case .setting where !isBound("openSettings"): continue
+            case .computerUse(let app, let bundleID, let items):
+                out.append(.computerUse(app: app, bundleID: bundleID, items: bound(items, isBound: isBound)))
+            case .separator where out.last == nil || out.last == .separator: continue
+            default: out.append(row)
+            }
+        }
+        if out.last == .separator { out.removeLast() }
+        return out
+    }
+
+    private func sections(for state: MenuBarMenuState) -> [[Item]] {
+        let computerUse: [Item] = state.computerUse.map { [Self.computerUse($0)] } ?? []
+        let unread = Self.chats(state.unread, header: Self.text("menu.menuBar.unread", "Unread"))
+        let running = Self.chats(state.running, header: Self.text("menu.menuBar.running", "Running"))
+        var account: [Item] = []
+        if let signedIn = state.account {
+            for (index, line) in signedIn.lines.enumerated() {
+                account.append(.info(line, symbol: nil, avatar: index == 0))
+            }
+            if let team = signedIn.team { account.append(.action("openTeamPicker", title: team, symbol: signedIn.teamSymbol)) }
+        } else {
+            account.append(.action("palette.auth.signIn", title: Self.text("menu.menuBar.signIn", "Sign In to cmux…"),
+                                   symbol: "person.crop.circle"))
+            if let backend = state.signInBackend { account.append(.info(backend, symbol: nil, avatar: false)) }
+        }
+        var agents: [Item] = []
+        if let awake = state.keepingAwake {
+            // A click opens the setting behind the hold (user 2026-11-09, on the defaults: "nor sure").
+            let title = Self.text("menu.menuBar.keepingAwake", "Keeping Mac awake")
+            agents.append(awake.setting.map { .setting(title, key: $0, symbol: "cup.and.saucer") }
+                ?? .info(title, symbol: "cup.and.saucer", avatar: false))
+            if awake.commands > 0 { agents.append(.info(Self.commandsRunning(awake.commands), symbol: "terminal", avatar: false)) }
+        }
+        if state.agentsWorking > 0 {
+            agents.append(.info(Self.agentsWorking(state.agentsWorking), symbol: "circle.dotted", avatar: false))
+        }
+        if state.agentsNeedingInput > 0 {
+            agents.append(.action("agent.jumpToNextNeedingInput", title: Self.needsInput(state.agentsNeedingInput), symbol: "exclamationmark.bubble"))
+        }
+        let open: [Item] = [
+            .action("showMainWindow", title: Self.text("menu.menuBar.openCmux", "Open cmux"), symbol: "macwindow"),
+            .action("newTab", title: nil, symbol: "plus.rectangle.on.rectangle"),
+            .action("home.show", title: nil, symbol: "house"),
+            .action("home.messageChiefPet", title: nil, symbol: "bubble.left"),
+            .action("palette.quickAgentChat", title: nil, symbol: "bubble.left.and.text.bubble.right"),
+>>>>>>> Stashed changes
         ]
         return (ActionCatalogRust.call(request)?["items"] as? [Any] ?? []).compactMap(Item.init(row:))
     }
 
+<<<<<<< Updated upstream
     /// Every action a row can run (op `menu_bar_action_ids`), so the registry is asked about these alone.
     private static let actionIDs = ActionCatalogRust.call(["op": "menu_bar_action_ids"])?["ids"] as? [String] ?? []
 
@@ -140,5 +208,99 @@ nonisolated extension MenuBarMenuState {
             }, "floatingPreview": computerUse.floatingPreview])
         }
         return out
+=======
+    /// A chat list under its header, ending with More… (Search Everything) past the cap; empty for none.
+    private static func chats(_ chats: MenuBarMenuState.Chats, header: String) -> [Item] {
+        guard !chats.shown.isEmpty else { return [] }
+        var rows: [Item] = [.header(header)] + chats.shown.map(Item.chat)
+        if chats.more > 0 { rows.append(.action("search.chats", title: text("menu.menuBar.more", "More…"), symbol: "ellipsis")) }
+        return rows
+    }
+
+    /// The Computer Use row and its submenu (user 2026-11-09: "make a menu bar that lets you: stop on
+    /// agent's CU (must communicate to agent if stopped), focus on an agents cursor for CU"): per
+    /// agent session, its line (who, on which app; acting now, idle or stopped), then Stop (or
+    /// Resume once stopped), Show Cursor and Show Window; then Focus Calling Terminal, Stop for every
+    /// agent, and Agent Activity. With no session: Agent Activity and setup. There is no Take Over:
+    /// the person takes over by using the mouse or keyboard (`computerUse.pauseOnTakeover`).
+    private static func computerUse(_ state: MenuBarMenuState.ComputerUse) -> Item {
+        guard let newest = state.session else {
+            return .computerUse(app: nil, bundleID: nil, items: floatingPreviewRows(state) + [
+                .action("agentActivity.open", title: nil, symbol: "cursorarrow.click.2"),
+                .action("palette.computerUse.setup", title: nil, symbol: "gear"),
+            ])
+        }
+        var items: [Item] = []
+        for session in state.sessions.prefix(computerUseSessionLimit) {
+            items += sessionRows(session)
+            items.append(.separator)
+        }
+        items += [
+            .action("computerUseFocusCallingTerminal", title: nil, symbol: "terminal"),
+            .action("computerUseStop", title: text("menu.menuBar.computerUse.stopAll", "Stop All Agents"), symbol: "stop.circle"),
+            .separator,
+        ]
+        items += floatingPreviewRows(state)
+        items.append(.action("agentActivity.open", title: nil, symbol: "cursorarrow.click.2"))
+        return .computerUse(app: newest.appName, bundleID: newest.bundleID, items: items)
+    }
+
+    /// Show or Hide Floating Preview while `computerUse.floatingPreview` is on (user 2026-11-22:
+    /// "WHERE IS THE FUCKING PREVIEW OF THE FUCKING RUNNING SITUATION AND THE ABILITY TO DRAG IT
+    /// AROUND AND FUCKING HIDE IT"); nothing while it is off.
+    private static func floatingPreviewRows(_ state: MenuBarMenuState.ComputerUse) -> [Item] {
+        guard let shown = state.floatingPreview else { return [] }
+        return [shown
+            ? .command(.computerUseFloatingPreview(false), title: text("menu.menuBar.computerUse.floatingPreview.hide", "Hide Floating Preview"),
+                       symbol: "pip.remove")
+            : .command(.computerUseFloatingPreview(true), title: text("menu.menuBar.computerUse.floatingPreview.show", "Show Floating Preview"),
+                       symbol: "pip")]
+    }
+
+    /// One session's line and its rows: Stop or Resume, Show Cursor, Show Window.
+    private static func sessionRows(_ session: MenuBarMenuState.ComputerUse.Session) -> [Item] {
+        let line = sessionLine(session)
+        let symbol = session.stopped ? "stop.circle" : session.acting ? "cursorarrow.motionlines" : "cursorarrow"
+        let title = session.stopped
+            ? String(localized: "menu.menuBar.computerUse.stoppedLine", defaultValue: "\(line) (Stopped)", table: "ProfileActions", bundle: .localizedModule)
+            : line
+        let stopOrResume: Item = session.stopped
+            ? .command(.computerUseResume(session.id), title: text("menu.menuBar.computerUse.resume", "Resume"), symbol: "play.circle")
+            : .sessionAction("computerUseStop", session: session.id, title: text("menu.menuBar.computerUse.stop", "Stop"), symbol: "stop.circle")
+        return [
+            .info(title, symbol: symbol, avatar: false),
+            stopOrResume,
+            .command(.computerUseShowCursor(session.id), title: text("menu.menuBar.computerUse.showCursor", "Show Cursor"), symbol: "scope"),
+            .sessionAction("computerUseFocus", session: session.id, title: text("menu.menuBar.computerUse.showWindow", "Show Window"),
+                           symbol: "macwindow"),
+        ]
+    }
+
+    /// "Claude Code in Notes", or the one of them the worker knows.
+    static func sessionLine(_ session: MenuBarMenuState.ComputerUse.Session) -> String {
+        switch (session.agent, session.appName) {
+        case let (agent?, app?):
+            String(localized: "menu.menuBar.computerUse.agentInApp", defaultValue: "\(agent) in \(app)", table: "ProfileActions", bundle: .localizedModule)
+        case let (agent?, nil): agent
+        case let (nil, app?): app
+        case (nil, nil): text("menu.menuBar.computerUse.anAgent", "An agent")
+        }
+    }
+
+    static func agentsWorking(_ count: Int) -> String {
+        String(localized: "menu.menuBar.agentsWorking", defaultValue: "Agents working: \(count)", table: "ProfileActions", bundle: .localizedModule)
+    }
+
+    static func commandsRunning(_ count: Int) -> String {
+        String(localized: "menu.menuBar.commandsRunning", defaultValue: "Commands running: \(count)", table: "ProfileActions", bundle: .localizedModule)
+    }
+
+    static func needsInput(_ count: Int) -> String {
+        String(localized: "menu.menuBar.needsInput", defaultValue: "Needs input: \(count)", table: "ProfileActions", bundle: .localizedModule)
+    }
+
+    static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {
+        String(localized: key, defaultValue: value, table: "ProfileActions", bundle: .localizedModule)
+>>>>>>> Stashed changes
     }
 }

@@ -390,8 +390,11 @@ public final class MainThreadWatchdog: Sendable {
         var details: [String: JSONValue]
         /// The highest host load read while the stall ran (``stallHost(beat:)``).
         var host: HostLoad?
+<<<<<<< Updated upstream
         /// This process's CPU in cores since the watchdog sampled the stall (``stallProcessCores(beat:)``).
         var processCores: Double?
+=======
+>>>>>>> Stashed changes
     }
 
     /// The part of a stall's record that must be read before the next heartbeat is published: the
@@ -420,7 +423,11 @@ public final class MainThreadWatchdog: Sendable {
             hangEnds.withLock { $0.append((beat, nanos, cpuNanos)); if $0.count > 4 { $0.removeFirst() } }
         }
         return EndedStall(start: start, nanos: nanos, cpuNanos: cpuNanos, addresses: addresses, details: details,
+<<<<<<< Updated upstream
                           host: stallHost(beat: beat), processCores: stallProcessCores(beat: beat))
+=======
+                          host: stallHost(beat: beat))
+>>>>>>> Stashed changes
     }
 
     /// The rest of a stall's record, once the next heartbeat is published: its verdict, the log
@@ -445,7 +452,11 @@ public final class MainThreadWatchdog: Sendable {
                                 cpu: .nanoseconds(Int64(clamping: cpuNanos)), addresses: addresses, details: details)
         if configuration.logStalls {
             // No symbolication here (main thread); `debug.hangs` resolves the stack.
+<<<<<<< Updated upstream
             logger.error("main thread stalled \(record.duration.fractionalMilliseconds, format: .fixed(precision: 1)) ms, \(verdict.rawValue, privacy: .public) (\(cause?.rawValue ?? "unknown", privacy: .public)): main thread cpu \(record.cpu.fractionalMilliseconds, format: .fixed(precision: 1)) ms, host load \(host?.one ?? -1, format: .fixed(precision: 1)) on \(host?.cores ?? 0) cores (hang \(record.sequence), \(addresses.count) frames; see debug.hangs)")
+=======
+            logger.error("main thread stalled \(record.duration.fractionalMilliseconds, format: .fixed(precision: 1)) ms, \(verdict.rawValue, privacy: .public): main thread cpu \(record.cpu.fractionalMilliseconds, format: .fixed(precision: 1)) ms, host load \(host?.one ?? -1, format: .fixed(precision: 1)) on \(host?.cores ?? 0) cores (hang \(record.sequence), \(addresses.count) frames; see debug.hangs)")
+>>>>>>> Stashed changes
         }
         stallSink.load()?(record)
     }

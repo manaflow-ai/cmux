@@ -715,9 +715,12 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
             return (opening, state.session, true, closeWaiters)
         }
         opening?.resume(throwing: AgentPaneTransportError.connectFailed)
+<<<<<<< Updated upstream
         // On the inbound queue, after every frame that came before the close was read: a start this
         // connection never answered no longer holds the tab (``AcpmuxPaneReplacements/ended(connection:)``).
         replacements.ended(connection: connection)
+=======
+>>>>>>> Stashed changes
         for waiter in closeWaiters { waiter.resume() }
         session?.finishTasksAndInvalidate()
         resolveChallenge(nil)

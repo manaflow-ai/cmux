@@ -44,12 +44,18 @@ public final class NotificationSoundGate {
     public private(set) var volume: Double = NotificationSoundPreferences.volumeDefault
 
     /// Applies the sound preferences the player and previews follow (`notifications.sounds.volume`
+<<<<<<< Updated upstream
     /// and `maxSeconds`). A new volume reaches a sound still playing too.
     public func apply(_ sounds: NotificationSoundPreferences) {
         if sounds.volume != volume {
             player.retune(from: volume, to: sounds.volume)
             volume = sounds.volume
         }
+=======
+    /// and `maxSeconds`).
+    public func apply(_ sounds: NotificationSoundPreferences) {
+        volume = sounds.volume
+>>>>>>> Stashed changes
         guard sounds.maxSeconds != maxSeconds else { return }
         maxSeconds = sounds.maxSeconds
         player.use(files: customFiles, maxSeconds: maxSeconds)

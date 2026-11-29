@@ -144,7 +144,11 @@ on:
       action:
         description: Manual action
         type: choice
+<<<<<<< Updated upstream
         options: [cloudflare-preflight, hyperdrive-ensure, deploy-staging, deploy-production, smoke-production, migrate-staging, migrate-production, tail-production, tail-staging, sweep-orphans-production, journey-machines-staging, db-connections-staging, db-connections-production, db-fault-staging]
+=======
+        options: [cloudflare-preflight, hyperdrive-ensure, deploy-staging, deploy-production, smoke-production, migrate-staging, migrate-production, tail-production, tail-staging, sweep-orphans-production, journey-machines-staging, db-connections-staging, db-fault-staging]
+>>>>>>> Stashed changes
         default: cloudflare-preflight
       environment:
         description: Environment for hyperdrive-ensure
@@ -204,7 +208,11 @@ concurrency:
   # newer. Production deploys still never overlap: deploy-production, migrate-production and smoke-production
   # serialize through their own job-level groups.
   group: >-
+<<<<<<< Updated upstream
     ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok') && format('-label-{0}', github.run_id) || '' }}${{ github.event_name == 'workflow_dispatch' && format('-dispatch-{0}', github.run_id) || '' }}${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && '-image-roll' || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+=======
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok') && format('-label-{0}', github.run_id) || '' }}${{ github.event_name == 'workflow_dispatch' && format('-dispatch-{0}', github.run_id) || '' }}${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && '-image-roll' || '' }}
+>>>>>>> Stashed changes
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -1210,7 +1218,11 @@ jobs:
   # roll "), and after each production deploy of a rollback (subject "cmux-vm: image rollback ", or the
   # deploy-production dispatch with image_rollback this job sends). `auto-roll.ts settle` decides:
   #   roll      green (the product create booted the image) records it. A deploy that never ran (skipped: its
+<<<<<<< Updated upstream
   #             check failed first; or failed before its Worker deploy step, as the ordering gate's 53300 did) dispatches deploy-production again with image_roll_redeploy, at most
+=======
+  #             check failed first) dispatches deploy-production again with image_roll_redeploy, at most
+>>>>>>> Stashed changes
   #             ROLLBACK_DEPLOYS deploys. Anything else (failed, cancelled, timed out) lands a rollback commit that takes the image out of both lists
   #             (image-roll-push.sh rollback), first or not, so a newer roll's own rollback can never bring it
   #             back; only an image already gone from both lists needs nothing. A cancel proves nothing: the
@@ -1446,6 +1458,7 @@ jobs:
           CHECKOUT: ${{ steps.pin-checkout.outcome }}
           MOVE: ${{ steps.pin.outcome }}
         run: echo "::warning title=Platform pin::the settle did not move cmux-platform's pin (token ${MINT}, checkout ${CHECKOUT:-skipped}, move ${MOVE:-skipped}); platform-pin-follow.yml's hourly run moves it"
+<<<<<<< Updated upstream
       # The retried deploy's dispatch spends the cmux-bot App's own REST hour first, then github.token. On
       # 2026-11-28 roll 46197177694's retry (run 46199187610) died on "HTTP 403: API rate limit exceeded for
       # installation" with github.token's shared hour spent, so settle recorded rollback_failed and the roll was
@@ -1460,6 +1473,8 @@ jobs:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
+=======
+>>>>>>> Stashed changes
       # A rollback not yet verified: deploy production again (the tip, which no longer has the image first) and
       # settle that deploy the same way, with the next attempt number.
       - name: Deploy the rollback again
@@ -1473,6 +1488,7 @@ jobs:
           NEXT: ${{ steps.roll.outputs.next }}
           KIND: ${{ steps.roll.outputs.kind }}
         run: |
+<<<<<<< Updated upstream
           set -uo pipefail
           redeploy=false; what="rollback is not verified yet"
           if [ "$KIND" = roll ]; then redeploy=true what="roll's production deploy or smoke did not run"; fi
@@ -1495,6 +1511,14 @@ jobs:
           done
           echo "::error title=Image ${KIND}::${IMAGE}'s retried deploy ${NEXT} was not dispatched: every token rate-limited or a GitHub 5xx for 3 rounds"
           exit 1
+=======
+          set -euo pipefail
+          redeploy=false; what="rollback is not verified yet"
+          if [ "$KIND" = roll ]; then redeploy=true what="roll's production deploy did not run"; fi
+          gh workflow run cmux-vm.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f action=deploy-production \
+            -f image_rollback="$IMAGE" -f image_roll_run="$ROLL" -f image_rollback_attempt="$NEXT" -f image_roll_redeploy="$redeploy"
+          echo "::warning title=Image ${KIND}::${IMAGE}'s ${what}; production deploy ${NEXT} dispatched"
+>>>>>>> Stashed changes
       - name: Record the production smoke and any rollback
         if: always() && steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.run != ''
         env:

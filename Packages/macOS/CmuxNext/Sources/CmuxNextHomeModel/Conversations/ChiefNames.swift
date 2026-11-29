@@ -11,9 +11,13 @@ extension String {
     /// rest in brackets (`claude-sr2-pipe` → "Claude (SR2 Pipe)", `claude-cr` → "Claude
     /// (CodeRouter)", `gemini` → "Gemini CLI"). A blank id comes back as it is.
     public nonisolated var chiefHarnessName: String {
+<<<<<<< Updated upstream
         ChiefNameMemo.harnesses.value(HomeRuleLanguageKey(self)) {
             (try? HomeRules.call("chief_settings.harnessName", ChiefNameRequest(id: self, strings: .official))) ?? self
         }
+=======
+        (try? HomeRules.call("chief_settings.harnessName", ChiefNameRequest(id: self, strings: .official))) ?? self
+>>>>>>> Stashed changes
     }
 
     /// A model id as a name: words capitalized, a version's numbers joined by a dot, a trailing
@@ -21,6 +25,7 @@ extension String {
     /// `claude-sonnet-4-5-20250929` → "Claude Sonnet 4.5", `gpt-5.1-codex` → "GPT 5.1 Codex",
     /// `opus[1m]` → "Opus (1M)"). A blank id comes back as it is.
     public nonisolated var chiefModelName: String {
+<<<<<<< Updated upstream
         ChiefNameMemo.models.value(self) {
             (try? HomeRules.call("chief_settings.modelName", ChiefNameRequest(id: self, strings: nil))) ?? self
         }
@@ -40,6 +45,18 @@ nonisolated struct ChiefNameRequest: Encodable {
     var strings: ChiefBackendStrings?
 }
 
+=======
+        (try? HomeRules.call("chief_settings.modelName", ChiefNameRequest(id: self, strings: nil))) ?? self
+    }
+}
+
+/// `chief_settings.harnessName` / `modelName` / `backendTitle`'s request.
+nonisolated struct ChiefNameRequest: Encodable {
+    var id: String
+    var strings: ChiefBackendStrings?
+}
+
+>>>>>>> Stashed changes
 /// The official engines' localized titles and hints, the `strings` the names ops read.
 nonisolated struct ChiefBackendStrings: Encodable {
     var backends: [String: String]

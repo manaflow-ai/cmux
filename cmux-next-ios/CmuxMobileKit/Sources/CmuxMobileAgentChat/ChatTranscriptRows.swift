@@ -54,10 +54,13 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         /// An acpmux "who else is working on these files" call (`toolCallID`) as its card
         /// (`WhoElseCard`), in place of the tool row.
         case whoElse(String, WhoElseCall)
+<<<<<<< Updated upstream
         /// A GitHub call this turn's agent made was refused for want of GitHub access (no
         /// connection, or the App's updated permissions not accepted): one Sign in with GitHub
         /// card under the turn's work (`GitHubSignInCard`), as the Mac's `GitHubConnectCard`.
         case githubSignIn(GitHubSignInNeed)
+=======
+>>>>>>> Stashed changes
         /// A finished turn's work under one "Worked for" line (`WorkedFold`), its rows drawn under
         /// the line when it is open.
         indirect case worked(WorkedFold)
@@ -412,10 +415,13 @@ final class ChatTranscriptBuilder {
                 end = stretch.start - (stretch.steer == nil ? 0 : 1)
             }
         }
+<<<<<<< Updated upstream
         // One Sign in with GitHub card per turn, for its last refused GitHub call (the Mac's rule).
         if let need = GitHubSignInNeed.turn(turn.items) {
             add("g-\(turnID)", .githubSignIn(need))
         }
+=======
+>>>>>>> Stashed changes
         if let wrapUp {
             let answer = wrapUp.question.isEmpty ? nil : context.nextPrompt.map { wrapUp.chosenAnswer($0) }
             add("n-\(rowKey)", .nextStep(wrapUp, answer: answer, canAnswer: answer == nil && context.isLast))

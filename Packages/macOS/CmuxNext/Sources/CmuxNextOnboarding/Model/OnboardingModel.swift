@@ -91,7 +91,11 @@ public final class OnboardingModel {
         // Computer Use: Return is the window's one primary action: the next
         // row's Allow, Restart for a helper that did not answer, or Done.
         case .computerUse where !computerUse.allGranted:
+<<<<<<< Updated upstream
             if computerUse.permissions.helperFailed { computerUse.restart() } else { computerUse.personAllowsNext() }
+=======
+            if computerUse.permissions.helperFailed { computerUse.restart() } else { computerUse.allowNext() }
+>>>>>>> Stashed changes
             return
         default:
             finish(completed: true)
@@ -147,9 +151,13 @@ public final class OnboardingModel {
         case .importData: importer.detect()
         case .computerUse: computerUse.start()
         case .agents: agents.start()
+<<<<<<< Updated upstream
         case .makeItYours:
             makeItYours.start()
             recordWalkStart()
+=======
+        case .makeItYours: makeItYours.start()
+>>>>>>> Stashed changes
         }
     }
 

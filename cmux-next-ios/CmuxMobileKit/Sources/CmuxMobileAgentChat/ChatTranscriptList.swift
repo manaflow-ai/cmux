@@ -1722,7 +1722,11 @@ extension ChatRow {
     }
 
     static let hostedReuseKeys = ["prompt", "chiefContext", "incoming", "block", "thought", "tool", "toolGroup", "edit", "plan", "permission", "question",
+<<<<<<< Updated upstream
                                   "subagents", "working", "editedFiles", "stopped", "failed", "actions", "nextStep", "whoElse", "githubSignIn", "worked", "other"]
+=======
+                                  "subagents", "working", "editedFiles", "stopped", "failed", "actions", "nextStep", "whoElse", "worked", "other"]
+>>>>>>> Stashed changes
 
     /// The SwiftUI reuse pool: one per kind, so a reused cell keeps its view structure.
     var hostedReuseKey: String {
@@ -1748,7 +1752,10 @@ extension ChatRow {
         case .actions: "actions"
         case .nextStep: "nextStep"
         case .whoElse: "whoElse"
+<<<<<<< Updated upstream
         case .githubSignIn: "githubSignIn"
+=======
+>>>>>>> Stashed changes
         case .worked: "worked"
         }
     }

@@ -72,10 +72,15 @@ pub fn here_is_interactive() -> bool {
 /// guessed at: `--host` chooses. `off_interactive` (this machine is one a person works at)
 /// leaves every interactive machine out of the pick. `here_if_none` (a `new` that named no
 /// host): when that leaves none, the session starts here with a warning, as load and lane caps
+<<<<<<< ours
 /// only warn, unless the registry holds this machine. An explicit Auto choice also falls back
 /// here so admission can wait for a provider-created machine.
 /// `skip`: the machines whose remote chain refused this start already (`try_next`), which the
 /// pick leaves out for the rest of it.
+=======
+/// only warn, unless the registry holds this machine. An explicit Auto choice also falls back
+/// here so admission can wait for a provider-created machine.
+>>>>>>> theirs
 pub async fn resolve(
     client: &Client,
     work: &str,
@@ -83,8 +88,12 @@ pub async fn resolve(
     reuse: bool,
     off_interactive: bool,
     here_if_none: bool,
+<<<<<<< ours
     skip: &[String],
     auto_requested: bool,
+=======
+    auto_requested: bool,
+>>>>>>> theirs
 ) -> Result<Option<String>> {
     if let Some(name) = name {
         let list = client.whole_list(method::MUX_SESSIONS, json!({})).await?;
@@ -124,6 +133,7 @@ pub async fn resolve(
     Ok((v.get("local").and_then(Value::as_bool) != Some(true)).then(|| pick.to_owned()))
 }
 
+<<<<<<< ours
 /// The most machines one automatic `new` starts on before it gives up: the pick, then the next
 /// candidates after a refusal by the pick's own remote chain (`try_next`).
 pub const PLACE_TRIES: usize = 3;
@@ -159,6 +169,16 @@ fn without_pick(
     auto_requested: bool,
     held: Option<String>,
 ) -> Result<Option<String>> {
+=======
+/// A verdict with no pick: Auto and a `new` that named no host start here with a warning,
+/// unless the registry holds this machine (`held`). Other explicit hosts stop with why.
+fn without_pick(
+    v: &Value,
+    here_if_none: bool,
+    auto_requested: bool,
+    held: Option<String>,
+) -> Result<Option<String>> {
+>>>>>>> theirs
     let why = v.get("why").and_then(Value::as_str).unwrap_or_default();
     match (here_if_none || auto_requested, held) {
         (false, _) => bail!("{why}"),

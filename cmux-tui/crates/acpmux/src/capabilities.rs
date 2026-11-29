@@ -47,6 +47,7 @@ pub const AUTOCLOUD_FILL: &str = "autocloud-fill-v1";
 /// `_acpmux/info` with `sessionIds` answers the list's rows by key, and `_acpmux/status` says
 /// `closedListed` (`server/requests/info.rs` `rows`).
 pub const INFO_ROWS: &str = "info-rows-v1";
+<<<<<<< ours
 /// `daemon service install` from an app's bundle runs the LaunchAgent from that bundle.
 pub const DAEMON_SERVICE_APP: &str = "daemon-service-app-v1";
 
@@ -174,6 +175,122 @@ pub fn left_out_line(left: &[String]) -> Option<String> {
         left.len()
     ))
 }
+=======
+/// `daemon service install` from an app's bundle runs the LaunchAgent from that bundle.
+pub const DAEMON_SERVICE_APP: &str = "daemon-service-app-v1";
+
+/// The hub carrier can list and probe machine routes.
+pub const MACHINE_ROUTES: &str = "machine-routes-v1";
+/// A fresh local stream accepts a remote pipe request on its first line.
+pub const REMOTE_PIPE: &str = "remote-pipe-v1";
+
+/// A client that sends `initialize` with `_meta.acpmux.peerRowBatches: true` hears a burst of one
+/// peer's rows (more than 32, a peer's list) as one `_acpmux/peer_rows_changed`, and follows the
+/// list for them (`hub/list_guard.rs` `send_remote_batch`). Every other client hears each row's
+/// `_acpmux/session_changed`, as before.
+pub const PEER_ROW_BATCHES: &str = "peer-row-batches-v1";
+
+/// A client that sends `initialize` with `_meta.acpmux.chunkDeltas: true` hears a text chunk on
+/// its event stream as `_acpmux/chunk`, a delta of the chat's last chunk event, which carries
+/// `chunkRef` (`server/chunk_deltas.rs`). Every other client hears each chunk's `_acpmux/event`,
+/// as before.
+pub const CHUNK_DELTAS: &str = "chunk-deltas-v1";
+
+/// Session summaries carry `hasDraft` and `workingBelow` (absent means false only with this id).
+pub const SESSION_IDLE_FACTS: &str = "session-idle-facts-v1";
+/// A session row and `session info` carry `bgTasksRunning`, how many of the daemon's background
+/// tasks the session runs (`hub/bg_tasks.rs`). Session rebalance holds a session that runs any
+/// (a move leaves them behind), and one whose row lacks the count.
+pub const SESSION_BG_FACTS: &str = "session-bg-facts-v1";
+/// A session row and `session info` carry `bgWaits`, the running background tasks that are
+/// re-armable waits (`rearm.rs`: `pr_wait`, `ci_wait`, a named target and a deadline, no local
+/// state), and `_acpmux/bg/rearm` (version 1) starts them again on a destination and releases
+/// them on the source (`server/bg_rearm.rs`). Session rebalance moves a session whose every
+/// running task is one, to a destination whose link lists the `bgRearm` peer feature.
+pub const SESSION_BG_WAITS: &str = "session-bg-waits-v1";
+
+/// `_acpmux/process/census` answers the census `acpmux ps --json` prints (`server/processes.rs`).
+pub const PROCESS_CENSUS: &str = "process-census-v1";
+
+/// Pre-copy for a chat move (`hub/transfer_precopy.rs`).
+pub const TRANSFER_PRECOPY: &str = "transfer-precopy-v1";
+
+/// Live migration of a chat move (`hub/transfer_live.rs`): compressed pages, resumable stages,
+/// the source's digest of a prefix, and the client's progress reports.
+pub const TRANSFER_LIVE: &str = "transfer-live-v1";
+
+/// A chat move whose history follows the chat as a session pack (`hub/transfer_history.rs`).
+pub const TRANSFER_HISTORY_LATER: &str = "transfer-history-later-v1";
+
+/// A move's receive here takes `composers.json`, each surface's unsent text and the queue's
+/// labels (`hub/composers.rs`), a guarded one too (`hub/transfer_guard.rs` `bundle_path_kind`).
+pub const TRANSFER_COMPOSERS: &str = "transfer-composers-v1";
+
+/// A move's receive here takes `attachments/<sha256>`, the images the chat's prompts sent
+/// (`hub/prompt_images.rs`), a guarded one too.
+pub const TRANSFER_IMAGES: &str = "transfer-images-v1";
+
+/// The bundle files a chat runs without: each a capability and the first path component of the
+/// files it covers. A source makes them whatever its target is (it cannot know); the move's
+/// client, which reads the target's capabilities, leaves out each one the target does not list
+/// ([`leave_out_untaken`]). A guarded receive from before the file refuses the whole move for it
+/// (2026-11-24, a Move to Cloud onto an older machine image: `transfer.path: "composers.json" is
+/// not a file a guarded move takes`). A new optional bundle file gets its row here and its id in
+/// [`CAPABILITIES`] in the change that adds it; every other file stays required.
+pub const OPTIONAL_BUNDLE_FILES: &[(&str, &str)] =
+    &[(TRANSFER_COMPOSERS, "composers.json"), (TRANSFER_IMAGES, "attachments")];
+
+/// The capability a target lists when it takes the bundle file `path`, for an optional one
+/// ([`OPTIONAL_BUNDLE_FILES`]); `None` for a file every move carries.
+pub fn optional_bundle_file(path: &str) -> Option<&'static str> {
+    let first = path.split('/').next().unwrap_or(path);
+    OPTIONAL_BUNDLE_FILES.iter().find(|(_, f)| *f == first).map(|(capability, _)| *capability)
+}
+
+/// Removes from a move's `manifest.files` each optional bundle file whose capability `lists`
+/// says the target does not list, so that a target older than the file takes the chat without
+/// it; answers the paths it removed. Only the client that hands the manifest to the target calls
+/// it, with that target's own capabilities; then it pages only the files still listed.
+pub fn leave_out_untaken(
+    manifest: &mut serde_json::Value,
+    lists: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let Some(files) = manifest.get_mut("files").and_then(serde_json::Value::as_array_mut) else {
+        return Vec::new();
+    };
+    let mut left = Vec::new();
+    files.retain(|f| {
+        let path = f.get("path").and_then(serde_json::Value::as_str).unwrap_or("");
+        let keep = optional_bundle_file(path).is_none_or(&lists);
+        if !keep {
+            left.push(path.to_owned());
+        }
+        keep
+    });
+    left
+}
+
+/// The one line a move says when it left optional files out ([`leave_out_untaken`]).
+pub fn left_out_line(left: &[String]) -> Option<String> {
+    if left.is_empty() {
+        return None;
+    }
+    let what: Vec<&str> = OPTIONAL_BUNDLE_FILES
+        .iter()
+        .filter(|(c, _)| left.iter().any(|p| optional_bundle_file(p) == Some(*c)))
+        .map(|(c, _)| match *c {
+            TRANSFER_COMPOSERS => "unsent composer text",
+            TRANSFER_IMAGES => "prompt images",
+            other => other,
+        })
+        .collect();
+    Some(format!(
+        "the target's acpmux is older and does not take {} ({} file(s)); the chat moves without it",
+        what.join(" or "),
+        left.len()
+    ))
+}
+>>>>>>> theirs
 
 pub struct Capability {
     pub id: &'static str,
@@ -360,6 +477,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // (`server/sign_in_follow.rs`). A literal id, which the app's reference check reads.
     Capability { id: "machine-signed-in-v1", wire: &[method::MUX_MACHINE_SIGNED_IN] },
     Capability { id: SESSION_MESSAGES, wire: &[method::MUX_MESSAGE] },
+<<<<<<< ours
     Capability { id: PROMPT_LINK_WAIT, wire: &[method::SESSION_PROMPT, method::MUX_PROMPT_HELD] },
     // Agent byte channels (`server/channels.rs`): a peer daemon opens one only on a peer that
     // lists this id, so an older peer is never sent a `connect` it would drop.
@@ -377,6 +495,24 @@ pub const CAPABILITIES: &[Capability] = &[
             method::MUX_CHANNEL_CLOSED,
         ],
     },
+=======
+    // Agent byte channels (`server/channels.rs`): a peer daemon opens one only on a peer that
+    // lists this id, so an older peer is never sent a `connect` it would drop.
+    Capability {
+        id: crate::server::channels::CAPABILITY,
+        wire: &[
+            method::MUX_CHANNEL_LISTEN,
+            method::MUX_CHANNEL_UNLISTEN,
+            method::MUX_CHANNEL_OPEN,
+            method::MUX_CHANNEL_SEND,
+            method::MUX_CHANNEL_CLOSE,
+            method::MUX_CHANNEL_CONNECT,
+            method::MUX_CHANNEL_OPENED,
+            method::MUX_CHANNEL_DATA,
+            method::MUX_CHANNEL_CLOSED,
+        ],
+    },
+>>>>>>> theirs
     Capability { id: SETTLED_ATTACH, wire: &[method::MUX_ATTACH] },
     Capability { id: HOLD_ATTACH, wire: &[method::MUX_ATTACH] },
     Capability {
@@ -628,6 +764,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     // The rewrite a chat that took several corrections offers (`server/prompt_coach.rs`).
     Capability { id: "prompt-coach-v1", wire: &[method::MUX_PROMPT_COACH] },
+<<<<<<< ours
     // Pre-copy for a chat move (`hub/transfer_precopy.rs`): `transfer_prepare` exports the log
     // without a freeze, a target stages it (`transfer_stage`, `transfer_stage_finish`), and
     // `transfer_begin {prepareId, afterSeq}` freezes the chat for only what followed. A client
@@ -688,6 +825,64 @@ pub const CAPABILITIES: &[Capability] = &[
         id: TRANSFER_UPLOADS,
         wire: &["_acpmux/transfer_receive", "_acpmux/transfer_write"],
     },
+=======
+    // Pre-copy for a chat move (`hub/transfer_precopy.rs`): `transfer_prepare` exports the log
+    // without a freeze, a target stages it (`transfer_stage`, `transfer_stage_finish`), and
+    // `transfer_begin {prepareId, afterSeq}` freezes the chat for only what followed. A client
+    // pre-copies only between two daemons that both list it; `transfer_base` names the copy a
+    // target still holds from the chat's last move, for a prepare of only what came after.
+    Capability {
+        id: TRANSFER_PRECOPY,
+        wire: &[
+            "_acpmux/transfer_base",
+            "_acpmux/transfer_prepare",
+            "_acpmux/transfer_stage",
+            "_acpmux/transfer_stage_finish",
+            "_acpmux/transfer_begin",
+            "_acpmux/transfer_receive",
+        ],
+    },
+    // Live migration of a chat move (`hub/transfer_live.rs`): `transfer_write {encoding:
+    // "zstd"}` takes a compressed page, `transfer_stage {resume: true}` takes up the chat's
+    // unfinished stage and says what it holds, `transfer_digest` answers the source's digest of
+    // the same bytes, `transfer_progress` is the client's report `session info` shows, and
+    // `transfer_end_stale` ends a move whose client is gone now, as its watch would.
+    Capability {
+        id: TRANSFER_LIVE,
+        wire: &[
+            "_acpmux/transfer_digest",
+            "_acpmux/transfer_end_stale",
+            "_acpmux/transfer_progress",
+            "_acpmux/transfer_stage",
+            "_acpmux/transfer_write",
+        ],
+    },
+    // A move whose history follows the chat (`hub/transfer_history.rs`): `transfer_prepare
+    // {historyLater}` prepares only the chat's last turns, the chat runs on the target at once,
+    // and its earlier history is exported as a session pack (`transfer_history_export`, less the
+    // chunks the target says it has, `transfer_history_have`), staged, and taken into the live
+    // chat (`transfer_history`). A client asks for it only between two daemons that both list it.
+    Capability {
+        id: TRANSFER_HISTORY_LATER,
+        wire: &[
+            "_acpmux/transfer_history",
+            "_acpmux/transfer_history_export",
+            "_acpmux/transfer_history_have",
+            "_acpmux/transfer_prepare",
+            "_acpmux/transfer_stage_finish",
+        ],
+    },
+    // The optional bundle files a move's receive (and a guarded one's writes) take here
+    // ([`OPTIONAL_BUNDLE_FILES`]); a client leaves out of a move each one its target does not list.
+    Capability {
+        id: TRANSFER_COMPOSERS,
+        wire: &["_acpmux/transfer_receive", "_acpmux/transfer_write"],
+    },
+    Capability {
+        id: TRANSFER_IMAGES,
+        wire: &["_acpmux/transfer_receive", "_acpmux/transfer_write"],
+    },
+>>>>>>> theirs
     // An agent CLI's own sign-in on this machine, for a chat's sign-in card (`agent_login.rs`).
     Capability {
         id: "agent-login-v1",

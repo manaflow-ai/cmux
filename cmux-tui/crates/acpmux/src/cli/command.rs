@@ -423,6 +423,7 @@ pub enum Command {
     /// Print the agent guide: how a script or another agent drives acpmux. Also `guide`, `--guide`, `--skill`.
     #[command(aliases = aliases::SKILL)]
     Skill,
+<<<<<<< ours
     /// A sub-agent's job on a fork of this machine: the job JSON on stdin, its frames on
     /// stdout (`placement/sub_fork_run.rs`; the parent's runner starts it over ssh).
     #[command(name = "sub-fork-job", hide = true)]
@@ -464,6 +465,45 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
+=======
+    /// A sub-agent's job on a fork of this machine: the job JSON on stdin, its frames on
+    /// stdout (`placement/sub_fork_run.rs`; the parent's runner starts it over ssh).
+    #[command(name = "sub-fork-job", hide = true)]
+    SubForkJob,
+    /// Run a heavy build or test on a fork of this Cloud machine (RFD 0144 piece 3,
+    /// `placement/run_vm.rs`): its output streams here, its file changes come back. Runs here
+    /// when AutoCloud is off, this is no Cloud machine, or the command is not a heavy class.
+    #[command(name = "run-vm", hide = true)]
+    RunVm {
+        /// The program an exec router shim stands in for (`placement/exec_router.rs`): the
+        /// words after `--` are then its arguments, not a shell command.
+        #[arg(long, value_name = "PROGRAM")]
+        shim: Option<String>,
+        /// The shell command (or, with `--shim`, the program's arguments), after `--`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+    /// The exec router (`placement/exec_router.rs`): where each heavy command an agent, a
+    /// helper or their subprocesses ran went, and why. Not `exec`: that is `new`'s alias.
+    #[command(name = "exec-router", subcommand)]
+    Exec(ExecCmd),
+    /// A `gh run view` log, served from or kept in this machine's shared cache of finished CI
+    /// logs (harness magic `sharedCache`, `ci_log_cache.rs`); the Bash hook puts it before `gh`.
+    #[command(name = "ci-log-cache", hide = true)]
+    CiLogCache {
+        /// The `gh` command, after `--`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
+    },
+    /// A check served from the run the daemon made of it ahead of the lane, while the tree is as
+    /// it was then, or run as asked (harness magic `speculative`, `spec_exec.rs`).
+    #[command(name = "spec-serve", hide = true)]
+    SpecServe {
+        /// The check's command line, after `--`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
+    },
+>>>>>>> theirs
     /// Execute one authenticated Cloud trigger operation from a JSON stdin envelope.
     #[command(name = "trigger-chat", hide = true)]
     TriggerChat {
@@ -1063,6 +1103,7 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+<<<<<<< ours
     #[command(hide = true, aliases = aliases::RENAME)]
     Rename {
         session: String,
@@ -1121,6 +1162,59 @@ pub enum Command {
         #[command(subcommand)]
         cmd: RoleCmd,
     },
+=======
+    #[command(hide = true, aliases = aliases::RENAME)]
+    Rename {
+        session: String,
+        new_name: String,
+        /// Rename the spoken handle.
+        #[arg(long)]
+        handle: bool,
+        /// With --handle: set the icon too (as `acpmux icon`).
+        #[arg(long, requires = "handle")]
+        icon: Option<String>,
+    },
+    /// Set the icon every surface draws for a session (tab, sidebar row, lists, chat header, a
+    /// message's sender): one emoji, an SF Symbol (`leaf.fill`, `sf:NAME`), an agent mark
+    /// (`claude`), an .svg/.png/.ico file, or a URL (an image, or a site whose favicon it takes).
+    /// `none` clears it; no ICON prints it. `@` is the session this shell runs in: an agent sets
+    /// its own icon with no one's leave.
+    #[command(
+        after_help = "Examples:\n  acpmux icon @ 🥭\n  acpmux icon @ sf:leaf.fill\n  acpmux icon @ ./mark.svg\n  acpmux icon @ https://github.com\n  acpmux rename @ Mango --handle --icon 🥭\n  acpmux icon @ none"
+    )]
+    Icon { session: String, icon: Option<String> },
+    /// A frame of the chat's page now, kept in its running turn's frames strip (cmuxterm-hq RFD
+    /// 0152): `--built SOURCE` says a `cmux live` loop's build is in place (`rust`, `swift`,
+    /// `chromium`, `web`), so the frame shows the swapped build, not the save before it. `@` is the
+    /// chat this shell runs in. No running turn: nothing is taken.
+    #[command(hide = true, after_help = "Example:\n  acpmux frame @ --built rust")]
+    Frame {
+        #[arg(default_value = "@")]
+        session: String,
+        #[arg(long, value_name = "SOURCE")]
+        built: String,
+    },
+    /// Make a session the successor of sessions that died or moved (a rotation, a restart under a
+    /// new name, a move): a message to one of them reaches it, here and through the mesh hub.
+    /// Each name it takes over keeps the names that one answered to.
+    #[command(
+        after_help = "Examples:\n  acpmux succeed old-host/old-lane\n  acpmux succeed --session lane-b lane-a"
+    )]
+    Succeed {
+        /// The session that takes over (default: the one this shell runs in).
+        #[arg(long, default_value = "@")]
+        session: String,
+        /// `HOST/NAME`, or a NAME on this machine.
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    /// Role addresses a session answers to: `goal:SLUG`, `area:NAME`, `topic:NAME`. A message
+    /// to one reaches the session that claimed it last, here and through the mesh hub.
+    Role {
+        #[command(subcommand)]
+        cmd: RoleCmd,
+    },
+>>>>>>> theirs
     /// Give the session this shell runs in a stable name every machine that peers this one sends
     /// to: a Claude Code session acpmux did not start (the Claude desktop app's Code tab, a
     /// terminal `claude`). Run it from that session's own Bash tool: it delivers a one-time code
@@ -1267,6 +1361,7 @@ pub enum Command {
     #[command(hide = true)]
     DaemonRestart,
     #[command(hide = true)]
+<<<<<<< ours
     DaemonExpectRelaunch { within: u64, reason: String },
     /// `daemon stats`: the busiest callers or methods over a recent window.
     #[command(hide = true)]
@@ -1304,6 +1399,35 @@ pub enum Command {
         apply: bool,
     },
     #[command(hide = true)]
+=======
+    DaemonExpectRelaunch { within: u64, reason: String },
+    /// `daemon stats`: the busiest callers or methods over a recent window.
+    #[command(hide = true)]
+    DaemonStats {
+        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        by: crate::cli::daemon_stats::By,
+        #[arg(long, default_value = "60s")]
+        since: String,
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+    },
+    /// `daemon felt`: the felt-latency histograms (the net graph).
+    #[command(hide = true)]
+    DaemonFelt,
+    /// `daemon watchdog-hold`: hold the daemon's systemd watchdog for a pause.
+    #[command(hide = true)]
+    DaemonWatchdogHold,
+    /// `daemon placement`: one tailnet placement update.
+    #[command(hide = true)]
+    DaemonPlacement { message: String },
+    /// `daemon prune`: clear dead daemons' records (a dry run unless `apply`).
+    #[command(hide = true)]
+    DaemonPrune {
+        #[arg(long)]
+        apply: bool,
+    },
+    #[command(hide = true)]
+>>>>>>> theirs
     DaemonService {
         #[command(subcommand)]
         action: crate::cli::daemon_service::ServiceAction,
@@ -1515,6 +1639,7 @@ pub enum DaemonCmd {
         #[arg(long)]
         show_token: bool,
     },
+<<<<<<< ours
     /// Start the daemon unless one runs, wait until it accepts clients, and print its status.
     Start {
         /// Read this launch's person key (64 hex characters, one line) from
@@ -1526,6 +1651,19 @@ pub enum DaemonCmd {
         /// Print the web URL with its bearer token (`--json` always has it in `webUrl`).
         #[arg(long)]
         show_token: bool,
+=======
+    /// Start the daemon unless one runs, wait until it accepts clients, and print its status.
+    Start {
+        /// Read this launch's person key (64 hex characters, one line) from
+        /// this descriptor (0: stdin) and hand it to the daemon it starts,
+        /// once that daemon is not dumpable. Only the cmux app's own ssh exec
+        /// or VM provisioning passes it; refused while a daemon runs.
+        #[arg(long)]
+        person_key_fd: Option<i32>,
+        /// Print the web URL with its bearer token (`--json` always has it in `webUrl`).
+        #[arg(long)]
+        show_token: bool,
+>>>>>>> theirs
     },
     /// Give the daemon that runs the person key (64 hex characters, one line) from this
     /// descriptor, and print its status. Only the VM provisioning exec runs it, as root: the
@@ -1537,6 +1675,7 @@ pub enum DaemonCmd {
         #[arg(long)]
         person_key_fd: i32,
     },
+<<<<<<< ours
     /// The busiest callers of the running daemon over a recent window (at most the last 10
     /// minutes): requests, bytes in and out, and each caller's client name, origin, pid and
     /// session, so a client that asks too often can be found. A daemon without per-caller stats
@@ -1579,6 +1718,34 @@ pub enum DaemonCmd {
         /// The placement message (JSON).
         message: String,
     },
+=======
+    /// The busiest callers of the running daemon over a recent window (at most the last 10
+    /// minutes): requests, bytes in and out, and each caller's client name, origin, pid and
+    /// session, so a client that asks too often can be found. A daemon without per-caller stats
+    /// shows its list replies by client instead.
+    Stats {
+        /// One row per caller (with its busiest methods) or per method.
+        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        by: crate::cli::daemon_stats::By,
+        /// The window, e.g. 60s, 5m or 10m (at most 10m).
+        #[arg(long, default_value = "60s")]
+        since: String,
+        /// How many rows.
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+    },
+    /// The felt-latency histograms of the running daemon (the net graph): p50, p90 and p99 of what a
+    /// person feels (a prompt's send to ack, a typed key's echo) over the last minute and since
+    /// start. Numbers and names only.
+    Felt,
+    /// Tell the stable tailnet node's front where a workspace runs now: one placement message as
+    /// JSON (`{"kind":"moved","workspace":"default","placement":{"ssh":"10.0.0.5:22"}}`; kinds
+    /// set, moved, removed). Open connections keep their target; new ones go to the new place.
+    Placement {
+        /// The placement message (JSON).
+        message: String,
+    },
+>>>>>>> theirs
     /// Restart the daemon, preserving hosted sessions so they resume on startup.
     Restart,
     /// Before an update quits the app: its relaunch is expected, so the daemon waits for it
@@ -1961,6 +2128,7 @@ pub fn flatten(c: Command) -> Command {
                 Command::Shutdown { keep_agents, end_agents, restart }
             }
             DaemonCmd::Restart => Command::DaemonRestart,
+<<<<<<< ours
             DaemonCmd::ExpectRelaunch { within, reason } => {
                 Command::DaemonExpectRelaunch { within, reason }
             }
@@ -1972,6 +2140,16 @@ pub fn flatten(c: Command) -> Command {
             DaemonCmd::WatchdogHold => Command::DaemonWatchdogHold,
             DaemonCmd::Placement { message } => Command::DaemonPlacement { message },
             DaemonCmd::Prune { apply } => Command::DaemonPrune { apply },
+=======
+            DaemonCmd::ExpectRelaunch { within, reason } => {
+                Command::DaemonExpectRelaunch { within, reason }
+            }
+            DaemonCmd::Stats { by, since, top } => Command::DaemonStats { by, since, top },
+            DaemonCmd::Felt => Command::DaemonFelt,
+            DaemonCmd::WatchdogHold => Command::DaemonWatchdogHold,
+            DaemonCmd::Placement { message } => Command::DaemonPlacement { message },
+            DaemonCmd::Prune { apply } => Command::DaemonPrune { apply },
+>>>>>>> theirs
             DaemonCmd::Service { action } => Command::DaemonService { action },
             DaemonCmd::Config { show_token, set } => Command::Config { show_token, set },
             DaemonCmd::Harnesses => Command::Harnesses,
@@ -1990,12 +2168,21 @@ pub fn flatten(c: Command) -> Command {
 }
 
 #[cfg(test)]
+<<<<<<< ours
 #[path = "command_help_contract_tests.rs"]
 mod help_contract_tests;
 
 #[cfg(test)]
 #[path = "intent_tests.rs"]
 mod intent_tests;
+=======
+#[path = "command_help_contract_tests.rs"]
+mod help_contract_tests;
+
+#[cfg(test)]
+#[path = "intent_tests.rs"]
+mod intent_tests;
+>>>>>>> theirs
 
 #[cfg(test)]
 mod config_set_tests {

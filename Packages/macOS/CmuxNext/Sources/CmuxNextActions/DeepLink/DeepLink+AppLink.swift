@@ -1,9 +1,13 @@
 public import Foundation
+<<<<<<< Updated upstream
 // Linux's action exporter (LinuxActionExports/sources.txt) builds this file without os; its Logger is
 // LinuxExportStandIns.swift's stand-in there.
 #if canImport(os)
 import os
 #endif
+=======
+import os
+>>>>>>> Stashed changes
 
 extension DeepLink {
     /// The scheme the Chief and its documents write, whatever the build.

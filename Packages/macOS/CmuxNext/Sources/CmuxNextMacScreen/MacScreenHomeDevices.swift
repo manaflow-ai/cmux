@@ -146,8 +146,12 @@ struct MacScreenHomeSnapshot: Equatable {
                                   accessibilityGranted: home.host.accessibilityGranted,
                                   session: hubHost.session, lastError: hubHost.lastError,
                                   showFirstUse: Self.showsFirstUse(store: source.store, isSharing: hubHost.isSharing),
+<<<<<<< Updated upstream
                                   hubNote: home.hubNoteShows(registered: registered, status: hub.status)
                                       ? Self.hubNote(hub.status) : nil)
+=======
+                                  hubNote: registered ? nil : Self.hubNote(hub.status))
+>>>>>>> Stashed changes
             } else {
                 devices = source.box.startupMessage.map(Devices.note) ?? Self.setupDevices(configured: source.box.configured,
                                                                                                restoring: source.box.restoring || source.box.connecting)
@@ -171,6 +175,7 @@ struct MacScreenHomeSnapshot: Equatable {
         }
     }
 
+<<<<<<< Updated upstream
     /// The hold on "Connecting this Mac to the device hub…": a join that lands under ``NoticeTiming/connectionQuiet``
     /// says nothing; a failure (its own words, `thisMacHubFailed`) shows at once.
     @MainActor
@@ -178,6 +183,8 @@ struct MacScreenHomeSnapshot: Equatable {
         QuietHold(owner: "macScreen.home.hubJoining", delay: NoticeTiming.connectionQuiet)
     }
 
+=======
+>>>>>>> Stashed changes
     /// What This Mac says while this device is not on the hub yet: connecting, or why it could not register.
     static func hubNote(_ status: DeviceHub.Status) -> String {
         if case let .failed(reason) = status {

@@ -63,7 +63,10 @@ extension TopPageRoute {
         case .bookmarks: return .page(.bookmarks)
         case .automations: return .page(.automations)
         case .forum: return .page(.forum)
+<<<<<<< Updated upstream
         case .feed: return .page(.feed)
+=======
+>>>>>>> Stashed changes
         default: return nil
         }
     }

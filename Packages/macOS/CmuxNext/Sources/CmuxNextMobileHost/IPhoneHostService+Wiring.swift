@@ -73,6 +73,7 @@ extension IPhoneHostService {
         let browserHosts: (any MobileHostBrowserHosting)? = IPhoneBrowserHosts.available()
             ? IPhoneBrowserHosts(workRoot: state.appendingPathComponent("browser", isDirectory: true)) : nil
         follow { settings()?.snapshot.mobile.allowIPhoneConnections ?? false }
+<<<<<<< Updated upstream
         followingSiteDataHandoff?.cancel()
         // task-owner: lives as long as the app; the supervisor replays the choice to each hostd launch
         followingSiteDataHandoff = Task { [weak self] in
@@ -80,6 +81,8 @@ extension IPhoneHostService {
                 await self?.setSiteDataHandoff(enabled: enabled)
             }
         }
+=======
+>>>>>>> Stashed changes
         followingAutoApprove?.cancel()
         // task-owner: lives as long as the app (stop() cancels it); one pass each time the setting turns on
         followingAutoApprove = Task { [weak self] in

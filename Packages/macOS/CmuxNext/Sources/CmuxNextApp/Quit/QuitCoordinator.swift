@@ -212,7 +212,11 @@ final class QuitCoordinator {
                     terminalFrames: {
                         await TerminalLaunchFrames.beside(services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent())
                             .save(services.cache.terminals.mapValues(\.session))
+<<<<<<< Updated upstream
                         await services.cache.cardPictures?.saveForQuit([:]); if services.updater.savedForRelaunch == nil { await services.cache.savePageFramesForQuit() } // and browser pages' (`BrowserPageFrames`); a relaunch saved them on screen
+=======
+                        if services.updater.savedForRelaunch == nil { await services.cache.savePageFramesForQuit() } // and browser pages' (`BrowserPageFrames`); a relaunch saved them on screen
+>>>>>>> Stashed changes
                     },
                     browserRecords: { await services.cache.browserTabs.flushRecords() },
                     windows: {

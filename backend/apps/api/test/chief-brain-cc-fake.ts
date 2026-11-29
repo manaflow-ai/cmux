@@ -275,7 +275,11 @@ export const fakeCloud = (answer: (prompt: string, n: number) => Answer, during?
     }
     return new Response("unexpected", { status: 500 })
   })
+<<<<<<< ours
   return { events, made, deleted, boots, started, nets, steps, keys, tags, other, execs, sizes, resizes, identities, tokens, background, execAuth, states, patches, files, uploads, snapshots, lifecycle, listCalls }
+=======
+  return { events, made, deleted, boots, started, nets, steps, keys, tags, other, execs, sizes, resizes, identities, tokens, background, execAuth, states, patches, files, uploads, snapshots, lifecycle }
+>>>>>>> theirs
 }
 
 /** The fake computer's screen: a JPEG's start marker and enough bytes to pass as a screenshot. */

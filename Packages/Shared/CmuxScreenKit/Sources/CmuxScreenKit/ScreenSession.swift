@@ -229,7 +229,12 @@ public final class ScreenSession {
     /// a first connect only past ``connectNoticeDelay``. Under them the view draws no card, over
     /// the last frame on a reconnect. A failure is its own phase and is never held.
     public var connectingNoticeShown: Bool {
+<<<<<<< Updated upstream
         cmux_screen_connecting_notice_shown(phaseCode, isReconnecting, reconnectNoticeDue, connectNoticeDue)
+=======
+        guard case .connecting = phase else { return false }
+        return isReconnecting ? reconnectNoticeDue : connectNoticeDue
+>>>>>>> Stashed changes
     }
     /// An owner that gets a fresh ticket for a dropped stream (a device hub viewer, whose
     /// `reconnectLimit` is 0): a drop calls it, and when the owner takes the drop (true) the

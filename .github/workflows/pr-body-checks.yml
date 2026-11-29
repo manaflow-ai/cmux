@@ -94,9 +94,12 @@ jobs:
             .github/cloud-backend-paths.json
             ci/steps.toml
             scripts/ci/ci_steps.py
+<<<<<<< Updated upstream
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py
             scripts/ci/gh_budget_wait.sh
+=======
+>>>>>>> Stashed changes
             .gitmodules
           sparse-checkout-cone-mode: false
 
@@ -159,6 +162,7 @@ jobs:
       # A base whose step table has no `capture` step (from before CI v2 step 6's second cut) runs the capture
       # check here, as it did: bad input is this job's red, as it was pr-capture-check's. A base with the step
       # runs it among the advisory steps below, where it only warns. Each later step still runs (!cancelled()).
+<<<<<<< Updated upstream
       # The capture check reads the files API when the merge commit listed nothing; pr_capture_check.py's own calls keep github.token.
       # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
       # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/
@@ -180,6 +184,8 @@ jobs:
         run: |
           if [[ -f "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" ]]; then bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install
           else echo "::warning::the base has no gh_budget_wait.sh; gh calls in this job do not move pools or wait"; fi
+=======
+>>>>>>> Stashed changes
       - name: Check the description for a real capture
         if: ${{ !cancelled() && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["media-tour","media-tour-mac"]'), github.event.label.name)) }}
         env:
@@ -249,4 +255,8 @@ jobs:
           if grep -q -- '--only' scripts/ci/ci_steps.py; then
             only=(--only "capture design-spec perf-section cloud-backend")
           fi
+<<<<<<< Updated upstream
           python3 scripts/ci/ci_steps.py run --job advisory --label "$LABEL" ${only[@]+"${only[@]}"}
+=======
+          python3 scripts/ci/ci_steps.py run --job advisory --label "$LABEL" "${only[@]}"
+>>>>>>> Stashed changes

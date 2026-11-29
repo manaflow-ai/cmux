@@ -19,9 +19,12 @@ public struct HangLoad: Sendable, Equatable {
     /// The checked blocking call the main thread was inside when the hang was sampled
     /// (``BlockingOpenCall/summary``: `file-io at CmuxNextFiles/FileStore.swift:42`); nil when none was open.
     public var blockingCall: String?
+<<<<<<< Updated upstream
     /// This whole process's CPU over the stall, in cores (2.5: two and a half cores busy on average);
     /// nil when unknown. Decides a starved stall's ``StallCause``.
     public var processCores: Double?
+=======
+>>>>>>> Stashed changes
 
     /// - Parameters:
     ///   - mainThreadCPU: CPU the main thread used since the stall began.
@@ -31,10 +34,15 @@ public struct HangLoad: Sendable, Equatable {
     ///   - memory: The host's memory over the stall.
     ///   - idleWait: The main thread sat in a nested run loop.
     ///   - blockingCall: The checked blocking call the main thread was inside.
+<<<<<<< Updated upstream
     ///   - processCores: This process's CPU over the stall, in cores.
     public init(mainThreadCPU: Duration? = nil, pageIns: UInt64? = nil, faults: UInt64? = nil, host: HostLoad? = nil,
                 memory: HostMemoryDelta? = nil, idleWait: Bool = false, blockingCall: String? = nil,
                 processCores: Double? = nil) {
+=======
+    public init(mainThreadCPU: Duration? = nil, pageIns: UInt64? = nil, faults: UInt64? = nil, host: HostLoad? = nil,
+                memory: HostMemoryDelta? = nil, idleWait: Bool = false, blockingCall: String? = nil) {
+>>>>>>> Stashed changes
         self.mainThreadCPU = mainThreadCPU
         self.pageIns = pageIns
         self.faults = faults
@@ -42,7 +50,10 @@ public struct HangLoad: Sendable, Equatable {
         self.memory = memory
         self.idleWait = idleWait
         self.blockingCall = blockingCall
+<<<<<<< Updated upstream
         self.processCores = processCores
+=======
+>>>>>>> Stashed changes
     }
 
     /// Who held up a hang `duration` long (``StallVerdict/classify(wall:mainThreadCPU:host:idleWait:)``).
@@ -87,11 +98,15 @@ extension HangLoad {
             ?? "page-ins: unknown"
         let who = verdict(duration: duration)
         let memoryLine = memory?.line(duration: duration, processPageIns: pageIns) ?? "host memory: unknown"
+<<<<<<< Updated upstream
         let process = processCores.map { String(format: "; this process %.1f cores", $0) } ?? ""
         let causeLine = cause(duration: duration).map { "cause: \($0.rawValue) (\($0.explanation)\(process))" } ?? "cause: unknown"
         // An idle wait has no thread state to split; every other verdict says its cause, or that it is unknown.
         let lines = ["verdict: \(who.rawValue) (\(who.explanation))"] + (who == .waiting ? [] : [causeLine])
             + [cpuLine, host?.line ?? "host load: unknown", pageLine, memoryLine]
+=======
+        let lines = ["verdict: \(who.rawValue) (\(who.explanation))", cpuLine, host?.line ?? "host load: unknown", pageLine, memoryLine]
+>>>>>>> Stashed changes
         guard let blockingCall else { return lines }
         return lines + ["blocking call: \(blockingCall) (move it off the main thread: plans/cmux-next/threading-model.md)"]
     }

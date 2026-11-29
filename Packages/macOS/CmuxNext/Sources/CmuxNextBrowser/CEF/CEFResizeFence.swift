@@ -127,6 +127,7 @@ final class CEFResizeFence {
 
 /// The app's send right on one fence, freed once by whichever comes first: every page reported (main actor) or the
 /// fence's deadline (off the main actor, ``CEFResizeFences/join(window:layer:timeoutMs:refreshMs:ask:)``).
+<<<<<<< Updated upstream
 nonisolated final class CEFFenceRight: Sendable {
     private let name: Mutex<mach_port_t>
 
@@ -140,6 +141,22 @@ nonisolated final class CEFFenceRight: Sendable {
         let taken: mach_port_t = name.withLock { held in
             defer { held = mach_port_t(MACH_PORT_NULL) }
             return held
+=======
+nonisolated final class CEFFenceRight: @unchecked Sendable {
+    private let lock = NSLock()
+    private var name: mach_port_t
+
+    init(port: mach_port_t) { name = port }
+
+    /// The port while the right is held; `MACH_PORT_NULL` once freed.
+    var port: mach_port_t { lock.withLock { name } }
+
+    /// Frees the right; false when it was freed already.
+    func drop() -> Bool {
+        let taken: mach_port_t = lock.withLock {
+            defer { name = mach_port_t(MACH_PORT_NULL) }
+            return name
+>>>>>>> Stashed changes
         }
         guard taken != mach_port_t(MACH_PORT_NULL) else { return false }
         mach_port_deallocate(mach_task_self_, taken)

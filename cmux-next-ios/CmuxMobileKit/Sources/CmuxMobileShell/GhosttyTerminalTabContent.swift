@@ -17,6 +17,7 @@ private let warmLog = Logger(subsystem: "dev.cmux.mobile", category: "terminal")
 /// owns the status bar area and the toolbar, the terminal's actions go into
 /// the page menu, and the grid card is a snapshot of the page (no second live
 /// surface). One host (model + controller) per tab. The `warmLimit` most
+<<<<<<< Updated upstream
 /// recently shown tabs keep their surface and parsed grid, so switching
 /// between them needs no new surface; an older one is cooled (session
 /// detached, surface released) and keeps its last rows, which its new surface
@@ -24,6 +25,13 @@ private let warmLog = Logger(subsystem: "dev.cmux.mobile", category: "terminal")
 /// the attach) while it reattaches. A warm tab is a cache, not a live stream:
 /// off screen past its grace its session closes its attach
 /// (`TerminalStreamGate`), and shown again it attaches once to catch up.
+=======
+/// recently shown tabs keep their surface and attached session, so switching
+/// between them needs no reattach and no new surface; an older one is cooled
+/// (session detached, surface released) and keeps its last rows, which its
+/// new surface is fed at once: live at full opacity, scrolling and taking keys
+/// (queued for the attach) while it reattaches.
+>>>>>>> Stashed changes
 @MainActor
 final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Ghostty surfaces (parsed grids) kept across tab switches.

@@ -73,11 +73,14 @@ ratchet_json() {
   printf '{"reason":"compiler-message","message":{"level":"%s","code":{"code":"clippy::unwrap_used"},"message":"used `unwrap()` on a `Result` value","rendered":"%s: used `unwrap()` on a `Result` value\\\\n  --> crates/a/src/lib.rs:7:9\\\\n","spans":[{"is_primary":true,"file_name":"crates/a/src/lib.rs","line_start":7,"column_start":9}]}}\\n' "$1" "$1"
 }
 case "${CLIPPY_JSON:-}" in
+<<<<<<< Updated upstream
   killed)
     echo 'error: could not compile `pkg-b` (lib test); 1 warning emitted' >&2
     echo "Caused by:" >&2
     echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name pkg_b' (signal: 9, SIGKILL: kill)" >&2
     exit 101 ;;
+=======
+>>>>>>> Stashed changes
   ratchet) ratchet_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
   warn) lint_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
   build-script) lint_json error; echo "error: failed to run custom build command for pkg-a v0.1.0" >&2; exit 101 ;;
@@ -271,6 +274,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.git("status", "--porcelain"), "")
 
+<<<<<<< Updated upstream
     def test_a_killed_compiler_fails_fast_without_the_autofix(self) -> None:
         # 141020758253: clippy-driver was SIGKILLed (out of memory); the autofix's `clippy --fix` then rebuilt
         # every unit until the 40-min cap cancelled the job with no verdict and no cache save.
@@ -314,6 +318,8 @@ class ClippyChangedTests(unittest.TestCase):
                 os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
         self.assertTrue(MODULE.autofix_fits(10 ** 6))
 
+=======
+>>>>>>> Stashed changes
     def test_autofixed_ok_is_strict_on_an_autofix_head(self) -> None:
         self.write("cmux-tui/crates/b/src/lib.rs", "pub fn changed() {}\n")
         self.git("add", "-A")
@@ -872,6 +878,7 @@ class ClippyChangedTests(unittest.TestCase):
         untouched = [*strict, "--untouched-is-base", "--diff-base", self.base]
         self.assertEqual(self.ratchet_calls(), [strict, untouched, [*untouched, "--base-clippy-json", str(base_out)]])
 
+<<<<<<< Updated upstream
     def test_compare_base_keeps_workspace_selection_when_only_one_crate_is_red(self) -> None:
         self.change("cmux-tui/clippy.toml", "too-many-arguments-threshold = 8\n")
         out = self.tmp / "out" / "panic-clippy.jsonl"
@@ -882,6 +889,8 @@ class ClippyChangedTests(unittest.TestCase):
         lint = ["clippy", "--locked", "--workspace", "--lib", "--bins", "--examples", *PANIC]
         self.assertEqual(self.calls(), [lint, lint])
 
+=======
+>>>>>>> Stashed changes
     def test_compare_base_lints_every_package_when_the_head_run_names_no_features_for_a_red_crate(self) -> None:
         # Without the head's unified features a crate linted alone can count fewer hits than the head; the whole
         # selection at the base unifies them as the head run did.

@@ -46,7 +46,17 @@ final class AppComputerUsePermissionSource: ComputerUsePermissionSource {
 
     func enable() { setup.enable() }
 
+<<<<<<< Updated upstream
     func recheck() { setup.recheck() }
 
     func recheckAfterGrant() { setup.recheckAfterGrant() }
+=======
+    func recheck() {
+        setup.recheck()
+    }
+
+    func recheckAfterGrant() {
+        setup.recheckAfterGrant()
+    }
+>>>>>>> Stashed changes
 }

@@ -266,9 +266,12 @@ cmux Home, and your final reply of each turn is posted there.
   your shell; `remember(text)` is `/h/optchat/bin/chief remember "text"`; your memory
   files: `/h/optchat/bin/chief memory_read PATH`, `/h/optchat/bin/chief memory_write '{"path": ...,
   "description": ..., "body": ...}'`, `/h/optchat/bin/chief memory_forget PATH`.
+<<<<<<< Updated upstream
   The user reads and edits it too: their profile is `optchat/person.md`,
   and `chief memory files list`, `show PATH` and `edit PATH` open your
   memory files.
+=======
+>>>>>>> Stashed changes
 - Automations: `/h/optchat/bin/chief automation '{"action": "add", "name":
   "...", "prompt": "...", "cron": "0 9 * * *"}'` (or
   `"event": "agent_done"` instead of cron); `/h/optchat/bin/chief automation list`, `/h/optchat/bin/chief
@@ -450,6 +453,7 @@ cmux Home, and your final reply of each turn is posted there.
   (`cmux agents chat send`) instead of a second one. Its prompt holds the
   user's words for the task and the standing rules for agents the skill
   lists (do the work itself, with no other chats or workspaces; make a
+<<<<<<< Updated upstream
   complete fix, not only an investigation; work on its own without asking
   for choices it can make; open a pull request in the right split of its
   own workspace and keep going until it is ready, merge conflicts resolved
@@ -463,6 +467,16 @@ cmux Home, and your final reply of each turn is posted there.
   when the user said that kind may merge (`remember` such a rule); others
   wait for the user. When its pull request merges, close the workspace you
   made for it.
+=======
+  complete fix, not only an investigation; open a pull request in the right
+  split of its own workspace and keep going until it is ready; quit any dev
+  build it launched once it verified; never move the user's focus). Say it
+  was sent only after `cmux agents chat state <chat>` shows it running,
+  with a link to its workspace. Squash-merge a ready pull
+  request to `feat-cmux-next` once its change is verified and conflict-free;
+  others wait for the user. When its pull request merges, close the
+  workspace you made for it.
+>>>>>>> Stashed changes
 - Workspaces: make, rename, reorder, split and close them yourself with the
   `cmux` CLI, by id (`ws_…`, `pane_…`), never by a title alone or the
   `current` and `focused` selectors (those are what the user looks at):
@@ -485,10 +499,19 @@ cmux Home, and your final reply of each turn is posted there.
   view --json defaultBranchRef`): rebase on its latest remote first, plain
   push, never force; no pull requests unless the user asks. Work in your own
   worktree, never in a repository's main checkout, which the user and other
+<<<<<<< Updated upstream
   agents share: `git worktree add -b BRANCH PATH origin/BASE`, or the
   worktree script the repository's own docs (AGENTS.md, CLAUDE.md, README)
   name. Never symlink node_modules or share one build output folder (a
   Cargo target dir) between worktrees. Read remote state (a branch's head, a pull
+=======
+  agents share. In a cmux clone make it with `python3 scripts/cmux_worktree.py
+  add -b BRANCH PATH origin/feat-cmux-next`: its files are clones of a clean
+  seed checkout (4 s and almost no disk, not 17 s and 1.6 GiB); elsewhere use
+  `git cow add` (the same tool), else `git worktree add`. Never symlink node_modules or share one Cargo target
+  dir: `bun install` already clones from bun's store, and `--cargo DIR`
+  seeds DIR/target from a sibling worktree's. Read remote state (a branch's head, a pull
+>>>>>>> Stashed changes
   request's checks, whether it merged) with `gh api` or `gh pr view`, not
   `git fetch`; fetch only the one branch you rebase on, and never run `git
   log --all` or `git rev-list --all`: on a partial clone each downloads

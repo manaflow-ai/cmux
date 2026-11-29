@@ -365,7 +365,10 @@ public struct WorkspacesList: View {
     /// (`AppStore.openingTab`). Clears its "Done".
     func openWorkspace(_ ws: Workspace, status: WorkspaceStatus, tab: WorkspaceTab? = nil) {
         LaunchMarks.shared.mark("workspace_row_tap")
+<<<<<<< Updated upstream
         LaunchMarks.shared.rearm(tap: "workspace_row")
+=======
+>>>>>>> Stashed changes
         #if DEBUG
         OpenMarks.shared?.begin("workspace_row_tap")
         #endif
@@ -1298,8 +1301,11 @@ struct WorkspaceListRow: View, Equatable {
             let countsForLaunch = true
             #endif
             if countsForLaunch { LaunchMarks.shared.markNextFrame("workspaces_list_frame") }
+<<<<<<< Updated upstream
             // R1/R2: a row drawn from the phone's last-known rows (stale) or from the Mac's reply.
             LaunchMarks.shared.firstContent("workspaces", cached: model.isStale)
+=======
+>>>>>>> Stashed changes
             // verify/fast-connect.md: when a row is first on screen, cached or live.
             if model.tracksMacData {
                 ConnectTimeline.shared.mark(model.isStale ? "workspace_row_cached" : "workspace_row_live")

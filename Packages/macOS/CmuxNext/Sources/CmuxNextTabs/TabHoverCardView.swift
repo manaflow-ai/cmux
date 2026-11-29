@@ -166,7 +166,11 @@ final class TabHoverCardView: NSView {
             placeholderIcon.image = iconImage(tint: Palette.textTertiary, size: Self.placeholderIconSize)
         }
         updatePlaceholder()
+<<<<<<< Updated upstream
         for row in [placeRow, statusRow, latestRow, detailRow, memoryRow] { row.applyColors() }
+=======
+        for row in [placeRow, statusRow, detailRow, memoryRow] { row.applyColors() }
+>>>>>>> Stashed changes
     }
 
     func configure(_ content: TabHoverCardContent) {
@@ -178,9 +182,13 @@ final class TabHoverCardView: NSView {
             }
             self.item = item
             titleTwoLines.isActive = true
+<<<<<<< Updated upstream
             // The tab under the card already draws its spinner: the card says the state once, as its status row's dot
             // (Leo 2026-11-27, a chat tab's card with a second spinner by its title: "this hover preview is a bit shit").
             setActivity(.idle, style: nil)
+=======
+            setActivity(item.indicator, style: item.busyStyle)
+>>>>>>> Stashed changes
             render()
             // The thumbnail frame is the controller's: it shows or hides once the tab's own is known.
         case .group(let group, let titles):

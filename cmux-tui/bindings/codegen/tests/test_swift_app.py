@@ -554,6 +554,7 @@ class FieldOverrideTests(unittest.TestCase):
             with self.subTest(label), self.assertRaises(BindingError):
                 rendered(mutation_document(), mutation_bindings(**fields))
 
+<<<<<<< Updated upstream
     def test_clamp_clamps_in_the_init_against_a_named_constant(self) -> None:
         clamp = {"minimum": 1, "maximum": 500, "constant": "maxLimit"}
         source = self.source(title={"update": True}, index={"type": "Int", "clamp": clamp})
@@ -620,6 +621,8 @@ class FieldOverrideTests(unittest.TestCase):
         with self.assertRaises(BindingError):
             rendered(document, bindings)
 
+=======
+>>>>>>> Stashed changes
     def test_mutation_without_the_identity_fields_is_refused(self) -> None:
         bindings = layout_bindings()
         bindings["families"]["Layout"]["requests"]["swap-pane"]["mutation"] = True
@@ -678,6 +681,7 @@ class WorkspaceRefTests(unittest.TestCase):
         with self.assertRaisesRegex(BindingError, "workspace_ref is true or false"):
             self.source(workspace_ref="yes")
 
+<<<<<<< Updated upstream
     def test_workspace_ref_cannot_share_a_property_or_wire_with_generic_flatten(self) -> None:
         for name, wires, message in (
             ("workspace", ["title"], "already named workspace"),
@@ -695,6 +699,8 @@ class WorkspaceRefTests(unittest.TestCase):
             with self.subTest(wire), self.assertRaisesRegex(BindingError, "cannot remove a field written by workspace_ref"):
                 self.source(omit=[wire])
 
+=======
+>>>>>>> Stashed changes
 
 def read_bindings(objects: dict[str, Any]) -> dict[str, Any]:
     bindings = layout_bindings()
@@ -879,6 +885,7 @@ class ReadTypeBindingErrorTests(unittest.TestCase):
             rendered(bindings=bindings or read_bindings(objects))
         self.assertIn(message, str(raised.exception))
 
+<<<<<<< Updated upstream
     def test_a_read_type_refuses_clamp(self) -> None:
         bindings = read_bindings({"ZoomResult": {"result": "zoom-pane", "fields": {
             "zoomed": {"clamp": {"minimum": 0, "maximum": 1, "constant": "maxZoomed"}},
@@ -886,6 +893,8 @@ class ReadTypeBindingErrorTests(unittest.TestCase):
         with self.assertRaises(BindingError):
             rendered(bindings=bindings)
 
+=======
+>>>>>>> Stashed changes
     def test_read_options_refuse_what_has_no_swift_shape(self) -> None:
         self.assert_refused("when needs an optional field", {"ZoomState": {
             "type": "ZoomPaneResult", "fields": {"zoomed": {"when": "true", "default": "false"}}}})

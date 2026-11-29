@@ -148,6 +148,7 @@ public struct CloudStartSessionStrings {
     /// A failed start could not delete the machine it made for itself: it still runs, and the command deletes it.
     public static func newMachineKept(_ name: String, id: String) -> String {
         String(format: String(localized: "cloud.startSession.newMachineKept", defaultValue: "Its new machine `%1$@` still runs. Delete it with `cmux cloud kill-machine --target machine:%2$@ --confirm true`.", table: "CloudSessions", bundle: .module), name, id)
+<<<<<<< Updated upstream
     }
 
     /// A failed start's error once the machine it made for itself is deleted: its `message` without the steps that name
@@ -164,6 +165,8 @@ public struct CloudStartSessionStrings {
             kept = message[..<tick].trimmingCharacters(in: .whitespaces)
         } else { return nil }
         return kept + " " + String(format: String(localized: "cloud.startSession.newMachineDeleted", defaultValue: "Its new machine `%1$@` was deleted. Start a new chat to try again on a new machine.", table: "CloudSessions", bundle: .localizedModule), name)
+=======
+>>>>>>> Stashed changes
     }
 
     /// The person closed the new chat's tab before its session started.
@@ -190,7 +193,11 @@ public struct CloudStartSessionStrings {
 
     /// A team launch would expose a credential from the machine's Claude settings file.
     package static var claudeSettingsSecret: String {
+<<<<<<< Updated upstream
         String(localized: "cloud.startSession.claudeSettingsSecret", defaultValue: "Claude couldn't start on the team route: its settings file holds a credential the launch would copy. Remove it from the file and try again.", table: "CloudSessions", bundle: .localizedModule)
+=======
+        String(localized: "cloud.startSession.claudeSettingsSecret", defaultValue: "Claude could not start on the team route because its settings file contains a credential that would be copied into the launch. Remove the credential from the settings file and try again.", table: "CloudSessions", bundle: .localizedModule)
+>>>>>>> Stashed changes
     }
 
     /// A named refusal (`namedRefusals`) in the run's words. `agentName`: the agent as a person reads it; `expired`:
@@ -277,12 +284,15 @@ public struct CloudStartSessionStrings {
 
     public static func targetUnread(_ asked: Asked) -> String {
         String(format: String(localized: "cloud.startSession.targetUnread", defaultValue: "Couldn't read the Cloud machines of the account signed in now, so %2$@ didn't start on %1$@. Check `cmux cloud list-machines`, then run `%3$@` again.", table: "CloudSessions", bundle: .localizedModule), asked.machine, asked.agent, asked.command)
+<<<<<<< Updated upstream
     }
 
     /// The list read itself failed (`reason`), so the start stopped before any create: name that failure, not a guess
     /// that a machine by the name exists.
     public static func listFailed(_ asked: Asked, reason: String) -> String {
         String(format: String(localized: "cloud.startSession.listFailed", defaultValue: "Couldn't read your Cloud machines, so %2$@ didn't start on %1$@: %4$@. Check `cmux cloud list-machines`, then run `%3$@` again.", table: "CloudSessions", bundle: .localizedModule), asked.machine, asked.agent, asked.command, reason)
+=======
+>>>>>>> Stashed changes
     }
 
     public static func listUnread(_ asked: Asked) -> String {

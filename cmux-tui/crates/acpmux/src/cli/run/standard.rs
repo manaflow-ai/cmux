@@ -352,6 +352,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let folder_named = args.cwd.is_some() || launch.worktree.is_some();
             let target =
                 crate::cli::place::new_target(args.host.as_deref(), interactive, folder_named);
+<<<<<<< ours
             // The work the pick placed, to place again after a refusal (`place::try_next`).
             let placed_work = match &target {
                 crate::cli::place::Target::Place(work) => Some(*work),
@@ -359,6 +360,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             };
             let placed = placed_work.is_some();
             let mut host = match target {
+=======
+            let placed = matches!(target, crate::cli::place::Target::Place(_));
+            let host = match target {
+>>>>>>> theirs
                 crate::cli::place::Target::Place(work) => {
                     before_deadline(
                         deadline,
@@ -370,10 +375,16 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             launch.reuse,
                             interactive,
                             args.host.is_none(),
+<<<<<<< ours
                             &[],
                             args.host
                                 .as_deref()
                                 .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+=======
+                            args.host
+                                .as_deref()
+                                .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+>>>>>>> theirs
                         ),
                     )
                     .await?
@@ -481,6 +492,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // A session of this name already running is the one asked for:
             // found before the create, or after losing the create to another
             // launcher with the same name.
+<<<<<<< ours
             let key_on = |host: &Option<String>| {
                 launch.name.as_ref().map(|n| match host {
                     Some(h) => format!("{h}/{n}"),
@@ -507,6 +519,29 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // This create's key (`hub/create_key.rs`): sent again with it after a restart, it
             // gets the session the first one made, or makes it, never a second one.
             meta.set(crate::hub::create_key::FIELD, json!(uuid::Uuid::now_v7().to_string()));
+=======
+            let key = launch.name.as_ref().map(|n| match &host {
+                Some(h) => format!("{h}/{n}"),
+                None => n.clone(),
+            });
+            // A lane host with no room starts it on the peer its placement picks
+            // (`hub/admission_redirect.rs`): asked only of a daemon that lists it, so an
+            // older daemon gets the create it always did.
+            if asks_place_redirect(
+                host.as_deref(),
+                placed,
+                interactive,
+                folder_named,
+                ephemeral || probe,
+                launch.reuse,
+            ) && client.daemon_lists(crate::hub::admission_redirect::CAPABILITY)
+            {
+                meta.set(crate::hub::admission_redirect::FIELD, json!(1));
+            }
+            // This create's key (`hub/create_key.rs`): sent again with it after a restart, it
+            // gets the session the first one made, or makes it, never a second one.
+            meta.set(crate::hub::create_key::FIELD, json!(uuid::Uuid::now_v7().to_string()));
+>>>>>>> theirs
             let mut p = json!({"mcpServers": [], "_meta": {"acpmux": meta}});
             if let Some(cwd) = &cwd {
                 p["cwd"] = json!(cwd);
@@ -562,6 +597,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         }
                         client = next;
                     }
+<<<<<<< ours
                     // The pick's own remote chain refused the start, so nothing started there:
                     // place it again without that machine for the rest of this start, and start on the next one.
                     Err(error)
@@ -652,6 +688,24 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         None => return Err(error),
                     },
                     Ok(found) => break found,
+=======
+                    // A machine this daemon has no peer for may still be reached by the
+                    // configured new relay (`new_relay.rs`).
+                    Err(error) => match crate::cli::new_relay::for_refusal(
+                        host.as_deref(),
+                        &error,
+                        promptless,
+                    ) {
+                        Some((relay, machine, words)) => {
+                            return crate::cli::new_relay::start(
+                                relay, &machine, words, json_out, deadline,
+                            )
+                            .await;
+                        }
+                        None => return Err(error),
+                    },
+                    Ok(found) => break found,
+>>>>>>> theirs
                 }
             };
             let id = crate::cli::resolve::routed_id(&v)?;
@@ -2026,6 +2080,26 @@ fn relay_fields(relay: crate::cli::command::SendRelay) -> Option<Value> {
     Some(fields)
 }
 
+<<<<<<< ours
+/// One team message as `acpmux inbox` lists it: id, from, to, state and its first line.
+fn print_team_message(message: &Value) {
+    let id = message.get("messageId").and_then(Value::as_str).unwrap_or("?");
+    let from = message
+        .pointer("/from/teamAddress")
+        .and_then(Value::as_str)
+        .or_else(|| message.pointer("/from/user").and_then(Value::as_str))
+        .or_else(|| message.pointer("/from/name").and_then(Value::as_str))
+        .unwrap_or("teammate");
+    let to = message.pointer("/to/teamAddress").and_then(Value::as_str).unwrap_or("?");
+    let state = message.get("state").and_then(Value::as_str).unwrap_or("queued");
+    let subject = message
+        .get("subject")
+        .and_then(Value::as_str)
+        .or_else(|| message.get("body").and_then(Value::as_str))
+        .unwrap_or("");
+    println!("{id}\t{from}\t{to}\t{state}\t{}", subject.lines().next().unwrap_or(""));
+}
+=======
 /// One team message as `acpmux inbox` lists it: id, from, to, state and its first line.
 fn print_team_message(message: &Value) {
     let id = message.get("messageId").and_then(Value::as_str).unwrap_or("?");
@@ -2070,6 +2144,185 @@ pub(crate) fn cpu_class_line(v: &Value) -> Option<String> {
     );
     if c.get("waitedOn").and_then(Value::as_bool) == Some(true) {
         line.push_str("; the person waits on its turn");
+    }
+    if c.pointer("/host/yielding").and_then(Value::as_bool) == Some(true) {
+        line.push_str("; the host is contended");
+    }
+    Some(line)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_named_start_on_another_machine_keeps_its_name_when_taken() {
+        // `--machine HOST` and `--machine auto` keep a taken name, suffixed, never the agent's.
+        assert!(super::keeps_name_suffixed(false, Some("far-host"), false));
+        assert!(super::keeps_name_suffixed(true, None, false));
+        assert!(super::keeps_name_suffixed(true, Some("far-host"), false));
+        // `--reuse` finds the running session by that name; a start here is refused as before.
+        assert!(!super::keeps_name_suffixed(true, Some("far-host"), true));
+        assert!(!super::keeps_name_suffixed(false, None, false));
+    }
+
+    /// Only an agent's plain start here asks a full lane host to place it on a peer.
+    #[test]
+    fn only_a_plain_agent_start_here_asks_to_be_placed() {
+        use super::asks_place_redirect as asks;
+        assert!(asks(None, false, false, false, false, false));
+        assert!(!asks(Some("far"), false, false, false, false, false), "a machine named");
+        assert!(!asks(None, true, false, false, false, false), "already placed (--machine auto)");
+        assert!(!asks(None, false, true, false, false, false), "a person at a terminal");
+        assert!(!asks(None, false, false, true, false, false), "a folder or worktree named");
+        assert!(!asks(None, false, false, false, true, false), "an ephemeral run or probe");
+        assert!(!asks(None, false, false, false, false, true), "--reuse finds it here");
+    }
+
+    /// An old daemon's answer (no `placedOn`) runs here; a new one's runs on its `peer`.
+    #[test]
+    fn an_answer_runs_where_it_says_and_an_old_one_here() {
+        use serde_json::json;
+        let old = json!({"sessionId": "s1", "_meta": {"acpmux": {"admission": {
+            "warning": "at its cap", "suggestedHost": "far"}}}});
+        assert_eq!(super::placed_on(&old), None);
+        let peer = json!({"sessionId": "s1", "peer": "far"});
+        assert_eq!(super::placed_on(&peer), None, "a --host start says so itself");
+        let placed = json!({"sessionId": "s1", "peer": "far", "_meta": {"acpmux": {
+            "placedOn": "far", "placement": {"version": 1, "reason": "over-cap"}}}});
+        assert_eq!(super::placed_on(&placed).as_deref(), Some("far"));
+        assert_eq!(crate::cli::resolve::routed_id(&placed).unwrap(), "far/s1");
+    }
+
+    #[test]
+    fn relay_flags_are_the_relay_record_the_daemon_reads() {
+        use crate::cli::command::{Cli, Command};
+        use clap::Parser;
+        let args = [
+            "acpmux",
+            "send",
+            "--relay",
+            "lane-gh",
+            "--relayed-from",
+            "vm-1/lane",
+            "--relayed-harness",
+            "codex",
+            "coord",
+            "-",
+        ];
+        let Ok(Cli { command: Some(Command::Send { relay, .. }), .. }) = Cli::try_parse_from(args)
+        else {
+            panic!("did not parse")
+        };
+        let fields = super::relay_fields(relay).unwrap();
+        assert_eq!(
+            fields,
+            json!({"fromRelay": {"by": "lane-gh", "machine": "vm-1", "session": "lane"}, "fromHarness": "codex"})
+        );
+        // A relay names where the message came from, or it is no relay.
+        assert!(
+            Cli::try_parse_from(["acpmux", "send", "--relay", "lane-gh", "coord", "-"]).is_err()
+        );
+    }
+
+    #[test]
+    fn team_receipt_shows_the_hubs_canonical_resolution() {
+        let receipt = serde_json::json!({"to":{"teamAddress":"@user_42/coordinator"},"startWork":"information","state":"queued","messageId":"message-1"});
+        let line = super::team_receipt_line(&receipt);
+        assert!(line.contains("@user_42/coordinator"));
+        assert!(line.contains("startWork=information"));
+    }
+    use super::{new_requires_tty, new_without_prompt_requires_tty, send_steers};
+    use serde_json::json;
+
+    /// The send never waits on its fan-out note: an unanswered note yields nothing at once, an
+    /// answered one its warning.
+    #[tokio::test]
+    async fn a_fanout_note_is_read_only_if_already_answered() {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let pending = super::FANOUT_NOTES.spawn(async move {
+            let _ = rx.await;
+            Some("late".to_owned())
+        });
+        let started = std::time::Instant::now();
+        assert_eq!(super::fanout_warning_if_known(pending), None);
+        assert!(started.elapsed() < std::time::Duration::from_millis(50));
+        drop(tx);
+        let done = super::FANOUT_NOTES.spawn(async { Some("warned".to_owned()) });
+        while !done.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(super::fanout_warning_if_known(done).as_deref(), Some("warned"));
+    }
+
+    #[test]
+    fn an_agents_or_classed_send_is_queued_unless_it_waits_for_the_reply() {
+        use super::{SendWait, send_queues};
+        let w =
+            |no_wait, wait, classed, agent| send_queues(SendWait { no_wait, wait, classed, agent });
+        assert!(!w(false, false, false, false), "the person's plain send streams the reply");
+        assert!(w(true, false, false, false), "--no-wait queues");
+        assert!(w(false, false, true, false), "--class queues");
+        assert!(w(false, false, false, true), "an agent's send queues");
+        assert!(!w(false, true, true, true), "--wait (or --quiet, --timeout) waits");
+        assert!(w(true, true, false, false), "--no-wait wins where clap lets both through");
+    }
+
+    #[test]
+    fn send_steers_messages_by_default_and_queues_the_persons_waiting_sends() {
+        assert!(send_steers(false, false, true, false), "--no-wait steers by default");
+        assert!(!send_steers(false, true, true, false), "--no-steer opts out");
+        assert!(!send_steers(false, false, false, false), "the person's send that waits queues");
+        assert!(send_steers(true, false, false, false), "--steer steers a waiting send");
+    }
+
+    /// Leo, 2026-10-25: "I don't know why these things are queued up." An agent's send steers
+    /// whether or not it waits for the reply; `--no-steer` still queues it.
+    #[test]
+    fn an_agents_send_steers_by_default_even_when_it_waits() {
+        assert!(send_steers(false, false, false, true), "an agent's waiting send steers");
+        assert!(send_steers(false, false, true, true), "and so does its --no-wait send");
+        assert!(!send_steers(false, true, false, true), "--no-steer opts out");
+        assert!(!send_steers(false, true, true, true), "--no-steer opts out with --no-wait too");
+    }
+>>>>>>> theirs
+
+/// One listen as `acpmux listen ls` lists it: id, address, listener and how long it stays open.
+fn print_listen(listen: &Value) {
+    let field = |key: &str| listen.get(key).and_then(Value::as_str).unwrap_or("?");
+    let expires = listen
+        .get("expiresAt")
+        .and_then(Value::as_u64)
+        .map_or_else(|| "?".to_owned(), |at| crate::cli::ls_table::ago(at, crate::store::now_ms()));
+    println!("{}\t{}\t{}\t{expires}", field("id"), field("teamAddress"), field("listener"));
+}
+
+<<<<<<< ours
+/// `session info`'s CPU line from its `cpuClass`: the class asked for, the one it runs at now,
+/// and the time it spent demoted. None when the chat has no live harness.
+pub(crate) fn cpu_class_line(v: &Value) -> Option<String> {
+    let c = v.get("cpuClass").filter(|c| c.is_object())?;
+    let ms = c.get("demotedMs").and_then(Value::as_u64).unwrap_or(0);
+    let spells = c.get("demotions").and_then(Value::as_u64).unwrap_or(0);
+    let mut line = format!(
+        "{}, now {} (demoted {:.0} s in {spells} spell{})",
+        c.get("class").and_then(Value::as_str).unwrap_or("-"),
+        c.get("now").and_then(Value::as_str).unwrap_or("-"),
+        ms as f64 / 1000.0,
+        if spells == 1 { "" } else { "s" },
+    );
+    if c.get("waitedOn").and_then(Value::as_bool) == Some(true) {
+        line.push_str("; the person waits on its turn");
+=======
+    /// A waiting send to a chat the hub reaches goes through the hub even where a send relay is
+    /// configured (a lane VM's lane-gh): the prompt runs in that chat, as `last` reads it, not
+    /// as relay mail for a name nothing resolves (session-move-gcp, 2026-11-26).
+    #[test]
+    fn a_hub_reached_send_goes_through_the_hub_ahead_of_the_send_relay() {
+        use super::hub_send_first as first;
+        assert!(first(true, false, false));
+        assert!(!first(false, false, false), "a name nothing resolves keeps the relay");
+        assert!(!first(true, true, false), "--no-wait queues before the hub check");
+        assert!(!first(true, false, true), "--attach goes to the relay as before");
+>>>>>>> theirs
     }
     if c.pointer("/host/yielding").and_then(Value::as_bool) == Some(true) {
         line.push_str("; the host is contended");

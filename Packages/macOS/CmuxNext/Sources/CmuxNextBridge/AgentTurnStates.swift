@@ -295,10 +295,13 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
     /// title (`includingPrompt` false) stays the chat's own.
     public static func title(_ summary: [String: Any], includingPrompt: Bool = true) -> String? {
         if includingPrompt, let given = AgentSessionIdentity.displayName(summary) { return given }
+<<<<<<< Updated upstream
         // A fork's title is the name its chat showed (acpmux titles.rs `KEPT`): it names the tab before the
         // fork's `<name>-fork` handle, so a fork, a model change that forks the chat in its tab included,
         // keeps the chat's name (Lucas, 2026-11-28).
         if includingPrompt, let kept = keptTitle(summary) { return kept }
+=======
+>>>>>>> Stashed changes
         guard includingPrompt, let name = sessionName(summary) else { return chatTitle(summary, includingPrompt: includingPrompt) }
         return isOpaqueName(name) ? chatTitle(summary, includingPrompt: true) ?? name : name
     }
@@ -333,7 +336,11 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
             // may feed durable workspace auto-naming; an absent source is an
             // older daemon and is intentionally treated as unknown.
             let source = summary["titleSource"] as? String
+<<<<<<< Updated upstream
             guard let source, ["harness", "generated", "adopted", keptTitleSource].contains(source) || isRenamed(summary) else { return nil }
+=======
+            guard let source, ["harness", "generated", "adopted"].contains(source) || isRenamed(summary) else { return nil }
+>>>>>>> Stashed changes
         }
         if let title = summary["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return promptGist(title)

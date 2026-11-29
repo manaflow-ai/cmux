@@ -1186,6 +1186,7 @@ impl Session {
         tracing::debug!(session = self.session_id, port, timings = %timeline.summary(), "WireGuard answer gathered");
     }
 
+<<<<<<< Updated upstream
     /// Relay first: the phone's tunnel started on `wg-resp` before its
     /// STUN gather ended. Ask STUN again on the tunnel's socket, then
     /// announce the endpoints as they stand (host, reflexive and the relay
@@ -1238,6 +1239,8 @@ impl Session {
         tracing::debug!(session = self.session_id, timings = %timeline.summary(), "WireGuard offer gathered");
     }
 
+=======
+>>>>>>> Stashed changes
     pub(super) fn finish_allocations(
         self: &Arc<Self>,
         mut pending: tokio::task::JoinSet<RelayAllocation>,

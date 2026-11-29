@@ -194,7 +194,11 @@ enum TabHandlers {
     /// is saved and the window raised.
     private static func reveal(workspace: WorkspaceModel, screen: ScreenModel, pane: PaneModel?, tab: String?, ctx: AppActionContext) {
         guard let controller = ctx.window(showing: workspace.id) ?? ctx.refuse(RefusalStrings.noWindowOpen) else { return }
+<<<<<<< Updated upstream
         ctx.services.show(in: controller, workspace: workspace, screen: screen, pane: pane, tab: tab)
+=======
+        ctx.services.show(in: controller, workspace: workspace, screen: screen, pane: pane, tab: tab?.id)
+>>>>>>> Stashed changes
         ctx.services.windows.recordSaver.stateDidChange(controller.state)
         if let window = controller.window { WindowActivation.show(window, .raise) }
     }

@@ -66,6 +66,12 @@
     "fixit-handoff.yml": {
       "find": "bisects the red across git history and runs its check on each candidate tree, so the check may read any path",
       "land": "reverts the culprit at the tip and pushes the revert; the push keeps the full tree it verified rather than a sparse index"
+<<<<<<< Updated upstream
+=======
+    },
+    "ios-internal-nightly-trigger.yml": {
+      "yolo": "ios_internal_yolo.py merges each named PR onto feat-cmux-next and pushes the ios-yolo/ stack; the merge and push need the full tree"
+>>>>>>> Stashed changes
     }
   },
   "own_patterns": {

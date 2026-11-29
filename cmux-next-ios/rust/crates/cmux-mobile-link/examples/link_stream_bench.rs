@@ -25,12 +25,16 @@
 //! terminal's case instead: keystrokes on the input lane, their echo on the
 //! main stream behind another channel's flood (N Mbit/s, 0 for as fast as
 //! the link takes it). It prints the key-to-echo time and the flood's
+<<<<<<< Updated upstream
 //! goodput (`echo_ms`, `flood_goodput_mbit_s`), and each end's outbox wait
 //! after the warm-up (`phone_outbox_wait_ms`, `mac_outbox_wait_ms`: a frame's
 //! time from entering its link's outbox to the flush that handed it to the
 //! transport, `cmux_mobile_link::outbox_wait`). `--flood-mbps 0` is the
 //! saturated-reader case: the phone's reader always has flood to take while
 //! its writer sends keys, the shape where a hot recv starves a flush.
+=======
+//! goodput (`echo_ms`, `flood_goodput_mbit_s`).
+>>>>>>> Stashed changes
 //!
 //! Both workloads open the screen (`bench`, `echo`) with `Link::open_latest`
 //! and the keys on the input lane, so when both ends list the `classes`
@@ -474,10 +478,15 @@ async fn echo_flood(args: &Args, options: DialOptions) {
     let mac_id = uuid::Uuid::new_v4().to_string();
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.expect("mac");
     let flood_mbps = args.flood_mbps;
+<<<<<<< Updated upstream
     let mac_link: Arc<Mutex<Option<cmux_mobile_link::link::Link>>> = Arc::default();
     {
         let options = options.clone();
         let mac_link = mac_link.clone();
+=======
+    {
+        let options = options.clone();
+>>>>>>> Stashed changes
         tokio::spawn(async move {
             let Some(session) = mac.next_session().await else { return };
             let events = SessionEvents {
@@ -488,7 +497,10 @@ async fn echo_flood(args: &Args, options: DialOptions) {
             let connected = dial::answer(&mac, session.first, events, &options, LinkConfig::default())
                 .await
                 .expect("answer");
+<<<<<<< Updated upstream
             *lock(&mac_link) = Some(connected.link.clone());
+=======
+>>>>>>> Stashed changes
             let echo: Arc<tokio::sync::Mutex<Option<cmux_mobile_link::link::ChannelSender>>> = Arc::default();
             while let Some(incoming) = connected.link.accept().await {
                 let (sender, mut receiver) = incoming.channel.split();
@@ -589,11 +601,14 @@ async fn echo_flood(args: &Args, options: DialOptions) {
     }
     let mut keys_sent = 0u64;
     sleep_until(counted_from).await;
+<<<<<<< Updated upstream
     // Count outbox waits from the end of the warm-up, as the flood and echoes are.
     let _ = link.take_outbox_wait();
     if let Some(mac) = lock(&mac_link).as_ref() {
         let _ = mac.take_outbox_wait();
     }
+=======
+>>>>>>> Stashed changes
     let mut next = Instant::now();
     let mut seq = 0u32;
     while next < end {
@@ -617,6 +632,7 @@ async fn echo_flood(args: &Args, options: DialOptions) {
     let mut echoes = lock(&echoes).clone();
     let missing = keys_sent.saturating_sub(echoes.len() as u64);
     let path = *connected.path.borrow();
+<<<<<<< Updated upstream
     let phone_outbox = outbox_ms(&link.take_outbox_wait());
     let mac_outbox =
         lock(&mac_link).as_ref().map_or_else(|| "null".to_owned(), |mac| outbox_ms(&mac.take_outbox_wait()));
@@ -624,6 +640,12 @@ async fn echo_flood(args: &Args, options: DialOptions) {
         "{{\"classes\":{},\"datagram_wins\":{},\"workload\":\"echo-flood\",\"transport\":\"{}\",\"row\":\"{}\",\"lan_rtt_ms\":{},\"relay_rtt_ms\":{},\"seconds\":{},\
          \"flood_mbps\":{},\"loss_pct\":{},\"keys_on_input_lane\":{},\"keys_sent\":{},\"echo_missing\":{},\
          \"echo_ms\":{},\"flood_goodput_mbit_s\":{:.1},\"phone_outbox_wait_ms\":{},\"mac_outbox_wait_ms\":{},\"final_path\":\"{:?}\"}}",
+=======
+    println!(
+        "{{\"classes\":{},\"datagram_wins\":{},\"workload\":\"echo-flood\",\"transport\":\"{}\",\"row\":\"{}\",\"lan_rtt_ms\":{},\"relay_rtt_ms\":{},\"seconds\":{},\
+         \"flood_mbps\":{},\"loss_pct\":{},\"keys_on_input_lane\":{},\"keys_sent\":{},\"echo_missing\":{},\
+         \"echo_ms\":{},\"flood_goodput_mbit_s\":{:.1},\"final_path\":\"{:?}\"}}",
+>>>>>>> Stashed changes
         link.class_datagrams(),
         link.datagram_wins(),
         args.transport,
@@ -638,8 +660,11 @@ async fn echo_flood(args: &Args, options: DialOptions) {
         missing,
         percentiles(&mut echoes),
         goodput,
+<<<<<<< Updated upstream
         phone_outbox,
         mac_outbox,
+=======
+>>>>>>> Stashed changes
         path,
     );
 }

@@ -36,8 +36,12 @@ final class HelperAppTile: NSView, NSDraggingSource {
 
     init(appURL: URL) {
         self.appURL = appURL
+<<<<<<< Updated upstream
         // Computer Use's tile (Lucas's midnight cursor), never the helper bundle's own icon: a copy an older build
         // staged names none, and macOS draws the blank app for it.
+=======
+        // The helper's own icon, else Computer Use's: a helper that names no icon would draw the blank app.
+>>>>>>> Stashed changes
         icon = NSImageView(image: ComputerUseAppIcon.image(forApp: appURL))
         name = OnboardingLabel.make(Self.displayName(appURL), font: Typography.system(size: TypeScale.body))
         content = NSStackView(views: [icon, name])
@@ -101,9 +105,14 @@ final class HelperAppTile: NSView, NSDraggingSource {
         let item = NSDraggingItem(pasteboardWriter: appURL as NSURL)
         // The whole row's content (icon and name) follows the pointer, as a row picked out of a list.
         item.setDraggingFrame(content.frame, contents: snapshot(of: content) ?? icon.image ?? ComputerUseAppIcon.image(forApp: appURL))
+<<<<<<< Updated upstream
         let session = beginDraggingSession(with: [item], event: event, source: self)
         // A cancelled drag slides back into the row, which then shows its content again.
         session.animatesToStartingPositionsOnCancelOrFail = true
+=======
+        beginDraggingSession(with: [item], event: event, source: self)
+        content.alphaValue = 0
+>>>>>>> Stashed changes
     }
 
     /// The view as an image, at the screen's scale.

@@ -99,8 +99,14 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// over the kept rows, or its empty state when none are kept. Whether the Mac is there is the
     /// shared ``MacPresence``, never a copy of Home's own.
     private var connectionStatus: HomeConnectionStatus? {
+<<<<<<< Updated upstream
         HomeConnectionStatus.make(presence: store.macPresence(homeMacID), failed: feed.problem != nil,
                                   retrying: false, macName: macTag)
+=======
+        let mac = homeMacID.flatMap { id in store.activeTeam?.macs.first { $0.id == id } }
+        return HomeConnectionStatus.make(linkDown: homeIsOffline, macOnline: mac?.isOnline, failed: feed.problem != nil,
+                                         retrying: false, macName: macTag)
+>>>>>>> Stashed changes
     }
 
     /// The connection chip over kept rows, the states Workspaces' banner uses

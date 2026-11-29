@@ -18,6 +18,7 @@
 //! with [`MARKER`]), so the agent's next start (a wake after the machine paused, a route switch)
 //! runs on it again (cmux#45776: a Cloud Claude chat said "not signed in" after a pause). The Mac
 //! re-sends only a token that expires; an agent whose host also ended before a daemon restart
+<<<<<<< ours
 //! starts without it. An idle chat is the usual case of that (its agent hibernates after two idle
 //! minutes, `hub/idle.rs`), so its summary says `credentialOnlyHere` meanwhile and a machine update
 //! wakes it before it restarts this daemon (`hub/credentials.rs` `credential_only_here`, cmux-host
@@ -29,6 +30,17 @@
 //! yet). Without one the agent keeps today's coderouter route.
 //! with [`MARKER`]). Copilot is delivered again by the owner. Its OpenCode files are never a
 //! credential source for the daemon.
+=======
+//! starts without it. An idle chat is the usual case of that (its agent hibernates after two idle
+//! minutes, `hub/idle.rs`), so its summary says `credentialOnlyHere` meanwhile and a machine update
+//! wakes it before it restarts this daemon (`hub/credentials.rs` `credential_only_here`, cmux-host
+//! `updater/credential_wake.rs`). Left open: a daemon that ends any other way while the agent
+//! sleeps (a crash, a rollback's restart), a closed chat, and a session that holds a credential
+//! with no agent and no hibernation (its agent crashed, or its first start failed or has not run
+//! yet). Without one the agent keeps today's coderouter route.
+//! with [`MARKER`]). Copilot is delivered again by the owner. Its OpenCode files are never a
+//! credential source for the daemon.
+>>>>>>> theirs
 //!
 //! At each spawn ([`apply`]) the agent gets the credential's variables and loses the machine's
 //! coderouter route (`cloud_model_plane::KEYS`: base URLs, placeholder keys) and any other provider
@@ -275,6 +287,7 @@ impl AgentCredential {
             }
             out.insert(name.clone(), value.to_owned());
         }
+<<<<<<< ours
         let endpoint = if let Some(endpoint) = object.get("endpoint") {
             let endpoint: LaunchEndpoint = serde_json::from_value(endpoint.clone())
                 .map_err(|_| refused("invalid endpoint metadata"))?;
@@ -333,6 +346,59 @@ impl AgentCredential {
     /// read back from a launch ([`recovered_from_launch`]) has none and still matches.
     pub(crate) fn launches_as(&self, launched: &AgentCredential) -> bool {
         self.env == launched.env && self.endpoint == launched.endpoint
+=======
+        let endpoint = if let Some(endpoint) = object.get("endpoint") {
+            let endpoint: LaunchEndpoint = serde_json::from_value(endpoint.clone())
+                .map_err(|_| refused("invalid endpoint metadata"))?;
+            let endpoint =
+                LaunchEndpoint::checked(endpoint.kind, &endpoint.base_url, &endpoint.models)
+                    .ok_or_else(|| refused("invalid Cloud endpoint"))?;
+            let key = out
+                .get(endpoint.kind.secret_key())
+                .ok_or_else(|| refused("credential name does not match endpoint kind"))?;
+            if endpoint.base_url.contains(key)
+                || endpoint.models.iter().any(|model| model.contains(key))
+            {
+                return Err(refused("endpoint metadata contains the credential"));
+            }
+            Some(endpoint)
+        } else {
+            if out.contains_key(byo_endpoint::OPENAI_KEY_ENV)
+                || out
+                    .get(byo_endpoint::ANTHROPIC_KEY_ENV)
+                    .is_some_and(|token| !token.starts_with("sk-ant-oat"))
+            {
+                return Err(refused("endpoint metadata is required for this name"));
+            }
+            None
+        };
+        let connection = object
+            .get("connection")
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|id| {
+                        valid_connection(id)
+                            && !out.values().any(|secret| {
+                                *id == secret.as_str()
+                                    || (secret.len() >= 6 && id.contains(secret.as_str()))
+                            })
+                    })
+                    .map(str::to_owned)
+                    .ok_or_else(|| refused("invalid connection id"))
+            })
+            .transpose()?;
+        Ok(Self { env: out, endpoint, connection })
+    }
+
+    /// The owner's connection ID for restoring a chat after its agent exits.
+    pub(crate) fn connection(&self) -> Option<&str> {
+        self.connection.as_deref()
+    }
+
+    pub(crate) fn keep_connection(&mut self, id: Option<&str>) {
+        self.connection = id.map(str::to_owned);
+>>>>>>> theirs
     }
 
     /// The family its variable serves.
@@ -582,6 +648,7 @@ fn recovered_in(vars: &BTreeMap<&str, &str>) -> Option<AgentCredential> {
         return None;
     }
     let value = *vars.get(name)?;
+<<<<<<< ours
     let mut wire = serde_json::json!({"env": {name: value}});
     if let Some(endpoint) = vars.get(ENDPOINT_MARKER) {
         wire["endpoint"] = serde_json::from_str(endpoint).ok()?;
@@ -614,6 +681,29 @@ pub(crate) fn launch_pairs(credential: &AgentCredential) -> Vec<(String, String)
 /// [`recovered`] over the variables an agent host said ([`launched_with`]).
 pub fn recovered_from_launch(env: &[(String, String)]) -> Option<AgentCredential> {
     recovered_in(&env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect())
+=======
+    let mut wire = serde_json::json!({"env": {name: value}});
+    if let Some(endpoint) = vars.get(ENDPOINT_MARKER) {
+        wire["endpoint"] = serde_json::from_str(endpoint).ok()?;
+    }
+    AgentCredential::parse(&wire).ok()
+}
+
+/// The launch credential's variables in the env an agent was started with ([`MARKER`] and the
+/// variable it names), which its agent host keeps and says to a daemon that adopts it
+/// (`agent_host::LaunchCredential`). Empty when it was not launched on one.
+pub fn launched_with(env: &[(String, String)]) -> Vec<(String, String)> {
+    let vars: BTreeMap<&str, &str> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let Some(credential) = recovered_in(&vars) else { return Vec::new() };
+    let mut out = vec![(MARKER.to_owned(), credential.names().collect::<Vec<_>>().join(","))];
+    out.extend(credential.env);
+    out
+}
+
+/// [`recovered`] over the variables an agent host said ([`launched_with`]).
+pub fn recovered_from_launch(env: &[(String, String)]) -> Option<AgentCredential> {
+    recovered_in(&env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect())
+>>>>>>> theirs
 }
 
 /// [`recovered`] for the running process `pid` (this daemon's adopted agent), read through the

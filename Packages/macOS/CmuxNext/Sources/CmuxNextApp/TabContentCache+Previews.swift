@@ -12,7 +12,11 @@ extension TabContentCache {
     /// version moved since its last picture (once per navigation or load), or while it loads with none; a hidden one
     /// returns its last picture, in memory, else on disk (a tab not shown since the relaunch has no page, cmux#56141);
     /// nil: the card shows its placeholder. `captureIfMissing` (a tab drag) also asks for a hidden page that has none.
+<<<<<<< Updated upstream
     func previewImage(for key: String, maxPixelSize: CGSize, captureIfMissing: Bool = false, prompts: Bool = false) async -> CGImage? {
+=======
+    func previewImage(for key: String, maxPixelSize: CGSize, captureIfMissing: Bool = false) async -> CGImage? {
+>>>>>>> Stashed changes
         if let entry = terminals[key] {
             guard prompts || entry.session.showsOutput || entry.session.showsHeldFrame else { return nil } // a new shell's prompt: nothing to picture, but in a workspace card's tile (#56159)
             if let image = await entry.session.shownFrameInBackground(maxPixelSize: max(maxPixelSize.width, maxPixelSize.height)) { previews.insert(image, for: key); return image }
@@ -27,7 +31,11 @@ extension TabContentCache {
         }
         // Leave, hibernation and disk pictures decode from their JPEG when drawn: the card gets a bitmap made off the main thread.
         var kept = held ?? previews.image(for: key) ?? hibernation?.snapshots.image(for: key)
+<<<<<<< Updated upstream
         if kept == nil { kept = await pageFrames?.lastPicture(key) }; if kept == nil { kept = await cardPictures?.lastPicture(key) } // a terminal's or chat's from before the relaunch (#56159)
+=======
+        if kept == nil { kept = await pageFrames?.lastPicture(key) }
+>>>>>>> Stashed changes
         guard let image = kept else { return nil }
         return await PreviewImageCache.decoded(image, maxPixelSize)
     }
@@ -107,16 +115,27 @@ extension TabContentCache {
     }
 }
 
+<<<<<<< Updated upstream
 /// Browser pages' last pictures on disk (`BrowserPageFrames`), for the phones' tab overview and the next run's
 /// cards. A restored tab's pane shows the page background until its page paints, as Chrome does (cmux#57419).
 extension TabContentCache {
+=======
+/// A restored browser tab shows its page's last picture from the run before in the frame of its first show (Leo
+/// 2026-11-22: "constant rerenders on every fucking page still"): `BrowserPageFrames`, then the new page under it.
+extension TabContentCache {
+    /// A cold load after a relaunch takes seconds, a wake hundreds of ms (`BrowserHibernation.standInCap`).
+    static let relaunchStandInCap: Duration = .seconds(3)
+>>>>>>> Stashed changes
     /// A browser page that is not incognito.
     func keepsFrameOnDisk(_ key: String) -> Bool {
         guard let page = browsers[key]?.tab, page is CEFTab || page is WebKitTab else { return false }
         return !cef.stores.offTheRecord.isOffTheRecord(page.profileID) && browserTabs.privacy.permitsPersistence(for: key, incognito: browserTabs.isIncognitoTab(key))
     }
+<<<<<<< Updated upstream
     /// Keeps a terminal's or chat's card picture on disk (`cardPictures`), never an incognito window's tab's.
     func keepCardPicture(_ image: CGImage, for key: String) { if !browserTabs.isIncognitoTab(key) { cardPictures?.save(image, for: key) } }
+=======
+>>>>>>> Stashed changes
     func keepFrameOnDisk(_ image: CGImage, for key: String) {
         guard keepsFrameOnDisk(key), let width = browsers[key]?.tab.contentView.bounds.width else { return }
         pageFrames?.save(image, for: key, scale: BrowserPageFrames.scale(of: image, width: width))
@@ -126,11 +145,26 @@ extension TabContentCache {
     func restoringStandIn(_ tab: TabModel, url: URL?) -> DeferredBrowserTab? {
         guard !browserTabs.wasOpenedHere(tab), browsers[tab.id] == nil else { return nil }
         let page = DeferredBrowserTab(id: BrowserTabID(rawValue: tab.id), engine: .cef, profile: browserProfile?(tab.id) ?? .default, url: url,
+<<<<<<< Updated upstream
                                       title: tab.titleText.isEmpty ? nil : tab.titleText, restoresPage: true)
+=======
+                                      title: tab.titleText.isEmpty ? nil : tab.titleText, picture: pageFrames?.take(tab.id), restoresPage: true)
+>>>>>>> Stashed changes
         install(page, for: tab.id)
         return page
     }
 
+<<<<<<< Updated upstream
+=======
+    /// A restored tab's page made now (WebKit): its last picture covers it until it paints.
+    func coverRestored(_ entry: BrowserEntry, _ tab: TabModel) -> BrowserEntry {
+        if !browserTabs.wasOpenedHere(tab), let picture = pageFrames?.take(tab.id) {
+            (entry.tab as? any BrowserWakeStandIn)?.showStandIn(picture, decoded: true, cap: Self.relaunchStandInCap, clock: ContinuousClock())
+        }
+        return entry
+    }
+
+>>>>>>> Stashed changes
     /// Whether `key` shows a restored tab's stand-in while its page is made (automation waits for the page).
     func isRestoring(_ key: String) -> Bool { (browsers[key]?.tab as? DeferredBrowserTab)?.restoresPage == true }
 

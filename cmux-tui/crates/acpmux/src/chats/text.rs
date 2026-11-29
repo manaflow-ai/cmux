@@ -584,6 +584,9 @@ struct Inner {
 #[derive(Serialize)]
 struct Saved<'a> {
     schema: u32,
+<<<<<<< ours
+    docs: Vec<SavedDoc<'a>>,
+=======
     docs: Vec<SavedDoc<'a>>,
 }
 
@@ -614,9 +617,43 @@ struct MetaDoc {
     live: u32,
     at: u64,
     len: u32,
+>>>>>>> theirs
+}
+
+<<<<<<< ours
+#[derive(Serialize)]
+struct SavedDoc<'a> {
+    key: &'a str,
+    stamp: Stamp,
+    messages: &'a [Message],
+    first_turn: u32,
+    live: u32,
+    at: u64,
+    len: u32,
+}
+
+/// The saved copy's metadata as it is read back.
+#[derive(Deserialize)]
+struct Meta {
+    schema: u32,
+    docs: Vec<MetaDoc>,
+}
+
+#[derive(Deserialize)]
+struct MetaDoc {
+    key: String,
+    stamp: Stamp,
+    messages: Vec<Message>,
+    first_turn: u32,
+    live: u32,
+    at: u64,
+    len: u32,
 }
 
 /// An older build's saved copy (`text-v1.json`) as it is read back.
+=======
+/// An older build's saved copy (`text-v1.json`) as it is read back.
+>>>>>>> theirs
 #[derive(Deserialize)]
 struct Loaded {
     schema: u32,
@@ -641,6 +678,7 @@ impl ChatText {
         }
     }
 
+<<<<<<< ours
     /// The title ranker a query window keeps across keystrokes.
     pub(crate) fn titles(&self) -> &super::window::TitleRanker {
         &self.titles
@@ -651,6 +689,13 @@ impl ChatText {
         Self { legacy: Some(legacy), ..Self::new(path) }
     }
 
+=======
+    /// [`Self::new`], reading an older build's JSON copy at `legacy` when `path` holds none.
+    pub fn with_legacy(path: PathBuf, legacy: PathBuf) -> Self {
+        Self { legacy: Some(legacy), ..Self::new(path) }
+    }
+
+>>>>>>> theirs
     /// [`Self::new`] holding at most `total` bytes of text, so a test reaches the bound quickly.
     #[cfg(test)]
     pub(crate) fn with_total(path: PathBuf, total: usize) -> Self {

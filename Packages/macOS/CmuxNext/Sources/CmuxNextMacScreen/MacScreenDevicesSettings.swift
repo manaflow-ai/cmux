@@ -315,6 +315,35 @@ public final class MacScreenDevicesSettings {
         }
     }
 
+    /// ``status(_:)`` with the hub link's redial held back (Leo, 2026-11-14: "i also want all our
+    /// connectivity stuff to shut the f*** up"): the socket redials on its own, so "Connecting…" says
+    /// nothing for ``ScreenSession/reconnectNoticeDelay`` (10 s, the sidebar's and every reconnect
+    /// label's wait). Under it the last status that was not a redial stays (none on a first connect).
+    /// A link that will not redial (removed, replaced, signed out) is never held.
+    private func quietStatus(_ hub: DeviceHub) -> State.Status {
+        let redialing: Bool = if case .ready = hub.status { Self.redials(hub.connection) } else { false }
+        return quiet(Self.status(hub), redialing: redialing)
+    }
+
+    /// `status` as the card shows it now: while `redialing` is younger than its hold, the last settled one.
+    func quiet(_ status: State.Status, redialing: Bool) -> State.Status {
+        _ = linkRevealed
+        linkHold.update(redialing) { [weak self] in self?.linkRevealed &+= 1 }
+        guard redialing else {
+            settledStatus = status
+            return status
+        }
+        return linkHold.held ? settledStatus ?? State.Status(text: "", tone: "neutral") : status
+    }
+
+    /// A hub link state that ends without anyone acting: not up yet, coming up, or backing off to redial.
+    nonisolated static func redials(_ connection: DeviceHubSocket.State) -> Bool {
+        switch connection {
+        case .disconnected, .connecting, .reconnecting: true
+        case .connected, .replaced, .removed, .signedOut: false
+        }
+    }
+
     static func status(_ hub: DeviceHub) -> State.Status {
         switch hub.status {
         case .idle: return .init(text: L.t("devices.status.idle", "Not connected"), tone: "neutral")
@@ -360,7 +389,16 @@ public final class MacScreenDevicesSettings {
 
     /// The device row's platform label (`rd_devices_device_row`; a device from before platforms reads as a Mac).
     nonisolated static func platformLabel(_ platform: DevicePlatform?) -> String {
+<<<<<<< Updated upstream
         MacScreenRules.rdDevices("rd_devices_device_row", ["platform": platform?.rawValue as Any], as: Wire.Device.self)?.platform.string ?? ""
+=======
+        switch platform {
+        case .ios: L.t("devices.platform.ios", "iPhone")
+        case .linux: L.t("devices.platform.linux", "Linux")
+        case .windows: L.t("devices.platform.windows", "Windows")
+        case .macos, nil: L.t("devices.platform.mac", "Mac")
+        }
+>>>>>>> Stashed changes
     }
 
     nonisolated static func modeText(_ mode: RelayAuthMode) -> String {
@@ -375,6 +413,7 @@ public final class MacScreenDevicesSettings {
                                                                       tone: "neutral", device: "—", host: "—", scope: "—", detail: "", duration: "")
     }
 
+<<<<<<< Updated upstream
     static func historyRows(_ entries: [AuditEntry], names: [String: String]) -> [State.HistoryRow] {
         guard let encoded = try? JSONEncoder().encode(entries), let list = try? JSONSerialization.jsonObject(with: encoded),
               let rows = MacScreenRules.rdDevices("rd_devices_history", ["entries": list, "names": names], as: [Wire.Row].self) else { return [] }
@@ -382,6 +421,67 @@ public final class MacScreenDevicesSettings {
             State.HistoryRow(id: row.id, time: entry.ts.map(Self.timeText) ?? "—", event: row.event, eventText: row.event_text.string,
                              tone: row.tone, device: row.device.string, host: row.host.string, scope: row.scope.string,
                              detail: row.detail.string, duration: row.duration)
+=======
+    static func eventText(_ event: String) -> String {
+        switch event {
+        case "shared": L.t("devices.event.shared", "Shared")
+        case "unshared": L.t("devices.event.unshared", "Stopped sharing")
+        case "requested": L.t("devices.event.requested", "Requested")
+        case "approved": L.t("devices.event.approved", "Approved")
+        case "denied": L.t("devices.event.denied", "Denied")
+        case "started": L.t("devices.event.started", "Started")
+        case "ended": L.t("devices.event.ended", "Ended")
+        case "permission_changed": L.t("devices.event.permission", "Access changed")
+        case "device_added": L.t("devices.event.added", "Device added")
+        case "device_removed": L.t("devices.event.removed", "Device removed")
+        case "agents_allowed": CmuxRemoteAgentStrings.historyAllowed
+        case "agents_disallowed": CmuxRemoteAgentStrings.historyDisallowed
+        default: event
+        }
+    }
+
+    static func eventTone(_ event: String) -> String {
+        switch event {
+        case "approved", "started", "shared", "device_added": "success"
+        case "denied", "device_removed": "danger"
+        case "requested", "permission_changed": "attention"
+        default: "neutral"
+        }
+    }
+
+    /// The entry's detail: an access change as "Ask → Full Control", a decision, an end reason.
+    static func detailText(_ entry: AuditEntry, viewer: String = "—", host: String = "—", subject: String = "—") -> String {
+        // A device joining or leaving names it (whichever id the entry carries).
+        if entry.event == "device_added" || entry.event == "device_removed" {
+            let name = [subject, viewer, host].first(where: known)
+            guard let name else { return entry.event == "device_added" ? "" : L.t("devices.history.someDeviceRemoved", "A device was removed") }
+            return entry.event == "device_added" ? String(format: L.t("devices.history.deviceAdded", "%@ was added"), name)
+                : String(format: L.t("devices.history.deviceRemoved", "%@ was removed"), name)
+        }
+        guard let detail = entry.detail, !detail.isEmpty else { return "" }
+        switch entry.event {
+        case "permission_changed":
+            let parts = detail.components(separatedBy: "->")
+            guard parts.count == 2 else { return detail }
+            let titles = parts.map { part in
+                DeviceScope(rawValue: part.trimmingCharacters(in: .whitespaces)).map { MacScreenAccess($0).title } ?? part
+            }
+            return titles.joined(separator: " → ")
+        case "approved", "denied":
+            switch detail {
+            case "once": return MacScreenApprovalChoice.once.title
+            case "always": return L.t("devices.history.always", "Always Allow")
+            case "deny": return MacScreenApprovalChoice.deny.title
+            default: return detail
+            }
+        case "ended":
+            switch detail {
+            case "bye": return L.t("devices.history.bye", "Disconnected")
+            default: return endText(MacScreenEndReason(detail), viewer: viewer, host: host)
+            }
+        default:
+            return detail
+>>>>>>> Stashed changes
         }
     }
 
@@ -390,7 +490,39 @@ public final class MacScreenDevicesSettings {
         date.formatted(.dateTime.month(.abbreviated).day().hour().minute().second())
     }
 
+<<<<<<< Updated upstream
     /// "22m 27s", "1h 4m", "8s" (`rd_devices_duration_text`).
+=======
+    /// Whether a History name is a device's (not "—" or "Removed device").
+    static func known(_ name: String) -> Bool {
+        name != "—" && name != L.t("devices.history.removedDevice", "Removed device")
+    }
+
+    /// An end reason in History, naming the devices (never "this Mac" for another one).
+    static func endText(_ reason: MacScreenEndReason, viewer: String, host: String) -> String {
+        switch reason {
+        case .permissionRevoked, .accessChanged: String(format: L.t("devices.history.revoked", "%@ removed the access"), host)
+        case .viewerRemoved: known(viewer) ? String(format: L.t("devices.history.deviceRemoved", "%@ was removed"), viewer)
+            : L.t("devices.history.someDeviceRemoved", "A device was removed")
+        case .hostRemoved: known(host) ? String(format: L.t("devices.history.deviceRemoved", "%@ was removed"), host)
+            : L.t("devices.history.someDeviceRemoved", "A device was removed")
+        case .deviceRemoved: L.t("devices.history.someDeviceRemoved", "A device was removed")
+        case .sharingOff: String(format: L.t("devices.history.sharingOff", "%@ turned off Mac Screen"), host)
+        case .hostStopped: String(format: L.t("devices.history.hostStopped", "%@ stopped sharing"), host)
+        case .viewerDisconnected: String(format: L.t("devices.history.viewerDisconnected", "%@ disconnected"), viewer)
+        case .signedOut: L.t("devices.history.signedOutOrQuit", "A device signed out or quit cmux")
+        case .peerOffline: L.t("devices.history.offline", "A device went offline")
+        case .failed: L.t("devices.history.failed", "The stream could not start")
+        case .expired: L.t("devices.history.expired", "No answer in time")
+        case .consentRequired: String(format: L.t("devices.history.consentRequired", "%@ hasn’t allowed screen sharing"), host)
+        case .approveFailed: L.t("devices.history.approveFailed", "Approved, but the session couldn’t start")
+        case .moved: L.t("devices.history.moved", "Moved to another device")
+        case .other: L.t("devices.history.other", "Ended")
+        }
+    }
+
+    /// "22m 27s", "1h 4m", "8s".
+>>>>>>> Stashed changes
     static func durationText(_ seconds: Double) -> String {
         MacScreenRules.rdDevices("rd_devices_duration_text", ["seconds": seconds], as: String.self) ?? ""
     }
@@ -502,12 +634,27 @@ public final class MacScreenDevicesSettings {
 
     /// What a failed gesture says (`rd_devices_error_message`; never a secret: hub errors carry codes).
     static func message(_ error: any Error) -> String {
+<<<<<<< Updated upstream
         let failure: [String: Any] = switch error as? DeviceHubError {
         case .notSignedIn?: ["kind": "not_signed_in"]
         case .notConfigured?: ["kind": "not_configured"]
         case .transport?: ["kind": "transport"]
         case let hubError?: ["kind": "hub", "code": hubError.code?.rawValue as Any]
         case nil: ["kind": "other"]
+=======
+        // retry-prompt-ok: answers a Settings change the person made (permissions, removing a device)
+        guard let hubError = error as? DeviceHubError else { return L.t("devices.error.generic", "That didn’t work. Try again.") }
+        switch hubError {
+        case .notSignedIn, .notConfigured: return L.t("devices.error.signedOut", "Sign in to cmux first.")
+        // retry-prompt-ok: answers a Settings change the person made (permissions, removing a device)
+        case .transport: return L.t("devices.error.network", "Couldn’t reach the device hub. Check your connection and try again.")
+        default:
+            if hubError.code == .deviceRemoved || hubError.code == .notFound {
+                return L.t("devices.error.gone", "That device is no longer in your devices.")
+            }
+            // retry-prompt-ok: answers a Settings change the person made (permissions, removing a device)
+            return L.t("devices.error.generic", "That didn’t work. Try again.")
+>>>>>>> Stashed changes
         }
         return MacScreenRules.rdDevices("rd_devices_error_message", failure, as: RdWords.self)?.string ?? ""
     }

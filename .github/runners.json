@@ -106,6 +106,7 @@
       "members": [
         "cmux-fleet-linux-x64",
         "cmux-freestyle-linux-x64",
+<<<<<<< Updated upstream
         "blacksmith-2vcpu-ubuntu-2404",
         "blacksmith-4vcpu-ubuntu-2404"
       ]
@@ -114,6 +115,8 @@
       "why": "Small arch-agnostic Linux jobs (stdlib Python, git, bun; no Docker service, no secret, no App key) on the owned Mac fleet's Linux VMs first: arm64 Ubuntu 24.04, one just-in-time runner per fresh VM clone, one job each (runner_pools.py OWNED_EPHEMERAL_LINUX). Leo, 2026-11-19: \"dont we have linux vms set up on everybody yet? we shuold\" ... \"on the fleet\". The fleet is small (one clone per mini at first), so once a job there waits the stall cutoff the pool overflows to Blacksmith 2 then 4 vCPU until that queue drains. Never a job that needs x64 (an amd64 download, X64 Java); jobs read it only on push, schedule and workflow_dispatch while the runner group admits only main and feat-cmux-next",
       "members": [
         "glaeda-linux-arm64",
+=======
+>>>>>>> Stashed changes
         "blacksmith-2vcpu-ubuntu-2404",
         "blacksmith-4vcpu-ubuntu-2404"
       ]
@@ -133,8 +136,12 @@
         "cmux-freestyle-linux-x64",
         "blacksmith-8vcpu-ubuntu-2404",
         "blacksmith-4vcpu-ubuntu-2404",
+<<<<<<< Updated upstream
         "blacksmith-16vcpu-ubuntu-2404",
         "blacksmith-32vcpu-ubuntu-2404"
+=======
+        "blacksmith-16vcpu-ubuntu-2404"
+>>>>>>> Stashed changes
       ]
     },
     "linux_16": {
@@ -177,7 +184,11 @@
       ]
     },
     "macos_15": {
+<<<<<<< Updated upstream
       "why": "The macOS 15 image (its default SDK), after any owned-Mac picker. Blacksmith macOS 26 follows it so a dead macOS 15 label moves its jobs instead of stranding them: 2026-11-28 ~12:50-14:35Z blacksmith-6vcpu-macos-15 started nothing for 104+ min with 9-10 jobs queued (oldest 99 min) while 6 vCPU macOS 26 ran 16. Readers that pin the macOS 15 Xcode take the macOS 26 pin when the pool names macOS 26; the SDK 15 Ghostty helper job does not read this pool. Owned Macs never join: fork pull request code reads this pool",
+=======
+      "why": "The macOS 15 image (its default SDK), after any owned-Mac picker",
+>>>>>>> Stashed changes
       "ephemeral_only": true,
       "members": [
         "blacksmith-6vcpu-macos-15",
@@ -185,14 +196,22 @@
       ]
     },
     "macos_26": {
+<<<<<<< Updated upstream
       "why": "The macOS 26 image, after any owned-Mac picker. Blacksmith 12 vCPU is no member: it starves behind 6 vCPU jobs in Blacksmith's shared macOS vCPU pool (below), so a stalled 6 vCPU moving there sends jobs where none start",
+=======
+      "why": "The macOS 26 image, after any owned-Mac picker",
+>>>>>>> Stashed changes
       "ephemeral_only": true,
       "members": [
         "blacksmith-6vcpu-macos-26"
       ]
     },
     "macos_26_large": {
+<<<<<<< Updated upstream
       "why": "macOS 26 work that wants the 12 vCPU, 48 GB SKU (release, the nightly app, seeds). 6 vCPU leads: the 12 vCPU label starves behind 6 vCPU jobs in Blacksmith's shared macOS vCPU pool and ran nothing from 2026-11-08 16:44Z to 11-09 10:24Z (jobs queued up to 282 min) while 6 vCPU ran 6 to 14. Led by 12 vCPU, the pool went back to it each time a dead mark expired (DEAD_TTL). 12 vCPU is no longer a member: 2026-11-27 23:4xZ it held 18 queued jobs, oldest 238 min, 0 started in 1 h, so a pool on it strands its jobs. Owned Macs come first through the pickers (MACOS_RUNNER_26_LARGE, dev_landing_place.py)",
+=======
+      "why": "macOS 26 work that needs the 12 vCPU, 48 GB SKU",
+>>>>>>> Stashed changes
       "ephemeral_only": true,
       "members": [
         "blacksmith-6vcpu-macos-26"
@@ -522,6 +541,10 @@
     "nightly.yml#decide": {"class": "portable-checks"},
     "nightly.yml#pick-nightly-next-signer": {"class": "portable-checks"},
     "nightly.yml#await-release-surface-ack": {"class": "portable-checks"},
+<<<<<<< Updated upstream
+=======
+    "nightly.yml#pick-nightly-sign-runner": {"class": "portable-checks"},
+>>>>>>> Stashed changes
     "nightly.yml#retry-nightly-next": {"class": "portable-checks"},
     "nightly.yml#close-nightly-failure-issue": {"class": "portable-checks"},
     "nightly.yml#pick-nightly-build-runner": {"class": "portable-checks"},
@@ -632,11 +655,18 @@
     "cmux-next.yml#fast-tier-fleet-mac": "apple-swift-tests",
     "cmux-tui-team-signed.yml#build-helper": {"class": "apple-app-build", "picker_followup": "runs-on reads RUNNER_POOLS.macos_26; take it from a picker job's output"},
     "cmux-tui-team-signed.yml#sign-helper": {"class": "apple-signing-release", "picker_followup": "runs-on names a literal Blacksmith macOS label, as the keychain guard's rule 7 asks of a signer holding release-next's identity; take it from a picker job's output once signers may take one"},
+<<<<<<< Updated upstream
     "fleet-test-compile.yml#mac-fallback": {"class": "apple-swift-tests", "picker_followup": "runs-on reads one gateway variable; take it from a picker job's output"},
     "nightly.yml#early-nightly-webviews": {"class": "portable-checks"},
     "nightly.yml#nightly-next-pkg": "apple-signing-release",
     "nightly.yml#build-live-code-variant": {"class": "apple-app-build"},
     "nightly.yml#sign-live-code-variant": {"class": "apple-signing-release", "picker_followup": "runs-on names the trusted signing label; take it from pick-nightly-next-signer's output"},
+=======
+    "nightly.yml#early-nightly-webviews": {"class": "portable-checks"},
+    "nightly.yml#nightly-next-pkg": "apple-signing-release",
+    "nightly.yml#build-live-code-variant": {"class": "apple-app-build"},
+    "nightly.yml#sign-live-code-variant": {"class": "apple-signing-release", "picker_followup": "runs-on names the trusted signing label; take it from pick-nightly-sign-runner's output"},
+>>>>>>> Stashed changes
     "nightly.yml#fixit-handoff": {"class": "portable-checks"},
     "pr-pipeline.yml#mac": {"class": "apple-swift-tests", "picker_followup": "runs-on is cmux-mac on own-branch runs (RFD 0165: no Blacksmith overflow); take it from a picker job's output"},
     "pr-pipeline.yml#mac-fallback": {"class": "apple-swift-tests", "picker_followup": "runs-on is cmux-mac on own-branch runs (RFD 0165: no Blacksmith overflow); take it from a picker job's output"},

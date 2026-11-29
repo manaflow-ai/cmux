@@ -54,6 +54,7 @@ const POLL_MS = 15_000
 const START_RETRY_MS = [2_000, 8_000]
 
 /** The route's part of the system prompt, with the turn's time. */
+<<<<<<< ours
 /** The Computer part of the route's addendum for an owner whose plan gives a Chief's own computer (sandbox-plan.ts COMPUTER_PLANS). */
 export const COMPUTER_ON = `Computer: when the person asks you to turn on or use your computer, or a task needs a screen (a site to use like a person, a GUI app, a page to check by eye), work on your
 own computer: \`chief-vm computer setup ID\` gives one of your sandboxes a desktop (once, a few minutes) and makes it
@@ -78,6 +79,32 @@ person, a GUI app), say in one short line that this needs a Chief computer, part
 link ${PRICING_URL}, once in this conversation; then do the part you can.`
 
 export const ccAddendum = (minutes: number, computer = true): string => `## This route
+=======
+/** The Computer part of the route's addendum for an owner whose plan gives a Chief's own computer (sandbox-plan.ts COMPUTER_PLANS). */
+export const COMPUTER_ON = `Computer: when the person asks you to turn on or use your computer, or a task needs a screen (a site to use like a person, a GUI app, a page to check by eye), work on your
+own computer: \`chief-vm computer setup ID\` gives one of your sandboxes a desktop (once, a few minutes) and makes it
+your computer, which the person watches live in your profile as your Computer. Then \`chief-vm computer open ID URL\`,
+\`click ID X Y [--double|--right]\`, \`type ID TEXT\`, \`key ID ctrl+l Return\`, \`scroll ID X Y down 5\`, \`drag ...\`,
+\`screenshot ID\`, \`windows ID\`: each action prints the path of the screen after it (1280x800, pixels from the top left);
+Read it before the next step, and act on what it shows. Keep one computer; it pauses when idle like any sandbox. The
+person can take it over; then your actions on it, screenshot and windows too (and exec, fs writes, stop, pause, delete,
+fork of it) are refused until they hand it back or stay idle 10 min (look again first). The check is when an action starts: one already running
+may finish after they take over. When a step needs them (a sign-in, a payment, a CAPTCHA), \`chief-vm computer
+request-human ID "what to do"\` and tell them in chat; \`chief-vm computer hand-back ID\` ends that request early.`
+
+/**
+ * The Computer part for any other owner: the computer is off and Chief does not bring it up; only a task that cannot be done
+ * without a screen gets one line with the pricing page, so the upsell is never intrusive. Everything else works as usual:
+ * a Chief's turns need no plan.
+ */
+export const COMPUTER_OFF = `Computer: you have no computer of your own: it needs cmux NEXT Plus, Pro or Max, and the person's plan
+has none. Do not offer it, mention it or suggest upgrading. Do every task you can without a screen (exec, fetch, an API,
+a sandbox). Only when the person asks for something that truly cannot be done without a screen (a site to use like a
+person, a GUI app), say in one short line that this needs a Chief computer, part of cmux NEXT Plus, Pro or Max, with the
+link ${PRICING_URL}, once in this conversation; then do the part you can.`
+
+export const ccAddendum = (minutes: number, computer = true): string => `## This route
+>>>>>>> theirs
 You have ${minutes} minutes for this turn; then the machine stops and what you wrote so far is posted. For longer
 work, start it elsewhere (\`chief-agents spawn\`, or a sandbox with \`chief-vm\`) and answer with what you started
 and how to follow it; check on it in a later turn.

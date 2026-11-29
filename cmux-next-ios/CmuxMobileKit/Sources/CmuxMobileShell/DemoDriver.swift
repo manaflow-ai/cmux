@@ -26,7 +26,11 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
+<<<<<<< Updated upstream
     nonisolated static let names: Set<String> = Set(["drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-offline", "retry-workspaces-updating", "retry-home-updating", "retry-chat-updating", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "resume-chat", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-offline-cover", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat"]).union(feedClosedTabsNames)
+=======
+    nonisolated static let names: Set<String> = Set(["drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-offline", "retry-workspaces-updating", "retry-home-updating", "retry-chat-updating", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "resume-chat", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-offline-cover", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat"]).union(feedClosedTabsNames)
+>>>>>>> Stashed changes
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -352,7 +356,10 @@ struct DemoDriver {
         case "onboarding": break  // driven by CmuxMobileOnboarding's script until the shell appears
         case "live": await live()
         case "live-terminal": await liveTerminal()
+<<<<<<< Updated upstream
         case "live-screens": await liveScreens()
+=======
+>>>>>>> Stashed changes
         case "live-attach": await liveAttach()
         case "approve": await approve()
         case "workspace-new": await workspaceNew()
@@ -925,6 +932,7 @@ struct DemoDriver {
         step("live-terminal shown")
     }
 
+<<<<<<< Updated upstream
     /// Live end to end (real Mac), the pair-e2e rig's screens leg (ask-02dd2cc9ee: "im also getting this in
     /// several screens despite my mac being connected"): with the link up, Home, Workspaces, the Mac's
     /// terminal, Chief and Chief's settings in turn. Each `demo step: live-screens <name> <presence>` line is
@@ -964,6 +972,8 @@ struct DemoDriver {
         step("live-screens end")
     }
 
+=======
+>>>>>>> Stashed changes
     /// Live end to end (real Mac), the pair-e2e rig's attachment leg: a big video picked into the
     /// first terminal's composer (`-CmuxMobileAttachE2EFile PATH`) uploads to the Mac with progress on
     /// its tile; the rig screenshots at each `demo step: live-attach ...` line. Then the tile is removed
@@ -1019,11 +1029,15 @@ struct DemoDriver {
         step("live-attach cancelled-and-sent readback=\(marker) attachments=\(model.attachments.count) uploading=\(model.isUploading) composerFree=\(free) text=\(model.composerText.isEmpty ? "sent" : "NOT sent") in \(ms) ms")
         await pause(3)
         step("live-attach after-cancel \(model.demoUploadState())")
+<<<<<<< Updated upstream
         guard await liveAttachImage(model) else { return }
+=======
+>>>>>>> Stashed changes
         await pause(3)
         step("live-attach shown")
     }
 
+<<<<<<< Updated upstream
     /// Uses the existing paired Mac, its terminal and the production image encoder/upload queue.
     /// The rig independently reads the received files and dimensions on the Mac at each step.
     private func liveAttachImage(_ model: TerminalModel) async -> Bool {
@@ -1102,6 +1116,8 @@ struct DemoDriver {
         return true
     }
 
+=======
+>>>>>>> Stashed changes
     /// Live end to end (real Mac): Mac online and connected, the daemon's
     /// workspaces, an agent tab streaming acpmux, Feed answers sent back,
     /// then a WebRTC ↔ WireGuard switch.

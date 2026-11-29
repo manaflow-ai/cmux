@@ -431,6 +431,7 @@ struct CloudSetupTests {
 
     /// The card's button runs its way in, and the wait ends once a connection serving the family
     /// appears (a ``CloudSetup/connectionsChanged()`` after Settings added it), with no retyping.
+<<<<<<< ours
     @Test func machineSignInOnAnotherAccountCannotReleaseTheOldSend() async {
         var account = ["team-a"]
         let connections = Connections(.init(personal: [.init(id: "cloud-token", families: ["claude"])], organization: []))
@@ -478,6 +479,21 @@ struct CloudSetupTests {
         #expect(await settings.value == .success(CloudSetup.SetupCompletion(bindsEnvironment: true)))
     }
 
+=======
+    @Test func machineSignInOnAnotherAccountCannotReleaseTheOldSend() async {
+        var account = ["team-a"]
+        let connections = Connections(.init(personal: [.init(id: "cloud-token", families: ["claude"])], organization: []))
+        let rule = setup(connections)
+        rule.accountScope = { account }
+        rule.run = { [weak rule] _, _, _ in
+            account = ["team-b"]
+            rule?.claudeSignInCompleted(machine: "vm_b")
+        }
+        #expect(await rule.setUp(.setUpClaude, family: "claude") == nil)
+        #expect(connections.reads == 1, "another account's sign-in did not satisfy the wait")
+    }
+
+>>>>>>> theirs
     @Test func aConnectionThatAppearsStartsTheChat() async {
         let connections = Connections(.init(personal: [], organization: []))
         let rule = setup(connections)

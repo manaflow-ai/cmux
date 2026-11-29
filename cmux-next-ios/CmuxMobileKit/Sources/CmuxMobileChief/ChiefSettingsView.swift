@@ -235,8 +235,11 @@ public struct ChiefSettingsView: View {
         if linkDown {
             guard linkQuiet.isShown else { return nil }
             if session.runsInCloud { return session.unavailableReason ?? String(localized: "Connecting to cmux Cloud") }
+<<<<<<< Updated upstream
             // The Mac's link up (the shared ``MacPresence``): it is Chief, not the Mac, that is missing.
             if session.macPresence.isUp { return session.unavailableReason ?? String(localized: "Chief isn't answering on your Mac") }
+=======
+>>>>>>> Stashed changes
             return session.unavailableReason ?? String(localized: "Not connected to your Mac")
         }
         if session.runsInCloud {

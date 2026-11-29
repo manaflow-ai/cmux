@@ -84,9 +84,12 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     /// The agent pick is for a Cloud machine (`place: "cloud"`): it is Cloud's last pick
     /// (``AgentPaneLastPicks/cloud``), never this Mac's.
     public var forCloud = false
+<<<<<<< Updated upstream
     /// The level picked with a Cloud pick (`effort`, with `place: "cloud"`); nil keeps the level last
     /// picked on the same agent.
     public var effort: String?
+=======
+>>>>>>> Stashed changes
 
     /// A folder (absolute) or a GitHub repository (`github:owner/name`), at most 4096 characters.
     public static func isCloudPick(_ value: String) -> Bool {

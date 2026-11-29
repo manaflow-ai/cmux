@@ -105,6 +105,7 @@ impl Remote for ServiceEnv<'_> {
 
 /// Waits up to 20 s for a daemon to answer, then prints its
 /// `--json daemon status` (or the last reply, from none).
+<<<<<<< ours
 const AWAIT_DAEMON: &str = r#"i=0; while :; do s=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); case "$s" in *'"pid":'*) break;; esac; [ "$i" -ge 30 ] && break; i=$((i+1)); sleep 1; done; printf '%s\n' "$s""#;
 
 /// How long after its first answer a restarted daemon on a pushed build must still answer, as
@@ -150,6 +151,9 @@ fn settle_verdict(first: &str, again: &str, secs: u64) -> Option<String> {
         )),
     }
 }
+=======
+const AWAIT_DAEMON: &str = r#"i=0; while :; do s=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); case "$s" in *'"pid":'*) break;; esac; [ "$i" -ge 30 ] && break; i=$((i+1)); sleep 1; done; printf '%s\n' "$s""#;
+>>>>>>> theirs
 
 /// Separates the parts of [`probe_script`]'s output, on a line of its own
 /// (after an empty one: a part need not end its last line).
@@ -1289,6 +1293,7 @@ fn restart_checked(remote: &dyn Remote, script: &str, want: Option<&str>) -> Res
         let why = format!("the restarted daemon runs build {build}, not the pushed {want}");
         return failed(migrating, false, "buildMismatch", why);
     }
+<<<<<<< ours
     if let Some(why) = abi_gap(&status) {
         return failed(migrating, false, "abiIncompatible", why);
     }
@@ -1312,6 +1317,11 @@ fn restart_checked(remote: &dyn Remote, script: &str, want: Option<&str>) -> Res
             return failed(migrating, false, "noAnswer", why);
         }
     }
+=======
+    if let Some(why) = abi_gap(&status) {
+        return failed(migrating, false, "abiIncompatible", why);
+    }
+>>>>>>> theirs
     let auto_update_off = take_auto_update_off(&out.stdout).1;
     let in_place = out.stdout.lines().find_map(|l| l.strip_prefix(IN_PLACE)).map(str::to_owned);
     Restarted {

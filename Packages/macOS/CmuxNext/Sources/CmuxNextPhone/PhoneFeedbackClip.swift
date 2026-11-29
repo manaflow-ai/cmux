@@ -25,12 +25,45 @@ public struct PhoneFeedbackClip: Sendable, Hashable {
         PhoneFeedbackClip(recording, log: recording.logURL.flatMap { try? Data(contentsOf: $0) })
     }
 
+<<<<<<< Updated upstream
     private static var strings: [String: String] {
         ["title": String(localized: "phone.feedback.title", defaultValue: "Phone feedback", bundle: .localizedModule),
          "inputs": String(localized: "phone.feedback.inputs", defaultValue: "%lld inputs, %lld taps", bundle: .localizedModule),
          "steps": String(localized: "phone.feedback.steps", defaultValue: "Steps:", bundle: .localizedModule),
          "log_errors": String(localized: "phone.feedback.logErrors", defaultValue: "Log errors:", bundle: .localizedModule),
          "folder": String(localized: "phone.feedback.folder", defaultValue: "Recording folder:", bundle: .localizedModule)]
+=======
+    static func summary(_ recording: PhoneRecording, logTail: PhoneLogTail?) -> String {
+        let device = recording.device
+        let taps = recording.events.filter { $0.kind == "tap" }.count
+        var lines: [String] = []
+        let title = String(localized: "phone.feedback.title", defaultValue: "Phone feedback", bundle: .localizedModule)
+        lines.append("**\(title)**: \(device.name) (\(device.model), \(device.osVersion)) · \(clock(recording.duration)) · "
+            + String(format: String(localized: "phone.feedback.inputs", defaultValue: "%lld inputs, %lld taps", bundle: .localizedModule),
+                     Int64(recording.events.count), Int64(taps)))
+        let notes = recording.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !notes.isEmpty {
+            lines.append("")
+            lines.append(notes)
+        }
+        if !recording.events.isEmpty {
+            lines.append("")
+            lines.append(String(localized: "phone.feedback.steps", defaultValue: "Steps:", bundle: .localizedModule))
+            for event in recording.events.prefix(30) { lines.append("- \(clock(event.at)) \(describe(event))") }
+            if recording.events.count > 30 { lines.append("- …") }
+        }
+        if let logTail, !logTail.lines.isEmpty {
+            lines.append("")
+            lines.append(String(localized: "phone.feedback.logErrors", defaultValue: "Log errors:", bundle: .localizedModule))
+            lines.append("```")
+            for line in logTail.lines { lines.append("[\(line.level)] \(line.process): \(line.message)") }
+            lines.append("```")
+        }
+        lines.append("")
+        lines.append(String(localized: "phone.feedback.folder", defaultValue: "Recording folder:", bundle: .localizedModule)
+            + " [\(recording.id)](\(recording.folder.absoluteString))")
+        return lines.joined(separator: "\n")
+>>>>>>> Stashed changes
     }
 
     private struct Clip: Decodable {

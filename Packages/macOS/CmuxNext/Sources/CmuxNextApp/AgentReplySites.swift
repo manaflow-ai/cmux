@@ -39,7 +39,11 @@ struct AgentReplySites {
                 if site.title == nil, Self.samePage(tab.url, url), !tab.title.isEmpty { site.title = tab.title }
                 if site.iconPNG == nil, let icon = tab.icon {
                     let profile = services.browserProfiles.engineProfile(forTab: tab.key)
+<<<<<<< Updated upstream
                     site.iconPNG = BrowserFaviconLoader.shared.cachedFavicon(at: icon, profile: profile).flatMap(favicons.png)
+=======
+                    site.iconPNG = BrowserFaviconLoader.shared.cachedFavicon(at: icon, profile: profile).flatMap(AgentPaneReplySite.png)
+>>>>>>> Stashed changes
                 }
             }
             if site.iconPNG != nil || site.title != nil { out[url] = site }

@@ -452,9 +452,13 @@ public final class DaemonTerminalSession: TerminalSession {
         // An ended terminal shows its last screen, not a spinner; a Mac that is
         // gone says so; a reattach that gave up (it starts again on its own)
         // shows its last screen too.
+<<<<<<< Updated upstream
         // Parked (nobody sees the page), or attaching again after a park: the
         // page shows its cache as it is, never "Reattaching…" for it.
         if attached || ended || quietReattach { return .attached }
+=======
+        if attached || ended { return .attached }
+>>>>>>> Stashed changes
         if macOffline { return .offline(mac: macName) }
         // Plain words: the transport's error (`lastError`) goes to the log only.
         if gaveUp { return .failed(message: Self.unreachableMessage(macName)) }
@@ -1018,7 +1022,11 @@ public final class DaemonTerminalSession: TerminalSession {
     /// attaching, before `start`, after the surface ended, and while parked
     /// (``setStreaming(_:)``: shown again, the page attaches then).
     public func reconnect() {
+<<<<<<< Updated upstream
         guard handler != nil, !attached, !ended, !parked else { return }
+=======
+        guard handler != nil, !attached, !ended else { return }
+>>>>>>> Stashed changes
         // A first attach on a cold launch runs while the link pairs: its open can read "no
         // link" just before the link is served, and the link's own `reconnect()` of every
         // terminal landed here while that attach was still out and was dropped. The attach
@@ -1470,13 +1478,18 @@ public final class DaemonTerminalSession: TerminalSession {
     // MARK: Attach
 
     private func attach() async {
+<<<<<<< Updated upstream
         guard !attaching, !parked else { return }
+=======
+        guard !attaching else { return }
+>>>>>>> Stashed changes
         // Whoever attaches now (a new link, Retry, a key) supersedes a pending self-reattach.
         autoReattach?.cancel()
         autoReattach = nil
         attaching = true
         reconnectWhileAttaching = false
         awaitingReplay = false
+<<<<<<< Updated upstream
         // A park closes this attach's channel; one shown again while it was
         // still out attaches once it has settled.
         let epoch = attachEpoch
@@ -1486,6 +1499,9 @@ public final class DaemonTerminalSession: TerminalSession {
                 Task { await attach() }
             }
         }
+=======
+        defer { attaching = false }
+>>>>>>> Stashed changes
         // A history fetch: the attach it replaces is live on this daemon.
         let replacement = replacing != nil
         do {

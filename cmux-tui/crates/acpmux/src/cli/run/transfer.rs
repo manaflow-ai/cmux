@@ -1,3 +1,4 @@
+<<<<<<< ours
 //! `acpmux transfer SESSION --to SOCKET`: moves a chat from this daemon to another one (a sibling
 //! build's) through `_acpmux/transfer_*` (`hub/transfer_out.rs`). The reference client of the
 //! move: it pages the bundle from one daemon to the other, and gives the chat back on a failure.
@@ -813,3 +814,5 @@ pub(super) async fn connect_target(
 fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     v.get(k).unwrap_or(&Value::Null)
 }
+=======
+>>>>>>> theirs

@@ -796,7 +796,12 @@ final class BrowserHibernation {
             favicon: page.favicon, restoreState: saved.state, snapshot: { [weak self] in self?.snapshots.image(for: key) }
         )
         placeholder.onWake = { [weak self] wake in self?.wakeForNavigation(key, wake) }
+<<<<<<< Updated upstream
         if let snapshot = saved.snapshot { snapshots.insert(snapshot, for: key); cache.phonePictures?.offerThumbnail(snapshot.image, tab: key); cache.keepFrameOnDisk(snapshot.image, for: key) } // also the phones' picture (a page never shown sent none), and on disk for the next run's card
+=======
+        placeholder.onPictureShown = { [weak self] in self?.wakeLog.pictureShown(key) }
+        if let snapshot = saved.snapshot { snapshots.insert(snapshot, for: key); cache.phonePictures?.offerThumbnail(snapshot.image, tab: key); cache.keepFrameOnDisk(snapshot.image, for: key) } // also the phones' picture (a page never shown sent none), and on disk for the next run's card and first frame
+>>>>>>> Stashed changes
         cache.swapPage(key, with: placeholder)
         cache.dormantTabs.set(key, true)
         hiddenAt[key] = nil

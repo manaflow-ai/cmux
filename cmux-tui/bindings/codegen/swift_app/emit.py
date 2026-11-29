@@ -37,9 +37,12 @@ Wire rules (the same JSON the hand-written types sent):
   (`WorkspaceRefFields`); `"workspace"` in `order` places it, else it comes after the fields, before
   `mutation`;
 - `float32` is `Double` in the app: the app keeps its precision and the daemon narrows it.
+<<<<<<< Updated upstream
 - a request field's `clamp` ({minimum, maximum, constant?}) clamps an integer in the init only, against a
   `public static let` constant of the maximum when `constant` names one, else the literal maximum; the
   property stays a plain `var`, so a value assigned after init is sent as assigned. A nil Optional stays nil.
+=======
+>>>>>>> Stashed changes
 
 Read types (a family's `objects`): result and snapshot structs the app decodes, from a schema object
 (`type`) or a command's result (`result`). A `type` may also be an untagged union whose variants are all
@@ -111,10 +114,13 @@ _REQUEST_KEYS = frozenset({
 })
 _INIT_KEYS = frozenset({"post_init", "explicit", "labels"})
 _FIELD_KEYS = frozenset({"name", "type", "doc", "default", "optional", "encode", "encode_when", "update", "with"})
+<<<<<<< Updated upstream
 # A request field may also clamp its value in the init (`clamp`): see _clamp.
 _REQUEST_FIELD_KEYS = _FIELD_KEYS | {"clamp"}
 _CLAMP_KEYS = frozenset({"minimum", "maximum", "constant"})
 _INTEGERS = frozenset({"Int", "Int32", "Int64", "UInt16", "UInt32", "UInt64"})
+=======
+>>>>>>> Stashed changes
 _ENCODE_MODES = {"always": True, "if_present": False}
 WHEN_TRUE = "when_true"
 IF_TRUE = "if_true"
@@ -253,8 +259,11 @@ class _Field:
     when: str | None = None
     # A wire key read first (`prefer`), this field's own key the fallback: a newer daemon's spelling.
     prefer: str | None = None
+<<<<<<< Updated upstream
     # Clamped in the init only (`clamp`): (minimum, maximum, the static constant naming the maximum or None).
     clamp: tuple[int, int, str | None] | None = None
+=======
+>>>>>>> Stashed changes
     # The whole read as a Swift expression (`decode`), for a wire shape the schema states only in a constraint.
     decode: str | None = None
     # An optional boolean encoded only when true (the daemon default is false): `encode: when_true`, or
@@ -294,6 +303,7 @@ class _Field:
     def keyed(self) -> bool:
         return self.on_wire and not self.mutation and self.flat is None
 
+<<<<<<< Updated upstream
     def init_line(self) -> str:
         if self.clamp is None:
             return f"        self.{self.name} = {self.name}"
@@ -303,6 +313,8 @@ class _Field:
             return f"        self.{self.name} = {self.name}.map {{ min(max($0, {minimum}), {bound}) }}"
         return f"        self.{self.name} = min(max({self.name}, {minimum}), {bound})"
 
+=======
+>>>>>>> Stashed changes
     def encode_line(self) -> str:
         if self.mutation:
             return f"        try MutationFields(identity: {self.name}).encode(to: encoder)"
@@ -469,7 +481,11 @@ class _Renderer:
         for wire in [*order, *rest]:
             spec = schema_fields[wire]
             override = _check_keys(
+<<<<<<< Updated upstream
                 f"{where}.{wire}", overrides.get(wire, {}), _READ_FIELD_KEYS if read else _REQUEST_FIELD_KEYS
+=======
+                f"{where}.{wire}", overrides.get(wire, {}), _READ_FIELD_KEYS if read else _FIELD_KEYS
+>>>>>>> Stashed changes
             )
             encode_when = override.get("encode_when")
             swift_type = override.get("type") or self.swift_type(
@@ -596,7 +612,10 @@ class _Renderer:
                 update=update,
                 when_true=when_true, true_value=true_value, decimal_uint64=decimal_uint64,
                 encode_when=encode_when if not read else None,
+<<<<<<< Updated upstream
                 clamp=None if read else _clamp(f"{where}.{wire}", override.get("clamp"), swift_type, update),
+=======
+>>>>>>> Stashed changes
                 if_true=if_true,
                 decimal=decimal,
             ))
@@ -690,8 +709,11 @@ class _Renderer:
         if (not isinstance(post_init, list) or not all(isinstance(n, str) and n in optional for n in post_init)
                 or len(set(post_init)) != len(post_init)):
             raise BindingError(f"{command}.initializer.post_init must list distinct optional properties")
+<<<<<<< Updated upstream
         if any(item.clamp is not None and _bare(item.name) in post_init for item in fields):
             raise BindingError(f"{command}.initializer.post_init: a clamped field is clamped by the init, so it stays a parameter")
+=======
+>>>>>>> Stashed changes
         parameters = [item for item in fields if _bare(item.name) not in post_init]
         names = {_bare(item.name) for item in parameters}
         explicit = init.get("explicit", [])
@@ -707,7 +729,11 @@ class _Renderer:
         args = [item.parameter(explicit=_bare(item.name) in explicit, label=labels.get(_bare(item.name)))
                 for item in parameters]
         out = ["", f"    public init({', '.join(args)}) {{"]
+<<<<<<< Updated upstream
         out += [item.init_line() for item in parameters]
+=======
+        out += [f"        self.{item.name} = {item.name}" for item in parameters]
+>>>>>>> Stashed changes
         out.append("    }")
         return out
 
@@ -837,12 +863,15 @@ class _Renderer:
                 raise BindingError(f"{command}: allow_unadvertised_capability must name the command's schema capability")
         elif capability:
             out.append(f"    public static let requiredCapability: String? = {json.dumps(capability)}")
+<<<<<<< Updated upstream
         constants = [item for item in fields if item.clamp is not None and item.clamp[2] is not None]
         if len({item.clamp[2] for item in constants}) != len(constants):
             raise BindingError(f"{command}: two clamped fields name the same constant")
         for item in constants:
             typed = "" if item.swift_type == "Int" else f": {item.swift_type}"
             out.append(f"    public static let {item.clamp[2]}{typed} = {item.clamp[1]}")
+=======
+>>>>>>> Stashed changes
         for enum in nested:
             out += ["", *enum.lines("    ")]
         if fields:

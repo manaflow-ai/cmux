@@ -80,6 +80,7 @@ fn attach_at(mut command: Command, path: &mut Vec<String>, front_door: bool) -> 
         };
         command = command.after_help(text);
     }
+<<<<<<< ours
     if front_door {
         // clap uses the canonical name in Usage, including for nested subcommands.
         if matches!(path.as_slice(), [only] if only == "inbox") {
@@ -103,6 +104,38 @@ fn attach_at(mut command: Command, path: &mut Vec<String>, front_door: bool) -> 
             }
             arg
         });
+=======
+    if front_door {
+        // clap uses the canonical name in Usage, including for nested subcommands.
+        if matches!(path.as_slice(), [only] if only == "inbox") {
+            command = command.alias(None).name("team-inbox");
+        }
+        if let Some(text) = front_door_text(command.get_after_help()) {
+            command = command.after_help(text);
+        }
+        if let Some(text) = front_door_text(command.get_about()) {
+            command = command.about(text);
+        }
+        if let Some(text) = front_door_text(command.get_long_about()) {
+            command = command.long_about(text);
+        }
+        command = command.mut_args(|mut arg| {
+            if let Some(text) = front_door_text(arg.get_help()) {
+                arg = arg.help(text);
+            }
+            if let Some(text) = front_door_text(arg.get_long_help()) {
+                arg = arg.long_help(text);
+            }
+            arg
+        });
+    }
+    let names: Vec<String> =
+        command.get_subcommands().map(|sub| sub.get_name().to_owned()).collect();
+    for name in names {
+        path.push(name.clone());
+        command = command.mut_subcommand(name, |sub| attach_at(sub, path, front_door));
+        path.pop();
+>>>>>>> theirs
     }
     // One pass over the children: `mut_subcommand` by name removes and re-pushes each, which is
     // quadratic in a group's size (the root has about a hundred).

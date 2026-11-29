@@ -55,6 +55,7 @@ pub(super) struct CacheClock {
     requested_at_ms: AtomicU64,
     /// When the cache lapses (0: none in use, not known, or compacted).
     expires_at_ms: AtomicU64,
+<<<<<<< ours
     /// The last call's hit ratio in thousandths, plus one (0: no call yet).
     hit_milli: AtomicU64,
     /// The last call that missed: its likely cause and when it started.
@@ -122,6 +123,73 @@ pub fn miss_cause(
     } else {
         "unknown"
     }
+=======
+    /// The last call's hit ratio in thousandths, plus one (0: no call yet).
+    hit_milli: AtomicU64,
+    /// The last call that missed: its likely cause and when it started.
+    miss: StdMutex<Option<(&'static str, u64)>>,
+    /// The model and effort the last call ran with.
+    ran_with: StdMutex<Option<(String, String)>>,
+    /// A compaction since the last call.
+    compacted_since: AtomicBool,
+    /// This turn's misses, for RFD 0158 §1's alarm (`take_turn_misses`).
+    turn_misses: StdMutex<TurnMisses>,
+    /// Every main-loop call's cache fault class so far (RFD 0182 B6, `cache_faults.rs`).
+    faults: StdMutex<super::cache_faults::FaultCounts>,
+}
+
+/// One turn's main-loop calls that missed the cache, by cause (RFD 0158 §1). A miss with no
+/// cause the daemon can name (`unknown`: still warm, same model, effort and no compaction) is a
+/// prefix churn; the others are declared boundaries.
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct TurnMisses {
+    pub by_cause: std::collections::BTreeMap<&'static str, u64>,
+    /// The context those misses wrote again instead of reading.
+    pub unread_tokens: u64,
+}
+
+impl TurnMisses {
+    pub fn churn(&self) -> u64 {
+        self.by_cause.get("unknown").copied().unwrap_or(0)
+    }
+
+    /// The counters for the turn's `_meta.harnessMagic.cacheAlarm`; None with no miss.
+    pub fn to_json(&self) -> Option<Value> {
+        let total: u64 = self.by_cause.values().sum();
+        (total > 0).then(|| {
+            json!({
+                "callMisses": total,
+                "callChurn": self.churn(),
+                "callDeclared": total - self.churn(),
+                "callUnreadTokens": self.unread_tokens,
+                "cause": self.by_cause,
+            })
+        })
+    }
+}
+
+/// Why a call read under half of the context the call before it left: a compaction since
+/// (`compacted`), a model or effort change, the cache's expiry (the call started at or after
+/// `expired_at`, 0 when none was known), else `unknown`.
+pub fn miss_cause(
+    compacted: bool,
+    model_changed: bool,
+    effort_changed: bool,
+    expired_at: u64,
+    at_ms: u64,
+) -> &'static str {
+    if compacted {
+        "compaction"
+    } else if model_changed {
+        "model"
+    } else if effort_changed {
+        "effort"
+    } else if expired_at > 0 && at_ms >= expired_at {
+        "expired"
+    } else {
+        "unknown"
+    }
+>>>>>>> theirs
 }
 
 /// The tier a call's usage says it wrote, if it wrote any.
@@ -148,6 +216,7 @@ pub fn now_ms() -> u64 {
 }
 
 impl CacheClock {
+<<<<<<< ours
     /// A main-loop call started at `at_ms`, with the usage its start names, on `ran_with` (its
     /// model and effort), after the call before left `context` tokens for it to read.
     fn started(&self, usage: Option<&Value>, at_ms: u64, context: u64, ran_with: (String, String)) {
@@ -191,7 +260,31 @@ impl CacheClock {
             let mut turn = self.turn_misses.lock().unwrap_or_else(|e| e.into_inner());
             *turn.by_cause.entry(cause).or_default() += 1;
             turn.unread_tokens = turn.unread_tokens.saturating_add(context.saturating_sub(read));
+=======
+    /// A main-loop call started at `at_ms`, with the usage its start names, on `ran_with` (its
+    /// model and effort), after the call before left `context` tokens for it to read.
+    fn started(&self, usage: Option<&Value>, at_ms: u64, context: u64, ran_with: (String, String)) {
+        let expired_at = self.expires_at_ms.load(Ordering::SeqCst);
+        let before =
+            self.ran_with.lock().unwrap_or_else(|e| e.into_inner()).replace(ran_with.clone());
+        let compacted = self.compacted_since.swap(false, Ordering::SeqCst);
+        let previous_at = self.requested_at_ms.swap(at_ms, Ordering::SeqCst);
+        let Some(usage) = usage else { return };
+        self.call(usage);
+        let input = usage.get_u64("input_tokens").unwrap_or(0);
+        let read = usage.get_u64("cache_read_input_tokens").unwrap_or(0);
+        let write = usage.get_u64("cache_creation_input_tokens").unwrap_or(0);
+        let prompt = input + read + write;
+        if let Some(milli) = (read * 1000).checked_div(prompt) {
+            self.hit_milli.store(milli + 1, Ordering::SeqCst);
         }
+        // Only a chat whose calls use the cache misses it.
+        let caching = self.ttl_ms.load(Ordering::SeqCst) > 0;
+        if !caching {
+            return;
+>>>>>>> theirs
+        }
+<<<<<<< ours
         let fault = super::cache_faults::classify(previous_at == 0, context, read, cause);
         self.faults.lock().unwrap_or_else(|e| e.into_inner()).record(
             fault,
@@ -224,6 +317,51 @@ impl CacheClock {
             }
         }
         update
+=======
+        let mut cause = "";
+        if context >= MIN_MISS_CONTEXT && read.saturating_mul(2) < context {
+            let (model, effort) =
+                before.map_or((false, false), |(m, e)| (m != ran_with.0, e != ran_with.1));
+            cause = miss_cause(compacted, model, effort, expired_at, at_ms);
+            *self.miss.lock().unwrap_or_else(|e| e.into_inner()) = Some((cause, at_ms));
+            let mut turn = self.turn_misses.lock().unwrap_or_else(|e| e.into_inner());
+            *turn.by_cause.entry(cause).or_default() += 1;
+            turn.unread_tokens = turn.unread_tokens.saturating_add(context.saturating_sub(read));
+        }
+        let fault = super::cache_faults::classify(previous_at == 0, context, read, cause);
+        let gap = if previous_at == 0 { 0 } else { at_ms.saturating_sub(previous_at) };
+        self.faults.lock().unwrap_or_else(|e| e.into_inner()).record(
+            fault,
+            context.saturating_sub(read),
+            gap,
+        );
+    }
+
+    /// Adds how the cache did to a main-loop `usage_update`'s `_meta.acpmux` (module docs).
+    fn stamp(&self, acpmux: &mut Value) {
+        if let Some(milli) = self.hit_milli.load(Ordering::SeqCst).checked_sub(1) {
+            acpmux.set("cacheHit", json!(milli as f64 / 1000.0));
+        }
+        if let Some((cause, at)) = *self.miss.lock().unwrap_or_else(|e| e.into_inner()) {
+            acpmux.set("cacheMiss", json!({"cause": cause, "at": at}));
+        }
+        if let Some(faults) = self.faults.lock().unwrap_or_else(|e| e.into_inner()).to_json() {
+            acpmux.set("cacheFaults", faults);
+        }
+    }
+
+    /// A turn's resend of its context: its expiry and how the cache did.
+    pub(super) fn resend(&self, mut update: Value) -> Value {
+        update = with_expiry(update, self.expires_at());
+        if let Some(obj) = update.as_object_mut() {
+            let meta = obj.entry("_meta").or_insert_with(|| json!({}));
+            if let Some(meta) = meta.as_object_mut() {
+                let acpmux = meta.entry("acpmux").or_insert_with(|| json!({}));
+                self.stamp(acpmux);
+            }
+        }
+        update
+>>>>>>> theirs
     }
 
     /// The last call's `usage`: the cache's expiry from it, kept for the turn's result.
@@ -243,6 +381,7 @@ impl CacheClock {
         expires
     }
 
+<<<<<<< ours
     /// This turn's misses, and the next turn counts its own.
     pub(super) fn take_turn_misses(&self) -> TurnMisses {
         std::mem::take(&mut *self.turn_misses.lock().unwrap_or_else(|e| e.into_inner()))
@@ -253,6 +392,13 @@ impl CacheClock {
         std::mem::take(&mut *self.turn_rebuilds.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
+=======
+    /// This turn's misses, and the next turn counts its own.
+    pub(super) fn take_turn_misses(&self) -> TurnMisses {
+        std::mem::take(&mut *self.turn_misses.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+>>>>>>> theirs
     pub(super) fn expires_at(&self) -> Option<u64> {
         Some(self.expires_at_ms.load(Ordering::SeqCst)).filter(|t| *t > 0)
     }

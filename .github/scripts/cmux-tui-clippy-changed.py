@@ -106,7 +106,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+<<<<<<< Updated upstream
 import time
+=======
+>>>>>>> Stashed changes
 import tomllib
 from typing import NamedTuple
 
@@ -446,13 +449,18 @@ def main(argv: list[str] | None = None) -> int:
     print(" ".join(command), flush=True)
     # From cmux-tui/ so rustup uses its rust-toolchain.toml pin and cargo its workspace.
     text: list[str] = []
+<<<<<<< Updated upstream
     lint_started = time.monotonic()
     result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, text, hidden)
     lint_seconds = time.monotonic() - lint_started
+=======
+    result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, text, hidden)
+>>>>>>> Stashed changes
     report_lints(result.lints, scope)
     if paths is None and (verdict_out := os.environ.get("CMUX_CLIPPY_VERDICT_OUT")):
         # cmux-tui-clippy-seed.yml on feat-cmux-next: the whole workspace's verdict, which pull requests read.
         write_verdict(repo, Path(verdict_out), result, workspace, requires)
+<<<<<<< Updated upstream
     if result.rc and (killed := killed_units(text)):
         # A unit the kernel killed (SIGKILL: the runner ran out of memory) is no lint and no code error: the
         # autofix below cannot repair it, and its `clippy --fix` rebuilt every unit for ~23 min until the job's
@@ -465,6 +473,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if result.rc and not result.lock and args.autofixed_ok and paths is not None and autofix_fits(lint_seconds) \
             and autofixed(repo, command, paths, workspace, args.autofixed_ok):
+=======
+    if result.rc and not result.lock and args.autofixed_ok and paths is not None and autofixed(
+            repo, command, paths, workspace, args.autofixed_ok):
+>>>>>>> Stashed changes
         return 0
     if result.rc and result.lock:
         print(stale_lock_error("cmux-tui clippy", result.lock))
@@ -499,6 +511,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+<<<<<<< Updated upstream
 KILLED = re.compile(r"\(signal: (\d+), (SIG[A-Z]+)")
 KILLED_UNIT = re.compile(r"^error: could not compile `([^`]+)` \(([^)]+)\)")
 
@@ -544,6 +557,8 @@ def autofix_fits(lint_seconds: float, now: float | None = None) -> bool:
     return False
 
 
+=======
+>>>>>>> Stashed changes
 def load_isolate(repo: Path):
     """The checkout's scripts/ci/oops/isolate.py (ci-oops fault isolation), or None (an older tree, a replay)."""
     path = repo / "scripts/ci/oops/isolate.py"

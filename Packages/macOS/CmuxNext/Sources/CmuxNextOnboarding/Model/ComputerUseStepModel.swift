@@ -148,6 +148,7 @@ public final class ComputerUseStepModel {
         helping = pane
     }
 
+<<<<<<< Updated upstream
     /// The window's Allow of `pane` (the page's button): only with the person's own click behind it
     /// (``ComputerUsePermissionSource/personGestureNow``). A click a computer-use agent or a script
     /// posts, or a page call with no input behind it, opens nothing and docks no panel (cmux#65901).
@@ -163,6 +164,8 @@ public final class ComputerUseStepModel {
         return allowNext()
     }
 
+=======
+>>>>>>> Stashed changes
     /// An entry that opens the window at one grant (the palette's Grant actions, Settings' Grant
     /// Access): that grant's Allow, as soon as the grants are known. Nothing happens when it is
     /// already on or no Allow can help (the helper failed or speaks another protocol).

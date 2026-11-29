@@ -109,6 +109,7 @@ extension SidebarDocProjection {
     /// pinned in its group marked (`isPinnedInGroup`): it draws its pin mark (#56146).
     @MainActor private static func markingDocMarks(_ sections: [SidebarSection], _ projection: SidebarDocProjection,
                                                    drag: SidebarDocDrag) -> [SidebarSection] {
+<<<<<<< Updated upstream
         // Every row, also with none archived: a list arranged before (a fold) may carry an old mark. One `marks` call
         // per pass over every row in list order: loose workspaces, list items, groups, their workspaces and items.
         typealias Op = RustSidebarDocListing
@@ -136,6 +137,16 @@ extension SidebarDocProjection {
             workspace.isArchived = mark.archived
             // Only a member: a stale mark on a loose row is not a pin (`SidebarDocRecords.isPinned(item:)`).
             workspace.isPinnedInGroup = mark.pinned_in_group
+=======
+        // Every row, also with none archived: a list arranged before (a fold) may carry an old mark.
+        let archived = projection.archived, pinned = projection.pinnedInGroup
+        func mark(_ workspace: SidebarWorkspace, inGroup: Bool) -> SidebarWorkspace {
+            var workspace = workspace
+            let item = drag.item(.workspace(workspace.id))
+            workspace.isArchived = item.map { archived.contains($0) } ?? false
+            // Only a member: a stale mark on a loose row is not a pin (`SidebarDocRecords.isPinned(item:)`).
+            workspace.isPinnedInGroup = inGroup && item.map { pinned.contains($0) } ?? false
+>>>>>>> Stashed changes
             return workspace
         }
         func mark(_ item: SidebarListItem) -> SidebarListItem {
@@ -147,11 +158,16 @@ extension SidebarDocProjection {
             var section = section
             section.nodes = section.nodes.map { node in
                 switch node {
-                case .workspace(let workspace): return .workspace(mark(workspace))
+                case .workspace(let workspace): return .workspace(mark(workspace, inGroup: false))
                 case .item(let item): return .item(mark(item))
                 case .group(var group):
+<<<<<<< Updated upstream
                     group.isArchived = next().archived
                     group.workspaces = group.workspaces.map(mark)
+=======
+                    group.isArchived = archived.contains(group.id.rawValue)
+                    group.workspaces = group.workspaces.map { mark($0, inGroup: true) }
+>>>>>>> Stashed changes
                     group.items = group.items.map { SidebarGroupItem(item: mark($0.item), after: $0.after) }
                     return .group(group)
                 }

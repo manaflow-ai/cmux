@@ -4,7 +4,11 @@
 //!            [--transport webrtc|wireguard]... [--relay-only] [--block-udp]
 //!            [--drop-wireguard] [--proxy-only]
 //!            [--exclude-cgnat] [--bytes N] [--daemon] [--pings N] [--no-turn]
+<<<<<<< Updated upstream
 //!            [--no-turn-prewarm] [--relay] [--init-after-gather] [--tunnel-after-gather]
+=======
+//!            [--no-turn-prewarm]
+>>>>>>> Stashed changes
 //!   cmux-mobile-dial --local --mac MAC_DEVICE_ID [--local-addr HOST:PORT]... [...]
 //!
 //! `--local` (ultra-connectivity P7) dials with no Worker and no internet:
@@ -24,6 +28,7 @@
 //! the TURN servers `/v1/ice` returned (with `--relay-only` or
 //! `--block-udp` the dial then fails: there is no backend relay any more).
 //!
+<<<<<<< Updated upstream
 //! `--relay` joins cmux's WebSocket relay at `--base-url` (PROTOCOL.md
 //! "WebSocket relay") with the same token, as the app does, so relay first
 //! runs: the early join, `wg-init` before the STUN and TURN gather, the
@@ -33,6 +38,8 @@
 //! and the tunnel waits for it, as before each went first. netlab's
 //! relay-legs.sh times both sides of RFD 0142 R1 with these.
 //!
+=======
+>>>>>>> Stashed changes
 //! `--hold-seconds S` keeps the link up for S seconds instead and probes it:
 //! a 16-byte echo every `--probe-ms` (200), one JSON event line per answer
 //! (`probe`, with its send time and RTT), per path change (`path`) and per
@@ -96,9 +103,12 @@ struct Args {
     device_file: Option<String>,
     turn_ca: Option<String>,
     network_probe_ms: u64,
+<<<<<<< Updated upstream
     relay: bool,
     init_after_gather: bool,
     tunnel_after_gather: bool,
+=======
+>>>>>>> Stashed changes
 }
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
@@ -123,7 +133,10 @@ fn parse() -> Result<Args> {
     let mut network_probe_ms = 1000;
     let (mut hold_seconds, mut probe_ms, mut watch_net, mut dead_after_ms) = (0.0, 200, false, 0);
     let mut device_file = None;
+<<<<<<< Updated upstream
     let (mut relay, mut init_after_gather, mut tunnel_after_gather) = (false, false, false);
+=======
+>>>>>>> Stashed changes
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -160,9 +173,12 @@ fn parse() -> Result<Args> {
             "--watch-net" => watch_net = true,
             "--dead-after-ms" => dead_after_ms = value()?.parse()?,
             "--device-file" => device_file = Some(value()?),
+<<<<<<< Updated upstream
             "--relay" => relay = true,
             "--init-after-gather" => init_after_gather = true,
             "--tunnel-after-gather" => tunnel_after_gather = true,
+=======
+>>>>>>> Stashed changes
             other => bail!("unknown argument {other}"),
         }
     }
@@ -212,9 +228,12 @@ fn parse() -> Result<Args> {
         device_file,
         turn_ca,
         network_probe_ms,
+<<<<<<< Updated upstream
         relay,
         init_after_gather,
         tunnel_after_gather,
+=======
+>>>>>>> Stashed changes
     })
 }
 
@@ -267,6 +286,7 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
     };
     let started = Instant::now();
     let timeline = cmux_mobile_link::Timeline::starting_at(started);
+<<<<<<< Updated upstream
     let mut options = dial_options(args, &timeline)?;
     if args.relay {
         let token = args.token.clone();
@@ -280,6 +300,9 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
             },
         ));
     }
+=======
+    let options = dial_options(args, &timeline)?;
+>>>>>>> Stashed changes
     // `/v1/ice` beside the signaling socket's open, as the app does; the TURN
     // allocation starts once ICE answers.
     let ice = async {
@@ -361,8 +384,11 @@ fn dial_options(args: &Args, timeline: &cmux_mobile_link::Timeline) -> Result<Di
         input_lane: !args.no_input_lane,
         timeline: timeline.clone(),
         stock_ice_waits: args.stock_ice_waits,
+<<<<<<< Updated upstream
         init_after_gather: args.init_after_gather,
         tunnel_after_gather: args.tunnel_after_gather,
+=======
+>>>>>>> Stashed changes
         turn_tls_roots: args.turn_ca.as_deref().map(turn_roots).transpose()?,
         ..DialOptions::default()
     })

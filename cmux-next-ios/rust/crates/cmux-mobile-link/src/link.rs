@@ -395,6 +395,7 @@ pub struct OpenRequest {
     /// [`crate::classes::CLASSES_LANE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<Delivery>,
+<<<<<<< Updated upstream
     /// Braid class 3 (RFD 0164, RFD 0229 "Next 6"): scrollback, history
     /// replay, files. Both sides queue the channel's frames behind every
     /// bulk channel ([`Class::Background`]), so a history chunk never sits
@@ -402,6 +403,8 @@ pub struct OpenRequest {
     /// ignores the field and sends the replies as bulk, as before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
+=======
+>>>>>>> Stashed changes
 }
 
 /// `close` payload.
@@ -484,12 +487,27 @@ const INPUT: usize = 1;
 struct Queues {
     control: VecDeque<Frame>,
     input: VecDeque<Frame>,
+<<<<<<< Updated upstream
     bulk: Tier,
     /// Class 3 channels ([`Class::Background`]), sent after `bulk`.
     background: Tier,
     /// When the background tier last sent (or began waiting with nothing
     /// sent): past [`BACKGROUND_FLOOR`] it takes one turn ahead of bulk.
     background_since: Option<Instant>,
+=======
+    bulk: HashMap<u32, VecDeque<Frame>>,
+    /// Bulk channels with queued frames, in round-robin order. The channel
+    /// whose turn it is now is not in it but in `turn`.
+    turns: VecDeque<u32>,
+    /// The bulk channel whose turn it is, with the bytes it may still send
+    /// in this turn. A turn is [`DATA_CHUNK`] bytes, not one frame: frames
+    /// smaller than a chunk (a terminal's echo, one key at a time) go
+    /// together in one turn, so a channel of small frames gets the same
+    /// share of the stream as a channel of full chunks. Counted by frames,
+    /// an echo got one key per 16 KiB of another channel's output, and on a
+    /// link slower than 16 KiB per key its backlog grew without end.
+    turn: Option<(u32, usize)>,
+>>>>>>> Stashed changes
     /// Queued payload bytes per channel (input and bulk).
     bytes: HashMap<u32, usize>,
     shutdown: bool,
@@ -595,6 +613,7 @@ impl Outbox {
                 queues.input.push_back(frame);
             }
             Class::Bulk => {
+<<<<<<< Updated upstream
                 *queues.bytes.entry(frame.channel).or_default() += frame.queue_bytes();
                 queues.bulk.push(frame);
             }
@@ -602,6 +621,13 @@ impl Outbox {
                 *queues.bytes.entry(frame.channel).or_default() += frame.queue_bytes();
                 if queues.background.is_empty() {
                     queues.background_since = Some(Instant::now());
+=======
+                let channel = frame.channel;
+                *queues.bytes.entry(channel).or_default() += frame.queue_bytes();
+                let queue = queues.bulk.entry(channel).or_default();
+                if queue.is_empty() {
+                    queues.turns.push_back(channel);
+>>>>>>> Stashed changes
                 }
                 queues.background.push(frame);
             }
@@ -703,6 +729,7 @@ impl Outbox {
         Some(Next::Frame(frame))
     }
 
+<<<<<<< Updated upstream
     /// The next bulk or background frame: bulk first, unless background
     /// has waited [`BACKGROUND_FLOOR`] (then one background frame, and the
     /// floor's clock starts again).
@@ -716,6 +743,35 @@ impl Outbox {
         } else {
             queues.bulk.pop()?
         };
+=======
+    /// The next bulk frame, round robin per channel by bytes: the channel
+    /// whose turn it is goes on while its next frame fits what is left of
+    /// its [`DATA_CHUNK`]; then the next channel's turn starts (its first
+    /// frame always goes).
+    fn pop_bulk(queues: &mut Queues) -> Option<Frame> {
+        if let Some((channel, left)) = queues.turn.take() {
+            let queue = queues.bulk.get_mut(&channel).expect("a turn has a queue");
+            let size = queue.front().expect("a turn has a frame").queue_bytes();
+            if size <= left {
+                let frame = queue.pop_front().expect("a turn has a frame");
+                if queue.is_empty() {
+                    queues.bulk.remove(&channel);
+                } else {
+                    queues.turn = Some((channel, left - size));
+                }
+                return Some(frame);
+            }
+            queues.turns.push_back(channel);
+        }
+        let channel = queues.turns.pop_front()?;
+        let queue = queues.bulk.get_mut(&channel).expect("a turn has a queue");
+        let frame = queue.pop_front().expect("a turn has a frame");
+        if queue.is_empty() {
+            queues.bulk.remove(&channel);
+        } else {
+            queues.turn = Some((channel, DATA_CHUNK.saturating_sub(frame.queue_bytes())));
+        }
+>>>>>>> Stashed changes
         Some(frame)
     }
 
@@ -1028,8 +1084,11 @@ pub(crate) struct Inner {
     ping_sent: Mutex<Option<Instant>>,
     /// Ping counts and round trips for the link's path report ([`Link::take_ping_stats`]).
     ping_stats: Mutex<PingStats>,
+<<<<<<< Updated upstream
     /// How long the writers sat on frames since the last [`Link::take_outbox_wait`].
     outbox_wait: Mutex<crate::outbox_wait::OutboxWait>,
+=======
+>>>>>>> Stashed changes
     closed: watch::Sender<Option<String>>,
     incoming: tokio::sync::Mutex<mpsc::Receiver<IncomingChannel>>,
     /// A sender for the input lane's reader; dropped when the link closes so
@@ -1128,7 +1187,10 @@ impl Inner {
         let mut sealed =
             Frame::new(channel, FrameType::Seq, rel::seq_payload(sequence, frame.kind, &frame.payload));
         sealed.flushed = frame.flushed;
+<<<<<<< Updated upstream
         sealed.queued_at = frame.queued_at;
+=======
+>>>>>>> Stashed changes
         Sealed::Send(sealed)
     }
 
@@ -1727,7 +1789,10 @@ impl Link {
             last_datagram_ping: Mutex::new(None),
             ping_sent: Mutex::new(None),
             ping_stats: Mutex::new(PingStats::default()),
+<<<<<<< Updated upstream
             outbox_wait: Mutex::new(crate::outbox_wait::OutboxWait::default()),
+=======
+>>>>>>> Stashed changes
             closed: watch::channel(None).0,
             incoming: tokio::sync::Mutex::new(incoming_rx),
             incoming_tx: Mutex::new(Some(incoming_tx)),
@@ -2304,6 +2369,7 @@ impl Link {
         lane: Lane,
         delivery: Option<Delivery>,
     ) -> Result<Channel, LinkError> {
+<<<<<<< Updated upstream
         self.open_classed(service, args, lane, delivery, false).await
     }
 
@@ -2329,6 +2395,8 @@ impl Link {
         delivery: Option<Delivery>,
         background: bool,
     ) -> Result<Channel, LinkError> {
+=======
+>>>>>>> Stashed changes
         let delivery = delivery.filter(|delivery| match delivery {
             Delivery::Screen => self.inner.screen(),
             _ => self.inner.classes(),
@@ -2357,6 +2425,7 @@ impl Link {
         let route = Route::new(inbox, &closed, delivery);
         let screen = route.screen.clone();
         self.inner.lock_channels().insert(id, route);
+<<<<<<< Updated upstream
         let payload = serde_json::to_vec(&OpenRequest {
             service: service.to_owned(),
             args,
@@ -2365,6 +2434,10 @@ impl Link {
             background,
         })
         .expect("open request serializes");
+=======
+        let payload = serde_json::to_vec(&OpenRequest { service: service.to_owned(), args, lane, delivery })
+            .expect("open request serializes");
+>>>>>>> Stashed changes
         if let Err(error) = self.inner.push(stream, class, Frame::new(id, FrameType::Open, payload)) {
             self.inner.lock_channels().remove(&id);
             return Err(error);
@@ -2559,6 +2632,7 @@ impl Link {
         }
     }
 
+<<<<<<< Updated upstream
     /// Outbox waits since the last call, which it takes: how long this link's writers sat on a
     /// frame, from the outbox taking it to the flush that handed it to the transport finishing
     /// ([`crate::outbox_wait`]). One reader: the path report ([`crate::link_stat`]).
@@ -2566,6 +2640,8 @@ impl Link {
         self.inner.outbox_wait.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
+=======
+>>>>>>> Stashed changes
     /// The latest measured round-trip time.
     pub fn rtt(&self) -> watch::Receiver<Option<Duration>> {
         self.inner.rtt.subscribe()
@@ -2762,15 +2838,21 @@ async fn write_loop<W>(
         // and whether the batch carries anything the peer answers.
         let mut marks: Vec<crate::frame::FlushMark> = Vec::new();
         let mut traffic = false;
+<<<<<<< Updated upstream
         // When each frame of the batch entered the outbox ([`crate::outbox_wait`]).
         let mut queued: Vec<Instant> = Vec::new();
+=======
+>>>>>>> Stashed changes
         // A frame this carrier may no longer send goes back to the front of
         // the outbox for the next carrier's writer, and this one stops.
         let carrier = tag.as_ref().map(|(_, generation)| *generation);
         let mut take = |frame: Frame| match inner.seal(frame, carrier) {
             Sealed::Send(mut frame) => {
                 marks.extend(frame.flushed.take());
+<<<<<<< Updated upstream
                 queued.extend(frame.queued_at.take());
+=======
+>>>>>>> Stashed changes
                 traffic |= expects_answer(frame.kind);
                 Ok(Some(frame))
             }
@@ -2830,6 +2912,7 @@ async fn write_loop<W>(
                 return;
             }
         }
+<<<<<<< Updated upstream
         if !queued.is_empty() {
             let flushed = Instant::now();
             let mut wait = inner.outbox_wait.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2839,6 +2922,8 @@ async fn write_loop<W>(
                 );
             }
         }
+=======
+>>>>>>> Stashed changes
         if !marks.is_empty() {
             let now = crate::frame::epoch_us();
             for mark in marks.drain(..) {
@@ -3429,7 +3514,11 @@ async fn handle_frame(
             }
             // Replies go back on the stream the open came on, at the
             // priority of the lane the peer asked for.
+<<<<<<< Updated upstream
             let class = Class::of(request.lane, request.background);
+=======
+            let class = Class::from(request.lane);
+>>>>>>> Stashed changes
             let (tx, rx) = mpsc::channel(CHANNEL_DEPTH);
             let closed = Arc::new(AtomicBool::new(false));
             let inbox = Inbox::new(tx, inner, stream, frame.channel);
@@ -4685,6 +4774,7 @@ mod tests {
         assert_eq!(order, [1, 2, 1, 2]);
     }
 
+<<<<<<< Updated upstream
     fn drain_order(outbox: &Outbox) -> Vec<u32> {
         std::iter::from_fn(|| match outbox.pop(false) {
             Some(Next::Frame(frame)) => Some(frame.channel),
@@ -4843,6 +4933,8 @@ mod tests {
         assert!(background_history > 0, "the floor lets history through");
     }
 
+=======
+>>>>>>> Stashed changes
     /// With the input lane attached, input does not share the flooded
     /// stream at all.
     #[tokio::test]
@@ -4902,18 +4994,27 @@ mod tests {
             args: serde_json::json!({}),
             lane: Lane::Bulk,
             delivery: None,
+<<<<<<< Updated upstream
             background: false,
         })
         .unwrap();
         assert!(bulk.get("lane").is_none());
         assert!(bulk.get("background").is_none());
+=======
+        })
+        .unwrap();
+        assert!(bulk.get("lane").is_none());
+>>>>>>> Stashed changes
         assert!(bulk.get("delivery").is_none());
         let input = serde_json::to_value(OpenRequest {
             service: "daemon".into(),
             args: serde_json::json!({}),
             lane: Lane::Input,
             delivery: Some(Delivery::Ordered),
+<<<<<<< Updated upstream
             background: false,
+=======
+>>>>>>> Stashed changes
         })
         .unwrap();
         assert_eq!(input["lane"], "input");

@@ -43,7 +43,11 @@ public struct CloudChangeRequest {
     /// The record of such a change once it ran: `title` (the action's palette title), then the machine and what was asked.
     public func notice(_ title: String) -> String {
         let name = title.hasSuffix("…") ? String(title.dropLast()) : title
+<<<<<<< Updated upstream
         let details = (machine.map { [$0] } ?? []) + askedLines
+=======
+        let details = (machine.map { [$0] } ?? []) + asked.keys.sorted().map { "\($0): \(asked[$0] ?? "")" }
+>>>>>>> Stashed changes
         return String(format: String(localized: "cloud.changeRequest.notice", defaultValue: "%1$@ by an agent or a script: %2$@", table: "Cloud", bundle: .localizedModule),
                       name, details.joined(separator: ", "))
     }
@@ -66,7 +70,11 @@ public struct CloudChangeRequest {
             title: title,
             lines: [String(localized: "cloud.changeRequest.body", defaultValue: "Asked by an agent or a script. A Cloud machine change can count against your Cloud plan.", table: "Cloud", bundle: .localizedModule)]
                 + (machine.map { [String(format: String(localized: "cloud.changeRequest.machine", defaultValue: "Machine: %@", table: "Cloud", bundle: .localizedModule), $0)] } ?? [])
+<<<<<<< Updated upstream
                 + askedLines,
+=======
+                + asked.keys.sorted().map { "\($0): \(asked[$0] ?? "")" },
+>>>>>>> Stashed changes
             buttons: [.cancel(String(localized: "cloud.changeRequest.decline", defaultValue: "Don't Allow", table: "Cloud", bundle: .localizedModule)),
                       CmuxDialogButton(id: Self.accept, title: String(localized: "cloud.changeRequest.accept", defaultValue: "Allow", table: "Cloud", bundle: .localizedModule), role: .default)],
             identifier: Self.identifier)

@@ -25,6 +25,7 @@ export interface Attachment {
   replaced?: boolean
   /** When the socket was accepted (ms): proof the device was awake then, before its first ping. */
   connectedAt?: number
+<<<<<<< ours
   /** Where the socket's upgrade entered Cloudflare (set by the Worker from `req.cf`; link_stat log lines). */
   ingress?: Ingress
 }
@@ -174,6 +175,150 @@ export function linkStatLine(f: Record<string, unknown>, kind: Attachment["kind"
   }
   Object.assign(line, { ingressColo: ingress?.colo ?? null, country: ingress?.country ?? null, continent: ingress?.continent ?? null, hubColo })
   return line
+=======
+  /** Where the socket's upgrade entered Cloudflare (set by the Worker from `req.cf`; link_stat log lines). */
+  ingress?: Ingress
+}
+
+/** Cloudflare's codes for where a request entered: colo (`SJC`), country (`US`), continent (`NA`). */
+export interface Ingress {
+  colo: string | null
+  country: string | null
+  continent: string | null
+  /** Cloudflare's geolocation of the client, rounded to 0.1 degree (about 11 km); relay placement only. */
+  lat?: number | null
+  lon?: number | null
+  /** The client's network's AS number (`req.cf.asn`): with `colo`, the hub's central region pick keys on it (region-pick.ts). */
+  asn?: number | null
+  /** The client's own netcheck, round-trip ms per Durable Object region (`placement.ts` parseNetcheck). */
+  rtt?: Partial<Record<string, number>>
+}
+
+/** The most a `link_stat` frame may be (PROTOCOL.md "Link stats"; the phone's are under 768 bytes). */
+export const MAX_LINK_STAT_FRAME = 2048
+/** A socket's stats closer together than this are dropped silently (the phone sends one a minute). */
+export const LINK_STAT_MIN_GAP_MS = 5000
+const LINK_STAT_TRANSPORTS = new Set(["wireguard", "webrtc"])
+const LINK_STAT_PATHS = new Set(["direct", "turn", "turn-tls", "hop", "https-relay", "none"])
+const LINK_STAT_REASONS = new Set(["first", "periodic", "path", "end"])
+const LINK_STAT_ENDS = new Set(["app", "keepalive", "transport", "other"])
+const LINK_STAT_NETS = new Set(["cellular", "other"])
+// How the link left the device: through a proxy, or one that inspects TLS (absent: direct).
+const LINK_STAT_EGRESS = new Set(["proxy", "inspected"])
+/** Which protocol mapped the Mac's endpoint (PROTOCOL.md "Mapped endpoints"). */
+const LINK_STAT_PORTMAP = new Set(["pcp", "nat-pmp", "upnp", "unknown"])
+const LINK_STAT_MARKS = new Set([
+  "signaling_open",
+  "signaling_reused",
+  "dial_start",
+  "offer_sent",
+  "answer_received",
+  "wg_init_sent",
+  "wg_resp_received",
+  "endpoints_gathered",
+  "ice_connected",
+  "dtls_connected",
+  "channel_open",
+  "alive",
+  "link_ready",
+  "first_pong"
+])
+const LINK_STAT_MAX_MS = 600_000
+/** The most slow keys a `link_stat` carries (`cmux-mobile-link` `key_echo::MAX_SPIKES`). */
+const LINK_STAT_MAX_SPIKES = 6
+const LIB_VERSION = /^[0-9A-Za-z.+-]{1,32}$/
+
+/**
+ * The one log line of a phone's `link_stat` frame (PROTOCOL.md "Link stats"), or null for a malformed frame.
+ * Every field is checked against a fixed set or clamped, so the line has a bounded size and only fixed words
+ * and numbers from the client; nothing names a user, device, session or address.
+ */
+export function linkStatLine(f: Record<string, unknown>, kind: Attachment["kind"], ingress: Ingress | undefined, hubColo: string | null): Record<string, unknown> | null {
+  const word = (v: unknown, allowed: Set<string>) => (typeof v === "string" && allowed.has(v) ? v : undefined)
+  const num = (v: unknown, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.min(Math.round(v), max) : undefined)
+  if (f.v !== 1) return null
+  const transport = word(f.transport, LINK_STAT_TRANSPORTS)
+  const path = word(f.path, LINK_STAT_PATHS)
+  const reason = word(f.reason, LINK_STAT_REASONS)
+  const pings = num(f.pings, 100_000)
+  const lost = num(f.lost, 100_000)
+  if (!transport || !path || !reason || pings === undefined || lost === undefined) return null
+  const line: Record<string, unknown> = { event: "link_stat", v: 1, kind, transport, path, reason, pings, lost }
+  const setupMs = num(f.setupMs, LINK_STAT_MAX_MS)
+  if (setupMs !== undefined) line.setupMs = setupMs
+  if (typeof f.marks === "object" && f.marks !== null && !Array.isArray(f.marks)) {
+    const marks: Record<string, number> = {}
+    for (const [name, at] of Object.entries(f.marks as Record<string, unknown>)) {
+      const ms = num(at, LINK_STAT_MAX_MS)
+      if (LINK_STAT_MARKS.has(name) && ms !== undefined) marks[name] = ms
+    }
+    if (Object.keys(marks).length) line.marks = marks
+  }
+  if (typeof f.rtt === "object" && f.rtt !== null) {
+    const r = f.rtt as Record<string, unknown>
+    const n = num(r.n, 100_000)
+    const p50 = num(r.p50, LINK_STAT_MAX_MS)
+    const p95 = num(r.p95, LINK_STAT_MAX_MS)
+    const max = num(r.max, LINK_STAT_MAX_MS)
+    if (n && p50 !== undefined && p95 !== undefined && max !== undefined) Object.assign(line, { rttN: n, rttP50: p50, rttP95: p95, rttMax: max })
+  }
+  if (typeof f.hop === "object" && f.hop !== null && !Array.isArray(f.hop)) {
+    const h = f.hop as Record<string, unknown>
+    const srttMs = num(h.srttMs, LINK_STAT_MAX_MS)
+    const lossPermille = num(h.lossPermille, 1_000)
+    const resent = num(h.resent, 100_000)
+    const repaired = num(h.repaired, 100_000)
+    if (srttMs !== undefined && lossPermille !== undefined && resent !== undefined && repaired !== undefined) {
+      Object.assign(line, { hopSrttMs: srttMs, hopLossPermille: lossPermille, hopResent: resent, hopRepaired: repaired })
+    }
+  }
+  const switches = num(f.switches, 10_000)
+  if (switches !== undefined) line.switches = switches
+  const net = word(f.net, LINK_STAT_NETS)
+  if (net) line.net = net
+  const egress = word(f.egress, LINK_STAT_EGRESS)
+  if (egress) line.egress = egress
+  const upS = num(f.upS, 30 * 86_400)
+  if (upS !== undefined) line.upS = upS
+  const end = reason === "end" ? word(f.end, LINK_STAT_ENDS) : undefined
+  if (end) line.end = end
+  if (typeof f.lib === "string" && LIB_VERSION.test(f.lib)) line.lib = f.lib
+  if (typeof f.portmap === "object" && f.portmap !== null) {
+    const p = f.portmap as Record<string, unknown>
+    const by = word(p.by, LINK_STAT_PORTMAP)
+    if (by && typeof p.used === "boolean") Object.assign(line, { portmapBy: by, portmapUsed: p.used })
+  }
+  // Keystroke round trips (PROTOCOL.md "Link stats", `echo`, `ack`, `spikes`): flattened as `rtt` is.
+  for (const [field, prefix] of [["echo", "echo"], ["ack", "ack"]] as const) {
+    const k = f[field]
+    if (typeof k !== "object" || k === null || Array.isArray(k)) continue
+    const r = k as Record<string, unknown>
+    const n = num(r.n, 100_000)
+    const p50 = num(r.p50, LINK_STAT_MAX_MS)
+    const p95 = num(r.p95, LINK_STAT_MAX_MS)
+    const p99 = num(r.p99, LINK_STAT_MAX_MS)
+    const max = num(r.max, LINK_STAT_MAX_MS)
+    if (n && p50 !== undefined && p95 !== undefined && p99 !== undefined && max !== undefined) {
+      Object.assign(line, { [`${prefix}N`]: n, [`${prefix}P50`]: p50, [`${prefix}P95`]: p95, [`${prefix}P99`]: p99, [`${prefix}Max`]: max })
+    }
+  }
+  const spikeCount = num(f.spikeCount, 100_000)
+  if (spikeCount) line.spikeCount = spikeCount
+  if (Array.isArray(f.spikes)) {
+    // [seconds since up, ack ms (-1: none yet), echo ms], at most LINK_STAT_MAX_SPIKES.
+    const spikes: number[][] = []
+    for (const s of f.spikes.slice(0, LINK_STAT_MAX_SPIKES)) {
+      if (!Array.isArray(s) || s.length !== 3) continue
+      const at = num(s[0], 30 * 86_400)
+      const ack = s[1] === -1 ? -1 : num(s[1], LINK_STAT_MAX_MS)
+      const echo = num(s[2], LINK_STAT_MAX_MS)
+      if (at !== undefined && ack !== undefined && echo !== undefined) spikes.push([at, ack, echo])
+    }
+    if (spikes.length) line.spikes = spikes
+  }
+  Object.assign(line, { ingressColo: ingress?.colo ?? null, country: ingress?.country ?? null, continent: ingress?.continent ?? null, hubColo })
+  return line
+>>>>>>> theirs
 }
 
 /**

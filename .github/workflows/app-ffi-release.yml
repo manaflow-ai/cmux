@@ -69,7 +69,10 @@ on:
       - "cmux-tui/crates/cmux-cloud-start-core/**"
       - "cmux-tui/crates/cmux-tab-discard/**"
       - "cmux-tui/crates/cmux-browser-rules/**"
+<<<<<<< Updated upstream
       - "cmux-tui/crates/cmux-app-workspace-creation/**"
+=======
+>>>>>>> Stashed changes
       - "cmux-tui/crates/cmux-cloud-tasks/**"
       - "cmux-tui/crates/cmux-config/**"
       - "cmux-tui/crates/cmux-home-rules/**"
@@ -80,11 +83,17 @@ on:
       - "cmux-tui/crates/cmux-health-core/**"
       - "cmux-tui/crates/cmux-launch-image/**"
       - "cmux-tui/crates/cmux-pane-pictures/**"
+<<<<<<< Updated upstream
       - "cmux-tui/crates/cmux-design-core/**"
       - "cmux-tui/crates/cmux-chat-markdown/**"
       - "cmux-tui/crates/cmux-acpmux-remote-wire/**"
       - "cmux-tui/crates/cmux-screenshots/**"
       - "cmux-tui/crates/cmux-screen-stream/**"
+=======
+      - "cmux-tui/crates/cmux-chat-markdown/**"
+      - "cmux-tui/crates/cmux-acpmux-remote-wire/**"
+      - "cmux-tui/crates/cmux-screenshots/**"
+>>>>>>> Stashed changes
       - "cmux-tui/crates/cmux-focus-core/**"
       - "cmux-tui/crates/cmux-imessage/**"
       - "cmux-tui/crates/cmux-keymap/**"

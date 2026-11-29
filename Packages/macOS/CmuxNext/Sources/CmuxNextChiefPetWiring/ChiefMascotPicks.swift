@@ -58,9 +58,13 @@ public final class ChiefMascotPicks {
     /// another's its own pick, else the default character.
     public func mascot(of chief: String?, in snapshot: CmuxConfigSnapshot?) -> String {
         let input = PicksInput(chief: chief, defaultChief: defaultChief, picks: picks, snapshotMascot: snapshot?.homeChiefPetMascot)
+<<<<<<< Updated upstream
         if let known = mascotMemo[input] { return known }
         let reply: MascotReply = welcomeRule("welcome.mascot", input, fallback: MascotReply(mascot: HomeChiefPetSetting.mascotDefault))
         Self.remember(reply.mascot, for: input, in: &mascotMemo)
+=======
+        let reply: MascotReply = welcomeRule("welcome.mascot", input, fallback: MascotReply(mascot: HomeChiefPetSetting.mascotDefault))
+>>>>>>> Stashed changes
         return reply.mascot
     }
 
@@ -73,9 +77,13 @@ public final class ChiefMascotPicks {
         // each time and blocked the main thread 2-6 s with ~1,100 workspaces (as `JSONValue.keeping`).
         let read = isDefault(chief) ? file?.keeping([Array(HomeChiefPetSetting.mascotPath)]) : nil
         let input = PicksInput(chief: chief, defaultChief: defaultChief, picks: picks, file: read)
+<<<<<<< Updated upstream
         if let known = pickedMemo[input] { return known }
         let reply: PickedReply = welcomeRule("welcome.mascotPicked", input, fallback: PickedReply(picked: nil))
         Self.remember(reply.picked, for: input, in: &pickedMemo)
+=======
+        let reply: PickedReply = welcomeRule("welcome.mascotPicked", input, fallback: PickedReply(picked: nil))
+>>>>>>> Stashed changes
         return reply.picked
     }
 
@@ -91,7 +99,11 @@ public final class ChiefMascotPicks {
 }
 
 // The mascot ops' wire shapes (cmux-home-rules `welcome/pet.rs`).
+<<<<<<< Updated upstream
 nonisolated struct Mascots: Encodable, Hashable {
+=======
+private nonisolated struct Mascots: Encodable {
+>>>>>>> Stashed changes
     /// The generated `home.chiefPetMascot` choices, default and path.
     static var setting: Mascots {
         Mascots(values: Array(HomeChiefPetSetting.mascotValues), default: HomeChiefPetSetting.mascotDefault, path: Array(HomeChiefPetSetting.mascotPath))
@@ -107,7 +119,11 @@ private nonisolated struct LoadInput: Encodable {
     var mascots: Mascots
 }
 
+<<<<<<< Updated upstream
 nonisolated struct PicksInput: Encodable, Hashable {
+=======
+private nonisolated struct PicksInput: Encodable {
+>>>>>>> Stashed changes
     var chief: String?
     var defaultChief: String
     var picks: [String: String]

@@ -1789,6 +1789,7 @@ impl ChildAgent {
         self.reattach_now(h).await.map(|()| true)
     }
 
+<<<<<<< ours
     /// [`Self::reattach`] under `h.reattach_turn`.
     async fn reattach_now(self: &Arc<Self>, h: &Hosted) -> Result<()> {
         let record = h.link().record.clone();
@@ -1841,8 +1842,15 @@ impl ChildAgent {
             tokio::spawn(async move { agent.resend_unlogged_answers(&link).await });
         }
         Ok(())
+=======
+    /// [`Self::reattach`] under `h.reattach_turn`.
+    async fn reattach_now(self: &Arc<Self>, h: &Hosted) -> Result<()> {
+        let record = h.link().record.clone();
+        self.reattach_to(h, record).await
+>>>>>>> theirs
     }
 
+<<<<<<< ours
     /// After a reattach to `link`: once its replay is all in the session log, every answer written
     /// through an earlier link that the host never logged back went nowhere, and is written again
     /// through `link`, once. Nothing is sent while the replay is not known to be complete (such an
@@ -1888,9 +1896,108 @@ impl ChildAgent {
                 tracing::warn!(agent = %self.name, "resending an answer failed: {e:#}");
                 return;
             }
+=======
+    /// [`Self::reattach_now`] to the host `record` names: the same one, or a replacement of a
+    /// host that died (`recover_host`).
+    async fn reattach_to(
+        self: &Arc<Self>,
+        h: &Hosted,
+        record: crate::agent_host::HostRecord,
+    ) -> Result<()> {
+        use crate::agent_host::link::{Connect, connect};
+        let after = *h.logged.borrow();
+        let link: Arc<crate::agent_host::link::Link> = match connect(record, after).await? {
+            Connect::Ready(link, _) => Arc::from(link),
+            Connect::Incompatible { .. } => return Err(anyhow!("agent host refused this build")),
+        };
+        {
+            // Under the requests' lock: `fail_pending_if_unheard` sees the link whole or not, and
+            // the old link's reader marks it unheard before this or not at all
+            // (`mark_link_unheard`, reviews 2 and 3 of #26059). And under the link's lock, which
+            // `learn_replay_end` keeps an end under: an end learned through the old link never
+            // stands for this one.
+            let _pending = self.pending.lock().await;
+            let mut current = h.link.write_or_recover();
+            h.replay_to.store(u64::MAX, Ordering::SeqCst);
+            *current = link.clone();
+            drop(current);
+            h.broken.store(false, Ordering::SeqCst);
+            h.stopped.store(false, Ordering::SeqCst);
+        }
+        self.start_reader(link.clone());
+        let earlier = |a: &UnloggedAnswer| a.link.upgrade().is_none_or(|l| !Arc::ptr_eq(&l, &link));
+        // Complete: a write through the old link kept its answer before the swap (`hand_on`).
+        if h.unlogged_answers.lock_or_recover().iter().any(earlier) {
+            let agent = self.clone();
+            tokio::spawn(async move { agent.resend_unlogged_answers(&link).await });
+>>>>>>> theirs
+        }
+        Ok(())
+    }
+
+<<<<<<< ours
+    /// An adopted host's replay counts as pending until `learn_replay_end` learns how far it goes.
+    pub fn mark_replay_unknown(&self) {
+        if let Some(h) = &self.hosted {
+            let _current = h.link.write_or_recover();
+            h.replay_to.store(u64::MAX, Ordering::SeqCst);
+            h.recovery_replay_complete.store(false, Ordering::SeqCst);
+=======
+    /// After a reattach to `link`: once its replay is all in the session log, every answer written
+    /// through an earlier link that the host never logged back went nowhere, and is written again
+    /// through `link`, once. Nothing is sent while the replay is not known to be complete (such an
+    /// answer may still be in it) or once a later reattach replaced `link` (that one sends it).
+    async fn resend_unlogged_answers(&self, link: &Arc<crate::agent_host::link::Link>) {
+        let Some(h) = &self.hosted else { return };
+        let replayed = match self.learn_replay_end(REPLAY_STALL).await {
+            Some(end) => self.wait_replayed(end, REPLAY_STALL, REPLAY_CEILING).await,
+            None => false,
+        };
+        if !replayed {
+            tracing::warn!(agent = %self.name, "agent host replay incomplete after a reattach; unlogged answers wait for the next one");
+            return;
+        }
+        let resend: Vec<Value> = {
+            // Under the link's lock: a reattach that replaced `link` since takes them instead.
+            let current = h.link.read_or_recover();
+            if !Arc::ptr_eq(&current, link) {
+                return;
+            }
+            let mut unlogged = h.unlogged_answers.lock_or_recover();
+            let earlier =
+                |a: &UnloggedAnswer| a.link.upgrade().is_none_or(|l| !Arc::ptr_eq(&l, link));
+            // What went through an earlier link and is not sent again is the hub's (a cut) or
+            // its host's (written): dropped here.
+            unlogged
+                .retain(|a| !earlier(a) || a.fence.as_ref().is_none_or(Fence::lost_with_its_link));
+            unlogged
+                .iter_mut()
+                .filter(|a| earlier(a))
+                .map(|a| {
+                    a.link = Arc::downgrade(link);
+                    // Sent again with no fence: what held the first write was settled above.
+                    a.fence = None;
+                    a.msg.clone()
+                })
+                .collect()
+        };
+        for msg in resend {
+            tracing::info!(agent = %self.name, "an answer written while the agent host link was down is sent again");
+            if let Err(e) = link.line_fenced(msg, None).await {
+                // Kept: the next reattach sends it.
+                tracing::warn!(agent = %self.name, "resending an answer failed: {e:#}");
+                return;
+            }
+>>>>>>> theirs
         }
     }
 
+<<<<<<< ours
+    pub(crate) fn mark_recovery_replay_complete(&self) {
+        if let Some(h) = &self.hosted {
+            h.recovery_replay_complete.store(true, Ordering::SeqCst);
+        }
+=======
     /// An adopted host's replay counts as pending until `learn_replay_end` learns how far it goes.
     pub fn mark_replay_unknown(&self) {
         if let Some(h) = &self.hosted {
@@ -1904,6 +2011,7 @@ impl ChildAgent {
         if let Some(h) = &self.hosted {
             h.recovery_replay_complete.store(true, Ordering::SeqCst);
         }
+>>>>>>> theirs
     }
 
     pub(crate) fn mark_recovery_replay_retryable(&self) {
@@ -1912,6 +2020,7 @@ impl ChildAgent {
         }
     }
 
+<<<<<<< ours
     pub(crate) fn recovery_replay_retryable(&self) -> bool {
         self.hosted.as_ref().is_some_and(|h| h.recovery_replay_retryable.load(Ordering::SeqCst))
     }
@@ -1929,6 +2038,25 @@ impl ChildAgent {
         &self,
     ) -> Result<Option<tokio::sync::MutexGuard<'_, ()>>, tokio::sync::TryLockError> {
         self.hosted.as_ref().map(|h| h.reattach_turn.try_lock()).transpose()
+=======
+    pub(crate) fn recovery_replay_retryable(&self) -> bool {
+        self.hosted.as_ref().is_some_and(|h| h.recovery_replay_retryable.load(Ordering::SeqCst))
+    }
+
+    pub(crate) fn recovery_replay_complete(&self) -> bool {
+        !self.replay_pending()
+            && self
+                .hosted
+                .as_ref()
+                .is_none_or(|h| h.recovery_replay_complete.load(Ordering::SeqCst))
+    }
+
+    /// Keep recovery's work check and termination on the same host link.
+    pub(crate) fn try_hold_host_link(
+        &self,
+    ) -> Result<Option<tokio::sync::MutexGuard<'_, ()>>, tokio::sync::TryLockError> {
+        self.hosted.as_ref().map(|h| h.reattach_turn.try_lock()).transpose()
+>>>>>>> theirs
     }
 
     /// Learns how far the host replays on its current link (`Link::replay_end_within`), and keeps
@@ -1979,6 +2107,7 @@ impl ChildAgent {
         tokio::spawn(async move {
             use futures_util::FutureExt as _;
             let Some(hosted) = reader.hosted.as_ref() else { return };
+<<<<<<< ours
             let read = std::panic::AssertUnwindSafe(async {
                 let mut entries = link.entries.lock().await;
                 // Entries logged since the last ack.
@@ -2016,11 +2145,51 @@ impl ChildAgent {
                         }
                         let _ =
                             hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation, lost_lines: false }).await;
+=======
+            let read = std::panic::AssertUnwindSafe(async {
+                let mut entries = link.entries.lock().await;
+                // Entries logged since the last ack.
+                let mut unacked = 0usize;
+                while let Some((h, entry)) = entries.recv().await {
+                    let is_exit = matches!(entry, crate::agent_host::Entry::Exit { .. });
+                    crate::supervise::panic_point_with("agent reader", || format!("{entry:?}"));
+                    #[cfg(debug_assertions)]
+                    let ack_fails = ack_fails_once(&entry);
+                    #[cfg(not(debug_assertions))]
+                    let ack_fails = false;
+                    // An entry the reader of an earlier link logged already (its queue outlived its
+                    // link, and the host replayed the entry here) is only acknowledged.
+                    let turn = hosted.log_turn.lock().await;
+                    let fresh = h > *hosted.logged.borrow();
+                    if fresh && !reader.on_host_entry(h, entry, &hosted.inbound).await {
+                        drop(turn);
+                        // Not stored: never acknowledge it or anything after it. The hub answers the
+                        // open requests at the notice below (`Inbound::LinkBroken`), with the store's
+                        // refusal; the next request reattaches.
+                        tracing::warn!(agent = %reader.name, "agent host entry {h} not logged; acks stop");
+                        if !reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
+                            return;
+                        }
+                        // Debug builds only: `ACPMUX_TEST_LINK_BROKEN_DELAY_MS` holds the notice of a
+                        // broken link before it is sent, as a busy inbound loop does, so the daemon's
+                        // integration tests can reattach the link first. Bounded; release builds have
+                        // no seam.
+                        #[cfg(debug_assertions)]
+                        if let Some(ms) = std::env::var("ACPMUX_TEST_LINK_BROKEN_DELAY_MS")
+                            .ok()
+                            .and_then(|v| v.parse::<u64>().ok())
+                        {
+                            tokio::time::sleep(std::time::Duration::from_millis(ms.min(10_000))).await;
+                        }
+                        let _ =
+                            hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation }).await;
+>>>>>>> theirs
                         return;
                     }
                     if fresh {
                         hosted.logged.send_replace(h);
                     }
+<<<<<<< ours
                     // The ring offset of the last line logged through `h` (the agent holder).
                     if let Some(o) = link.take_offset_through(h) {
                         hosted.logged_o.fetch_max(o, Ordering::SeqCst);
@@ -2041,8 +2210,34 @@ impl ChildAgent {
                             break;
                         }
                         continue;
+=======
+                    // The ring offset of the last line logged through `h` (the agent holder).
+                    if let Some(o) = link.take_offset_through(h) {
+                        hosted.logged_o.fetch_max(o, Ordering::SeqCst);
+>>>>>>> theirs
+                    }
+<<<<<<< ours
+                    if ack_fails {
+=======
+                    drop(turn);
+                    if is_exit {
+                        // The harness ended: its stdio copies go (`custody.rs`).
+                        #[cfg(unix)]
+                        {
+                            *hosted.custody.lock_or_recover() = None;
+                        }
+                        // Written before anyone hears of the exit: a daemon that
+                        // ends the agent and exits at once still acks the Exit.
+                        let acked = link.ack_written(h, EXIT_ACK_BUDGET).await;
+                        hosted.exited.store(true, Ordering::SeqCst);
+                        hosted.exit.notify_waiters();
+                        if acked.is_err() {
+                            break;
+                        }
+                        continue;
                     }
                     if ack_fails {
+>>>>>>> theirs
                         break;
                     }
                     // An ack is cumulative: the host drops every entry through `h` (`host.rs`
@@ -2057,6 +2252,7 @@ impl ChildAgent {
                         unacked = 0;
                     }
                 }
+<<<<<<< ours
                 // A writer that panicked (#54378) may have taken lines the host never got: their
                 // requests would wait on a reattach for answers that never come. The link is
                 // broken as one that lost an entry, so its notice answers them (`is_broken`).
@@ -2067,6 +2263,18 @@ impl ChildAgent {
                             .inbound
                             .send(Inbound::LinkBroken { agent: reader.generation, lost_lines: true })
                             .await;
+=======
+                // A writer that panicked (#54378) may have taken lines the host never got: their
+                // requests would wait on a reattach for answers that never come. The link is
+                // broken as one that lost an entry, so its notice answers them (`is_broken`).
+                if link.writer_panicked.load(Ordering::SeqCst) {
+                    eprintln!("acpmux: agent {} host link writer panicked; its link breaks", reader.name);
+                    if reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
+                        let _ = hosted
+                            .inbound
+                            .send(Inbound::LinkBroken { agent: reader.generation })
+                            .await;
+>>>>>>> theirs
                     }
                     return;
                 }
@@ -2098,6 +2306,7 @@ impl ChildAgent {
                         }
                     }
                 }
+<<<<<<< ours
                 if !dead {
                     let agent = reader.clone();
                     let link = link.clone();
@@ -2122,6 +2331,30 @@ impl ChildAgent {
                         .send(Inbound::LinkBroken { agent: reader.generation, lost_lines: false })
                         .await;
                 }
+=======
+                if !dead {
+                    let agent = reader.clone();
+                    let link = link.clone();
+                    // task-owner: ends with the host (its live lock frees at its death), at once when
+                    // that lock can not be watched, and does nothing once a reattach replaced `link`.
+                    tokio::spawn(async move { agent.fail_pending_once_host_ends(&link).await });
+                }
+                let _ = hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation }).await;
+            })
+            .catch_unwind()
+            .await;
+            // A reader that panicked stopped as one that could not log an entry does: the entry
+            // is neither logged nor acknowledged, the hub answers the open requests at the notice
+            // (`Inbound::LinkBroken`) and reattaches with a backoff (`Hub::reach_broken_link`), and
+            // the host replays from the last logged entry. Before, the panic skipped all of this:
+            // the agent's open requests and its turn waited for ever (#54378).
+            if read.is_err() {
+                tracing::error!(agent = %reader.name, "agent host reader panicked; its link stops");
+                if reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
+                    let _ =
+                        hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation }).await;
+                }
+>>>>>>> theirs
             }
         });
     }

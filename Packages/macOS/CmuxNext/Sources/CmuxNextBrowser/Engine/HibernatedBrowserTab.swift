@@ -27,6 +27,20 @@ public final class HibernatedBrowserTab: BrowserTab {
     /// The last page pixels (previews, `snapshot()`); nil once the host's cache let them go.
     public var snapshotImage: CGImage? { snapshotSource() }
     private let snapshotSource: @MainActor () -> CGImage?
+<<<<<<< Updated upstream
+=======
+    /// The decoded pixels the pane shows now; nil while the placeholder is not in a window or its
+    /// picture still decodes. A wake hands them to the new page's stand-in
+    /// (`BrowserWakeStandIn`), which then needs no decode of its own.
+    public var shownPicture: CGImage? { pictureView.decodedPicture }
+    @ObservationIgnored private let pictureView: BrowserPictureView
+    /// Called when the pane, showing this placeholder, got the last frame's decoded pixels: the
+    /// host times a wake's last frame to it.
+    public var onPictureShown: (@MainActor () -> Void)? {
+        get { pictureView.onShown }
+        set { pictureView.onShown = newValue }
+    }
+>>>>>>> Stashed changes
     /// What woke the page, for the host to apply once it is restored.
     public enum Wake: Sendable, Hashable {
         case load(URL)

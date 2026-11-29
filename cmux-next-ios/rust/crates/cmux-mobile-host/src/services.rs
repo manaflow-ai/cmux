@@ -564,7 +564,42 @@ where
     R: tokio::io::AsyncBufRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
+<<<<<<< Updated upstream
     cmux_cloud_phone_acp::handshake(read, write).await.map_err(cloud_refusal)
+=======
+    for request in [
+        serde_json::json!({"cmd":"identify","id":"cloud-mobile-identify"}),
+        serde_json::json!({"cmd":"set-client-info","id":"cloud-mobile-host",
+            "kind":"ios","device_kind":"iphone",
+            "capabilities":[names::CLOUD_MOBILE_CHAT,names::CONVERSATION_TABS,names::AGENT_SESSION_TABS]}),
+    ] {
+        write
+            .write_all(request.to_string().as_bytes())
+            .await
+            .map_err(|_| Refusal::new("unavailable", "Cloud carrier closed"))?;
+        write.write_all(b"\n").await.map_err(|_| Refusal::new("unavailable", "Cloud carrier closed"))?;
+        let bytes = read_cloud_line(read, &mut Vec::new()).await?;
+        let response: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| Refusal::new("unavailable", "Cloud carrier returned an invalid handshake"))?;
+        if response.get("id") != request.get("id")
+            || response.get("ok").and_then(Value::as_bool) != Some(true)
+        {
+            return Err(Refusal::new("forbidden", "Cloud carrier refused mobile chat handshake"));
+        }
+        if request["cmd"] == "identify"
+            && !response
+                .pointer("/data/capabilities")
+                .and_then(Value::as_array)
+                .is_some_and(|caps| caps.iter().any(|cap| cap == names::CLOUD_MOBILE_CHAT))
+        {
+            return Err(Refusal::new(
+                "forbidden",
+                "Cloud machine does not support phone prompt restrictions",
+            ));
+        }
+    }
+    Ok(())
+>>>>>>> Stashed changes
 }
 
 // Cancel-safe: the partial line stays in `line` (`cmux_cloud_phone_acp::read_line`).
@@ -951,11 +986,14 @@ async fn splice(
                 }
                 let (checked, verdict) = daemon_line_verdict(&policy, line, request_exposure.as_ref());
                 line = checked;
+<<<<<<< Updated upstream
                 if let Some(trim) = &personal_trim
                     && !matches!(verdict, Verdict::Refuse(_))
                 {
                     trim.observe_request(&line);
                 }
+=======
+>>>>>>> Stashed changes
                 // A hybrid attach's surface never syncs (its stream is not the PTY's bytes).
                 if let Some(marks) = &hybrid_marks
                     && !matches!(verdict, Verdict::Refuse(_))

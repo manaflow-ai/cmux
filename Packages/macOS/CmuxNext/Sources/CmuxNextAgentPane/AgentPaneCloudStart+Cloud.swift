@@ -120,6 +120,7 @@ extension AgentPaneCloudStart {
                                      details: details, retryable: false, origin: "native")
     }
 
+<<<<<<< Updated upstream
     /// Whether one of this Mac's connections serves this start's agent now (``CloudSetup/Choice/connection(id:family:credentialInstance:)``):
     /// a start that reached a machine with no model route carrying no connection then ran on a read of this Mac's
     /// connections that came back unread (``CloudSetup/Choice/fallback``), and runs again on that connection instead
@@ -144,6 +145,8 @@ extension AgentPaneCloudStart {
         return true
     }
 
+=======
+>>>>>>> Stashed changes
     /// Offer setup only after the machine reports no usable sign-in and the local connection
     /// list confirms an addable connection is missing.
     @MainActor public func needsConnectionReply(_ message: String, machine: String? = nil, setup: CloudSetup) async -> [String: Any] {
@@ -186,7 +189,10 @@ extension CloudSetup {
         let ready = await readyClaudeMachines(for: start)
         // Keep the approved launch choice while the planner reconnects the pinned machine.
         if start.usesMachineLogin { return (.claudeMachineLogin, Set(ready)) }
+<<<<<<< Updated upstream
         // The read waits out a loaded Mac's acpmux (`AcpmuxHost.readyCloudCredentialConnections`, cmux#66059).
+=======
+>>>>>>> Stashed changes
         let choice = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: !ready.isEmpty).choice
         return (choice, Set(ready))
     }

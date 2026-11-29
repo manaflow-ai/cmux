@@ -20,6 +20,7 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         return NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:])
     }
+<<<<<<< Updated upstream
 }
 
 /// Favicon PNGs, each `NSImage` encoded once. The favicon loader hands back the same image for a
@@ -37,6 +38,8 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
         encoded.setObject(data as NSData, forKey: image)
         return data
     }
+=======
+>>>>>>> Stashed changes
 }
 
 /// The App's side of the reply link requests (``AgentPaneReplyRequest``): the settings, the

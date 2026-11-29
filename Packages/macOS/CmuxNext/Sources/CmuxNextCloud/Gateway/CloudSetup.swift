@@ -675,12 +675,17 @@ public final class CloudSetup {
         await waitUntilServed(family: family, claude: nil)
     }
 
+<<<<<<< Updated upstream
     private func waitUntilServed(family: String, claude: ClaudeSetupWait?, failuresSeen: Int? = nil) async -> Bool {
+=======
+    private func waitUntilServed(family: String, claude: ClaudeSetupWait?) async -> Bool {
+>>>>>>> Stashed changes
         guard let read, !Task.isCancelled, claude == nil || claude?.account == accountScope?() else { return false }
         if claude?.signedInMachine != nil { return true }
         let seen = changes
         if await routed(read()).serves(family) == true { return true }
         if await gatewayServes(family) { return true }
+<<<<<<< Updated upstream
         // The sign-in this set up started ended without a connection: nothing more to wait for.
         if let failuresSeen, (failures[family]?.count ?? 0) != failuresSeen { return false }
         if changes == seen { await nextChange() }
@@ -702,6 +707,10 @@ public final class CloudSetup {
     public func signInFailed(_ code: String, family: String) {
         failures[family] = ((failures[family]?.count ?? 0) + 1, code)
         connectionsChanged()
+=======
+        if changes == seen { await nextChange() }
+        return await waitUntilServed(family: family, claude: claude)
+>>>>>>> Stashed changes
     }
 
     /// Parks until the next ``connectionsChanged()`` or the waiting task's cancel.
@@ -718,6 +727,7 @@ public final class CloudSetup {
 
     /// Runs the card's `action`, then waits for a connection serving `family` (``waitUntilServed(family:)``).
     public func setUp(_ action: Action, family: String, machine: String? = nil, environment: String? = nil) async -> SetupCompletion? {
+<<<<<<< Updated upstream
         try? await setUpResult(action, family: family, machine: machine, environment: environment).get()
     }
 
@@ -734,11 +744,23 @@ public final class CloudSetup {
         defer { claudeSetups[id] = nil }
         // Set only when this set up starts the family's sign-in in place: only that sign-in's failure ends it.
         var failuresSeen: Int?
+=======
+        let id = UUID()
+        let account = accountScope?()
+        if family == "claude", let ready = await readyClaudeMachines(machine: machine, environment: environment).first {
+            return SetupCompletion(machine: ready, usesMachineLogin: true, environment: environment, bindsEnvironment: true)
+        }
+        guard !Task.isCancelled, account == accountScope?() else { return nil }
+        let claude = family == "claude" ? ClaudeSetupWait(machine: machine, account: account, environment: environment) : nil
+        claudeSetups[id] = claude
+        defer { claudeSetups[id] = nil }
+>>>>>>> Stashed changes
         if let run {
             await run(action, family, machine)
         } else {
             let unscoped = machine == nil && environment == nil
             let oneClick = (action == .setUpClaude && family == "claude") || (action == .connectChatGPT && family == "codex")
+<<<<<<< Updated upstream
             let before = failures[family]?.count ?? 0
             let started = unscoped && oneClick ? await connectInPlace?(action) == true : false
             if started { failuresSeen = before }
@@ -752,5 +774,15 @@ public final class CloudSetup {
         }
         let signedIn = claude?.signedInMachine
         return .success(SetupCompletion(machine: signedIn ?? machine, usesMachineLogin: signedIn != nil, environment: environment, bindsEnvironment: true))
+=======
+            let started = unscoped && oneClick ? await connectInPlace?(action) == true : false
+            guard !Task.isCancelled, account == accountScope?() else { return nil }
+            if !started { openConnectionSettings?(family, machine, true, environment, nil) }
+        }
+        connectionsChanged()
+        guard await waitUntilServed(family: family, claude: claude), !Task.isCancelled, account == accountScope?() else { return nil }
+        let signedIn = claude?.signedInMachine
+        return SetupCompletion(machine: signedIn ?? machine, usesMachineLogin: signedIn != nil, environment: environment, bindsEnvironment: true)
+>>>>>>> Stashed changes
     }
 }

@@ -13,7 +13,11 @@ run-name: ${{ inputs.signin_pubkey != '' && format('DEV sign-in session {0}', in
 # proof-staging runs in cmux-next-vm-image-dev (the staging agent account) and proof-prod in
 # cmux-next-cloud-journey (the production agent account). Each writes its pair to a 0600 file that an
 # always() step removes; no secret passes between jobs. The verdict job passes only when both pass. build
+<<<<<<< Updated upstream
 # picks the staging half's app: published pins one NEXT DEV release zip (its sha256, downloaded in the
+=======
+# picks the staging half's app: published pins one NEXT DEV release asset (id and sha256, resolved in the
+>>>>>>> Stashed changes
 # first job, no secret); tagged builds this commit in proof-staging. The production half always runs the
 # published, signed cmux NIGHTLY: production refuses a dev build's space (403 build_space.not_allowed,
 # #55002), so a dev build can no longer reach it. Manual dispatch on feat-cmux-next only.
@@ -273,6 +277,7 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/published"
           mkdir -p "$dir"
+<<<<<<< Updated upstream
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/cmux-next-dev/cmux-NEXT-DEV.zip"
           # cmux-next-dev-daily.yml republishes the zip with --clobber every few minutes, so one read
           # can meet the moment the asset is gone (404) or a cut-off body: read it again, up to 5 times.
@@ -289,6 +294,31 @@ jobs:
             sleep $((attempt * 10))
           done
           sha="$(sha256sum "$dir/app.zip" | cut -d' ' -f1)"
+=======
+          # A republish can replace the asset between this read and its download: read it again, up to 3 times.
+          for attempt in 1 2 3; do
+            row="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/cmux-next-dev" \
+              --jq '[.assets[] | select(.name == "cmux-NEXT-DEV.zip")][0] | "\(.id) \(.digest // "")"')"
+            id="${row%% *}"
+            digest="${row#* }"
+            case "$id" in ''|null|*[!0-9]*) echo "::error::the cmux-next-dev release has no cmux-NEXT-DEV.zip"; exit 1;; esac
+            sha="${digest#sha256:}"
+            case "$sha" in *[!0-9a-f]*|'') echo "::error::the release asset has no sha256 digest to pin"; exit 1;; esac
+            if [ "${#sha}" -ne 64 ]; then echo "::error::the release asset digest is not a sha256"; exit 1; fi
+            rm -f "$dir/app.zip"
+            if curl -fsSL --retry 3 -o "$dir/app.zip" \
+                 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+                 "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$id" \
+               && echo "$sha  $dir/app.zip" | sha256sum -c -; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::cmux-NEXT-DEV.zip asset $id could not be downloaded at its pinned sha256 after 3 reads"; exit 1
+            fi
+            echo "asset $id was replaced or unreadable; reading the release again ($attempt/3)"
+          done
+          echo "asset_id=$id" >> "$GITHUB_OUTPUT"
+>>>>>>> Stashed changes
           echo "asset_sha256=$sha" >> "$GITHUB_OUTPUT"
           echo "Pinned cmux-NEXT-DEV.zip sha256:$sha" >> "$GITHUB_STEP_SUMMARY"
 
@@ -404,8 +434,14 @@ jobs:
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
+<<<<<<< Updated upstream
           # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+=======
+          # One job per 3 GiB of a memory-capped pool slot: -j at every host thread SIGKILLed rustc (job 140983092431).
+          CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(bash "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh" 2>/dev/null || true)}"
+          if [[ -n "$CARGO_BUILD_JOBS" ]]; then export CARGO_BUILD_JOBS; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; else unset CARGO_BUILD_JOBS; fi
+>>>>>>> Stashed changes
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
@@ -991,7 +1027,11 @@ jobs:
           [ "$PROJECTION_KINDS" = true ] && projection+=(--projection-kinds)
           python3 -I scripts/cmux-next/cloud-chat-matrix.py --app "$CMUX_PROOF_APP" --tag "cwm-$GITHUB_RUN_ID-staging" --only "$MATRIX_ONLY" \
             --agents "$PROOF_AGENT" --cloud-backend staging --expected-api-origin https://cloud-api-staging.cmux.dev \
+<<<<<<< Updated upstream
             --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --out "$out" ${projection[@]+"${projection[@]}"} || status=$?
+=======
+            --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --out "$out" "${projection[@]}" || status=$?
+>>>>>>> Stashed changes
           [ -s "$out/matrix.md" ] && cat "$out/matrix.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
@@ -1243,7 +1283,11 @@ jobs:
           [ "$PROJECTION_KINDS" = true ] && projection+=(--projection-kinds)
           python3 -I scripts/cmux-next/cloud-chat-matrix.py --app "$CMUX_PROOF_APP" --tag "cwm-$GITHUB_RUN_ID-prod" --only "$MATRIX_ONLY" \
             --agents "$PROOF_AGENT" --cloud-backend prod --expected-api-origin https://cloud-api.cmux.dev \
+<<<<<<< Updated upstream
             --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --out "$out" ${projection[@]+"${projection[@]}"} || status=$?
+=======
+            --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --out "$out" "${projection[@]}" || status=$?
+>>>>>>> Stashed changes
           [ -s "$out/matrix.md" ] && cat "$out/matrix.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 

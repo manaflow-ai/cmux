@@ -24,10 +24,13 @@ on:
       - feat-cmux-next
     paths:
       - "cmux-tui/crates/cmux-rd-host/Cargo.toml"
+<<<<<<< Updated upstream
       # A change to this file re-runs the tag job too, so a release whose tag
       # step failed is made again by fixing the step (a version already tagged
       # does nothing).
       - ".github/workflows/cmux-rd-release.yml"
+=======
+>>>>>>> Stashed changes
   workflow_dispatch:
     inputs:
       tag:
@@ -53,8 +56,12 @@ jobs:
   tag:
     name: release tag
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+<<<<<<< Updated upstream
     # A dry REST hour can take up to an hour to refill (see the tag step).
     timeout-minutes: 75
+=======
+    timeout-minutes: 10
+>>>>>>> Stashed changes
     permissions:
       contents: write
     outputs:
@@ -81,6 +88,7 @@ jobs:
           fi
           version="$(python3 cmux-tui/crates/cmux-rd-host/scripts/release.py version)"
           tag="cmux-rd-v$version"
+<<<<<<< Updated upstream
           # Look up over git: ls-remote fails loudly, where a swallowed REST 403
           # read as "missing". Create over REST: a git push of the tag is refused
           # for the default token ("`workflows` scope may be required", v0.2.10's
@@ -129,6 +137,13 @@ jobs:
           if [[ -z "$made" ]]; then
             echo "::error::could not create $tag"; exit 1
           fi
+=======
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "$tag exists; nothing to release"
+            echo "tag=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
+>>>>>>> Stashed changes
           echo "made $tag at $GITHUB_SHA"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
@@ -265,7 +280,11 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # frozen-label: holds signing material
+<<<<<<< Updated upstream
     timeout-minutes: 90
+=======
+    timeout-minutes: 30
+>>>>>>> Stashed changes
     permissions:
       contents: write
       id-token: write

@@ -444,10 +444,13 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// motion, and the page waits at the size it rests at instead of laying out at every frame's size
     /// (``CEFTabContentView/paneMotionWillRest(sizeChange:)``). True from the spring's start to its landing or first retarget.
     var pageRestHold = false
+<<<<<<< Updated upstream
     /// The sidebar's slide (``ContentAreaMotionHosting``) found this page at rest, with `DesignSettings.sideSlidePageHold`
     /// on: the page keeps the size it had when the slide began and lays out once at the landing
     /// (``holdPageForContentAreaMotion()``, ``paneMotionDidSettle()``). True from the slide's first layout to its landing.
     var pageSlideHold = false
+=======
+>>>>>>> Stashed changes
     /// The size the page took ahead of its pane's next layout commit, on an engine with no resize fence
     /// (`CEFTabContentView+PaneCommit`); nil otherwise. The page holds it (``heldPageSize``) until this view takes a
     /// new size (the commit showed), the change goes, or its wait lets it go.

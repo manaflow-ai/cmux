@@ -26,6 +26,7 @@ public nonisolated struct ChromiumInternalURL: Sendable, Equatable {
         self.url = url
     }
 
+<<<<<<< Updated upstream
     /// Whether `url` is a page only a Chromium tab can show. The rule is Rust's (cmux-browser-rules
     /// `link_routes.rs`, over BrowserLinkRulesFFI).
     public static func needsChromium(_ url: URL) -> Bool {
@@ -36,5 +37,10 @@ public nonisolated struct ChromiumInternalURL: Sendable, Equatable {
     /// `chrome://` page, the New Tab page included, still goes to a Chromium tab.
     static func needsChromium(_ url: URL, answer: Any?) -> Bool {
         (answer as? Bool) ?? url.scheme.map { chromiumSchemes.contains($0.lowercased()) } ?? false
+=======
+    /// Whether `url` is a page only a Chromium tab can show.
+    public static func needsChromium(_ url: URL) -> Bool {
+        url.scheme.map { chromiumSchemes.contains($0.lowercased()) } ?? false
+>>>>>>> Stashed changes
     }
 }

@@ -137,6 +137,7 @@ extension LiveCoordinator {
         session.acpmux.onWatchEvent = { [weak self, weak session] event in
             guard let session else { return }
             let hub = session.acpmux
+<<<<<<< Updated upstream
             // The chats are ready the moment the list is in, which is before `bind` returns (it
             // still seeds the pending prompts): a failure the bind before left says nothing from
             // here on, not only once this bind returns (#46669's follow made that gap a read).
@@ -144,6 +145,8 @@ extension LiveCoordinator {
                 session.chatsError = nil
                 self?.phaseChanged(session)
             }
+=======
+>>>>>>> Stashed changes
             session.feed.handle(event, sessions: hub.sessions)
             // One chat's event updates that chat's entries; only a whole list rebuilds them. Each
             // event used to rebuild both maps over every chat on the main actor (about 30,000
@@ -1151,6 +1154,7 @@ extension LiveCoordinator {
         return listed != built
     }
 
+<<<<<<< Updated upstream
     /// The Mac sent its workspaces: a "didn't send its workspaces" left by the deadline on a slow
     /// first load no longer stands, so Diagnostics drops it with no Retry (Leo, 2026-11-27: "An error
     /// set by a timeout clears when the next good data arrives").
@@ -1160,6 +1164,8 @@ extension LiveCoordinator {
         updateDiagnostics(session)
     }
 
+=======
+>>>>>>> Stashed changes
     private func apply(_ tree: DaemonTree, session: MacSession) {
         let macID = session.macID
         guard sessions[macID] === session else { return }
@@ -1184,7 +1190,10 @@ extension LiveCoordinator {
         }
         store.replaceWorkspaces(macID: macID, with: tree.workspaces)
         store.handleMacData(.received(count: tree.workspaces.count), macID: macID)
+<<<<<<< Updated upstream
         workspacesArrived(session)
+=======
+>>>>>>> Stashed changes
         // Rows of tabs and workspaces closed on the Mac or on this phone leave the Feed.
         feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: macID)
         session.fedData = true
@@ -1268,9 +1277,12 @@ extension LiveCoordinator {
         // A closed (idle) link cannot reattach: its terminals say so until it opens again.
         // Not while the team is still starting (a cold launch before its first list):
         // nothing has dialed yet, so nothing has failed.
+<<<<<<< Updated upstream
         // The link's own phase is the source ``AppStore/macPresence(_:)`` is built from, so it is
         // read here directly: a presence read can trail the phase and hold the tabs "online"
         // through a drop, which leaves them unattached when the link returns.
+=======
+>>>>>>> Stashed changes
         let offline = LinkOutageClock.terminalsOffline(phase, down: down, teamStarted: registeredTeamID != nil)
         session.terminalsOffline = offline
         session.terminals.removeAll { $0.session == nil }

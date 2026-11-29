@@ -67,6 +67,7 @@ public struct TerminalDockVisibility: Equatable, Sendable {
         self.tuck = tuck
     }
 
+<<<<<<< Updated upstream
     /// Only over a docked soft keyboard: tapping the terminal raises the
     /// keyboard and the row with it. While the composer is in use the row
     /// tucks away (`ComposerTuck`), unless the harness asks a question.
@@ -76,6 +77,11 @@ public struct TerminalDockVisibility: Equatable, Sendable {
 
     /// Whether the harness's status rows tuck under the composer.
     public var tucksHarnessRows: Bool { tuck.tucksChrome && composerInUse && !harnessPrompt && !chromeHidden && composerPresented }
+=======
+    /// Only over a docked soft keyboard: tapping the terminal or the
+    /// composer raises the keyboard and the row with it.
+    public var showsKeyRow: Bool { !chromeHidden && softKeyboard == .shown }
+>>>>>>> Stashed changes
     public var showsComposer: Bool { !chromeHidden && composerPresented }
 
     /// A will-show or will-change-frame notification's end frame height (pt

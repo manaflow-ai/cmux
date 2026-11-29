@@ -42,5 +42,9 @@ extension SidebarModel {
     public static func topItems(chief: ChiefSidebar = .shared) -> [SidebarTransientItem] {
         SidebarTransientItem.nav(DesignSettings.shared.sidebarSections.nav)
             + [DesignSettings.shared.homeChannelsEnabled && !HomeDock.classic ? SidebarTransientItem.channels : nil].compactMap(\.self)
+<<<<<<< Updated upstream
+=======
+            + chief.rows()
+>>>>>>> Stashed changes
     }
 }
