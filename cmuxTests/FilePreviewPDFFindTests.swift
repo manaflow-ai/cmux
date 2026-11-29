@@ -9,19 +9,15 @@ import Testing
 #endif
 
 /// Coverage for find in the PDF file preview: the app-level find dispatch must
-/// reach a focused FilePreviewPanel in PDF mode, highlight every match, and
-/// step through them with wrap-around.
+/// reach a focused FilePreviewPanel in PDF mode, highlight every match,
+/// step through them with wrap-around, and recount after the PDF reloads.
 @MainActor
 @Suite("File preview PDF find", .serialized)
 struct FilePreviewPDFFindTests {
     @Test
     func findRoutesToFocusedPDFPreviewAndWrapsThroughMatches() throws {
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        textView.string = "Needle one\nplain line\nneedle two\n"
-        let pdfData = textView.dataWithPDF(inside: textView.bounds)
-        let fileURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension("pdf")
+        let pdfData = Self.pdfData("Needle one\nplain line\nneedle two\n")
+        let fileURL = Self.temporaryPDFURL()
         try pdfData.write(to: fileURL)
         defer { try? FileManager.default.removeItem(at: fileURL) }
         let manager = TabManager()
@@ -58,5 +54,59 @@ struct FilePreviewPDFFindTests {
         manager.hideFind()
         #expect(!manager.isFindVisible)
         #expect(pdfView.highlightedSelections?.isEmpty ?? true, "Hiding find must clear match highlights")
+    }
+
+    @Test
+    func reloadedDocumentReplacesStaleMatchesWithoutMovingViewport() async throws {
+        let fileURL = Self.temporaryPDFURL()
+        try Self.pdfData("Needle one\nplain line\nneedle two\n").write(to: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let panel = FilePreviewPanel(workspaceId: UUID(), filePath: fileURL.path, startFileWatcher: false)
+        defer { panel.close() }
+        let container = FilePreviewPDFContainerView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        defer { container.close() }
+        container.setPanel(panel)
+        let pdfView = try #require(Mirror(reflecting: container).descendant("pdfView") as? PDFView)
+        await Self.waitForNewDocument(in: pdfView) { container.setURL(fileURL, revision: 0) }
+        panel.startPDFFind()
+        let searchState = try #require(panel.pdfSearchState)
+        searchState.needle = "needle"
+        #expect(searchState.total == 2)
+
+        try Self.pdfData("one needle left\n").write(to: fileURL)
+        await Self.waitForNewDocument(in: pdfView) { container.setURL(fileURL, revision: 1) }
+
+        let document = try #require(pdfView.document)
+        #expect(searchState.total == 1, "A reload must recount matches in the new document")
+        let highlights = pdfView.highlightedSelections ?? []
+        #expect(highlights.count == 1)
+        #expect(
+            highlights.allSatisfy { $0.pages.allSatisfy { $0.document === document } },
+            "Highlights must not point into the replaced document"
+        )
+        #expect(searchState.selected == nil, "A reload must not jump the restored viewport to a match")
+    }
+
+    private static func pdfData(_ text: String) -> Data {
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        textView.string = text
+        return textView.dataWithPDF(inside: textView.bounds)
+    }
+
+    private static func temporaryPDFURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("pdf")
+    }
+
+    /// Runs `action` and returns once the PDF view shows a different, non-nil document.
+    private static func waitForNewDocument(in pdfView: PDFView, perform action: () -> Void) async {
+        let previous = pdfView.document
+        let changes = NotificationCenter.default.notifications(named: .PDFViewDocumentChanged, object: pdfView)
+        action()
+        if let document = pdfView.document, document !== previous { return }
+        for await _ in changes {
+            if let document = pdfView.document, document !== previous { return }
+        }
     }
 }
