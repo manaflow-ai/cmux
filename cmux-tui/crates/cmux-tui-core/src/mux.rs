@@ -108,6 +108,7 @@ pub(crate) mod sizing_fast_path;
 use client_sizing_state::AppliedClientSize;
 use client_sizing_state::ClientResizeRequest;
 pub(crate) use client_sizing_state::ClientSizeRollback;
+pub(crate) use client_sizing_state::ClientSizeUpdate;
 pub(crate) use client_sizing_state::ClientSizingIdentity;
 use client_sizing_state::ClientSizingRollbackToken;
 use client_sizing_state::ClientSizingState;
@@ -927,11 +928,11 @@ pub struct Mux {
     pub(crate) workspace_delta: crate::server::list_workspaces_delta::WorkspaceDelta,
     /// Guarded chat moves (`agent-transfer-v1`, server/agent_transfer.rs).
     #[cfg(unix)]
-    pub(crate) agent_transfers: crate::server::agent_transfer::AgentTransfers,
+    pub(crate) agent_transfers: crate::agent_transfer_state::AgentTransfers,
     /// A Cloud machine's agents' requests for files of the person's Mac
     /// (`access-request-v1`, server/agent_transfer/access_requests.rs).
     #[cfg(unix)]
-    pub(crate) access_requests: crate::server::agent_transfer::access_requests::AccessRequests,
+    pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
     pub(crate) activity: crate::server::activity::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,

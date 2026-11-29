@@ -71,6 +71,26 @@ if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
   echo "UPL nightly commit $short is $commit"
 fi
 
+# A fleet step source is a partial clone of a bundle the step removes after checkout, with no origin: any later
+# fetch then lazy-fetches the objects the filter left out (a thin pack's bases) from that bundle and dies
+# ("could not fetch ... from promisor remote", step 0a796e7a). Point a promisor that is gone at the public repository.
+promisor="$(git -C "$root" config --get extensions.partialclone 2>/dev/null || true)"
+if [[ -n "$promisor" ]]; then
+  purl="$(git -C "$root" config --get "remote.$promisor.url" 2>/dev/null || true)"
+  if [[ -z "$purl" && ! -e "$promisor" ]] || [[ -n "$purl" && "$purl" != *://* && ! -e "$purl" ]]; then
+    gone="${purl:-$promisor}"
+    if [[ -z "$purl" ]]; then # the partial clone names the bundle path itself, not a remote
+      filter="$(git -C "$root" config --get remote.origin.partialclonefilter 2>/dev/null || echo blob:none)"
+      git -C "$root" config extensions.partialclone upl-public
+      git -C "$root" config remote.upl-public.promisor true
+      git -C "$root" config remote.upl-public.partialclonefilter "$filter"
+      promisor=upl-public
+    fi
+    git -C "$root" config "remote.$promisor.url" https://github.com/manaflow-ai/cmux.git
+    echo "UPL promisor $gone is gone: lazy fetches go to the public repository"
+  fi
+fi
+
 # The plan against NIGHTLY: what the look will do, and whether a swap carries its build.
 for sha in "$commit" "$head"; do
   git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$root" fetch -q --no-tags origin "$sha" \
