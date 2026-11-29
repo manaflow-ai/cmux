@@ -21,6 +21,18 @@
    "shot": false
   },
   {
+   "title": "Activate the app (captures launch with CMUX_NEXT_NO_ACTIVATE=1 and the palette panel hides on deactivate)",
+   "rpc": {
+    "method": "debug.text_field",
+    "params": {
+     "key": true,
+     "blur": true
+    }
+   },
+   "wait": 0.6,
+   "shot": false
+  },
+  {
    "title": "Warm the palette panel (created on first open; the recorder lists this app's windows at its start)",
    "rpc": {
     "method": "debug.key",
