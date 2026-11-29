@@ -376,6 +376,39 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(output.read_text(), "skip=true\n")
 
+    def test_the_writer_read_retries_a_transient_error_but_not_a_refusal(self):
+        script = ROOT / "scripts/ci/nightly-steps/publish-final-gate.sh"
+
+        def run(fake_gh: str):
+            with tempfile.TemporaryDirectory() as temp:
+                bin_dir = Path(temp) / "bin"
+                bin_dir.mkdir()
+                gh = bin_dir / "gh"
+                gh.write_text("#!/usr/bin/env bash\n" + fake_gh.replace("@T", temp))
+                gh.chmod(0o755)
+                env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", TRACK="nightly-next", WRITER_TOKEN="t",
+                           RUNNER_TEMP=temp, GITHUB_REPOSITORY="o/r", GITHUB_OUTPUT=str(Path(temp) / "out"),
+                           GITHUB_STEP_SUMMARY=str(Path(temp) / "sum"), SOURCE="own", NIGHTLY_BUILD="1",
+                           BUILD_SHA="abc", WRITER_READ_BACKOFF_SECONDS="0 0")
+                result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+                out = Path(temp) / "out"
+                calls = Path(temp) / "calls"
+                return result, out.read_text() if out.exists() else "", len(calls.read_text().split()) if calls.exists() else 0
+
+        # Two TLS timeouts, then the value "linux": the read recovers and the gate stands down for the writer.
+        result, out, calls = run('echo x >> @T/calls\nif [ "$(wc -w < @T/calls)" -le 2 ]; then echo "net/http: TLS handshake timeout" >&2; exit 1; fi\necho linux\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, 3)
+        self.assertNotIn("unreadable", out)
+        # Always timing out: refused as unreadable once the bound (three reads) is spent.
+        result, out, calls = run('echo x >> @T/calls; echo "net/http: TLS handshake timeout" >&2; exit 1\n')
+        self.assertIn("unreadable", out)
+        self.assertEqual(calls, 3)
+        # A 403 is an answer, not a flake: refused at once, with no second read.
+        result, out, calls = run('echo x >> @T/calls; echo "HTTP 403" >&2; exit 1\n')
+        self.assertIn("unreadable", out)
+        self.assertEqual(calls, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
