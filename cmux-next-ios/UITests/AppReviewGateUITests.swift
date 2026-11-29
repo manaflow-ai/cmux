@@ -98,20 +98,26 @@ final class AppReviewGateUITests: XCTestCase {
         var seen: [String] = []
         for step in 0..<10 {
             if app.tabBars.firstMatch.exists { break }
+            // Each tap pushes the next page; the tapped page's controls stay in the tree while it
+            // slides out, so wait for them to leave before looking again (a second tap on the
+            // intro's Continue mid-push found nothing and failed the gate).
             if app.buttons["setup.intro.continue"].exists {
                 seen.append("intro")
                 capture("onboarding-\(step)-intro", app)
                 app.buttons["setup.intro.continue"].tap()
+                _ = app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5)
             } else if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
                 seen.append("team")
                 capture("onboarding-\(step)-team", app)
                 app.buttons["Manaflow"].tap()
+                _ = app.scrollViews["setup.teams.choose"].waitForNonExistence(timeout: 5)
             } else if app.buttons["setup.pair-mac.cta"].exists {
                 seen.append("pair-mac")
                 capture("onboarding-\(step)-pair-mac", app)
                 XCTAssertEqual(app.buttons["setup.pair-mac.cta"].label, "Not now",
                                "with no Mac online, Connect your Mac must offer Not now")
                 app.buttons["setup.pair-mac.cta"].tap()
+                _ = app.buttons["setup.pair-mac.cta"].waitForNonExistence(timeout: 5)
             } else if app.buttons["Not now"].exists {
                 seen.append("notifications")
                 capture("onboarding-\(step)-notifications", app)
