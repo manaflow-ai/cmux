@@ -70,7 +70,7 @@ impl Hub {
     /// a host started read the whole log once per read (three for a local chat: 1.48x the 1M
     /// chat's restart peak RSS at 1G, against 1.12x for the next restart, which resumed).
     pub(super) fn save_checkpoint_now(&self, session: &Session, incarnation: &str) {
-        if session.meta().fork_seq.is_some() {
+        if session.read_meta(|m| m.fork_seq).is_some() {
             return;
         }
         self.catch_up(session);
@@ -112,7 +112,7 @@ impl Hub {
         // A log this short folds whole in milliseconds.
         const FROM_RECORDS: u64 = 10_000;
         static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        if session.meta().fork_seq.is_some()
+        if session.read_meta(|m| m.fork_seq).is_some()
             || session.seq.load(Ordering::SeqCst) < FROM_RECORDS
             || Self::host_record_live(&session.id)
         {
