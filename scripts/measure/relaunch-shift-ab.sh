@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The relaunch-after-update shift bench, before and after, on one Mac in one fleet step. Two separate relaunch-shift.sh
-# steps landed on different Macs (cmuxs-Mac-mini vs cmux-austin-mini-0, 2026-11-29), and the strictly pinned retry
+# steps landed on different Macs (2026-11-29), and the strictly pinned retry
 # failed after 14 h when its Mac paused claims, so a before/after pair could not be compared. Leo, 2026-11-28: "first
 # frame is good, second frame ruins it, then the settled frame is the same as the first frame so you shouldnt have
 # torn down during second frame."
