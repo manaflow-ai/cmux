@@ -441,6 +441,9 @@ pub struct OutboxState {
     /// (`server/outbox.rs` `redeliver_open`): the next link goes on after it, so none waits
     /// behind the others for good.
     pub(crate) redelivered_to: StdMutex<HashMap<String, (u64, String)>>,
+    /// Until when a send's name check skips the team hub's address book, after a read of it did
+    /// not answer in time (`server/send_check.rs` `read_book`).
+    pub(crate) book_quiet_until: StdMutex<Option<tokio::time::Instant>>,
     /// [`Self::unsettled`]'s last count: what `status` shows while a writer holds the book.
     unsettled_seen: std::sync::atomic::AtomicUsize,
     /// [`Self::stats`]'s last answer, for while a writer holds the book.
