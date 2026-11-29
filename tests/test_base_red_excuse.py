@@ -19392,7 +19392,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
             # (#57443) and the pause-policy A/B on staging (#54833).
-            "ios-launch-tti-hosted.yml", "pause-ab.yml"),
+            "ios-launch-tti-hosted.yml", "pause-ab.yml",
+            # The Cloud VM image canary (#65993): bakes and boots a PR's guest payload; a red reads the image.
+            "cloud-vm-image-canary.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "classic-frozen-guard.yml", "labels-sync.yml",
             "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",
