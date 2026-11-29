@@ -22,6 +22,8 @@ const CATEGORIES = [
   "disabled-by-default-cc.debug.scheduler",
   "blink.animations",
   "renderer.scheduler",
+  // TRACE_CATS=a,b: more categories (e.g. disabled-by-default-devtools.timeline.invalidationTracking, why each paint ran).
+  ...(process.env.TRACE_CATS ? process.env.TRACE_CATS.split(",") : []),
 ];
 
 type TraceEvent = {
@@ -33,7 +35,11 @@ type TraceEvent = {
   ts: number;
   dur?: number;
   tdur?: number;
-  args?: { name?: string; data?: Record<string, unknown>; [key: string]: unknown };
+  args?: {
+    name?: string;
+    data?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
 };
 
 /// Traces `seconds` of the whole browser through `cdp` (Browser.newBrowserCDPSession) and returns a summary.
@@ -101,7 +107,11 @@ export function summarize(events: TraceEvent[], seconds: number): string {
   }
   for (const event of events) {
     if (!renderers.has(event.pid)) continue;
-    const row = perRenderer.get(event.pid) ?? { mainFrames: 0, draws: 0, names: new Map<string, number>() };
+    const row = perRenderer.get(event.pid) ?? {
+      mainFrames: 0,
+      draws: 0,
+      names: new Map<string, number>(),
+    };
     perRenderer.set(event.pid, row);
     const thread = threadOf(event);
     if (event.name === "DrawFrame") row.draws += 1;

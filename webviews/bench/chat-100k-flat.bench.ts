@@ -49,6 +49,11 @@
 // it; `resize cpu ms` is the renderer main thread's time over that second (the layout and the drawn rows' measures).
 // The fixture's turns are plain prose (no code blocks), so the pane's highlighter, which runs on the main thread on an
 // http: page and in a worker on cmux-page:, does no work here.
+// Streaming experiments (the shown page, first streaming window): TRACE_STREAM=DIR writes a browser-wide trace of it
+// (TRACE_CATS=a,b adds trace categories), PROFILE_EMPTY=1 profiles empty xN beside the grown launch (with PROFILE),
+// BENCH_ALLOC=DIR writes a sampling heap profile, BENCH_PROBE=1 prints rows mounted against rows shown, nodes and
+// animations, BENCH_PROBE_RESET=EXPR runs as the window starts and BENCH_PROBE_JS=FILE after it, and BENCH_CSS=TEXT
+// adds a style sheet to every page. BENCH_FLAT_FRAMES=0 runs without `cmux.acpmux.flatStreamFrames` (pinnedLiveLine.ts).
 //   bun bench/chat-100k-flat.bench.ts [rows=100000] [chats=20]
 // Linux only (it reads /proc).
 import fs from "node:fs";
@@ -266,7 +271,12 @@ try {
   await build({
     configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
     // HEAP_RETAINERS: names as written, so a holder reads as its source's (the minified build's are two letters).
-    build: { outDir: out, emptyOutDir: true, sourcemap: PAINT, ...(HEAP_RETAINERS ? { minify: false } : {}) },
+    build: {
+      outDir: out,
+      emptyOutDir: true,
+      sourcemap: PAINT,
+      ...(HEAP_RETAINERS ? { minify: false } : {}),
+    },
     logLevel: "error",
   });
   // The paint windows name the sites that ask for frames by their source (the build's maps; PAINT above).
@@ -460,8 +470,14 @@ try {
       } catch {
         return;
       }
-      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
-      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => true,
+      });
     });
     // The prompt rail's list marked kept (ThreadMinimap.tsx, off by default): BENCH_RAIL_KEPT=0 measures without it.
     if (process.env.BENCH_RAIL_KEPT !== "0")
@@ -478,6 +494,25 @@ try {
           localStorage.setItem("cmux.acpmux.hiddenComposerClaim", "1");
         } catch {}
       });
+    // Each chase frame reads the document's animations, not the thread subtree's (pinnedLiveLine.ts, off by default):
+    // BENCH_FLAT_FRAMES=0 measures without it.
+    if (process.env.BENCH_FLAT_FRAMES !== "0")
+      await context.addInitScript(() => {
+        try {
+          localStorage.setItem("cmux.acpmux.flatStreamFrames", "1");
+        } catch {}
+      });
+    // BENCH_CSS=RULES: a style sheet each page takes before its first paint (an experiment on what the pages draw).
+    if (process.env.BENCH_CSS)
+      await context.addInitScript((css: string) => {
+        const add = () => {
+          const style = document.createElement("style");
+          style.textContent = css;
+          document.head.append(style);
+        };
+        if (document.head) add();
+        else document.addEventListener("DOMContentLoaded", add, { once: true });
+      }, process.env.BENCH_CSS);
     // BENCH_FOCUS_LOG=1: each focus a hidden document takes (a rebuilt one's composer kept the caret blinking), with
     // the stack that took it, printed as `FOCUS` lines (bundle positions mapped back to source when PAINT built maps).
     if (process.env.BENCH_FOCUS_LOG === "1")
@@ -1257,6 +1292,23 @@ try {
           await shownCdp.send("Profiler.enable");
           await shownCdp.send("Profiler.start");
         }
+        // BENCH_ALLOC=DIR: a sampling heap profile (what the page allocates, by stack) of the first streaming window.
+        const allocDir = process.env.BENCH_ALLOC && round === 0 ? process.env.BENCH_ALLOC : undefined;
+        if (allocDir) {
+          await shownCdp.send("HeapProfiler.enable");
+          await shownCdp.send("HeapProfiler.startSampling", {
+            samplingInterval: 16384,
+            includeObjectsCollectedByMajorGC: true,
+            includeObjectsCollectedByMinorGC: true,
+          });
+        }
+        // BENCH_PROBE_RESET=EXPR: evaluated in the shown page as the first streaming window starts (zeroes a probe's counters).
+        if (process.env.BENCH_PROBE_RESET && round === 0)
+          await pages.at(-1)!.page.evaluate(process.env.BENCH_PROBE_RESET);
+        // TRACE_STREAM=DIR: a browser-wide trace of the first streaming window (style, layout, paint by name).
+        const streamTraceCdp =
+          process.env.TRACE_STREAM && round === 0 ? await browser.newBrowserCDPSession() : undefined;
+        const stopStreamTrace = streamTraceCdp ? await startIdleTrace(streamTraceCdp) : undefined;
         streamWindows.push(
           await window(STREAM_S, async () => {
             const began = performance.now();
@@ -1280,6 +1332,55 @@ try {
             }
           }),
         );
+        // BENCH_PROBE=1: what the shown page holds once the first streaming window ends (rows mounted, nodes, animations).
+        if (process.env.BENCH_PROBE === "1" && round === 0)
+          console.log(
+            `  ${name}: probe ${JSON.stringify(
+              await pages.at(-1)!.page.evaluate(() => {
+                const thread = document.querySelector(".acpmux-thread");
+                const all = document.getAnimations();
+                const kinds: Record<string, number> = {};
+                for (const a of all) {
+                  const t = (a.effect as KeyframeEffect | null)?.target as Element | null;
+                  const k = `${a.playState}:${(a as CSSAnimation).animationName ?? a.constructor.name}:${t?.className?.toString().split(" ")[0] ?? "?"}`;
+                  kinds[k] = (kinds[k] ?? 0) + 1;
+                }
+                const scroller = thread?.closest(".acpmux-scroll")?.getBoundingClientRect();
+                const shown = [...(thread?.children ?? [])].filter((row) => {
+                  const box = row.getBoundingClientRect();
+                  return scroller && box.height > 0 && box.bottom > scroller.top && box.top < scroller.bottom;
+                }).length;
+                return {
+                  view: scroller ? [Math.round(scroller.width), Math.round(scroller.height)] : undefined,
+                  shown,
+                  rows: thread?.children.length,
+                  threadNodes: thread?.getElementsByTagName("*").length,
+                  nodes: document.getElementsByTagName("*").length,
+                  animations: all.length,
+                  kinds,
+                };
+              }),
+            )}`,
+          );
+        // BENCH_PROBE_JS=FILE: an expression (a page-side experiment) evaluated in the shown page once the first streaming
+        // window ends, its result printed.
+        if (process.env.BENCH_PROBE_JS && round === 0)
+          console.log(
+            `  ${name}: probe_js ${JSON.stringify(await pages.at(-1)!.page.evaluate(fs.readFileSync(process.env.BENCH_PROBE_JS, "utf8")))}`,
+          );
+        if (stopStreamTrace) {
+          fs.mkdirSync(process.env.TRACE_STREAM!, { recursive: true });
+          const file = path.join(process.env.TRACE_STREAM!, `${name}-streaming.trace.json.gz`);
+          console.log(`  ${name}: streaming trace (${file}):\n${await stopStreamTrace(file)}`);
+          await streamTraceCdp!.detach();
+        }
+        if (allocDir) {
+          const { profile: heap } = (await shownCdp.send("HeapProfiler.stopSampling")) as { profile: unknown };
+          fs.mkdirSync(allocDir, { recursive: true });
+          const file = path.join(allocDir, `${name}-streaming.heapprofile`);
+          fs.writeFileSync(file, JSON.stringify(heap));
+          console.log(`chat-100k-flat: allocation profile of ${name} streaming: ${file}`);
+        }
         if (profile && round === 0) {
           const { profile: cpu } = (await shownCdp.send("Profiler.stop")) as {
             profile: unknown;
@@ -1329,7 +1430,11 @@ try {
             profile: {
               nodes: {
                 id: number;
-                callFrame: { functionName: string; url: string; lineNumber: number };
+                callFrame: {
+                  functionName: string;
+                  url: string;
+                  lineNumber: number;
+                };
                 parent?: number;
                 children?: number[];
               }[];
@@ -1401,8 +1506,11 @@ try {
         // class over the empty launch of the same count (heapRetainers.ts).
         try {
           const browserCdp = await browser.newBrowserCDPSession();
-          const events: { ph?: string; pid?: number; args?: { dumps?: { allocators?: Record<string, unknown> } } }[] =
-            [];
+          const events: {
+            ph?: string;
+            pid?: number;
+            args?: { dumps?: { allocators?: Record<string, unknown> } };
+          }[] = [];
           browserCdp.on("Tracing.dataCollected", (event: { value: typeof events }) => events.push(...event.value));
           const complete = new Promise((resolve) => browserCdp.once("Tracing.tracingComplete", resolve));
           await browserCdp.send("Tracing.start", {
@@ -1443,7 +1551,12 @@ try {
         const rowLists = await shownPage.page.evaluate(() => {
           const out: string[] = [];
           const seen = new Set<unknown>();
-          type Fiber = { child?: Fiber; sibling?: Fiber; memoizedProps?: Record<string, unknown>; type?: unknown };
+          type Fiber = {
+            child?: Fiber;
+            sibling?: Fiber;
+            memoizedProps?: Record<string, unknown>;
+            type?: unknown;
+          };
           const nameOf = (type: unknown): string =>
             typeof type === "function"
               ? (type as { displayName?: string; name?: string }).displayName || (type as { name: string }).name
@@ -1645,7 +1758,11 @@ try {
   // chosen: alternating long and empty windows in one launch (a launch is one renderer and V8 isolate, so the two
   // would share a heap and its collections), or a floor on the xN denominator (empty xN idles at 1.7-3.3 %, so a
   // floor that steadied the ratio would sit on the values it compares and hide a real difference).
-  const emptyMany = CASES === "running" ? undefined : await runLaunch(`empty_x${CHATS}`, small, CHATS);
+  // PROFILE_EMPTY=1: profile empty xN too, so its streaming window reads beside the grown one's.
+  const emptyMany =
+    CASES === "running"
+      ? undefined
+      : await runLaunch(`empty_x${CHATS}`, small, CHATS, process.env.PROFILE_EMPTY === "1" ? { profile: PROFILE } : {});
   const many: [string, Launch][] = [];
   if (emptyMany && CASES !== "grown-many")
     many.push([
