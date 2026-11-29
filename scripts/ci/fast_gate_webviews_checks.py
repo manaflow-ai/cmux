@@ -119,6 +119,10 @@ def advisory_class(check: str, lines: list[str]) -> bool:
     return CHECK_CLASSES[check][0] == "lint" or (check == "typecheck" and outside_the_app(lines))
 LINE_REF = re.compile(r"(\S):\d+(?::\d+)?\b")
 TIMING = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
+# check-layers names where a file's raw z-indexes sit (`hatHeader.css: 1 raw z-index, baseline 0 (lines 311)`): an edit
+# above one moves the numbers, so the base's own finding read as the merge's new one (lane/checks-reds-lints-1129's
+# fast gates, 11-29). The count and its file stay the finding; the line list is dropped like a `path:line`.
+LINE_LIST = re.compile(r" \(lines \d+(?:, \d+)*\)$")
 # Vite bundles its config to `node_modules/.vite-temp/vite.config.ts.timestamp-<ms>-<hash>.mjs` on every run, so a
 # config that fails to load prints stack frames that differ between the base's run and the merge's (#46890's fast
 # gate read the base's own `Resources/markdown-viewer` ENOENT as five new findings). The name is kept, the stamp dropped.
@@ -228,11 +232,11 @@ def run_check(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str
 
 
 def key(line: str, root: str = "") -> str:
-    """A line as a finding: stripped, its checkout root, `path:line[:col]` numbers, timings, process ids, Vite's
+    """A line as a finding: stripped, its checkout root, `path:line[:col]` numbers, a check-layers line list, timings, process ids, Vite's
     temp config stamp and a mktemp dir's suffix dropped."""
     text = VITE_TEMP.sub(r".timestamp.\1", PID.sub(r"\1<pid>", unroot(line, root).strip()))
     text = TEMP_DIR.sub(r"\1.<tmp>", text)
-    return TIMING.sub("<time>", LINE_REF.sub(r"\1", text))
+    return TIMING.sub("<time>", LINE_REF.sub(r"\1", LINE_LIST.sub("", text)))
 
 
 def unroot(text: str, root: str) -> str:
