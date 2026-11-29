@@ -217,7 +217,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onCloudSignIn: (@MainActor () async -> Bool)?
     /// The Set up Cloud card's way in, then the wait for a connection serving the family (``CloudSetup/setUp(_:family:)``);
     /// The result binds the retry to its Cloud placement. Nil means the wait ended or Cloud is unavailable.
-    @ObservationIgnored public var onCloudSetUp: (@MainActor (CloudSetup.Action, String, String?, String?) async -> CloudSetup.SetupCompletion?)?
+    @ObservationIgnored public var onCloudSetUp: (@MainActor (CloudSetup.Action, String, String?, String?) async -> Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>)?
     /// Per family a Cloud chat runs, readiness and the reason when disconnected (``CloudSetup/served()``); nil when Cloud is unavailable.
     @ObservationIgnored public var onCloudServed: (@MainActor (String?, String?) async -> CloudSetup.Readiness)?
     /// Opens Settings > Cloud > Cloud models for the picker's Connect (``CloudSetup/connect(family:)``); nil when Cloud is unavailable.
@@ -236,7 +236,7 @@ public final class AgentPaneModel {
             return
         }
         ownsCloudConnectionMachine = { setup.ownsMachine?($0) == true }
-        onCloudSetUp = { await setup.setUp($0, family: $1, machine: $2, environment: $3) }
+        onCloudSetUp = { await setup.setUpResult($0, family: $1, machine: $2, environment: $3) }
         onCloudServed = { await setup.served(machine: $0, environment: $1) }
         onCloudSetupState = { await setup.serving() }
         onCloudConnect = { setup.connect(family: $0, machine: $1, environment: $2, recoverySession: $3) }
@@ -249,12 +249,15 @@ public final class AgentPaneModel {
     /// The empty chat of this pane a `cloud.startChat` named as the one it replaces (``AgentPaneCloudStart/replacesChat``):
     /// its start's `cloud.signIn` and `cloud.setUp` are taken while this pane still shows that chat.
     @ObservationIgnored var cloudStartReplaces: String?
+    /// The Cloud start this pane's page sent, from its run to its end, for a page built again meanwhile
+    /// (``AgentPaneCloudStartResume``): nil when none runs or ended unseen.
+    @ObservationIgnored public internal(set) var cloudStartResume: AgentPaneCloudStartResume?
     /// This pane's browser sign-in while a `cloud.signIn` waits on it; an expired `cloud.signInCancel` cancels it.
     @ObservationIgnored var cloudSignInBrowser: Task<Bool, Never>?
     /// This pane's Set up Cloud wait while a `cloud.setUp` waits on it; `cloud.signInCancel` cancels it.
-    @ObservationIgnored var cloudSetUpWait: Task<CloudSetup.SetupCompletion?, Never>?
+    @ObservationIgnored var cloudSetUpWait: Task<Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>, Never>?
     /// The model picker's set up wait (`cloud.setUp` with no key), apart from the card's ``cloudSetUpWait``.
-    @ObservationIgnored var pickerSetUpWait: Task<CloudSetup.SetupCompletion?, Never>?
+    @ObservationIgnored var pickerSetUpWait: Task<Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>, Never>?
     /// The click a `cloud.signIn` kept once it signed in, for the page's one send again of that start
     /// (``AgentPaneModel/takeCloudSignInGrant(_:)``); `cloud.signInCancel` drops it.
     @ObservationIgnored var cloudSignInGrant: (key: String, generation: Int, until: ContinuousClock.Instant, completion: CloudSetup.SetupCompletion)?
@@ -372,6 +375,10 @@ public final class AgentPaneModel {
     /// A `#turn-<turnId>` link's turn the page has not been handed yet; the
     /// next handshake carries it (`revealTurn`) and clears it.
     @ObservationIgnored public var pendingRevealTurn: String?
+    /// The subagent this tab's page shows, with its chat (``AgentPaneShownSubagent``): every fresh page
+    /// of the tab gets it (`subagentPane`), so a page built again while it shows (a crash, a reload)
+    /// never comes back as the chat. ``pendingRevealTurn`` is one page's.
+    @ObservationIgnored public var shownSubagent: AgentPaneShownSubagent?
     /// What this chat's last page held when it let go (hibernation); the next handshake
     /// carries it (`wake`) and clears it.
     @ObservationIgnored public var pendingWake: AgentPaneWakeState?
@@ -732,7 +739,10 @@ public final class AgentPaneModel {
             // A New Tab page's composer is not the launch's front chat.
             if newTab == nil { AgentPaneLaunchTimings.shared.inputEchoed(at: echoedAt) }
             return AgentPaneReply.success()
-        case .painted(let fromKeptTail, let settled, let copy, let live):
+        case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn):
+            // A context arrives before the lazy screen. Never release or capture the preserved
+            // composer on that empty frame; the page reports again after the screen mounts.
+            if newTab != nil, newTabDrawn == false { return AgentPaneReply.success() }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
             if settled, newTab == nil { AgentPaneLaunchTimings.shared.mark("agent_pane.painted_settled") }
             // The page's own app drew the chat (not the inert saved copy): what the relaunch bench times as
