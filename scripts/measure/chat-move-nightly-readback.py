@@ -95,7 +95,8 @@ def call(cli: str, env: dict, words: list, timeout: float = 660) -> tuple[int, d
 def payload(answer: dict) -> dict:
     """The answer itself, under a `result`/`data` envelope or not."""
     for key in ("result", "data"):
-        if isinstance(answer.get(key), dict) and ("status" in answer[key] or "session_id" in answer[key]):
+        if isinstance(answer.get(key), dict) and ("status" in answer[key] or "chat" in answer[key]
+                                                  or "session_id" in answer[key]):
             return answer[key]
     return answer
 
@@ -115,9 +116,14 @@ def start_chat(cli: str, env: dict, folder: str, out: Path) -> str:
         (out / f"start.{tries}.json").write_text(f"exit {code}\n{text}\n")
         (out / "start.json").write_text(text + "\n")
         body = payload(answer)
-        sid = body.get("session_id") or body.get("sessionId") or body.get("id")
+        # `chat new --json` names its chat `result.chat` (cli/agents/chat_control.rs, action chat.new); run
+        # 46231548372 started a chat on all 53 tries and read none of them, looking only for session_id/id.
+        sid = body.get("chat") or body.get("session_id") or body.get("sessionId") or body.get("id")
         if code == 0 and sid:
             return str(sid)
+        if code == 0 and answer.get("action") == "chat.new":
+            # A chat started and its answer names no id: another try only starts another chat.
+            raise NoChat(f"chat.new answered with no chat id: {text[-500:]}")
         first = first or text
         last = text if tries == 1 else f"try 1: {first[-280:]} | try {tries}: {text[-280:]}"
         time.sleep(3)  # the copy's daemon may still be starting

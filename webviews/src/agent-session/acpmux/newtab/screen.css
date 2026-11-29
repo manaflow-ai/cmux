@@ -1810,6 +1810,14 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
 :root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:is(:hover, [aria-expanded="true"], [data-popup-open]) :is(.acpmux-model-name, .acpmux-model-short) {
   color: var(--uc-ink);
 }
+/* Keyboard focus on the card's controls draws their hover: the wash and the text ink (#23745: the wash alone marks
+   focus, no outline). Without it a Tab onto a chip, + or the model drew nothing. */
+html:root .nt-screen .nt-composer :is(.nt-above .acpmux-location-button, .nt-foot .acpmux-composer-foot .acpmux-access .acpmux-access-trigger, .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button):focus-visible {
+  background: var(--uc-hover);
+  color: var(--uc-ink);
+}
+html:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:focus-visible { background: var(--uc-hover-strong); }
+html:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:focus-visible :is(.acpmux-model-name, .acpmux-model-short) { color: var(--uc-ink); }
 
 /* Suggestions: 8 px under the card (suggestionsAnchor.ts), the card's corner, 6 px padding; 30 px rows at 14 px radius,
    10 px padding, 9 px gap, 13 px soft ink; the selected row on the 10 % wash in the text ink; 12 px detail in the shared dim ink. Only the
