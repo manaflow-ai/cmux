@@ -84,8 +84,8 @@ pub fn without_credentials(config: &str) -> String {
     let mut skip = false;
     for line in config.lines() {
         let t = line.trim_start();
-        if t.starts_with('[') {
-            skip = t[1..].trim_start().to_ascii_lowercase().starts_with("credential");
+        if let Some(section) = t.strip_prefix('[') {
+            skip = section.trim_start().to_ascii_lowercase().starts_with("credential");
         }
         if !skip {
             out.push_str(line);
