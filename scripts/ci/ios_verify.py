@@ -173,9 +173,15 @@ def plan(selection: dict, flows: list[dict], workers: list[str], pair: str, slim
 
 
 def delegated(selection: dict) -> list[dict]:
-    return [{"name": f"swift {s['package']} {s['filter']}", "result": "skipped",
+    return [{"name": f"swift {s['package']} {s['filter']}", "result": "skipped", "mode": "delegated",
              "note": "delegated: pr pipeline / mac runs it on this head"} for s in selection.get("swift", [])]
 
+
+
+def test_runs(runs: list[dict]) -> list[dict]:
+    """The simulator test runs whose evidence post_proof reads. A run without a mode (a delegated swift row
+    before it carried one) is not a test: r["mode"] raised KeyError after every shard passed (cmux#66329)."""
+    return [r for r in runs if r.get("mode") == "test" and (r.get("step") or r.get("evidence"))]
 
 # ---------- run ----------
 
@@ -1376,7 +1382,7 @@ def main(argv: list[str] | None = None) -> int:
                   "cmux/ios-fast stays pending", file=sys.stderr, flush=True)
             return QUEUED_EXIT
         shots, video, unread, base_notes = [], None, [], []
-        tests = [r for r in runs if r["mode"] == "test" and (r.get("step") or r.get("evidence"))]
+        tests = test_runs(runs)
         # The head's reads and the baseline's run at once: each is network-bound, and in turn they added up.
         with cf.ThreadPoolExecutor(max_workers=len(tests) + 1) as pool:
             base_fut = pool.submit(baseline, repo, view["baseRefName"], work, None, base_notes)
