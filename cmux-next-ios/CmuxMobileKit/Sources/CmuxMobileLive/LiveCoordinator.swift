@@ -159,12 +159,14 @@ public final class LiveCoordinator {
     /// "Connectivity incidents"); idle for everyone else.
     @ObservationIgnored let incidents: ConnectivityIncidentReporter
     @ObservationIgnored private var teamTask: Task<Void, Never>?
+    @ObservationIgnored var bannerTask: Task<Void, Never>?
     /// The banner's slot: quiet link states wait out their bound before they show (`phaseChanged`).
     @ObservationIgnored lazy var bannerHold = HeldNotice<ConnectionBannerState>(clock: clock) { [weak self] in
         self?.banner = $0
     }
-    /// Macs a link was connected to (the banner's caller passes it on; a lost link to one
-    /// redials on its own).
+    @ObservationIgnored var everConnected = false
+    /// Macs a link was connected to: a failed redial to one says
+    /// "Reconnecting", not "Can't reach" (the link keeps retrying).
     @ObservationIgnored var connectedMacIDs: Set<String> = []
     /// The acpmux session (and Mac) each cached chat store was built for (nil: unbound).
     /// `provisional`: built before the Mac's tree listed the tab (a relaunch, a link still
@@ -392,25 +394,23 @@ public final class LiveCoordinator {
     /// lists the bind: its chat opens on that session meanwhile. Gone with the tab's store.
     @ObservationIgnored var boundHere: [String: String] = [:]
 
-    /// Starts the chat in tab `summary`, then rebuilds its store on the bound session.
-    /// The replacement store adopts the first message with its original prompt id and shows
-    /// any send failure on that same message.
+    /// The first message of a chat this phone just started in tab `summary`: the tab's chat is
+    /// rebuilt on `session` now (its store reads the session's source), and the message goes as
+    /// that chat's own Send, so a failure to send it hands the draft back in the chat on screen.
     private func unboundStart(_ owner: MacSession, summary: AgentSessionSummary, key: String) -> UnboundAgentSource.Start {
-        { [weak self, weak owner] (_: String, _: [AgentAttachment]) async throws in
+        { [weak self, weak owner] (text: String, attachments: [AgentAttachment]) async throws in
             guard let self, let owner else { throw WorkspaceCreationError("Not connected", isForPerson: true) }
             let session = try await owner.creation.startUnboundChat(tabID: summary.id, harness: summary.harness)
-            self.bindFirst(session: session, summary: summary, key: key)
+            self.sendFirst(text, attachments: attachments, session: session, summary: summary, key: key)
         }
     }
 
-    func bindFirst(session: String, summary: AgentSessionSummary, key: String,
-                   directory: AgentSessionDirectory = .shared) {
+    private func sendFirst(_ text: String, attachments: [AgentAttachment], session: String,
+                           summary: AgentSessionSummary, key: String) {
         boundHere[key] = session
         sourcedSessions[key] = nil
-        directory.invalidate(id: summary.id, macID: summary.macID)
-        // Rebuilding adopts the first message under its original prompt id. Sending its text
-        // again here would mint another id and make the Mac execute the same message twice.
-        _ = directory.store(for: summary)
+        AgentSessionDirectory.shared.invalidate(id: summary.id, macID: summary.macID)
+        AgentSessionDirectory.shared.store(for: summary).send(prompt: text, attachments: attachments)
     }
 
     /// A tab's new chat source: a loading one keeps the earlier loading source's held prompts; a
@@ -436,8 +436,8 @@ public final class LiveCoordinator {
     /// it loaded gets that store now, not when it is next opened: the prompts go to its new
     /// source (sent, or back in its composer with why) instead of expiring into a store that
     /// is gone, which would lose them.
-    func chatSessionChanged(id: String, macID: String, carryWaiting: Bool = true) {
-        AgentSessionDirectory.shared.invalidate(id: id, macID: macID, carryWaiting: carryWaiting)
+    func chatSessionChanged(id: String, macID: String) {
+        AgentSessionDirectory.shared.invalidate(id: id, macID: macID)
         let key = AgentSessionDirectory.key(id: id, macID: macID)
         guard let pending = pendingSources[key], !pending.held.isEmpty else { return }
         _ = AgentSessionDirectory.shared.store(for: pending.summary)
@@ -1195,7 +1195,6 @@ public final class LiveCoordinator {
         if store.macLinkStatus[id] != nil { store.macLinkStatus[id] = nil }
         store.macLinkDiagnostics[id] = nil
         session.offlineTask?.cancel()
-        session.quietStatusTask?.cancel()
         session.stallTask?.cancel()
         session.workspacesTimeout?.cancel()
         session.acpmux.cancelWaiters()
@@ -1607,7 +1606,7 @@ final class PendingAgentSource: AgentSessionSource {
     /// `AcpmuxSessionSource.heldPromptWindow`, so a send while the chat loads rides out a blip
     /// the way a send on a loaded chat does (Leo, 2026-11-14: "i also want all our connectivity
     /// stuff to shut the fuck up and load faster").
-    var holdWindow: Duration = AgentChatStore.sendDeadline {
+    var holdWindow: Duration = AcpmuxSessionSource.defaultHeldPromptWindow {
         didSet {
             #if canImport(CmuxMobileLinkFFI)
             outbox.setHoldMs(holdMs: ChatPromptClock.milliseconds(holdWindow))
@@ -1620,7 +1619,7 @@ final class PendingAgentSource: AgentSessionSource {
     #if canImport(CmuxMobileLinkFFI)
     /// The prompts sent before the chat loaded (Rust, `cmux_composer_send::chat`, its link never
     /// up): their order, their hold, and the ones given back past it.
-    private let outbox = ChatPromptOutbox(holdMs: ChatPromptClock.milliseconds(AgentChatStore.sendDeadline), seed: 0)
+    private let outbox = ChatPromptOutbox(holdMs: chatPromptDefaultHoldMs(), seed: 0)
     private var wake: Task<Void, Never>?
 
     /// Prompts sent before the chat loaded, oldest first, with when each was sent.
@@ -1646,9 +1645,11 @@ final class PendingAgentSource: AgentSessionSource {
     /// Holds `intent`, aged from `since` (a prompt handed over from an earlier loading source
     /// keeps its first send's time, so the hold is one window in all).
     func hold(_ intent: AgentClientIntent, since at: ContinuousClock.Instant) {
-        // Nothing but a prompt has anything to act on yet, and nothing to say about it
-        // (Leo, 2026-11-22: "i dont wanna see connecting to cosmic-gray... i want it to just work").
-        guard case .prompt(let text, _, _, let promptID, let resend) = intent else { return }
+        guard case .prompt(let text, _, _, let promptID, let resend) = intent else {
+            let reason = "Connecting to \(summary.macName)…"
+            for continuation in continuations { continuation.yield(.clientError(reason)) }
+            return
+        }
         #if canImport(CmuxMobileLinkFFI)
         guard outbox.push(promptId: promptID, text: text, uploadIds: [], resend: resend,
                           tappedMs: ChatPromptClock.milliseconds(at),
@@ -1720,8 +1721,9 @@ final class PendingAgentSource: AgentSessionSource {
     #endif
 
     private func gaveBack(_ dropped: [AgentClientIntent]) {
-        // The chat marks each one not sent on its own bubble (one quiet line, a tap sends it again).
-        let reason = AgentChatStore.unreachableNotice
+        // Short, with nothing to decode: the draft is back in the composer and Send is the action
+        // (Leo 2026-11-23: the old copy was "way too long and unactionable").
+        let reason = "Not sent: \(summary.macName) is offline."
         for intent in dropped {
             guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { continue }
             for continuation in continuations {

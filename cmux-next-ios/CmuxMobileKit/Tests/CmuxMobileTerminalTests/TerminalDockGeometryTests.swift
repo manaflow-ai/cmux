@@ -128,5 +128,50 @@ import UIKit
         #expect(!MobileKeyboardOwner.isPresent(in: [rig.window]))
         #expect(!MobileKeyboardOwner.takesText(UIView()))
     }
+
+    // MARK: Reattach
+
+    @MainActor
+    final class Silent: TerminalSession {
+        let programName = "zsh"
+        let isAlternateScreen = false
+        var connectionState: TerminalConnectionState = .attached
+        func start(_ handler: @escaping @MainActor (TerminalSessionEvent) -> Void) {}
+        func send(_ bytes: Data) {}
+        func resize(columns: Int, rows: Int) {}
+        func stop() {}
+    }
+
+    /// The composer row's height as laid out at a phone's width.
+    private static func composerHeight(_ model: TerminalModel) -> CGFloat {
+        let host = UIHostingController(rootView: TerminalComposer(model: model).fixedSize(horizontal: false, vertical: true))
+        return host.sizeThatFits(in: CGSize(width: 402, height: 2_000)).height
+    }
+
+    /// Past the quiet bound of a reattach, the composer is the height it is
+    /// attached (before: a footnote row, "Reconnecting to Demo Mac… · Retry").
+    /// The state reads in the pill, Reconnect in the page menu.
+    @Test func aReattachTakesNoRowByTheComposer() {
+        let model = TerminalModel(session: Silent(), artifactSource: UnavailableArtifactSource(), title: "zsh",
+                                  quietStatus: QuietStatusGate(delay: .zero))
+        model.reconnect = {}
+        let attached = Self.composerHeight(model)
+        #expect(attached > 0)
+        #expect(!model.offersReconnect, "attached: no Reconnect")
+
+        model.ingest(.connection(.reattaching(mac: "Demo Mac")))
+        #expect(model.connectionLine == "Reconnecting to Demo Mac…", "past the quiet bound")
+        #expect(model.offersReconnect, "Reconnect is offered (in the page menu)")
+        #expect(model.connectionState.pillSubtitle == "Reattaching…")
+        #expect(Self.composerHeight(model) == attached, "a reattach adds no row by the composer")
+
+        model.ingest(.connection(.failed(message: "daemon channel closed")))
+        #expect(model.connectionState.pillSubtitle == "Can't connect")
+        #expect(Self.composerHeight(model) == attached)
+
+        model.ingest(.connection(.attached))
+        #expect(!model.offersReconnect)
+        #expect(model.connectionState.pillSubtitle == nil)
+    }
 }
 #endif

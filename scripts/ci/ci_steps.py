@@ -20,9 +20,9 @@ the job's first steps on a thread of its own. A step with `alone = true` runs by
 and is skipped (a notice, not a failure) once a step with `blocks = true` has failed: the job is red
 already, and the re-run that fixes it runs the step anyway. `--alone-on-red` (or CI_RUN_ALONE_ON_RED=1) runs it all the same: the
 post-merge batch has no re-run, so a base that stays red would otherwise never run its alone steps.
-On a red job those alone steps get a time budget: `--alone-deadline EPOCH` (or CI_ALONE_DEADLINE) is when the last
+With --alone-on-red those alone steps get a time budget, red job or green: `--alone-deadline EPOCH` (or CI_ALONE_DEADLINE) is when the last
 of them must have ended. One starts only with ALONE_MIN_LEFT seconds left, its timeout cut to what is left, and one
-cut short is skipped with a warning, not called red: the job is red already. `--alone-turn N` (or CI_ALONE_TURN, the
+cut short is skipped with a warning, not called red: no verdict, and a later run takes its turn. `--alone-turn N` (or CI_ALONE_TURN, the
 run number) rotates which one starts first, so a base that stays red runs each of them in turn, not the first few
 every time (28 alone steps of 15 to 65 minutes fill no 85-minute job: base linux ran into its timeout on every run
 after cmux#64297, 10:07Z and 11:32Z on 11-28, so neither showed a verdict).
@@ -917,19 +917,21 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             # (the post-merge batch, which nothing re-runs) runs it anyway: it is that commit's only run of it.
             alone = [s for s in local if s.alone]
             # Not `red`: run_and_print reads that Event when it runs an alone step below.
-            red_before_alone = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
-            if red_before_alone is not None and alone_on_red and alone_deadline is not None and alone:
-                # Red already: a turn of the order, so each alone step gets its run on a base that stays red.
+            # The budget holds on a green job too: batch 46246862008 (11-29) had no blocking red before its alone
+            # steps, so none was bounded and they ran one after another for 170 min (10:07Z to 12:57Z, past the
+            # 120-minute CI_ALONE_BUDGET_MINUTES); its linux job held every later batch for 3 h 36 min.
+            if alone_on_red and alone_deadline is not None and alone:
+                # A turn of the order, so each alone step gets its run on a base whose budget fits only some.
                 turn = alone_turn % len(alone)
                 alone = alone[turn:] + alone[:turn]
             for s in alone:
                 failed = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
                 if failed is None and stop_name:
                     failed = stop_name[0]  # a remote step's red: its result joins `results` at the end
-                if failed is None:
+                if failed is None and (not alone_on_red or alone_deadline is None):
                     results.append(run_and_print(s))
                     continue
-                if not alone_on_red:
+                if failed is not None and not alone_on_red:
                     print(f"::notice title=Step table::step {s.name} skipped: blocking step {failed} failed",
                           file=out)
                     results.append(Result(s, 0, 0.0, "", skipped=True))
@@ -938,9 +940,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                     results.append(run_and_print(s))
                     continue
                 left = int(alone_deadline - time.time())
+                why = f"blocking step {failed} failed" if failed is not None else "no blocking step failed yet"
                 if left < ALONE_MIN_LEFT:
                     print(f"::notice title=Step table::step {s.name} skipped: {max(left, 0)} s of the job's budget "
-                          f"left (blocking step {failed} failed; a later run takes its turn)", file=out)
+                          f"left ({why}; a later run takes its turn)", file=out)
                     results.append(Result(s, 0, 0.0, "", skipped=True))
                     continue
                 cut = left < s.timeout
@@ -948,7 +951,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 result.step = s
                 if cut and result.code is None:
                     print(f"::warning title=Step table::step {s.name} was cut at the job's budget after {left} s "
-                          f"(its timeout is {s.timeout} s; blocking step {failed} failed): no verdict, a later run "
+                          f"(its timeout is {s.timeout} s; {why}): no verdict, a later run "
                           f"takes its turn", file=out)
                     result = Result(s, 0, result.seconds, result.output, skipped=True)
                 results.append(result)
@@ -1042,7 +1045,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="run the `alone` steps even after a blocking step failed (the post-merge batch: no re-run); "
                         "CI_RUN_ALONE_ON_RED=1 says the same")
     x.add_argument("--alone-deadline", type=float, default=float(os.environ.get("CI_ALONE_DEADLINE") or 0) or None,
-                   help="with --alone-on-red on a red job: the Unix time the alone steps must have ended by "
+                   help="with --alone-on-red, red or green: the Unix time the alone steps must have ended by "
                         "(CI_ALONE_DEADLINE)")
     x.add_argument("--alone-turn", type=int, default=int(os.environ.get("CI_ALONE_TURN") or 0),
                    help="with --alone-deadline: which alone step starts first, rotating (CI_ALONE_TURN)")
