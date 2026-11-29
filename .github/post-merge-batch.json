@@ -496,6 +496,7 @@
         "scripts/ci/cmux-next-daemon-tests.sh",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**",
         "schemas/agent-pane/stylesheet-guard.json",
+        "schemas/deeplinks/web-routes.json",
         "schemas/settings/source/general.json",
         "webviews/src/apps/scene/extTemplateScenes.json",
         "schemas/type-scale/scene-type.json",

@@ -23,7 +23,7 @@ impl Hub {
         };
         tracing::info!(
             session = %session.id,
-            name = %session.meta().name,
+            name = %session.read_meta(|m| m.name.clone()),
             actor = %record.actor.kind,
             actor_session = ?record.actor.session,
             actor_host = ?record.actor.host,
@@ -131,7 +131,7 @@ impl Hub {
             }
         }
         if let Some(child) = session.child.lock().await.take() {
-            if let Some(sid) = session.meta().agent_session_id {
+            if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_millis(500),
                     child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})),
@@ -278,7 +278,7 @@ impl Hub {
             // itself comes back under this id.
             if !replaced {
                 let id = session.id.clone();
-                let cwd = session.meta().cwd.clone();
+                let cwd = session.read_meta(|m| m.cwd.clone());
                 let _ = tokio::task::spawn_blocking(move || {
                     super::file_uploads::remove_session(&id);
                     super::turn_shots::remove_session(&id);
@@ -301,7 +301,7 @@ impl Hub {
             let _ = self.events.send(HubEvent {
                 session_id: session.id.clone(),
                 record: Arc::new(EventRecord {
-                    seq: session.meta().last_seq + 1,
+                    seq: session.read_meta(|m| m.last_seq) + 1,
                     at: now_ms(),
                     dir: "mux".into(),
                     kind: "purged".into(),
