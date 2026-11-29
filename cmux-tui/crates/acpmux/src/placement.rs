@@ -571,6 +571,36 @@ pub fn hub_only(name: &str) -> String {
 
 /// `verdict` with each peer `down` names (its name and `peer_down`'s why) listed in `hosts` as
 /// passed over, so `machine pick` says why a known machine took nothing. They never take work.
+/// Why a Claude start cannot go to `c`: its health says a Claude session started there from
+/// another machine has no sign-in (`signIn.claude.remote: false`,
+/// `claude_cloud_auth::remote_sign_in_missing`), so the start would fail at create. `None` for
+/// this machine (a local start signs in its own way) and for a host that says nothing, as an
+/// older build does: its refusal at create still moves an automatic start on (`start_refusals`).
+pub fn claude_signin_refusal(c: &Candidate) -> Option<String> {
+    (!c.local && c.health.pointer("/signIn/claude/remote").and_then(Value::as_bool) == Some(false))
+        .then(|| "no Claude sign-in for a session started from another machine".to_owned())
+}
+
+/// `candidates` without the hosts a start of harness family `family` cannot sign in on
+/// (`claude_signin_refusal`), each in `down` with why. Other families keep every host.
+pub fn signed_in(
+    candidates: Vec<Candidate>,
+    family: &str,
+    down: &mut Vec<(String, String)>,
+) -> Vec<Candidate> {
+    if family != "claude" {
+        return candidates;
+    }
+    let mut kept = Vec::with_capacity(candidates.len());
+    for c in candidates {
+        match claude_signin_refusal(&c) {
+            Some(why) => down.push((c.name, why)),
+            None => kept.push(c),
+        }
+    }
+    kept
+}
+
 pub fn with_down(mut verdict: Value, down: &[(String, String)]) -> Value {
     if let Some(hosts) = verdict.get_mut("hosts").and_then(Value::as_array_mut) {
         hosts.extend(down.iter().map(|(name, why)| {

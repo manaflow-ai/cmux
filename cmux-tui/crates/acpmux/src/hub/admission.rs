@@ -673,7 +673,7 @@ impl Hub {
 
 impl Hub {
     /// The family of harness `name` (a family or profile name), or of the default harness.
-    async fn admission_family(&self, name: Option<&str>) -> String {
+    pub(crate) async fn admission_family(&self, name: Option<&str>) -> String {
         let cfg = self.config.read().await;
         let Some(name) = name.map(str::to_owned).or_else(|| cfg.default_harness.clone()) else {
             // acpmux's own default is Claude Code.
