@@ -223,7 +223,7 @@ type SourcePart = { at: number; finds: readonly SourceFind[] };
 /// Appends to `finds` rather than returning a list to spread: one tool output can hold more links than
 /// a call takes arguments (`push(...list)` throws RangeError past the engine's argument limit).
 function linkFinds(text: string, finds: SourceFind[] = []): SourceFind[] {
-  for (const match of text.matchAll(/(?:https?|cmux(?:-[a-z0-9-]+)?):\/\/[^\s"'<>)]+/g)) {
+  for (const match of text.matchAll(/(?<![\w.+-])(?:https?|cmux(?:-[a-z0-9-]+)?):\/\/[^\s"'<>)]+/g)) {
     const url = match[0]!.replace(/[.,;:!?]+$/, "");
     // A cmux app link (a workspace, a chat, an agent's session) lists as itself and opens in the app
     // (session-info/sessionInfoLinks.ts); another `cmux…://` text is not one.
