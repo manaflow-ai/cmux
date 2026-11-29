@@ -54,6 +54,9 @@ pub(in crate::hub) const HISTORY_FILE: &str = "events/history.cspb";
 mod pack_as_it_grows;
 #[path = "pack_trust.rs"]
 mod pack_trust;
+#[path = "pack_whole.rs"]
+mod pack_whole;
+use pack_whole::{Counted, PackScratch};
 /// Each chat's newest history-later prepare's pack ([`Hub::prepack_history`]): the seq it packs
 /// through, and its result once done.
 static PREPACKS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, (u64, Arc<Prepack>)>>> =
@@ -108,10 +111,33 @@ struct Prepacked {
     ms: u64,
 }
 
+/// A log line's fields as `emit_lines` reads them, its message unparsed, in an
+/// `EventRecord`'s order. A line is copied as it is only when it is this written back (its
+/// fields exactly an `EventRecord`'s, in its order, no space): the bytes `serde_json` writes
+/// for the record, its message as `serde_json` wrote it (keys sorted: no `preserve_order`).
+#[derive(serde::Deserialize, serde::Serialize)]
+// A local log line, not a peer's: one with a field this build does not know is parsed whole.
+// skew: strict a line read here falls back to a whole parse, never refused
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LoggedLine<'a> {
+    seq: u64,
+    at: u64,
+    #[serde(borrow)]
+    dir: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    kind: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    msg: &'a serde_json::value::RawValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host_seq: Option<u64>,
+}
+
 /// The most records one scan of [`Hub::write_lines`] writes before it lets the store's
 /// fork-view lock go and scans on from the last one. Three in tests, so every export and pack
 /// test writes its lines in several passes and checks they are the bytes one pass wrote.
-const WRITE_LINES_PASS: usize = if cfg!(test) { 3 } else { 2_000 };
+fn write_lines_pass() -> usize {
+    if pack_as_it_grows::test_sizes() { 3 } else { 2_000 }
+}
 
 /// The calling thread at the lowest CPU priority, and the threads it starts after: nice 19 on
 /// Linux (a thread's own, inherited by the threads it starts), the background band on macOS.
@@ -303,6 +329,14 @@ impl Hub {
         Some(self.store.session_dir(id)?.join(PENDING_FILE))
     }
 
+    /// [`Hub::pending_note`]'s path for a read only: `session_path`, which writes nothing. Session
+    /// Info reads it for every chat, and `session_dir` writes a fork's referenced history into
+    /// its folder first (`store/fork_view.rs`), so opening a fork's Session Info copied the
+    /// whole chat it was forked from.
+    fn pending_note_to_read(&self, id: &str) -> Option<PathBuf> {
+        Some(self.store.session_path(id)?.join(PENDING_FILE))
+    }
+
     /// At a finish: the chat's folder notes the history it awaits, when the receive's staged
     /// prefix was one whose history follows. A store with no folder notes nothing, and takes no
     /// history later.
@@ -328,14 +362,14 @@ impl Hub {
     /// The history a moved chat here still awaits, for Session Info (`historyFollowing`):
     /// `{throughSeq, sinceMs}`, None once it arrived (or it never followed). One small file read.
     pub(in crate::hub) fn history_following(&self, id: &str) -> Option<Value> {
-        let note = read_json(&self.pending_note(id)?)?;
+        let note = read_json(&self.pending_note_to_read(id)?)?;
         let through = field(&note, "afterSeq").as_u64()?;
         Some(json!({"throughSeq": through, "sinceMs": field(&note, "at").as_u64()}))
     }
 
     /// The history a chat here awaits: `(afterSeq, digest)`.
     fn history_awaited(&self, id: &str) -> Option<(u64, String)> {
-        let note = read_json(&self.pending_note(id)?)?;
+        let note = read_json(&self.pending_note_to_read(id)?)?;
         let digest = field(&note, "digest").as_str().unwrap_or_default().to_owned();
         Some((field(&note, "afterSeq").as_u64()?, digest))
     }
@@ -484,17 +518,9 @@ impl Hub {
             return Ok(kept);
         }
         let lines = work.join("history.ndjson");
-        let written = self.write_lines(session, 0, through, &lines);
-        let packed = written.and_then(|(last, digest)| {
-            anyhow::ensure!(last == through, "the log here holds no record at seq {through}");
-            let params = pack::Params::default();
-            let packed =
-                pack::pack(store, &session.id, std::slice::from_ref(&lines), &params, false);
-            Ok((packed.map_err(pack_error)?, digest))
-        });
+        let packed = self.pack_whole_in_pieces(session, through, store, &lines);
         let _ = crate::home_fs::remove_file(&lines);
-        let ((manifest, stats), digest) = packed?;
-        Ok((manifest, stats, digest))
+        packed
     }
 
     /// [`Self::pack_through`] from the pack's sealed segments that end by `through`: those the
@@ -604,28 +630,89 @@ impl Hub {
         through: u64,
         out: &mut dyn std::io::Write,
     ) -> anyhow::Result<(u64, String)> {
+        let mut out = Counted(out, 0);
+        let (last, digest, _) =
+            self.emit_lines_capped(session, after, through, &mut out, u64::MAX)?;
+        Ok((last, digest))
+    }
+
+    /// [`Self::emit_lines`] that stops after the line that takes `out` to `cap` bytes.
+    fn emit_lines_capped<W: std::io::Write>(
+        &self,
+        session: &Session,
+        after: u64,
+        through: u64,
+        out: &mut Counted<W>,
+        cap: u64,
+    ) -> anyhow::Result<(u64, String, bool)> {
+        use std::io::Write as _;
         let (mut last, mut digest, mut failed) = (after, String::new(), None::<anyhow::Error>);
+        let mut capped = false;
         // In passes of at most WRITE_LINES_PASS records, each a scan of its own: a scan holds the
         // store's fork-view lock (`store/fork_view.rs` `dropping`, one for every chat) shared for
         // its whole run, a cold archive commit waits for it exclusively, and every read of any
         // chat queues behind that waiting commit. A whole 30 MB log written in one scan, on the
         // pack worker's background-priority thread (`pack_as_it_grows.rs`) of a loaded host, held
         // it for minutes (the coordinator Mac, 2026-11-27: every acpmux delivery there timed out).
+        //
+        // Each pass reads the log's lines as they are (`Store::scan_raw`) and copies a line that
+        // reads the same written back (every record `display_logged` leaves as it is: the
+        // stored line is `serde_json`'s of the record, and so the bytes it writes) without
+        // parsing its message; only the last line (its digest) and the ones `display_logged` may
+        // change are parsed whole. Parsing every line into a `Value` was a whole core on a
+        // loaded host (cosmic-gray, 2026-11-28: the pack-grow thread, 1,079 of 1,846 samples in
+        // `scan_lines` and its allocations).
         loop {
             let (mut seen, mut ended) = (0usize, true);
             let from = last;
-            self.store.scan(&session.id, from, &mut |mut e: EventRecord| {
-                if e.seq > through {
+            let mut again = Vec::new();
+            self.store.scan_raw(&session.id, from, &mut |line: &[u8]| {
+                let head = match serde_json::from_slice::<LoggedLine>(line) {
+                    Ok(head) => Some(head),
+                    Err(_) => None,
+                };
+                let seq = match &head {
+                    Some(head) => head.seq,
+                    // A line the head does not read (a field it does not know): parsed whole
+                    // below, or skipped as `scan` skips one it cannot read.
+                    None => match serde_json::from_slice::<EventRecord>(line) {
+                        Ok(rec) => rec.seq,
+                        Err(_) => return true,
+                    },
+                };
+                if seq <= from {
+                    return true;
+                }
+                if seq > through {
                     return false;
                 }
-                let at_end = e.seq == through;
+                let at_end = seq == through;
                 let step = (|| -> anyhow::Result<()> {
-                    if at_end {
-                        digest = crate::sha256::sha256_hex(&serde_json::to_vec(&e)?);
+                    last = seq;
+                    match &head {
+                        Some(head)
+                            if !at_end
+                                && !super::permissions::display_may_change(
+                                    &head.dir,
+                                    &head.kind,
+                                    head.msg.get(),
+                                )
+                                && {
+                                    again.clear();
+                                    serde_json::to_writer(&mut again, head).is_ok() && again == line
+                                } =>
+                        {
+                            out.write_all(line)?;
+                        }
+                        _ => {
+                            let mut e = serde_json::from_slice::<EventRecord>(line)?;
+                            if at_end {
+                                digest = crate::sha256::sha256_hex(&serde_json::to_vec(&e)?);
+                            }
+                            self.display_logged(Some(session), &mut e);
+                            serde_json::to_writer(&mut *out, &e)?;
+                        }
                     }
-                    last = e.seq;
-                    self.display_logged(Some(session), &mut e);
-                    serde_json::to_writer(&mut *out, &e)?;
                     out.write_all(b"\n")?;
                     Ok(())
                 })();
@@ -634,21 +721,25 @@ impl Hub {
                 }
                 seen += 1;
                 let more = failed.is_none() && !at_end;
-                if more && seen >= WRITE_LINES_PASS {
+                if more && out.1 >= cap {
+                    capped = true;
+                    return false;
+                }
+                if more && seen >= write_lines_pass() {
                     // This pass ends here; the next one starts after `last`.
                     ended = false;
                     return false;
                 }
                 more
             })?;
-            if failed.is_some() || ended || last == from {
+            if failed.is_some() || capped || ended || last == from {
                 break;
             }
         }
         if let Some(e) = failed {
             return Err(e);
         }
-        Ok((last, digest))
+        Ok((last, digest, capped))
     }
 
     /// At a history-later prepare through seq `through`: packs the chat's log through it into
@@ -757,7 +848,7 @@ impl Hub {
         let Some(staged) = read_json(&stage.join("staged.json")) else {
             return Err(RpcError::not_found(format!("transfer.unknown: no stage {stage_id:?}")));
         };
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return Err(transfer_error("history", "the chat moved away from here"));
         }
         let Some((after, digest)) = self.history_awaited(&session.id) else {
@@ -828,6 +919,9 @@ impl Hub {
     }
 }
 
+#[cfg(test)]
+#[path = "emit_lines_tests.rs"]
+mod emit_lines_tests;
 #[cfg(test)]
 #[path = "pack_through_kept_tests.rs"]
 mod kept_tests;

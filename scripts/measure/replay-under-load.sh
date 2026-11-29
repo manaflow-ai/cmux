@@ -8,8 +8,9 @@
 # pass, with the [his Mac's] reading as a second series."
 #
 #   scripts/measure/replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--trace FILE]
-#     [--painter react|dom-floor|worker]   (bench-only viewport painter A/B: webviews/bench/support/viewportPainter.ts)
+#     [--painter react|dom-floor|worker|native] [--history-rows N]   (bench-only viewport painter A/B: webviews/bench/support/viewportPainter.ts; native = Experiments nativeTranscript)
 #     [--load-qos default|utility|background]
+#     [--hidden-page off|rebuild|hold]   (a hidden chat page under the replay, with or without hiddenRebuild.ts's reload)
 #
 # --load-qos runs the load (and only the load: never the app, Chromium or the bench) in a lower scheduling class, to
 # ask whether the pane's frames are slow from the work itself or from sharing the CPUs with batch work at one priority.
@@ -36,13 +37,16 @@ trace=""
 bench_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out) out="$2"; shift 2 ;;
+    # Paths are resolved here, from the caller's directory: the run cds into webviews/ below, where a relative
+    # --out landed in webviews/ instead (run 46146790475 wrote no artifacts/vfp95/run.json).
+    --out) out="$(realpath -m "$2")"; shift 2 ;;
     --cores) cores="$2"; shift 2 ;;
     --load-qos) load_qos="$2"; shift 2 ;;
-    --seconds|--rate|--log|--warm|--painter) bench_args+=("$1" "$2"); shift 2 ;;
+    --log) bench_args+=("$1" "$(realpath -m "$2")"); shift 2 ;;
+    --seconds|--rate|--warm|--painter|--history-rows|--hidden-page) bench_args+=("$1" "$2"); shift 2 ;;
     --trace) trace="$(realpath -m "$2")"; bench_args+=("$1" "$trace"); shift 2 ;;
     --profile) bench_args+=("$1"); profile=1; shift ;;
-    *) echo "usage: replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--trace FILE] [--painter ARM] [--load-qos CLASS]" >&2; exit 2 ;;
+    *) echo "usage: replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--trace FILE] [--painter ARM] [--history-rows N] [--hidden-page ARM] [--load-qos CLASS]" >&2; exit 2 ;;
   esac
 done
 case "$load_qos" in
@@ -103,8 +107,9 @@ command -v stress-ng >/dev/null 2>&1 || load_tool=busy-loops
 if [ -n "$darwin" ]; then n="$(sysctl -n hw.ncpu)"; else n="$(nproc)"; fi
 stressors=$((4 * n))
 cd "$root/webviews" || exit 1
-# A node_modules that exists but lacks the bench's deps (a partial projection link, an interrupted install) is not installed.
-[ -d node_modules/playwright ] || bash ../scripts/ci/bun-install.sh --frozen-lockfile >"$work/install.log" 2>&1 \
+# Installed means the bench's own imports resolve: a node_modules a partial or other-branch install left lacks
+# playwright, and the run then failed at import ("Cannot find package 'playwright'").
+[ -d node_modules/playwright ] && [ -d node_modules/vite ] || bash ../scripts/ci/bun-install.sh --frozen-lockfile >"$work/install.log" 2>&1 \
   || { tail -20 "$work/install.log" >&2; exit 1; }
 # The pages' generated/strings.json files are gitignored and written only by the install's best-effort postinstall,
 # so a kept node_modules (the timer's every run after the first) builds without them. Write them every run.
@@ -171,7 +176,7 @@ if [ -n "$trace" ] && [ -s "$trace" ]; then
   python3 -I "$root/scripts/measure/replay-attribution.py" "$trace" --json "$trace.attribution.json" || status=1
   gzip -f -1 "$trace"
 fi
-if [ "$profile" -eq 1 ]; then
+if [ "$profile" -eq 1 ] || [ "${RENDERS:-}" = 1 ]; then
   cat "$work/bench.log"
 else
   # A failed build's log ends on stack frames (a Babel error ends on gensync frames, 2026-11-26), so its cause line,
@@ -206,10 +211,15 @@ per_core = (sum(samples) / len(samples) / n) if (pinned and samples) else load1 
 doc = {**bench, "schema": "perf-vm-replay/v1", "bench_schema": bench.get("schema"), "host": host, "commit": commit,
        "cores": n, "stressors": stressors, "load_tool": load_tool, "load_qos": load_qos, "load_1m": load1, "load_per_core": round(per_core, 2),
        "load_basis": "runnable threads on the run's CPUs" if pinned else "/proc/loadavg over nproc",
+       # The whole host's load over all its CPUs: load_per_core counts only threads pinned to the run's CPU list, so
+       # a neighbor allowed on every CPU (an agent's build) shares the run's CPUs uncounted. A 16-core host at load 90
+       # read load_per_core 4.36 while the renderer waited for a CPU 18x its own CPU time (2026-11-28, cpu_wait_x).
+       "host_load_per_core": round(load1 / (os.cpu_count() or n), 2),
        "at": bench.get("at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 if status != "0" and "error" not in doc:
     doc["error"] = "the bench exited nonzero"
 json.dump(doc, open(out, "w"), indent=1)
-print(json.dumps({k: doc.get(k) for k in ("frame_p95_ms", "renderer_main_busy_pct", "load_per_core", "load_qos", "cores", "error")}))
+print(json.dumps({k: doc.get(k) for k in ("frame_p95_ms", "renderer_main_busy_pct", "renderer_main_cpu_pct", "cpu_wait_x", "load_per_core",
+                                       "host_load_per_core", "load_qos", "cores", "error")}))
 PY
 exit "$status"

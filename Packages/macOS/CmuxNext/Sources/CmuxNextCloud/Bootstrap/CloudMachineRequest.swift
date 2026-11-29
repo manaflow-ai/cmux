@@ -61,6 +61,12 @@ public struct CloudMachineRequest: Equatable, Sendable {
     /// a Retry after that attempt was cancelled mid-answer may find the request running, its feed item
     /// closed, and waits for it like an answered one.
     public var answeringRequest: String?
+    /// The same create as a new one: a new key, with no team, route or approval (Rust `create_flow::change_key`'s `renew`), for a
+    /// create the server refused outright whose contract asks again with a new key (``CloudStartCore/createMachineGoneRetries(_:attempt:)``).
+    public var renewed: CloudMachineRequest {
+        var next = self; next.idempotencyKey = UUID().uuidString
+        (next.wasSent, next.team, next.approvedRequest, next.answeringRequest) = (false, nil, nil, nil); return next
+    }
     /// The loaded bootstrap (``loadScript(work:)``), started by the create itself once the machine
     /// exists, so the creation's Retry starts it too.
     public var script: CloudMachineBootstrap?
@@ -93,14 +99,6 @@ public struct CloudMachineRequest: Equatable, Sendable {
         let floor = chatFolderBytes.map { CloudChatSize.floorDiskBytes($0) ?? .max } ?? 0
         guard floor <= Int64(disk) * 1_048_576 else { return (max(cpu, chatSize.cpu), max(memoryMb, chatSize.memoryMb), disk) }
         return (max(cpu, min(chatSize.cpu, chatPlanMax?.cpu ?? cpu)), max(memoryMb, min(chatSize.memoryMb, chatPlanMax?.memoryMb ?? memoryMb)), disk)
-    }
-
-    /// A machine name `cloud new-machine` takes: 1-64 of letters, digits, `.`, `_` and `-`, not
-    /// starting with `-`, so it is also a host name and a shell word in the commands it prints.
-    /// `true` is what a bare `--name` with no value becomes on its way to the app.
-    public static func isPlainName(_ name: String) -> Bool {
-        name != "true" && (1...64).contains(name.count) && !name.hasPrefix("-")
-            && name.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
     }
 
     public init(name: String? = nil, size: String? = nil, memoryMb: Int? = nil, persistent: Bool = false,
@@ -156,11 +154,6 @@ public struct CloudMachineRequest: Equatable, Sendable {
         guard environment != nil, let name else { return .free }
         if !listCurrent() { await refresh() }
         return Self.namedCreate(name, listCurrent: listCurrent(), machines: machines(), creating: creating(name))
-    }
-
-    /// A quoted `~/boot.sh` reaches the app unexpanded (`--bootstrap-script`, `--machine-config`).
-    public static func expandingHome(_ path: String) -> String {
-        path == "~" || path.hasPrefix("~/") ? NSHomeDirectory() + String(path.dropFirst()) : path
     }
 
     /// A file this request names (``bootstrapPath``, ``machineConfigPath``) could not be read, is
