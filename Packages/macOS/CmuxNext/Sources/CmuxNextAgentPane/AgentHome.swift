@@ -75,11 +75,25 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     /// Nil when the id is not safe, the base is not absolute and canonical, a component of the path
     /// is a symlink or not a folder, or the folder belongs to another user.
     public func ensure(_ id: String) -> String? {
-        guard let path = path(for: id), Self.makePrivateFolders(path, from: base) else { return nil }
+        try? made(id).get()
+    }
+
+    /// Why ``ensure(_:)`` made no folder: the rule that broke, with the path it broke at.
+    public nonisolated struct Unmade: Error, Equatable, Sendable {
+        public var why: String
+    }
+
+    /// ``ensure(_:)`` that names the rule a refusal broke, for the start refusal's detail
+    /// (feature-flows walk 46310643925: a Customize chat at launch read "path.agent_home_unmade"
+    /// and nothing else, so nobody could tell which rule refused it).
+    public func made(_ id: String) -> Result<String, Unmade> {
+        guard let path = path(for: id) else { return .failure(Unmade(why: "workspace id \"\(id.prefix(140))\" names no safe folder")) }
+        if let why = Self.privateFoldersRefusal(path, from: base) { return .failure(Unmade(why: why)) }
         // Every component is checked: the filesystem's own spelling must be the path itself.
-        guard AcpmuxPathPolicy.canonical(path) == path else { return nil }
+        let canonical = AcpmuxPathPolicy.canonical(path)
+        guard canonical == path else { return .failure(Unmade(why: "\(path) is spelled \(canonical ?? "(unresolved)") on disk")) }
         Self.mark(path)
-        return path
+        return .success(path)
     }
 
     /// The file acpmux reads to trust this folder by construction (`trust.rs`, `made_by_cmux`):
@@ -156,25 +170,40 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     /// missing ones at or under `base` are made with mode 0700. The last one is made private again
     /// when its mode is looser. False on the first component that breaks a rule.
     static func makePrivateFolders(_ path: String, from base: String) -> Bool {
-        guard base.hasPrefix("/"), path.hasPrefix(base + "/") else { return false }
+        privateFoldersRefusal(path, from: base) == nil
+    }
+
+    /// ``makePrivateFolders(_:from:)``'s walk: nil when `path` is a private folder now, else the rule
+    /// that broke and the component it broke at.
+    static func privateFoldersRefusal(_ path: String, from base: String) -> String? {
+        guard base.hasPrefix("/") else { return "base \(base) is not absolute" }
+        guard path.hasPrefix(base + "/") else { return "\(path) is not inside base \(base)" }
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
-        guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return false }
+        guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return "\(path) has an empty, . or .. component" }
         let baseDepth = base.split(separator: "/").count
         var current = ""
         for (index, part) in parts.enumerated() {
             current += "/" + part
             var info = stat()
             if lstat(current, &info) != 0 {
+                let missing = errno
+                guard missing == ENOENT else { return "\(current): lstat errno \(missing)" }
                 // Only the base's own folders and the workspace folder may be made here.
-                guard errno == ENOENT, index + 1 >= baseDepth - 1, mkdir(current, 0o700) == 0 || errno == EEXIST,
-                      lstat(current, &info) == 0 else { return false }
+                guard index + 1 >= baseDepth - 1 else { return "\(current) is missing, above the folders cmux makes" }
+                if mkdir(current, 0o700) != 0, errno != EEXIST { return "\(current): mkdir errno \(errno)" }
+                guard lstat(current, &info) == 0 else { return "\(current): lstat after mkdir errno \(errno)" }
             }
-            guard (info.st_mode & S_IFMT) == S_IFDIR else { return false }
+            switch info.st_mode & S_IFMT {
+            case S_IFDIR: break
+            case S_IFLNK: return "\(current) is a symlink"
+            default: return "\(current) is not a folder"
+            }
         }
         var info = stat()
-        guard lstat(path, &info) == 0, info.st_uid == getuid() else { return false }
-        if info.st_mode & 0o077 != 0, chmod(path, 0o700) != 0 { return false }
-        return true
+        guard lstat(path, &info) == 0 else { return "\(path): lstat errno \(errno)" }
+        guard info.st_uid == getuid() else { return "\(path) belongs to uid \(info.st_uid), not \(getuid())" }
+        if info.st_mode & 0o077 != 0, chmod(path, 0o700) != 0 { return "\(path): chmod 0700 errno \(errno)" }
+        return nil
     }
 }
 
