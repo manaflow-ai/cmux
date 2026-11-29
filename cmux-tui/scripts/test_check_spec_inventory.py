@@ -855,6 +855,38 @@ impl ConversationEvent {
             self.assertTrue({"conversation-changed", "conversation-typing"}.issubset(names))
             self.assertNotIn("comment-only", names)
 
+    def test_event_discovery_reads_the_machine_state_push_outside_server(self) -> None:
+        # cmux#64801 (RFD 0174 step 3b) moved machine_state_push out of src/server/; the
+        # inventory then said "raw SDK event metadata references events absent from Rust:
+        # apps-cloud-machine" and refused every feat-cmux-next push.
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory)
+            source = tui / "crates/cmux-tui-core/src"
+            (source / "server").mkdir(parents=True)
+            (source / "server.rs").write_text("fn noop() {}\n")
+            (source / "mux.rs").write_text(
+                """\
+impl TreeDeltaKind {
+    fn wire_name(&self) -> &str {
+        match self {
+            Self::WorkspaceAdded => "workspace-added",
+        }
+    }
+}
+"""
+            )
+            (source / "machine_state_push.rs").write_text(
+                """\
+fn machine_event(record: Value) -> Value {
+    json!({"event": "apps-cloud-machine", "kind": "record", "machine": record})
+}
+"""
+            )
+
+            with patch.object(CHECKER, "TUI", tui):
+                names = CHECKER.event_names()
+            self.assertIn("apps-cloud-machine", names)
+
     def test_event_discovery_ignores_event_shaped_comments(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
