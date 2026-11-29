@@ -350,7 +350,17 @@ fn initial(until: &[String], filter: Filter, key: &str, c: &mut Cursor, found: &
         // A match watch looks for its text in turns that end after it was armed: the turn that
         // had already ended (the journal read from its start) is no news. Without this a watch
         // armed on a helper whose last reply held the text fired at once and was spent.
+        // It stays no news: that turn is spent, so a later status record that names it again
+        // (the agent hibernating to idle, or resuming to ready) does not wake the watch either.
+        // Without this, a one-shot `match` watch armed on a ready helper whose last reply held
+        // the text fired minutes later, at the helper's hibernation, on that old turn.
         if filter.is_some() && matches!(state, "ready" | "done") {
+            c.last_resolve = if c.turn_mark.is_empty() {
+                let turn = s.pointer("/lastTurn/turnId").unwrap_or(&Value::Null);
+                format!("turn:{turn}")
+            } else {
+                c.turn_mark.clone()
+            };
             return;
         }
         let mark = if state == "closed" {
@@ -388,6 +398,7 @@ fn emit(
         let name = s["name"].as_str().unwrap_or(key);
         let reply: String = crate::secret_scan::mask(&c.reply).chars().take(400).collect();
         let next = if state == "blocked" {
+            // retry-prompt-ok: the sandbox refused this folder and tools, so the person must pick different ones or authorize Full access; the same request again cannot pass.
             "\nIf the remote sandbox refused the work, choose Full access on the starting machine only when authorized, or retry with a folder and tools that sandbox permits."
         } else {
             ""

@@ -252,6 +252,14 @@ pub(super) fn bundle_path_kind(path: &str) -> Option<bool> {
         [d, id] if *d == super::prompt_images::BUNDLE_DIR && super::prompt_images::valid_id(id) => {
             Some(false)
         }
+        // A chat's uploads, under their upload id; a restore writes each only in the chat's own
+        // uploads folder (`transfer_uploads.rs`).
+        [d, upload, name]
+            if *d == super::transfer::transfer_uploads::BUNDLE_DIR
+                && super::transfer::transfer_uploads::valid_parts(upload, name) =>
+        {
+            Some(false)
+        }
         ["events", f] if f.len() > ".ndjson".len() && f.ends_with(".ndjson") => Some(false),
         ["harness", "journal.ndjson"] | ["harness", "session.jsonl"] => Some(false),
         ["native", "claude-project", ".claude", "projects", dir, f]
@@ -603,7 +611,7 @@ mod hub_move_tests {
         assert!(Guard::hub_move(&[], false).await.is_err());
         // A VM host with no webRoots: the home folder, as the person's own (owner) chat.
         let g = Guard::hub_move(&[], true).await.unwrap();
-        assert_eq!(g.roots, [home.clone()]);
+        assert_eq!(g.roots, std::slice::from_ref(&home));
         assert!(g.owner && g.control == Control::Peer);
         assert_eq!(g.folder(&home.to_string_lossy()).await, Some(home.clone()));
         // Outside home stays refused, even with home as a root.

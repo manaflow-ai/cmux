@@ -111,12 +111,58 @@ copy="$("$side" path "$name")"
 cli="$copy/Contents/Resources/bin/cmux"
 run_cli() { CMUX_SOCKET_PATH="$sock" CMUX_NEXT_SOCKET_PATH="$sock" "$cli" --app-socket "$sock" "$@"; }
 sleep 5  # the window settles before a tab opens
-tab="$(run_cli tab new-mac-screen --json 2>"$out/tab.err" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tab"])')" \
-  || { echo "SSR tab new-mac-screen failed: $(head -c 300 "$out/tab.err")"; exit 3; }
-echo "SSR tab $tab"
-run_cli app mac-screen-replay --tab "$tab" --path "$rec" --frames "$frames" --timeout 120 --json >"$out/replay.json" 2>"$out/replay.err"
-status=$?
-echo "SSR replay exit=$status $(head -c 300 "$out/replay.err")"
+# `tab new-mac-screen` with no --device opens the Screen Sharing home page; its JSON carries `tab` only
+# when the app lists the tab it opened, so a missing key is not a failure: the replay with no --tab plays
+# into the home-page tab (mac_screen.replay picks one). Raw output goes in the log either way.
+tab_out="$(run_cli tab new-mac-screen --json 2>"$out/tab.err")"; tab_status=$?
+echo "SSR tab new-mac-screen exit=$tab_status stdout=$(printf %s "$tab_out" | head -c 400 | tr '\n' ' ') stderr=$(head -c 400 "$out/tab.err" | tr '\n' ' ')"
+[[ "$tab_status" -eq 0 ]] || exit 3
+tab="$(printf %s "$tab_out" | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("tab") or "")
+except Exception: print("")')"
+tab_args=()
+[[ -n "$tab" ]] && tab_args=(--tab "$tab")
+echo "SSR tab ${tab:-<none: the app picks its home-page tab>}"
+sleep 2  # the new tab is on screen before frames are waited for
+# What a replay needs to present: the pane's window on the main display (frames of a window nobody can see
+# reach the decoder but never the glass: decode_present_ms stays null, window_on_primary_display false; the first
+# real Mac run, cmuxs-Mac-mini, 2026-11-29). Say what the Mac shows, and on a miss try to put the window there
+# once (wake the display, bring the app and the tab forward) before the verdict.
+diag() {
+  echo "SSR diag console_user=$(stat -f %Su /dev/console 2>/dev/null) displays: $(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Display Type|Main Display|Online|Mirror|Connection' | tr -s ' ' | tr '\n' ';' | head -c 500)"
+  echo "SSR diag power: $(pmset -g powerstate IODisplayWrangler 2>/dev/null | tr '\n' ' ' | head -c 200) assertions: $(pmset -g assertions 2>/dev/null | grep -E 'UserIsActive|PreventUserIdleDisplaySleep' | tr -s ' ' | tr '\n' ';' | head -c 200)"
+  run_cli app mac-screens --json 2>&1 | python3 -c 'import json,sys
+t=sys.stdin.read()
+try:
+    rows=json.loads(t).get("tabs", [])
+    print("SSR diag tabs: " + json.dumps([{k: r.get(k) for k in ("tab","state","window_id","window_on_primary_display")} for r in rows], separators=(",", ":"))[:600])
+except Exception:
+    print("SSR diag tabs unreadable: " + t[:300].replace(chr(10), " "))'
+}
+replay() { # replay TIMEOUT [--tab T]
+  local t="$1"; shift
+  run_cli app mac-screen-replay "$@" --path "$rec" --frames "$frames" --timeout "$t" --json >"$out/replay.json" 2>"$out/replay.err"
+  status=$?
+  echo "SSR replay exit=$status stdout=$(head -c 400 "$out/replay.json" | tr '\n' ' ') stderr=$(head -c 400 "$out/replay.err" | tr '\n' ' ')"
+}
+replay 30 ${tab_args[@]+"${tab_args[@]}"}
+if [[ "$status" -ne 0 ]]; then
+  diag
+  rtab="$(python3 -c 'import json,sys
+try: d=json.load(open(sys.argv[1])); print(d.get("tab") or "", d.get("store_tab") or "")
+except Exception: print("")' "$out/replay.json")"
+  rkey="${rtab%% *}"; rstore="${rtab#* }"
+  echo "SSR no glass: retrying once after waking the display and bringing the app and tab forward (tab=$rkey store_tab=$rstore)"
+  (caffeinate -u -t 5 >/dev/null 2>&1 &)
+  open "$copy" 2>/dev/null
+  [[ -n "$rstore" && "$rstore" != "$rkey" ]] && run_cli tab "$rstore" show >/dev/null 2>&1
+  sleep 4
+  if [[ -n "$rkey" ]]; then replay 60 --tab "$rkey"; else replay 60 ${tab_args[@]+"${tab_args[@]}"}; fi
+  if [[ "$status" -ne 0 ]]; then
+    diag
+    echo "SSR no-glass: the replay decoded but put no frame on the glass (frames_presented 0, window_on_primary_display not true): this Mac showed the viewer no main display to present on, see the SSR diag lines"
+  fi
+fi
 python3 - "$out/replay.json" "$host" "$commit" "$recording" "$dmg" <<'PY' || status=3
 import json, sys
 path, host, commit, recording, dmg = sys.argv[1:6]
