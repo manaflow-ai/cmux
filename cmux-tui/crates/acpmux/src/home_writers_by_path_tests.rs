@@ -66,6 +66,13 @@ use syn::visit::Visit;
 /// matches any file or function; a write ending in `*` any write it starts.
 const ALLOWED: &[(&str, &str, &str, &str)] = &[
     (
+        "src/cli/chats.rs",
+        "run",
+        "fs::write",
+        "`chats export --output PATH` writes the file the user names, not the home's: a copy \
+     renamed over it would replace a `/dev/stdout` or a symlink the user gave (#65485).",
+    ),
+    (
         "*",
         "*",
         "owner_only::*",

@@ -32,6 +32,8 @@ fn the_canary_sleeps_while_no_link_loop_watches() {
     // test-hook-allow: holds no hook; this test's own meter, a static because `canary` takes
     // it `'static`
     static METER: OnceLock<Starved> = OnceLock::new();
+    // test-hook-allow: holds no hook; this test's own gate, local to it, a static because
+    // `canary` takes it `'static`
     static GATE: Gate = Gate::new();
     let meter = METER.get_or_init(Starved::default);
     let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
@@ -64,6 +66,8 @@ fn a_blocked_runtime_reads_as_starved() {
     // test-hook-allow: holds no hook; this test's own meter, a static because `canary` takes
     // it `'static`
     static METER: OnceLock<Starved> = OnceLock::new();
+    // test-hook-allow: holds no hook; this test's own gate, local to it, a static because
+    // `canary` takes it `'static`
     static GATE: Gate = Gate::new();
     let meter = METER.get_or_init(Starved::default);
     let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
