@@ -525,13 +525,15 @@ fn reexecuted(
     let exe_is_interpreter =
         who.exe.file_name().and_then(|n| n.to_str()).is_some_and(is_interpreter);
     let Some(at) = rest.len().checked_sub(s.args.len() + 1) else { return false };
-    let named = &rest[at];
+    let Some((named, tail)) = rest.get(at..).and_then(<[String]>::split_first) else {
+        return false;
+    };
     is_interpreter(first)
         && exe_is_interpreter
         && script.starts_with('/')
         && named.starts_with('/')
         && program(named)
-        && rest[at + 1..] == s.args[..]
+        && tail == s.args.as_slice()
 }
 
 /// Whether `who`'s executable is the file `w` names: the same path, or the same file once both
@@ -740,14 +742,18 @@ fn sandbox(
         path.and_then(|path| first_on_path(program, path)).is_some_and(|b| runs_file(who, &b))
     };
     let split = who.argv.iter().position(|w| w == "--")?;
-    let (options, command) = (&who.argv[..split], &who.argv[split + 1..]);
+    let (options, after) = who.argv.split_at_checked(split)?;
+    let command = after.get(1..)?;
     if !runs_bwrap || command.is_empty() || !command.windows(args.len()).any(|run| run == args) {
         return None;
     }
-    let set_path = options.windows(3).rev().find(|w| w[0] == "--setenv" && w[1] == "PATH");
+    let set_path = options.windows(3).rev().find_map(|w| match w {
+        [flag, name, value] if flag == "--setenv" && name == "PATH" => Some(value),
+        _ => None,
+    });
     let cleared = options.iter().any(|w| w == "--clearenv");
     let path = match set_path {
-        Some(w) => Some(w[2].clone()),
+        Some(value) => Some(value.clone()),
         None if cleared => None,
         None => path.map(str::to_owned),
     };
