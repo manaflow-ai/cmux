@@ -274,46 +274,33 @@ public struct StreamedBrowserCard: View {
     /// page draws it, so the card can stand in for an opening page and the
     /// live picture replaces it in place. Nil: the picture starts at the top.
     let insets: EdgeInsets?
-    /// The tab's last-known picture, kept across launches: shown until this launch has a frame.
-    let lastKnown: CGImage?
-    /// Persisted dimensions for a picture whose bytes are still decoding.
-    let lastKnownSize: CGSize?
 
     public init(model: StreamedBrowserModel, placeholder: String = "globe", fit: Bool = false,
-                insets: EdgeInsets? = nil, lastKnown: CGImage? = nil, lastKnownSize: CGSize? = nil) {
+                insets: EdgeInsets? = nil) {
         self.model = model
         self.placeholder = placeholder
         self.fit = fit
         self.insets = insets
-        self.lastKnown = lastKnown
-        self.lastKnownSize = lastKnownSize
     }
 
     public var body: some View {
         ZStack(alignment: .top) {
             Color(uiColor: .systemBackground)
-            if fit, let image = model.snapshot?.image ?? lastKnown {
+            if fit, let image = model.snapshot?.image {
                 Color.black
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
-            } else if fit, let size = lastKnownSize {
-                Color.black.aspectRatio(size.width / max(1, size.height), contentMode: .fit)
-            } else if let image = model.snapshot?.image ?? lastKnown, let insets {
+            } else if let image = model.snapshot?.image, let insets {
                 // The page's layer: the picture fitted in the area between the insets, on black.
                 Color.black
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, insets.top)
                     .padding(.bottom, insets.bottom)
-            } else if let image = model.snapshot?.image ?? lastKnown {
+            } else if let image = model.snapshot?.image {
                 GeometryReader { geo in
                     Image(decorative: image, scale: 1).resizable().interpolation(.medium)
                         .frame(width: geo.size.width,
                                height: geo.size.width * CGFloat(image.height) / CGFloat(max(1, image.width)))
-                }
-            } else if let size = lastKnownSize {
-                GeometryReader { geo in
-                    Color.black.frame(width: geo.size.width,
-                                      height: geo.size.width * size.height / max(1, size.width))
                 }
             } else {
                 Image(systemName: placeholder)
