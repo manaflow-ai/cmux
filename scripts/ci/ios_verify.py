@@ -114,10 +114,10 @@ def now() -> str:
 GH_TRIES = max(int(os.environ.get("CMUX_IOS_VERIFY_GH_TRIES", "4")), 1)
 GH_BACKOFF_S = float(os.environ.get("CMUX_IOS_VERIFY_GH_BACKOFF_S", "5"))
 
-def sh(*cmd: str, check: bool = True, cwd: Path | None = None) -> str:
+def sh(*cmd: str, check: bool = True, cwd: Path | None = None, env: dict | None = None) -> str:
     tries = GH_TRIES if cmd and cmd[0] == "gh" else 1
     for i in range(tries):
-        p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+        p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env)
         if not p.returncode or i + 1 == tries or not proof_record.gh_transient(p.returncode, p.stderr):
             break
         print(f"ios verify: {' '.join(cmd[:3])} failed ({p.returncode}): {p.stderr.strip()[-200:]}; "
@@ -410,7 +410,7 @@ def head_takes_slim(head: str) -> bool:
 # auto.yml) runs this tool from the protected branch, so the head's scripts run in a worktree of the head, with no
 # token in their environment (SCRUBBED): head code never sees the token that posts the record.
 SCRUBBED = ("GH_TOKEN", "GITHUB_TOKEN", "TOKENS", "GH_TOKEN_SPARES", "CI_POOL_GH_TOKEN", "CI_POOL_GH_TOKEN_SPARES",
-            "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", *AGENT_KEYS)
+            "CMUX_IOS_VERIFY_POST_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", *AGENT_KEYS)
 SCRIPTS_AT: Path | None = None
 
 
@@ -845,6 +845,15 @@ def visual_diff_body(body: str, line: str | None) -> str:
     return f"{VISUAL_DIFF_START}\n{line}\n{VISUAL_DIFF_END}\n" + clean
 
 
+def post_env() -> dict | None:
+    """The environment of the two writes (the comment, the PR body edit). The automatic run reads on the CI pool's
+    tokens, which are read-only, so GitHub refused every post ("Resource not accessible by integration (addComment)",
+    run 46250069353, 2026-11-29); its workflow mints a cmux-bot token that may write pull requests and issues and
+    hands it over as CMUX_IOS_VERIFY_POST_TOKEN, for these writes only. Unset: the writes use GH_TOKEN, as reads do."""
+    token = os.environ.get("CMUX_IOS_VERIFY_POST_TOKEN")
+    return {**os.environ, "GH_TOKEN": token} if token else None
+
+
 def post_proof(repo: str, number: int, head: str, record: dict, body: str, work: Path) -> bool:
     """Check the head before publishing and again before updating its current body."""
     current = pr_view(str(number), repo)
@@ -852,7 +861,7 @@ def post_proof(repo: str, number: int, head: str, record: dict, body: str, work:
         return False
     comment = work / "comment.md"
     comment.write_text(body)
-    output = sh("gh", "pr", "comment", str(number), "--repo", repo, "--body-file", str(comment))
+    output = sh("gh", "pr", "comment", str(number), "--repo", repo, "--body-file", str(comment), env=post_env())
     urls = VISUAL_DIFF_URL.findall(output)
     proof_url = urls[-1] if urls else None
     current = pr_view(str(number), repo)
@@ -863,7 +872,7 @@ def post_proof(repo: str, number: int, head: str, record: dict, body: str, work:
     if updated != original:
         description = work / "pr-body.md"
         description.write_text(updated)
-        sh("gh", "pr", "edit", str(number), "--repo", repo, "--body-file", str(description))
+        sh("gh", "pr", "edit", str(number), "--repo", repo, "--body-file", str(description), env=post_env())
     return True
 
 

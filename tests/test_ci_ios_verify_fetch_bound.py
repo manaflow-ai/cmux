@@ -194,5 +194,39 @@ class SpoolTest(unittest.TestCase):
         self.assertFalse(d.exists())
 
 
+class PostTokenTest(unittest.TestCase):
+    """The CI pool's tokens are read-only: every automatic post was refused (run 46250069353, addComment)."""
+
+    def test_the_writes_go_out_on_the_post_token_and_reads_do_not(self) -> None:
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append((list(cmd[1:3]), (kw.get("env") or {}).get("GH_TOKEN")))
+            out = json.dumps({"headRefOid": "h" * 40, "body": ""}) if list(cmd[1:3]) == ["pr", "view"] else ""
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"GH_TOKEN": "read", "CMUX_IOS_VERIFY_POST_TOKEN": "write"}), \
+                mock.patch.object(ios_verify.subprocess, "run", side_effect=run):
+            ios_verify.post_proof("o/r", 7, "h" * 40, {"verdict": "pass", "captures": []}, "body", Path(tmp))
+        writes = [tok for verb, tok in calls if verb[1] in ("comment", "edit")]
+        reads = [tok for verb, tok in calls if verb[1] == "view"]
+        self.assertTrue(writes)
+        self.assertEqual(set(writes), {"write"})
+        self.assertNotIn("write", reads)
+
+    def test_the_heads_scripts_never_see_the_post_token(self) -> None:
+        self.assertIn("CMUX_IOS_VERIFY_POST_TOKEN", ios_verify.SCRUBBED)
+
+    def test_the_workflow_hands_a_cmux_bot_write_token_to_the_post(self) -> None:
+        wf = (ROOT / ".github/workflows/cmux-next-ios-verify-auto.yml").read_text()
+        mint = wf.split("- name: Mint the cmux-bot post token", 1)[1].split("- name:", 1)[0]
+        self.assertIn("CMUX_BOT_APP_ID", mint)
+        self.assertIn("permission-issues: write", mint)
+        self.assertIn("permission-pull-requests: write", mint)
+        step = wf.split("- name: Run cmux ios verify and post the record", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn("CMUX_IOS_VERIFY_POST_TOKEN: ${{ steps.post-token.outputs.token }}", step)
+
+
 if __name__ == "__main__":
     unittest.main()
