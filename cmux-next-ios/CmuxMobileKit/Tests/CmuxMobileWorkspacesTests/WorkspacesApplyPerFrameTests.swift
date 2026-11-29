@@ -355,13 +355,18 @@ import UIKit
         #expect(abs(after - belowY) <= 0.5, "the row below the moved one moved \(after - belowY) pt")
     }
 
-    /// The same move with the rows above never drawn (the list jumped there, it did not scroll):
-    /// they hold the list layout's estimate, and the moved row's measured height takes an estimated
-    /// place, so the content above the screen changes height. The row below the moved one still
-    /// stays where it was on screen: the kept place corrects for the estimate (step 2192cf41: the
-    /// offset moved 9.33 pt and that row did not). With every row above measured, the test above
-    /// passes with no correction at all; this one does not.
-    @Test func theRowBelowTheMovedOneStaysPutOverEstimatedRows() throws {
+    /// A move at rest with the rows above never drawn (the list jumped there, it did not scroll):
+    /// they hold the list layout's estimate, so the screen's place in the content is an estimate
+    /// too. The kept place reads where the row it keeps is now and corrects for it; with every row
+    /// above measured, the tests above can pass on offsets alone, and this one cannot.
+    /// - "the row being read": it moves to the top, and its measured height takes an estimated
+    ///   place; the row below it stays where it was on screen (step 2192cf41: the offset moved
+    ///   9.33 pt and that row did not).
+    /// - "a row below the screen": a row never drawn moves to the top, above the screen, so the
+    ///   content above grows by its height; the row being read stays where it was on screen. With
+    ///   no kept place, it moves down by the moved row's height.
+    @Test(arguments: ["the row being read", "a row below the screen"])
+    func theRowBelowTheMovedOneStaysPutOverEstimatedRows(_ moving: String) throws {
         let host = host()
         defer { host.window.isHidden = true }
         let base = Self.model(300, version: 1)
@@ -369,15 +374,22 @@ import UIKit
         turn()
         host.view.layoutIfNeeded()
         let read = try alignRowToTop(host, near: 3000)
-        let below = WorkspacesListModel.rowID("w\(read.index + 1)")
-        let belowY = try #require(screenY(host, below))
-        host.list.update(model: Self.patched(base, moving: read.index, to: 0, version: 2), actions: host.actions,
+        let moved = moving == "the row being read" ? read.index : read.index + 40
+        // The row the reader keeps: the one below the moved row, or the row being read.
+        let kept = WorkspacesListModel.rowID("w\(moving == "the row being read" ? read.index + 1 : read.index)")
+        let keptY = try #require(screenY(host, kept))
+        if moved != read.index {
+            #expect(host.list.shownItemIDs(inSection: "recent").firstIndex(of: WorkspacesListModel.rowID("w\(moved)"))
+                .map { host.view.indexPathsForVisibleItems.contains(IndexPath(item: $0, section: 0)) } == false,
+                "the moved row is on screen: it was drawn, not estimated")
+        }
+        host.list.update(model: Self.patched(base, moving: moved, to: 0, version: 2), actions: host.actions,
                          animated: false, membershipKey: 0)
         turn()
         host.view.layoutIfNeeded()
-        #expect(host.list.shownItemIDs(inSection: "recent").first == WorkspacesListModel.rowID("w\(read.index)"))
-        let after = try #require(screenY(host, below))
-        #expect(abs(after - belowY) <= 0.5, "the row below the moved one moved \(after - belowY) pt over estimated rows")
+        #expect(host.list.shownItemIDs(inSection: "recent").first == WorkspacesListModel.rowID("w\(moved)"))
+        let after = try #require(screenY(host, kept))
+        #expect(abs(after - keptY) <= 0.5, "moving \(moving): the kept row moved \(after - keptY) pt over estimated rows")
     }
 
     /// A row only peeking under the bar (its last 8 pt show) is not the row being read: a row the
