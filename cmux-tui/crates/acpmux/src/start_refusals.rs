@@ -96,8 +96,22 @@ impl StartRefusals {
     /// The outcome of a start forwarded to `host`: a chain refusal is recorded, a start that
     /// worked clears the record, any other failure leaves it as it was.
     pub fn note<T>(&self, host: &str, result: &Result<T, RpcError>, now_ms: u64) {
+        self.note_answer(host, result, true, now_ms);
+    }
+
+    /// `note` for an answer that may come before the start: `started` says whether an Ok means
+    /// the start there worked. A durable (workflow) dispatch answers once the peer took the
+    /// brief, before its session starts, so its Ok clears nothing; a refusal is still recorded.
+    pub fn note_answer<T>(
+        &self,
+        host: &str,
+        result: &Result<T, RpcError>,
+        started: bool,
+        now_ms: u64,
+    ) {
         match result {
-            Ok(_) => self.clear(host),
+            Ok(_) if started => self.clear(host),
+            Ok(_) => {}
             Err(e) if is_chain_refusal(e) => self.record(host, now_ms, core(host, &e.message)),
             Err(_) => {}
         }

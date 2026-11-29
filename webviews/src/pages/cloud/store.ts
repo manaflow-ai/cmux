@@ -17,6 +17,7 @@ import { archives, capOffer, noticeKey, readDismissed, writeDismissed, type CapO
 import {
   applyEvent,
   defaultMemory,
+  keptMachines,
   memoryChoices,
   normalizeMachine,
   settled,
@@ -25,7 +26,6 @@ import {
   type MachineLayout,
   type MachineRow,
   type PendingIntent,
-  keptMachines,
 } from "./model";
 import {
   ACTION_RUN,
@@ -50,8 +50,8 @@ import {
   type PlanRefusal,
   type RetentionOverrides,
   type SnapshotListResult,
-  type CloudSurge,
   type CloudUsage,
+  type CloudSurge,
 } from "./ops";
 
 export type Connection = "connecting" | "connected" | "disconnected" | "failed";

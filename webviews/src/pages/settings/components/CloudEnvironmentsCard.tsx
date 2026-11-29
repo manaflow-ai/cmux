@@ -13,6 +13,7 @@ import type {
 import { t } from "../strings";
 import { STATUS } from "./cloudEnvironmentStatus";
 import { editRun, variableValue, type EnvironmentDraft } from "./cloudEnvironmentRun";
+import { parseDotenv, pasteVariables } from "./dotenv";
 import { GroupHeader } from "./GroupHeader";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 
@@ -267,9 +268,17 @@ export function EnvironmentForm({
               placeholder="NAME"
               value={variable.name}
               onChange={(e) => setVariable(index, { ...variable, name: e.target.value })}
+              onPaste={(e) => {
+                // A pasted .env fills one row per KEY=value, as Vercel's Environment Variables page does.
+                const pairs = parseDotenv(e.clipboardData.getData("text/plain"));
+                if (!pairs) return;
+                e.preventDefault();
+                setEnv((rows) => pasteVariables(rows, index, pairs));
+              }}
             />
             <Select
               className="environment-variable-kind"
+              buttonClassName="ui-btn"
               label={t("settingsPage.cloudEnvironments.variables")}
               value={"secret" in variable ? "secret" : "value"}
               options={kinds}
