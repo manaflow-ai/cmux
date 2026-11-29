@@ -290,8 +290,31 @@ impl PeerRoles {
     }
 }
 
+/// The addresses that name a wake socket's peer, learned once a session is live ([`learn_peers`]).
+static PEERS: std::sync::Mutex<PeerRoles> =
+    std::sync::Mutex::new(PeerRoles { report: Vec::new(), relay: Vec::new() });
+
+/// Resolves the report endpoint (the api origin and the platform edge) and the relay of the
+/// carrier kept at `carrier` (`carrier.json`'s `relay`), for the wake sockets of later resumes.
+/// Called once a session is live: never on the resume path, where DNS may not answer yet.
+pub fn learn_peers(carrier: &std::path::Path, api_origin: &str) {
+    if cfg!(test) {
+        return;
+    }
+    let edge = url_host(super::client::EDGE_TOKEN_URL);
+    let report: Vec<&str> = url_host(api_origin).into_iter().chain(edge).collect();
+    let relay_url = std::fs::read_to_string(carrier)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.get("relay").and_then(Value::as_str).map(str::to_owned));
+    let relay: Vec<&str> = relay_url.as_deref().and_then(url_host).into_iter().collect();
+    let peers = PeerRoles::resolve_hosts(&report, &relay);
+    *PEERS.lock().unwrap_or_else(|e| e.into_inner()) = peers;
+}
+
 /// Reads this guest's TCP tables now (an empty list where they cannot be read), owners named and
-/// peers named by `peers`.
-pub fn read_wake_sockets(peers: &PeerRoles) -> Value {
-    TcpSnapshot::read().named(peers)
+/// peers named by what [`learn_peers`] last resolved.
+pub fn read_wake_sockets() -> Value {
+    let peers = PEERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    TcpSnapshot::read().named(&peers)
 }
