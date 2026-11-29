@@ -573,9 +573,9 @@ impl Reporter {
 /// `batch` and would push a batch to every phone again) and went on to send
 /// the lead, not when it coalesced the event (a burst of turn ends is one
 /// notification on every phone, batched or not).
-fn batches_follow(lead: &serde_json::Value) -> bool {
-    lead.get("batches").and_then(serde_json::Value::as_bool) == Some(true)
-        && lead.get("coalesced").and_then(serde_json::Value::as_bool) != Some(true)
+fn batches_follow(lead: &Value) -> bool {
+    lead.get("batches").and_then(Value::as_bool) == Some(true)
+        && lead.get("coalesced").and_then(Value::as_bool) != Some(true)
 }
 
 /// Whether a notification may leave the Mac under the current per-chat policy.
@@ -971,7 +971,7 @@ mod tests {
             identity: watch::channel(Some(MacIdentity::generate().unwrap())).1,
             trust: watch::channel(Some(trust)).1,
             push_keys: Arc::new(keys),
-            acpmux: crate::config::AcpmuxTarget::Fixed { url: "ws://127.0.0.1:9".into(), token: None },
+            acpmux: AcpmuxTarget::Fixed { url: "ws://127.0.0.1:9".into(), token: None },
         };
         let (token_tx, token_rx) = watch::channel(Some("access-token".to_owned()));
         // The token stays supplied for the test's life.

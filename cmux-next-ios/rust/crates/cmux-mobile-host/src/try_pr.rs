@@ -350,7 +350,7 @@ pub async fn serve(sender: &ChannelSender, args: &Value) -> Result<(), Refusal> 
 async fn stream<F, Fut>(mut run: watch::Receiver<Run>, mut sink: F) -> Result<(), Refusal>
 where
     F: FnMut(Value) -> Fut,
-    Fut: std::future::Future<Output = Result<(), Refusal>>,
+    Fut: Future<Output = Result<(), Refusal>>,
 {
     let mut sent = 0u64;
     loop {

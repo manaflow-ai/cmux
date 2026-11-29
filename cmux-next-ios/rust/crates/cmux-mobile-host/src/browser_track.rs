@@ -30,8 +30,8 @@ use std::collections::VecDeque;
 
 use cmux_rd_core::reassembly::{CompleteFrame, Reassembler};
 use cmux_rd_proto::{
-    Arrival, DatagramHeader, DatagramKind, Feedback, HEADER_LEN, MAX_ARRIVALS, STREAM_DATAGRAM,
-    encode_stream_frame, flags,
+    encode_stream_frame, flags, Arrival, DatagramHeader, DatagramKind, Feedback, HEADER_LEN, MAX_ARRIVALS,
+    STREAM_DATAGRAM,
 };
 
 /// The page's main display stream (rb `main_stream`).
@@ -436,7 +436,7 @@ mod tests {
                 for d in &encode(&mut engine, &req, now).datagrams {
                     let (header, payload) = DatagramHeader::decode(d).unwrap();
                     let frames = bridge.on_datagram(&header, payload, d.len(), 2_000_000, now);
-                    if frames.iter().any(|f| f.flags & cmux_rd_proto::flags::KEYFRAME != 0) {
+                    if frames.iter().any(|f| f.flags & flags::KEYFRAME != 0) {
                         keyframe_at = Some(now);
                     }
                 }

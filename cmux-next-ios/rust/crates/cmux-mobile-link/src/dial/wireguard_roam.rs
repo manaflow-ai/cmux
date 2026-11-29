@@ -116,7 +116,7 @@ pub(super) enum Control {
     /// Debug and tests: the TURN allocation's stream to its server dies.
     KillTurn,
     /// Take a socket on the second interface (cell beside Wi-Fi), or drop it.
-    Secondary(Option<super::multipath::SecondarySocket>),
+    Secondary(Option<multipath::SecondarySocket>),
     /// The second interface became the primary one: carry the session on
     /// its warm socket.
     Promote,
@@ -129,7 +129,7 @@ pub(super) enum Control {
     /// `answerer`: this side is the Mac, whose join replays no handshake
     /// initiation of its own (see the handler).
     Relay {
-        carrier: super::RelayCarrier,
+        carrier: RelayCarrier,
         pending: bool,
         answerer: bool,
     },
@@ -143,7 +143,7 @@ pub(super) enum Control {
 /// This session's relay, when both sides offered it.
 #[derive(Debug, Clone)]
 pub(super) struct RelayPlan {
-    pub endpoint: super::super::relay::RelayEndpoint,
+    pub endpoint: RelayEndpoint,
     /// Join at once: one side said it has no other path.
     pub now: bool,
     /// Join as the tunnel starts: both sides offered `relay: "first"`, so the
@@ -165,9 +165,7 @@ pub(super) struct RelayPlan {
 /// the watch joins on its own as before. Dropped unused (the peer does not dial the
 /// relay first), it ends the join.
 #[derive(Debug)]
-pub(super) struct EarlyJoin(
-    Mutex<Option<tokio::task::JoinHandle<Option<super::super::relay::RelayCarrier>>>>,
-);
+pub(super) struct EarlyJoin(Mutex<Option<JoinHandle<Option<RelayCarrier>>>>);
 
 /// How long an early join refused `403` waits before its one more try: the phone's
 /// join can reach the relay before its hub bound the session on the `wg-relay` sent
@@ -176,7 +174,7 @@ const EARLY_JOIN_RETRY_AFTER: Duration = Duration::from_millis(100);
 
 impl EarlyJoin {
     pub(super) fn start(
-        endpoint: super::super::relay::RelayEndpoint,
+        endpoint: RelayEndpoint,
         session: String,
         peer: String,
         ticket: Option<String>,
@@ -208,7 +206,7 @@ impl EarlyJoin {
     }
 
     /// The join's outcome, once: `None` when it failed or was taken already.
-    pub(super) async fn take(&self) -> Option<super::super::relay::RelayCarrier> {
+    pub(super) async fn take(&self) -> Option<RelayCarrier> {
         let handle = lock(&self.0).take()?;
         handle.await.ok().flatten()
     }
@@ -431,7 +429,7 @@ impl RelayShared {
 
     /// Wait until something authenticates after `at`, or `limit` passes.
     async fn until_heard_after(&self, at: Instant, limit: Duration) -> bool {
-        let deadline = tokio::time::Instant::now() + limit;
+        let deadline = Instant::now() + limit;
         loop {
             let mut heard = std::pin::pin!(self.heard_now.notified());
             heard.as_mut().enable();
@@ -515,7 +513,7 @@ impl RelayShared {
             None if now.duration_since(clock.since) >= RELAY_AFTER => Some("nothing reached the peer"),
             Some(heard)
                 if dialer
-                    && !super::paths::app_backgrounded()
+                    && !app_backgrounded()
                     && heard >= clock.since
                     && now.duration_since(heard) >= RELAY_SILENT =>
             {
@@ -759,12 +757,9 @@ fn registry() -> &'static Mutex<Vec<Weak<Session>>> {
 /// Bring every live session's second socket in line with the interfaces,
 /// the person's setting and the app's state ([`super::multipath`]).
 pub(super) fn apply_multipath_to_live_sessions() {
-    let interfaces = super::multipath::interfaces();
-    let wanted = super::multipath::secondary_interface(
-        &interfaces,
-        super::multipath::cellular_assist(),
-        super::app_backgrounded(),
-    );
+    let interfaces = multipath::interfaces();
+    let wanted =
+        multipath::secondary_interface(&interfaces, multipath::cellular_assist(), app_backgrounded());
     let primary =
         interfaces.iter().find(|interface| interface.primary).map(|interface| interface.name.as_str());
     for session in live() {
@@ -820,7 +815,7 @@ impl Session {
             roams: std::sync::atomic::AtomicU64::new(0),
             closed: AtomicBool::new(false),
             route_to: parts.route_to,
-            multipath: parts.peer_version >= super::multipath::MULTIPATH_VERSION,
+            multipath: parts.peer_version >= multipath::MULTIPATH_VERSION,
             secondary: Mutex::new(None),
             metered: Mutex::new(Some(metered)),
             metered_rx: Mutex::new(Some(metered_rx)),
@@ -840,19 +835,16 @@ impl Session {
         if let Some(dead) = turn_dead {
             session.monitor_turn(dead);
         }
-        let interfaces = super::multipath::interfaces();
-        let wanted = super::multipath::secondary_interface(
-            &interfaces,
-            super::multipath::cellular_assist(),
-            super::app_backgrounded(),
-        );
+        let interfaces = multipath::interfaces();
+        let wanted =
+            multipath::secondary_interface(&interfaces, multipath::cellular_assist(), app_backgrounded());
         session.apply_multipath(wanted.as_ref(), None);
         session
     }
 
     /// Give the underlay a socket on `wanted` (none: drop it), or move the
     /// session onto it once its interface is the `primary` one.
-    fn apply_multipath(&self, wanted: Option<&super::multipath::NetInterface>, primary: Option<&str>) {
+    fn apply_multipath(&self, wanted: Option<&NetInterface>, primary: Option<&str>) {
         // The dialing side (the phone) takes the second socket; the answering
         // side copies to the phone's metered address instead.
         if !self.multipath || !self.dialer || self.closed.load(Ordering::Relaxed) {
@@ -876,10 +868,10 @@ impl Session {
             let _ = metered.send(None);
             return;
         };
-        match super::multipath::bind_udp_on(&interface.name) {
+        match multipath::bind_udp_on(&interface.name) {
             Ok(socket) => {
                 *current = Some(interface.name.clone());
-                let _ = self.control.send(Control::Secondary(Some(super::multipath::SecondarySocket {
+                let _ = self.control.send(Control::Secondary(Some(multipath::SecondarySocket {
                     socket,
                     interface: interface.name.clone(),
                     stun: lock(&self.stun).clone(),
@@ -910,11 +902,7 @@ impl Session {
 
     /// Once `start` says so, take a new TURN allocation, retrying with backoff
     /// while the session lives.
-    fn retry_turn(
-        self: &Arc<Self>,
-        why: &'static str,
-        start: impl std::future::Future<Output = bool> + Send + 'static,
-    ) {
+    fn retry_turn(self: &Arc<Self>, why: &'static str, start: impl Future<Output = bool> + Send + 'static) {
         self.retry_turn_after(why, start, LateTurn::default());
     }
 
@@ -924,7 +912,7 @@ impl Session {
     fn retry_turn_after(
         self: &Arc<Self>,
         why: &'static str,
-        start: impl std::future::Future<Output = bool> + Send + 'static,
+        start: impl Future<Output = bool> + Send + 'static,
         late: LateTurn,
     ) {
         let weak = Arc::downgrade(self);
@@ -2338,13 +2326,8 @@ async fn run_relay_watch(session: Weak<Session>) {
         let joined = match early {
             Some(carrier) => carrier,
             None => {
-                super::super::relay::RelayCarrier::join(
-                    &plan.endpoint,
-                    &session.session_id,
-                    &session.peer,
-                    plan.ticket.as_deref(),
-                )
-                .await
+                RelayCarrier::join(&plan.endpoint, &session.session_id, &session.peer, plan.ticket.as_deref())
+                    .await
             }
         };
         match joined {
@@ -2551,7 +2534,7 @@ mod tests {
             keeps_turn: false,
             turn_dead: None,
             route_to: Arc::new(watch::channel(None).0),
-            peer_version: super::super::WG_VERSION,
+            peer_version: WG_VERSION,
             relay: None,
             relay_shared: Arc::new(RelayShared::default()),
             own_hop: None,
@@ -2705,8 +2688,8 @@ mod tests {
         };
         assert!(serde_json::to_vec(&many).unwrap().len() <= 1232);
         const {
-            assert!(super::super::WG_VERSION >= super::super::multipath::MULTIPATH_VERSION);
-            assert!(2 < super::super::multipath::MULTIPATH_VERSION, "a version-2 peer gets no second socket");
+            assert!(WG_VERSION >= multipath::MULTIPATH_VERSION);
+            assert!(2 < multipath::MULTIPATH_VERSION, "a version-2 peer gets no second socket");
         };
     }
 

@@ -92,7 +92,7 @@ async fn rig(profile: &str, seed: u64) -> Rig {
     Rig { _dirs: dirs, _shaper: shaper, root, link }
 }
 
-fn done(outcome: Outcome) -> cmux_mobile_link_ffi::bundle::FileTransfer {
+fn done(outcome: Outcome) -> bundle::FileTransfer {
     match outcome {
         Outcome::Done(transfer) => transfer,
         Outcome::Fallback(_) => panic!("fell back"),

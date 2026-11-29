@@ -1083,11 +1083,11 @@ async fn an_upload_to_a_tab_folder_is_bounded_when_the_daemon_stalls() {
         .open("upload", serde_json::json!({"name": "x", "size": 1, "cwd": fixture.outside.to_str().unwrap()}))
         .await
         .unwrap();
-    let (_, code) = tokio::time::timeout(std::time::Duration::from_secs(20), drain(&mut upload))
+    let (_, code) = tokio::time::timeout(Duration::from_secs(20), drain(&mut upload))
         .await
         .expect("the upload waited on the daemon past its bound");
     assert_eq!(code, "unavailable");
-    assert!(started.elapsed() < std::time::Duration::from_secs(15), "{:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
 }
 
 fn sha256(bytes: &[u8]) -> Vec<u8> {

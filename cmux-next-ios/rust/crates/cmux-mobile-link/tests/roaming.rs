@@ -1102,7 +1102,7 @@ async fn blackout_with(
         sent,
         echoed,
         first_row_down,
-        rows: rows.load(std::sync::atomic::Ordering::Relaxed),
+        rows: rows.load(Ordering::Relaxed),
     }
 }
 
@@ -1179,27 +1179,23 @@ async fn wireguard_link_closes_after_a_60s_blackout() {
     }
 }
 
-static PHONE_SENDS: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
-static MAC_SENDS: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
+static PHONE_SENDS: std::sync::Mutex<Vec<Instant>> = std::sync::Mutex::new(Vec::new());
+static MAC_SENDS: std::sync::Mutex<Vec<Instant>> = std::sync::Mutex::new(Vec::new());
 
 fn count_phone(_: &std::net::SocketAddr) -> bool {
-    PHONE_SENDS.lock().unwrap().push(std::time::Instant::now());
+    PHONE_SENDS.lock().unwrap().push(Instant::now());
     false
 }
 
 fn count_mac(_: &std::net::SocketAddr) -> bool {
-    MAC_SENDS.lock().unwrap().push(std::time::Instant::now());
+    MAC_SENDS.lock().unwrap().push(Instant::now());
     false
 }
 
 /// Datagrams one side sent in `[from, to)`, and its wakeups: bursts of
 /// sends a second or more apart (a ping and its WireGuard keepalive in the
 /// same moment wake the radio once).
-fn sends_between(
-    sends: &std::sync::Mutex<Vec<std::time::Instant>>,
-    from: std::time::Instant,
-    to: std::time::Instant,
-) -> (usize, usize) {
+fn sends_between(sends: &std::sync::Mutex<Vec<Instant>>, from: Instant, to: Instant) -> (usize, usize) {
     let sends = sends.lock().unwrap();
     let window: Vec<_> = sends.iter().filter(|at| **at >= from && **at < to).collect();
     let wakes =
@@ -1256,9 +1252,9 @@ async fn idle_minute_with(
         .await
         .expect("dial");
     tokio::time::sleep(Duration::from_secs(5)).await;
-    let from = std::time::Instant::now();
+    let from = Instant::now();
     tokio::time::sleep(Duration::from_secs(60)).await;
-    let to = std::time::Instant::now();
+    let to = Instant::now();
     assert!(!connected.link.is_closed());
     connected.link.close("done");
     (sends_between(&PHONE_SENDS, from, to), sends_between(&MAC_SENDS, from, to))
@@ -1712,26 +1708,26 @@ async fn duress_matrix() {
     set_link_profile(None, 0);
 }
 
-static COST_PHONE: std::sync::Mutex<Vec<(std::time::Instant, usize)>> = std::sync::Mutex::new(Vec::new());
-static COST_PHONE_TARGETS: std::sync::Mutex<Vec<(std::time::Instant, std::net::SocketAddr, usize)>> =
+static COST_PHONE: std::sync::Mutex<Vec<(Instant, usize)>> = std::sync::Mutex::new(Vec::new());
+static COST_PHONE_TARGETS: std::sync::Mutex<Vec<(Instant, std::net::SocketAddr, usize)>> =
     std::sync::Mutex::new(Vec::new());
-static COST_MAC: std::sync::Mutex<Vec<(std::time::Instant, usize)>> = std::sync::Mutex::new(Vec::new());
+static COST_MAC: std::sync::Mutex<Vec<(Instant, usize)>> = std::sync::Mutex::new(Vec::new());
 
 fn cost_phone(target: &std::net::SocketAddr, len: usize) {
-    COST_PHONE_TARGETS.lock().unwrap().push((std::time::Instant::now(), *target, len));
-    COST_PHONE.lock().unwrap().push((std::time::Instant::now(), len));
+    COST_PHONE_TARGETS.lock().unwrap().push((Instant::now(), *target, len));
+    COST_PHONE.lock().unwrap().push((Instant::now(), len));
 }
 
 fn cost_mac(_: &std::net::SocketAddr, len: usize) {
-    COST_MAC.lock().unwrap().push((std::time::Instant::now(), len));
+    COST_MAC.lock().unwrap().push((Instant::now(), len));
 }
 
 /// Bytes, datagrams and wakeups (bursts a second or more apart) one side
 /// handed the OS in `[from, to)`.
 fn cost_between(
-    sends: &std::sync::Mutex<Vec<(std::time::Instant, usize)>>,
-    from: std::time::Instant,
-    to: std::time::Instant,
+    sends: &std::sync::Mutex<Vec<(Instant, usize)>>,
+    from: Instant,
+    to: Instant,
 ) -> (usize, usize, usize) {
     let sends = sends.lock().unwrap();
     let window: Vec<_> = sends.iter().filter(|(at, _)| *at >= from && *at < to).collect();
@@ -1780,9 +1776,9 @@ async fn cost_minute(foreground: bool) -> ((usize, usize, usize), (usize, usize,
         dial::connect(&phone, &mac_id, TransportKind::WireGuard, &phone_options, config).await.expect("dial");
     // Past the handshake and the first exchanges.
     tokio::time::sleep(Duration::from_secs(10)).await;
-    let from = std::time::Instant::now();
+    let from = Instant::now();
     tokio::time::sleep(Duration::from_secs(60)).await;
-    let to = std::time::Instant::now();
+    let to = Instant::now();
     assert!(!connected.link.is_closed());
     connected.link.close("done");
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -1917,12 +1913,7 @@ async fn failover_run(cell: FailoverCell) -> FailoverRun {
     let server =
         FakeSignaling::start(FakeOptions { relay_hold: cell.relay_hold, ..FakeOptions::default() }).await;
     let relay = |device: &str| {
-        Some(cmux_mobile_link::dial::relay::RelayEndpoint::with_token(
-            server.base_url.clone(),
-            None,
-            device,
-            "user:alice",
-        ))
+        Some(dial::relay::RelayEndpoint::with_token(server.base_url.clone(), None, device, "user:alice"))
     };
     let mac_id = uuid::Uuid::new_v4().to_string();
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
@@ -2092,7 +2083,7 @@ async fn failover_run(cell: FailoverCell) -> FailoverRun {
         sessions: sessions.load(Ordering::SeqCst),
         sent,
         echoed: echoes.len(),
-        rows: rows.load(std::sync::atomic::Ordering::Relaxed),
+        rows: rows.load(Ordering::Relaxed),
     }
 }
 

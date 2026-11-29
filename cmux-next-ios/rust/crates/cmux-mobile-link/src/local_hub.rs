@@ -283,10 +283,8 @@ mod tests {
             {"kind":"wg-init","publicKey":"k","endpoints":["192.168.1.4:5"],"overlayIP":"10.77.0.2"}))
         .unwrap();
         phone.send_signal("mac", "s1", init).unwrap();
-        let session = tokio::time::timeout(std::time::Duration::from_secs(5), mac.next_session())
-            .await
-            .unwrap()
-            .unwrap();
+        let session =
+            tokio::time::timeout(Duration::from_secs(5), mac.next_session()).await.unwrap().unwrap();
         assert_eq!(session.first.from, "phone");
         assert_eq!(session.first.from_user_id.as_deref(), Some(LOCAL_USER));
     }
@@ -422,7 +420,7 @@ mod tests {
         let hub = hub(Arc::new(|d: &str| d == "phone")).await;
         let live: SocketAddr = format!("127.0.0.1:{}", hub.port()).parse().unwrap();
         // Bound and listening, never accepted: the kernel completes the handshake, nothing answers.
-        let hole = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hole = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let dark = hole.local_addr().unwrap();
         let started = std::time::Instant::now();
         let phone = crate::local::connect_hub(&[dark, live], "phone").await.unwrap();

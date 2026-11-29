@@ -178,7 +178,7 @@ pub async fn answer(
     // A newer session for the same link replaces this one.
     current.send_replace(offer);
     let mut replaced = current.subscribe();
-    let route = video.add_route(std::sync::Arc::clone(&session.carrier), session.up.clone());
+    let route = video.add_route(Arc::clone(&session.carrier), session.up.clone());
     let mut path = session.path.clone();
     let mut active = video.active();
     tracing::info!(

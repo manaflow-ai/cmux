@@ -568,9 +568,9 @@ impl TurnCarrier {
         stream_now: bool,
         late: Option<&LateTurn>,
     ) -> Allocated {
-        let refusal = std::sync::Mutex::new(None);
+        let refusal = Mutex::new(None);
         let carrier = Self::allocate_noting(options, udp_silent, stream_now, late, &refusal).await;
-        let refusal = refusal.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let refusal = refusal.into_inner().unwrap_or_else(PoisonError::into_inner);
         Allocated { refusal: if carrier.is_some() { None } else { refusal }, carrier }
     }
 
@@ -579,7 +579,7 @@ impl TurnCarrier {
         udp_silent: Option<watch::Receiver<bool>>,
         stream_now: bool,
         late: Option<&LateTurn>,
-        refusal: &std::sync::Mutex<Option<crate::egress::EgressError>>,
+        refusal: &Mutex<Option<crate::egress::EgressError>>,
     ) -> Option<Self> {
         let silent_now = || udp_silent.as_ref().is_some_and(|silent| *silent.borrow());
         let (udp, streams) = turn_server_candidates(&options.ice_servers);
@@ -671,7 +671,7 @@ impl TurnCarrier {
         streams: Vec<TurnServer>,
         options: &DialOptions,
         late: Option<&LateTurn>,
-        refusal: &std::sync::Mutex<Option<crate::egress::EgressError>>,
+        refusal: &Mutex<Option<crate::egress::EgressError>>,
         delay: Duration,
         silent: Option<watch::Receiver<bool>>,
     ) -> Option<(Self, bool)> {
@@ -714,7 +714,7 @@ impl TurnCarrier {
                     Ok(Ok(carrier)) => return Some((carrier, proxied)),
                     Ok(Err(AllocFailure::Proxy(error))) => {
                         tracing::warn!(%error, "the proxy refused TURN over TLS");
-                        *refusal.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
+                        *refusal.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
                     }
                     Ok(Err(error)) => tracing::debug!(%error, "TURN stream allocation failed"),
                     Err(_) => tracing::debug!("TURN stream allocation task ended"),
@@ -1469,7 +1469,7 @@ async fn release_allocation(
         .ok_or("no TURN server address")?;
     let refresh = |extra: Vec<Box<dyn Setter>>| -> Result<Message, String> {
         let mut setters: Vec<Box<dyn Setter>> = vec![
-            Box::new(webrtc::stun::agent::TransactionId::new()),
+            Box::new(TransactionId::new()),
             Box::new(MessageType::new(METHOD_REFRESH, CLASS_REQUEST)),
             Box::new(Lifetime(Duration::ZERO)),
         ];
@@ -1609,7 +1609,7 @@ impl LateTurn {
             let mut late = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             let mut index = 0;
             while index < late.attempts.len() {
-                match std::future::Future::poll(std::pin::Pin::new(&mut late.attempts[index]), cx) {
+                match Future::poll(std::pin::Pin::new(&mut late.attempts[index]), cx) {
                     std::task::Poll::Ready(Ok(Ok(carrier))) => {
                         late.attempts.swap_remove(index);
                         return std::task::Poll::Ready(Some(carrier));
@@ -2060,7 +2060,7 @@ mod tests {
         let front = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let back = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let address = front.local_addr().unwrap();
-        let client = Arc::new(std::sync::Mutex::new(None::<SocketAddr>));
+        let client = Arc::new(Mutex::new(None::<SocketAddr>));
         {
             let (front, back, client) = (Arc::clone(&front), Arc::clone(&back), Arc::clone(&client));
             tokio::spawn(async move {
@@ -2253,7 +2253,7 @@ mod tests {
     /// A Conn that records what it sends, and holds every send while `held`
     /// is true (the turn crate's relay during a refresh).
     struct Recorder {
-        sent: std::sync::Mutex<Vec<(Vec<u8>, SocketAddr)>>,
+        sent: Mutex<Vec<(Vec<u8>, SocketAddr)>>,
         held: watch::Receiver<bool>,
     }
 

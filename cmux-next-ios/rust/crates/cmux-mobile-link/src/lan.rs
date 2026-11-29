@@ -1105,8 +1105,8 @@ mod tests {
         let front = Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap());
         let back = Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap());
         back.connect(target).await.unwrap();
-        let recorded = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
-        let phone_addr = Arc::new(std::sync::Mutex::new(None::<SocketAddr>));
+        let recorded = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let phone_addr = Arc::new(Mutex::new(None::<SocketAddr>));
         let tap_up = {
             let (front, back, recorded, phone_addr) =
                 (Arc::clone(&front), Arc::clone(&back), Arc::clone(&recorded), Arc::clone(&phone_addr));

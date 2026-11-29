@@ -310,7 +310,7 @@ impl FakeSignaling {
 
     /// Send `frame` (a JSON text frame) to `device`'s socket, as the backend
     /// does (a `mailbox` frame right after `hello`); false when it is not connected.
-    pub fn send_to_device(&self, device: &str, frame: &serde_json::Value) -> bool {
+    pub fn send_to_device(&self, device: &str, frame: &Value) -> bool {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.devices.get(device).is_some_and(|d| d.out.send(Message::Text(frame.to_string().into())).is_ok())
     }
@@ -1274,11 +1274,11 @@ struct UdpBlock {
     /// [`set_link_profile`] both ways, [`TestTurn::shape_udp_control`].
     shaped: std::sync::atomic::AtomicBool,
     /// Every client address the UDP port heard from.
-    clients: std::sync::Mutex<std::collections::HashSet<std::net::SocketAddr>>,
+    clients: Mutex<std::collections::HashSet<std::net::SocketAddr>>,
     /// Clients whose permissions lapsed ([`TestTurn::lapse_permissions`]):
     /// their relayed data (ChannelData, Send indications) is dropped until
     /// they send a CreatePermission or ChannelBind again.
-    lapsed: std::sync::Mutex<std::collections::HashSet<std::net::SocketAddr>>,
+    lapsed: Mutex<std::collections::HashSet<std::net::SocketAddr>>,
     /// Relayed datagrams dropped for a lapsed permission.
     dropped_lapsed: std::sync::atomic::AtomicU64,
 }

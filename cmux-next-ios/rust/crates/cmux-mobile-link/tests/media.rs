@@ -357,7 +357,7 @@ async fn wireguard_roam_mid_stream_keeps_the_lane_and_asks_for_a_keyframe() {
     let session_id = pair.session_id.clone();
     let roamed = tokio::spawn(async move {
         roam_rx.await.unwrap();
-        cmux_mobile_link::dial::wireguard::roam_session(&session_id, true).await.expect("a live session")
+        dial::wireguard::roam_session(&session_id, true).await.expect("a live session")
     });
     let roam_frame = 90;
     let run =

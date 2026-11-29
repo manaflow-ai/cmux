@@ -1156,7 +1156,7 @@ mod live_notification_exposure_tests {
             ..crate::control::SessionExposure::default()
         });
         let result = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
+            Duration::from_secs(5),
             answer_notification_reply(
                 &path,
                 "phone",
@@ -1171,8 +1171,7 @@ mod live_notification_exposure_tests {
         assert_eq!(result["ok"], false);
         assert_eq!(result["error_code"], "refused");
         assert!(result["error"].as_str().unwrap().contains("not exposed"));
-        let commands =
-            tokio::time::timeout(std::time::Duration::from_secs(5), backend).await.unwrap().unwrap();
+        let commands = tokio::time::timeout(Duration::from_secs(5), backend).await.unwrap().unwrap();
         assert!(commands.iter().any(|cmd| cmd == "list-agents"));
         assert!(!commands.iter().any(|cmd| cmd == "send"));
     }

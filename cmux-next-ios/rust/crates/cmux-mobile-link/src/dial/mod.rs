@@ -837,7 +837,7 @@ async fn connect_on(
     kind: TransportKind,
     options: &DialOptions,
     link_config: LinkConfig,
-    early: Option<wireguard::EarlyTurn>,
+    early: Option<EarlyTurn>,
 ) -> Result<Connected, DialError> {
     let (dialed, session_id) = dial_transport(signaling, mac, kind, options, early).await?;
     let link_config = reliable_config(link_config, dialed.reliable, None);
@@ -929,7 +929,7 @@ async fn dial_transport(
     mac: &str,
     kind: TransportKind,
     options: &DialOptions,
-    early: Option<wireguard::EarlyTurn>,
+    early: Option<EarlyTurn>,
 ) -> Result<(Dialed, String), DialError> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = SessionEvents::subscribe(signaling, &session_id);
@@ -1002,7 +1002,7 @@ pub async fn answer(
         // resumes one of this device's.
         let link_config = reliable_config(link_config, true, options.resume_registry.as_ref());
         drop(dialed.lane);
-        let accepted = crate::Link::accept_reliable(dialed.stream, link_config, Some(dialed.guard))
+        let accepted = Link::accept_reliable(dialed.stream, link_config, Some(dialed.guard))
             .await
             .map_err(|error| DialError::Transport(error.to_string()))?;
         let (link, resumed) = match accepted {
@@ -1210,8 +1210,7 @@ mod tests {
             let phone_agreed = reliable_agreed(&phone_options, &mac_lanes);
             let mac_agreed = reliable_agreed(&mac_options, &phone_lanes);
             assert!(!phone_agreed && !mac_agreed, "{label}: only one side offered it");
-            let quick =
-                LinkConfig { keepalive: Some(std::time::Duration::from_millis(20)), ..LinkConfig::default() };
+            let quick = LinkConfig { keepalive: Some(Duration::from_millis(20)), ..LinkConfig::default() };
             let registry = std::sync::Arc::new(crate::ResumeRegistry::default());
             let phone_config = reliable_config(quick.clone(), phone_agreed, None);
             let mac_config = reliable_config(quick, mac_agreed, Some(&registry));
@@ -1235,7 +1234,7 @@ mod tests {
             let mut channel = phone.open("echo", serde_json::json!({})).await.unwrap();
             for round in 0..3u8 {
                 channel.send(Bytes::from(vec![round; 1000])).await.unwrap();
-                match tokio::time::timeout(std::time::Duration::from_secs(5), channel.recv()).await {
+                match tokio::time::timeout(Duration::from_secs(5), channel.recv()).await {
                     Ok(Some(ChannelEvent::Data(bytes))) => {
                         assert_eq!(&bytes[..], &[round; 1000][..], "{label}");
                     }
@@ -1243,7 +1242,7 @@ mod tests {
                 }
             }
             phone.ping().await.expect("a round trip");
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
             channel.close("done", "").await;
             phone.close("done");
             mac.closed().await;
@@ -1323,7 +1322,7 @@ mod tests {
         events: SessionEvents,
         options: &DialOptions,
     ) -> Result<Connected, DialError> {
-        super::answer(mac, first, events, options, LinkConfig::default()).await
+        answer(mac, first, events, options, LinkConfig::default()).await
     }
 
     fn relayed(turn: &crate::testing::TestTurn) -> DialOptions {

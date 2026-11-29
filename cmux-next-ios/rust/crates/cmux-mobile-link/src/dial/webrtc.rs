@@ -34,15 +34,12 @@ use crate::timing::Timeline;
 /// `urls` with each `stun:` and `turn:` host as the IPv4 literal it resolves to: DNS, or the
 /// literal it last resolved to when DNS is down (`route_literals`), so ICE gathers without
 /// DNS. A URL whose host does not resolve, and `turns:` (TLS names its host), stay as they are.
-async fn literal_urls(
-    urls: &[String],
-    routes: &std::sync::Arc<crate::route_literals::RouteLiterals>,
-) -> Vec<String> {
+async fn literal_urls(urls: &[String], routes: &Arc<crate::route_literals::RouteLiterals>) -> Vec<String> {
     // Every URL at once: a hanging DNS costs the dial one bound, not one per URL.
     futures_util::future::join_all(urls.iter().map(|url| literal_url(url, routes))).await
 }
 
-async fn literal_url(url: &str, routes: &std::sync::Arc<crate::route_literals::RouteLiterals>) -> String {
+async fn literal_url(url: &str, routes: &Arc<crate::route_literals::RouteLiterals>) -> String {
     let Some((scheme, rest)) = url.split_once(':').filter(|(scheme, _)| matches!(*scheme, "stun" | "turn"))
     else {
         return url.to_owned();
@@ -449,7 +446,7 @@ async fn finish(
     let watcher_pc = Arc::clone(&pc);
     let task = follow(Arc::clone(&pc), events, remote);
     let watcher = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+        let mut interval = tokio::time::interval(Duration::from_secs(5));
         loop {
             interval.tick().await;
             if path_tx.is_closed() {

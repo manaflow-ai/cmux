@@ -90,8 +90,7 @@ pub type AcpmuxEndpoint = Option<(String, Option<String>)>;
 
 static ENABLED: OnceLock<bool> = OnceLock::new();
 static DROPS: OnceLock<broadcast::Sender<String>> = OnceLock::new();
-static PHONE_CREDENTIALS: std::sync::Mutex<Option<std::collections::HashMap<String, Secret>>> =
-    std::sync::Mutex::new(None);
+static PHONE_CREDENTIALS: Mutex<Option<HashMap<String, Secret>>> = Mutex::new(None);
 
 /// A current authenticated Cloud machine link supplied by the signed-in Mac
 /// app. Socket paths are never accepted from the phone.
@@ -184,7 +183,7 @@ pub fn phone_credential(phone_device_id: &str) -> Option<String> {
 }
 
 /// Replaces every phone's acpmux credential (`phone_credentials`); keys are lowercased.
-pub fn set_phone_credentials(credentials: std::collections::HashMap<String, Secret>) {
+pub fn set_phone_credentials(credentials: HashMap<String, Secret>) {
     let lowered = credentials.into_iter().map(|(id, token)| (id.to_lowercase(), token)).collect();
     *PHONE_CREDENTIALS.lock().unwrap_or_else(|e| e.into_inner()) = Some(lowered);
 }
@@ -268,7 +267,7 @@ pub enum Inbound {
     },
     /// Each paired phone's own acpmux credential, by phone device id. Never logged.
     PhoneCredentials {
-        credentials: std::collections::HashMap<String, Secret>,
+        credentials: HashMap<String, Secret>,
     },
     /// The open requests of the app's own Feed, the whole set (`needs_you.rs`).
     NeedsYou {
@@ -453,9 +452,9 @@ pub struct Supplied {
     /// This Mac's identity key (`mac_identity`), once the app sent it.
     pub identity: watch::Receiver<Option<crate::pairing::MacIdentity>>,
     /// Browser hosts the app starts for the `browser` service.
-    pub browser: std::sync::Arc<crate::browser::BrowserBroker>,
+    pub browser: Arc<crate::browser::BrowserBroker>,
     /// Simulator surface sources the app starts for the `surface` service.
-    pub surface: std::sync::Arc<crate::browser::BrowserBroker>,
+    pub surface: Arc<crate::browser::BrowserBroker>,
     pub session_exposure: watch::Receiver<SessionExposure>,
 }
 
@@ -469,10 +468,10 @@ pub fn spawn_stdin_reader() -> Supplied {
     // value never changes. The reader task below holds the sender for as long as stdin is open,
     // as before: a dropped sender reads as a closed policy and ends live acpmux links.
     let (exposure_tx, session_exposure) = watch::channel(SessionExposure::default());
-    let browser = std::sync::Arc::new(crate::browser::BrowserBroker::new(std::sync::Arc::new(emit)));
-    let broker = std::sync::Arc::clone(&browser);
-    let surface = std::sync::Arc::new(crate::browser::BrowserBroker::for_surfaces(std::sync::Arc::new(emit)));
-    let surfaces = std::sync::Arc::clone(&surface);
+    let browser = Arc::new(crate::browser::BrowserBroker::new(Arc::new(emit)));
+    let broker = Arc::clone(&browser);
+    let surface = Arc::new(crate::browser::BrowserBroker::for_surfaces(Arc::new(emit)));
+    let surfaces = Arc::clone(&surface);
     tokio::spawn(async move {
         let _exposure_tx = exposure_tx;
         let mut lines = BufReader::new(tokio::io::stdin()).lines();

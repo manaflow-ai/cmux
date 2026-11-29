@@ -423,7 +423,7 @@ mod tests {
             (crate::seal::hex(&secret.to_bytes()), crate::seal::point_hex(&secret.public_key()));
         let identity = MacIdentity::from_raw(&private, &public).unwrap();
         let pinned = mac_keys("mac-1", &private, &public).unwrap();
-        let sealed = items(&args(phone_key.clone(), pinned, 3), super::unix_ms() / 1000).unwrap();
+        let sealed = items(&args(phone_key.clone(), pinned, 3), unix_ms() / 1000).unwrap();
         assert_eq!(sealed.len(), 3);
         let trust = crate::pairing::DeviceTrust {
             devices: vec![crate::pairing::TrustedDevice {
@@ -441,7 +441,7 @@ mod tests {
                 at: None,
                 seq: None,
             };
-            crate::mailbox::verify(&on_hub, "mac-1", &identity, &trust, super::unix_ms() / 1000)
+            crate::mailbox::verify(&on_hub, "mac-1", &identity, &trust, unix_ms() / 1000)
                 .expect("the Mac takes the stand-in's item");
         }
     }
@@ -454,7 +454,7 @@ mod tests {
             (crate::seal::hex(&secret.to_bytes()), crate::seal::point_hex(&secret.public_key()));
         let mut pinned = mac_keys("mac-1", &private, &public).unwrap();
         pinned["macKey"] = new_phone_key().unwrap()["publicKey"].clone();
-        assert!(items(&args(new_phone_key().unwrap(), pinned, 1), super::unix_ms() / 1000).is_err());
+        assert!(items(&args(new_phone_key().unwrap(), pinned, 1), unix_ms() / 1000).is_err());
     }
 
     /// A Mac key pair, and what a phone pins for it.
@@ -475,7 +475,7 @@ mod tests {
     fn an_applied_outcome_counts_only_with_the_pinned_macs_signature() {
         let (identity, pinned) = mac();
         let (stranger, _) = mac();
-        let now = super::unix_ms();
+        let now = unix_ms();
         let mut sent = trackers(&args(new_phone_key().unwrap(), pinned, 3), now).unwrap();
         let bodies: Vec<String> = sent
             .iter()

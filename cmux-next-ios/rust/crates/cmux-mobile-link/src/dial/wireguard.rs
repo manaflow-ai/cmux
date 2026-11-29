@@ -217,13 +217,13 @@ async fn open_liveness(
 
 /// How long the input lane's second connection may take before input stays
 /// on the main stream.
-const LANE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const LANE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the Mac takes the next connection on a link's listener as that
 /// link's input lane: past the phone's own [`LANE_TIMEOUT`] by a slow round
 /// trip, so a lane the phone opened in time is never taken for a resumed
 /// link (which ends the live link it belongs to). The wait also ends as
 /// soon as the link is gone ([`accept_lane`]).
-const HOST_LANE_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+const HOST_LANE_WAIT: Duration = Duration::from_secs(12);
 
 /// Whether this tunnel's links take the input lane (a second TCP stream to
 /// the link port): only when both sides offered it and the link is not the
@@ -400,7 +400,7 @@ impl StunClock {
     }
 
     /// The next item `recv` yields, or `None` once the wait is over.
-    async fn next<T>(&mut self, recv: impl std::future::Future<Output = Option<T>>) -> Option<T> {
+    async fn next<T>(&mut self, recv: impl Future<Output = Option<T>>) -> Option<T> {
         tokio::pin!(recv);
         loop {
             let silent_at = self.silent_at;
@@ -495,8 +495,8 @@ impl EarlyTurn {
     /// The early allocation for a dial over `kind` on `options` (those the
     /// dial will use, ICE servers included): only a WireGuard dial takes one.
     /// Call it inside a Tokio runtime.
-    pub fn for_dial(kind: super::TransportKind, options: &DialOptions) -> Option<Self> {
-        (kind == super::TransportKind::WireGuard).then(|| Self::start(options))
+    pub fn for_dial(kind: TransportKind, options: &DialOptions) -> Option<Self> {
+        (kind == TransportKind::WireGuard).then(|| Self::start(options))
     }
 
     /// Start the allocation `options` ask for (`turn_early_allocated` once
@@ -3243,7 +3243,7 @@ type GatherDial = (Gathered, Allocated, Option<HopCarrier>, tokio::task::JoinSet
 
 enum RelayAllocation {
     Hop(Option<HopCarrier>),
-    Turn(Box<super::turn::Allocated>),
+    Turn(Box<Allocated>),
 }
 
 /// Start both relay protocols on the same gather clock. A usable allocation
@@ -3272,7 +3272,7 @@ async fn gather_dial(socket: &UdpSocket, options: &DialOptions, early: Option<Ea
     let hop_options = options.clone();
     pending.spawn(async move { RelayAllocation::Hop(hop::allocate(&hop_options).await) });
     let gathered = gather_endpoints(socket, options, stun).await;
-    let (mut allocated, mut hop) = (super::turn::Allocated::default(), None);
+    let (mut allocated, mut hop) = (Allocated::default(), None);
     let needs_relay = no_plain_udp(options) || gathered.endpoints.is_empty();
     loop {
         let result = if needs_relay && allocated.carrier.is_none() && hop.is_none() {
@@ -3811,7 +3811,7 @@ pub(super) fn dial_wireguard<'a>(
                             timeline.mark("wg_handshake_done");
                             return;
                         }
-                        Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+                        Ok(None) => tokio::time::sleep(Duration::from_millis(5)).await,
                         Err(_) => return,
                     }
                 }
@@ -5049,7 +5049,7 @@ mod tests {
         let turn = crate::testing::TestTurn::start().await;
         let options = DialOptions {
             ice_servers: vec![turn.ice.clone()],
-            turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+            turn_tls_roots: Some(Arc::clone(&turn.roots)),
             include_loopback: true,
             ..DialOptions::default()
         };
@@ -5163,7 +5163,7 @@ mod tests {
         ice.urls.push(format!("stun:{}", silent.local_addr().unwrap()));
         let options = DialOptions {
             ice_servers: vec![ice],
-            turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+            turn_tls_roots: Some(Arc::clone(&turn.roots)),
             include_loopback: true,
             ..DialOptions::default()
         };
@@ -5193,7 +5193,7 @@ mod tests {
         ice.urls.push(format!("stun:{}", silent.local_addr().unwrap()));
         let options = DialOptions {
             ice_servers: vec![ice],
-            turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+            turn_tls_roots: Some(Arc::clone(&turn.roots)),
             include_loopback: true,
             ..DialOptions::default()
         };
@@ -5226,7 +5226,7 @@ mod tests {
         ice.urls.push(format!("stun:{answering}"));
         let options = DialOptions {
             ice_servers: vec![ice],
-            turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+            turn_tls_roots: Some(Arc::clone(&turn.roots)),
             include_loopback: true,
             ..DialOptions::default()
         };

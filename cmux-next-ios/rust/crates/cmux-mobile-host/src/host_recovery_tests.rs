@@ -204,8 +204,8 @@ async fn wake_recovery_performance() {
 #[tokio::test]
 async fn a_device_id_another_account_registered_stops_hostd() {
     let backend = FakeSignaling::start(FakeOptions::default()).await;
-    cmux_mobile_link::api::ApiClient::new(&backend.base_url, "user:someone-else")
-        .register_device(&cmux_mobile_link::api::DeviceRegistration {
+    ApiClient::new(&backend.base_url, "user:someone-else")
+        .register_device(&DeviceRegistration {
             device_id: "mac".into(),
             kind: "mac".into(),
             name: "Their Mac".into(),
@@ -233,8 +233,8 @@ async fn a_device_id_another_account_registered_stops_hostd() {
 #[tokio::test]
 async fn the_owner_registering_its_id_again_is_accepted() {
     let backend = FakeSignaling::start(FakeOptions::default()).await;
-    let api = cmux_mobile_link::api::ApiClient::new(&backend.base_url, "user:owner");
-    let registration = cmux_mobile_link::api::DeviceRegistration {
+    let api = ApiClient::new(&backend.base_url, "user:owner");
+    let registration = DeviceRegistration {
         device_id: "mac".into(),
         kind: "mac".into(),
         name: "Test Mac".into(),

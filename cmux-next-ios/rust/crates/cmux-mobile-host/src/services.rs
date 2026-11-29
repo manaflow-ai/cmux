@@ -35,7 +35,7 @@ pub struct Peer {
     /// inside the WireGuard tunnel), if the
     /// phone and this Mac negotiated one.
     pub video: Option<cmux_mobile_link::media::VideoOut>,
-    pub session_exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    pub session_exposure: Option<tokio::sync::watch::Receiver<control::SessionExposure>>,
     /// The link's path and a direct path's peer address, for its route
     /// ([`cmux_mobile_link::dial::route_name`]); `None` off a dialed link.
     pub route: Option<LinkRoute>,
@@ -62,7 +62,7 @@ impl LinkRoute {
 impl Peer {
     /// The wire name of the link's path now (`direct`, `turn`, `turn-tls`, `none`).
     pub fn path_name(&self) -> Option<&'static str> {
-        self.path.as_ref().map(|path| crate::control::path_name(*path.borrow()))
+        self.path.as_ref().map(|path| control::path_name(*path.borrow()))
     }
 }
 
@@ -286,7 +286,7 @@ const ACPMUX_MAX_MESSAGE_BYTES: usize = 64 << 20;
 
 const UPLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(120);
 const UPLOAD_ACK_BYTES: u64 = 1 << 20;
-const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+const UPLOAD_PART_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The `version` service's `capabilities` (PROTOCOL.md "Services").
 /// `localhost-forward-v1`: the `localhost` service (a phone's native browser tab
@@ -699,7 +699,7 @@ async fn daemon(
                 .with_agent_tab_host(config.agent_tab_host.clone())
                 .with_strict(args.get("strict") == Some(&Value::Bool(true))),
         ),
-        config.pairing.as_ref().map(|pairing| std::sync::Arc::clone(&pairing.spent_replies)),
+        config.pairing.as_ref().map(|pairing| Arc::clone(&pairing.spent_replies)),
         sender,
         receiver,
         peer.session_exposure.clone(),
@@ -725,7 +725,7 @@ async fn chief(
             mac: pairing.mac_device_id.clone(),
             phone: peer.device_id.clone(),
             trust: pairing.trust.clone(),
-            spent: std::sync::Arc::clone(&pairing.spent_answers),
+            spent: Arc::clone(&pairing.spent_answers),
         }),
         None => ChiefPolicy::new(),
     };
@@ -742,7 +742,7 @@ struct LineStamps {
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
 /// sends, long-running `wait-for` reads and close handling never wait on this timer.
-const SIDE_COMPLETION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+const SIDE_COMPLETION_WAIT: Duration = Duration::from_secs(30);
 
 /// Splices one phone channel to a daemon socket. Responses and refusals
 /// reach the phone as whole lines, never interleaved.
@@ -751,10 +751,10 @@ async fn splice(
     path: &Path,
     label: &str,
     policy: LinePolicy,
-    spent_replies: Option<std::sync::Arc<crate::mailbox::SpentReplies>>,
+    spent_replies: Option<Arc<crate::mailbox::SpentReplies>>,
     sender: &ChannelSender,
     mut receiver: ChannelReceiver,
-    exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    exposure: Option<tokio::sync::watch::Receiver<control::SessionExposure>>,
     stamps: LineStamps,
 ) -> Result<(), Refusal> {
     // The daemon lane: a phone's new terminal opens in its pane's folder (with_pane_folder).
@@ -882,7 +882,7 @@ async fn splice(
                     }
                     // Only this worker waits. Terminal sends, daemon replies,
                     // close handling and size release remain live on their tasks.
-                    if !matches!(tokio::time::timeout(SIDE_COMPLETION_WAIT, completion).await, Ok(Ok(()))) {
+                    if !matches!(timeout(SIDE_COMPLETION_WAIT, completion).await, Ok(Ok(()))) {
                         return;
                     }
                 }
@@ -1056,8 +1056,8 @@ async fn splice(
                         // sizes: let that finish (bounded) instead of aborting it,
                         // or the daemon reads end of file first and holds the grid.
                         if claims {
-                            let _ = tokio::time::timeout(
-                                crate::size_release::RELEASE_WAIT + std::time::Duration::from_millis(300),
+                            let _ = timeout(
+                                crate::size_release::RELEASE_WAIT + Duration::from_millis(300),
                                 async {
                                     loop {
                                         tokio::select! {
@@ -1077,7 +1077,7 @@ async fn splice(
             _ = &mut to_daemon => {
                 // The phone closed or broke policy; drain what the daemon
                 // already answered, briefly, then end.
-                while let Ok(Some(line)) = tokio::time::timeout(std::time::Duration::from_millis(200), lines_rx.recv()).await {
+                while let Ok(Some(line)) = timeout(Duration::from_millis(200), lines_rx.recv()).await {
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
                         let _ = sender.send(Bytes::from(line)).await;
                     }
@@ -1107,7 +1107,7 @@ async fn splice(
 fn daemon_line_verdict(
     policy: &LinePolicy,
     line: Vec<u8>,
-    exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    exposure: Option<&tokio::sync::watch::Receiver<control::SessionExposure>>,
 ) -> (Vec<u8>, Verdict) {
     if let Some(answer) = daemon_exposure_refusal(&line, exposure) {
         let answer = String::from_utf8_lossy(answer.strip_suffix(b"\n").unwrap_or(&answer)).into_owned();
@@ -1140,7 +1140,7 @@ async fn daemon_owned_verdict(
 pub(crate) async fn checked_daemon_request(
     policy: &DaemonPolicy,
     cache: Option<&crate::workspace_cache::WorkspaceCache>,
-    exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    exposure: Option<&tokio::sync::watch::Receiver<control::SessionExposure>>,
     line: Vec<u8>,
 ) -> Result<Vec<u8>, String> {
     let (line, verdict) = daemon_line_verdict(&LinePolicy::Daemon(policy.clone()), line, exposure);
@@ -1174,7 +1174,7 @@ pub(crate) async fn checked_daemon_request(
 /// reply filter, [`exposed_daemon_line`]); None when it would drop it.
 pub(crate) fn exposed_daemon_reply(
     line: Vec<u8>,
-    exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    exposure: Option<&tokio::sync::watch::Receiver<control::SessionExposure>>,
 ) -> Option<Vec<u8>> {
     exposed_daemon_line(line, exposure)
 }
@@ -1183,7 +1183,7 @@ pub(crate) fn exposed_daemon_reply(
 /// A policy sampled at ingress cannot authorize a later write or publication.
 fn daemon_exposure_refusal(
     line: &[u8],
-    exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    exposure: Option<&tokio::sync::watch::Receiver<control::SessionExposure>>,
 ) -> Option<Vec<u8>> {
     let exposure = exposure?;
     if !crate::acpmux_policy::daemon_request_blocked(&String::from_utf8_lossy(line), &exposure.borrow()) {
@@ -1202,7 +1202,7 @@ fn daemon_exposure_refusal(
 
 fn exposed_daemon_line(
     line: Vec<u8>,
-    exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    exposure: Option<&tokio::sync::watch::Receiver<control::SessionExposure>>,
 ) -> Option<Vec<u8>> {
     let Some(exposure) = exposure else { return Some(line) };
     let state = exposure.borrow().clone();
@@ -1315,7 +1315,7 @@ fn acpmux_endpoint(target: &AcpmuxTarget) -> Result<(String, Option<String>), Re
 }
 
 /// How long the `acpmux` service waits for the app to report a new endpoint.
-const ACPMUX_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+const ACPMUX_WAIT: Duration = Duration::from_secs(15);
 
 pub(crate) type AcpmuxSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -1362,7 +1362,7 @@ async fn connect_acpmux_as(target: &AcpmuxTarget, credential: Option<&str>) -> R
 struct AcpmuxRelayState {
     bound_sessions: HashSet<String>,
     pending_new: HashSet<String>,
-    server_reply_ids: std::collections::HashMap<String, String>,
+    server_reply_ids: HashMap<String, String>,
 }
 
 /// What the relay does with one phone message ([`AcpmuxRelay::upstream`]).
@@ -1395,7 +1395,7 @@ pub(crate) enum Downstream {
 /// would.
 pub(crate) struct AcpmuxRelay<'a> {
     target: &'a AcpmuxTarget,
-    exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    exposure: Option<tokio::sync::watch::Receiver<control::SessionExposure>>,
     /// acpmux was reached on the phone's own credential (`control::phone_credential`).
     as_phone: bool,
     /// What both directions learn about the sessions this phone touches. Locked only for a
@@ -1406,19 +1406,19 @@ pub(crate) struct AcpmuxRelay<'a> {
 impl<'a> AcpmuxRelay<'a> {
     pub(crate) fn new(
         target: &'a AcpmuxTarget,
-        exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+        exposure: Option<tokio::sync::watch::Receiver<control::SessionExposure>>,
         as_phone: bool,
     ) -> Self {
         Self { target, exposure, as_phone, shared: std::sync::Mutex::new(AcpmuxRelayState::default()) }
     }
 
-    pub(crate) fn state(&self) -> crate::control::SessionExposure {
+    pub(crate) fn state(&self) -> control::SessionExposure {
         self.exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default()
     }
 
     /// Whether the relay must end now: the exposure is unreadable, or a chat it touched
     /// was turned off.
-    pub(crate) fn closed(&self, state: &crate::control::SessionExposure) -> bool {
+    pub(crate) fn closed(&self, state: &control::SessionExposure) -> bool {
         let relay = self.shared.lock().expect("acpmux relay state");
         !state.available || relay.bound_sessions.iter().any(|session| state.blocked.contains(session))
     }
@@ -1709,7 +1709,7 @@ async fn connect_dashboard(target: &AcpmuxTarget) -> Result<AcpmuxSocket, Refusa
             let mut endpoint = endpoint.clone();
             endpoint.borrow_and_update();
             control::emit(&control::Event::NeedAcpmux);
-            let _ = tokio::time::timeout(ACPMUX_WAIT, endpoint.changed()).await;
+            let _ = timeout(ACPMUX_WAIT, endpoint.changed()).await;
             connect_acpmux(target).await
         }
         (Err(refusal), _) => Err(refusal),
@@ -1746,7 +1746,7 @@ async fn current_mode(
         }
         None
     };
-    let mode = tokio::time::timeout(std::time::Duration::from_secs(5), ask).await.ok().flatten();
+    let mode = timeout(Duration::from_secs(5), ask).await.ok().flatten();
     if mode.is_none() {
         // A broken or slow side connection is opened again next time.
         *side = None;
@@ -1775,7 +1775,7 @@ pub(crate) async fn trusted_session_query(
         }
         None
     };
-    tokio::time::timeout(std::time::Duration::from_secs(5), query).await.ok().flatten()
+    timeout(Duration::from_secs(5), query).await.ok().flatten()
 }
 
 /// Ids acpmux resolved to themselves on one phone link. A canonical session id never
@@ -2305,9 +2305,7 @@ pub(crate) async fn daemon_query(path: &Path, request: &[u8], id: &str) -> Resul
             }
         }
     };
-    tokio::time::timeout(std::time::Duration::from_secs(5), read)
-        .await
-        .map_err(|_| unavailable(&"timed out"))?
+    timeout(Duration::from_secs(5), read).await.map_err(|_| unavailable(&"timed out"))?
 }
 
 /// The folder a phone's new terminal in `pane` opens in, chosen by the Mac (a phone
@@ -3476,15 +3474,15 @@ mod tests {
 
     #[test]
     fn browser_tabs_are_a_capability_only_with_a_browser_host() {
-        let mut config = crate::config::ServiceConfig {
-            tui_socket_dir: std::path::PathBuf::from("/tmp"),
+        let mut config = ServiceConfig {
+            tui_socket_dir: PathBuf::from("/tmp"),
             default_session: "main".into(),
             default_socket: None,
             file_roots: Vec::new(),
-            acpmux: crate::config::AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1".into(), token: None },
+            acpmux: AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1".into(), token: None },
             pairing: None,
             agent_tab_host: None,
-            uploads_dir: std::path::PathBuf::from("/tmp"),
+            uploads_dir: PathBuf::from("/tmp"),
             chief_socket: None,
             browser: crate::browser::BrowserConfig::default(),
             surface: Default::default(),
@@ -3511,9 +3509,8 @@ mod tests {
                 "api-describe-v1"
             ]
         );
-        let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
-            Box::pin(async { Err::<crate::browser::RunningHost, _>("none".to_owned()) })
-        });
+        let launcher: crate::browser::Launcher =
+            Arc::new(|_| Box::pin(async { Err::<crate::browser::RunningHost, _>("none".to_owned()) }));
         config.browser = crate::browser::BrowserConfig::new(Some(launcher), 1);
         assert_eq!(
             capabilities(&config),
@@ -3605,18 +3602,17 @@ mod tests {
 
     #[test]
     fn surface_streams_cloud_desktops_only_with_a_surface_source() {
-        let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
-            Box::pin(async { Err::<crate::browser::RunningHost, _>("none".to_owned()) })
-        });
-        let mut config = crate::config::ServiceConfig {
-            tui_socket_dir: std::path::PathBuf::from("/tmp"),
+        let launcher: crate::browser::Launcher =
+            Arc::new(|_| Box::pin(async { Err::<crate::browser::RunningHost, _>("none".to_owned()) }));
+        let mut config = ServiceConfig {
+            tui_socket_dir: PathBuf::from("/tmp"),
             default_session: "main".into(),
             default_socket: None,
             file_roots: Vec::new(),
-            acpmux: crate::config::AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1".into(), token: None },
+            acpmux: AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1".into(), token: None },
             pairing: None,
             agent_tab_host: None,
-            uploads_dir: std::path::PathBuf::from("/tmp"),
+            uploads_dir: PathBuf::from("/tmp"),
             chief_socket: None,
             browser: crate::browser::BrowserConfig::default(),
             surface: Default::default(),
@@ -3734,9 +3730,7 @@ mod tests {
         let mut reader = BufReader::new(reader);
         let mut partial = Vec::new();
         assert!(
-            tokio::time::timeout(Duration::from_millis(5), read_cloud_line(&mut reader, &mut partial),)
-                .await
-                .is_err()
+            timeout(Duration::from_millis(5), read_cloud_line(&mut reader, &mut partial),).await.is_err()
         );
         assert_eq!(partial, br#"{"id":1"#);
         writer.write_all(b"}\n").await.unwrap();
@@ -3772,10 +3766,7 @@ mod tests {
         let mut options = tokio::fs::OpenOptions::new();
         options.read(true).custom_flags(libc::O_NONBLOCK);
         let open = options.open(&resolved);
-        let file = tokio::time::timeout(std::time::Duration::from_secs(2), open)
-            .await
-            .expect("open blocked")
-            .unwrap();
+        let file = timeout(Duration::from_secs(2), open).await.expect("open blocked").unwrap();
         assert!(!file.metadata().await.unwrap().is_file());
     }
 
@@ -3843,7 +3834,7 @@ mod session_exposure_queue_tests {
 
     #[test]
     fn queued_daemon_command_and_reply_use_current_policy() {
-        let (tx, rx) = tokio::sync::watch::channel(crate::control::SessionExposure::default());
+        let (tx, rx) = tokio::sync::watch::channel(control::SessionExposure::default());
         let request = serde_json::json!({"id":"queued","cmd":"new-conversation-tab",
             "agent_session":{"session":CHAT}})
         .to_string()
@@ -3860,10 +3851,10 @@ mod session_exposure_queue_tests {
                 .contains("hidden")
         );
         // The side worker/reply queue was waiting while the person revoked this chat.
-        tx.send_replace(crate::control::SessionExposure {
+        tx.send_replace(control::SessionExposure {
             configured: true,
             blocked: [CHAT.to_owned()].into_iter().collect(),
-            ..crate::control::SessionExposure::default()
+            ..control::SessionExposure::default()
         });
         let refused: Value =
             serde_json::from_slice(&daemon_exposure_refusal(&request, Some(&rx)).unwrap()).unwrap();

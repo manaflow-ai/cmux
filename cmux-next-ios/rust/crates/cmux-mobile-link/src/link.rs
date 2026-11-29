@@ -4803,7 +4803,7 @@ mod tests {
                 received += bytes.len();
             }
         }
-        let history_bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let history_bytes = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&history_bytes);
         let drain = tokio::spawn(async move {
             while let Some(event) = history.recv().await {
@@ -5045,9 +5045,9 @@ mod tests {
             }
             loop {
                 match incoming.channel.recv().await {
-                    Some(ChannelEvent::Closed(info)) => return (info.code, tokio::time::Instant::now()),
+                    Some(ChannelEvent::Closed(info)) => return (info.code, Instant::now()),
                     Some(_) => {}
-                    None => return ("gone".to_owned(), tokio::time::Instant::now()),
+                    None => return ("gone".to_owned(), Instant::now()),
                 }
             }
         };
@@ -5058,7 +5058,7 @@ mod tests {
                 let event = channel.recv().await;
                 assert!(matches!(event, Some(ChannelEvent::Data(_))), "read {read}: {event:?}");
             }
-            let stopped = tokio::time::Instant::now();
+            let stopped = Instant::now();
             tokio::time::sleep(CHANNEL_STALL * 3).await;
             (channel, stopped)
         };

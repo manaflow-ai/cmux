@@ -121,10 +121,8 @@ async fn cell(duress: bool) {
     let route = HoldRoute::start(relay_hold_port(&connected.session_id, true).expect("the phone's session"));
     // The phone's relay socket is up before the first send.
     assert!(
-        wait_until(Duration::from_secs(10), || cmux_mobile_link::dial::wireguard::relay_held(
-            &connected.session_id,
-            true
-        ) == Some(true))
+        wait_until(Duration::from_secs(10), || dial::wireguard::relay_held(&connected.session_id, true)
+            == Some(true))
         .await
     );
 

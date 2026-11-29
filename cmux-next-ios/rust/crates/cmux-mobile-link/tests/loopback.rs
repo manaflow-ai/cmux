@@ -163,8 +163,8 @@ async fn exercise_turn(phone_options: DialOptions, mac_options: DialOptions) -> 
     let server = FakeSignaling::start(FakeOptions::default()).await;
     let mac_id = uuid::Uuid::new_v4().to_string();
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
-    let mac_path = std::sync::Arc::new(std::sync::Mutex::new(None::<tokio::sync::watch::Receiver<LinkPath>>));
-    let mac_path_slot = std::sync::Arc::clone(&mac_path);
+    let mac_path = Arc::new(std::sync::Mutex::new(None::<tokio::sync::watch::Receiver<LinkPath>>));
+    let mac_path_slot = Arc::clone(&mac_path);
     tokio::spawn(async move {
         while let Some(session) = mac.next_session().await {
             let events = SessionEvents {
@@ -173,7 +173,7 @@ async fn exercise_turn(phone_options: DialOptions, mac_options: DialOptions) -> 
                 session: session.events,
             };
             let (mac, options) = (mac.clone(), mac_options.clone());
-            let mac_path_slot = std::sync::Arc::clone(&mac_path_slot);
+            let mac_path_slot = Arc::clone(&mac_path_slot);
             tokio::spawn(async move {
                 let connected =
                     dial::answer(&mac, session.first, events, &options, LinkConfig::default()).await.unwrap();
@@ -240,8 +240,8 @@ async fn exercise_turn_idle(
     let server = FakeSignaling::start(FakeOptions::default()).await;
     let mac_id = uuid::Uuid::new_v4().to_string();
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
-    let mac_path = std::sync::Arc::new(std::sync::Mutex::new(None::<tokio::sync::watch::Receiver<LinkPath>>));
-    let slot = std::sync::Arc::clone(&mac_path);
+    let mac_path = Arc::new(std::sync::Mutex::new(None::<tokio::sync::watch::Receiver<LinkPath>>));
+    let slot = Arc::clone(&mac_path);
     tokio::spawn(async move {
         while let Some(session) = mac.next_session().await {
             let events = SessionEvents {
@@ -249,7 +249,7 @@ async fn exercise_turn_idle(
                 session_id: session.first.session_id.clone(),
                 session: session.events,
             };
-            let (mac, options, slot) = (mac.clone(), mac_options.clone(), std::sync::Arc::clone(&slot));
+            let (mac, options, slot) = (mac.clone(), mac_options.clone(), Arc::clone(&slot));
             tokio::spawn(async move {
                 let connected =
                     dial::answer(&mac, session.first, events, &options, LinkConfig::default()).await.unwrap();
@@ -322,7 +322,7 @@ async fn exercise_turn_idle(
 fn with_turn(turn: &TestTurn, options: DialOptions) -> DialOptions {
     DialOptions {
         ice_servers: vec![turn.ice.clone()],
-        turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+        turn_tls_roots: Some(Arc::clone(&turn.roots)),
         ..options
     }
 }
@@ -385,7 +385,7 @@ async fn wireguard_with_udp_blocked_rides_a_real_eturnal_over_tls() {
     let phone = DialOptions {
         block_udp: true,
         ice_servers: vec![ice],
-        turn_tls_roots: Some(std::sync::Arc::new(roots)),
+        turn_tls_roots: Some(Arc::new(roots)),
         ..options()
     };
     let run = exercise_turn(phone, options()).await;
@@ -440,7 +440,7 @@ async fn wireguard_falls_back_to_second_turn_stream_when_preferred_relay_is_unre
         // test network boundary. The dialer still offers every normal route.
         drop_outbound_udp: true,
         restrict_inbound_udp: true,
-        turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+        turn_tls_roots: Some(Arc::clone(&turn.roots)),
         ..options()
     };
     let run = exercise_turn(phone, options()).await;
@@ -866,7 +866,7 @@ async fn reliable_resume(kind: TransportKind) {
     let phone_id = uuid::Uuid::new_v4().to_string();
     let mac_id = uuid::Uuid::new_v4().to_string();
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
-    let registry = std::sync::Arc::new(cmux_mobile_link::ResumeRegistry::default());
+    let registry = Arc::new(cmux_mobile_link::ResumeRegistry::default());
     let mac_options = DialOptions { reliable: true, resume_registry: Some(registry.clone()), ..options() };
     let _mac_task = spawn_echo_mac_with(mac, mac_options);
     let phone = SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
@@ -929,7 +929,7 @@ async fn reliable_link_outlives_its_input_lane(kind: TransportKind) {
     let phone_id = uuid::Uuid::new_v4().to_string();
     let mac_id = uuid::Uuid::new_v4().to_string();
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
-    let registry = std::sync::Arc::new(cmux_mobile_link::ResumeRegistry::default());
+    let registry = Arc::new(cmux_mobile_link::ResumeRegistry::default());
     let mac_options = DialOptions { reliable: true, resume_registry: Some(registry.clone()), ..options() };
     assert!(mac_options.input_lane, "both sides list the input lane");
     let _mac_task = spawn_echo_mac_with(mac, mac_options);

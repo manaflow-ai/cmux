@@ -500,7 +500,7 @@ async fn park_cell() {
     let (mut first, mut winners, mut answers, mut runs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (link, session_id, mut channel) in parked {
         if dead {
-            cmux_mobile_link::dial::wireguard::simulate_network_loss(Some(&session_id), false);
+            dial::wireguard::simulate_network_loss(Some(&session_id), false);
         }
         let (first_echo, won, answer, marks) =
             foreground(&bench, &link, &session_id, &mut channel, hedge).await;

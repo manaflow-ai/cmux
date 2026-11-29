@@ -241,13 +241,9 @@ async fn with_tickets_a_join_without_its_ticket_is_refused() {
     let session = uuid::Uuid::new_v4().to_string();
     let peer = uuid::Uuid::new_v4().to_string();
     for ticket in [None, Some("not-the-ticket")] {
-        let failure = cmux_mobile_link::dial::relay::RelayCarrier::join(&endpoint, &session, &peer, ticket)
-            .await
-            .expect_err("refused");
-        assert!(
-            matches!(failure, cmux_mobile_link::dial::relay::RelayFailure::Refused { status: 403, .. }),
-            "{failure:?}"
-        );
+        let failure =
+            dial::relay::RelayCarrier::join(&endpoint, &session, &peer, ticket).await.expect_err("refused");
+        assert!(matches!(failure, dial::relay::RelayFailure::Refused { status: 403, .. }), "{failure:?}");
     }
     assert_eq!(server.relay_joins(), 0);
 }
@@ -294,8 +290,8 @@ async fn relay_first_on_a_network_that_passes_udp_rides_direct_and_lets_the_rela
     loop {
         echo(&connected.link, 1).await;
         assert_eq!(*connected.path.borrow(), LinkPath::Direct);
-        let phone_held = cmux_mobile_link::dial::wireguard::relay_held(&session, true);
-        let mac_held = cmux_mobile_link::dial::wireguard::relay_held(&session, false);
+        let phone_held = dial::wireguard::relay_held(&session, true);
+        let mac_held = dial::wireguard::relay_held(&session, false);
         if phone_held != Some(true) && mac_held != Some(true) {
             break;
         }
@@ -435,15 +431,15 @@ async fn a_link_on_the_relay_moves_to_direct_udp_and_leaves_it() {
     echo(&connected.link, 2).await;
     assert_eq!(*connected.path.borrow(), LinkPath::HttpsRelay);
     let session = connected.session_id.clone();
-    assert_eq!(cmux_mobile_link::dial::wireguard::relay_held(&session, true), Some(true));
+    assert_eq!(dial::wireguard::relay_held(&session, true), Some(true));
     // The network lets UDP through again.
     UDP_LOST.store(false, std::sync::atomic::Ordering::Relaxed);
     let deadline = std::time::Instant::now() + Duration::from_secs(25);
     loop {
         echo(&connected.link, 1).await;
         let direct = *connected.path.borrow() == LinkPath::Direct;
-        let left = cmux_mobile_link::dial::wireguard::relay_held(&session, true) == Some(false)
-            && cmux_mobile_link::dial::wireguard::relay_held(&session, false) == Some(false);
+        let left = dial::wireguard::relay_held(&session, true) == Some(false)
+            && dial::wireguard::relay_held(&session, false) == Some(false);
         if direct && left {
             break;
         }
@@ -510,7 +506,7 @@ async fn a_good_network_does_not_rejoin_the_relay_after_its_socket_dies() {
     let rejoins = rig.server.relay_joins() - joins;
     assert!(rejoins <= 1, "{rejoins} relay joins in 8 s on a direct path");
     assert_eq!(*connected.path.borrow(), LinkPath::Direct);
-    assert_eq!(cmux_mobile_link::dial::wireguard::relay_held(&session, true), Some(false));
+    assert_eq!(dial::wireguard::relay_held(&session, true), Some(false));
     connected.link.close("done");
 }
 
@@ -552,14 +548,14 @@ async fn a_relay_reset_does_not_keep_the_session_on_the_relay() {
     loop {
         echo(&connected.link, 1).await;
         let direct = *connected.path.borrow() == LinkPath::Direct;
-        if direct && cmux_mobile_link::dial::wireguard::relay_held(&session, true) == Some(false) {
+        if direct && dial::wireguard::relay_held(&session, true) == Some(false) {
             break;
         }
         assert!(
             std::time::Instant::now() < deadline,
             "path {:?}, phone holds the relay: {:?}",
             *connected.path.borrow(),
-            cmux_mobile_link::dial::wireguard::relay_held(&session, true)
+            dial::wireguard::relay_held(&session, true)
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -704,8 +700,7 @@ async fn a_slow_turn_allocation_on_the_mac_gets_its_window_before_the_relay() {
     loop {
         echo(&connected.link, 1).await;
         let path = *connected.path.borrow();
-        let phone_left =
-            cmux_mobile_link::dial::wireguard::relay_held(&connected.session_id, true) != Some(true);
+        let phone_left = dial::wireguard::relay_held(&connected.session_id, true) != Some(true);
         if matches!(path, LinkPath::Turn | LinkPath::TurnTls) && phone_left {
             break;
         }
@@ -1814,8 +1809,8 @@ async fn direct_path_dies(
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     assert_eq!(*connected.path.borrow(), LinkPath::Direct);
-    let held = cmux_mobile_link::dial::wireguard::relay_held(&session, true) == Some(true)
-        && cmux_mobile_link::dial::wireguard::relay_held(&session, false) == Some(true);
+    let held = dial::wireguard::relay_held(&session, true) == Some(true)
+        && dial::wireguard::relay_held(&session, false) == Some(true);
     let joins = rig.server.relay_joins();
     let mut channel = connected.link.open("echo", serde_json::json!({})).await.unwrap();
     switch.store(true, std::sync::atomic::Ordering::Relaxed);

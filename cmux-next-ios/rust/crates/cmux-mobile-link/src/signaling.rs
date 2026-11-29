@@ -1156,7 +1156,7 @@ impl<T, E> AfterNetworkChange<T, E> {
 /// the open is waited for (the only way back).
 pub async fn after_network_change<T, E>(
     old: Option<&SignalingClient>,
-    open: impl std::future::Future<Output = Result<T, E>>,
+    open: impl Future<Output = Result<T, E>>,
 ) -> AfterNetworkChange<T, E> {
     let Some(old) = old else {
         return match open.await {
@@ -1228,16 +1228,16 @@ mod tests {
     #[test]
     fn a_keepalive_tick_sends_the_websocket_ping_and_the_application_ping() {
         use crate::send_queue::Signal;
-        assert_eq!(super::keepalive_signals(), [Signal::Ping, Signal::Text("ping".to_owned())]);
+        assert_eq!(keepalive_signals(), [Signal::Ping, Signal::Text("ping".to_owned())]);
         // The service's answer is not a signaling message; the reader ignores it.
-        assert!(serde_json::from_str::<super::SignalMessage>("pong").is_err());
+        assert!(serde_json::from_str::<SignalMessage>("pong").is_err());
     }
 
-    fn shared_for_test() -> (super::Shared, broadcast::Receiver<SignalingEvent>) {
+    fn shared_for_test() -> (Shared, broadcast::Receiver<SignalingEvent>) {
         let (mailbox, _rx) = mpsc::unbounded_channel();
         let events = broadcast::channel(16).0;
         let rx = events.subscribe();
-        let shared = super::Shared {
+        let shared = Shared {
             device_id: "d".into(),
             ice_base: String::new(),
             token: String::new(),

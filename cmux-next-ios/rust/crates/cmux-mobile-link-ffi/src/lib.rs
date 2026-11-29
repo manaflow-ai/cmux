@@ -177,7 +177,7 @@ fn init_logging() {
 /// Run `future` on the library runtime and await it from any executor.
 async fn on_runtime<F, T>(future: F) -> T
 where
-    F: std::future::Future<Output = T> + Send + 'static,
+    F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
     match runtime().spawn(future).await {
@@ -2099,8 +2099,7 @@ mod redial_tests {
         pool: WarmPool,
         request: ConnectRequest,
         options: DialOptions,
-    ) -> impl std::future::Future<Output = Result<(cmux_mobile_link::Connected, Arc<WarmSocket>), CmuxMobileError>>
-    {
+    ) -> impl Future<Output = Result<(cmux_mobile_link::Connected, Arc<WarmSocket>), CmuxMobileError>> {
         let pool = Arc::clone(&pool.0);
         let key = key(&request);
         async move { redial_after(&pool, &key, &request, &options, &options.timeline).await }
@@ -2182,7 +2181,7 @@ mod redial_tests {
             let maximum = Arc::clone(&maximum);
             tokio::spawn(async move {
                 loop {
-                    maximum.fetch_max(turn.allocations(), std::sync::atomic::Ordering::Relaxed);
+                    maximum.fetch_max(turn.allocations(), Ordering::Relaxed);
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             })
@@ -2208,7 +2207,7 @@ mod redial_tests {
         }
         assert!(held(&turn, 0).await, "{} TURN allocations held after storm", turn.allocations());
         sampling.abort();
-        let maximum = maximum.load(std::sync::atomic::Ordering::Relaxed);
+        let maximum = maximum.load(Ordering::Relaxed);
         assert!(maximum <= 1, "redial storm held {maximum} TURN allocations");
     }
 

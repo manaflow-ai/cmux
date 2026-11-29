@@ -398,7 +398,7 @@ fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
     }
     let partial = path.with_extension("partial");
     let mut file = std::fs::File::create(&partial)?;
-    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    io::Write::write_all(&mut file, text.as_bytes())?;
     // On disk before the rename, so a crash leaves the old file or the new one, never a torn one.
     file.sync_all()?;
     std::fs::rename(&partial, path)

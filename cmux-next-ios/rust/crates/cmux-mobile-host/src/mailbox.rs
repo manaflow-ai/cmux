@@ -1242,7 +1242,7 @@ mod tests {
         );
         assert_eq!(*recorder.0.lock().unwrap(), vec!["m-1".to_owned()]);
         // A target that no longer waits: settled, and its repeat says so too.
-        let stale = super::Mailbox { applier: Recorder::new(vec![Err(Rejection::NotPending)]), ..mailbox };
+        let stale = Mailbox { applier: Recorder::new(vec![Err(Rejection::NotPending)]), ..mailbox };
         let item = sealed(text_reply("m-3"), &phone_signer());
         let handled = stale.handle(vec![item.clone(), item], NOW).await;
         assert_eq!(

@@ -613,7 +613,7 @@ pub async fn hedged<T, E, F>(
     full: F,
 ) -> Result<Hedged<T>, E>
 where
-    F: std::future::Future<Output = Result<T, E>>,
+    F: Future<Output = Result<T, E>>,
 {
     let Some(ticket) = ticket else { return full.await.map(Hedged::Full) };
     let resume = try_resume(&ticket, link_config, timeline);

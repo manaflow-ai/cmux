@@ -401,7 +401,7 @@ mod tests {
             assert!(opened.get(field).is_some(), "{field}");
         }
         // A small one keeps everything.
-        let small = sealed_body(&super::tests::event(), "m", &identity, &phones, true, None);
+        let small = sealed_body(&tests::event(), "m", &identity, &phones, true, None);
         let boxed = small["sealed"][phone]["box"].as_str().unwrap();
         let opened: Value = serde_json::from_slice(
             &crate::seal::open(&push, &crate::seal::push_context("m", phone, "p-perm1"), boxed).unwrap(),

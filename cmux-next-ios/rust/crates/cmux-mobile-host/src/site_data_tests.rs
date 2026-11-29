@@ -208,7 +208,7 @@ fn the_apps_answer_parses_with_defaults() {
 #[tokio::test]
 async fn the_app_is_asked_and_its_answer_or_failure_returns() {
     let ask = ask();
-    let emitted = std::sync::Mutex::new(Vec::new());
+    let emitted = Mutex::new(Vec::new());
     let emit = |event: &crate::control::Event| {
         emitted.lock().unwrap().push(event.clone());
         if let crate::control::Event::NeedSiteData { request, surface, site, .. } = event {

@@ -398,15 +398,10 @@ async fn a_forged_or_oversized_message_is_refused() {
     let mut buf = Vec::new();
     let key = read_msg(&channel, &mut buf).await.unwrap();
     assert!(bundle_link::parse_key_message(&key).is_some());
-    let other = bundle_link::cmux_bundle::PairKey::derive(&[9; 32]);
-    let mut store = bundle_link::cmux_bundle::store::MemStore::default();
-    let forged = bundle_link::cmux_bundle::sync::Sender::new(
-        &other,
-        bundle_link::cmux_bundle::Kind::Attachment,
-        b"hello",
-        &mut store,
-    )
-    .unwrap();
+    let other = cmux_bundle::PairKey::derive(&[9; 32]);
+    let mut store = cmux_bundle::store::MemStore::default();
+    let forged =
+        cmux_bundle::sync::Sender::new(&other, cmux_bundle::Kind::Attachment, b"hello", &mut store).unwrap();
     channel.send(bundle_link::frame(&forged.offer()).to_vec()).await.unwrap();
     channel.send(bundle_link::frame(&forged.offer()).to_vec()).await.unwrap();
     let reply = read_msg(&channel, &mut buf).await.unwrap();
@@ -424,22 +419,12 @@ async fn a_forged_or_oversized_message_is_refused() {
     let channel = rig.handle.open_channel("bundle".into(), put("swapped.txt")).await.unwrap();
     let mut buf = Vec::new();
     let secret = bundle_link::parse_key_message(&read_msg(&channel, &mut buf).await.unwrap()).unwrap();
-    let key = bundle_link::cmux_bundle::PairKey::derive(&secret);
-    let mut store = bundle_link::cmux_bundle::store::MemStore::default();
-    let honest = bundle_link::cmux_bundle::sync::Sender::new(
-        &key,
-        bundle_link::cmux_bundle::Kind::Attachment,
-        b"hello",
-        &mut store,
-    )
-    .unwrap();
-    let swap = bundle_link::cmux_bundle::sync::Sender::new(
-        &key,
-        bundle_link::cmux_bundle::Kind::Attachment,
-        b"HELLO",
-        &mut store,
-    )
-    .unwrap();
+    let key = cmux_bundle::PairKey::derive(&secret);
+    let mut store = cmux_bundle::store::MemStore::default();
+    let honest =
+        cmux_bundle::sync::Sender::new(&key, cmux_bundle::Kind::Attachment, b"hello", &mut store).unwrap();
+    let swap =
+        cmux_bundle::sync::Sender::new(&key, cmux_bundle::Kind::Attachment, b"HELLO", &mut store).unwrap();
     channel.send(bundle_link::frame(&honest.offer()).to_vec()).await.unwrap();
     read_msg(&channel, &mut buf).await.unwrap(); // the want
     // The other bundle's chunk, under this bundle's root and the honest chunk's id: refused.
@@ -447,10 +432,7 @@ async fn a_forged_or_oversized_message_is_refused() {
     forged.extend_from_slice(honest.root());
     let swapped = swap.manifest().chunks[0].id;
     let sealed = store.get_sealed(&swapped);
-    bundle_link::cmux_bundle::sync::encode_records(
-        [(&honest.manifest().chunks[0].id, sealed.as_slice())],
-        &mut forged,
-    );
+    cmux_bundle::sync::encode_records([(&honest.manifest().chunks[0].id, sealed.as_slice())], &mut forged);
     channel.send(bundle_link::frame(&forged).to_vec()).await.unwrap();
     assert_eq!(close_code(&channel).await, "bad_request");
     let attachments = rig.root.join(".cmux/attachments");
@@ -462,7 +444,7 @@ trait SealedGet {
     fn get_sealed(&self, id: &[u8; 32]) -> Vec<u8>;
 }
 
-impl SealedGet for bundle_link::cmux_bundle::store::MemStore {
+impl SealedGet for cmux_bundle::store::MemStore {
     fn get_sealed(&self, id: &[u8; 32]) -> Vec<u8> {
         use bundle_link::cmux_bundle::store::Store;
         self.get(id).unwrap().unwrap()

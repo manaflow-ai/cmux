@@ -480,7 +480,7 @@ impl VideoClaim {
 
     /// Resolves with `true` once the lane is no longer congested (at once if
     /// it is not), or `false` when the lane's sender ended first.
-    pub fn uncongested(&self) -> impl std::future::Future<Output = bool> + Send + 'static {
+    pub fn uncongested(&self) -> impl Future<Output = bool> + Send + 'static {
         let mut state = self.inner.state.subscribe();
         async move { state.wait_for(|s| !s.congested).await.is_ok() }
     }

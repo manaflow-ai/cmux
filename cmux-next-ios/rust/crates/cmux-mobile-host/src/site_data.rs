@@ -449,7 +449,7 @@ fn now_ms() -> i64 {
 
 /// Serves one `site-data` channel: checks, asks the app, sends the package.
 pub async fn serve(
-    daemon_reply: impl std::future::Future<Output = Result<Value, Refusal>>,
+    daemon_reply: impl Future<Output = Result<Value, Refusal>>,
     args: &Value,
     emit: &(dyn Fn(&crate::control::Event) + Sync),
     sender: &ChannelSender,
