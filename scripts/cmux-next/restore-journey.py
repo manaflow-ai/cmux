@@ -280,6 +280,17 @@ class App:
         if problems:
             sys.exit("restore-journey refuses this app: " + "; ".join(problems))
 
+    def reaps_helpers(self):
+        """Whether this app ends its terminals when it exits: a tagged DEV build (`com.cmuxterm.app.debug.<tag>`, not
+        the `next` daily) starts `cmux-tui __dev-reaper` at launch unless CMUX_DEV_KEEP_HELPERS=1
+        (DevBuildReaper.swift). The reaper ends the terminal owner, its holders and every shell once the app's process
+        is gone, and the journey's relaunch comes after that: every terminal row then measures the reaper, not the
+        restore (ask-f9684bc5a1, relaunch-shift d9bc572f: counter.alive true -> false, every terminal tab missing)."""
+        prefix = "com.cmuxterm.app.debug."
+        bundle_id = self.bundle_id or ""
+        return (bundle_id.startswith(prefix) and bundle_id[len(prefix):] not in ("", "next")
+                and self.env.get("CMUX_DEV_KEEP_HELPERS") != "1")
+
     def refresh(self):
         info = rpc("system.identify")
         if not isinstance(info, dict) or "error" in info or not info.get("pid"):
@@ -2905,6 +2916,12 @@ atexit.register(restore_engine_config)
 def main():
     global APP
     APP = App()
+    # A run whose app reaps its helpers at the quit loses every terminal at each relaunch: say so as a harness row.
+    reaps = APP.reaps_helpers()
+    if reaps:
+        say("  this tagged DEV build ends its terminals when it exits (DEV reaper); launch it with CMUX_DEV_KEEP_HELPERS=1")
+    RESULTS.append(("the app keeps its terminals across its own exit (no DEV reaper)", not reaps,
+                    "the DEV reaper ends them: launch with CMUX_DEV_KEEP_HELPERS=1" if reaps else "kept", "harness"))
     if opts.engine:
         use_engine(opts.engine)
     server, base = start_server()
