@@ -1621,7 +1621,7 @@ jobs:
           # Why: 2026-11-24-checks-1.md
           JOB_TIMEOUT_MINUTES: 20
           # Why: 2026-11-24-checks-2.md
-          AFFECTED_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          AFFECTED_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || steps.prev.outputs.affected_base || '' }}
           # Why: check-exemption-ratchet.py reads an `exemption-raise:` line from it
           PR_BODY: ${{ github.event.pull_request.body }}
         run: bash -e scripts/ci/cmux-next-steps/start-slow-checks.sh
