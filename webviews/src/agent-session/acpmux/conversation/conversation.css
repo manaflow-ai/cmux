@@ -5336,11 +5336,6 @@ button.cv-video-frames__frame:focus-visible {
   margin-inline-start: calc(0.3em - var(--cv-tool-gap));
   white-space: nowrap;
 }
-/* A tag reads as one, "Failed", while its text stays the row's word ("failed") for Find and copy. */
-.cv-command > .cv-command__failed::first-letter,
-.cv-tool > .cv-tool__failed:not(.cv-tool__icon)::first-letter {
-  text-transform: uppercase;
-}
 /* "Background command completed" muted, then what the command did in the transcript's ink, as
    Claude Code desktop notes a background command's end (CommandRow.tsx, BackgroundTaskNote.tsx). */
 :is(.cv-command__title, .cv-bgtask__title) {
