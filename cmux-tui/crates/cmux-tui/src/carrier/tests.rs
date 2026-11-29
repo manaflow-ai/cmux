@@ -154,6 +154,23 @@ fn detail_codes_are_short_tokens_and_never_the_text() {
         ("link transport failed: the daemon closed the link before its welcome", "no_welcome"),
         ("link transport failed: the daemon closed the link before link-ready", "no_link_ready"),
         ("link transport failed: the ssh link ended (ssh exit 255)", "exit_255"),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Error: wireguard hub /h: socks reply \
+             0x04 (host unreachable): no WireGuard handshake with the VM (CONNECT to \
+             [fd00::7]:22) Connection closed by UNKNOWN port 65535'",
+            "wg_no_handshake",
+        ),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Error: wireguard hub /h: socks reply \
+             0x06 (TTL expired): TCP connect timed out after the WireGuard handshake (CONNECT \
+             to [fd00::7]:22)'",
+            "wg_connect_timeout",
+        ),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Connection timed out during banner \
+             exchange'",
+            "exit_255",
+        ),
         ("link transport failed: the ssh link ended (ssh signal 9)", "signal_9"),
         ("opening lane interactive on ssh://h did not finish within 15000 ms", "open_timeout"),
         ("network changed", "network_changed"),
@@ -915,4 +932,31 @@ fn a_refused_cloud_api_names_nothing() {
     .unwrap();
     assert!(source(&args).is_err());
     assert!(cmux_egress::check(host, "test").is_err());
+}
+
+#[test]
+fn ticket_split_reads_the_platforms_server_timing_into_the_phases_line() {
+    use super::answer::ticket_split;
+    use super::contract::with_ticket_split;
+    assert_eq!(
+        ticket_split("auth;dur=3, resume;dur=0, scope;dur=1400, sign;dur=5").as_deref(),
+        Some("auth:3,resume:0,scope:1400,sign:5")
+    );
+    // Fractions keep their whole ms; a desc-only, oddly named or unparsable entry is left out.
+    assert_eq!(
+        ticket_split(
+            r#"auth;dur=2.7, calls;desc="3", Bad;dur=1, x y;dur=1, scope;dur=-1, sign;dur=4"#
+        )
+        .as_deref(),
+        Some("auth:2,sign:4")
+    );
+    assert_eq!(ticket_split(""), None);
+    assert_eq!(ticket_split("calls;desc=\"1\""), None);
+    let line =
+        "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r\n";
+    assert_eq!(
+        with_ticket_split(line.to_owned(), Some("auth:3,scope:1400")),
+        "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r ticket_split=auth:3,scope:1400\n"
+    );
+    assert_eq!(with_ticket_split(line.to_owned(), None), line);
 }
