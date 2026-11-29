@@ -144,10 +144,10 @@ test("the card prioritizes the title, state glyph and byline, checks, diff, and 
   expect(text).toContain("teamleaderleo");
   expect(text).toContain("updated 3 minutes ago");
   expect(body.querySelector(".acpmux-pr-card__monogram")?.textContent).toBe("T");
-  expect([...body.querySelectorAll(".acpmux-pr-card__branch")].map((part) => part.textContent)).toEqual([
-    "feat-cmux-next",
-    "cmux/pr-cards",
-  ]);
+  expect(body.querySelector(".acpmux-pr-card__branch")?.textContent).toBe("cmux/pr-cards");
+  expect(body.querySelector(".acpmux-pr-card__branches")?.hasAttribute("title")).toBe(false);
+  expect(body.querySelector(".acpmux-pr-card__branches")?.tagName).toBe("BUTTON");
+  expect(body.querySelector(".acpmux-pr-card__facts .acpmux-pr-card__copyBtn")).toBeNull();
   expect(body.querySelector(".acpmux-pr-card__checks .acpmux-pr-card__sr")?.textContent).toBe(
     "89 of 100 checks passed, 1 failing",
   );
@@ -164,6 +164,42 @@ test("the card prioritizes the title, state glyph and byline, checks, diff, and 
 // Leo 2026-10-20: "ones with links ... the hovers need to be styled". The card's owner/repo#N is
 // the pull request's link, blue like every link in the pane (.cv-link), not grey text: a click on
 // it takes the host's link-click path, as the bar's and the chip's own anchors do.
+test("clicking the branch row copies the head branch, and only the latest click sets the feedback", async () => {
+  // Each write settles when the test says so, so an older click can settle after a newer one.
+  const writes: { text: string; settle: (ok: boolean) => void }[] = [];
+  Object.defineProperty(dom.window.navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: (text: string) =>
+        new Promise<void>((resolve, reject) =>
+          writes.push({ text, settle: (ok) => (ok ? resolve() : reject(new Error("refused"))) }),
+        ),
+    },
+  });
+  try {
+    const { body, act } = await card({ pullRequest: pullRequest(), fetchedAt: Date.now() / 1000 - 5 });
+    const row = body.querySelector<HTMLButtonElement>(".acpmux-pr-card__branches")!;
+    const status = () => row.querySelector('[role="status"]')?.textContent;
+    expect(row.getAttribute("aria-label")).toBe("Copy: cmux/pr-cards");
+
+    await act(async () => row.click());
+    await act(async () => row.click());
+    expect(writes.map((write) => write.text)).toEqual(["cmux/pr-cards", "cmux/pr-cards"]);
+
+    await act(async () => writes[1]!.settle(true));
+    expect(row.hasAttribute("data-copied")).toBe(true);
+    expect(status()).toBe("Copied");
+    expect(row.getAttribute("aria-label")).toBe("Copy: cmux/pr-cards");
+
+    // The first click's write fails late: the newer success stays.
+    await act(async () => writes[0]!.settle(false));
+    expect(row.hasAttribute("data-copied")).toBe(true);
+    expect(status()).toBe("Copied");
+  } finally {
+    delete (dom.window.navigator as unknown as Record<string, unknown>).clipboard;
+  }
+});
+
 test("the card's owner/repo#N is a styled link to the pull request", async () => {
   const { body } = await card({ pullRequest: pullRequest(), fetchedAt: Date.now() / 1000 - 5 });
   const ref = body.querySelector<HTMLAnchorElement>("a.acpmux-pr-card__ref");
@@ -526,6 +562,14 @@ test("checks read as CI checks in words and expand inline to show check names", 
     "cmux-next / daemon tests",
     "cmux-next / fast tier",
   ]);
+  expect(
+    body.querySelector('.acpmux-pr-card__checkRow[data-state="pending"] .acpmux-pr-card__checkDot'),
+  ).not.toBeNull();
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const styles = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/chips/linkCard.css"), "utf8");
+  const iconRule = styles.match(/\.acpmux-pr-card \.cv-link-preview__icon\{([^}]*)\}/)?.[1] ?? "";
+  expect(iconRule).not.toContain("align-self:center");
 });
 
 // Leo 2026-11-08, of a private repo's issue whose card showed only its link: an issue reads as one,

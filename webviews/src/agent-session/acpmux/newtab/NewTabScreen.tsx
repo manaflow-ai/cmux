@@ -153,8 +153,8 @@ import { StashedChip } from "../composer/StashedChip";
 import { isStashKey, useDraftStash } from "../composer/useDraftStash";
 import { ComposerListAnchor, ComposerListLayer } from "../backdropLayer";
 import { mentionQuery } from "../mentionMenuModel";
-import { toolMentionsIn, isToolCommand } from "../toolMentions";
-import { withFolderCommands, skillsFirst, folderChats } from "./folderCommands";
+import { toolMentionsIn, slashMenuCommands } from "../toolMentions";
+import { withFolderCommands, folderChats } from "./folderCommands";
 import {
   applyCommand,
   insertsText,
@@ -1291,10 +1291,7 @@ export function NewTabScreen(props: Props) {
   const [keptRead, setKeptRead] = useState<{ key: string; commands: SlashCommand[] }>();
   const keptCommands = keptRead?.key === keptKey ? keptRead.commands : undefined;
   const slashCommands = useMemo(
-    () =>
-      skillsFirst(
-        withFolderCommands(snapshot.commands ?? [], keptCommands).filter((command) => !isToolCommand(command)),
-      ),
+    () => slashMenuCommands(withFolderCommands(snapshot.commands ?? [], keptCommands)),
     [snapshot.commands, keptCommands],
   );
   // The names the field draws blue. A `/name` among them is the agent's, never a file at the disk's
