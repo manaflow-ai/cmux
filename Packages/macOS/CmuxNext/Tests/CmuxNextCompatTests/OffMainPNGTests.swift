@@ -17,7 +17,7 @@ struct OffMainPNGTests {
     }
 
     @Test func pngDataOffMainAnswersAPNG() async throws {
-        let data = await Self.image().pngDataOffMain()
+        let data = try await Self.image().pngDataOffMain()
         #expect(data?.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true)
     }
 
