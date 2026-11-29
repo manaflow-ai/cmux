@@ -360,14 +360,13 @@ impl Hub {
         // then takes it instead of starting cold. Never with this session's own env, route or
         // disallowed tools, nor in a folder a sub-session start checked: a pooled harness started
         // wherever the path led. Never for an agent's create (`starter`): the warm agent is kept
-        // for the person's next chat, which never waits behind a lane's start. A Claude Code chat
-        // only the person made: a pooled one started for the person (`pool/start.rs`) and asked
-        // for a next-prompt suggestion after every turn, which Claude Code decides once, at
-        // `initialize` (`host_level.rs` `start_params`).
+        // for the person's next chat, which never waits behind a lane's start. Claude Code
+        // and the Codex app-server bridge pick the person's prompt suggestion setting when
+        // the pooled process starts, so only a person's chat can take those processes.
         let shaped = fixed_id.is_none()
             && adopt.is_none()
             && starter.is_none()
-            && (profile.kind != crate::config::HarnessKind::ClaudeStdio
+            && (!super::pool::uses_prompt_suggestions(&profile)
                 || super::host_level::made_for_a_person(meta.created_by.as_ref(), person))
             && meta.session_env.is_empty()
             && route.is_none()
@@ -392,6 +391,11 @@ impl Hub {
         // `ensure_child` took the entry puts it back or ends it.
         let _claim = pooled.as_ref().map(|id| self.pool_claim_guard(id.clone()));
         let warm = pooled.is_some();
+        meta.start_pool = Some(match (shaped, warm) {
+            (_, true) => "warm",
+            (true, false) => "cold",
+            (false, false) => "unshaped",
+        });
         let id =
             fixed_id.unwrap_or_else(|| pooled.unwrap_or_else(|| uuid::Uuid::now_v7().to_string()));
         meta.id = id.clone();
@@ -474,6 +478,7 @@ impl Hub {
             };
             meta.wait_start = wait_start;
             meta.throwaway = throwaway;
+            meta.owner_credential = credential.is_some();
             meta.create_key = create_key;
             meta.placed_by = placed_by;
             // Before the session is published, so its first spawn already runs at the class its

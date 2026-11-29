@@ -189,7 +189,10 @@ pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
-        RetryReason::Transport => super::turn_errors::is_refused_connection(error),
+        RetryReason::Transport => {
+            super::turn_errors::is_refused_connection(error)
+                || super::turn_errors::is_route_refused(error)
+        }
         RetryReason::AgentExited | RetryReason::Context => false,
     };
     outage && !delays.is_empty()
@@ -1918,6 +1921,9 @@ impl Hub {
         // (`ECONNREFUSED`, or a CA it does not trust): retrying in that process fails the same
         // way every attempt. It ends first, and this prompt starts a fresh one on the same
         // conversation (`stale_host_respawn.rs`).
+        // A refused connection that outlived a retry may be a moved proxy port the stale check
+        // cannot see: restart the agent on a bounded set of attempts (`stale_host_respawn.rs`).
+        self.end_refused_before_retry(session, cut_turn, cut.error, attempt, fired_gen).await;
         let ready = self.prepare_retry_handoff(session, cut_turn, rate, fired_gen).await;
         // A daemon restart restores the existing durable schedule. Do not replace it with
         // a terminal "superseded" just because the old environment was still busy at shutdown.
@@ -1942,9 +1948,9 @@ impl Hub {
         // A capacity continuation waits at the family gate only after the quiet handoff. Holding
         // its probe permit while `prepare_retry_handoff` waits would block every other chat in
         // that harness family from probing a recovered provider.
-        let _permit = if let Some((wake, gate_reason)) = gate.as_ref() {
+        let _permit = if let Some((_, gate_reason)) = gate.as_ref() {
             let Some(permit) =
-                self.capacity_gate_admit(session, cut_turn, *gate_reason, wake).await
+                self.capacity_gate_admit(session, cut_turn, *gate_reason, fired_gen).await
             else {
                 self.finish_auto_resume(
                     session,

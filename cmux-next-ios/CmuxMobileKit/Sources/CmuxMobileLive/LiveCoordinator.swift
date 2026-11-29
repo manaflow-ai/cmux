@@ -210,7 +210,10 @@ public final class LiveCoordinator {
     @ObservationIgnored private var pinnedTeamID: String?
     /// What this account last saw (restored at launch, saved as it changes).
     @ObservationIgnored private let snapshots: LiveSnapshotStore
-    @ObservationIgnored private var snapshot: LiveSnapshot?
+    @ObservationIgnored private var snapshot: LiveSnapshot? { didSet { snapshotGeneration &+= 1 } }
+    /// Moves whenever `snapshot` is set (restore, save): part of ``SnapshotSaveGate``'s key.
+    @ObservationIgnored private var snapshotGeneration = 0
+    @ObservationIgnored private var snapshotSaveGate = SnapshotSaveGate()
     @ObservationIgnored private var snapshotSavePending = false
     /// Reads the cached rows past each Mac's first screen, after launch (`restoreRest`).
     @ObservationIgnored private var restTask: Task<Void, Never>?
@@ -700,25 +703,43 @@ public final class LiveCoordinator {
 
     private func saveSnapshot() {
         guard let team = store.activeTeam, registeredTeamID == team.id else { return }
-        var saved = snapshot?.teamID == team.id ? snapshot?.workspaces ?? [:] : [:]
+        let live = team.macs.map(\.id).filter { store.macData[$0]?.source == .live }
+        let key = SnapshotSaveGate.Key(team: team, workspacesRevision: store.workspacesRevision,
+                                       pending: store.pendingWorkspaceIDs, liveMacIDs: live,
+                                       linkedMacID: focusedMacID ?? snapshot?.linkedMacID, snapshotGeneration: snapshotGeneration)
+        let now = Date()
+        // Every one-row workspace event lands here: with nothing it reads changed, it would build
+        // the same snapshot again at O(workspaces) on the main actor (a filter per Mac and a
+        // compare of every row), so it stops in O(Macs).
+        if snapshotSaveGate.unchanged(key, snapshot: snapshot, now: now, stampInterval: Self.snapshotStampInterval) { return }
+        defer { snapshotSaveGate.saved(key, generation: snapshotGeneration) }
+        let next = Self.snapshotToSave(team: team, workspaces: store.workspaces, isPending: store.isPending,
+                                       liveMacIDs: live, linkedMacID: key.linkedMacID, previous: snapshot,
+                                       now: now, stampInterval: Self.snapshotStampInterval)
+        guard next != snapshot else { return }
+        snapshot = next
+        snapshots.save(next, accountID: userID)
+    }
+
+    /// The snapshot ``saveSnapshot()`` saves for these inputs (the whole-list build the gate skips).
+    static func snapshotToSave(team: Team, workspaces: [Workspace], isPending: (String) -> Bool, liveMacIDs: [String],
+                               linkedMacID: String?, previous: LiveSnapshot?, now: Date,
+                               stampInterval: TimeInterval) -> LiveSnapshot {
+        var saved = previous?.teamID == team.id ? previous?.workspaces ?? [:] : [:]
         let macIDs = Set(team.macs.map(\.id))
         saved = saved.filter { macIDs.contains($0.key) }
-        for mac in team.macs where store.macData[mac.id]?.source == .live {
-            let workspaces = store.workspaces.filter { $0.macID == mac.id && !store.isPending($0.id) }
+        for macID in liveMacIDs {
+            let workspaces = workspaces.filter { $0.macID == macID && !isPending($0.id) }
             // The same workspaces keep their stamp for up to a minute: a fresh `savedAt` on every
             // save made each one differ from the last, so the guard below never held and every
             // change anywhere rewrote the file. The stamp still says when they were last live,
             // to the minute.
-            let now = Date()
-            if let held = saved[mac.id], held.workspaces == workspaces,
-               now.timeIntervalSince(held.savedAt) < Self.snapshotStampInterval { continue }
-            saved[mac.id] = .init(workspaces: workspaces, savedAt: now)
+            if let held = saved[macID], held.workspaces == workspaces,
+               now.timeIntervalSince(held.savedAt) < stampInterval { continue }
+            saved[macID] = .init(workspaces: workspaces, savedAt: now)
         }
-        let next = LiveSnapshot(teamID: team.id, teamName: team.name, macs: team.macs,
-                                linkedMacID: focusedMacID ?? snapshot?.linkedMacID, workspaces: saved)
-        guard next != snapshot else { return }
-        snapshot = next
-        snapshots.save(next, accountID: userID)
+        return LiveSnapshot(teamID: team.id, teamName: team.name, macs: team.macs,
+                            linkedMacID: linkedMacID, workspaces: saved)
     }
 
     // MARK: Teams
@@ -880,9 +901,10 @@ public final class LiveCoordinator {
         do {
             // One round trip: both registrations, this team's Macs and the account's Macs.
             let asked = removedMacs.mark
+            let modelKind = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
             if let boot = try await api.bootstrap(teamID: teamID, devices: [
                 (identity.link, "phone", deviceName), (identity.presence, "phone", "\(deviceName) (presence)"),
-            ]) {
+            ], modelKind: modelKind) {
                 ConnectTimeline.shared.mark("registered", detail: "bootstrap")
                 guard !Task.isCancelled, store.activeTeamID == teamID else { return true }
                 if !warm { idleSession.link.prewarm(baseURL: api.baseURL, teamID: teamID, deviceID: identity.link) }
@@ -897,8 +919,8 @@ public final class LiveCoordinator {
                 return true
             }
             // A service before 0.8.0: the separate calls, both registrations at once.
-            async let linkDevice: Void = api.registerDevice(id: identity.link, kind: "phone", name: deviceName, teamID: teamID)
-            async let presenceDevice: Void = api.registerDevice(id: identity.presence, kind: "phone", name: "\(deviceName) (presence)", teamID: teamID)
+            async let linkDevice: Void = api.registerDevice(id: identity.link, kind: "phone", name: deviceName, teamID: teamID, modelKind: modelKind)
+            async let presenceDevice: Void = api.registerDevice(id: identity.presence, kind: "phone", name: "\(deviceName) (presence)", teamID: teamID, modelKind: modelKind)
             try await linkDevice
             if !warm {
                 // The link device is registered: warm its socket while the rest loads.
@@ -971,7 +993,8 @@ public final class LiveCoordinator {
             // Macs (0.10.0), so a Mac new to the list is the caller's.
             let owner = othersMacs.contains(mac.deviceId) ? known?.ownerUserID : (known?.ownerUserID ?? userID)
             let device = MacDevice(id: mac.deviceId, name: mac.name, isOnline: mac.online, lastSeenAt: mac.lastSeenDate,
-                                   ownerUserID: owner, machineID: mac.machineId ?? known?.machineID, quietMs: mac.quietMs)
+                                   ownerUserID: owner, machineID: mac.machineId ?? known?.machineID, quietMs: mac.quietMs,
+                                   deviceKind: mac.kind ?? known?.deviceKind)
             if let index = current.firstIndex(where: { $0.id == mac.deviceId }) { current[index] = device } else { current.append(device) }
             store.setMacs(current, teamID: teamID)
             let session = sessions[mac.deviceId]
@@ -1028,7 +1051,8 @@ public final class LiveCoordinator {
             if let owner = mac.ownerUserId, owner != userID { othersMacs.insert(mac.deviceId) } else { othersMacs.remove(mac.deviceId) }
         }
         let devices = macs.map { MacDevice(id: $0.deviceId, name: $0.name, isOnline: $0.online, lastSeenAt: $0.lastSeenDate,
-                                           ownerUserID: $0.ownerUserId, machineID: $0.machineId, quietMs: $0.quietMs) }
+                                           ownerUserID: $0.ownerUserId, machineID: $0.machineId, quietMs: $0.quietMs,
+                                           deviceKind: $0.kind) }
         store.setMacs(devices, teamID: teamID)
         terminalSizingPeers?.replace(teamID: teamID, devices: devices, accountID: userID)
         #if DEBUG
@@ -1253,7 +1277,8 @@ public final class LiveCoordinator {
         let found = macs.compactMap { mac -> DiscoveredMac? in
             guard let teamID = mac.teamId else { return nil }
             return DiscoveredMac(id: mac.deviceId, name: mac.name, isOnline: mac.online, lastSeenAt: mac.lastSeenDate, teamID: teamID,
-                                 ownerUserID: mac.ownerUserId ?? userID, machineID: mac.machineId, quietMs: mac.quietMs)
+                                 ownerUserID: mac.ownerUserId ?? userID, machineID: mac.machineId, quietMs: mac.quietMs,
+                                 deviceKind: mac.kind)
         }
         store.mergeDiscoveredMacs(found, personal: personal)
         if store.accountMacCount != found.count { store.accountMacCount = found.count }
@@ -1428,6 +1453,13 @@ public final class LiveCoordinator {
         #if canImport(CmuxMobileLinkFFI)
         pairRequests.background()
         #endif
+        // The cache's writes are spaced out (`LiveSnapshotStore.minimumWriteInterval`); the
+        // app may be suspended or killed from here, so what the phone shows now goes to disk now.
+        if snapshotSavePending {
+            snapshotSavePending = false
+            saveSnapshot()
+        }
+        snapshots.writeSoon()
     }
 
     /// The app's process (not a test): the connectivity incident watch follows UIKit's app state,

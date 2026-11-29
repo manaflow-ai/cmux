@@ -118,3 +118,22 @@ fn show_cursor_off_from_the_start_draws_nothing() {
     gate.set(false);
     assert!(seen.0.lock().unwrap().is_empty());
 }
+
+// #65900: a cursor whose turn end never reached the worker stayed on screen for good.
+#[test]
+fn a_cursor_with_no_event_for_the_linger_hides_and_the_next_event_shows_it() {
+    assert_eq!(LINGER, std::time::Duration::from_secs(20));
+    let mut track = Track::default();
+    assert_eq!(track.expire(), Draw::Nothing, "nothing drawn, nothing to hide");
+    track.apply(&mv("a", 1.0, 2.0));
+    track.apply(&mv("b", 3.0, 4.0));
+    assert!(track.shown());
+    assert_eq!(track.expire(), Draw::Hide);
+    assert!(!track.shown());
+    assert_eq!(track.expire(), Draw::Nothing);
+    // Every session was forgotten: a late hide of one draws nothing.
+    assert_eq!(track.apply(&hide("a")), Draw::Nothing);
+    // The agent acts again: the cursor comes back at its point.
+    assert_eq!(track.apply(&mv("a", 5.0, 6.0)), Draw::Glide(p(5.0, 6.0)));
+    assert_eq!(track.apply(&hide("a")), Draw::Hide);
+}
