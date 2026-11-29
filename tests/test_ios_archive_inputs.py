@@ -13,8 +13,9 @@ builder branch, so a new input reaches the archive only after that branch moves,
 plugin to read a repo file would break it again. Leo, 2026-11-29: "clearly, we need to design the
 codebase better." So the rule is now at the cause: a package the iPhone app builds reads nothing
 outside its own folder, in its Package.swift or its plugins (`.package(path:)` excepted: the walk
-follows those, and each package they name is held to the same rule). Generated inputs are checked
-in beside the sources, with a staleness test here (the device-glyph table).
+follows those, and each package they name is held to the same rule). A plugin's inputs from elsewhere
+in the repo are copied into the package, with a test here that each copy matches (the device-glyph
+table and its generator in CmuxDeviceHub/GlyphTable/).
 
 This walks the local packages the iPhone app builds (project.yml's packages, then each
 Package.swift's `.package(path:)`, transitively), fails on any path that leaves a package, and
@@ -22,7 +23,6 @@ still checks both lists cover any plugin input, should one ever be allowed again
 """
 from __future__ import annotations
 
-import importlib.util
 import os
 import re
 import tomllib
@@ -34,7 +34,11 @@ SCRIPT = ROOT / "cmux-next-ios/scripts/testflight-build.sh"
 WORKFLOW = ROOT / ".github/workflows/ios-internal-nightly.yml"
 PROJECT_YML = ROOT / "cmux-next-ios/project.yml"
 
-GLYPH_GENERATOR = ROOT / "scripts/cmux-next/gen-device-glyph-swift.py"
+# Each copy a package keeps of a repo file its plugin reads, and the original it must match.
+PACKAGE_COPIES = {
+    "Packages/Shared/CmuxDeviceHub/GlyphTable/deviceGlyphKinds.json": "webviews/src/ui/deviceGlyphKinds.json",
+    "Packages/Shared/CmuxDeviceHub/GlyphTable/gen-device-glyph-swift.py": "scripts/cmux-next/gen-device-glyph-swift.py",
+}
 
 PACKAGE_PATH = re.compile(r'\.package\(\s*path:\s*"([^"]+)"')
 REPO_VAR = re.compile(r'let\s+(\w+)\s*=\s*\w+\.appending\((?:path:\s*)?"((?:\.\./)+)"\)')
@@ -206,7 +210,7 @@ class ArchiveInputsTests(unittest.TestCase):
     def test_no_ios_package_reads_outside_itself(self) -> None:
         found = [line for pkg in ios_packages() for line in package_escapes(pkg)]
         self.assertEqual(found, [], "\n" + "\n".join(found) + "\nCheck the input in under the package"
-                         " (a generated file with a staleness test, as DeviceGlyphKind.generated.swift) instead.")
+                         " (a copy with a match test, as PACKAGE_COPIES) instead.")
 
     def test_detector_catches_the_43444_plugin(self) -> None:
         self.assertEqual([n for n, _ in escapes(PLUGIN_43444, manifest=False)], [3])
@@ -231,12 +235,15 @@ class ArchiveInputsTests(unittest.TestCase):
         self.assertTrue(test_only(ROOT / "c", ROOT / "c/tests/outage.rs"))
         self.assertFalse(test_only(ROOT / "c", ROOT / "c/src/lib.rs"))
 
-    def test_checked_in_glyph_table_is_current(self) -> None:
-        spec = importlib.util.spec_from_file_location("gen_device_glyph_swift", GLYPH_GENERATOR)
-        gen = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gen)
-        self.assertEqual(gen.CHECKED_IN.read_text(), gen.render(gen.load(gen.TABLE)),
-                         f"{gen.CHECKED_IN.relative_to(ROOT)} is stale: python3 {GLYPH_GENERATOR.relative_to(ROOT)} --write-checked-in")
+    def test_package_copies_match(self) -> None:
+        stale = [f"{copy} differs from {orig}: cp {orig} {copy}" for copy, orig in PACKAGE_COPIES.items()
+                 if (ROOT / copy).read_bytes() != (ROOT / orig).read_bytes()]
+        self.assertEqual(stale, [], "\n" + "\n".join(stale))
+
+    def test_device_hub_plugin_reads_its_copies(self) -> None:
+        plugin = (ROOT / "Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift").read_text()
+        for copy in PACKAGE_COPIES:
+            self.assertIn(Path(copy).name, plugin)
 
     def test_every_plugin_input_is_archived(self) -> None:
         script, archive = script_paths(), archive_paths()
