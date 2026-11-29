@@ -45,6 +45,8 @@ pub mod author;
 /// Auto mode: a chat keeps running in the Cloud when the laptop goes away (`auto_session/`).
 pub mod auto_session;
 pub mod autocloud_enroll;
+/// One budget and background priority for the agent CLIs the daemon starts unasked.
+pub mod background_cli;
 pub mod beads;
 pub mod bg_hook;
 pub mod bg_run;
@@ -205,6 +207,7 @@ pub mod heap_profile;
 pub mod heap_return;
 pub mod heap_sample;
 pub mod heavy_precheck;
+pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
 #[cfg(test)]
 mod home_writers_by_path_tests;
