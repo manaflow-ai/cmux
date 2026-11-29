@@ -88,7 +88,7 @@ class IosFastVerdictSeed(unittest.TestCase):
     def test_the_reader_is_hosted_only_and_ordered(self):
         names = [s.get("name") for s in self.fast]
         reader_key = by_name(self.fast, "iOS fast DerivedData seed key (hosted Mac)")
-        self.assertEqual(reader_key["if"], "${{ steps.xcf-key.outputs.fleet_key != '' }}")  # blacksmith or hosted
+        self.assertEqual(reader_key["if"], "${{ steps.xcf-key.outputs.hosted == 'true' }}")  # blacksmith or hosted
         order = ["Restore the fleet-built CmuxMobileLinkFFI.xcframework",
                  "iOS fast DerivedData seed key (hosted Mac)",
                  "Restore the seeded iOS fast DerivedData",

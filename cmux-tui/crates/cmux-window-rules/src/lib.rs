@@ -74,6 +74,15 @@
 //! - [`sidebar_group_drag`]: a dragged sidebar group's drop rules (the
 //!   top-level blocks of the list, the slot a card's centre takes and which
 //!   slots accept it, the card's height, where a group from another window lands).
+//! - [`banner`]: what a system banner says (`workspace › tab`, the state
+//!   headline, the message as plain text).
+//! - [`status_alerts`]: which OSC 7501 record a terminal notification was
+//!   posted for, which `cmux status run`s finished and whether they notify.
+//! - [`notifications_panel`]: the notifications panel's keyboard selection.
+//! - [`notification_settings`]: `notifications.*` and the feed mirror in
+//!   cmux.json, parsed, with each bad value's diagnostic.
+//! - [`notification_keys`]: the key a machine's workspace's mute or sound
+//!   rule is saved under, and the legacy bare ids a remote one still reads.
 //! - [`onboarding_first_run`]: the first run's project scan ranking and
 //!   folder rules, the Set Up card's launch route and Chief form, the
 //!   Opacity slider's step and the classic migration's next step.
@@ -89,6 +98,7 @@
 
 pub mod appearance;
 pub mod auto_namer;
+pub mod banner;
 pub mod browser;
 pub mod chat;
 pub mod close;
@@ -110,10 +120,13 @@ pub mod keybind_route;
 pub mod launch;
 pub mod launch_recovery;
 pub mod naming;
+pub mod notification_keys;
 pub mod notification_notices;
 pub mod notification_policy;
 pub mod notification_rings;
+pub mod notification_settings;
 pub mod notifications;
+pub mod notifications_panel;
 pub mod onboarding;
 pub mod onboarding_first_run;
 pub mod onboarding_steps;
@@ -123,6 +136,7 @@ pub mod right_column;
 pub mod screen_share;
 pub mod server;
 pub mod sidebar_group_drag;
+pub mod status_alerts;
 pub mod subagent_panes;
 pub mod tabs;
 pub mod targets;
