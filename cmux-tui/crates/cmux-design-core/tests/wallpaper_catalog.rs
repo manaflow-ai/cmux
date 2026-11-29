@@ -379,7 +379,8 @@ fn the_catalog_lists_in_the_pickers_order() {
         selection::pending_video_paths(&found),
         BTreeSet::from(["/S/.wallpapers/M/M Light Landscape.mov".to_string()])
     );
-    assert_eq!(bundled.len(), art::works().iter().filter(|w| w.bundled).count());
+    // BackdropCatalog.swift:18: `bundled` is every `BackdropArt` case, by collection.
+    assert_eq!(bundled.len(), art::works().len());
 }
 
 #[test]
