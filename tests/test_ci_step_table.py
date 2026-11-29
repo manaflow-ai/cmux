@@ -550,9 +550,12 @@ class NightlyGateTest(unittest.TestCase):
         # Keep it out of their shared pool, as the other integration suites already are.
         self.assertTrue(hooks.alone)
         self.assertFalse(types.alone)
-        for step in (hooks, types):
+        # The typecheck's bound fits two whole-tree passes (the merge, then the base worktree when the merge is red)
+        # under load: at 360 s that second pass ran out with no verdict and the rerun went green (jobs 141123081239,
+        # 141217465638, 141297814681).
+        for step, bound in ((hooks, 360), (types, 900)):
             self.assertTrue(step.blocks)
-            self.assertEqual((step.job, step.tier, step.timeout), ("linux", "push", 360))
+            self.assertEqual((step.job, step.tier, step.timeout), ("linux", "push", bound))
             self.assertEqual(step.needs, ("bun", "node"))
         # The hook tests run on throwaway repositories and read only the hook's own files of the real tree, so a
         # webviews source change routes the typecheck alone (Leo, 2026-11-23: "de facto, im asking for 99% fewer
@@ -1687,6 +1690,47 @@ class SetupTest(unittest.TestCase):
         self.assertTrue(step.remote)
         self.assertFalse(step.alone)
 
+    def test_a_step_that_times_out_beside_others_runs_again_alone(self) -> None:
+        # webviews-typecheck ran past its 360 s beside six steps and passed on a rerun (jobs 141297814681,
+        # 141217465638, 141123081239): the first try takes too long while a neighbour runs, the second, alone, passes.
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.slow]\njob = "linux"\ntimeout = 1\n'
+                    f'run = "if test -e {tmp}/tried; then echo second; else touch {tmp}/tried; sleep 5; fi"\n'
+                    f'[step.other]\njob = "linux"\nrun = "sleep 0.2"\n')
+            code, out = self.run_job(table(body), "linux", workers=2)
+        self.assertEqual(code, 0, out)
+        self.assertIn("step slow ran past its 1 s beside other steps, then passed alone", out)
+        self.assertIn("second", out)
+        self.assertNotIn("::error", out)
+
+    def test_a_step_that_times_out_alone_too_is_red(self) -> None:
+        body = ('[step.slow]\njob = "linux"\ntimeout = 1\nrun = "sleep 5"\n'
+                '[step.other]\njob = "linux"\nrun = "true"\n')
+        start = time.monotonic()
+        code, out = self.run_job(table(body), "linux", workers=2)
+        self.assertEqual(code, 1, out)
+        self.assertLess(time.monotonic() - start, 30, out)
+        self.assertEqual(out.count("::group::slow"), 2, out)
+        self.assertIn("::error title=slow::step slow ran past its 1 s", out)
+
+    def test_a_contended_timeout_does_not_run_again_once_a_step_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.slow]\njob = "linux"\ntimeout = 1\nrun = "echo x >> {tmp}/runs; sleep 5"\n'
+                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+            code, out = self.run_job(table(body), "linux", workers=2)
+            self.assertEqual(code, 1, out)
+            self.assertEqual(Path(tmp, "runs").read_text().split(), ["x"], out)
+
+    def test_contended_retries_run_at_most_the_cap(self) -> None:
+        t = table("".join(f'[step.s{i}]\njob = "linux"\nrun = "true"\n' for i in range(4)))
+        results = [ci_steps.Result(t.steps[f"s{i}"], None, 1.0, "") for i in range(4)]
+        ran = []
+        got = ci_steps.contended_retries(results, lambda s: ran.append(s.name) or ci_steps.Result(s, 0, 0.1, ""),
+                                         io.StringIO())
+        self.assertEqual(ran, ["s0", "s1"][:ci_steps.CONTENDED_RETRY_MAX])
+        self.assertEqual([r.code for r in got], [0] * ci_steps.CONTENDED_RETRY_MAX
+                         + [None] * (4 - ci_steps.CONTENDED_RETRY_MAX))
+
     def test_an_alone_step_is_skipped_once_a_blocking_step_failed(self) -> None:
         # The job is red already and its re-run runs every step: a 15 to 65 minute alone step would only
         # spend the machine (4 of 30 long red linux jobs on 11-24, 16% of their time).
@@ -2535,6 +2579,8 @@ class PipelineTest(unittest.TestCase):
         shared = [s for s in linux if not s.alone and not s.remote]
         waves = (-(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
                  + sum(s.timeout for s in linux if s.alone))
+        # A contended timeout runs again alone: the CONTENDED_RETRY_MAX longest shared steps, once more each.
+        waves += sum(sorted((s.timeout for s in shared), reverse=True)[:ci_steps.CONTENDED_RETRY_MAX])
         need = ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT + max(
             [waves] + [s.timeout for s in linux if s.remote])
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
@@ -3544,6 +3590,35 @@ class FailFastTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertFalse(ran, out)
         self.assertIn("step heavy skipped: blocking step cheap-red failed (fail-fast)", out)
+
+    def test_a_red_stops_a_step_already_running(self) -> None:
+        # #67181's linux job (141274038697): red at 07:52:27, then 4.7 min more for a step already running.
+        steps = {
+            "red-soon": ci_steps.Step(name="red-soon", job="linux", run="sleep 1; exit 3", timeout=10, reuse=False),
+            "long": ci_steps.Step(name="long", job="linux", run="sleep 60; touch ran-long", timeout=900, reuse=False),
+        }
+        tbl = ci_steps.Table(jobs={"linux": "x"}, steps=steps, setup={})
+        for alone_on_red in (False, True):
+            with self.subTest(alone_on_red=alone_on_red), tempfile.TemporaryDirectory() as d:
+                out = io.StringIO()
+                old = os.getcwd()
+                os.chdir(d)
+                started = time.monotonic()
+                try:
+                    with mock.patch.object(ci_steps, "route", return_value={"linux": ["long", "red-soon"]}):
+                        code = ci_steps.run_job(tbl, "linux", None, out=out, workers=2, fail_fast=True,
+                                                alone_on_red=alone_on_red)
+                finally:
+                    os.chdir(old)
+                took = time.monotonic() - started
+                self.assertEqual(code, 1, out.getvalue())
+                if alone_on_red:
+                    # The post-merge batch is that commit's only run: every step runs to its end.
+                    self.assertGreaterEqual(took, 55, out.getvalue())
+                    self.assertNotIn("stopped", out.getvalue())
+                else:
+                    self.assertLess(took, 20, out.getvalue())
+                    self.assertIn("step long stopped: blocking step red-soon failed (fail-fast)", out.getvalue())
 
     def test_off_runs_every_step(self) -> None:
         code, out, ran = self.run_it(False)

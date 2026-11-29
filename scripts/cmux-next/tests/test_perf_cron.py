@@ -1477,6 +1477,32 @@ class WebUiTests(unittest.TestCase):
         self.assertEqual({r["name"]: r["p95"] for r in rw.wake_rows(no_term)}["launch.wake_proxy.missed_rounds"], 1,
                          "and the rounds with no echo count against missed_rounds' budget of 0")
 
+    def test_a_relaunch_bench_that_failed_leaves_its_report_and_its_own_error(self):
+        """cmux#24569, tips 870585ff290 and cdf458eef3c (2026-11-28): the relaunch part's bench failed, the suite
+        exited 1, and the cron, which reads a report only from a step that exited 0, had "step exited 1" and nothing
+        else. The suite exits 0 with the report written; its `incomplete` names the missing rows and the bench's own
+        last line, and keeps the part from being done."""
+        rw = self.relaunch_wake()
+        part = next(p for p in cron.PARTS if p["name"] == "relaunch")
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "bench_relaunch_reconnect.py"), "w") as f:
+                f.write("import sys\nprint('PERF-RELAUNCH-LOAD {}', flush=True)\n"
+                        "print('bench-relaunch: no shown chat opened', file=sys.stderr)\nprint()\nsys.exit(1)\n")
+            real, rw.HERE = rw.HERE, tmp
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    code = rw.main(["--suite=relaunch", "--app", "/nowhere/cmux.app", "--json", os.path.join(tmp, "report.json")])
+            finally:
+                rw.HERE = real
+            report = json.load(open(os.path.join(tmp, "report.json")))
+        self.assertEqual(code, 0, "the step's report is read only when the step exits 0")
+        self.assertEqual(report["rows"], [])
+        self.assertTrue(cron.report_is_incomplete(part, report), "and no row is still no done part")
+        self.assertIn("reconnect: bench-relaunch: no shown chat opened", report["incomplete"])
+        self.assertIn("no launch.relaunch.warm.chat_live_ms", cron.incomplete_why(report))
+        self.assertEqual(rw.last_words(["Traceback\n", "SystemExit: x  y\n", " \n"]), "SystemExit: x y")
+        self.assertEqual(rw.run(["python3", "-c", "import time; time.sleep(30)"], 0.2), (124, "no end in 0 s"))
+
     def test_the_wake_bench_freezes_the_whole_process_tree(self):
         spec2 = importlib.util.spec_from_file_location("wake_proxy", os.path.join(HERE, "..", "wake-proxy-bench.py"))
         wake = importlib.util.module_from_spec(spec2)

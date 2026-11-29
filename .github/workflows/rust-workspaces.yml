@@ -727,7 +727,7 @@ jobs:
             # turning old debt in untouched crates into this PR's red. Retry first.
             fetched=""
             for attempt in 1 2 3; do
-              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
+              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
               sleep $((attempt * 5))
             done
             [[ -n "$fetched" ]] || echo "::warning::could not fetch $BASE_SHA; planning every workspace after 3 tries"
@@ -769,10 +769,12 @@ jobs:
       # (cmux#41586: 0 stale, 5 timed out on a cold 2-vCPU runner, red on a change with no Rust in it).
       # --deadline: the whole check ends inside this job's timeout-minutes, with room for the setup and the plan
       # after it, so a slow resolve is reported as unchecked instead of the job being cut (cmux#41742 review F2).
-      # Gated on the diff alone, never on the tier: under the post-merge tier (RFD 0013) the tier is none on a
-      # pull request, and cmux#67155 bumped cmux-rd-host to 0.2.11 without cmux-tui/Cargo.lock, passed with this
-      # check skipped, and turned feat-cmux-next and every base merge (cmux#64369) red under --locked. The diff gate
-      # (cmux#61781) already keeps it off a change with no manifest or lock in it.
+      # Gated on the diff alone, never on the tier: a tier of none (the post-merge tier, RFD 0013, or a head that
+      # only merges the base) skipped it. #67155 bumped cmux-rd-host to 0.2.11 without cmux-tui/Cargo.lock under the
+      # post-merge tier, the base autofix (no success since 11-27) never rewrote it, and feat-cmux-next and every
+      # base merge (cmux#64369) went red on every --locked build until #67967. #67967 exempted that one tier reason;
+      # the diff gate (cmux#61781) already keeps it off a change with no manifest or lock, so no tier is exempt.
+      # Seconds, no build. LockCheckGateTests (test_rust_workspaces.py) fails if a tier gate comes back.
       - name: Set up pinned Rust (lock check)
         if: ${{ steps.diff.outputs.locks != 'false' }}
         uses: ./.github/actions/setup-cmux-tui-rust
