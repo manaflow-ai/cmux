@@ -697,7 +697,8 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         if window?.inLiveResize == true { Interactivity.note(.drag) }
         let fitStart = ResizeStepTimes.startIfLive(live)
         fitScreensToBounds()
-        ResizeStepTimes.recordLive("root_fit_screens", since: fitStart)
+        // Bench branch only: which root this is (a window has one per workspace it keeps).
+        ResizeStepTimes.recordLive("root_fit_screens", since: fitStart, detail: " root=\(UInt(bitPattern: ObjectIdentifier(self).hashValue) & 0xffff) live=\(isLive) hidden=\(isHiddenOrHasHiddenAncestor) parked=\(isParkedOrHasParkedAncestor) alpha=\(superview?.alphaValue ?? -1) w=\(Int(bounds.width)) h=\(Int(bounds.height)) screens=\(screenViews.count) super=\(superview.map { String(describing: type(of: $0)) } ?? \"none\")")
         updateVisibility()
         if overlayPlane.syncFrame() { overlayIsStale = true }
         let syncStart = ResizeStepTimes.startIfLive(live)
