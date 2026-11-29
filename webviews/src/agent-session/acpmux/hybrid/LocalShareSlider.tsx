@@ -9,10 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { rangeFill } from "../../../pages/settings/format";
 import { rangeDrag } from "../../../ui/rangeRelease";
 import "./localShareSlider.css";
-
-export const LOCAL_SHARE_MIN = 1;
-export const LOCAL_SHARE_MAX = 99;
-export const LOCAL_SHARE_DEFAULT = 50;
+import { clampShare, LOCAL_SHARE_DEFAULT, LOCAL_SHARE_MAX, LOCAL_SHARE_MIN } from "./localShare";
 
 export type LocalShareSliderProps = {
   /** The stored whole percent, or null when unset (the thumb sits on the default). */
@@ -25,24 +22,21 @@ export type LocalShareSliderProps = {
   label?: string;
 };
 
-export const clampShare = (percent: number) =>
-  Math.min(Math.max(Math.round(percent), LOCAL_SHARE_MIN), LOCAL_SHARE_MAX);
-
 export function LocalShareSlider({ value, onCommit, disabled = false, labelId, label }: LocalShareSliderProps) {
   const [drag, setDrag] = useState<number | null>(null);
-  const pending = useRef<number | null>(null);
   const slider = useRef<HTMLInputElement | null>(null);
   const stored = value === null ? null : clampShare(value);
   const current = drag ?? stored ?? LOCAL_SHARE_DEFAULT;
   const release = () => {
-    const next = pending.current;
+    const next = drag;
     if (next === null) return;
-    pending.current = null;
     setDrag(null);
     if (next !== stored) onCommit(next);
   };
   const releaseRef = useRef(release);
-  releaseRef.current = release;
+  useEffect(() => {
+    releaseRef.current = release;
+  });
   // The native `change` fires once when a drag or a track click ends; React's onChange is `input`.
   useEffect(() => {
     const element = slider.current;
@@ -68,7 +62,6 @@ export function LocalShareSlider({ value, onCommit, disabled = false, labelId, l
         aria-valuetext={`${current}%`}
         onChange={(event) => {
           const next = clampShare(Number(event.currentTarget.value));
-          pending.current = next;
           setDrag(next);
         }}
         {...rangeDrag({ end: release })}
