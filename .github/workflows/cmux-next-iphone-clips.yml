@@ -71,8 +71,8 @@ jobs:
           [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && [[ "$BASE" != 0000000000000000000000000000000000000000 ]] \
             || { echo "no previous tip ($BASE); no clips"; exit 0; }
           head_time="$(git show -s --format=%ct "$HEAD")"
-          git fetch --no-tags --quiet --filter=blob:none --shallow-since="@$((head_time - 8 * 86400))" origin "$HEAD"
-          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags --quiet --filter=blob:none --depth=1 origin "$BASE"
+          git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --shallow-since="@$((head_time - 8 * 86400))" origin "$HEAD"
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --depth=1 origin "$BASE"
           python3 scripts/cmux-next/media/whats-new-clips.py plan --app iphone --base "$BASE" --head "$HEAD" \
             --out "$RUNNER_TEMP/clips-plan.json" --tours "$RUNNER_TEMP/clip-tours" | tee /dev/stderr
           echo "plan=$(python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1])), separators=(",", ":")))' "$RUNNER_TEMP/clips-plan.json")" >> "$GITHUB_OUTPUT"
@@ -82,7 +82,7 @@ jobs:
     name: Record on a fleet simulator
     needs: plan
     if: ${{ needs.plan.outputs.count != '' && needs.plan.outputs.count != '0' && vars.CI_EVAL_STEP_GATEWAY != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'glaeda-gateway-xcode-26.6' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
     timeout-minutes: 240
     permissions:
       contents: read
@@ -101,6 +101,7 @@ jobs:
       - name: Record
         id: record
         env:
+          CI_SIM_BENCH_QUEUE_S: ${{ vars.CI_SIM_BENCH_QUEUE_S }}
           CLIPS_PLAN: ${{ needs.plan.outputs.plan }}
           HEAD: ${{ github.sha }}
         # Every failure is handled where it happens: one clip's failed step must not drop the others.
@@ -122,7 +123,9 @@ jobs:
           out="${RUNNER_TEMP:?}/media/whats-new-clips"
           mkdir -p "$out"
           count=0
-          QUEUE_S=3600 RUN_S=3600
+          # A simulator-class wait past 15 min has never paid off (job 140683535687: 71 min, zero clips). Repo variable
+          # CI_SIM_BENCH_QUEUE_S=3600 restores the old hour.
+          QUEUE_S="${CI_SIM_BENCH_QUEUE_S:-900}" RUN_S=3600
           # A shipped nightly's clips rank above plain agent steps (--priority pr), due when the queue wait ends.
           # As plain agent steps they lost every turn: 45978228941's two clips sat their whole 3600 s while the
           # simulator class's p90 queue wait was 393 min (20 agent steps queued, 15 of 17 workers busy), so the
@@ -137,7 +140,8 @@ jobs:
           # ahead of every agent and person step.
           printf '%s\n' "$CLIPS_PLAN" > "$RUNNER_TEMP/clips-plan.json"
           record_one() {
-            local id="$1" roles="$2" before="$3" log="$RUNNER_TEMP/iphone-$id.log" rc step
+            local id="$1" roles="$2" before="$3" rc step
+            local log="$RUNNER_TEMP/iphone-$id.log"
             local args=(--arg clips --arg "id=$id" --arg "roles=$roles")
             [ "$before" = - ] || args+=(--arg "base=$before")
             "$client" run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref "$HEAD" \
@@ -149,7 +153,7 @@ jobs:
             echo "$id: cmux-ci run exited $rc" >> "$log"
             # 75: the step never left the queue; it would keep its place and run for nobody, so take it back.
             if [ "$rc" = 75 ]; then
-              step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2)"
+              step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
               [ -z "$step" ] || "$client" cancel --reason "What's New clip $id: not out of the queue in ${QUEUE_S}s" "$step" >> "$log" 2>&1
             fi
           }
@@ -160,10 +164,10 @@ jobs:
             record_one "$id" "$roles" "$before" &
           done < <(python3 scripts/cmux-next/media/whats-new-clips.py iphone-runs --plan "$RUNNER_TEMP/clips-plan.json")
           wait
-          for id in "${ids[@]}"; do
+          for id in ${ids[@]+"${ids[@]}"}; do
             log="$RUNNER_TEMP/iphone-$id.log"
             echo "::group::iPhone clip $id"; cat "$log"; echo "::endgroup::"
-            step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2)"
+            step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
             zip="$RUNNER_TEMP/iphone-$id.zip"
             # A step with one failed role still uploads the other's clip (--failed).
             if [ -z "$step" ] || ! { "$client" artifact "$step" "$zip" || "$client" artifact --failed "$step" "$zip"; }; then

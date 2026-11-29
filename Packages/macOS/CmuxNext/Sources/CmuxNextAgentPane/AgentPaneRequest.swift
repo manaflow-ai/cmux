@@ -1,3 +1,4 @@
+public import CmuxNextCloud
 import CmuxNextDictation
 public import CmuxNextDesign
 public import CmuxNextSettings
@@ -193,10 +194,10 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case chatsPage(AgentPaneChatsQuery)
     /// `environment.list|save|remove`: the New Tab page's saved environments (``AgentPaneEnvironmentRequest``).
     case environment(AgentPaneEnvironmentRequest)
-    /// `sandbox.run {task, agent?, key, connection?}`: a new chat's Sandboxed send (hq#3367): one task on a
+    /// `sandbox.run {task, agent?, key}`: a new chat's Sandboxed send (hq#3367): one task on a
     /// throwaway Cloud VM, answered with its receipt (``AgentPaneModel/onSandboxRun``). `key` names
     /// the page's send, so its retry after an unclear failure finds the same Run.
-    case sandboxRun(task: String, agent: String?, key: String, connection: String?)
+    case sandboxRun(task: String, agent: String?, key: String)
     /// `cloud.startChat {task, cwd, harness?, model?, key}`: a new chat's first send in Cloud (``AgentPaneCloudStart``).
     case cloudStartChat(AgentPaneCloudStart)
     /// `cloud.signIn {key}`: signs in, keeping the click for the Cloud start `key`; the page sends
@@ -206,10 +207,15 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// up Claude, Add an API key, Open Settings), on its click. Runs that way in, waits for a
     /// connection serving `family`, and keeps the click for the start `key` like `cloud.signIn`.
     /// With no `key` (the model picker's set up button, cmux#51731) it only runs that way in and waits: no start keeps the click.
-    case cloudSetUp(key: String?, action: String, family: String)
-    /// `cloud.setupState`: which families a Cloud chat can run now (``CloudSetup/serving()``), for the composer's
-    /// model picker with Cloud picked. Reads only; no gesture.
-    case cloudSetupState
+    case cloudSetUp(key: String?, action: String, family: String, machine: String?, environment: String?)
+    /// `cloud.setup.state`: per family a Cloud chat runs, whether a connection serves it now (``CloudSetup/served()``),
+    /// so a new chat's model picker shows Connect before any send. A read: no gesture, no secret.
+    case cloudSetupState(machine: String?, environment: String?)
+    /// `cloud.connect {family}`: the picker's Connect row opens Settings > Cloud > Cloud models on its click.
+    /// Unlike `cloud.setUp` it belongs to no start: it keeps no click and waits for nothing.
+    case cloudConnect(family: String, machine: String?, environment: String?)
+    /// `cloud.setupState`: the model picker's unscoped read of Cloud family readiness.
+    case cloudPickerSetupState
     /// `cloud.signInCancel {expired?}`: the page stopped waiting on a `cloud.signIn` (it left Cloud,
     /// or its deadline passed); that sign-in keeps no click. `expired` also ends the browser sign-in.
     case cloudSignInCancel(expired: Bool)
@@ -338,6 +344,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// now shows that subagent (named `title`, in state `facts`), or its chat again (no subagent): its
     /// tab's name and hover card follow (``SubagentTabTitles``).
     case subagentShown(String?, title: String?, tone: Int? = nil, facts: SubagentTabFacts? = nil, mark: String? = nil)
+    /// `chat.subagentBack`: a pane opened on a subagent goes back to the chat: the chat tab that
+    /// opened it takes focus and this tab closes (``AgentSubagentPanes/opener(ofTab:resolve:)``).
+    case subagentBack
     /// `chat.processTerminal {toolCallId}`: the background process this chat's tool call started,
     /// in a read-only terminal tab beside the chat (``AgentPaneProcessViewer``).
     case processTerminal(toolCall: String)
@@ -363,7 +372,12 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// Absent (an older page, or a page's fallback paths) means as before.
     /// `copy` (`pane.painted {copy: true}`, chatSnapshot/live.ts): the frame is the inert saved copy of the
     /// chat, drawn before the page's own app ran; the page's own paint reports again, without it.
-    case painted(fromKeptTail: Bool, settled: Bool, copy: Bool = false, live: Bool = false)
+    /// `newTabDrawn`: false while the lazy New Tab screen still draws null. Absent on older pages.
+    case painted(fromKeptTail: Bool, settled: Bool, copy: Bool = false, live: Bool = false, newTabDrawn: Bool? = nil)
+    /// `pane.renderFailed` (webviews PaneBoundary.tsx): the page's last error boundary caught a render error, so
+    /// the document now draws nothing until its own retry reloads it. The pane covers it with its last frame at once
+    /// (``AgentPaneView/pageRenderFailed()``) instead of showing the empty document through that wait.
+    case renderFailed
     /// `pane.launchSettle {settledEpochMs, maxMovePx, element, shifts}` (webviews launchSettle.ts): once per chat
     /// document, what moved after its first paint. Forwarded as launch marks only
     /// (``AgentPaneLaunchTimings/layoutSettle(at:maxMovePx:element:shifts:)``).

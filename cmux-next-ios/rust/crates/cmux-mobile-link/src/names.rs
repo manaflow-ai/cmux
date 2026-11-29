@@ -35,6 +35,7 @@ pub struct Capability {
 pub const REMOVAL: &str = "removal-v1";
 pub const FILE_PREVIEW: &str = "file-preview-v1";
 pub const LOCALHOST_FORWARD: &str = "localhost-forward-v1";
+pub const LOCALHOST_HOSTS: &str = "localhost-hosts-v1";
 pub const CLOUD_DIRECTORY: &str = "cloud-directory-v1";
 pub const CLOUD_ACPMUX: &str = "cloud-acpmux-v1";
 pub const NEEDS_YOU: &str = "needs-you-v1";
@@ -44,12 +45,15 @@ pub const PHONE_FRAMES: &str = "phone-frames-v1";
 pub const TAB_SNAPSHOTS: &str = "tab-snapshots-v1";
 pub const PHONE_PAGE: &str = "phone-page-v1";
 pub const BUNDLE: &str = "bundle-v1";
+pub const ZSTD_STREAM: &str = "zstd-stream-v1";
 pub const BROWSER_STREAM: &str = "browser-stream-v1";
 pub const BROWSER_VIDEO_TRACK: &str = "browser-video-track-v1";
 pub const SURFACE_STREAM: &str = "surface-stream-v1";
 pub const CLOUD_DESKTOP: &str = "cloud-desktop-v1";
 pub const MAILBOX_SEND: &str = "mailbox-send-v1";
 pub const MAC_DISPLAY: &str = "mac-display-v1";
+pub const TRY_PR: &str = "try-pr-v1";
+pub const API_DESCRIBE: &str = "api-describe-v1";
 pub const SITE_DATA_HANDOFF: &str = "site-data-handoff-v1";
 
 pub const CLOUD_MOBILE_CHAT: &str = "cloud-mobile-chat-v1";
@@ -98,6 +102,10 @@ pub const ALL: &[Capability] = &[
         "(2026-10-30) The host serves `localhost`: a phone browser tab reaches a port on the Mac's loopback.",
     ),
     host(
+        LOCALHOST_HOSTS,
+        "(2026-11-24) The host also forwards a phone browser tab to a private, tailnet or loopback host named by the phone; public and link-local addresses are refused.",
+    ),
+    host(
         CLOUD_DIRECTORY,
         "(2026-11-01) The host lists the owner's authenticated Cloud machines through the Mac carrier (`cloud-directory`).",
     ),
@@ -135,6 +143,14 @@ pub const ALL: &[Capability] = &[
         "(2026-11-24) The host serves `bundle`: an attachment upload (`put`) or file open (`get`) as sealed content-defined chunks, so a file the far end already holds costs one round trip and its manifest.",
     ),
     host(
+        ZSTD_STREAM,
+        "(2026-11-24) An `acpmux` channel opened with `args.compressions` listing `zstd-stream-v1` carries every message through one zstd stream kept for the channel's life (`0x01` envelopes, PROTOCOL.md \"acpmux compression\").",
+    ),
+    host(
+        API_DESCRIBE,
+        "(2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api).",
+    ),
+    host(
         BROWSER_STREAM,
         "The host streams browser tabs (`browser`); listed only when the Mac has a browser host.",
     ),
@@ -153,6 +169,10 @@ pub const ALL: &[Capability] = &[
     host(
         MAC_DISPLAY,
         "(2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on.",
+    ),
+    host(
+        TRY_PR,
+        "(2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script.",
     ),
     host(
         SITE_DATA_HANDOFF,

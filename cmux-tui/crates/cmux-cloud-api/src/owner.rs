@@ -665,12 +665,16 @@ pub(crate) fn clone_token<'a>(body: Option<&'a Value>, repo: &str) -> Option<&'a
     Some(token)
 }
 
-/// GitHub's installation token: `ghs_` and letters, digits or `_`, at most 255 bytes.
+/// GitHub's installation token: `ghs_` and URL-safe token characters (letters, digits, `_`, `-`, `.`),
+/// at most 2048 bytes. GitHub's newer tokens are ~390 bytes and carry `-` and `.` (cmux#66109).
 pub(crate) fn is_installation_token(token: &str) -> bool {
-    token.len() <= 255
-        && token
-            .strip_prefix("ghs_")
-            .is_some_and(|tail| tail.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    token.len() <= 2048
+        && token.strip_prefix("ghs_").is_some_and(|tail| {
+            !tail.is_empty()
+                && tail
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        })
 }
 
 /// The status route's answer (`{configured, app_slug, allowed?, connection: {status} | null}`,
@@ -684,3 +688,7 @@ pub(crate) fn github_app_state(status: u16, body: &[u8]) -> &'static str {
         GitHubApp::Unknown => "unknown",
     }
 }
+
+#[cfg(test)]
+#[path = "owner_token_tests.rs"]
+mod owner_token_tests;

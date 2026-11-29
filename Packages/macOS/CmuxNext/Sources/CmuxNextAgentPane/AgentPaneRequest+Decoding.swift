@@ -305,7 +305,10 @@ extension AgentPaneRequest {
             self = .painted(fromKeptTail: params?["drewKeptTail"] as? Bool ?? false,
                             settled: params?["settled"] as? Bool ?? false,
                             copy: params?["copy"] as? Bool ?? false,
-                            live: params?["live"] as? Bool ?? false)
+                            live: params?["live"] as? Bool ?? false,
+                            newTabDrawn: params?["newTabDrawn"] as? Bool)
+        case "pane.renderFailed":
+            self = .renderFailed
         case "pane.inputEchoed":
             if let epochMs = params?["echoedEpochMs"] as? Double, epochMs.isFinite {
                 self = .inputEchoed(at: Date(timeIntervalSince1970: epochMs / 1_000))
@@ -427,7 +430,13 @@ extension AgentPaneRequest {
             if let agent = params?["agent"] as? String, !agent.isEmpty, agent.count <= 128 {
                 let model = (params?["model"] as? String).flatMap { !$0.isEmpty && $0.count <= 256 ? $0 : nil }
                 let folder = (params?["folder"] as? String).flatMap { !$0.isEmpty && $0.count <= 4096 ? $0 : nil }
-                self = .rememberNewTab(AgentPaneRememberedPick(agent: agent, model: model, folder: folder))
+                var pick = AgentPaneRememberedPick(agent: agent, model: model, folder: folder)
+                // A pick for a Cloud machine: Cloud's own last pick, apart from this Mac's.
+                pick.forCloud = params?["place"] as? String == "cloud"
+                if pick.forCloud {
+                    pick.effort = (params?["effort"] as? String).flatMap { !$0.isEmpty && $0.count <= 128 ? $0 : nil }
+                }
+                self = .rememberNewTab(pick)
             } else if let started = params?["started"] as? String, started.hasPrefix("/"), started.count <= 4096 {
                 // The project of a chat the person picked and started (a page choice like the agent pick).
                 var pick = AgentPaneRememberedPick(agent: "")
@@ -473,26 +482,55 @@ extension AgentPaneRequest {
             // The start's key only (`AgentPaneCloudStart`'s): the start itself goes after, as `cloud.startChat`.
             if let key = params?["key"] as? String, UUID(uuidString: key) != nil { self = .cloudSignIn(key: key) } else { self = .unsupported(method) }
         case "cloud.setUp":
-            // The start's key, one of the card's ways in and the family it waits for (CloudSetup).
-            // The picker's set up button sends no key; a key that is sent must be a start's.
+            let environment = params?["environment"] as? String
+            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
+                self = .unsupported(method)
+                return
+            }
+            // A start supplies its key. The picker's setup supplies only the action and family, with optional placement.
+            let machine = params?["machine"] as? String
             let key = params?["key"] as? String
             if key.map({ UUID(uuidString: $0) != nil }) ?? (params?["key"] == nil), let action = params?["action"] as? String,
-               CloudSetup.Action(rawValue: action) != nil, let family = params?["family"] as? String, CloudSetup.families.contains(family) {
-                self = .cloudSetUp(key: key, action: action, family: family)
+               CloudSetup.Action(rawValue: action) != nil, let family = params?["family"] as? String, CloudSetup.isSetupFamily(family),
+               params?["machine"] == nil || machine.map(CloudSetup.isConnectionID) == true {
+                self = .cloudSetUp(key: key, action: action, family: family, machine: machine, environment: environment)
             } else { self = .unsupported(method) }
-        case "cloud.setupState": self = .cloudSetupState
+        case "cloud.setup.state":
+            let environment = params?["environment"] as? String
+            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
+                self = .unsupported(method)
+                return
+            }
+            let machine = (params?["machine"] as? String).flatMap { CloudSetup.isConnectionID($0) ? $0 : nil }
+            self = .cloudSetupState(machine: machine, environment: environment)
+        case "cloud.connect":
+            let environment = params?["environment"] as? String
+            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
+                self = .unsupported(method)
+                return
+            }
+            // The picker lists catalog families even when the Cloud gateway cannot run them yet.
+            if let family = params?["family"] as? String, CloudSetup.isConnectionID(family) {
+                let machine = params?["machine"] as? String
+                if params?["machine"] == nil || machine.map(CloudSetup.isConnectionID) == true {
+                    self = .cloudConnect(family: family, machine: machine, environment: environment)
+                } else {
+                    self = .unsupported(method)
+                }
+            } else {
+                self = .unsupported(method)
+            }
+        case "cloud.setupState": self = .cloudPickerSetupState
         case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
         case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
         case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
         case "sandbox.run":
             // The task is the person's prompt (never logged); the server checks the agent by name.
             let agent = params?["agent"] as? String
-            let connection = params?["connection"] as? String
             if let task = params?["task"] as? String, !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                task.count <= Self.maximumSandboxTask, agent.map({ !$0.isEmpty && $0.count <= 32 }) ?? true,
-               connection.map(CloudSetup.isConnectionID) ?? true,
                let key = params?["key"] as? String, UUID(uuidString: key) != nil {
-                self = .sandboxRun(task: task, agent: agent, key: key, connection: connection)
+                self = .sandboxRun(task: task, agent: agent, key: key)
             } else {
                 self = .unsupported(method)
             }
@@ -685,6 +723,8 @@ extension AgentPaneRequest {
                 self = .subagentShown(id, title: id == nil ? nil : params?["title"] as? String, tone: id == nil ? nil : params?["tone"] as? Int,
                                       facts: id == nil ? nil : SubagentTabFacts(params), mark: id == nil ? nil : SubagentTabTitles.mark(params?["mark"]))
             }
+        case "chat.subagentBack":
+            self = .subagentBack
         case "chat.processTerminal":
             if let id = params?["toolCallId"] as? String, AgentPaneProcessViewer.isToken(id) { self = .processTerminal(toolCall: id) } else { self = .unsupported(method) }
         case "chat.newHere":

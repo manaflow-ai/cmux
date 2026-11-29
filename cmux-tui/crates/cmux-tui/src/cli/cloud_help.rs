@@ -187,7 +187,7 @@ const GROUPS: &[Group] = &[
             ),
             verb(
                 "start-session",
-                "({target} | --name NAME) --agent AGENT [--model MODEL] [--cwd DIR | --from-folder PATH] [--no-focus]",
+                "[{target} | --name NAME] --agent AGENT [--model MODEL] [--cwd DIR | --from-folder PATH] [--no-focus]",
                 "Start an agent session (claude, codex, ...) there",
                 "エージェントセッション（claude、codex など）を開始",
             ),
@@ -642,6 +642,7 @@ MODEL CONNECTIONS (what a Cloud session runs on; secrets go into this Mac's Keyc
   cmux cloud connect chatgpt [--no-wait] [--timeout SECONDS]
 claude runs `claude setup-token` and captures its token without showing it; api-key reads
 the key from a hidden prompt or stdin; chatgpt prints a link to open in a browser on this Mac.
+For sign-in on a Cloud machine, open `cmux://settings/cloud/claude`.
 
 TEAM KEYS (one shared key per agent for the team; owners and admins)
   cmux cloud team-keys status --team TEAM_ID --json
@@ -684,6 +685,7 @@ set は値を非表示の入力プロンプトまたは標準入力から読み�
   cmux cloud connect chatgpt [--no-wait] [--timeout SECONDS]
 claude は `claude setup-token` を実行し、トークンを表示せずに取り込みます。api-key はキーを
 非表示の入力プロンプトまたは標準入力から読み取ります。chatgpt はこの Mac のブラウザで開くリンクを表示します。
+`cmux://settings/cloud/claude` から Cloud マシン上の Claude Code にサインインします。
 
 チームキー（チームでエージェントごとに 1 つの共有キー、オーナーと管理者）
   cmux cloud team-keys status --team TEAM_ID --json
@@ -714,7 +716,9 @@ usage: cmux cloud start-chat [--prompt TEXT] [--agent AGENT] [--model MODEL]
                              [--cwd DIR | --from-folder PATH [--allow-large] | --no-folder]
                              [--environment ENV]
                              [--account ACCOUNT] [--connection CONNECTION]
+                             [--provider gcp|own-host|freestyle]
                              [--name VM | --target vm:VM_ID]
+                             [--chat-name NAME [--force]]
                              [--wait] [--timeout SECONDS] [--make-room]
                              [--no-focus] [--json]
 
@@ -738,9 +742,6 @@ older name; both run the same start.
                      the harness offers), as the composer's effort picker
                      sets it; set before the first prompt
   --mode MODE        The permission mode it starts in (plan, acceptEdits, ...)
-  --account ACCOUNT  Start and send only while the app is signed in to this
-                     Cloud account scope (`user:ID|team:ID` or `user:ID|personal`)
-  --connection ID    The local Cloud model connection used by the agent launch
   --cwd DIR          A folder on the machine (default: a new one under ~/chats)
   --no-folder        The composer's No folder: a new folder of the chat's own
                      under ~/chats, nothing copied (also what no folder flag
@@ -759,8 +760,20 @@ older name; both run the same start.
                      One that doesn't connect or start its agent within
                      90 s is deleted and the chat starts on a fresh one,
                      once
+  --chat-name NAME   The chat's own name (its row in every list, `cmux chat
+                     send NAME`), apart from the VM's --name; set before the
+                     first prompt. A name another chat on the VM holds is
+                     refused (chat.name_taken) and the new chat archived
+  --force            With --chat-name: take the first free NAME-2 to NAME-9
+                     instead; the answer's chat_name says which
   --environment ENV  Boot the new machine in this Cloud environment (its
                      env_ id or its name); not with --target
+  --provider NAME    Use gcp, own-host or freestyle for a new machine; omitted keeps
+                     the Cloud default
+  --account ACCOUNT  Start and send only while the app is signed in to this
+                     account (user:ID|team:ID or user:ID|personal), and only
+                     to a machine its list shows
+  --connection ID    The local Cloud model connection used by the agent launch
   --wait             Wait for the turn to end and print the reply (no
                      prompt: the chat is ready, nothing to wait for)
   --timeout SECONDS  How long --wait waits (default 900)

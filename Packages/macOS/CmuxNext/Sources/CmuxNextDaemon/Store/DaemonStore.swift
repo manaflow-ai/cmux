@@ -58,7 +58,7 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored var savedOpenGroups: Set<TabGroupID> = []
     /// Sidebar flattening, recomputed only when order, membership, or groups change.
     public internal(set) var sidebarSections: [SidebarSection] = []
-    public internal(set) var connectionState: DaemonConnectionState = .connecting { didSet { dropGrace.note(oldValue, connectionState) } }
+    public internal(set) var connectionState: DaemonConnectionState = .connecting { didSet { dropGrace.note(oldValue, connectionState); noteConnected() } }
     public let dropGrace = DaemonDropGrace()
     /// Counts connection changes (connected, disconnected, shut down), so a
     /// reader can tell facts seen on an earlier connection from this one
@@ -68,6 +68,9 @@ public final class DaemonStore: StateResourceQueries {
     /// through a disconnect; replaced on every (re)connect, whose daemon may
     /// be a different generation or build with different capabilities.
     public internal(set) var identity: DaemonIdentity?
+    /// Whether ``connectionState`` is `.connected`, as one flag: a per-machine liveness read
+    /// (``DaemonService/isLive``) copies no ``DaemonIdentity`` (Settings' runner watch copied one per machine per pass).
+    public private(set) var isConnected = false
     public internal(set) var generation: DaemonGeneration?
     public internal(set) var registryID: String?
     public internal(set) var workspaceRevision: UInt64 = 0
@@ -110,6 +113,8 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public var onTransactionConfirmed: ((ClientTransactionID) -> Void)?
     /// `whenApplied` callbacks waiting for their transaction's echo.
     @ObservationIgnored var appliedWaiters: [AppliedWaiter] = []
+    /// ``whenLoaded(_:)`` work waiting for the first live snapshot.
+    @ObservationIgnored var loadedWaiters: [@MainActor () -> Void] = []
     /// A disconnect was applied: every waiter runs at the next flush.
     @ObservationIgnored var drainAppliedWaiters = false
     struct AppliedWaiter {
@@ -128,6 +133,8 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public var onWorkspaceListChanged: (() -> Void)?
     /// Runs when the connection drops or the daemon shuts down (before any reconnect).
     @ObservationIgnored public var onDisconnected: (@MainActor () -> Void)?
+    /// Runs after each handshake of a new connection: the first, and every reconnect.
+    @ObservationIgnored public var onConnected: (@MainActor () -> Void)?
     /// Bookmark and conversation events (not in the tree snapshot), on the main actor.
     @ObservationIgnored public let sideEvents = DaemonSideEvents()
     /// The workspace set (`listID`s) last reported to `onWorkspaceListChanged`.
@@ -419,6 +426,16 @@ public final class DaemonStore: StateResourceQueries {
         }
         workspaceListMayHaveChanged()
         runAppliedWaiters(nil, snapshot: true)
+        if !loadedWaiters.isEmpty { let waiting = loadedWaiters; loadedWaiters.removeAll(); for body in waiting { body() } }
+    }
+
+    /// Runs `body` in the main-actor turn that applies the first live snapshot (``isLoaded``), after the
+    /// snapshot's own waiters; at once when one already applied. An `ObservationStream` on `isLoaded`
+    /// resumes in a later main-queue job instead, behind every job the launch queued before it: on a warm
+    /// NIGHTLY launch the window restore that shows the terminal started 50.4 ms after the tree applied
+    /// (hq step 2510611e50d84481264d625c: `daemon.first_tree_applied` 670.7, `window.restore_wait_end` 721.1).
+    public func whenLoaded(_ body: @escaping @MainActor () -> Void) {
+        if isLoaded { body() } else { loadedWaiters.append(body) }
     }
 
     /// The tree a snapshot applied up to `barrier` holds every personal change at or below it; a
@@ -476,6 +493,11 @@ public final class DaemonStore: StateResourceQueries {
     public func apply(agents: [AgentStatus]) {
         self.agents.seed(agents)
         for tab in tabsBySurface.values { tab.setAgent(self.agents.status(for: tab)) }
+    }
+
+    private func noteConnected() {
+        let connected = if case .connected = connectionState { true } else { false }
+        if isConnected != connected { isConnected = connected }
     }
 
     /// Records a completed handshake before its `.connected` event drains, so capability checks right after connect see this daemon.

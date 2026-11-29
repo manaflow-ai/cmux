@@ -33,7 +33,7 @@ final class AgentPageChats {
     /// run with no state folder, where New Tab pages list none.
     var environments: (any AgentPaneEnvironmentStoring)?
     /// A new chat's Sandboxed send (``AgentPaneModel/onSandboxRun``), one runner for every page.
-    var sandboxRun: (@MainActor (String, String?, String, String?, Bool) async -> [String: Any])?
+    var sandboxRun: (@MainActor (String, String?, String, Bool) async -> [String: Any])?
     /// The signed-in person's platform environment API, through the existing install mint and Rust transport.
     var cloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?
     var cloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?
@@ -42,6 +42,7 @@ final class AgentPageChats {
     /// The app's Cloud account sign-in, awaited by an inline first-send recovery card, and whether it is signed in now.
     var cloudSignIn: (@MainActor () async -> Bool)?
     var cloudSignedIn: (@MainActor () -> Bool)?
+    var mayRecoverCloudConnection: (@MainActor (String) async -> String?)?
     var cloudSetup: CloudSetup? // Set up Cloud's ways in and the picker's read (``AgentPaneModel/useCloudSetup(_:)``)
     var gitHub: AgentPaneGitHub? // the new chat folder picker's GitHub section (``AgentPaneGitHub``)
     /// Another machine picked for a Cloud chat whose first send has not run (``CloudStartChat``'s repick), given the pane.
@@ -139,6 +140,7 @@ final class AgentPageChats {
         view.model.onCloudSignIn = cloudSignIn
         view.model.onCloudSignedIn = cloudSignedIn
         view.model.useCloudSetup(cloudSetup)
+        view.model.mayRecoverCloudConnection = mayRecoverCloudConnection
         view.useGitHub(gitHub)
         if let run = cloudRepick {
             view.model.onCloudRepickChat = { @MainActor [weak view] (repick: AgentPaneCloudRepick) async -> [String: Any] in
@@ -162,6 +164,12 @@ final class AgentPageChats {
         tabs.pageChats.cloudSignedIn = { [weak services] in services?.cloud.auth.isSignedIn ?? false }
         CloudStartChat.wireSetup(services)
         tabs.pageChats.cloudSetup = services.cloud.setup
+        tabs.pageChats.mayRecoverCloudConnection = { [weak services] tabID in
+            guard let services, let (tab, _) = services.locateTab(tabID),
+                  let daemon = try? services.machines.agentDaemon(forTab: tab), !daemon.isLocal,
+                  let machine = services.machines.session(daemon.machineID) else { return nil }
+            return await CloudMove.ownerAnswer(machine).vmKind == "owner" ? machine.machineID : nil
+        }
         tabs.pageChats.cloudRepick = CloudStartChat.repickRunner(tabs, services: services)
         tabs.pageChats.gitHub = .live(CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity)) { LinkRouter.shared.openGitHubConnect($0) }
         tabs.pageChats.cloudReservation = { [weak services] request in
@@ -185,7 +193,7 @@ final class AgentPageChats {
         handoffs.start()
         tabs.pageChats.handoffTurn = CloudHandoffTurnOpener.runner(tabs, services: services)
         tabs.pageChats.forkFirst = CloudHandoffTurnOpener.forkFirst(tabs, services: services)
-        tabs.pageChats.sandboxRun = { [weak services] task, agent, key, connection, incognito in
+        tabs.pageChats.sandboxRun = { [weak services] task, agent, key, incognito in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
             // Cloud turned off by policy, or the managed team it requires missing: a definite
             // refusal, nothing was asked of the server.
@@ -200,7 +208,7 @@ final class AgentPageChats {
             let follow: @Sendable (String) async throws -> Data = { id in
                 try await notices.follow(id: id, task: task, key: key, team: team, incognito: incognito)
             }
-            return await AgentPaneReply.sandbox({ try await api.runSandbox(task: task, agent: agent, connection: connection, idempotencyKey: key, incognito: incognito, follow: follow) },
+            return await AgentPaneReply.sandbox({ try await api.runSandbox(task: task, agent: agent, idempotencyKey: key, incognito: incognito, follow: follow) },
                                                 code: AgentPageChats.sandboxCode)
         }
     }

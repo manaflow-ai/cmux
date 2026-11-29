@@ -123,6 +123,7 @@ impl Hub {
             credential,
             create_key,
             placed_by,
+            priority,
         } = req;
         // A create sent again after a restart cut its reply: the session the first one made
         // answers it, on this daemon or the one before (`create_key.rs`).
@@ -136,7 +137,7 @@ impl Hub {
         let starter = starter
             .filter(|_| !remote)
             .and_then(|id| self.resolve(&id).ok().filter(|s| s.id == id))
-            .filter(|s| !s.meta().remote_origin)
+            .filter(|s| !s.read_meta(|m| m.remote_origin))
             .map(|s| s.id.clone());
         // An adopted session's harness names the head unless one was given.
         let harness = harness.or_else(|| adopt.as_ref().and_then(|a| a.harness.clone()));
@@ -227,11 +228,13 @@ impl Hub {
         let effort_pinned = effort.is_some() || !eligible || profile.effort.is_some();
         let pinned_model =
             if model_pinned { model.or_else(|| defaults.model.clone()) } else { None };
-        let (start_model, start_effort) = if eligible {
+        let (start_model, start_effort, unfit_effort) = if eligible {
             self.start_defaults(agent, &profile, &defaults, pinned_model.as_deref())
         } else {
-            (None, None)
+            (None, None, None)
         };
+        // Only a start whose effort acpmux chose passed the person's level over.
+        let unfit_effort = unfit_effort.filter(|_| !effort_pinned);
         // A catalog default (not a saved pick) is skipped when the harness doesn't offer it.
         let model_from_catalog = !model_pinned
             && start_model
@@ -327,7 +330,15 @@ impl Hub {
             .clone()
             .filter(|_| profile.kind == crate::config::HarnessKind::ClaudeStdio)
             .filter(|e| crate::claude_stdio::takes_effort_at_spawn(e));
+        meta.credential_connection =
+            credential.as_ref().and_then(|c| c.connection().map(str::to_owned));
+        if meta.credential_connection.is_some() {
+            meta.credential_model = model.clone();
+        }
         meta.workspace_id = workspace_id;
+        // Its Sources, then the folders every new chat gets (`agents.additionalDirectories`).
+        let additional_directories =
+            super::additional_dirs::with_settings(additional_directories, remote);
         meta.additional_directories =
             super::additional_dirs::without_cwd(additional_directories, &meta.cwd);
         // Claude Code (stdio) takes it as a Stop hook, Codex (codex-acp) as its goal
@@ -343,6 +354,7 @@ impl Hub {
         meta.subsession = subsession;
         meta.lineage = lineage;
         meta.created_by = created_by;
+        self.stamp_chief_owner(&mut meta);
         meta.tools
             .off
             .extend(disallowed_tools.iter().map(|t| format!("{}{t}", super::tools::BUILT_IN)));
@@ -350,22 +362,37 @@ impl Hub {
         // then takes it instead of starting cold. Never with this session's own env, route or
         // disallowed tools, nor in a folder a sub-session start checked: a pooled harness started
         // wherever the path led. Never for an agent's create (`starter`): the warm agent is kept
-        // for the person's next chat, which never waits behind a lane's start. A Claude Code chat
-        // only the person made: a pooled one started for the person (`pool/start.rs`) and asked
-        // for a next-prompt suggestion after every turn, which Claude Code decides once, at
-        // `initialize` (`host_level.rs` `start_params`).
-        let shaped = fixed_id.is_none()
-            && adopt.is_none()
-            && starter.is_none()
-            && (profile.kind != crate::config::HarnessKind::ClaudeStdio
-                || super::host_level::made_for_a_person(meta.created_by.as_ref(), person))
-            && meta.session_env.is_empty()
-            && route.is_none()
-            && meta.tools.off.is_empty()
-            && meta.additional_directories.is_empty()
-            && meta.stop_condition.is_none()
-            && !meta.restricted
-            && checked_cwd.is_none();
+        // for the person's next chat, which never waits behind a lane's start. Claude Code
+        // and the Codex app-server bridge pick the person's prompt suggestion setting when
+        // the pooled process starts, so only a person's chat can take those processes.
+        // Every rule a create fails names why it is unshaped (`startPoolWhy`), so a Cloud
+        // start's row says what kept it off the pool (goal `cloud-instant-start`).
+        let failed: Vec<&str> = [
+            (fixed_id.is_some(), "fixed_id"),
+            (adopt.is_some(), "adopt"),
+            (starter.is_some(), "agent_starter"),
+            (
+                super::pool::uses_prompt_suggestions(&profile)
+                    && !super::host_level::pool_serves_person(
+                        meta.created_by.as_ref(),
+                        person,
+                        priority.as_deref(),
+                    ),
+                "not_person",
+            ),
+            // A Cloud chat's Claude auth choice keys its entry (`PrewarmShape::claude_auth`).
+            (!crate::claude_cloud_auth::only_auth_choice(&meta.session_env), "session_env"),
+            (route.is_some(), "route"),
+            (!meta.tools.off.is_empty(), "tools_off"),
+            (!meta.additional_directories.is_empty(), "additional_directories"),
+            (meta.stop_condition.is_some(), "stop_condition"),
+            (meta.restricted, "restricted"),
+            (checked_cwd.is_some(), "checked_cwd"),
+        ]
+        .into_iter()
+        .filter_map(|(fails, why)| fails.then_some(why))
+        .collect();
+        let shaped = failed.is_empty();
         // A Cloud chat's owner credential (`agent_credentials.rs`) takes only an entry warmed with
         // that same credential (`_acpmux/prewarm` `credentials`, cmux#45953): the key's auth
         // fingerprint hashes the credentialed spawn env, so another credential, or none, misses.
@@ -377,18 +404,24 @@ impl Hub {
         };
         // Only a shape with no credential of its own is remembered for a spare or the last-used
         // role: those start with no credential, so they never hold one.
-        let claimable = shaped && credential.is_none();
+        let claimable = shaped && credential.is_none() && meta.session_env.is_empty();
         // Every way out of here (an error, or this future dropped) before
         // `ensure_child` took the entry puts it back or ends it.
         let _claim = pooled.as_ref().map(|id| self.pool_claim_guard(id.clone()));
         let warm = pooled.is_some();
+        meta.start_pool = Some(match (shaped, warm) {
+            (_, true) => "warm",
+            (true, false) => "cold",
+            (false, false) => "unshaped",
+        });
+        meta.start_pool_why = (!failed.is_empty()).then(|| failed.join(","));
         let id =
             fixed_id.unwrap_or_else(|| pooled.unwrap_or_else(|| uuid::Uuid::now_v7().to_string()));
         meta.id = id.clone();
         // A named route is checked before anything is created: it exists and
         // serves this chat's harness family.
         if let Some(route_id) = &route {
-            self.check_new_route(route_id, &family).await?;
+            self.check_new_route(route_id, &family, &profile).await?;
         }
         let stores = super::adoption::store_families(&*self.config.read().await);
         // An evicted chat this create may meet (its id, key, name, or adopted agent session) is
@@ -464,8 +497,17 @@ impl Hub {
             };
             meta.wait_start = wait_start;
             meta.throwaway = throwaway;
+            // A flag only: after a restart its agent waits for the owner's Mac (`credentials.rs`).
+            meta.owner_credential = credential.is_some();
             meta.create_key = create_key;
             meta.placed_by = placed_by;
+            // Before the session is published, so its first spawn already runs at the class its
+            // creator asked for (`NewRequest::priority`).
+            if let Some(value) = priority {
+                let tag = crate::store::Tag { value, expires_at: None };
+                // fleet-only-ok: every user's Cloud chat hits the gateway's class split.
+                meta.tags.insert(crate::subrouter_priority::TAG.to_owned(), tag);
+            }
             let session = self.make_session(meta);
             *session.codex_answer_asked.lock().unwrap_or_else(|e| e.into_inner()) = asked;
             session.person.store(person, Ordering::SeqCst);
@@ -515,7 +557,7 @@ impl Hub {
             }
         }
         // No `git` record exists yet; retain that baseline even if the chat grows before attach.
-        self.restore_git_branch(&session, session.meta().git_branch);
+        self.restore_git_branch(&session, session.read_meta(|m| m.git_branch.clone()));
         self.append(&session, "mux", "created", json!({"harness": agent, "preset": preset_name}));
         if let Some(c) = &model_rewrite {
             self.record_model_rewrite(&session, c, "new");
@@ -554,14 +596,14 @@ impl Hub {
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).modes =
                 Some(json!({ "currentModeId": mode }));
         }
-        let spawned =
-            match self.spawn_profile(&session, &profile, launch_digest, &defaults.env).await {
-                Ok(spawn) => {
-                    let checked = checked_cwd.as_ref();
-                    self.ensure_checked_child(&session, &spawn, checked, created_stops).await
-                }
-                Err(e) => Err(e),
-            };
+        let spawned = self
+            .ensure_checked_child(
+                &session,
+                (&profile, launch_digest, &defaults.env),
+                checked_cwd.as_ref(),
+                created_stops,
+            )
+            .await;
         if let Err(e) = spawned {
             // A session whose agent never started is not left behind, and
             // neither is a child that spawned but failed to initialize.
@@ -643,6 +685,16 @@ impl Hub {
                     }
                     Err(err) => return Err(RpcError::invalid_params(format!("effort {e:?} for {agent}: {}", err.message))),
                 }
+            }
+            // The person's level the model lacks: the chat names it where it starts, so the
+            // level it runs on instead is never a silent change (start_defaults.rs UnfitEffort).
+            if let Some(u) = &unfit_effort {
+                self.append(
+                    &session,
+                    "mux",
+                    "start_default_skipped",
+                    json!({"effort": u.effort, "modelId": u.model, "reason": "unsupported_by_model"}),
+                );
             }
             // The permission mode a new chat starts in (start_mode.rs): full
             // access unless the person picked or set otherwise. Soft.
@@ -742,7 +794,11 @@ impl Hub {
     pub(super) async fn ensure_child(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        profile: &super::spawn::Spawn,
+        launch: (
+            &crate::config::HarnessProfile,
+            String,
+            &std::collections::BTreeMap<String, String>,
+        ),
         stops: u64,
     ) -> Result<Arc<ChildAgent>, RpcError> {
         // MDM's off as this start begins: its one read, before it waits on anything (review 123),
@@ -751,19 +807,33 @@ impl Hub {
         let off = self.off_latch();
         #[cfg(test)]
         super::full_access_bound::operation_entry(self);
-        // Harness startup can itself run repository hooks and write files. A harness that gates
-        // every tool on the sync itself starts at the repository's head (repo_sync.rs).
-        let head_ok = super::repo_sync::gates_its_tools(profile);
-        let cwd = session.meta().cwd;
-        let _repo_ready = super::repo_sync::wait_for_start(session, cwd, head_ok, || {
-            session.stops.load(Ordering::SeqCst) != stops
-        })
-        .await?;
         // One spawn at a time per session; a caller that waited here finds
         // the child the previous holder started. The idle pass never ends the harness meanwhile.
         self.touch(session);
         let _using = session.harness_use.read().await;
         let _spawning = self.spawn_lease(session).await;
+        if session.read_meta(super::credentials::claude_login_needs_restart) {
+            let child = session.child.lock().await.clone();
+            if let Some(child) = child
+                && child.is_alive().await
+            {
+                return Err(super::credentials::claude_login_busy());
+            }
+            if !Self::host_record_gone(&session.id) {
+                return Err(super::credentials::claude_login_busy());
+            }
+        }
+        let (profile, digest, defaults) = launch;
+        let spawn = self.spawn_profile(session, profile, digest, defaults).await?;
+        let profile = &spawn;
+        // Harness startup can itself run repository hooks and write files. A harness that gates
+        // every tool on the sync itself starts at the repository's head (repo_sync.rs).
+        let head_ok = super::repo_sync::gates_its_tools(profile);
+        let cwd = session.read_meta(|m| m.cwd.clone());
+        let _repo_ready = super::repo_sync::wait_for_start(session, cwd, head_ok, || {
+            session.stops.load(Ordering::SeqCst) != stops
+        })
+        .await?;
         // Stopped since the request: it starts nothing and touches no agent. One a later request
         // started after the stop is that request's (it reopened the session).
         // A chat being deleted starts nothing either, whatever stop count its request read
@@ -866,10 +936,11 @@ impl Hub {
         // A Codex that went ahead at the head but started without the repository hook gets no
         // prompt before the whole checkout is in (repo_sync.rs).
         if super::repo_sync::start_waits_for_all(head_ok, profile, &child) {
-            let _repo_ready = super::repo_sync::wait(session, session.meta().cwd, || {
-                session.stops.load(Ordering::SeqCst) != stops
-            })
-            .await?;
+            let _repo_ready =
+                super::repo_sync::wait(session, session.read_meta(|m| m.cwd.clone()), || {
+                    session.stops.load(Ordering::SeqCst) != stops
+                })
+                .await?;
         }
         Ok(child)
     }
@@ -903,7 +974,7 @@ impl Hub {
         self.inline_btw
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&session.meta().name)
+            .get(&session.read_meta(|m| m.name.clone()))
             .cloned()
     }
 
@@ -948,7 +1019,7 @@ impl Hub {
     /// A stopped session reopens for a request that came after its last stop (`ensure_child`);
     /// one stopped since refuses the start.
     pub(super) fn reopen_to_start(&self, session: &Session, stops: u64) -> Result<(), RpcError> {
-        if let Some(to) = session.meta().moved_to {
+        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(super::transfer_out::moved_error(&to));
         }
         if session.status() == SessionStatus::Closed && !self.reopen(session, stops) {
@@ -1058,6 +1129,38 @@ impl Hub {
             self.save_meta(session);
         }
         *session.launch_env.lock().unwrap_or_else(|e| e.into_inner()) = Some(profile.env.clone());
+        // A start after a move or a fork's first that lacks env its first start had (a key this
+        // machine has none of): logged by name, never value (`session_manifest.rs`).
+        let missing = session.read_meta(|m| {
+            crate::session_manifest::check_env(
+                m.manifest.as_ref(),
+                std::path::Path::new(&m.cwd),
+                &profile.env,
+            )
+        });
+        if !missing.is_empty() {
+            tracing::warn!(session = %session.id, ?missing, "manifest-env: start lacks env");
+        }
+        // A port its processes served that something else holds on this machine (a move's
+        // target, or a fork beside its parent's server): logged, never freed (`session_manifest.rs`).
+        // The process table is read only when there is a port to check: its first read may scan
+        // the log (`process_table`), and a start with the switch off or no port never pays it.
+        let recorded = crate::session_manifest::on()
+            && session.read_meta(|m| m.manifest.as_ref().is_some_and(|m| !m.ports.is_empty()));
+        if recorded {
+            let own: Vec<u16> =
+                self.running_for_move(session).into_iter().filter_map(|(.., port)| port).collect();
+            let taken = session.read_meta(|m| {
+                crate::session_manifest::check_ports(
+                    m.manifest.as_ref(),
+                    std::path::Path::new(&m.cwd),
+                    &own,
+                )
+            });
+            if !taken.is_empty() {
+                tracing::warn!(session = %session.id, ?taken, "manifest-ports: recorded port is taken");
+            }
+        }
         let moves = super::processes::backgrounds_work(profile.kind);
         session.backgrounds_work.store(moves, Ordering::SeqCst);
         // A fresh agent: what acpmux set on the last one is replayed, not assumed.
@@ -1096,7 +1199,7 @@ impl Hub {
                 // forever on a harness that stays alive but never answers, holding `spawn_lock`.
                 Ok((child, _)) => {
                     // Taken under another name than it started with: its Claude Code takes it.
-                    if pooled_name.is_some_and(|n| n != session.meta().name) {
+                    if pooled_name.is_some_and(|n| n != session.read_meta(|m| m.name.clone())) {
                         self.rename_live_claude(session);
                     }
                     let budget = self.config.read().await.agent_start_timeout();
@@ -1267,13 +1370,13 @@ impl Hub {
                     .is_ok_and(|p| super::repo_sync::gates_its_tools(&p))
             }
         };
-        let cwd = session.meta().cwd;
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let _repo_ready = super::repo_sync::wait_for_start(session, cwd, head_ok, || {
             session.stops.load(Ordering::SeqCst) != stops
         })
         .await?;
         // A watched chat starts no agent until Take Over: every lazy start (warm, model, mode, fork).
-        if session.meta().watching.is_some() {
+        if session.read_meta(|m| m.watching.clone()).is_some() {
             return Err(super::watch::read_only());
         }
         // `ensure_child` publishes the child before `initialize` and
@@ -1295,12 +1398,22 @@ impl Hub {
             // (`host_unheard`, review 68 of #23322).
             && !(child.is_stopped() && self.full_access_managed_off())
         {
+            // Read credential changes under the spawn lock, when handing the child to the caller.
+            if session.read_meta(|meta| meta.credential_withdrawn) {
+                return Err(super::credentials::credential_needed());
+            }
+            if session.read_meta(super::credentials::claude_login_needs_restart) {
+                return Err(super::credentials::claude_login_busy());
+            }
             return Ok(child.clone());
         }
         // Its own host first, when one ran at the start (a second agent would take its turn),
         // then what any agent start needs; never every other chat's adoption (`startup.rs`).
         self.wait_adopted(session).await;
         self.wait_spawn_ready().await;
+        // A chat on the owner's Cloud credential this daemon no longer holds (it restarted)
+        // waits for the owner's Mac to send it again, and never starts on the machine's route.
+        self.owner_credential_ready(session).await?;
         let meta = session.meta();
         let agent = meta.harness.clone();
         let (profile, defaults) = {
@@ -1311,8 +1424,7 @@ impl Hub {
             (profile, cfg.defaults_for(&agent))
         };
         let digest = profile.launch_digest();
-        let spawn = self.spawn_profile(session, &profile, digest, &defaults.env).await?;
-        self.ensure_child(session, &spawn, stops).await
+        self.ensure_child(session, (&profile, digest, &defaults.env), stops).await
     }
 }
 
@@ -1376,20 +1488,20 @@ mod taken_name_tests;
 /// agent's updates and markers never touch it. A start abandoned mid-load never ends it, so
 /// what that agent still had queued stays out of the preview as well, beside the next agent's
 /// own hold (`Session::replaying` keeps both).
-struct ReplayHold<'a> {
+pub(super) struct ReplayHold<'a> {
     session: &'a Session,
     agent: &'a crate::agent::ChildAgent,
 }
 
 impl<'a> ReplayHold<'a> {
-    fn start(session: &'a Session, agent: &'a crate::agent::ChildAgent) -> Self {
+    pub(super) fn start(session: &'a Session, agent: &'a crate::agent::ChildAgent) -> Self {
         session.replaying.lock().unwrap_or_else(|e| e.into_inner()).push(agent.generation);
         Self { session, agent }
     }
 
     /// Lifts the hold once the inbound loop reaches what the agent sent so far; at once when
     /// its queue is closed (nothing more can arrive).
-    async fn end(self) {
+    pub(super) async fn end(self) {
         if !self.agent.queue_replay_done().await {
             self.session.end_replay(self.agent.generation);
         }

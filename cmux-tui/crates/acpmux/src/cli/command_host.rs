@@ -25,6 +25,16 @@ pub enum PeerCmd {
         /// Only this machine.
         name: Option<String>,
     },
+    /// Round trips to one of your machines the hub lists (`machine ls` shows `via hub`) through
+    /// its echo service, on one stream of the same carrier circuit every other call to it rides:
+    /// the stream's opening, each round trip, and p50/p95/p99. Changes nothing there.
+    Echo {
+        /// The machine's name as `machine ls` lists it, or its daemonId.
+        name: String,
+        /// How many round trips (1 to 1000).
+        #[arg(long, short = 'n', default_value_t = 20)]
+        count: u32,
+    },
     /// Which machine new work would go to, and why; changes nothing. This machine
     /// and each one you added, weighed by its room (RAM, cores less load, disk,
     /// lane cap) and its role in fleet-registry.json, from the readings the links
@@ -81,6 +91,34 @@ pub enum PeerCmd {
         watch: bool,
         #[command(flatten)]
         lines: crate::host_load_watch::Lines,
+    },
+    /// This machine's working set, measured (RFD 0182 B11): asks the kernel to reclaim a small
+    /// step of a cgroup's memory at a time (`memory.reclaim`) and stops once the pages it takes
+    /// come straight back (refaults) or nothing more can be reclaimed; the size left is the
+    /// working set, as JSON. Default cgroup: this user's `acpmuxsessions.slice`. It costs the
+    /// refaults it causes, so run it on an idle machine; at most `--max-steps` steps of
+    /// `--settle-ms` each. Linux only (cgroup v2, 5.19+); without swap anonymous memory counts
+    /// as working set.
+    #[command(name = "working-set")]
+    WorkingSet {
+        /// A cgroup path under /sys/fs/cgroup.
+        #[arg(long)]
+        cgroup: Option<String>,
+        /// Each step's share of the cgroup, in parts per thousand.
+        #[arg(long, default_value_t = 20)]
+        step_permille: u64,
+        /// Stop once a step's refaults pass this share of it, in parts per thousand.
+        #[arg(long, default_value_t = 100)]
+        refault_permille: u64,
+        /// Time between a step and reading its refaults.
+        #[arg(long, default_value_t = 1000)]
+        settle_ms: u64,
+        /// The most steps.
+        #[arg(long, default_value_t = 60)]
+        max_steps: u32,
+        /// Never reclaim below this many MiB.
+        #[arg(long, default_value_t = 64)]
+        floor_mb: u64,
     },
     /// One walk of the home directory for `load`'s disk split (`disk_usage.rs`); `load` starts
     /// it in the background when the last split is old.

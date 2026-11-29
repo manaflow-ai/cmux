@@ -18,9 +18,9 @@ import {
   captureThemes,
   changeLabel,
   tracksAppearance,
-  UNTRACKED_KEYS,
   withLinked,
   type AppearanceArea,
+  UNTRACKED_KEYS,
   durableLabel,
 } from "./appearanceUndo";
 import {
@@ -74,8 +74,6 @@ import {
   type CloudEnvironmentsState,
   type LibraryListing,
   type LibraryRun,
-  type LooksRun,
-  type Standup,
   type SharesState,
   type TailnetState,
   type DevicesRun,
@@ -103,6 +101,8 @@ import {
   type JoinConsentSurface,
   type KeysState,
   type ModelsRun,
+  type ModelsAccessRun,
+  type ModelsAccessResult,
   type ModelsState,
   type AgentToolsCardRun,
   type AgentToolsCardState,
@@ -122,6 +122,8 @@ import {
   type AccountsRunReply,
   type DoctorReport,
   type DoctorRun,
+  type LooksRun,
+  type Standup,
   type ArchivedRun,
   type ArchivedState,
   type ConnectionsRun,
@@ -190,12 +192,20 @@ export type SettingsState = {
   devices: DevicesState | null;
   /** Settings > Models; null until read, or when the host has none. */
   models: ModelsState | null;
+  modelsSettled: boolean;
   /** Theme colors by name (cmux.settings.theme.colors); null until read or when the host has none. */
   themeColors: ReadonlyMap<string, GhosttyTheme> | null;
 };
 
-/** The page's own state: nothing here is a setting value. */
-export type UiState = { connected: boolean; errors: ReadonlyMap<string, RowError> };
+/** The page's own state: nothing here is a setting value. `settling`: the link dropped less than
+ * ``DISCONNECT_GRACE_MS`` ago, so the page still draws its rows as live (a daemon reconnect is one
+ * blip, not every row greying out and back; Leo, 2026-11-29: "every now andthen the settings page
+ * refreshes"). Writes still check `connected`. */
+export type UiState = { connected: boolean; errors: ReadonlyMap<string, RowError>; settling?: boolean };
+
+/** How long a dropped link may stay down before the page shows it (rows read-only, the notice). A
+ * reconnect inside it changes nothing on screen; the re-read after it updates only changed rows. */
+export const DISCONNECT_GRACE_MS = 5000;
 
 /** What the query cache holds, as the page composes it. */
 export type CacheView = {
@@ -209,6 +219,7 @@ export type CacheView = {
   harnesses?: HarnessesData | undefined;
   devices?: DevicesData | undefined;
   models?: ModelsData | undefined;
+  modelsSettled?: boolean;
   themeColors: ThemeColorsData | undefined;
 };
 
@@ -240,7 +251,7 @@ export function composeState(ui: UiState, cache: CacheView): SettingsState {
   return {
     loaded: cache.scopeSettled,
     readable: (scope?.rows.size ?? 0) > 0,
-    connected: ui.connected,
+    connected: ui.connected || ui.settling === true,
     revision: scope?.revision ?? 0,
     rows,
     diagnostics: scope?.diagnostics ?? new Map(),
@@ -255,6 +266,7 @@ export function composeState(ui: UiState, cache: CacheView): SettingsState {
     harnesses: cache.harnesses ?? null,
     devices: cache.devices ?? null,
     models: cache.models ?? null,
+    modelsSettled: cache.modelsSettled ?? false,
     themeColors: cache.themeColors ?? null,
   };
 }
@@ -271,6 +283,9 @@ export class SettingsStore {
   /** Settings > Extensions cards waiting for `cmux.settings.extensions.changed`. */
   private readonly extensionListeners = new Set<() => void>();
   private disposed = false;
+  /** Ends a disconnect's grace (``DISCONNECT_GRACE_MS``). */
+  private graceTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly disconnectGraceMs: number;
   private openingThemeFile = false;
   private themeColorsRequested = false;
   /** The last composed state and what it was composed from (getSnapshot answers it while equal). */
@@ -294,8 +309,9 @@ export class SettingsStore {
 
   constructor(
     private readonly client: SettingsClient,
-    options: { transport?: SettingsTransport; queryClient?: QueryClient } = {},
+    options: { transport?: SettingsTransport; queryClient?: QueryClient; disconnectGraceMs?: number } = {},
   ) {
+    this.disconnectGraceMs = options.disconnectGraceMs ?? DISCONNECT_GRACE_MS;
     this.transport = options.transport ?? pageTransport(client);
     this.queryClient = options.queryClient ?? createSettingsQueryClient();
     // Each key's read, so a cache observer (useSettingsState) and a refetch know how to read it.
@@ -316,8 +332,8 @@ export class SettingsStore {
     });
     this.queryClient.setQueryDefaults(settingsKeys.models, {
       queryFn: () => this.native("cmux.settings.models.state"),
-      // A page that opened before this Mac's agent service was up reads again until it answers.
       refetchInterval: (query) => modelsRetryMs(query.state.data as ModelsState | undefined),
+      retry: false,
     });
     this.queryClient.setQueryDefaults(settingsKeys.themeColors, {
       queryFn: async (): Promise<ThemeColorsData> =>
@@ -389,8 +405,9 @@ export class SettingsStore {
       },
       connection: (connected) => {
         if (this.disposed) return;
-        this.updateUi(connected ? { connected: true, errors: new Map() } : { connected: false });
-        if (connected) void this.refresh();
+        if (!connected) return this.linkDown();
+        this.linkUp(true);
+        void this.refresh();
       },
     });
     if (this.disposed) stopTransport();
@@ -409,10 +426,10 @@ export class SettingsStore {
       queryFn: async (): Promise<ScopeData> => {
         try {
           const read = scopeData(await this.transport.get("user"));
-          if (!this.ui.connected) this.updateUi({ connected: true });
+          if (!this.ui.connected) this.linkUp(false);
           return read;
         } catch (error) {
-          if (error instanceof TransportError && error.code === "unavailable") this.updateUi({ connected: false });
+          if (error instanceof TransportError && error.code === "unavailable") this.linkDown();
           throw error;
         }
       },
@@ -1071,22 +1088,37 @@ export class SettingsStore {
   }
 
   /** Reads Settings > Models (a host without it rejects, and the part stays null). */
-  async refreshModels(): Promise<void> {
-    await this.fetchNative(settingsKeys.models);
+  async refreshModels(): Promise<boolean> {
+    return this.fetchNative(settingsKeys.models);
   }
 
-  /** One Settings > Models gesture, then a fresh read of the part; answers the host's refusal in plain
-   * words (userMessage), null when it took the gesture. */
-  async runModels(run: ModelsRun): Promise<string | null> {
+  /** One Settings > Models gesture, then a fresh read of the part and the host's result. */
+  async runModels(run: ModelsRun): Promise<{ failure: string | null; verificationFailed?: boolean }> {
     const reply = await this.request("cmux.settings.models.run", run);
-    await this.refreshModels();
-    return reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES);
+    if (run.action !== "checkClaudeLogin" && run.action !== "closeKeyPage") await this.refreshModels();
+    return reply.ok
+      ? { failure: reply.value.failure ?? null, verificationFailed: reply.value.verificationFailed }
+      : {
+          failure:
+            run.action === "signOutClaude" && reply.error.code === "cmux.models.failed"
+              ? t("settingsWindow.models.claude.signOutFailed")
+              : userMessage(reply.error, SETTINGS_SENTENCES),
+        };
+  }
+
+  /** Reads the provider's model list without refreshing or changing saved connections. */
+  async checkModelsAccess(run: ModelsAccessRun): Promise<ModelsAccessResult> {
+    const reply = await this.request("cmux.settings.models.run", run);
+    if (!reply.ok) return { failure: userMessage(reply.error, SETTINGS_SENTENCES) };
+    if (Array.isArray(reply.value.models)) return { models: reply.value.models };
+    return { failure: reply.value.failure ?? t("settingsWindow.models.access.unavailable") };
   }
 
   /** One Harnesses gesture (Settings > Agents), then a fresh read of the part. */
-  async runHarnesses(run: HarnessesRun): Promise<void> {
-    await this.request("cmux.settings.harnesses.run", run);
+  async runHarnesses(run: HarnessesRun): Promise<Reply<unknown>> {
+    const reply = await this.request("cmux.settings.harnesses.run", run);
     await this.fetchNative(settingsKeys.harnesses);
+    return reply;
   }
 
   /** Settings > Accounts > Cloud Environments: the host's state (null when the host has none). */
@@ -1165,11 +1197,20 @@ export class SettingsStore {
   /** One Cloud Environments gesture, then the fresh state; the host's failure text, else null. */
   async runEnvironments(
     run: CloudEnvironmentsRun,
-  ): Promise<{ state: CloudEnvironmentsState | null; error: string | null }> {
+  ): Promise<{ state: CloudEnvironmentsState | null; failed: boolean; unsupported: boolean }> {
     const reply = await this.request("cmux.settings.environments.run", run);
     const state = await this.environments();
-    if (!reply.ok) return { state, error: userMessage(reply.error, SETTINGS_SENTENCES) };
-    return { state, error: reply.value?.error ?? null };
+    const error = reply.ok ? reply.value?.error : reply.error.message;
+    const listUnavailable = "cloud.environment.list is not available yet";
+    const unsupported =
+      state?.unsupported === true ||
+      (run.action === "refresh" &&
+        (error === listUnavailable || state?.error === listUnavailable || (!reply.ok && isUnsupported(reply.error))));
+    return {
+      state,
+      unsupported,
+      failed: !unsupported && (!reply.ok || Boolean(error || state?.error) || state === null),
+    };
   }
 
   /** The customization being tried on, after running `verb` (Keep, Revert Now); null when none is,
@@ -1365,6 +1406,7 @@ export class SettingsStore {
 
   dispose(): void {
     this.disposed = true;
+    clearTimeout(this.graceTimer);
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
     this.listeners.clear();
     this.commandListeners.clear();
@@ -1384,6 +1426,7 @@ export class SettingsStore {
   cacheView(): CacheView {
     const scopeState = this.queryClient.getQueryState(settingsKeys.scope("user"));
     const hostState = this.queryClient.getQueryState(settingsKeys.host);
+    const modelsState = this.queryClient.getQueryState<ModelsData>(settingsKeys.models);
     return {
       scope: this.queryClient.getQueryData<ScopeData>(settingsKeys.scope("user")),
       scopeSettled: scopeState !== undefined && scopeState.status !== "pending",
@@ -1393,6 +1436,8 @@ export class SettingsStore {
       harnesses: this.queryClient.getQueryData<HarnessesData>(settingsKeys.harnesses),
       devices: this.queryClient.getQueryData<DevicesData>(settingsKeys.devices),
       models: this.queryClient.getQueryData<ModelsData>(settingsKeys.models),
+      modelsSettled:
+        modelsState !== undefined && modelsState.status !== "pending" && modelsState.fetchStatus !== "fetching",
       themeColors: this.queryClient.getQueryData<ThemeColorsData>(settingsKeys.themeColors),
     };
   }
@@ -1413,6 +1458,7 @@ export class SettingsStore {
       last.cache.harnesses === cache.harnesses &&
       last.cache.devices === cache.devices &&
       last.cache.models === cache.models &&
+      last.cache.modelsSettled === cache.modelsSettled &&
       last.cache.themeColors === cache.themeColors
     )
       return last.state;
@@ -1896,7 +1942,7 @@ export class SettingsStore {
     } catch (error) {
       const wire = error instanceof TransportError ? error.wire : wireError(error);
       const code = errorCode(wire);
-      if (code === "unavailable") this.updateUi({ connected: false });
+      if (code === "unavailable") this.linkDown();
       else if (code !== "revision_conflict" && write.kind !== "resetAll") this.setError(write.key, rowError(wire));
       return { ok: false, error: wire };
     } finally {
@@ -1906,9 +1952,12 @@ export class SettingsStore {
     return { ok: true };
   }
 
-  private async fetchNative(queryKey: readonly string[]): Promise<void> {
-    if (this.disposed) return;
-    await this.queryClient.fetchQuery({ queryKey, staleTime: 0 }).catch(() => undefined);
+  private async fetchNative(queryKey: readonly string[]): Promise<boolean> {
+    if (this.disposed) return false;
+    return this.queryClient.fetchQuery({ queryKey, staleTime: 0 }).then(
+      () => true,
+      () => false,
+    );
   }
 
   /** One of the host's own reads, for its query; rejects with the host's error. */
@@ -1949,6 +1998,29 @@ export class SettingsStore {
     this.updateUi({ errors });
   }
 
+  /** The link dropped: writes stop at once, but the rows keep drawing as live for
+   * ``DISCONNECT_GRACE_MS``; only a link still down then greys them out. */
+  private linkDown(): void {
+    if (!this.ui.connected) return;
+    clearTimeout(this.graceTimer);
+    this.graceTimer = setTimeout(() => {
+      this.graceTimer = undefined;
+      if (!this.disposed && !this.ui.connected && this.ui.settling) this.updateUi({ settling: false });
+    }, this.disconnectGraceMs);
+    this.updateUi({ connected: false, settling: true });
+  }
+
+  /** The link is back (`reconnected`: the transport said so, so refusals from before it no longer
+   * apply). Nothing is emitted when nothing the page draws changes, so a blip inside the grace
+   * re-renders no row. */
+  private linkUp(reconnected: boolean): void {
+    clearTimeout(this.graceTimer);
+    this.graceTimer = undefined;
+    const clearErrors = reconnected && this.ui.errors.size > 0;
+    if (this.ui.connected && !this.ui.settling && !clearErrors) return;
+    this.updateUi({ connected: true, settling: false, ...(clearErrors ? { errors: new Map() } : {}) });
+  }
+
   private updateUi(patch: Partial<UiState>): void {
     this.ui = { ...this.ui, ...patch };
     this.emit();
@@ -1986,7 +2058,7 @@ export function valueOf(state: SettingsState, key: string): unknown {
   return row ? row.value : rowsByKey.get(key)?.default;
 }
 
-/** How soon the Models state is read again: only while this Mac's connections could not be listed. */
+/** Refresh while this Mac's model connections are unavailable. */
 export function modelsRetryMs(state: ModelsState | undefined): number | false {
   return state && !state.personal.available ? 2000 : false;
 }
