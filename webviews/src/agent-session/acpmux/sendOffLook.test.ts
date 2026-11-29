@@ -64,8 +64,9 @@ test("no rule fills Send or Stop at rest, pressed, ready or off: no disc anywher
       const fill = background(body);
       if (fill === undefined || CLEAR.test(fill)) continue;
       for (const part of namesSend(selector)) {
-        // Hover (and keyboard focus, which shows the hover) may take the soft pill; nothing else fills.
-        const hover = /:hover|:focus-visible/.test(part);
+        // Hover (and keyboard focus, which shows the hover) may take the soft pill, and a press keeps
+        // that pill (Resume, #51134); nothing else fills.
+        const hover = /:hover|:focus-visible|:active/.test(part);
         if (hover && PILL.test(fill)) continue;
         fills.push(`${name}: ${part.trim()} { background: ${fill} }`);
       }
@@ -78,7 +79,9 @@ test("a press shows nothing more than the hover pill", () => {
   for (const [name, css] of SHEETS)
     for (const { selector, body } of rules(css))
       for (const part of namesSend(selector))
-        if (/:active/.test(part) && background(body) !== undefined) pressed.push(`${name}: ${part.trim()}`);
+        // A press may keep the hover's own pill (Resume, #51134); any other fill is more than the hover.
+        if (/:active/.test(part) && background(body) !== undefined && !PILL.test(background(body)!))
+          pressed.push(`${name}: ${part.trim()}`);
   expect(pressed).toEqual([]);
 });
 

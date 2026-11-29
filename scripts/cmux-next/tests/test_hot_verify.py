@@ -1291,6 +1291,63 @@ TIP_FEED_XML = """<?xml version="1.0" standalone="yes"?>
 </channel></rss>"""
 
 
+class KeptWebTest(unittest.TestCase):
+    # goal team-dev-build-is-swap, probe run 46182881121 (2026-11-28): a repeat `app try dir:` of the same tree
+    # read apply 9.1 s, hashing the tree and copying in the bundles phase A had put into the same copy.
+    HEAD = "59518be6c8a5142d5ae42f49f1ef09175bf40340"
+    TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    KEY = "8c95ee2270c26fe36d1c127cdc1061570026b045223f1d160c23b4a7f9b316ff"
+
+    def side(self):
+        remembered = []
+        return unittest.mock.Mock(env=lambda: {}, remember=lambda **kw: remembered.append(kw)), remembered
+
+    def test_a_reused_copy_holding_this_trees_bundles_takes_no_key_and_no_install(self):
+        side, remembered = self.side()
+        kept = {"how": "published bundles", "key": self.KEY, "tree": self.TREE}
+        with unittest.mock.patch.object(hv, "git", return_value=self.TREE), \
+                unittest.mock.patch.object(hv, "tree_web_key", side_effect=AssertionError("hashed the tree")), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=AssertionError("installed again")), \
+                unittest.mock.patch.object(hv, "start_dev_server_behind", return_value=7) as behind:
+            done = hv.apply_web(Path("/rules"), {"head": self.HEAD}, Path("/tree"), side, Path("/s"), settle=False,
+                                kept=kept)
+        self.assertEqual(done["key"], self.KEY)
+        self.assertEqual(done["dev_server_starter_pid"], 7)
+        self.assertIn("reused", done)
+        behind.assert_called_once()
+        self.assertEqual(remembered, [])
+
+    def test_another_tree_or_no_kept_apply_installs_and_records_the_tree(self):
+        for kept in (None, {"how": "published bundles", "key": self.KEY, "tree": "0" * 40},
+                     {"how": "dev server", "tree": self.TREE}):
+            side, remembered = self.side()
+            ran = []
+
+            def run(argv, **_kw):
+                ran.append(Path(argv[0]).name)
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            with unittest.mock.patch.object(hv, "git", return_value=self.TREE), \
+                    unittest.mock.patch.object(hv, "tree_web_key", return_value=self.KEY), \
+                    unittest.mock.patch.object(hv, "fetch_bundles", return_value=Path("/b")), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=run), \
+                    unittest.mock.patch.object(hv, "start_dev_server_behind", return_value=None):
+                done = hv.apply_web(Path("/rules"), {"head": self.HEAD}, Path("/tree"), side, Path("/s"),
+                                    settle=False, kept=kept)
+            self.assertNotIn("reused", done)
+            self.assertEqual(ran, ["web-overlay.sh"])
+            self.assertEqual(remembered, [{"web_applied": None},
+                                          {"web_applied": {"how": "published bundles", "key": self.KEY,
+                                                           "tree": self.TREE}}])
+
+    def test_a_look_never_reuses(self):
+        side, _ = self.side()
+        kept = {"how": "published bundles", "key": self.KEY, "tree": self.TREE}
+        with unittest.mock.patch.object(hv, "git", side_effect=AssertionError("read the tree")), \
+                unittest.mock.patch.object(hv.shutil, "which", return_value=None):
+            with self.assertRaises(hv.LookError):
+                hv.apply_web(Path("/rules"), {"head": self.HEAD}, Path("/tree"), side, Path("/s"), kept=kept)
+
+
 class GoldenCopyTest(unittest.TestCase):
     """`cmux app try .` copied only the installed NIGHTLY: a checkout at the feat-cmux-next tip exited 3 against a
     nightly 354 commits behind it whose app FFI pin the commits since had moved (2026-11-18). `run --pick` takes the
@@ -1430,6 +1487,39 @@ class GoldenCopyTest(unittest.TestCase):
         self.assertEqual(popen.call_args.args[0][1:4], ["server", "--local", "--worktree"])
         side.remember.assert_any_call(dev_server=True)
         side.remember.assert_called_with(dev_server_starter_pid=4242)
+
+    def test_a_repeat_try_of_an_unchanged_checkout_keys_its_web_once(self):
+        """team-dev-build-swap 2026-11-28 22:01Z: the timed re-try of an unchanged checkout re-hashed its whole web
+        (apply 9.1 s against a 5 s budget). A clean tree's key is kept by HEAD; an edit keys the tree again."""
+        tree = self.root / "keyed"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        counter = self.root / "keyed-runs"
+        script = tree / "scripts/cmux-next/web-bundle-key.py"
+        script.write_text(
+            "import hashlib, pathlib, sys\n"
+            f"with open({str(counter)!r}, 'a') as f: f.write('x')\n"
+            "root = pathlib.Path(sys.argv[1])\n"
+            "print(hashlib.sha256((root / 'webviews/page.ts').read_bytes()).hexdigest())\n")
+        (tree / "webviews").mkdir()
+        (tree / "webviews/page.ts").write_text("one\n")
+        for argv in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"]):
+            subprocess.run(["git", "-C", str(tree), *argv], check=True)
+        runs = lambda: len(counter.read_text()) if counter.exists() else 0
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
+                unittest.mock.patch.object(hv, "fetch_json", return_value={"published": True}):
+            first = hv.tree_web_key(tree)
+            self.assertRegex(first, r"^[0-9a-f]{64}$")
+            self.assertEqual(hv.tree_web_key(tree), first)
+            self.assertEqual(runs(), 1, "the unchanged tree was keyed again")
+            (tree / "webviews/page.ts").write_text("two\n")
+            edited = hv.tree_web_key(tree)
+            self.assertNotEqual(edited, first)
+            self.assertEqual(hv.tree_web_key(tree), edited)
+            self.assertEqual(runs(), 3, "an edited tree is keyed every time")
+            (tree / "webviews/page.ts").write_text("one\n")
+            (tree / "webviews/new.ts").write_text("untracked\n")
+            hv.tree_web_key(tree)
+            self.assertEqual(runs(), 4, "an untracked file keys the tree again")
 
     def test_a_look_of_a_checkout_keeps_its_dev_server_first(self):
         tree = self.root / "tree"
