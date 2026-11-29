@@ -3474,20 +3474,7 @@ mod tests {
 
     #[test]
     fn browser_tabs_are_a_capability_only_with_a_browser_host() {
-        let mut config = ServiceConfig {
-            tui_socket_dir: PathBuf::from("/tmp"),
-            default_session: "main".into(),
-            default_socket: None,
-            file_roots: Vec::new(),
-            acpmux: AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1".into(), token: None },
-            pairing: None,
-            agent_tab_host: None,
-            uploads_dir: PathBuf::from("/tmp"),
-            chief_socket: None,
-            browser: crate::browser::BrowserConfig::default(),
-            surface: Default::default(),
-            viewport_sync: None,
-        };
+        let mut config = ServiceConfig::for_test();
         assert_eq!(
             capabilities(&config),
             [
@@ -3604,20 +3591,7 @@ mod tests {
     fn surface_streams_cloud_desktops_only_with_a_surface_source() {
         let launcher: crate::browser::Launcher =
             Arc::new(|_| Box::pin(async { Err::<crate::browser::RunningHost, _>("none".to_owned()) }));
-        let mut config = ServiceConfig {
-            tui_socket_dir: PathBuf::from("/tmp"),
-            default_session: "main".into(),
-            default_socket: None,
-            file_roots: Vec::new(),
-            acpmux: AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1".into(), token: None },
-            pairing: None,
-            agent_tab_host: None,
-            uploads_dir: PathBuf::from("/tmp"),
-            chief_socket: None,
-            browser: crate::browser::BrowserConfig::default(),
-            surface: Default::default(),
-            viewport_sync: None,
-        };
+        let mut config = ServiceConfig::for_test();
         assert!(!capabilities(&config).contains(&CLOUD_DESKTOP));
         config.surface = crate::surface::SurfaceConfig::new(Some(launcher), 1);
         assert!(capabilities(&config).ends_with(&[SURFACE_STREAM, CLOUD_DESKTOP]));
