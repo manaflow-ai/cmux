@@ -48,6 +48,7 @@ import time
 import urllib.parse
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,6 +70,10 @@ RUNS_PAGE = 100
 # run 45919537854 called 25 of its 28 reds "a known red, no bisect" (cmuxterm-hq goals/base-batch-reverts-culprit.md).
 LOOKBACK_BATCHES = 24
 MAX_RUNS_PAGES = 8
+TIP_COMPILE_SUITE = "tip-test-compile"
+TIP_COMPILE_JOB = "tip-test-compile / tip test-compile (fleet, background)"
+TIP_COMPILE_PASS_STEP = "Confirm test targets compiled"
+TIP_COMPILE_LOOKBACK = 4
 # At most this many new reds start a bisect from one batch run; the rest are named only.
 MAX_CHAINS = 4
 # At most this many stuck reds (red on two or more batch runs in a row, see stuck_reds) start a bisect from one batch
@@ -80,8 +85,30 @@ MAX_STUCK_CHAINS = 12
 # Flake-aware confirm (Henderson et al., "Flake Aware Culprit Finding", ICST 2023; LUCI Bisection): a bisect's culprit
 # rests on one red run of it and one green run of its parent, so one flaky run named the wrong commit. Before its revert
 # opens, the culprit runs CONFIRM_RUNS more times (each must fail) and its parent CONFIRM_RUNS more times (each must
-# pass), all at once in one round; any disagreeing run makes it a flake, with no revert.
+# pass); any disagreeing run makes it a flake, with no revert.
 CONFIRM_RUNS = 2
+# Staged confirm (confirm_staged_on): the round starts with red-1 and green-1 only, and red-N/green-N for N > 1 start
+# once every earlier run agrees. A disagreeing first pair is already a flake, so its later runs were spent for nothing:
+# on 11-28 03Z..11-29 03Z all 6 confirm rounds dispatched red-1..green-2 at once (24 runs), and the rounds seen at
+# 11-28 23Z..11-29 01:40Z (cmux-tui-spec all/IR, web web-tests, cmux-tui-sdks conformance) had a failing green side,
+# whole-suite tui-spec runs ~70-80 runner-min each. Leo, 2026-11-26: "de facto, im asking for 99% fewer minutes of ci
+# time, period." POST_MERGE_CONFIRM_STAGED=0 (vars) starts the whole round at once, as before.
+CONFIRM_STAGED_ENV = "POST_MERGE_CONFIRM_STAGED"
+
+
+def confirm_staged_on() -> bool:
+    return (os.environ.get(CONFIRM_STAGED_ENV) or "1").strip() != "0"
+
+
+def confirm_n(label: str) -> int:
+    """The N of a confirm label side-N (0 when it has none)."""
+    tail = label.rpartition("-")[2]
+    return int(tail) if tail.isdigit() else 0
+
+
+def confirm_first_stage(round_: list) -> list:
+    """The runs of a confirm round to start now: the first pair when staged, else all of it."""
+    return [p for p in round_ if confirm_n(p.confirm) <= 1] if confirm_staged_on() else list(round_)
 # A stuck red is bisected again at most this many times, so a red no bisect can pin (an outside service, a red on
 # every commit) costs a bounded number of probe chains. A bisect counts once its first probe was judged: before
 # 2026-11-27 this counted red batch runs instead, so the six reds whose chains died on the judge's rate limit
@@ -159,7 +186,8 @@ RATE_LIMITED = re.compile(r"rate limit|HTTP 429|secondary rate", re.I)
 # unreadable") and ended the bisect: 3 of 20 probe judges on 11-26 23:00-00:15Z (runs 45909196492, 45910256924,
 # 45910283297), each a red that then stayed live with no culprit (cmuxterm-hq goals/base-batch-reverts-culprit.md).
 READ_RETRY_WAITS = (5, 20)
-TRANSIENT_READ = re.compile(r"HTTP 5\d\d|Server Error|connection reset|timed out|timeout|unexpected EOF", re.I)
+# "stream error ... CANCEL; received from peer" is GitHub dropping an HTTP/2 stream mid-answer (batch 46199718366's judge).
+TRANSIENT_READ = re.compile(r"HTTP 5\d\d|Server Error|connection reset|timed out|timeout|unexpected EOF|stream error|received from peer", re.I)
 
 
 def rate_limit_wait(now: float, reset: float | None, left: float) -> float:
@@ -361,6 +389,7 @@ class Suite:
     workflow: str
     paths: list[str]
     jobs: dict[str, str] = field(default_factory=dict)  # job id -> display name
+    leg_probes: list[str] = field(default_factory=list)  # job ids whose probe runs the red matrix leg alone
 
     def reached(self, files: list[str]) -> bool:
         if not self.paths:
@@ -381,7 +410,27 @@ class Suite:
         (its router, the red job itself when it is ungated) and none of its gated ones. cmd_judge falls back to the
         whole suite when the red job did not run that way. POST_MERGE_PROBE_WHOLE_SUITE=1 restores the old whole-suite
         probe for every job with no manifest id."""
-        return self.job_id(display) or ("" if os.environ.get("POST_MERGE_PROBE_WHOLE_SUITE") == "1" else lone_only(display))
+        job_id = self.job_id(display)
+        if job_id:
+            return leg_only(job_id, display) if job_id in self.leg_probes else job_id
+        return "" if os.environ.get("POST_MERGE_PROBE_WHOLE_SUITE") == "1" else lone_only(display)
+
+
+# A probe of one red matrix leg ran every leg: `web / Web tests (3/4)` went red, and each probe of its chain ran all 4
+# web-tests shards (11-28 14:08Z-11-29 02:22Z: 943 runner-min of probes, most of them web shards the bisect never read;
+# run 46207347316 at 02c5c925 ran shards 1, 2 and 4 and failed on them while 3/4, the one it bisected, passed). A job
+# id listed in its suite's "leg_probes" (.github/post-merge-batch.json) takes `ID-N`, N the leg's first number, and the
+# callee's matrix runs that leg alone. POST_MERGE_PROBE_LEG=0 probes every leg again.
+LEG_PROBE_ENV = "POST_MERGE_PROBE_LEG"
+
+
+def leg_only(job_id: str, display: str) -> str:
+    """`job_id-N` for the matrix leg named display ('Web tests (3/4)' -> 'web-tests-3'); job_id when display names no
+    numbered leg or POST_MERGE_PROBE_LEG=0."""
+    leg = re.search(r" \((\d+)[^)]*\)$", display)
+    if not leg or (os.environ.get(LEG_PROBE_ENV) or "1").strip() == "0":
+        return job_id
+    return f"{job_id}-{leg.group(1)}"
 
 
 # A probe of a red job with no manifest id ran the whole suite before 2026-11-27: `cmux-tui-spec / changes` (a ~1 min
@@ -400,7 +449,8 @@ def lone_only(display: str) -> str:
 def load_manifest(path: Path = MANIFEST) -> dict[str, Suite]:
     data = json.loads(path.read_text())
     return {
-        key: Suite(key=key, workflow=spec["workflow"], paths=list(spec.get("paths") or []), jobs=dict(spec.get("jobs") or {}))
+        key: Suite(key=key, workflow=spec["workflow"], paths=list(spec.get("paths") or []), jobs=dict(spec.get("jobs") or {}),
+                     leg_probes=list(spec.get("leg_probes") or []))
         for key, spec in data["suites"].items()
     }
 
@@ -734,7 +784,18 @@ def tick(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------- plan
 
 
-def plan_batch(sha: str, runs: list[dict], suites: dict[str, Suite], files_since, judged=lambda run_id: True, branch: str = "") -> dict:
+def tip_compile_passed(jobs: list[dict]) -> bool:
+    """A green wrapper can mean the fleet never ran. Only the pass step verifies the tip."""
+    return any(
+        job.get("name") == TIP_COMPILE_JOB and job.get("conclusion") == "success"
+        and any(step.get("name") == TIP_COMPILE_PASS_STEP and step.get("conclusion") == "success"
+                for step in job.get("steps") or [])
+        for job in jobs
+    )
+
+
+def plan_batch(sha: str, runs: list[dict], suites: dict[str, Suite], files_since, judged=lambda run_id: True,
+               branch: str = "", tip_verified=lambda run_id: False) -> dict:
     """The suites a batch run calls: every one the commits since the newest earlier batch run reach.
     Only a run whose judge succeeded counts: one whose plan died (drill run 44881749105, rate limit)
     tested nothing, and planning past it skipped the suites its commits reached. A hot swap out drill
@@ -745,10 +806,21 @@ def plan_batch(sha: str, runs: list[dict], suites: dict[str, Suite], files_since
     tested = next((r for r in earlier if judged(r["id"])), None)
     base = tested["head_sha"] if tested else ""
     files = files_since(base) if base else None
-    picked = [key for key, suite in suites.items() if files is None or suite.reached(files)]
+    tip_base = ""
+    tip_files = files
+    if TIP_COMPILE_SUITE in suites and (not branch or branch == "feat-cmux-next"):
+        verified = next((r for r in earlier[:TIP_COMPILE_LOOKBACK] if tip_verified(r["id"])), None)
+        tip_base = verified["head_sha"] if verified else "--all"
+        if tip_base != base:
+            tip_files = files_since(tip_base) if verified else None
+    picked = []
+    for key, suite in suites.items():
+        suite_files = tip_files if key == TIP_COMPILE_SUITE else files
+        if suite_files is None or suite.reached(suite_files):
+            picked.append(key)
     if branch.startswith(PIECES_DRILL) and "drill" in suites:
         picked = ["drill"]
-    return {"base": base, "suites": picked, "files": None if files is None else len(files)}
+    return {"base": base, "tip_compile_base": tip_base, "suites": picked, "files": None if files is None else len(files)}
 
 
 def write_outputs(path: str | None, values: dict[str, str]) -> None:
@@ -810,17 +882,23 @@ def cmd_plan(args: argparse.Namespace) -> int:
         reuse, why = reusable_run(args, suites)
         write_outputs(args.github_output, {"suites": " " if reuse else f" {args.suite} ", "sha": args.probe_sha, "only": args.only or "",
                                            "base": args.good if SHA_RE.match(args.good or "") else "", "reuse": reuse,
+                                           "tip_compile_base": args.good if SHA_RE.match(args.good or "") else "",
                                            "states": getattr(args, "states", "") or ""})
         if reuse:
             summary(args.summary, f"Probe: `{args.suite}` job `{args.only or '(all)'}` at `{args.probe_sha}` reuses run {reuse}'s verdict ({why}); no suite runs.")
         else:
             summary(args.summary, f"Probe: `{args.suite}` job `{args.only or '(all)'}` at `{args.probe_sha}`.")
         return 0
+    @lru_cache(maxsize=None)
+    def jobs_for(run_id: int) -> list[dict]:
+        return run_jobs(args.repo, run_id)
+
     def judged(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in run_jobs(args.repo, run_id))
+        return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in jobs_for(run_id))
 
     try:
-        plan = plan_batch(args.sha, list_runs(args.repo, args.branch), suites, lambda base: changed_files(base, args.sha), judged, args.branch)
+        plan = plan_batch(args.sha, list_runs(args.repo, args.branch), suites, lambda base: changed_files(base, args.sha),
+                          judged, args.branch, lambda rid: tip_compile_passed(jobs_for(rid)))
     except RuntimeError as err:
         # Past the wait budget the runs are unreadable: run every suite rather than none, so the
         # tip is still tested; the next batch's judge compares against this run as usual.
@@ -829,10 +907,13 @@ def cmd_plan(args: argparse.Namespace) -> int:
         plan = plan_batch(args.sha, [], suites, lambda base: [], branch=args.branch)
     write_outputs(
         args.github_output,
-        {"suites": " " + " ".join(plan["suites"]) + " ", "sha": args.sha, "only": "", "base": plan["base"], "states": ""},
+        {"suites": " " + " ".join(plan["suites"]) + " ", "sha": args.sha, "only": "", "base": plan["base"],
+         "tip_compile_base": plan["tip_compile_base"], "states": ""},
     )
     covered = f"since `{plan['base'][:11]}` ({plan['files']} files changed)" if plan["base"] else "with no earlier batch run (every suite)"
     summary(args.summary, f"Batch on `{args.sha[:11]}` {covered}: {', '.join(plan['suites']) or 'no suite reached'}.")
+    if plan["tip_compile_base"] == "--all":
+        summary(args.summary, "No verified tip compile checkpoint was available. The fleet will compile all macOS package test targets.")
     return 0
 
 
@@ -1344,6 +1425,15 @@ def probe_verdict(verdicts: dict[str, tuple[str, str]], probe: Probe) -> str:
     return mine.get(probe.job) or ("failure" if "failure" in mine.values() else "success" if mine and all(c in ("success", "skipped") for c in mine.values()) else "")
 
 
+# A lone probe that never reached its suite fell back to the whole suite: `cmux-tui-spec / changes` at 305547642597
+# (run 46200001292, 11-28 23:07Z) lost its post-merge plan job, no cmux-tui-spec job ran, and the judge read that as
+# "did not run alone", so the chain and its confirm round ran the whole suite, ~70 runner-min a probe instead of ~2
+# (runs 46201050135 ... 46209030544: 8 probes, ~560 runner-min in 2 h).
+def suite_ran(verdicts: dict[str, tuple[str, str]], probe: Probe) -> bool:
+    """Whether any job of probe's suite has a verdict in this run (a probe whose plan failed ran none)."""
+    return any(s == probe.suite for s, _ in verdicts.values())
+
+
 def whole_suite_skip(verdicts: dict[str, tuple[str, str]], probe: Probe, steps: dict[str, frozenset]) -> bool:
     """A whole-suite probe (only empty) whose red job was skipped while every other job of the suite finished on its
     own: none cancelled and every failed one failed a named step (a lost runner fails with none). The job's own
@@ -1455,19 +1545,25 @@ def confirm_probes(job: Probe, culprit: str, parent: str) -> list[Probe]:
 
 
 def judge_confirm(probe: Probe, conclusion: str, run_id: int, runs: list[dict], jobs_of, steps_of=None) -> tuple[str, str]:
-    """After one confirm run: ('culprit'|'flake'|'unsure'|'wait', why). Every confirm run's judge reads the
+    """After one confirm run: ('culprit'|'flake'|'unsure'|'more'|'wait', why); 'more': staged (confirm_staged_on), every
+    started run agrees and later runs of the round are still to start (unstarted_confirms). Every confirm run's judge reads the
     round's other runs (newest run per title: a retry replaces its run). Any verdict against its side (the culprit
     passed, or its parent failed) is a flake. With no flake, only the judge that sees every run of the round
     settled decides, and of those only the newest run's, or any once the newest run has finished, so the round
     opens one revert. jobs_of(run id) gives (verdicts, judged)."""
     want = {"red": "failure", "green": "success"}
     seen = {probe.confirm: (conclusion, run_id, True)}
+    staged = confirm_staged_on()
+    unstarted: list[str] = []  # staged: later runs of the round not started yet (they start once the earlier agree)
     for other in confirm_probes(probe, probe.bad, probe.good):
         if other.confirm == probe.confirm:
             continue
         title = probe_title(other)
         run = next((r for r in runs if (r.get("display_title") or "") == title), None)
         if run is None:
+            if staged and confirm_n(other.confirm) > 1:
+                unstarted.append(other.confirm)
+                continue
             seen[other.confirm] = ("", 0, False)
             continue
         got, judged = jobs_of(run["id"])
@@ -1485,7 +1581,16 @@ def judge_confirm(probe: Probe, conclusion: str, run_id: int, runs: list[dict], 
     sides = {c.split("-", 1)[0] for c, (v, _, _) in seen.items() if v == want[c.split("-", 1)[0]]}
     if sides != {"red", "green"}:
         return "unsure", "a side of the confirm round gave no verdict"
+    if unstarted:
+        return "more", f"{len(seen)} confirm runs agree; starting {', '.join(sorted(unstarted))}"
     return "culprit", f"{len(seen)} confirm runs agree"
+
+
+def unstarted_confirms(probe: Probe, runs: list[dict]) -> list[Probe]:
+    """The runs of probe's confirm round with no run listed yet (judge_confirm's 'more'); never probe's own run, which
+    a fresh runs list can miss."""
+    titles = {r.get("display_title") or "" for r in runs}
+    return [p for p in confirm_probes(probe, probe.bad, probe.good) if p.confirm != probe.confirm and probe_title(p) not in titles]
 
 
 CONFIRM_REUSE_ENV = "POST_MERGE_CONFIRM_REUSE"
@@ -1559,6 +1664,8 @@ def earlier_confirm_round(round_: list[Probe], runs: list[dict], jobs_of, steps_
     for p in round_:
         title = probe_title(p)
         run = next((r for r in runs if (r.get("display_title") or "") == title), None)  # newest per title
+        if run is None and p is not first and confirm_staged_on() and confirm_n(p.confirm) > 1:
+            continue  # a staged round that stopped at its first pair (a flake) or has its later runs still to start
         if run is None or run.get("status") != "completed":
             return None
         verdict = probe_conclusion(jobs_of(run["id"])[0], p, steps_of(run["id"]) if steps_of else None)
@@ -1568,7 +1675,7 @@ def earlier_confirm_round(round_: list[Probe], runs: list[dict], jobs_of, steps_
             found = (verdict, int(run["id"]))
     assert found is not None
     step, why = judge_confirm(first, found[0], found[1], runs, jobs_of, steps_of)
-    return (step, why) if step in ("culprit", "flake", "unsure") else None
+    return (step, why) if step in ("culprit", "flake", "unsure", "more") else None
 
 
 def judge_pieces(args: argparse.Namespace, probe: Probe, state, conclusion: str) -> dict[str, str]:
@@ -1612,7 +1719,16 @@ def cmd_judge(args: argparse.Namespace) -> int:
     def jobs_of(rid: int) -> tuple[dict[str, tuple[str, str]], bool]:
         # new_reds and stuck_reds walk the same earlier runs: read each run's jobs once.
         if rid not in memo:
-            earlier = run_jobs(args.repo, rid)
+            try:
+                earlier = run_jobs(args.repo, rid)
+            except RuntimeError as e:
+                # One earlier run GitHub will not answer for (5xx, a dropped stream) past the read retries must not end the
+                # whole judge (batch 46199718366 judged nothing over run 46081509797): it reads as an unjudged run, which
+                # every walk already passes over, so a bisect looks one run further for its green.
+                if rid == args.run_id:
+                    raise
+                print(f"::warning::earlier run {rid} unreadable, passed over as unjudged: {str(e)[-200:]}", file=sys.stderr)
+                earlier = []
             step_memo[rid] = failing_steps(earlier)
             judged = any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in earlier)
             memo[rid] = (suite_verdicts(earlier, suites), judged)
@@ -1777,9 +1893,10 @@ def cmd_judge(args: argparse.Namespace) -> int:
     # The probe ran one suite job (or the whole suite when the red job had no manifest id):
     # its verdict is the job with the red job's name, else the worst of the suite's jobs.
     conclusion = probe_conclusion(verdicts, probe, failing_steps(jobs))
-    if state is None and probe.only.startswith(LONE_PREFIX) and not conclusion:
+    if state is None and probe.only.startswith(LONE_PREFIX) and not conclusion and suite_ran(verdicts, probe):
         # The id-less red job did not run without the rest of its suite (it needs a gated job, or its condition wants
         # `only` empty): this probe and the rest of its chain run the whole suite, as every such probe did before.
+        # A probe that never reached the suite (suite_ran false) goes to next_step's bounded retry, still lone.
         whole = Probe(**{**probe.__dict__, "only": "", "reuse": ""})
         summary(args.summary, f"`{probe.job}` did not run alone at `{probe.sha[:11]}`; probing the whole suite there.")
         if not args.dry_run:
@@ -1817,6 +1934,11 @@ def cmd_judge(args: argparse.Namespace) -> int:
                 summary(args.summary, f"`{probe.job}` at `{probe.bad[:11]}`: {why}: a flake, quarantined; no revert.")
             elif step == "unsure":
                 summary(args.summary, f"`{probe.job}` likely went red at `{probe.bad[:11]}`, but {why}: named only, no revert.")
+            elif step == "more":
+                summary(args.summary, f"`{probe.job}` at `{probe.bad[:11]}`: {why}.")
+                if not args.dry_run:
+                    for again in unstarted_confirms(probe, runs):
+                        dispatch_probe(args.repo, args.branch, again)
             else:
                 summary(args.summary, f"Confirm run `{probe.confirm}` was {conclusion or 'unfinished'} at `{probe.sha[:11]}`; {why}.")
         write_outputs(args.github_output, out)
@@ -1854,12 +1976,17 @@ def cmd_judge(args: argparse.Namespace) -> int:
                                       f"confirm round of it already finished: {why}.")
                 if step == "culprit":
                     out.update(culprit=value, job=probe.job, good=parent, origin=probe.origin)
+                elif step == "more" and not args.dry_run:
+                    for again in unstarted_confirms(round_[0], runs_for_confirm(args)):
+                        dispatch_probe(args.repo, args.branch, again)
                 write_outputs(args.github_output, out)
                 return 0
+            first_stage = confirm_first_stage(round_)
             summary(args.summary, f"`{probe.job}` first went red at `{value}` (last green `{parent[:11]}`); confirming with "
-                                  f"{CONFIRM_RUNS} more runs of each before any revert.")
+                                  f"{CONFIRM_RUNS} more runs of each before any revert"
+                                  + (f", starting with {', '.join(p.confirm for p in first_stage)}." if len(first_stage) < len(round_) else "."))
             if not args.dry_run:
-                for again in round_:
+                for again in first_stage:
                     dispatch_probe(args.repo, args.branch, again)
         else:
             summary(args.summary, f"`{probe.job}` first went red at `{value}` (last green `{parent[:11]}`).")
