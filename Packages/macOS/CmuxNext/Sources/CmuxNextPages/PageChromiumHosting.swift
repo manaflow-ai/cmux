@@ -53,8 +53,6 @@ public protocol PageChromiumHosting: AnyObject {
 extension PageChromiumPage {
     /// No clip: the page shows as a plain rectangle.
     public var windowClip: CGPath? { nil }
-    /// Not hosted: the page draws in Chromium's child window.
-    public var drawsInHostLayer: Bool { false }
     /// No docked DevTools: the page has its whole view.
     public var dockedDevTools: (page: CGRect, devTools: CGRect)? { nil }
     /// No DevTools image.
@@ -102,10 +100,6 @@ public protocol PageChromiumPage: AnyObject {
     /// a docked column shows only its uncovered part); nil when the page shows as a plain
     /// rectangle. A window image paints the page's image only inside it.
     var windowClip: CGPath? { get }
-    /// Whether Chromium's pixels for the page show in the host window's own layer tree now (layer hosting: a
-    /// `CALayerHost` under ``contentView``), so a layer clip over the page cuts them; false while they show in
-    /// Chromium's child window, which no layer clip cuts (``PageWebView/drawsInOwnWindow``).
-    var drawsInHostLayer: Bool { get }
     /// The page's own area and its docked DevTools' area, in ``contentView``'s coordinates, while
     /// DevTools are docked beside the page (Inspect Element); nil otherwise. A window image paints
     /// the page's image only in the page's area, and the DevTools' own image in theirs.
