@@ -49,6 +49,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+mod edge_api;
+
 use crate::edge::{self, Edge, EdgeTlsRule};
 use crate::host::{
     CreateRequest, ExecRequest, Host, MachineMeta, RunState, SnapshotMeta, VmdError,
@@ -100,6 +102,8 @@ pub struct OwnHost {
     ledger: Mutex<Ledger>,
     /// The TLS edge; `None` when it could not start (a create with edge rules is then refused).
     edge: Option<Arc<Edge>>,
+    /// Owns the edge's listener task.
+    _edge_scope: cmux_scope::Scope,
 }
 
 fn now_ms() -> u64 {
@@ -276,14 +280,16 @@ impl OwnHost {
             }
         }
         prune(&mut ledger.requests);
-        let edge = match start_edge(&host).await {
+        let edge_scope = cmux_scope::Scope::new("cmux-vmd edge");
+        let edge = match edge_api::start_edge(&host, &edge_scope).await {
             Ok(e) => Some(e),
             Err(e) => {
                 eprintln!("cmux-vmd: TLS edge off, creates with edge rules are refused: {e:#}");
                 None
             }
         };
-        let own = Arc::new(Self { host, dir, ledger: Mutex::new(ledger), edge });
+        let own =
+            Arc::new(Self { host, dir, ledger: Mutex::new(ledger), edge, _edge_scope: edge_scope });
         own.compact()?;
         Ok(own)
     }
@@ -385,45 +391,6 @@ impl OwnHost {
     }
 }
 
-/// Open the edge's CA and rules under `<root>/edge` and serve it on [`edge::EDGE_PORT`]; each
-/// connection's VM is the one in the slot whose veth address it comes from.
-async fn start_edge(host: &Arc<Host>) -> anyhow::Result<Arc<Edge>> {
-    let e = Edge::open(host.config().root.join("edge"))?;
-    let listener = tokio::net::TcpListener::bind(edge::listen_addr()).await?;
-    let weak = Arc::downgrade(host);
-    let lookup: edge::PeerLookup = Arc::new(move |ip| {
-        let slot = edge::slot_of_peer(ip)?;
-        let host = weak.upgrade()?;
-        host.list().into_iter().find(|m| m.slot == slot).map(|m| m.id)
-    });
-    // The listener lives as long as the daemon.
-    tokio::spawn(Arc::clone(&e).serve(listener, lookup));
-    Ok(e)
-}
-
-/// Make the new VM use its edge rules: keep them, then point its domains at the gateway and
-/// trust the host CA in the guest. The guest gets the domains and the CA, never a header.
-async fn install_edge(own: &OwnHost, vm: &str, rules: Vec<edge::Rule>) -> Result<(), ApiError> {
-    let Some(e) = &own.edge else { return Err(bad("this host has no TLS edge")) };
-    let domains: Vec<String> = rules.iter().map(|r| r.domain.clone()).collect();
-    e.set(vm, rules).map_err(backend)?;
-    let req = ExecRequest {
-        program: "/bin/sh".into(),
-        args: vec!["-s".into()],
-        stdin: B64.encode(edge::guest_setup(&domains, e.ca_pem())),
-        timeout_ms: 30_000,
-        ..ExecRequest::default()
-    };
-    match own.host.exec(vm, req).await {
-        Ok((0, _, _)) => Ok(()),
-        Ok((code, _, stderr)) => Err(backend(anyhow::anyhow!(
-            "guest edge setup exited {code}: {}",
-            String::from_utf8_lossy(&stderr).trim()
-        ))),
-        Err(e) => Err(e.into()),
-    }
-}
-
 fn backend(e: anyhow::Error) -> ApiError {
     ApiError::from(VmdError::Backend(e))
 }
@@ -449,7 +416,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(own: Arc<OwnHost>) -> Router<S> 
         .route("/v1/vms/{id}/snapshot", post(snapshot))
         .route("/v1/vms/{id}/files", put(write_file))
         .route("/v1/vms/{id}/exec", post(exec))
-        .route("/v1/vms/{id}/edge-rules/{domain}", put(replace_edge_rule))
+        .route("/v1/vms/{id}/edge-rules/{domain}", put(edge_api::replace_edge_rule))
         .route("/v1/capacity", get(capacity))
         .route("/v1/templates", get(templates))
         .route("/v1/templates/{name}", put(put_template).delete(delete_template))
@@ -559,7 +526,7 @@ async fn create(State(own): St, Json(b): Json<CreateBody>) -> ApiResult {
     };
     let (m, _timing) = own.host.fork(&sid, req).await?;
     if !rules.is_empty()
-        && let Err(e) = install_edge(&own, &m.id, rules).await
+        && let Err(e) = edge_api::install_edge(&own, &m.id, rules).await
     {
         // Half a VM (no route to its tokens) is no VM: take it down, the retry starts clean.
         if let Some(edge) = &own.edge {
@@ -786,35 +753,6 @@ async fn exec(State(own): St, Path(id): Path<String>, Json(b): Json<ExecBody>) -
         "stderr_b64": B64.encode(stderr),
     }))
     .into_response())
-}
-
-#[derive(Deserialize)]
-struct EdgeRuleBody {
-    destination: edge::Destination,
-    #[serde(default)]
-    headers: BTreeMap<String, String>,
-}
-
-/// Replace the VM's rule for `domain` (vmapi's PUT .../https-proxies/{hostname}): 404 when the VM
-/// has no rule for it.
-async fn replace_edge_rule(
-    State(own): St,
-    Path((id, domain)): Path<(String, String)>,
-    Json(b): Json<EdgeRuleBody>,
-) -> ApiResult {
-    own.host.get(&id).map_err(|_| not_found())?;
-    let rule =
-        edge::Rule::new(&domain, b.destination, b.headers).map_err(|e| bad(format!("{e:#}")))?;
-    let Some(e) = &own.edge else { return Err(bad("this host has no TLS edge")) };
-    if !e.replace(&id, rule).map_err(backend)? {
-        return Err(ApiError(
-            StatusCode::NOT_FOUND,
-            "rule_not_found",
-            "no edge rule for that domain".into(),
-        ));
-    }
-    Ok(Json(json!({"vm_id": id, "domain": domain.to_ascii_lowercase(), "replaced": true}))
-        .into_response())
 }
 
 async fn capacity(State(own): St) -> ApiResult {

@@ -577,7 +577,7 @@ mod tests {
             rule("a.example.com", "b.example.com", 443, &[("host", "evil")]),
             rule("a.example.com", "b.example.com", 443, &[("bad name", "v")]),
         ] {
-            assert!(check_rules(&[r.clone()]).is_err(), "{r:?} passed");
+            assert!(check_rules(std::slice::from_ref(&r)).is_err(), "{r:?} passed");
         }
         let mut deny = rule("a.example.com", "b.example.com", 443, &[]);
         deny.action = "deny".into();
