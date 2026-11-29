@@ -80,6 +80,13 @@ main() {
   # contents alone, cmux-next-base-autofix.yml). Unset: the push token.
   pr_token="${PR_TOKEN:-$token}"
   unset PR_TOKEN
+  # The push to SOURCES_BRANCH only: cmux-bot's token, which holds the workflows permission. GitHub
+  # checks a new or moved branch's commits for workflow-file changes against the whole repository, and
+  # without that permission the check times out and refuses the push ("Unable to determine if workflow
+  # can be created or updated due to timeout; `workflows` scope may be required", runs 46248377601 and
+  # 46256141765, 2026-11-29, on every attempt), as cloud-devbox-image-rebake.yml found. Unset: the push token.
+  sources_token="${SOURCES_TOKEN:-$token}"
+  unset SOURCES_TOKEN
   # Global, and removed on EXIT: set -e ends the script without returning from main.
   work="$(mktemp -d)"
   trap 'rm -rf "${work:-}"' EXIT
@@ -158,6 +165,10 @@ main() {
       "$@"
     fi
   }
+  with_sources_token() { # <command...>: the SOURCES_BRANCH push credentials for this one command only
+    local token="$sources_token"
+    with_token "$@"
+  }
   with_pr_token() { # <gh command...>: the pull-request token for this one command only
     if [[ -n "$pr_token" ]]; then GH_TOKEN="$pr_token" "$@"; else "$@"; fi
   }
@@ -204,10 +215,10 @@ main() {
       local attempt
       for attempt in 1 2 3; do
         if ((attempt > 1)); then
-          with_token git push --quiet "$remote" ":refs/heads/$sources_branch" 2>/dev/null || true
+          with_sources_token git push --quiet "$remote" ":refs/heads/$sources_branch" 2>/dev/null || true
         fi
-        with_token git push --quiet --force "$remote" "$on:refs/heads/$sources_branch" \
-          && with_token git push --quiet "$remote" "$commit:refs/heads/$sources_branch" && return 0
+        with_sources_token git push --quiet --force "$remote" "$on:refs/heads/$sources_branch" \
+          && with_sources_token git push --quiet "$remote" "$commit:refs/heads/$sources_branch" && return 0
         echo "::warning title=Base autofix Swift rewrites::push to $sources_branch refused (attempt $attempt of 3)" >&2
       done
       return 1
