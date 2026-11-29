@@ -115,6 +115,8 @@ pub(crate) mod runtime_stall;
 mod socket_rebind;
 mod stop_causes;
 mod stop_watchdog;
+#[cfg(unix)]
+mod term_backstop;
 pub(crate) use stop_watchdog::shutdown_time_left;
 pub(crate) mod supervision;
 #[cfg(unix)]
@@ -467,6 +469,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         // action, and a daemon whose stream failed would then never stop on SIGTERM.
         if term.is_some() {
             term_sender::record();
+            term_backstop::arm();
         }
         (term, signal(SignalKind::interrupt()).ok())
     };
@@ -862,6 +865,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let hub = Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone());
     #[cfg(unix)]
     hung_holder::step("hub");
+    #[cfg(unix)]
+    term_backstop::attach(&hub);
     if let Some(v2) = v2.as_ref() {
         let (tee, task) = crate::hub::list_tee::start_v2_tee(hub.clone(), v2.clone());
         hub.install_v2_tee(tee);
@@ -1195,7 +1200,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // read before the ready line.
     // A memory store without agent hosts loses every chat on a stop, so a NIGHTLY or Release
     // daemon then never stops for its app (as `AcpmuxVersionHandoff` never restarts one).
-    let app_orphan = app_orphan::watch(keeps_chats_across_stop(&hub, memory_store));
+    let app_orphan = app_orphan::watch(app_orphan::keeps_chats_across_stop(&hub, memory_store));
     // Before the ready line: a launcher may remove the home as soon as it reads it
     // (`daemon/home_watch.rs`). Its own task, so it keeps watching through a shutdown that began
     // on a signal: a home replaced while the agents drain is still marked lost before their last
@@ -1497,6 +1502,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                 // Supervisors use SIGTERM for updates and permanent stops alike. Advertise
                 // handoff: a stopped service causes one immediate retry, then normal backoff.
                 _ = next_signal(term.as_mut()) => {
+                    term_backstop::test_hold_unread();
                     let from = term_sender::settled().await.map(term_sender::describe);
                     match &from {
                         Some(from) => tracing::warn!("stopping: SIGTERM from {from} (a restart handoff)"),
@@ -1933,13 +1939,6 @@ pub(crate) fn v2_handle(config: &Config) -> Option<std::sync::Arc<acpmux_core::l
     let v2 = acpmux_core::life::V2::with_surfaces(hub, writer, surfaces);
     let v2 = if books { v2.with_registry(acpmux_core::registry::Registry::new()) } else { v2 };
     Some(std::sync::Arc::new(v2))
-}
-
-/// Whether a stop keeps this daemon's chats: agents under agent hosts (as the hub runs them,
-/// never for a memory store, whatever `ACPMUX_AGENT_HOSTS` says), or chats on disk. The
-/// app-orphan watch never stops a NIGHTLY or Release daemon without it.
-fn keeps_chats_across_stop(hub: &Hub, memory_store: bool) -> bool {
-    hub.agent_hosts_enabled() || !memory_store
 }
 
 #[cfg(test)]
