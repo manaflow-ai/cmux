@@ -2,7 +2,13 @@
 
 use super::*;
 
-pub(super) fn machine(id: &str, state: RunState, on_disk: bool, since: u64, created: u64) -> MachineMeta {
+pub(super) fn machine(
+    id: &str,
+    state: RunState,
+    on_disk: bool,
+    since: u64,
+    created: u64,
+) -> MachineMeta {
     MachineMeta {
         id: id.into(),
         name: id.into(),
