@@ -5547,7 +5547,11 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         guard rows > 0, !tuiClip.isHidden, cell.height > 0, surface.superview === tuiHost,
               let frameLayer = surface.layer.sublayers?.first, let contents = frameLayer.contents,
               frameLayer.bounds.width > 0, frameLayer.bounds.height > 0 else {
-            if !tuiHeader.isHidden { tuiHeader.isHidden = true }
+            if !tuiHeader.isHidden {
+                tuiHeader.isHidden = true
+                // The corner chip sits under a shown header: it moves back up.
+                positionHostGridNote()
+            }
             if !headerGround.isHidden { headerGround.isHidden = true }
             tuiHeader.layer.contents = nil
             return
@@ -5576,7 +5580,12 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         let hairline = 1 / (view.window?.screen.scale ?? surface.renderScale)
         tuiHeaderRule.frame = CGRect(x: 0, y: height - hairline, width: width, height: hairline)
         CATransaction.commit()
-        if tuiHeader.isHidden { tuiHeader.isHidden = false }
+        if tuiHeader.isHidden {
+            tuiHeader.isHidden = false
+            // First shown on a present after the placement ran: the corner
+            // chip moves under it now, not on the next scroll frame.
+            positionHostGridNote()
+        }
     }
 
     /// The Mac's grid is the phone's own, as sent or still on its way.
