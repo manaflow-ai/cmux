@@ -5987,6 +5987,13 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
         # Oldest rows first; a part that stored none (it may read no row at all) after those. On a tie the shortest
         # job first (linux_job_minutes: its run_seconds, or the default cap): one Linux pass stores every part's rows
         # at once, and in PARTS order web-ui-god's 145-minute job went ahead of the 40-55 minute goal parts.
+        # A part's last side ask counts as its age too, so an ask that stored nothing (yielded: no idle Linux worker,
+        # or failed) goes behind the other goal parts. 2026-11-29 11:12Z-12:00Z: infinite-items was asked at every new
+        # tip (tries start again per tip), yielded each time and kept its old rows, so it stayed oldest and
+        # web-ui-orchestrator (rows from 03:33Z, at a tip before its fix) was never asked.
+        last = parse_started(ask.get("asked_at"))
+        if last and (not at or last > at):
+            at = last
         key = (0, iso(at), linux_job_minutes(name)) if at else (1, "", linux_job_minutes(name))
         if best is None or key < best[0]:
             best = (key, name)
