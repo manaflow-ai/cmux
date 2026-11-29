@@ -4710,7 +4710,7 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
     if name == UI_PROOF_STATUS and state in ("failure", "error"):
         description = str(status.get("description") or "no description")
         raise Refused(f"'{name}': {state} at {sha[:12]} ({description[:200]}) is a look's verdict or no look, never a "
-                      "base red: a look at this head clears it (scripts/cmux-next/hot-verify.py look --pr N --record; "
+                      "base red: a look at this head clears it (`cmux-ci hot-verify N --look --record`; "
                       "a look at an older head carries across base merges alone), or a `Visual: none (WHY)` body line "
                       "for a change with no visible output")
     if (name == LINUX_CROSS_STATUS and state in ("failure", "error")
