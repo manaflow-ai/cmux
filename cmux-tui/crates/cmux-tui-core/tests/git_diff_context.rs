@@ -583,7 +583,7 @@ fn git_diff_untracked_large_text_and_binary_probe_keep_their_semantics() {
 /// 16 MiB line-count budget is probed but not read and counts none, a binary
 /// counts none, and the reply names what it left out.
 #[test]
-fn git_diff_counts_untracked_lines_within_a_bounded_budget() {
+fn cmux_next_git_diff_counts_untracked_lines_within_a_bounded_budget() {
     let dir = std::env::temp_dir().join(unique("gdb"));
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
