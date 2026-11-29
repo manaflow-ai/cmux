@@ -80,7 +80,10 @@ use auto_mode::{
 mod prewarm;
 pub(crate) use prewarm::chat_folder_prewarm_on;
 pub(super) use prewarm::prewarm;
-pub use prewarm::{AGENT_SESSION_PREWARM_CAPABILITY, AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY};
+pub use prewarm::{
+    AGENT_SESSION_PREWARM_CAPABILITY, AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY,
+    AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY,
+};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1233,7 +1236,15 @@ impl StartRefused {
                 .and_then(Value::as_str)
                 .filter(|reason| ROUTE_REASONS.contains(reason))
         {
-            return Self(Refusal::RouteUnavailable, Some(json!({"reason": reason})));
+            let mut facts = json!({"reason": reason});
+            // Which of acpmux's route checks refused (`claude.team.no_origin`): a code, never text.
+            if let Some(gate) = data.get("gate").and_then(Value::as_str).filter(|gate| {
+                gate.len() <= 64
+                    && gate.bytes().all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'_')
+            }) {
+                facts.insert("gate", json!(gate));
+            }
+            return Self(Refusal::RouteUnavailable, Some(facts));
         }
         // A permission policy the agent cannot keep (acpmux `policy_unenforceable`: a remote
         // start asks for `ask`, and an ACP agent with no mode that asks cannot hold it) is

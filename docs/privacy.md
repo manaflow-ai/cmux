@@ -110,7 +110,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `*.r2.cloudflarestorage.com` | connects | a large chat attachment you upload or open in cmux Cloud: the file's bytes go to cmux's storage bucket through a presigned URL the cmux API made | the attachment file's bytes | when you upload or open a large chat attachment in cmux Cloud | don't attach large files in Cloud chats |
 | `accounts.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `ai-gateway.vercel.sh` | connects | the Vercel AI Gateway API, when you add Vercel AI Gateway in Settings > Models | your prompts, the files and output the agent sends, and your Vercel AI Gateway key; the key alone when Settings reads its model list | when you add Vercel AI Gateway in Settings > Models, or an agent uses your Vercel AI Gateway key | remove the Vercel AI Gateway key in Settings > Models |
-| `aiplatform.googleapis.com` | connects | the Google Vertex AI API, when you add Google Vertex AI in Settings > Models | your prompts, the files and output the agent sends, and your Google Vertex AI key; the key alone when Settings reads its model list | when you add Google Vertex AI in Settings > Models, or an agent uses your Google Vertex AI key | remove the Google Vertex AI key in Settings > Models |
+| `aiplatform.googleapis.com` | connects | Google Vertex AI, when you give an agent (Gemini, Antigravity) a Google Cloud Vertex key | your prompts, the files and output the agent sends, and your Google Cloud key | when an agent uses your Vertex key | remove the Google Cloud key |
 | `api-staging.chatmux.dev` | connects | cmux's chat relay API on staging, only when chosen | your chatmux session's messages and your account token | only when you choose staging | release builds use production unless you choose staging |
 | `api.*.wdev.cmux.dev` | connects | the API of a cmux developer's preview stack, only when the iPhone app's backend override names one | the iPhone app's API requests and account token | only when the iPhone app's backend override names one | clear the backend override |
 | `api.anthropic.com` | connects | the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude | your prompts, the files and output the agent sends, and your Anthropic key | when an agent uses your Anthropic key or sign-in | remove the Anthropic key or sign-in |
@@ -147,8 +147,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `app.slack.com` | connects | the Slack integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `auth.kimi.ai` | connects | Kimi's sign-in service, when you connect a Kimi Code subscription | the sign-in's device code for your Kimi tokens, and the refresh token when one expires | when you connect Kimi Code, and when its token is renewed | disconnect Kimi Code in Settings > Models |
 | `auth.kimi.com` | connects | Kimi's sign-in service in China, when you connect a Kimi Code subscription there | the sign-in's device code for your Kimi tokens, and the refresh token when one expires | when you connect Kimi Code in China, and when its token is renewed | disconnect Kimi Code in Settings > Models |
-| `auth.openai.com` | connects | OpenAI's sign-in service, when you sign in with ChatGPT (Codex in Cloud, Settings > Models) | the sign-in's one-time code for your ChatGPT tokens, and the refresh token when one expires | when you sign in with ChatGPT, and when that sign-in's token is renewed | sign out of ChatGPT in Settings > Models |
-| `auth.x.ai` | connects | xAI's sign-in service, when you connect a SuperGrok subscription | the sign-in's device code for your SuperGrok tokens, and the refresh token when one expires | when you connect SuperGrok, and when its token is renewed | disconnect SuperGrok in Settings > Models |
+| `auth.openai.com` | connects | OpenAI's sign-in service, when you sign in with ChatGPT (Codex in Cloud, Settings > Models); its sign-in page also opens in your browser when you sign Codex in | the sign-in's one-time code for your ChatGPT tokens, and the refresh token when one expires | when you sign in with ChatGPT, and when that sign-in's token is renewed | sign out of ChatGPT in Settings > Models |
+| `auth.x.ai` | connects | xAI's sign-in service, when you connect a SuperGrok subscription; its sign-in page also opens in your browser when you sign an agent in | the sign-in's device code for your SuperGrok tokens, and the refresh token when one expires | when you connect SuperGrok, and when its token is renewed | disconnect SuperGrok in Settings > Models |
 | `avatars.githubusercontent.com` | connects | images in GitHub pages and agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
 | `bedrock-mantle.*.api.aws` | connects | the Amazon Bedrock API in the region you choose, when you add Amazon Bedrock in Settings > Models | your prompts, the files and output the agent sends, and your Amazon Bedrock key; the key alone when Settings reads its model list | when you add Amazon Bedrock in Settings > Models, or an agent uses your Amazon Bedrock key | remove the Amazon Bedrock key in Settings > Models |
 | `bedrock-mantle.us-east-1.api.aws` | connects | the Amazon Bedrock API's default region (us-east-1), when you add Amazon Bedrock in Settings > Models | your prompts, the files and output the agent sends, and your Amazon Bedrock key; the key alone when Settings reads its model list | when you add Amazon Bedrock in Settings > Models, or an agent uses your Amazon Bedrock key | remove the Amazon Bedrock key in Settings > Models |
@@ -216,7 +216,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `openaccess-api.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `openaccess-cdn.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `opencode.ai` | connects | OpenCode's config schema and installer, when you install OpenCode | a download request for the schema and installer | when you install OpenCode | don't install OpenCode |
-| `openrouter.ai` | connects | OpenRouter's sign-in service, when you connect an OpenRouter account | the sign-in's one-time code for your OpenRouter key | when you connect OpenRouter | disconnect OpenRouter in Settings > Models |
+| `openrouter.ai` | connects | OpenRouter's sign-in service, when you connect an OpenRouter account; Settings also opens its API key page in your browser | the sign-in's one-time code for your OpenRouter key | when you connect OpenRouter | disconnect OpenRouter in Settings > Models |
 | `presence.cmux.dev` | connects | update channel push: tells the app a new build is out | an update-channel subscription, no account data | while the app runs, to learn a new build is out | no setting yet |
 | `preview.chatmux.dev` | connects | preview pages of a chatmux session | a page request for the session's preview | when you open a chatmux session's preview | don't open previews |
 | `private-user-images.githubusercontent.com` | connects | images in GitHub pages and agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
@@ -260,36 +260,40 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `bailian.console.aliyun.com` | opens | a page to get an API key, opened from Settings |
 | `build.nvidia.com` | opens | a page to get an API key, opened from Settings |
 | `cloud.cerebras.ai` | opens | a page to get an API key, opened from Settings |
-| `dev.meta.ai` | opens | a page to get an API key, opened from Settings; also the Muse agent's install and docs pages |
+| `dev.meta.ai` | opens | a page to get an API key, opened from Settings |
 | `modelstudio.console.alibabacloud.com` | opens | a page to get an API key, opened from Settings |
 | `morphllm.com` | opens | a page to get an API key, opened from Settings |
 | `platform.kimi.ai` | opens | a page to get an API key, opened from Settings |
-| `platform.minimax.io` | opens | a page to get an API key, opened from Settings, or a MiniMax plan page |
-| `platform.minimaxi.com` | opens | a page to get an API key, opened from Settings, or a MiniMax plan page |
+| `platform.minimax.io` | opens | a page to get an API key, opened from Settings |
+| `platform.minimaxi.com` | opens | a page to get an API key, opened from Settings |
 | `platform.moonshot.cn` | opens | a page to get an API key, opened from Settings |
-| `www.kimi.ai` | opens | a page to get an API key, opened from Settings; also a Kimi sign-in page's host, compared before it is opened |
-| `www.kimi.com` | opens | a page to get an API key, opened from Settings; also a Kimi sign-in page's host, compared before it is opened |
 | `z.ai` | opens | a page to get an API key, opened from Settings |
-| `ai.google.dev` | opens | a provider's docs page, opened from Settings |
-| `api-docs.deepseek.com` | opens | a provider's docs page, opened from Settings |
-| `code.claude.com` | opens | a provider's docs page, opened from Settings |
-| `docs.api.nvidia.com` | opens | a provider's docs page, opened from Settings |
-| `docs.aws.amazon.com` | opens | a provider's docs page, opened from Settings |
-| `docs.baseten.co` | opens | a provider's docs page, opened from Settings |
-| `docs.cloud.google.com` | opens | a provider's docs page, opened from Settings |
-| `docs.fireworks.ai` | opens | a provider's docs page, opened from Settings |
-| `docs.mistral.ai` | opens | a provider's docs page, opened from Settings |
-| `docs.modelstudio.console.alibabacloud.com` | opens | a provider's docs page, opened from Settings |
-| `docs.ollama.com` | opens | a provider's docs page, opened from Settings |
-| `docs.together.ai` | opens | a provider's docs page, opened from Settings |
-| `docs.x.ai` | opens | a provider's docs page, opened from Settings |
-| `docs.z.ai` | opens | a provider's docs page, opened from Settings |
-| `geminicli.com` | opens | a provider's docs page, opened from Settings |
-| `inference-docs.cerebras.ai` | opens | a provider's docs page, opened from Settings |
-| `learn.chatgpt.com` | opens | a provider's docs page, opened from Settings |
-| `platform.moonshot.ai` | opens | a provider's docs page, opened from Settings |
-| `www.morphllm.com` | opens | a provider's docs page, opened from Settings |
-| `grok.com` | opens | SuperGrok's plans page, opened from Settings; also an xAI sign-in page's host, compared before it is opened |
+| `ai.google.dev` | opens | a provider's setup docs, opened from Settings > Models |
+| `api-docs.deepseek.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `code.claude.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.api.nvidia.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.aws.amazon.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.baseten.co` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.cloud.google.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.fireworks.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.mistral.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.modelstudio.console.alibabacloud.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.ollama.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.together.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.x.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.z.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `geminicli.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `inference-docs.cerebras.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `learn.chatgpt.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `learn.microsoft.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `platform.moonshot.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `www.morphllm.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `grok.com` | opens | xAI's SuperGrok plans and sign-in pages, opened when you connect SuperGrok |
+| `www.grok.com` | opens | xAI's SuperGrok sign-in page, opened when you connect SuperGrok |
+| `kimi.com` | opens | Kimi's sign-in page, opened when you connect a Kimi subscription |
+| `www.kimi.com` | opens | Kimi's sign-in and API key pages, opened when you connect Kimi |
+| `kimi.ai` | opens | Kimi's sign-in page, opened when you connect a Kimi subscription |
+| `www.kimi.ai` | opens | Kimi's sign-in and API key pages, opened when you connect Kimi |
 | `lmstudio.ai` | opens | a provider's download page, opened from Settings |
 | `console.mistral.ai` | opens | a page to get an API key, opened from Settings |
 | `console.x.ai` | opens | a page to get an API key, opened from Settings |
@@ -373,14 +377,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 
 | Host | Kind | What for |
 |---|---|---|
-| `api.llama.com` | identifier | a Meta Llama API host Settings recognizes in a URL you paste, to name its provider; never fetched for this |
-| `openai.azure.com` | identifier | an Azure OpenAI host suffix Settings recognizes in the endpoint you type; never fetched for this |
-| `cognitiveservices.azure.com` | identifier | an Azure OpenAI host suffix Settings recognizes in the endpoint you type; never fetched for this |
-| `services.ai.azure.com` | identifier | an Azure OpenAI host suffix Settings recognizes in the endpoint you type; never fetched for this |
-| `kimi.ai` | identifier | a Kimi sign-in page's host, compared before the page is opened; never fetched |
-| `kimi.com` | identifier | a Kimi sign-in page's host, compared before the page is opened; never fetched |
-| `www.grok.com` | identifier | an xAI sign-in page's host, compared before the page is opened; never fetched |
-| `learn.microsoft.com` | identifier | Microsoft reference pages cited in code comments and developer docs; never fetched |
 | `x.ai` | identifier | an xAI tool method name, not a host |
 | `customize.io` | identifier | the error code `cmux customize` prints when a file read or write fails, not a host |
 | `community.io` | identifier | the error code `cmux community` prints when a staging folder cannot be made, not a host |
@@ -474,13 +470,17 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `netlify.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
 | `portal.azure.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
 | `sentry.io` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
+| `openai.azure.com` | identifier | an Azure OpenAI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `cognitiveservices.azure.com` | identifier | an Azure AI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `services.ai.azure.com` | identifier | an Azure AI Foundry host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.llama.com` | identifier | Meta's Llama API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 
 ### Samples and placeholders
 
 | Host | Kind | What for |
 |---|---|---|
-| `api.business.githubcopilot.com` | example | a sample Copilot Business endpoint in a test |
-| `notgithubcopilot.com` | example | a value in a self-check |
+| `api.business.githubcopilot.com` | example | a sample GitHub Copilot Business API URL in the Copilot URL check's own test |
+| `notgithubcopilot.com` | example | a look-alike host the Copilot URL check's own test makes sure is refused |
 | `api.datadoghq.com` | example | a sample secret's host in the env-secrets playground |
 | `hooks.stripe.com` | example | a sample secret's host in the env-secrets playground |
 | `http-intake.logs.datadoghq.com` | example | a sample secret's host in the env-secrets playground |
@@ -500,8 +500,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 
 | Host | Kind | What for |
 |---|---|---|
-| `tool.sh` | not-a-host | a script file name in a test fixture |
-| `try.sh` | not-a-host | the iPhone app's install script name, in the protocol notes |
+| `tool.sh` | not-a-host | a script file name in a file-sync conformance test tree |
+| `try.sh` | not-a-host | the Try a pull request script's file name, which cmux Dev looks for on a Mac |
 | `command.io` | not-a-host | an error code for a custom command's file error |
 | `acpmux.io` | not-a-host | an error code for a failed write to the local acpmux socket in the SSH benchmark |
 | `cmux.app` | not-a-host | the app bundle name `cmux app try` builds and copies |

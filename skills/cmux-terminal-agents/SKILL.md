@@ -1,6 +1,6 @@
 ---
 name: cmux-terminal-agents
-description: "Run many Claude Code or Codex agents as real terminals in cmux, with no fixed limit: start each in its own background workspace in the \"Chief agents\" sidebar group, send prompts, wait for a turn to end (transcript, agent hook, OSC 7501, process exit, screen idle), read the last answer, send continue or a follow-up, close only your own. Use only when the person asks for agents in terminals; every other agent is a cmux agent chat (`cmux agents chat new`, start_session)."
+description: "Run many Claude Code or Codex agents as real terminals in cmux, with no fixed limit: start each in its own background workspace in the \"Chief agents\" sidebar group, send prompts, wait for a turn to end (transcript, agent hook, OSC 7501, process exit, screen idle), read the last answer, send continue or a follow-up, close only your own. Use when the Chief or a subagent needs more agents than its spawn tool allows, or wants agents the user can watch and type into."
 ---
 
 # cmux terminal agents
