@@ -223,6 +223,8 @@ const CAPABILITIES: &[&str] = &[
     // A projected folder on the owner's own machine: its stream dial passes
     // `fs_wire::remote_dial_admits` for the owner's Native dial only.
     crate::projection::PROJECTION_CAPABILITY,
+    // An AutoCloud chat's live folder sync (`sync.live`): a data frame, owner's dial only.
+    crate::live_sync::CAPABILITY,
     crate::shell_runs::CAPABILITY,
 ];
 
@@ -251,7 +253,7 @@ impl Mux {
     /// manufacture this authority. Revocation and host policy are read again
     /// on every request, including read/attach/transfer continuation requests.
     pub(super) fn is_native_agent_owner(&self, client: u64) -> bool {
-        let signed_owner = self.control_clients.state.lock().ok().is_some_and(|state| {
+        let signed_owner = self.control_clients().state.lock().ok().is_some_and(|state| {
             state.clients.get(&client).is_some_and(|record| {
                 matches!(record.transport, ClientTransport::Remote)
                     && record.native_vm_kind == Some(Some(VmKind::Owner))
@@ -263,7 +265,7 @@ impl Mux {
     }
 
     pub(super) fn agent_carrier_allowed(&self, client: u64) -> bool {
-        (self.control_clients.is_unix(client) && !self.is_remote_client(client))
+        (self.control_clients().is_unix(client) && !self.is_remote_client(client))
             || self.is_native_agent_owner(client)
     }
 }
@@ -347,7 +349,7 @@ fn handshake(mux: &Arc<Mux>, client: u64, command: &str, fields: Value) -> anyho
     let capabilities = params
         .capabilities
         .map(|caps| caps.into_iter().filter(|cap| CAPABILITIES.contains(&cap.as_str())).collect());
-    mux.control_clients.set_info(client, params.name, params.kind, capabilities)?;
+    mux.control_clients().set_info(client, params.name, params.kind, capabilities)?;
     Ok(json!({}))
 }
 

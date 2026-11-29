@@ -96,8 +96,8 @@ pub(crate) fn trim(v: Value) -> Value {
         "network",
         // AutoCloud enrollment: the placer's enrolled tier (`autocloud_enroll.rs`).
         "autoCloud",
-        // Broken harness sign-ins: placement skips the host for those harnesses
-        // (`placement::sign_in`).
+        // Broken harness sign-ins (`placement::sign_in`) and a missing Claude sign-in for a start
+        // from another machine (`placement::claude_signin_refusal`): placement skips the host.
         "signIn",
     ] {
         if let Some(x) = v.get(key).filter(|x| !x.is_null()) {

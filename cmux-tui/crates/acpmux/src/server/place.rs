@@ -29,8 +29,10 @@ mod hub_health;
 /// `outdated: true` with the `refresh` command that updates it.
 /// `skip`: the machines whose remote chain already refused this one start (`cli/place.rs`
 /// `try_next`), out for the rest of it only. A peer whose chain refused a start lately goes
-/// after the others (`refusing`). `harness` (else this daemon's default harness): a machine whose
-/// sign-in for it is broken (`placement::sign_in`) is not a candidate.
+/// after the others (`refusing`). `harness` (the request's, else its `model`'s or `preset`'s,
+/// else this daemon's default; `placed_harness`): a machine whose sign-in for it is broken
+/// (`placement::sign_in`), or that cannot sign a Claude start in from another machine
+/// (`placement::signed_in`), is not a candidate, in `down` with why.
 pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let work = match params.get("work").and_then(Value::as_str) {
         Some("build") => Work::Build,
@@ -48,6 +50,8 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let registry = crate::placement::load_registry();
     let candidates = skipped(candidates, params.get("skip"), &mut down);
     let harness = placed_harness(hub, params).await;
+    let family = hub.admission_family(harness.as_deref()).await;
+    let candidates = crate::placement::signed_in(candidates, &family, &mut down);
     let mut candidates =
         signed_out(candidates, harness.as_deref(), crate::store::now_ms(), &mut down);
     if off_interactive {
@@ -164,7 +168,7 @@ async fn this_machine(hub: &Hub) -> Candidate {
 
 /// `dispatch --host auto`'s pick (and the host a dispatch on a busy machine suggests): this
 /// machine and every connected peer `dispatch_hosts` keeps, weighed for `work`, without the
-/// ones whose sign-in for `harness` is broken (`signed_out`).
+/// ones that cannot sign `harness` in (`placement::signed_in`, `signed_out`).
 pub(super) async fn pick(hub: &Hub, work: Work, harness: Option<&str>) -> Value {
     let registry = crate::placement::load_registry();
     hub_health::refresh(hub).await;
@@ -173,6 +177,8 @@ pub(super) async fn pick(hub: &Hub, work: Work, harness: Option<&str>) -> Value 
     // a machine only the hub reaches takes none yet.
     let candidates: Vec<Candidate> = candidates.into_iter().filter(|c| !c.via_hub).collect();
     let mut down = Vec::new();
+    let family = hub.admission_family(harness).await;
+    let candidates = crate::placement::signed_in(candidates, &family, &mut down);
     let candidates = signed_out(candidates, harness, crate::store::now_ms(), &mut down);
     let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());
     // The shadow judges only the hosts the pick weighs, not the ones `dispatch_hosts` leaves out.
@@ -367,8 +373,8 @@ pub(super) fn subsession_off_here(
 
 /// The fleet host `pick` places `work` on, off this machine; `None` when it places it here or
 /// finds none (the start then stays here, as before).
-pub(super) async fn fleet_host(hub: &Hub, work: Work) -> Option<String> {
-    fleet_pick(&pick(hub, work).await)
+pub(super) async fn fleet_host(hub: &Hub, work: Work, harness: Option<&str>) -> Option<String> {
+    fleet_pick(&pick(hub, work, harness).await)
 }
 
 fn fleet_pick(v: &Value) -> Option<String> {
@@ -528,6 +534,23 @@ fn chat_target(target: &Value) -> Option<Room> {
 #[cfg(test)]
 #[path = "place_chat_tests.rs"]
 mod place_chat_tests;
+
+/// `dispatch --host auto`: the placement engine's pick for the brief and the harness `params`
+/// names (`pick_for`), `None` for this machine,
+/// or why no host has room.
+pub(super) async fn auto_host(
+    hub: &Hub,
+    brief: &str,
+    params: &Value,
+) -> Result<Option<String>, String> {
+    let v = pick_for(hub, brief, params).await;
+    let why = v.get("why").and_then(Value::as_str).unwrap_or_default().to_owned();
+    match v.get("pick").and_then(Value::as_str) {
+        Some(_) if v.get("local").and_then(Value::as_bool) == Some(true) => Ok(None),
+        Some(name) => Ok(Some(name.to_owned())),
+        None => Err(why),
+    }
+}
 
 #[cfg(test)]
 #[path = "place_tests.rs"]
