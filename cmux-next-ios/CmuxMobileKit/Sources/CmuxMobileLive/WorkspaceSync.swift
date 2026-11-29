@@ -47,7 +47,8 @@ public final class WorkspaceSync {
     @ObservationIgnored private var setupTask: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var updateTask: Task<Void, Never>?
-    @ObservationIgnored private var projection = WorkspaceProjection()
+    /// The projection the current line maps into (tests read it to see who writes to it).
+    @ObservationIgnored private(set) var projection = WorkspaceProjection()
     private struct QueuedEvent {
         var event: DaemonEvent
         var sequence: UInt64?
@@ -73,11 +74,22 @@ public final class WorkspaceSync {
     @ObservationIgnored var nextFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = NextDisplayFrame.schedule
     /// Live publications made (tests: at most one a frame).
     @ObservationIgnored private(set) var publications = 0
-    /// Runs as the daemon line goes, before its last frame goes out (`stopUpdates`): the session
-    /// hands over what it gathered for its own next frame (the chats' asks, `MacSession`).
+    /// Runs as the daemon line goes (`stopUpdates`): the session hands over what it gathered for
+    /// its own next frame (the chats' asks, `MacSession`), for the line to hand on.
     @ObservationIgnored var onLineGoing: (@MainActor () -> Void)?
-    /// The chats' asks being mapped after the line went (`publishAsksAfterTheLine`; tests wait).
-    @ObservationIgnored private var asksAfterTheLine: Task<Void, Never>?
+    /// The last writes of the lines that went, to the projections they left, still running: a
+    /// drain's, a list's or a catch-up's projection call in flight as its line went (cancelled, but
+    /// the call lands), and the mapping of the chats' asks the line handed on (`handOnAsks`). A
+    /// line that takes such a projection back (`bind`, a list answered `unchanged`) waits for them
+    /// first, then reads what the projection holds.
+    @ObservationIgnored private var lineWork: Task<Void, Never>?
+    /// Where a handed-on write is (`handOnAsks`): checked and about to go to the projection actor,
+    /// or landed with its rows not yet out. Tests hold the line that went at either step, as the
+    /// actor hop or a main actor busy with a queued bind would.
+    enum HandOnStep { case checked, written }
+    @ObservationIgnored var onHandOn: (@MainActor (HandOnStep) async -> Void)?
+    /// Runs as a bind's held path is about to wait for the lines that went (tests).
+    @ObservationIgnored var onTakingBack: (@MainActor () -> Void)?
     /// The chats' open asks and titles as the rows map them (`setPending`; tests).
     var chatAsks: (pending: [String: Bool], titles: [String: String]) { (agents.pending, agents.chatTitles) }
     @ObservationIgnored private var initializing = false
@@ -104,8 +116,10 @@ public final class WorkspaceSync {
     /// Title events dropped as repeats (tests).
     @ObservationIgnored private(set) var titleEventsIgnored = 0
     @ObservationIgnored public private(set) var macID = ""
-    /// Counts bound `daemon` channels: names the current connection (a new
-    /// channel, even to the same Mac, is a new one).
+    /// Names who holds the Mac's rows: the current connection (a new channel, even to the same
+    /// Mac, is a new one), or the time since the last one went. It moves as a line goes
+    /// (`stopUpdates`) and as a line binds (`bind`), so a frame or a handed-on write that names it
+    /// (`owns`) runs only while nothing has moved.
     @ObservationIgnored public private(set) var connectionSerial = 0
     @ObservationIgnored private let deviceID: String
     @ObservationIgnored private let deviceName: String
@@ -129,7 +143,6 @@ public final class WorkspaceSync {
         stopUpdates()
         let oldClient = client
         client = nil
-        connectionSerial += 1
         let serial = connectionSerial
         // The activity times stay with the rows they date until the next
         // link's list replaces them: only the title repeats are per link.
@@ -261,6 +274,7 @@ public final class WorkspaceSync {
         let client = prepared.client
         self.client = client
         setupTask = prepared.replies
+        // This line holds the rows from here: nothing the line before handed on runs after this.
         connectionSerial += 1
         let events = client.orderedEvents
         eventTask = Task.detached { [weak self] in
@@ -339,18 +353,27 @@ public final class WorkspaceSync {
                 }
             }
             var next: DaemonTree
-            if let sent = prepared.sentHeld, Self.isUnchanged(snapshot.data), let heldProjection,
-               await heldProjection.known == sent, let current = tree {
-                // The Mac's tree is the one this phone holds: keep it, with this link's agents
-                // and arrangement, instead of reading it again.
-                self.projection = heldProjection
-                let update = try await heldProjection.updateAgents(agents: agents, activity: activity)
-                let rearranged = await heldProjection.rearrange(arrangement)
-                next = rearranged ?? update?.tree ?? current
+            var adopted: DaemonTree?
+            if let sent = prepared.sentHeld, Self.isUnchanged(snapshot.data), let heldProjection, tree != nil {
+                // The Mac's tree is the one this phone holds: take the projection back, as it holds
+                // the rows, with this link's agents and arrangement, instead of reading it again.
+                onTakingBack?()
+                // The lines that went land their last writes to it first (`lineWork`).
+                await lineWork?.value
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)
                     return
                 }
+                adopted = try await heldProjection.adopt(known: sent, agents: agents, activity: activity,
+                                                         arrangement: arrangement)
+                guard self.client === client, !Task.isCancelled else {
+                    await closeFailedClient(client)
+                    return
+                }
+                if adopted != nil { self.projection = heldProjection }
+            }
+            if let adopted {
+                next = adopted
             } else {
                 if prepared.sentHeld != nil, Self.isUnchanged(snapshot.data) {
                     // `unchanged`, but this sync no longer holds that tree: read it whole.
@@ -440,10 +463,24 @@ public final class WorkspaceSync {
         drain()
     }
 
+    /// The line goes (a redial, a link that closes, a setup that failed): the one place that hands
+    /// on what the line had not delivered, under one rule. What goes to this line's consumers goes
+    /// only while no other line holds the Mac's rows (`owns`); nothing of this line writes to a
+    /// projection once another line holds it; and a line that takes the projection back reads it
+    /// only after this line's last writes landed (`lineWork`).
+    /// - The frame's rows, already mapped, go out now, on this line, before its serial moves.
+    /// - The chats' asks the session hands over (`onLineGoing`) that no drain mapped go out next
+    ///   (`handOnAsks`), unless another line binds first: that line's list maps them from the same
+    ///   roster.
+    /// - A drain, a list or a catch-up still in its projection call is cancelled; the call lands.
+    ///   A line that takes this projection back waits for it and reads what the projection holds
+    ///   (`WorkspaceProjection.adopt`), not the tree last published from it.
+    /// - Events still queued are dropped: the next line's list and agent read carry their state.
     private func stopUpdates() {
         onLineGoing?()
-        // The chats' asks no drain mapped yet (`setPending`), published below.
+        // The chats' asks no drain mapped (`setPending`).
         let asksWaiting = pendingChanged
+        addLineWork([updateTask, refreshTask].compactMap { $0 })
         setupTask?.cancel()
         setupTask = nil
         eventTask?.cancel()
@@ -473,28 +510,51 @@ public final class WorkspaceSync {
                 onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
             }
         }
-        if asksWaiting { publishAsksAfterTheLine() }
+        // The line is gone: its frames, and anything that names it, no longer own the rows.
+        connectionSerial += 1
+        if asksWaiting { handOnAsks() }
         initializing = false
         dirty = false
     }
 
-    /// The chats' asks changed (`setPending`) and no drain mapped them before the line went: they
-    /// are mapped on this line's projection and their rows go out, unless a newer bind replaced
-    /// the projection first (its list is built from the same roster, so it shows them). Without
-    /// it, a chat's row missed its Needs you until the next bind's list.
-    private func publishAsksAfterTheLine() {
+    /// The chats' asks the line handed on as it went: mapped on the projection it left and their rows
+    /// published to its consumers, only while no other line has bound since (`owns`): checked as
+    /// the write is sent, and again before the rows go out. A line that binds first maps the asks
+    /// in its own list, from the same roster; one that binds while the write is on its way takes
+    /// the projection back only after it lands (`lineWork`), and reads the asks from what the
+    /// projection holds (`WorkspaceProjection.adopt`).
+    private func handOnAsks() {
         guard tree != nil else { return }
+        let line = connectionSerial
         let projection = projection
-        let agents = agents
-        let activity = activity
-        asksAfterTheLine = Task { [weak self] in
-            let update = try? await projection.updateAgents(agents: agents, activity: activity)
-            guard let self, let update, self.projection === projection, self.client == nil else { return }
+        addLineWork([Task { [weak self] in
+            // Checked as the write is sent, with the roster the line has then: a line that binds
+            // before the write lands on the projection actor takes it back only after (`lineWork`).
+            guard let self, owns(line) else { return }
+            let roster = agents
+            let seen = activity
+            await onHandOn?(.checked)
+            let update = try? await projection.updateAgents(agents: roster, activity: seen)
+            await onHandOn?(.written)
+            guard let update, owns(line) else { return }
             tree = update.tree
             publications += 1
             // Never with the agent flag: the Feed reads that as this connection's agents, and the
             // line it came on is gone.
             onRows?(update.tree, update.changedWorkspaceIDs, false)
+        }])
+    }
+
+    /// Whether the Mac's rows are still `line`'s: no line went and none bound since it was named.
+    private func owns(_ line: Int) -> Bool { connectionSerial == line }
+
+    /// Adds `tasks` to the lines' last writes (`lineWork`).
+    private func addLineWork(_ tasks: [Task<Void, Never>]) {
+        guard !tasks.isEmpty else { return }
+        let earlier = lineWork
+        lineWork = Task {
+            await earlier?.value
+            for task in tasks { await task.value }
         }
     }
 
@@ -518,7 +578,7 @@ public final class WorkspaceSync {
 
     /// Returns once every queued event has been applied to the projection (tests).
     func waitForUpdates() async {
-        await asksAfterTheLine?.value
+        await lineWork?.value
         var awaited: Task<Void, Never>?
         while let task = updateTask ?? refreshTask, task != awaited {
             awaited = task
@@ -682,8 +742,8 @@ public final class WorkspaceSync {
                                                 agentChanged: agentChanged, topology: update.topology)
         let serial = connectionSerial
         nextFrame { [weak self] in
-            guard let self, self.connectionSerial == serial else { return }
-            self.flushPublication()
+            guard let self, owns(serial) else { return }
+            flushPublication()
         }
     }
 
