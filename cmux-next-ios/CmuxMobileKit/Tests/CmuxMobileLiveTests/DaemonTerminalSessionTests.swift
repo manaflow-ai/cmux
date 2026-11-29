@@ -565,15 +565,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     @Test(.timeLimit(.minutes(1))) func manyUnansweredSendsStillGoOut() async throws {
         let daemon = FakeTerminalDaemon()
         daemon.unansweredSends = true
-        let (written, didWrite) = AsyncStream<Void>.makeStream()
-        let link = MockMacLink { service, line in
-            let replies = daemon.respond(service, line)
-            for data in line.split(separator: 0x0A) {
-                if let request = try? JSONSerialization.jsonObject(with: Data(data)) as? [String: Any],
-                   request["cmd"] as? String == "send" { didWrite.yield(()) }
-            }
-            return replies
-        }
+        let link = MockMacLink { service, line in daemon.respond(service, line) }
         let session = DaemonTerminalSession(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
@@ -582,18 +574,24 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         session.inputRequestDeadline = .seconds(120)
         session.tailProbeDelay = .seconds(120)
         session.now = { 1000 }  // detached-input expiration is not under test
+        // The liveness check (unanswered send for 2 s, then a 2 s ping) is wall
+        // clock: on a starved runner 64 round trips outlast it, it closes the
+        // channel, and the loop below waits for a write that never comes.
+        session.livenessSendWait = .seconds(3600)
+        session.livenessQuietWait = .seconds(3600)
         session.start { _ in }
-        defer { session.stop(); didWrite.finish() }
+        defer { session.stop() }
         try await waitUntil { session.isAttached }
         try #require(session.isAttached)
-        var writes = written.makeAsyncIterator()
         let sends = { daemon.recorded.filter { $0["cmd"] as? String == "send" }.count }
         let cap = DaemonTerminalSession.maxInputInFlight
         #expect(cap >= 32)
         for n in 1...cap {
             session.send(Data("x".utf8))
-            let received = await writes.next()
-            try #require(received != nil, "write stream ended: \(session.lastError ?? "none")")
+            // Bounded: a send that is never written fails here with its number, not at the hang guard.
+            let end = ContinuousClock.now + .seconds(30)
+            while sends() < n, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(5)) }
+            try #require(sends() >= n, "send \(n) of \(cap) never written in 30 s: \(session.lastError ?? "no error")")
             try #require(sends() == n)
         }
         // The cap still holds: the next one waits for an answer.
