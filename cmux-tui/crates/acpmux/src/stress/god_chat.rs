@@ -304,7 +304,7 @@ fn costs(bytes: u64) -> Costs {
         );
         let session =
             hub.sessions().into_iter().find(|s| s.id == GOD).expect("the god chat is listed");
-        assert_eq!(session.meta().last_seq, last_seq, "the restart sees the whole log");
+        assert_eq!(session.read_meta(|m| m.last_seq), last_seq, "the restart sees the whole log");
 
         // Open: the first connection attaches as the app does.
         let mut watchers = Vec::new();

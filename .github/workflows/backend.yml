@@ -1583,6 +1583,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
           RUNS_CACHE: ${{ runner.temp }}/staging-runs.json
+          # Read only: a hold with no until:<ISO> is named stale in the issue; it still holds in the gates step.
+          CMUX_NEXT_PRODUCTION_HOLD: ${{ vars.CMUX_NEXT_PRODUCTION_HOLD }}
         # 0 current, 1 stale (the issue pages), 4 unknown (no green evidence; the issue is left alone); any other exit
         # (an error, e.g. a GitHub 5xx past prod-promote.ts's retries) warns and continues so G1-G7 still run.
         run: |
