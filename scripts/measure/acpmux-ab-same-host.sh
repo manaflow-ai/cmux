@@ -32,7 +32,7 @@ for r in $(seq 1 "$rounds"); do
   if (( r % 2 )); then order="A B"; else order="B A"; fi
   for v in $order; do
     echo "AB round=$r variant=$v"
-    bash scripts/measure/acpmux-session-slope-linux.sh acpmux_bin="$out/acpmux-$v" ${rest[@]+"${rest[@]}"} >"$out/run-$v-$r.log" 2>&1 || true
+    bash scripts/measure/acpmux-session-slope-linux.sh acpmux_bin="$out/acpmux-$v" ${rest[@]+${rest[@]+"${rest[@]}"}} >"$out/run-$v-$r.log" 2>&1 || true
     sed -E "s/^(SLOPE(-FIT)?) /\1 [$v r$r] /" "$out/run-$v-$r.log" | grep -E '^SLOPE|error' || true
     sed -n 's/^SLOPE {/{/p' "$out/run-$v-$r.log" | sed "s/^/$v\t$r\t/" >>"$out/rows.tsv"
   done
