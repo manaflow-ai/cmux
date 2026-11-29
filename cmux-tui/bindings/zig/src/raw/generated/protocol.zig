@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208";
+pub const ir_sha256 = "a25be7830048210045a7cd02b8fc77475d065e54d672c41f5d796f478294ebb4";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -63,6 +63,8 @@ pub const AgentRecord = struct {
     agent_session_id: wire.Field([]const u8) = .absent,
     /// The terminal agent's last prompt (at most 200 characters), kept in daemon memory only: never journaled or persisted; null when none since the agent started or the daemon restarted.
     last_prompt: wire.Field([]const u8) = .absent,
+    /// The same prompt whole (at most 4000 characters, whitespace folded), memory only; only in an answer to `list-agents` with `terminal`. cmux Computer Use's bridge checks an agent's `person_asked` words against it.
+    last_prompt_text: wire.Field([]const u8) = .absent,
     session: wire.Nullable([]const u8),
     /// When the agent entered `state` (Unix ms). A report that keeps the state keeps it; after a daemon restart it is the last report's time. Absent from older senders: use `updated_at_ms`.
     since_ms: ?u64 = null,
@@ -7542,6 +7544,7 @@ pub fn journalFrontendEvent(client: anytype, request: JournalFrontendEventReques
 pub const ListAgentsRequest = struct {
     state: wire.Field(AgentState) = .absent,
     surface: wire.Field(Id) = .absent,
+    terminal: wire.Field([]const u8) = .absent,
 };
 
 pub fn listAgents(client: anytype, request: ListAgentsRequest) !wire.Decoded(ListAgentsResult) {

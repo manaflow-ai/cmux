@@ -349,8 +349,8 @@ mod terminal_snapshot;
 use terminal_snapshot::{attach_overflow_json, handle_attach_send_error, report_attach_overflow};
 mod capabilities;
 pub use capabilities::{
-    TAB_CREATE_BROWSER_AFTER_CAPABILITY, TAB_CREATE_TERMINAL_AFTER_CAPABILITY, build_capabilities,
-    static_capabilities,
+    PERMANENT_DOCK_CAPABILITY, PINNED_DOCK_CAPABILITY, TAB_CREATE_BROWSER_AFTER_CAPABILITY,
+    TAB_CREATE_TERMINAL_AFTER_CAPABILITY, build_capabilities, static_capabilities,
 };
 mod daemon_build;
 #[cfg(test)]
@@ -398,17 +398,6 @@ pub const DOCK_COLUMNS_CAPABILITY: &str = "dock-columns-v1";
 /// the transaction of the request that caused it (events.md
 /// `layout-changed`): a frontend patches that one screen.
 pub const LAYOUT_DELTA_CAPABILITY: &str = "layout-delta-v1";
-/// A docked column marked permanent stays docked on its edge for every
-/// client: `set-column-dock` takes `permanent`, and an undock, another edge,
-/// a replacement or a close or move that would remove it answers
-/// `dock-column-permanent`.
-pub const PERMANENT_DOCK_CAPABILITY: &str = "permanent-dock-v1";
-/// A docked column marked pinned (the Home dock) keeps its first tab: no
-/// close, move out or reorder away from the first place, and it takes no
-/// other tab unless its `allow_tabs` is on. `set-column-dock` takes `pinned`;
-/// `column.update` takes `pinned` and `allow_tabs`; refusals answer
-/// `dock-column-pinned`.
-pub const PINNED_DOCK_CAPABILITY: &str = "pinned-dock-v1";
 /// Top and bottom docks: `set-column-dock` and `move-tab-to-column` accept
 /// edges `top` and `bottom`, sent back as `Screen.columns[].dock`.
 pub const EDGE_DOCKS_CAPABILITY: &str = "edge-docks-v1";
@@ -1381,6 +1370,9 @@ enum Command {
         surface: Option<SurfaceId>,
         #[serde(default)]
         state: Option<String>,
+        /// Only this terminal's agent, with `last_prompt_text` (acpmux `person_ask.rs`).
+        #[serde(default)]
+        terminal: Option<String>,
     },
     ReportAgent {
         surface: SurfaceId,

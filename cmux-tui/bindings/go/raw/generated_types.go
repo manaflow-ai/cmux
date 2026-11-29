@@ -332,8 +332,10 @@ type AgentRecord struct {
 	// The harness's own session id that the agent's hooks reported (`claude`, `codex` session ids), checked to `[A-Za-z0-9._:-]` and at most 256 bytes; null when no hook reported one or it isn't portable (a session-less adapter's local token). Hook reports keep `session` for a human label, so clients find a terminal's agent session by this.
 	AgentSessionID Presence[string] `json:"-"`
 	// The terminal agent's last prompt (at most 200 characters), kept in daemon memory only: never journaled or persisted; null when none since the agent started or the daemon restarted.
-	LastPrompt Presence[string]         `json:"-"`
-	Session    RequiredNullable[string] `json:"-"`
+	LastPrompt Presence[string] `json:"-"`
+	// The same prompt whole (at most 4000 characters, whitespace folded), memory only; only in an answer to `list-agents` with `terminal`. cmux Computer Use's bridge checks an agent's `person_asked` words against it.
+	LastPromptText Presence[string]         `json:"-"`
+	Session        RequiredNullable[string] `json:"-"`
 	// When the agent entered `state` (Unix ms). A report that keeps the state keeps it; after a daemon restart it is the last report's time. Absent from older senders: use `updated_at_ms`.
 	SinceMs *uint64     `json:"since_ms,omitempty"`
 	Source  AgentSource `json:"source"`
@@ -392,6 +394,18 @@ func (value AgentRecord) MarshalJSON() ([]byte, error) {
 		}
 		object["last_prompt"] = encodedField
 	}
+	if value.LastPromptText.IsAbsent() {
+		delete(object, "last_prompt_text")
+	} else if value.LastPromptText.IsNull() {
+		object["last_prompt_text"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.LastPromptText.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode AgentRecord.LastPromptText: %w", err)
+		}
+		object["last_prompt_text"] = encodedField
+	}
 	if !value.Session.IsSet() {
 		return nil, fmt.Errorf("encode AgentRecord: required nullable field session is missing")
 	}
@@ -428,6 +442,7 @@ func (value *AgentRecord) UnmarshalJSON(data []byte) error {
 		Agent          Presence[string]            `json:"agent"`
 		AgentSessionID Presence[string]            `json:"agent_session_id"`
 		LastPrompt     Presence[string]            `json:"last_prompt"`
+		LastPromptText Presence[string]            `json:"last_prompt_text"`
 		Session        RequiredNullable[string]    `json:"session"`
 		SinceMs        optionalNonNullJSON[uint64] `json:"since_ms"`
 		Source         *AgentSource                `json:"source"`
@@ -445,6 +460,7 @@ func (value *AgentRecord) UnmarshalJSON(data []byte) error {
 	decoded.Agent = fields.Agent
 	decoded.AgentSessionID = fields.AgentSessionID
 	decoded.LastPrompt = fields.LastPrompt
+	decoded.LastPromptText = fields.LastPromptText
 	if !fields.Session.IsSet() {
 		return fmt.Errorf("decode AgentRecord: required field session is missing")
 	}

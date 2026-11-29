@@ -255,6 +255,14 @@ impl Hub {
         }
         let msg = crate::prompt_provenance::marked(msg, opts.provenance.as_ref());
         self.append_prompt(session, msg, &blocks, opts.display_parts.as_ref());
+        // The person's steer is their latest message, as a turn's prompt is (`turns.rs`): what
+        // Computer Use's ask check reads (`computer_use/person_ask.rs`).
+        super::queue_origin::keep_persons_words(
+            &mut session.meta.lock().unwrap_or_else(|e| e.into_inner()),
+            opts.agent.as_deref(),
+            opts.provenance.as_ref(),
+            &text,
+        );
         let mut accepted = json!({"sessionId": session.id, "promptId": prompt_id, "turnId": turn_id, "queued": false, "state": "steered", "steer": true});
         // Steered in: the sender's prompts still queued under its key are replaced (`supersede.rs`).
         if let Some(key) = opts.supersede.as_deref() {

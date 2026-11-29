@@ -48,7 +48,7 @@ extension DaemonLanePolicy {
         "get-size-state": ["surface"],
         "identify": ["machine_metadata", "restore_progress", "revisions"],
         "ids": ["kind"],
-        "list-agents": ["state", "surface"],
+        "list-agents": ["state", "surface", "terminal"],
         "list-clients": [],
         "list-notifications": ["limit", "stats"],
         "list-personal": [],

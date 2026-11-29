@@ -170,6 +170,28 @@ video of the screen uses the product and not a second screen recorder.
   [--machine M]`, or `record start` and later `record stop --out FILE`. The
   CLI copies the worker's file to `FILE` (through `read` for `--machine`).
 
+## Only when the person asks
+
+Before policy, an agent's call on this computer needs the person's request
+(cmux#67017: a terminal agent listed windows and took a screenshot to
+understand a pasted screenshot, unasked). The tool descriptions say to use
+Computer Use only when the person asks. The bridge (`acpmux
+computer_use/person_ask.rs`, in `Caller::call`) enforces it: every tool but
+`status` and `list_machines` carries `person_asked`, the person's words copied
+from their latest message, and the bridge checks the words against that
+message. A chat reads it from its hub (`_acpmux/info` `personPrompt`: the
+person's own prompts, never another agent's message or a trigger's). A
+terminal agent reads it from the daemon (`list-agents {terminal}`
+`last_prompt_text`, its prompt-submit hook). The words unlock that message
+only; the next message needs new ones. Missing or wrong words are refused
+with `not_asked`, which tells the agent to ask the person. Where no host can
+say (a client cmux did not start), the stated words are taken as given.
+
+Not gated: a cmux Cloud machine's own agents, a call naming `machine`, a call
+another machine relayed, the `cloud_computer` tools, and the `cmux
+computer-use` CLI the person runs. Like every agent-side check, this is no
+sandbox.
+
 ## Policy
 
 One decision function (`policy::decide`) runs for every route: a local agent, the

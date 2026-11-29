@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208" as const;
+export const SDK_IR_SHA256 = "a25be7830048210045a7cd02b8fc77475d065e54d672c41f5d796f478294ebb4" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -5074,6 +5074,16 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
       },
       "last_prompt": {
         "description": "The terminal agent's last prompt (at most 200 characters), kept in daemon memory only: never journaled or persisted; null when none since the agent started or the daemon restarted.",
+        "nullable": true,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "last_prompt_text": {
+        "description": "The same prompt whole (at most 4000 characters, whitespace folded), memory only; only in an answer to `list-agents` with `terminal`. cmux Computer Use's bridge checks an agent's `person_asked` words against it.",
         "nullable": true,
         "presence": "optional",
         "since": 12,
@@ -24975,6 +24985,15 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "ref",
             "name": "Id"
+          }
+        },
+        "terminal": {
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
           }
         }
       },

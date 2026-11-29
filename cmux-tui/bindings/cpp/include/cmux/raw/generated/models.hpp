@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208";
+inline constexpr std::string_view kProtocolIrSha256 = "a25be7830048210045a7cd02b8fc77475d065e54d672c41f5d796f478294ebb4";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -947,6 +947,7 @@ struct AgentRecord {
     Field<std::string> agent{};
     Field<std::string> agent_session_id{};
     Field<std::string> last_prompt{};
+    Field<std::string> last_prompt_text{};
     std::optional<std::string> session{};
     std::optional<std::uint64_t> since_ms{};
     AgentSource source{};
@@ -3850,6 +3851,7 @@ struct LayoutUndoResult {
 struct ListAgentsRequest {
     Field<AgentState> state{};
     Field<Id> surface{};
+    Field<std::string> terminal{};
     friend bool operator==(const ListAgentsRequest&, const ListAgentsRequest&) = default;
 };
 

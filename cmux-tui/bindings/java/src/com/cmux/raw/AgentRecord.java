@@ -17,6 +17,8 @@ public final class AgentRecord implements WireValue {
     private final Field<String> agentSessionId;
     /** The terminal agent's last prompt (at most 200 characters), kept in daemon memory only: never journaled or persisted; null when none since the agent started or the daemon restarted. */
     private final Field<String> lastPrompt;
+    /** The same prompt whole (at most 4000 characters, whitespace folded), memory only; only in an answer to `list-agents` with `terminal`. cmux Computer Use's bridge checks an agent's `person_asked` words against it. */
+    private final Field<String> lastPromptText;
     private final String session;
     /** When the agent entered `state` (Unix ms). A report that keeps the state keeps it; after a daemon restart it is the last report's time. Absent from older senders: use `updated_at_ms`. */
     private final Field<UInt64> sinceMs;
@@ -33,6 +35,7 @@ public final class AgentRecord implements WireValue {
         this.agent = builder.agent;
         this.agentSessionId = builder.agentSessionId;
         this.lastPrompt = builder.lastPrompt;
+        this.lastPromptText = builder.lastPromptText;
         if (!builder.sessionSet) throw new IllegalArgumentException("session is required");
         this.session = builder.session;
         this.sinceMs = builder.sinceMs;
@@ -53,6 +56,7 @@ public final class AgentRecord implements WireValue {
     public Field<String> agent() { return agent; }
     public Field<String> agentSessionId() { return agentSessionId; }
     public Field<String> lastPrompt() { return lastPrompt; }
+    public Field<String> lastPromptText() { return lastPromptText; }
     public String session() { return session; }
     public Field<UInt64> sinceMs() { return sinceMs; }
     public AgentSource source() { return source; }
@@ -76,6 +80,10 @@ public final class AgentRecord implements WireValue {
         Object rawLastPrompt = Wire.optional(object, "last_prompt");
         if (!Wire.isMissing(rawLastPrompt)) {
             builder.lastPrompt(rawLastPrompt == null ? null : Wire.string(rawLastPrompt, "AgentRecord.last_prompt"));
+        }
+        Object rawLastPromptText = Wire.optional(object, "last_prompt_text");
+        if (!Wire.isMissing(rawLastPromptText)) {
+            builder.lastPromptText(rawLastPromptText == null ? null : Wire.string(rawLastPromptText, "AgentRecord.last_prompt_text"));
         }
         Object rawSession = Wire.required(object, "session");
         builder.session(rawSession == null ? null : Wire.string(rawSession, "AgentRecord.session"));
@@ -108,6 +116,7 @@ public final class AgentRecord implements WireValue {
         Wire.put(object, "agent", agent);
         Wire.put(object, "agent_session_id", agentSessionId);
         Wire.put(object, "last_prompt", lastPrompt);
+        Wire.put(object, "last_prompt_text", lastPromptText);
         Wire.put(object, "session", session);
         Wire.put(object, "since_ms", sinceMs);
         Wire.put(object, "source", source);
@@ -122,11 +131,11 @@ public final class AgentRecord implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof AgentRecord that)) return false;
-        return Objects.equals(agent, that.agent) && Objects.equals(agentSessionId, that.agentSessionId) && Objects.equals(lastPrompt, that.lastPrompt) && Objects.equals(session, that.session) && Objects.equals(sinceMs, that.sinceMs) && Objects.equals(source, that.source) && Objects.equals(state, that.state) && Objects.equals(status, that.status) && Objects.equals(surface, that.surface) && Objects.equals(terminalId, that.terminalId) && Objects.equals(updatedAtMs, that.updatedAtMs);
+        return Objects.equals(agent, that.agent) && Objects.equals(agentSessionId, that.agentSessionId) && Objects.equals(lastPrompt, that.lastPrompt) && Objects.equals(lastPromptText, that.lastPromptText) && Objects.equals(session, that.session) && Objects.equals(sinceMs, that.sinceMs) && Objects.equals(source, that.source) && Objects.equals(state, that.state) && Objects.equals(status, that.status) && Objects.equals(surface, that.surface) && Objects.equals(terminalId, that.terminalId) && Objects.equals(updatedAtMs, that.updatedAtMs);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(agent, agentSessionId, lastPrompt, session, sinceMs, source, state, status, surface, terminalId, updatedAtMs); }
+    public int hashCode() { return Objects.hash(agent, agentSessionId, lastPrompt, lastPromptText, session, sinceMs, source, state, status, surface, terminalId, updatedAtMs); }
 
     @Override
     public String toString() { return "AgentRecord" + toWire(); }
@@ -135,6 +144,7 @@ public final class AgentRecord implements WireValue {
         private Field<String> agent = Field.omitted();
         private Field<String> agentSessionId = Field.omitted();
         private Field<String> lastPrompt = Field.omitted();
+        private Field<String> lastPromptText = Field.omitted();
         private String session;
         private boolean sessionSet;
         private Field<UInt64> sinceMs = Field.omitted();
@@ -159,6 +169,10 @@ public final class AgentRecord implements WireValue {
         }
         public Builder lastPrompt(String value) {
             this.lastPrompt = Field.ofNullable(value);
+            return this;
+        }
+        public Builder lastPromptText(String value) {
+            this.lastPromptText = Field.ofNullable(value);
             return this;
         }
         public Builder session(String value) {

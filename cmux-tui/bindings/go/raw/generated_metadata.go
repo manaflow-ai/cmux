@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208"
+	SDKIRSHA256        = "a25be7830048210045a7cd02b8fc77475d065e54d672c41f5d796f478294ebb4"
 )
 
 type Authority string

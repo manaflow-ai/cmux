@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'd9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208'
+IR_SHA256 = 'a25be7830048210045a7cd02b8fc77475d065e54d672c41f5d796f478294ebb4'
 
 
 @dataclass(frozen=True)
@@ -1904,6 +1904,7 @@ COMMANDS = {
         {
             'state': CommandFieldMetadata(None, None),
             'surface': CommandFieldMetadata(None, None),
+            'terminal': CommandFieldMetadata(None, None),
         },
     ),
     'list-bookmarks': CommandMetadata(

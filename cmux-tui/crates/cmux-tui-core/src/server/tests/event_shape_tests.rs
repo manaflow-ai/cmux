@@ -189,6 +189,40 @@ fn list_agents_and_agent_changed_carry_the_hook_session_id() {
     assert_eq!(changed["surface"], agents[0]["surface"], "{changed}");
 }
 
+/// cmux#67017: `list-agents` with `terminal` lists only that terminal's agent, with its last
+/// prompt whole and whitespace folded (`last_prompt_text`), which the Computer Use bridge checks
+/// an agent's `person_asked` words against; a full list never carries the whole text.
+#[test]
+fn list_agents_for_one_terminal_carries_its_last_prompt_whole() {
+    let mux = Mux::new_for_test("agent-last-prompt-text", SurfaceOptions::default());
+    let surface = mux.new_workspace(None, None).unwrap();
+    let terminal_id = surface.terminal_public_id().cloned().unwrap();
+    let hook = crate::agent_hooks::agent_hook_journal_ingress(
+        "claude",
+        "SessionStart",
+        Some(&terminal_id.to_string()),
+        json!({"session_id":"claude-session-prompt"}),
+    )
+    .unwrap();
+    mux.append_journal_ingress(&hook, "test", "hook-prompt-1").unwrap();
+    assert!(mux.settle_agent_roster_for_test(), "the agent roster's owner settles");
+    let long = format!("{} please take a screenshot of Notes", "context ".repeat(60));
+    let _ = mux.note_agent_prompt(&terminal_id, &format!("{long}\n\n  thanks"));
+
+    let one = cmd_frontend::list_agents_of(&mux, None, None, Some(terminal_id.as_str())).unwrap();
+    let agents = one["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 1, "{one}");
+    let whole = agents[0]["last_prompt_text"].as_str().unwrap();
+    assert!(whole.ends_with("please take a screenshot of Notes thanks"), "{whole}");
+    // The hover card's line stays cut.
+    assert!(agents[0]["last_prompt"].as_str().unwrap().chars().count() <= 200, "{one}");
+
+    let all = cmd_frontend::list_agents(&mux, None, None).unwrap();
+    assert!(all["agents"][0].get("last_prompt_text").is_none(), "{all}");
+    let none = cmd_frontend::list_agents_of(&mux, None, None, Some("term_missing")).unwrap();
+    assert_eq!(none["agents"], json!([]), "{none}");
+}
+
 /// Done-until-seen: a finished turn lists as `status: done` (the roster
 /// `state` stays `idle`) until a frontend acknowledges the tab; reading the
 /// list again does not clear it, and the next turn is `working` again.

@@ -58,8 +58,9 @@ fn bridge(session: &str) -> Arc<Bridge> {
             let named = var(LABEL_ENV);
             let label_named = named.is_some();
             let label = named.unwrap_or_else(|| "An agent".to_owned());
-            let caller =
-                Caller::new(daemon, session.to_owned(), label).with_workspace(var(WORKSPACE_ENV));
+            let caller = Caller::new(daemon, session.to_owned(), label)
+                .with_workspace(var(WORKSPACE_ENV))
+                .with_person_ask();
             Arc::new(Bridge {
                 caller: Arc::new(caller),
                 defer: AtomicBool::new(false),

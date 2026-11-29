@@ -145,6 +145,9 @@ struct FakeDaemon {
     workspace_reads: Arc<AtomicUsize>,
     /// How many more `not_running` asks answer "no socket" (`usize::MAX`: always).
     missing: Arc<AtomicUsize>,
+    /// The person's latest prompt the host answers, and how many times it was read.
+    prompt: Arc<Mutex<super::super::person_ask::PersonPrompt>>,
+    prompt_reads: Arc<AtomicUsize>,
 }
 
 impl FakeDaemon {
@@ -155,6 +158,8 @@ impl FakeDaemon {
             remote: Arc::default(),
             workspace_reads: Arc::default(),
             missing: Arc::default(),
+            prompt: Arc::new(Mutex::new(super::super::person_ask::PersonPrompt::Unknown)),
+            prompt_reads: Arc::default(),
         }
     }
 
@@ -189,6 +194,11 @@ impl Daemon for FakeDaemon {
             self.missing.store(left - 1, Ordering::SeqCst);
         }
         Some("cmux NIGHTLY is not running on this Mac (no socket at /tmp/x.sock)".into())
+    }
+    fn person_prompt(&self, session: &str) -> super::super::person_ask::PersonPrompt {
+        assert_eq!(session, "s-1");
+        self.prompt_reads.fetch_add(1, Ordering::SeqCst);
+        self.prompt.lock().unwrap().clone()
     }
     fn workspace_name(&self, id: &str) -> Option<String> {
         self.workspace_reads.fetch_add(1, Ordering::SeqCst);
@@ -684,4 +694,86 @@ fn a_socket_that_exists_is_retried_for_the_budget_as_before() {
     let why = not_running_message(None, &[gone.as_path()]).unwrap();
     assert!(why.starts_with("the cmux app is not running"), "{why}");
     assert!(why.contains(&gone.display().to_string()), "{why}");
+}
+
+/// cmux#67017: an agent's call on this computer runs only with the person's words that ask for
+/// it, found in their latest prompt; the words never reach the worker; a new prompt of theirs
+/// needs new words; `status` and calls naming another machine need none.
+#[test]
+fn an_agents_call_on_this_computer_needs_the_persons_words_from_their_latest_prompt() {
+    use super::super::person_ask::{NOT_ASKED, PersonPrompt};
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::Answer, Arc::default());
+    let daemon = FakeDaemon::new(vec![Ok(worker.ready())]);
+    let prompt = daemon.prompt.clone();
+    let reads = daemon.prompt_reads.clone();
+    let caller = caller(daemon).with_person_ask_anywhere();
+    let refused = |out: Outcome| match out {
+        Outcome::Failed { code, message } if code == NOT_ASKED => message,
+        other => panic!("{other:?}"),
+    };
+    // The issue: the person pasted a screenshot and asked about it.
+    *prompt.lock().unwrap() =
+        PersonPrompt::Known(Some("what is wrong in this screenshot? [image]".into()));
+    let message = refused(caller.call("list_windows", &json!({}), "c1"));
+    assert!(message.contains("only when the person asks"), "{message}");
+    assert!(message.contains("person_asked"), "{message}");
+    let message = refused(caller.call(
+        "screenshot",
+        &json!({"person_asked": "take a screenshot of my screen"}),
+        "c2",
+    ));
+    assert!(message.contains("is not in the person's latest message"), "{message}");
+    assert!(worker.seen.lock().unwrap().is_empty(), "nothing reached the worker");
+    // `status` and another machine need no request.
+    assert!(matches!(caller.call("status", &json!({}), "c3"), Outcome::Output(_)));
+    assert!(matches!(
+        caller.call("screenshot", &json!({"machine": "studio"}), "c4"),
+        Outcome::Output(_)
+    ));
+    // The person asks: their words unlock that prompt, and leave the arguments.
+    *prompt.lock().unwrap() =
+        PersonPrompt::Known(Some("Open Notes and\nwrite \"milk\" in a new note, please.".into()));
+    let out = caller.call(
+        "list_windows",
+        &json!({"app_id": "com.apple.Notes", "person_asked": "open notes and write milk"}),
+        "c5",
+    );
+    assert!(matches!(out, Outcome::Output(_)), "{out:?}");
+    assert!(matches!(caller.call("click", &json!({"x": 1}), "c6"), Outcome::Output(_)));
+    let seen = worker.seen.lock().unwrap().clone();
+    let calls: Vec<&Value> = seen.iter().filter(|s| s["name"] != "status").collect();
+    assert_eq!(calls[0]["arguments"], json!({"app_id": "com.apple.Notes"}));
+    assert_eq!(calls[1]["arguments"], json!({"x": 1}));
+    // A new message of the person's needs its own request.
+    *prompt.lock().unwrap() = PersonPrompt::Known(Some("thanks! now explain the diff".into()));
+    let message = refused(caller.call("screenshot", &json!({}), "c7"));
+    assert!(message.contains("new message"), "{message}");
+    // No prompt of the person's (only another agent's messages): refused even with words.
+    *prompt.lock().unwrap() = PersonPrompt::Known(None);
+    let message =
+        refused(caller.call("screenshot", &json!({"person_asked": "take a screenshot"}), "c8"));
+    assert!(message.contains("no message"), "{message}");
+    assert!(reads.load(Ordering::SeqCst) >= 4);
+}
+
+/// Where no host can say what the person wrote, the agent still has to name their request; the
+/// person's own CLI (no ask check) and a relayed call never need one, and lose the argument.
+#[test]
+fn without_a_known_prompt_the_words_are_taken_and_the_cli_is_never_asked() {
+    use super::super::person_ask::NOT_ASKED;
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::Answer, Arc::default());
+    let caller = caller(FakeDaemon::new(vec![Ok(worker.ready())])).with_person_ask_anywhere();
+    let out = caller.call("screenshot", &json!({}), "u1");
+    assert!(matches!(out, Outcome::Failed { ref code, .. } if code == NOT_ASKED), "{out:?}");
+    let out = caller.call("screenshot", &json!({"person_asked": "look at my screen"}), "u2");
+    assert!(matches!(out, Outcome::Output(_)), "{out:?}");
+    assert!(matches!(caller.call("screenshot", &json!({}), "u3"), Outcome::Output(_)));
+    let cli =
+        super::Caller::new(FakeDaemon::new(vec![Ok(worker.ready())]), "s-1".into(), "cmux".into());
+    let out = cli.call("screenshot", &json!({"person_asked": "x"}), "u4");
+    assert!(matches!(out, Outcome::Output(_)), "{out:?}");
+    let seen = worker.seen.lock().unwrap().clone();
+    assert!(seen.iter().all(|s| s["arguments"].get("person_asked").is_none()), "{seen:?}");
 }

@@ -173,10 +173,23 @@ pub(super) fn record_notification_delivery(
     )
 }
 
+#[cfg(test)]
 pub(super) fn list_agents(
     mux: &Arc<Mux>,
     surface: Option<SurfaceId>,
     state: Option<String>,
+) -> anyhow::Result<Value> {
+    list_agents_of(mux, surface, state, None)
+}
+
+/// `list-agents`; with `terminal`, only that terminal's agent, its row carrying the last prompt
+/// whole and whitespace folded (`last_prompt_text`, memory only like `last_prompt`): one row, so
+/// the whole text never rides a full list.
+pub(super) fn list_agents_of(
+    mux: &Arc<Mux>,
+    surface: Option<SurfaceId>,
+    state: Option<String>,
+    terminal: Option<&str>,
 ) -> anyhow::Result<Value> {
     if let Some(surface) = surface {
         get_surface(mux, surface)?;
@@ -188,7 +201,19 @@ pub(super) fn list_agents(
     let agents = mux
         .list_agents(surface, state)
         .iter()
-        .map(|record| agent_json(record, mux.agent_status(record)))
+        .filter(|record| terminal.is_none_or(|id| record.terminal_id.as_str() == id))
+        .map(|record| {
+            let mut row = agent_json(record, mux.agent_status(record));
+            if terminal.is_some()
+                && let Some(fields) = row.as_object_mut()
+            {
+                let whole = mux
+                    .agent_feed_prompt(&record.terminal_id)
+                    .map(|prompt| prompt.split_whitespace().collect::<Vec<_>>().join(" "));
+                fields.insert("last_prompt_text".to_owned(), json!(whole));
+            }
+            row
+        })
         .collect::<Vec<_>>();
     Ok(json!({ "agents": agents }))
 }

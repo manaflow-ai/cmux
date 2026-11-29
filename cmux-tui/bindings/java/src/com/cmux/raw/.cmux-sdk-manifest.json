@@ -67,8 +67,8 @@
     },
     {
       "path": "AgentRecord.java",
-      "sha256": "260ee7b7995ccbe61a36b594713e4e198a540c2db67e1fa438abf31e613bba5f",
-      "size": 10110
+      "sha256": "cf7f56048b4f40dbc9d1064478816879e8b60b2be9e62d2b958e1f6db6b302ff",
+      "size": 11121
     },
     {
       "path": "AgentReportSource.java",
@@ -1852,8 +1852,8 @@
     },
     {
       "path": "ListAgentsRequest.java",
-      "sha256": "8798571419ab03ce29101cb3bb786344dd3ec7f195c3cea91a27f211ada620c4",
-      "size": 2585
+      "sha256": "aa24fbc7f82005a83e890f8e52b59ba7784ead05fe6b5b30cecee8364de29c74",
+      "size": 3254
     },
     {
       "path": "ListAgentsResult.java",
@@ -2367,7 +2367,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "67ff27041efe6bd19881bf8036ea374f140be37a33ceb4614ab9f0811bacdfef",
+      "sha256": "51a9a92c9410ced2e7441a3f5bad7e3e7d9fb6775fde8afe52586abaa06365b8",
       "size": 8753
     },
     {
@@ -3972,7 +3972,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208",
+  "ir_sha256": "a25be7830048210045a7cd02b8fc77475d065e54d672c41f5d796f478294ebb4",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

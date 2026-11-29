@@ -10600,6 +10600,7 @@ Params:
 | --- | --- | --- | --- |
 | `surface` | `IdRef` | default null | Optional surface filter |
 | `state` | `string` | default null | Optional state filter |
+| `terminal` | `string` | default null | Optional terminal filter (public id, `term_…`): only its agent, with `last_prompt_text` |
 
 Result:
 
@@ -10616,7 +10617,8 @@ object{
     agent_session_id?: string|null,
     updated_at_ms: uint64,
     since_ms?: uint64,
-    last_prompt?: string|null
+    last_prompt?: string|null,
+    last_prompt_text?: string|null
   }>
 }
 ```
@@ -10635,6 +10637,12 @@ agent session (a `cmux://agent` link) by this id.
 hook helper sends beside a turn-start event (`session.journal.append` `live_prompt`).
 The daemon keeps it in memory only: it is never journaled, persisted or logged, and a
 daemon restart, a closed terminal or an ended agent session forgets it.
+
+With `terminal`, the answer holds only that terminal's agent, and its row carries
+`last_prompt_text`: the same prompt whole (at most 4000 characters, whitespace folded),
+memory only like `last_prompt`. cmux Computer Use's agent bridge checks the words an
+agent says the person asked with against it (acpmux `computer_use/person_ask.rs`). A full
+list never carries it.
 
 A finished or failed turn's last agent message rides the same way (`live_reply`), as do
 the error text of a failed tool or turn and, for `live_prompt`, the whole prompt: the hook

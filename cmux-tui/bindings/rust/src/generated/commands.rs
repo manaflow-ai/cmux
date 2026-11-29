@@ -2183,6 +2183,8 @@ pub struct ListAgentsRequest {
     pub state: Optional<T::AgentState>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub surface: Optional<T::Id>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal: Optional<String>,
 }
 
 #[rustfmt::skip]

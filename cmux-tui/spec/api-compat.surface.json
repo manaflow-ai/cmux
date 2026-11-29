@@ -16009,6 +16009,10 @@
       "/surface": {
         "ty": "uint64",
         "nullable": true
+      },
+      "/terminal": {
+        "ty": "string",
+        "nullable": true
       }
     },
     "request:list-bookmarks": {
@@ -24195,6 +24199,10 @@
         "nullable": true
       },
       "/data/agents/*/last_prompt": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/agents/*/last_prompt_text": {
         "ty": "string",
         "nullable": true
       },

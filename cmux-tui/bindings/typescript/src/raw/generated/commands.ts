@@ -1512,6 +1512,7 @@ export interface ListAgentsRequest extends CmuxRequestBase {
   cmd: "list-agents";
   "state"?: (T.AgentState) | null;
   "surface"?: (T.Id) | null;
+  "terminal"?: (string) | null;
 }
 
 /** Protocol v12; authority: control. */
