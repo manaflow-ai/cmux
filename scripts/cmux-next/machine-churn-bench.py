@@ -90,7 +90,8 @@ def phase(app, bench, name: str, seconds: float, flips_per_second: float, sample
         count = int(owed)
         owed -= count
         if count:
-            app.call("debug.machine_churn", {"flip": count})
+            app.call("debug.machine_churn", {"flip": count, "from": phase.next})
+            phase.next += count
             flips += count
         time.sleep(step)
     spans = app.call("debug.machine_churn", {"spans": True})
@@ -113,6 +114,9 @@ def phase(app, bench, name: str, seconds: float, flips_per_second: float, sample
             sampler.kill()
     print(f"machine-churn: {name}: " + json.dumps(result), flush=True)
     return result
+
+
+phase.next = 0  # the next fixture machine to flip, across phases
 
 
 def run(opts) -> dict:

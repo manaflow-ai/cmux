@@ -5,6 +5,8 @@ public import Foundation
 /// drops and comes back. Leo's NIGHTLY of 2026-11-29 listed 649 machines whose links restarted a few times a minute
 /// ("cmux is chugging rn and has been for the past few hours"); each restart is one change of one machine's store.
 /// A fixture machine's store holds one workspace on one terminal and flips between connected and a failed link.
+/// The call: `machines` adds that many fixture SSH machines, `flip` flips that many links in turn from fixture machine
+/// `from`, and `spans` answers the sidebar rows passes (`sidebar.pass`) and their main-thread ms since the last read.
 @MainActor
 public enum DaemonChurnFixture {
     /// Seeds `store` as fixture machine `index`: its tree, its handshake and a connected link.
