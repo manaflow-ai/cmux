@@ -103,6 +103,15 @@ export const CloudMachine = Schema.Struct({
   /** When the machine last started running (a start or a bind); null unless it is running. Clients show rate x time running as "about $X so far". */
   running_since: Schema.optionalKey(Schema.NullOr(Millis)),
   /**
+   * Seconds this machine has run in the current usage period (the UTC month that `cloud.plan.get` usage.period_end
+   * closes), as the platform's VM-hours meter counts it (cmux-platform domain/Meter.ts: a bound machine's `running`
+   * stretches, by the millisecond, the open stretch counted up to the read). Its sum over a team's machines is
+   * usage.vm_hours_used x 3600. Null when the meter cannot say (the month began before the meter did, or a running
+   * machine has no open stretch); absent from an older server. Clients show it as "N min this month" and must not
+   * read null or absent as 0.
+   */
+  running_seconds_period: Schema.optionalKey(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))),
+  /**
    * The machine serves link service `desktop` (its agent display as cmux.rd/1): a Native machine whose daemon
    * advertises CLOUD_DESKTOP_CAPABILITY in its bind or status report. Clients offer Open Desktop's `rd` viewer on
    * it; the link_token mint stays the authority (the creator only). Absent from an older server: no desktop.
