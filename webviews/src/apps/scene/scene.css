@@ -132,11 +132,6 @@
   display: flex;
   align-items: center;
 }
-
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): an icon read 1.93:1, #838383 on #784d1a. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cmux-app-scene-icon {
-  color: var(--ui-picture-ink);
-}
 .cmux-app-scene-text {
   display: block;
   overflow-wrap: anywhere;

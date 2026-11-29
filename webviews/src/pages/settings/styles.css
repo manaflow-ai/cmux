@@ -571,13 +571,6 @@ mark {
   outline: none;
 }
 
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a field's chevron read under 3:1 on the busy picture; it lays the kit field's underlay under its fill. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .field:not(.ui-input, .ui-glass *) {
-  background:
-    linear-gradient(var(--input-bg), var(--input-bg)),
-    var(--ui-input-glass-underlay);
-}
-
 .field:not(.ui-input):focus-visible {
   border-color: var(--border-strong);
   box-shadow: 0 0 0 2px var(--accent-soft);
