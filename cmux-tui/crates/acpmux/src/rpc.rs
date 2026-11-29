@@ -397,6 +397,11 @@ impl Message {
 /// `_acpmux/status` with this `true` answers only the listing's counts and peers
 /// (`Hub::list_counts`); a daemon before it ignores it and sends the full status.
 pub const LIST_COUNTS: &str = "listCounts";
+/// `_acpmux/status` with this `true` answers only the fields the cmux app reads
+/// (`Hub::app_status`): no peers, host, disk or agent reads. The app asks it about 40 times a
+/// minute; the full status is 1.4 MB beside 300 peers. A daemon before it ignores it and sends
+/// the full status, which holds the same fields.
+pub const APP_FIELDS: &str = "appFields";
 
 pub mod method {
     pub const INITIALIZE: &str = "initialize";

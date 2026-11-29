@@ -328,6 +328,61 @@ async fn list_counts_are_the_full_statuss_counts_and_nothing_else() {
     assert!(other.unwrap().get("stuckSessions").is_some());
 }
 
+/// `_acpmux/status` with `appFields` (the read the cmux app makes about 40 times a minute)
+/// answers exactly the fields its `AcpmuxStatus` reads, each as the full status gives it, and
+/// none of the peers, host, disk or agent reads. Prints both replies' bytes and p95 time in one
+/// harness: the before and after of the change.
+#[tokio::test]
+async fn app_fields_are_the_full_statuss_fields_and_nothing_else() {
+    let hub = memory_hub();
+    for n in 0..50 {
+        session(&hub, n, if n % 5 == 0 { "closed" } else { "idle" });
+    }
+    let (full, _) = call(&hub, method::MUX_STATUS, json!({})).await;
+    let full = full.unwrap();
+    let (app, _) = call(&hub, method::MUX_STATUS, json!({"appFields": true})).await;
+    let app = app.unwrap();
+    let fields = [
+        "build",
+        "capabilities",
+        "pid",
+        "home",
+        "store",
+        "agentLaunch",
+        "agentHosts",
+        "webUrl",
+        "chiefMuxHome",
+    ];
+    let keys: Vec<&str> = app.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys.len(), fields.len(), "{app}");
+    for key in fields {
+        assert_eq!(app[key], full[key], "{key}");
+    }
+    assert!(app.get("peers").is_none() && app.get("host_pressure").is_none());
+    // Anything but `true` is the full status.
+    let (other, _) = call(&hub, method::MUX_STATUS, json!({"appFields": false})).await;
+    assert!(other.unwrap().get("peers").is_some());
+    let mut times = [Vec::new(), Vec::new()];
+    for _ in 0..40 {
+        for (i, params) in [json!({}), json!({"appFields": true})].into_iter().enumerate() {
+            let at = Instant::now();
+            let (reply, _) = call(&hub, method::MUX_STATUS, params).await;
+            let _ = serde_json::to_vec(&reply.unwrap()).unwrap();
+            times[i].push(at.elapsed().as_micros());
+        }
+    }
+    let p95 = |v: &mut Vec<u128>| {
+        v.sort_unstable();
+        v[v.len() * 95 / 100]
+    };
+    let (full_us, app_us) = (p95(&mut times[0]), p95(&mut times[1]));
+    println!(
+        "status-app-fields: full {} B p95 {full_us} us; appFields {} B p95 {app_us} us",
+        serde_json::to_vec(&full).unwrap().len(),
+        serde_json::to_vec(&app).unwrap().len(),
+    );
+}
+
 /// A hub with a hundred live chats, and `closed` closed ones beside them: the hundred's keys.
 fn batch_hub(closed: usize) -> (Arc<Hub>, Vec<String>) {
     let hub = memory_hub();

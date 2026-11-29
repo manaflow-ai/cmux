@@ -1271,6 +1271,25 @@ impl Hub {
         })
     }
 
+    /// `_acpmux/status` `appFields`: the fields the cmux app's `AcpmuxStatus` reads, each the
+    /// same value the full status gives it. Nothing awaited but the config read: no peers (747 KB
+    /// of a 1.4 MB status beside 300 peers), host pressure, disk or agent reads, which the app
+    /// polled about 40 times a minute and threw away.
+    pub async fn app_status(&self) -> Value {
+        let cfg = self.config.read().await;
+        json!({
+            "build": build(),
+            "capabilities": crate::capabilities::ids(),
+            "pid": std::process::id(),
+            "home": crate::config::home(),
+            "store": cfg.store,
+            "agentLaunch": crate::launch_policy::status_word(),
+            "agentHosts": self.agent_hosts_enabled(),
+            "webUrl": web_url(&cfg),
+            "chiefMuxHome": crate::config::chief_builtins::Context::current().chief_home,
+        })
+    }
+
     pub async fn status(&self) -> Value {
         let loading = !self.store_loaded() || !self.startup_complete();
         let low = self
