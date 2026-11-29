@@ -1687,47 +1687,6 @@ class SetupTest(unittest.TestCase):
         self.assertTrue(step.remote)
         self.assertFalse(step.alone)
 
-    def test_a_step_that_times_out_beside_others_runs_again_alone(self) -> None:
-        # webviews-typecheck ran past its 360 s beside six steps and passed on a rerun (jobs 141297814681,
-        # 141217465638, 141123081239): the first try takes too long while a neighbour runs, the second, alone, passes.
-        with tempfile.TemporaryDirectory() as tmp:
-            body = (f'[step.slow]\njob = "linux"\ntimeout = 1\n'
-                    f'run = "if test -e {tmp}/tried; then echo second; else touch {tmp}/tried; sleep 5; fi"\n'
-                    f'[step.other]\njob = "linux"\nrun = "sleep 0.2"\n')
-            code, out = self.run_job(table(body), "linux", workers=2)
-        self.assertEqual(code, 0, out)
-        self.assertIn("step slow ran past its 1 s beside other steps, then passed alone", out)
-        self.assertIn("second", out)
-        self.assertNotIn("::error", out)
-
-    def test_a_step_that_times_out_alone_too_is_red(self) -> None:
-        body = ('[step.slow]\njob = "linux"\ntimeout = 1\nrun = "sleep 5"\n'
-                '[step.other]\njob = "linux"\nrun = "true"\n')
-        start = time.monotonic()
-        code, out = self.run_job(table(body), "linux", workers=2)
-        self.assertEqual(code, 1, out)
-        self.assertLess(time.monotonic() - start, 30, out)
-        self.assertEqual(out.count("::group::slow"), 2, out)
-        self.assertIn("::error title=slow::step slow ran past its 1 s", out)
-
-    def test_a_contended_timeout_does_not_run_again_once_a_step_failed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            body = (f'[step.slow]\njob = "linux"\ntimeout = 1\nrun = "echo x >> {tmp}/runs; sleep 5"\n'
-                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
-            code, out = self.run_job(table(body), "linux", workers=2)
-            self.assertEqual(code, 1, out)
-            self.assertEqual(Path(tmp, "runs").read_text().split(), ["x"], out)
-
-    def test_contended_retries_run_at_most_the_cap(self) -> None:
-        t = table("".join(f'[step.s{i}]\njob = "linux"\nrun = "true"\n' for i in range(4)))
-        results = [ci_steps.Result(t.steps[f"s{i}"], None, 1.0, "") for i in range(4)]
-        ran = []
-        got = ci_steps.contended_retries(results, lambda s: ran.append(s.name) or ci_steps.Result(s, 0, 0.1, ""),
-                                         io.StringIO())
-        self.assertEqual(ran, ["s0", "s1"][:ci_steps.CONTENDED_RETRY_MAX])
-        self.assertEqual([r.code for r in got], [0] * ci_steps.CONTENDED_RETRY_MAX
-                         + [None] * (4 - ci_steps.CONTENDED_RETRY_MAX))
-
     def test_an_alone_step_is_skipped_once_a_blocking_step_failed(self) -> None:
         # The job is red already and its re-run runs every step: a 15 to 65 minute alone step would only
         # spend the machine (4 of 30 long red linux jobs on 11-24, 16% of their time).
@@ -2576,8 +2535,6 @@ class PipelineTest(unittest.TestCase):
         shared = [s for s in linux if not s.alone and not s.remote]
         waves = (-(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
                  + sum(s.timeout for s in linux if s.alone))
-        # A contended timeout runs again alone: the CONTENDED_RETRY_MAX longest shared steps, once more each.
-        waves += sum(sorted((s.timeout for s in shared), reverse=True)[:ci_steps.CONTENDED_RETRY_MAX])
         need = ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT + max(
             [waves] + [s.timeout for s in linux if s.remote])
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
