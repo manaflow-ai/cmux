@@ -37,9 +37,9 @@ public protocol PaneCommitSurface: NSView {
     /// bound (`ScreenContentView.commitBound`); nil: that bound. The layout reads it right after
     /// ``commitWillResize(by:ready:)`` and takes it up to `ScreenContentView.longestCommitWait`.
     ///
-    /// A Chromium page on an engine with no resize fence asks for more while it lays out at a size it took ahead: its
-    /// frame at that size shows some refreshes after its own layout, and a slow page (a 30 ms relayout) needs longer
-    /// than the commit's bound, so the commit would show its old frame beside its backdrop in the growing pane.
+    /// No surface in the app asks for more since 2026-11-28: a Chromium page that took its size ahead reports in the
+    /// change's own turn and trails its pane (the user's rule: no resize waits for anything). The layout's tests' fake
+    /// surfaces still do.
     var commitWaitTicks: Int? { get }
 }
 
