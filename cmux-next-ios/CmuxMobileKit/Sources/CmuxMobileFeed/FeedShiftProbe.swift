@@ -13,8 +13,9 @@ import UIKit
 /// so a correction the drag undoes is not taken for the person's scroll), the offset's move while
 /// decelerating or jumping, less every offset the list sets itself (`correcting`: the anchor
 /// restore, the header's compensation). A row that moves more than that moved for another reason:
-/// the shift (acceptance SB: at most 0.5 pt in every frame, `shiftedFrames` 0). Frames at the very
-/// top are not judged (new rows show there, FEED-15) nor at the bottom edge (the rubber band).
+/// the shift (acceptance SB: at most 0.5 pt in every frame, `shiftedFrames` 0). Frames that start at
+/// the very top are not judged (new rows show there, FEED-15), nor at the bottom edge (the rubber
+/// band); a frame that reaches the top from below it is.
 ///
 /// At rest (no finger, no deceleration) the scroll explains no move: the row's on-screen move is the
 /// shift. The table's own offset moves are never the scroll's: with estimated row heights
@@ -134,6 +135,9 @@ final class FeedShiftProbe {
     private var frameOffset: CGFloat = 0
     private var frameContentHeight: CGFloat = 0
     private var actions: [String] = []
+    /// The last frame started at the true top; when the last frame was.
+    private var lastAtTop = false
+    private var lastFrameAt: CFTimeInterval = 0
 
     /// The Feed's table: the measure starts when the test's signal comes.
     func attach(_ table: UITableView) {
@@ -287,14 +291,24 @@ final class FeedShiftProbe {
         lastRows = count
         let top = table.contentOffset.y + table.adjustedContentInset.top
         let maxOffset = table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom
-        let atEdge = top <= 0.5 || table.contentOffset.y >= maxOffset - 0.5
+        // At the very top new rows show there (FEED-15): a frame that starts at the top is not judged.
+        // A frame that ends there from below it is (aee7db2c RestJustBelowTop: the list 12 pt below the
+        // top was put at the top by an arrival, every row moved down a row, and no frame was judged).
+        // The bottom edge's rubber band is not judged.
+        let atTop = top <= 0.5
+        let atEdge = (atTop && lastAtTop) || table.contentOffset.y >= maxOffset - 0.5
+        defer { lastAtTop = atTop }
         let visibleTop = table.contentOffset.y + table.adjustedContentInset.top
-        let rows = table.visibleCells.compactMap { cell -> (String, CGFloat)? in
-            guard let id = cell.accessibilityIdentifier, id.hasPrefix("feed.row."), cell.frame.minY >= visibleTop - 0.5 else { return nil }
+        let cells = table.visibleCells.compactMap { cell -> (String, CGFloat)? in
+            guard let id = cell.accessibilityIdentifier, id.hasPrefix("feed.row.") else { return nil }
             return (id, cell.frame.minY)
         }
+        let rows = cells.filter { $0.1 >= visibleTop - 0.5 }
         let named = watched.flatMap { name in rows.first { $0.0 == name } }
-        let read = named ?? rows.min { $0.1 < $1.1 }
+        // The row read last frame, followed by its id while the table shows it (its top may have moved
+        // above the screen); else the top-most row whose top is on screen.
+        let followed = last.flatMap { was in cells.first { $0.0 == was.id } }
+        let read = named ?? followed ?? rows.min { $0.1 < $1.1 }
         // The rows above the read row: none of them may move either (SH-11).
         if let read, !atEdge {
             var above: [String: CGFloat] = [:]
@@ -309,13 +323,17 @@ final class FeedShiftProbe {
         let offsetMove = table.contentOffset.y - frameOffset
         let heightMove = table.contentSize.height - frameContentHeight
         let wasActions = actions
+        let previousFrame = lastFrameAt
+        lastFrameAt = now
+        // The next frame follows the top-most row whose top is on screen.
+        let next = named ?? rows.min { $0.1 < $1.1 }
         defer {
             explained = 0
             unexplained = 0
             actions = []
             frameOffset = table.contentOffset.y
             frameContentHeight = table.contentSize.height
-            last = read.map { (id: $0.0, screenY: $0.1 - table.contentOffset.y) }
+            last = next.map { (id: $0.0, screenY: $0.1 - table.contentOffset.y) }
         }
         guard let read, let last, last.id == read.0, !atEdge else { return }
         let screenY = read.1 - table.contentOffset.y
@@ -327,10 +345,12 @@ final class FeedShiftProbe {
             shiftedFrames += 1
             if still { restFrames += 1 }
             let state = table.isTracking ? "drag" : table.isDecelerating ? "decel" : "rest"
-            note(String(format: "shift %.1f (row %.1f, decel %.1f) %@%@ screen %+.1f scroll %+.1f offset %+.1f (not scroll %+.1f) size %+.1f %@ [%@]",
-                        shift, rowShift, againstShift, state, still ? " still" : "", screenY - last.screenY, wasExplained,
-                        offsetMove, wasUnexplained, heightMove, String(read.0.dropFirst("feed.row.".count)),
-                        wasActions.joined(separator: ", ")))
+            let line = String(format: "shift %.1f (row %.1f, decel %.1f) %@%@ screen %+.1f scroll %+.1f offset %+.1f (not scroll %+.1f) size %+.1f %@ [%@]",
+                              shift, rowShift, againstShift, state, still ? " still" : "", screenY - last.screenY, wasExplained,
+                              offsetMove, wasUnexplained, heightMove, String(read.0.dropFirst("feed.row.".count)),
+                              wasActions.joined(separator: ", "))
+            note(line)
+            keepStacks(forShiftAt: now, since: previousFrame, note: line)
         }
         if shift > maxShift { maxShift = shift }
         if samples % 10 == 0 || shift > 0.5 { publish() }
@@ -418,51 +438,78 @@ final class FeedShiftProbe {
 
     // MARK: Stacks: who moved the list while it looked at rest
 
-    /// Stacks of what moved the list at rest, newest last: each offset set that is not the list's own
-    /// correction, and each content height change made outside the list's controller (a layout the
-    /// table did on its own). At most `stackCap` of each, so the first ones of a run are kept. They go
+    /// Stacks of what moved the list at rest: each offset set that is not the list's own correction,
+    /// and each content height change made outside FeedListController. Captured as return addresses (a
+    /// few microseconds) and named only when kept. Two kinds are kept, both bounded: the first
+    /// `firstCap` of each kind in a run (what the list's own passes look like), and for each shifted
+    /// frame, up to `frameStackCap` of those captured since the frame before it (what moved that frame),
+    /// for at most `shiftedCap` shifted frames. At most about 60 stacks of 30 frames per launch. They go
     /// to the list's trace (its accessibility value) after `stackMarker`, which the UI test attaches.
-    private var offsetStacks: [String] = []
-    private var sizeStacks: [String] = []
-    private static let stackCap = 12
+    private var firstStacks: [String] = []
+    private var firstCounts: [String: Int] = [:]
+    private var frameStacks: [String] = []
+    private var recent: [(at: CFTimeInterval, what: String, addresses: [UInt])] = []
+    private var shiftedWithStacks = 0
+    private static let firstCap = 6
+    private static let frameStackCap = 4
+    private static let shiftedCap = 12
     static let stackMarker = "\n--- stacks\n"
 
     /// The stacks for the list's trace ("" when none).
     var stackText: String {
-        let all = offsetStacks + sizeStacks
+        let all = frameStacks + firstStacks
         return all.isEmpty ? "" : Self.stackMarker + all.joined(separator: "\n")
     }
 
     /// The table's offset was set (`FeedCollectionView.contentOffset`).
     func offsetSet(from old: CGFloat, to new: CGFloat, in table: UITableView) {
-        guard measuring, !isCorrecting, abs(new - old) > 0.5, !table.isTracking, !table.isDecelerating,
-              offsetStacks.count < Self.stackCap else { return }
-        guard let frames = stackFrames() else { return }
-        offsetStacks.append(stackLine(String(format: "offset %+.1f to %.1f", new - old, new), frames))
-        publishStacks()
+        guard measuring, !isCorrecting, abs(new - old) > 0.5, !table.isTracking, !table.isDecelerating else { return }
+        capture("offset", String(format: "offset %+.1f to %.1f", new - old, new))
     }
 
     /// The table's content height changed (`FeedCollectionView.contentSize`).
     func sizeSet(from old: CGFloat, to new: CGFloat, in table: UITableView) {
-        guard measuring, abs(new - old) > 0.5, !table.isTracking, !table.isDecelerating,
-              sizeStacks.count < Self.stackCap, let frames = stackFrames(),
-              !frames.contains(where: { $0.contains("FeedListController") }) else { return }
-        sizeStacks.append(stackLine(String(format: "size %+.1f to %.1f", new - old, new), frames))
+        guard measuring, abs(new - old) > 0.5, !table.isTracking, !table.isDecelerating else { return }
+        capture("size", String(format: "size %+.1f to %.1f", new - old, new), skipping: "FeedListController")
+    }
+
+    private func capture(_ kind: String, _ what: String, skipping: String? = nil) {
+        let addresses = Thread.callStackReturnAddresses.dropFirst(3).prefix(30).map { $0.uintValue }
+        let now = CACurrentMediaTime()
+        if let skipping, Self.names(addresses).contains(where: { $0.contains(skipping) }) { return }
+        recent.append((now, what, Array(addresses)))
+        if recent.count > 8 { recent.removeFirst(recent.count - 8) }
+        if firstCounts[kind, default: 0] < Self.firstCap {
+            firstCounts[kind, default: 0] += 1
+            firstStacks.append(stackLine(now, what, addresses))
+            publishStacks()
+        }
+    }
+
+    /// A shifted frame: the stacks captured since the frame before it are kept with it.
+    private func keepStacks(forShiftAt now: CFTimeInterval, since previous: CFTimeInterval, note: String) {
+        guard shiftedWithStacks < Self.shiftedCap else { return }
+        shiftedWithStacks += 1
+        let these = recent.filter { $0.at > previous }.suffix(Self.frameStackCap)
+        frameStacks.append(String(format: "%.2f ", now - startedAt) + "SHIFTED " + note + (these.isEmpty ? " | (no stack since the last frame)" : ""))
+        for stack in these { frameStacks.append("  " + stackLine(stack.at, stack.what, stack.addresses)) }
+        recent.removeAll()
         publishStacks()
     }
 
-    /// This thread's stack below the probe and the table's setter: "module symbol" per frame.
-    private func stackFrames() -> [String]? {
-        let frames = Thread.callStackSymbols.dropFirst(3).prefix(30).map { line -> String in
-            // "N  Module  0xADDR  symbol + offset"
-            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            return parts.count > 3 ? "\(parts[1]) \(parts[3...].joined(separator: " "))" : line
+    /// "module symbol" per return address (dladdr: the symbol's mangled name).
+    private static func names<S: Sequence>(_ addresses: S) -> [String] where S.Element == UInt {
+        addresses.map { address in
+            var info = Dl_info()
+            guard let pointer = UnsafeRawPointer(bitPattern: address), dladdr(pointer, &info) != 0 else { return String(format: "0x%lx", address) }
+            let module = info.dli_fname.map { String(cString: $0).split(separator: "/").last.map(String.init) ?? "" } ?? "?"
+            let symbol = info.dli_sname.map { String(cString: $0) } ?? String(format: "0x%lx", address)
+            return "\(module) \(symbol)"
         }
-        return frames.isEmpty ? nil : Array(frames)
     }
 
-    private func stackLine(_ what: String, _ frames: [String]) -> String {
-        String(format: "%.2f ", CACurrentMediaTime() - startedAt) + what + " | " + frames.joined(separator: " | ")
+    private func stackLine<S: Sequence>(_ at: CFTimeInterval, _ what: String, _ addresses: S) -> String where S.Element == UInt {
+        String(format: "%.2f ", at - startedAt) + what + " | " + Self.names(addresses).joined(separator: " | ")
     }
 
     private func publishStacks() {
