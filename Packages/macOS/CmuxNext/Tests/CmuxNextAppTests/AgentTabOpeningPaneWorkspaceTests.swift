@@ -49,6 +49,6 @@ struct AgentTabOpeningPaneWorkspaceTests {
         }
         // Closed, it names no workspace: never a fallback past the pane it opened in.
         tabs.release("tab_unlisted", machine: machine)
-        #expect(tabs.openedInPane[AgentTabKey(machine: machine, key: "tab_unlisted")] == nil)
+        #expect(tabs.openedInPane[tabs.tabKey("tab_unlisted", machine: machine)] == nil)
     }
 }
