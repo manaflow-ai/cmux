@@ -113,12 +113,32 @@ jobs:
       # nightly-next gets many pushes a day, and the next one asks again. From 18:00Z a refused read plans the lab, so a day the API refuses all day still gets its night.
       # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
       # (tests/test_ci_degenerate_lab_once_a_day.py)
+      # A refused REST read cannot say whether tonight's matrix already ran, and from FAIL_OPEN_FROM_HOUR it planned
+      # the whole matrix anyway: on 2026-11-29 run 46306227246 (20:23Z, marked done 21:51Z) and run 46312553805
+      # (21:52Z, "API rate limit exceeded for installation" on both reads) each took ~17 one-job
+      # cmux-gcp-perf-jit-x64 VMs for up to 150 min, and the perf cron's Linux parts on that label waited behind
+      # them (NOW red runner:label:cmux-gcp-perf-jit-x64, start p90 33 min over 206 starts, max 2 h 15 min). This
+      # marker is an Actions cache entry saved when a push plans the lab ("Remember tonight's start" below): the
+      # cache service is not the REST API, so a refused read still sees it.
+      - name: Look for tonight's start
+        id: started
+        if: github.event_name == 'push' && steps.done.outputs.hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/degenerate-lab-started
+          key: ${{ steps.day.outputs.key }}-started
+          lookup-only: true
+
       - name: Look for tonight's run in this workflow's runs
         id: done-api
         if: github.event_name == 'push' && steps.done.outputs.hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          FAIL_OPEN_FROM_HOUR: "18"
+          # 23, not 18: every push from 18:00Z whose reads were refused planned another full matrix (see "Look for
+          # tonight's start"); from 23:00Z a refused read plans it only when no push started it today.
+          FAIL_OPEN_FROM_HOUR: "23"
+          STARTED_TODAY: ${{ steps.started.outputs.cache-hit }}
         run: |
           set -uo pipefail
           day="$(date -u +%Y-%m-%d)"
@@ -127,6 +147,11 @@ jobs:
           # (tests/test_ci_no_github_token_polling.py); the next push asks again.
           read_api() { gh api "$@"; }
           refused() {
+            if [ "${STARTED_TODAY:-}" = true ]; then
+              echo "$1, and a push already started the lab $day (cache marker): no lab run on this push"
+              echo "hit=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             if [ "$(date -u +%-H)" -ge "$FAIL_OPEN_FROM_HOUR" ]; then
               echo "$1, and it is past ${FAIL_OPEN_FROM_HOUR}:00Z: planning the lab so $day gets its night"
               exit 0
@@ -182,6 +207,15 @@ jobs:
           echo "$matrix"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "run=true" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/degenerate-lab-started" && date -u > "$RUNNER_TEMP/degenerate-lab-started/at"
+
+      - name: Remember tonight's start
+        if: github.event_name == 'push' && steps.plan.outputs.run == 'true' && steps.started.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/degenerate-lab-started
+          key: ${{ steps.day.outputs.key }}-started
 
   run:
     needs: plan
