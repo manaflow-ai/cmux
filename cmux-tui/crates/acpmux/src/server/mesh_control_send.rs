@@ -94,10 +94,18 @@ impl Asked {
 pub(super) fn start_error(e: HubError, asked: &Asked) -> RpcError {
     let host = asked.host.as_str();
     let code = e.code.clone().unwrap_or_else(|| "mesh.unavailable".to_owned());
-    let retryable = crate::mesh_retry::transient(&e, false);
+    // The hub lists no machine `host` (`mesh.unknown_recipient`): the census listed it, but the
+    // hub routes only to a machine a heartbeat listed, so a paused, restarting or between-beats
+    // machine reads as unknown for a while (EAGAIN, as the outbox treats it), never as the
+    // host's refusal. An automatic `new` moves on to the next candidate (`place::try_next`), and
+    // the same `new` again leaves `host` out of the pick, so it is retryable. Before, it read
+    // `retryable: false` with `candidates: null`, and a caller that trusted it stopped while
+    // naming any idle listed machine worked (2026-11-29 10:14Z, fs-agent-lane-59).
+    let unlisted = code == crate::cli::place::HUB_UNLISTED;
+    let retryable = unlisted || crate::mesh_retry::transient(&e, false);
     // A failure that passes (a 5xx, a 429, no answer) is the hub's: `host` was never asked, and
     // every machine reached only through the hub fails the same way until it answers.
-    let team_wide = retryable;
+    let team_wide = retryable && !unlisted;
     let matched = format!(
         "`{host}` is reached only through the mesh hub (`via: hub` in `acpmux machine ls`), so \
          the start went to the hub's start control for it"
@@ -109,6 +117,11 @@ pub(super) fn start_error(e: HubError, asked: &Asked) -> RpcError {
              it answers",
             e.message
         )
+    } else if unlisted {
+        format!(
+            "the mesh hub lists no machine `{host}` right now ({code}: paused, restarting or \
+             between heartbeats), so it never passed the start on; `{host}` did not refuse it"
+        )
     } else {
         format!("the mesh hub refused the start for `{host}` ({code}): {}", e.message)
     };
@@ -118,6 +131,12 @@ pub(super) fn start_error(e: HubError, asked: &Asked) -> RpcError {
     ];
     if team_wide {
         would_take.push("this same `new` once the hub answers (it is retryable)".to_owned());
+    }
+    if unlisted {
+        would_take.push(format!(
+            "another connected machine by name (`acpmux machine ls`), or this same `new` \
+             (the pick now leaves `{host}` out)"
+        ));
     }
     let message = format!(
         "not started on {host}: {why}. Asked for {}; would take it: {}",
@@ -129,6 +148,9 @@ pub(super) fn start_error(e: HubError, asked: &Asked) -> RpcError {
         "asked": asked.json(), "askedAs": asked.asked_as(), "matched": matched, "why": why,
         "teamWide": team_wide, "wouldTake": would_take, "retryable": retryable,
     });
+    if unlisted {
+        data.set("hubListed", json!(false));
+    }
     if let Some(status) = e.status {
         data.set("hubStatus", json!(status));
     }
