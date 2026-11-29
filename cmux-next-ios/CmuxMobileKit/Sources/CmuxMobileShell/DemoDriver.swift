@@ -1605,7 +1605,6 @@ final class FailedLastTurnSource: AgentSessionSource {
 
     func send(_ intent: AgentClientIntent) { inner.send(intent) }
 }
-#endif
 
 extension DemoDriver {
     /// Demo `live-attach`'s read-back: whether a line of the terminal's screen text is `line`.
@@ -1614,3 +1613,4 @@ extension DemoDriver {
         return text.split(separator: "\n").contains { $0.trimmingCharacters(in: .whitespaces) == line }
     }
 }
+#endif

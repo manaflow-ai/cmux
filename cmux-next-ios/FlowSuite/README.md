@@ -96,5 +96,5 @@ Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSI
 | 13 | Full-screen app's header goes off screen with the keyboard up (PR audit) | cmux#41895 | cmux#42760, #43454 | terminal-keyboard-fullscreen-app | TerminalKeyboardNoResizeUITests | yes |
 | 14 | Mac's terminal keeps the phone's size after background or lock (PR audit) | cmux#41902 | cmux#42192 | terminal-size-claim-release | TerminalSizeClaimDebounceTests | yes |
 | 15 | App stops compiling: LocalLinkBrowser captured var (PR audit) | cmux#53717 | cmux#55156 | compile-app-and-tests | build-for-testing | yes |
-| 16 | Slow chat history never shows "Loading chat…" (PR audit) | cmux#51591 | cmux#54975 | chat-slow-history-loading | StartingAgentSourceTests | yes |
+| 16 | Slow chat history never shows "Loading chat…" (PR audit) | cmux#51591 | cmux#54975; 2026-11-28 Aziz undid #51591, so there is no Loading chat line and the flow checks the starting state | chat-slow-history-loading | StartingAgentSourceTests | yes |
 | 17 | macOS half of the kit stops compiling and hides test reds (PR audit) | cmux#56000 | cmux#55509, #56732 | kit-macos-swift-test | `swift test` NoRawTimeoutCopyTests | yes |

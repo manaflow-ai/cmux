@@ -269,8 +269,6 @@ let package = Package(
                 .product(name: "CmuxMobileBillingUI", package: "CmuxMobileBilling", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
-                // `canImport(CmuxMobileLinkFFI)` turns on the pair-request cards (PairRequestsOverlay).
-                .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             ]
         ),
         .testTarget(name: "CmuxMobileRealtimeTests", dependencies: ["CmuxMobileRealtime"]),

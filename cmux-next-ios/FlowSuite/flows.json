@@ -38,7 +38,7 @@
     },
     {
       "id": "terminal-first-attach",
-      "title": "Opening a terminal shows its content, not a skeleton, within 10 s of the link coming up",
+      "title": "Opening a terminal shows its content within 10 s of the link coming up; the skeleton shows only while it attaches",
       "source": ["regression:1"],
       "kit": ["CmuxMobileLiveTests/AttachWaitsForTheLinkTests"],
       "ui": ["TerminalAttachFirstFrameUITests"],
@@ -263,7 +263,7 @@
     },
     {
       "id": "chat-slow-history-loading",
-      "title": "A chat whose history is slow on a live link shows its spinner, then Loading chat after the quiet threshold",
+      "title": "A chat started from the phone says it is starting until its first send ends, and a send while starting comes back with why (2026-11-28: Aziz undid #51591, so a slow history shows no Loading chat line)",
       "source": ["regression:16"],
       "kit": ["CmuxMobileAgentChatTests/StartingAgentSourceTests"],
       "ui": [],
