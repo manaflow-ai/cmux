@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 883,
+  "count": 886,
   "sections": [
     {
       "id": "general",
@@ -2777,6 +2777,19 @@
             "bubbles",
             "flat",
             "card"
+          ]
+        },
+        {
+          "key": "agentPane.display.liveLineTokens",
+          "title": "Tokens on the Working Line",
+          "help": "Show how many tokens a running turn has written so far, after its time.",
+          "kind": "choice",
+          "default": "off",
+          "group": "Agent Chat",
+          "values": [
+            "off",
+            "total",
+            "split"
           ]
         },
         {
@@ -7521,7 +7534,17 @@
           "title": "Site Engines",
           "help": "Sites that always open in chromium or webkit, such as spotify.com.",
           "kind": "string_map",
-          "default": {},
+          "default": {
+            "amazon.com/gp/video": "webkit",
+            "disneyplus.com": "webkit",
+            "hulu.com": "webkit",
+            "max.com": "webkit",
+            "music.apple.com": "webkit",
+            "netflix.com": "webkit",
+            "primevideo.com": "webkit",
+            "spotify.com": "webkit",
+            "tv.apple.com": "webkit"
+          },
           "group": "Engine"
         },
         {
@@ -7789,6 +7812,14 @@
           "kind": "toggle",
           "default": false,
           "group": "Usage Patterns"
+        },
+        {
+          "key": "home.agentRowsInChief",
+          "title": "Show Subagents in Chief",
+          "help": "Subagents the Chief starts or messages show as rows among its messages.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Chief Chat"
         },
         {
           "key": "home.attachments.keepLocation",
@@ -9201,6 +9232,14 @@
           "key": "labs.appStore",
           "title": "Show App Store",
           "help": "Browse, install and update apps for cmux. Still being shaped.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Labs"
+        },
+        {
+          "key": "labs.automations",
+          "title": "Automations",
+          "help": "Show the cloud automations and webhook editor in Settings. Still being shaped.",
           "kind": "toggle",
           "default": false,
           "group": "Labs"
