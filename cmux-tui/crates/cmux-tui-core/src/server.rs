@@ -141,6 +141,7 @@ mod agent_cli_job;
 mod agent_inventory;
 #[cfg(unix)]
 mod agent_session_attach;
+#[cfg(unix)]
 pub(crate) use agent_session_attach::ENDPOINT_HARNESS_CAPABILITIES;
 #[cfg(unix)]
 mod machine_chats;
@@ -184,7 +185,6 @@ pub(crate) use input_qos::current_thread_qos as current_input_thread_qos;
 pub(crate) use input_qos::raise_this_thread as raise_input_thread_qos;
 mod line_connection;
 mod line_value;
-pub(crate) mod tree_reply_flight;
 pub(crate) mod tree_reply_text;
 use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
@@ -348,7 +348,10 @@ pub use attach_output_coalesce::ATTACH_OUTPUT_COALESCE_CAPABILITY;
 mod terminal_snapshot;
 use terminal_snapshot::{attach_overflow_json, handle_attach_send_error, report_attach_overflow};
 mod capabilities;
-pub use capabilities::{build_capabilities, static_capabilities};
+pub use capabilities::{
+    TAB_CREATE_BROWSER_AFTER_CAPABILITY, TAB_CREATE_TERMINAL_AFTER_CAPABILITY, build_capabilities,
+    static_capabilities,
+};
 mod daemon_build;
 #[cfg(test)]
 use crate::socket_path::default_socket_path_in_runtime_dir;
@@ -3039,8 +3042,6 @@ const CLIENT_DETACH_WRITE_TIMEOUT: Duration = Duration::from_millis(100);
 const CONNECTION_SURFACE_QUEUE_CAPACITY: usize = 256;
 const CONNECTION_SURFACE_QUEUE_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
 const CONNECTION_SURFACE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-const SERVER_SURFACE_WORKER_CAPACITY: usize = 16;
-const SERVER_SURFACE_RETAINED_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
 /// The stack of a resource stream's or a detached wait's worker thread. No
 /// count bounds them: each one's cost is this stack (virtual; the pages it
 /// touches are its RSS), its socket's share of the connection's outbound byte
@@ -3053,11 +3054,14 @@ const RESOURCE_WORKER_STACK_BYTES: usize = 256 * 1024;
 const EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY: usize = 32;
 const EVENT_SUBSCRIPTIONS_SERVER_CAPACITY: usize = 1024;
 
-mod worker_admission;
-pub(crate) use worker_admission::ServerSurfaceOperationAdmission;
-use worker_admission::{
+pub(crate) use crate::worker_admission::ServerSurfaceOperationAdmission;
+use crate::worker_admission::{
     ResourceWorkerAdmission, ResourceWorkerAdmissionError, ResourceWorkerPermit,
     ServerSurfaceAdmissionError, ServerSurfaceBytesPermit,
+};
+#[cfg(test)]
+use crate::worker_admission::{
+    SERVER_SURFACE_RETAINED_BYTE_CAPACITY, SERVER_SURFACE_WORKER_CAPACITY,
 };
 
 mod render_service;

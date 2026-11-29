@@ -29,10 +29,10 @@
   "server": {
     "kind": "native",
     "binaries": {
-      "darwin-arm64": "cmux-cloud",
-      "darwin-x64": "cmux-cloud",
-      "linux-arm64": "cmux-cloud",
-      "linux-x64": "cmux-cloud"
+      "darwin-arm64": "cmux-cloud-plugin",
+      "darwin-x64": "cmux-cloud-plugin",
+      "linux-arm64": "cmux-cloud-plugin",
+      "linux-x64": "cmux-cloud-plugin"
     },
     "instances": "machine",
     "hosts": ["local", "cmux-server"],
