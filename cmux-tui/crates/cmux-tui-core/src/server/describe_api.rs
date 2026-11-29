@@ -30,8 +30,8 @@ pub(crate) fn registry_row(registry: &Value, id: &str) -> (Value, Value) {
 
 fn build() -> Value {
     let registry: Value = serde_json::from_str(API_REGISTRY).unwrap_or(Value::Null);
-    let (revision, min_revision) = super::api_revision_wire::identify_fields();
-    let (api_version, min_api_version) = super::api_revision_wire::identify_versions();
+    let (revision, min_revision) = crate::server::api_revision_wire::identify_fields();
+    let (api_version, min_api_version) = crate::server::api_revision_wire::identify_versions();
     let (mux_digest, mux_counts) = registry_row(&registry, SURFACES[0]);
     let catalog: Value =
         serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2).unwrap_or(Value::Null);
@@ -48,12 +48,12 @@ fn build() -> Value {
         "surfaces": [
             {
                 "id": SURFACES[0],
-                "protocol": super::PROTOCOL_VERSION,
+                "protocol": crate::server::PROTOCOL_VERSION,
                 "version": revision,
                 "min_version": min_revision,
                 "api_version": api_version,
                 "min_api_version": min_api_version,
-                "capabilities": super::capabilities::always_identified(),
+                "capabilities": crate::server::capabilities::always_identified(),
                 "digest": mux_digest,
                 "counts": mux_counts,
             },
@@ -71,7 +71,7 @@ fn build() -> Value {
 }
 
 /// The `describe-api` reply.
-pub(super) fn describe_api() -> anyhow::Result<Value> {
+pub(in crate::server) fn describe_api() -> anyhow::Result<Value> {
     static REPLY: OnceLock<Value> = OnceLock::new();
     Ok(REPLY.get_or_init(build).clone())
 }

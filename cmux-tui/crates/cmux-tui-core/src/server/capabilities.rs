@@ -189,7 +189,7 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
 pub(super) fn always_identified() -> Vec<&'static str> {
     let mut capabilities = advertised_capabilities(cfg!(unix));
     capabilities.push("machine-identity-v1");
-    capabilities.push(super::API_DESCRIBE_CAPABILITY);
+    capabilities.push(super::cmd_server::describe_api::API_DESCRIBE_CAPABILITY);
     // Receipts can outlive the acpmux configuration that prepared them.
     #[cfg(unix)]
     capabilities.push(agent_cli_job::CAPABILITY);
@@ -380,6 +380,7 @@ pub(super) fn advertised_capabilities(
         TERMINAL_PORTS_CAPABILITY,
         SERVER_STATS_CAPABILITY,
         PROCESS_CENSUS_CAPABILITY,
+        crate::live_auto::LIVE_AUTO_CAPABILITY,
         DAEMON_SHUTDOWN_RESTART_CAPABILITY,
         DAEMON_STOP_IF_IDLE_CAPABILITY,
         TERMINAL_IDLE_CLOSE_CAPABILITY,

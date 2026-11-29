@@ -140,9 +140,7 @@ mod agent_cli_job;
 #[cfg(unix)]
 mod agent_inventory;
 #[cfg(unix)]
-mod agent_session_attach;
-#[cfg(unix)]
-pub(crate) use agent_session_attach::ENDPOINT_HARNESS_CAPABILITIES;
+pub(crate) mod agent_session_attach;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
@@ -211,6 +209,7 @@ mod browser_host_command;
 mod browser_profiles;
 pub(crate) mod clipboard_read;
 mod close_tabs_command;
+use close_tabs_command::batch_close_terminals_json;
 mod cloud_attachments;
 mod cloud_conversations;
 pub mod cloud_host_replica;
@@ -268,8 +267,6 @@ mod cmd_panes;
 mod cmd_profiles;
 mod cmd_screens;
 mod cmd_server;
-mod describe_api;
-pub use describe_api::API_DESCRIBE_CAPABILITY;
 pub mod identify_reply;
 pub use identify_reply::install_identify;
 mod cmd_sizing;
@@ -1043,6 +1040,8 @@ enum Command {
     /// connections only; read-only: it saves nothing (`cmux gc` saves the
     /// unowned-host sightings).
     ProcessCensus,
+    /// `cmux live auto` (live_auto.rs). Trusted local connections only.
+    LiveAuto(crate::live_auto::Params),
     /// `terminal-command-history-v1`, trusted local only (server/command_history.rs).
     SetTerminalCommandHistory(command_history::SetParams),
     ListTerminalCommands(command_history::ListParams),
@@ -1065,7 +1064,7 @@ enum Command {
         /// Whether a replacement daemon follows (`server restart`: true) or
         /// the session stops (`server stop`: false). Repeated as `restart`
         /// on the [`DAEMON_SHUTDOWN_EVENT`] so an attached TUI reconnects or
-        /// exits. Absent from older callers, which leave it unknown.
+        /// exits. Older callers omit it (unknown).
         #[serde(default)]
         restart: Option<bool>,
         /// Stop only while no other client is connected and no terminal is
@@ -1075,7 +1074,6 @@ enum Command {
         if_idle: bool,
     },
     Ping,
-    /// What this daemon serves, per api-registry surface (server/describe_api.rs).
     DescribeApi,
     SetClientInfo {
         #[serde(default)]
@@ -2802,21 +2800,6 @@ fn resolve_tab_refs(mux: &Mux, refs: &[TabRef]) -> anyhow::Result<Vec<SurfaceId>
 
 /// Upper bound on one `close-tabs` request; larger sets split into several.
 const MAX_CLOSE_TABS_SURFACES: usize = 4096;
-
-fn batch_close_terminals_json(outcome: &crate::mux::BatchCloseOutcome) -> Value {
-    Value::Array(
-        outcome
-            .terminals()
-            .into_iter()
-            .map(|terminal| {
-                json!({
-                    "terminal_id": terminal.terminal_id,
-                    "terminal_incarnation": terminal.terminal_incarnation,
-                })
-            })
-            .collect(),
-    )
-}
 
 /// A client transaction id: opaque, 1-128 printable ASCII characters.
 fn validate_client_transaction(transaction: Option<&str>) -> anyhow::Result<()> {

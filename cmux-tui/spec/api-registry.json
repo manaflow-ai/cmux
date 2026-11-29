@@ -11,11 +11,11 @@
     {
       "compat": "cmux-tui/spec/api-compat.json",
       "counts": {
-        "commands": 318,
+        "commands": 319,
         "events": 102
       },
       "daemon": "cmux-tui daemon (Mac, Linux, and the session host on every Cloud machine)",
-      "digest": "fnv1a64:9a08527961ce9511",
+      "digest": "fnv1a64:15c051eca9a88a11",
       "gap": "describe-api answers the revision range, capabilities, digest and counts, not per-method schemas yet",
       "id": "mux",
       "lists": {
@@ -47,10 +47,10 @@
     {
       "compat": "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
       "counts": {
-        "methods": 535
+        "methods": 536
       },
       "daemon": "acpmux (agent sessions, Mac, Linux, Cloud)",
-      "digest": "fnv1a64:464d7966e7168237",
+      "digest": "fnv1a64:edd075f6e85d6218",
       "id": "acpmux",
       "lists": {
         "methods": "/methods"
