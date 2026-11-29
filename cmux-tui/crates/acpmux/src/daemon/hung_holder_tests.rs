@@ -50,6 +50,30 @@ fn beat_of_reads_only_the_named_pid_and_its_phase() {
     assert_eq!(beat_of(dir.path(), 42), None);
 }
 
+/// The beat rewrites its one file in place: no temporary file and no rename, so the home's folder
+/// keeps its entries. On macOS the home watch wakes on any entry change of the socket's folder
+/// (`home_watch.rs`), and a rename each 2 s woke it and its check about once a second at idle
+/// (cmux20-bench, 2026-11-28: an idle acpmux daemon at 11.4 wakeups/s against a 1.0/s budget).
+#[cfg(unix)]
+#[test]
+fn a_beat_rewrites_its_file_in_place_and_reads_back() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = beat_path(dir.path());
+    write_beat(&path, Phase::Starting).unwrap();
+    let first = std::fs::metadata(&path).unwrap().ino();
+    for phase in [Phase::Starting, Phase::Serving, Phase::Serving] {
+        write_beat(&path, phase).unwrap();
+    }
+    assert_eq!(std::fs::metadata(&path).unwrap().ino(), first, "the same file, not a renamed copy");
+    let names: Vec<_> =
+        std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("daemon.beat")], "no temporary file beside it");
+    let (phase, age) = beat_of(dir.path(), std::process::id()).expect("beat");
+    assert_eq!(phase, Phase::Serving);
+    assert!(age < S(30), "{age:?}");
+}
+
 struct Child(std::process::Child);
 
 impl Drop for Child {
@@ -167,4 +191,20 @@ fn candidate_probes_share_one_bound() {
     let t = std::time::Instant::now();
     assert_eq!(rt.block_on(answers_somewhere(home.path(), 4242)), None);
     assert!(t.elapsed() < PROBE_BOUND, "{:?}", t.elapsed());
+}
+
+#[test]
+fn a_bundle_daemon_run_through_the_acpmux_symlink_is_acpmux() {
+    // NIGHTLY: `bin/acpmux -> cmux`; the kernel names the holder `.../bin/cmux`.
+    let holder = Path::new("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux");
+    let started_as = Path::new("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux");
+    let resolved = Path::new("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux");
+    assert!(!is_acpmux_exe_of(holder, [started_as]), "the old check: refused");
+    assert!(is_acpmux_exe_of(holder, [started_as, resolved]));
+    // A holder left at a retired bundle's path after an update is the same program.
+    let retired = Path::new(
+        "/Users/x/.local/state/nightly-update/backup/retired/cmux NIGHTLY.app.1/Contents/Resources/bin/cmux",
+    );
+    assert!(is_acpmux_exe_of(retired, [started_as, resolved]));
+    assert!(!is_acpmux_exe_of(Path::new("/bin/sleep"), [started_as, resolved]));
 }

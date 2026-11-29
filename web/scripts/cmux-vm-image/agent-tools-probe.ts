@@ -546,6 +546,34 @@ function displayWindowCommand(page: string): string {
   ].join("\n");
 }
 
+/**
+ * Where a browser that never answered the host is stuck. The host's first CDP call (Browser.setPermission, a 10 s
+ * bound) times out on a clone of a just-baked snapshot in a large share of rolls (14 of 25 sampled failures,
+ * hq docs/findings/2026-11-23-image-roll-slot-held.md; roll 46234670709, 5 attempts of 10 s), and the host sends
+ * Chrome's stderr to /dev/null, so no failure has said why. As root: the machine's load and pressure; each of the
+ * work user's Chrome and host processes with its state, kernel wait channel, stack and open files; the host's
+ * environment names (values only for display, font, XDG, HOME and browser-host settings); then, as the work user, a
+ * timed fontconfig scan and a timed fresh headless Chrome start with its stderr kept: a start past 10 s says the cold
+ * clone is the cause, a quick one says the host's own launch is.
+ */
+export function browserStallDiagnosticsCommand(): string {
+  const user = DEVBOX_WORK_USER;
+  const asUser = `setpriv --reuid=${user} --regid=${user} --init-groups env HOME=${DEVBOX_WORK_HOME}`;
+  return [
+    `echo "== machine"; ${stallEvidenceCommand()}`,
+    `chrome=$(tr '\\0' '\\n' < /proc/$(pgrep -f 'cmux-tui server [s]tart' | head -1)/environ 2>/dev/null | sed -n 's/^CMUX_BROWSER_HOST_CHROMIUM=//p')`,
+    `for p in $(pgrep -u ${user} -f '[c]hrome|[c]mux-browser-host'); do`,
+    `  echo "== pid $p $(awk '{print "state="$3}' /proc/$p/stat 2>/dev/null) wchan=$(cat /proc/$p/wchan 2>/dev/null) etime=$(ps -o etime= -p $p 2>/dev/null | tr -d ' ')"`,
+    `  tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-300; echo`,
+    `  sed 's/^/  stack /' /proc/$p/stack 2>/dev/null | head -12`,
+    `  ls -l /proc/$p/fd 2>/dev/null | awk 'NR>1 {print "  fd "$9" "$10" "$11}' | grep -v -E 'socket:|pipe:|anon_inode:|/dev/null' | head -20`,
+    "done",
+    `h=$(pgrep -u ${user} -f '[c]mux-browser-host serve' | head -1); [ -n "$h" ] && { echo "== host env"; tr '\\0' '\\n' < /proc/$h/environ | sed -E '/^(DISPLAY|XAUTHORITY|WAYLAND_DISPLAY|FONTCONFIG_[A-Z_]*|XDG_[A-Z_]*|HOME|CMUX_BROWSER_HOST_[A-Z_]*)=/!s/=.*/=(set)/' | sort; }`,
+    `echo "== fc-list"; s=$(date +%s%N); ${asUser} timeout 60 fc-list 2>&1 | wc -l; echo "fc-list-ms=$(( ($(date +%s%N) - s) / 1000000 ))"`,
+    `echo "== fresh headless start"; d=$(mktemp -d); chown ${user} "$d"; s=$(date +%s%N); ${asUser} timeout 60 "$chrome" --headless --no-first-run --user-data-dir="$d/p" --dump-dom about:blank >"$d/out" 2>"$d/err"; echo "exit=$? chrome-start-ms=$(( ($(date +%s%N) - s) / 1000000 ))"; tail -20 "$d/err"; rm -rf "$d"`,
+  ].join("\n");
+}
+
 /** Each recorded server started as acpmux would start it, from a daemon terminal; tools listed and called. */
 async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: string, servers: RecordedServer[]): Promise<void> {
   const calls: Record<string, { before?: string; calls: unknown[] }> = {
@@ -616,6 +644,11 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
   }
   const mcpBrowser = await readGuest(vm, `${PROBE_DIR}/mcp-cmux.json`).catch(() => "");
   check("browser-page-title", mcpBrowser.includes(PAGE_TITLE), `the browser host ${mcpBrowser.includes(PAGE_TITLE) ? "returned" : "did not return"} "${PAGE_TITLE}"`);
+  if (!mcpBrowser.includes(PAGE_TITLE)) {
+    const stall = await run(vm, browserStallDiagnosticsCommand(), 180_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 200)}`, stderr: "" }));
+    writeFileSync(path.join(outDir, "browser-stall.txt"), `${stall.stdout}\n${stall.stderr}`);
+    console.log(`INFO browser-stall (browser-stall.txt):\n${stall.stdout.split("\n").slice(0, 60).join("\n")}`);
+  }
   await pngCheck(vm, check, result, outDir, "browser");
   await pngCheck(vm, check, result, outDir, "cua", AGENT_DISPLAY_SIZE);
   const host = await run(vm, `pgrep -u ${DEVBOX_WORK_USER} -f '[c]mux-browser-host serve' | wc -l; tr '\\0' ' ' < /proc/$(pgrep -u ${DEVBOX_WORK_USER} -f '[c]hrome-linux64/chrome' | head -1)/cmdline 2>/dev/null | grep -cE -- '--no-sandbox|--disable-setuid-sandbox' || true`);
@@ -886,7 +919,10 @@ async function liveBaseline(fs: ReturnType<typeof freestyleClient>, ledger: Ledg
     warn("result", e);
     return none;
   } finally {
-    if (created) await deleteVm(created.vm, created.vmId, name, ledger);
+    if (created) {
+      await guestEvidence(created.vm, outDir);
+      await deleteVm(created.vm, created.vmId, name, ledger);
+    }
   }
 }
 
@@ -912,6 +948,33 @@ function browserGate(result: ProbeResult, live: Record<string, Check> | null, ou
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary && gate.warnings.length) {
     appendFileSync(summary, ["", "### Image browser check: already failing on the live image (not blocking)", "", ...gate.warnings.map((w) => `- **${w.check}**: ${one(w.detail).slice(0, 400)}`), ""].join("\n"));
+  }
+}
+
+/**
+ * What the guest looked like when the probe ended, kept as `guest-evidence.txt` beside the probe's files. Rolls
+ * 46234670709 and 46237724910 failed the candidate's browser, gemini and acpmux starts on timeouts ("Browser.setPermission
+ * timed out after 10000 ms", "acpmux daemon did not come up within 8s") and the artifact had no load, no process list
+ * and no daemon.log, so it could not tell a loaded guest from a broken one. Best effort: a guest that does not answer
+ * writes why instead.
+ */
+export function guestEvidenceCommand(): string {
+  return [
+    `echo '## machine'; ${stallEvidenceCommand()}`,
+    "echo '## free -m'; free -m",
+    "echo '## ps by cpu time'; ps -eo pid,user,etimes,time,pcpu,rss,args --sort=-time | cut -c1-240 | head -25",
+    `for f in $(find ${PROBE_DIR} ${DEVBOX_WORK_HOME} /root /tmp -maxdepth 6 -name daemon.log -mmin -180 2>/dev/null | head -8); do echo "## $f (tail 120)"; tail -n 120 "$f"; done`,
+    "echo '## journal warnings (last 15 min)'; journalctl --no-pager -p warning --since -15min 2>/dev/null | tail -60",
+  ].join("; ");
+}
+
+async function guestEvidence(vm: Vm, outDir: string): Promise<void> {
+  const file = path.join(outDir, "guest-evidence.txt");
+  try {
+    const r = await run(vm, `{ ${guestEvidenceCommand()}; } 2>&1`, 60_000);
+    writeFileSync(file, `${r.stdout}${r.stderr}\nexit ${r.code} in ${r.ms} ms\n`);
+  } catch (e) {
+    writeFileSync(file, `guest evidence not read: ${String(e)}\n`);
   }
 }
 
@@ -964,6 +1027,7 @@ export async function main(argv = process.argv): Promise<number> {
     error = String(e);
     console.error(`AGENT TOOLS PROBE FAILED: ${error}`);
   } finally {
+    await guestEvidence(vm, options.outDir);
     if (!options.vmId) await deleteVm(vm, vmId, name, ledger);
   }
   let gone = "kept (existing machine)";

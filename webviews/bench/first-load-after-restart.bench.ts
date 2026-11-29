@@ -546,6 +546,8 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
     case "_acpmux/watch":
       return { sessions: [listedRow] };
     case "_acpmux/attach": {
+      // A hold (attach-hold-v1, ROWS_WINDOW) reads no log, as the daemon's does (server/requests.rs): no events.
+      if (params.hold === true) return { session, lastSeq: events.at(-1)?.seq ?? 0, hold: true };
       // As the daemon does: the newest `limit` events within `maxBytes`, and hasMore while older ones remain.
       const { page, hasMore } = newest(Number(params.limit ?? 400), Infinity, params.maxBytes);
       return {
@@ -1997,7 +1999,11 @@ try {
         const w = window as unknown as BenchWindow;
         w.__firstLoad.stop();
         const snapshot = w.captureSnapshot(document, theme);
-        return { snapshot: snapshot ?? null, miss: snapshot ? "" : w.captureMiss() };
+        // As the page's put does (App.tsx `watchChatSnapshot`): a copy written while the host's store answered
+        // says so, and the next document's first attach is then the hold (rows/chatSource.ts `rememberedOn`).
+        const opened = (window as unknown as { __benchHost?: { rowsOpens: number } }).__benchHost?.rowsOpens ?? 0;
+        const remembered = snapshot && opened > 0 ? { ...snapshot, rows: "on" as const } : snapshot;
+        return { snapshot: remembered ?? null, miss: snapshot ? "" : w.captureMiss() };
       }, THEME);
       if (TRACE) console.log(`warm bottom band:\n  ${(await page.evaluate(bottomBand)).join("\n  ")}`);
       if (TRACE)

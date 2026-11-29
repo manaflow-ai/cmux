@@ -44,4 +44,19 @@ want c c-c1
 grep -q 'b.rs has 61 lines, 61 fns' "$tmp/out" || { cat "$tmp/out"; fail "a last line without a newline is not a line"; }
 GODFILES_NO_BLAME=1 GODFILES_WARN_SLACK=0 bash "$ROOT_DIR/scripts/cmux-next/check-no-godfiles.sh" --only rust "$repo/Packages/macOS/CmuxNext" > "$tmp/out" 2>&1 || true
 grep -q 'grown past it by' "$tmp/out" && fail "GODFILES_NO_BLAME=1 must skip the attribution"
+
+# A blobless clone gets the old blobs the walk reads in one fetch per file, not one
+# lazy fetch (one pack) per blob: 1277 packs/h in one lane VM's cmux mirror.
+for n in 1 2 3 4 5 6; do lines $(( 1150 + n )) > "$src/a.rs"; commit "c-a$(( n + 2 ))"; done
+GODFILES_WARN_SLACK=0 bash "$ROOT_DIR/scripts/cmux-next/check-no-godfiles.sh" --only rust "$repo/Packages/macOS/CmuxNext" > "$tmp/full" 2>&1 || true
+git -C "$repo" config uploadpack.allowFilter true
+git -C "$repo" config uploadpack.allowAnySHA1InWant true
+git clone -q --filter=blob:none "file://$repo" "$tmp/blobless"
+packs() { find "$tmp/blobless/.git/objects/pack" -name '*.pack' | wc -l; }
+before="$(packs)"
+GODFILES_WARN_SLACK=0 bash "$ROOT_DIR/scripts/cmux-next/check-no-godfiles.sh" --only rust "$tmp/blobless/Packages/macOS/CmuxNext" > "$tmp/blobless.out" 2>&1 || true
+after="$(packs)"; echo "blobless packs written: $(( after - before ))"
+diff <(sed "s#$tmp/blobless#R#g" "$tmp/blobless.out") <(sed "s#$repo#R#g" "$tmp/full") > /dev/null ||
+  { diff <(sed "s#$tmp/blobless#R#g" "$tmp/blobless.out") <(sed "s#$repo#R#g" "$tmp/full") || true; fail "a blobless clone must report what a full one does"; }
+(( after - before <= 3 )) || fail "a blobless clone wrote $(( after - before )) packs for 3 files' history (one fetch per file: at most 3)"
 echo "godfiles grower: ok"

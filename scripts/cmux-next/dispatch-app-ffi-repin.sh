@@ -12,6 +12,9 @@
 set -u
 
 max_wait="${DISPATCH_MAX_WAIT_S:-3900}"
+# The job's deadline (JOB_END_EPOCH): no rate-limit wait sleeps into the runner's kill.
+[ -f "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh"
+type job_deadline_fits >/dev/null 2>&1 || job_deadline_fits() { return 0; }
 start="$(date +%s)"
 attempt=0
 while :; do
@@ -35,6 +38,7 @@ while :; do
     echo "::error title=Re-pin dispatch::dispatch failed and ${why}, past the ${max_wait}s bound (${elapsed}s waited)"
     exit 1
   fi
+  job_deadline_fits "$wait_s" "re-pin dispatch ($why)" || exit 1
   echo "re-pin dispatch failed (attempt $attempt); asking again in ${wait_s}s: $why"
   sleep "$wait_s"
 done

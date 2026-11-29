@@ -781,6 +781,11 @@ public abstract class GeneratedCmuxClient {
         return listWorkspaces(ListWorkspacesRequest.builder().build());
     }
 
+    public final Object liveAuto(LiveAutoRequest request) throws CmuxException {
+        Object result = execute(Commands.LIVE_AUTO, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
     public final MachineListeningTcpResult machineListeningTcp() throws CmuxException {
         Object result = execute(Commands.MACHINE_LISTENING_TCP, Map.of());
         return MachineListeningTcpResult.fromWire(result);
@@ -1049,6 +1054,11 @@ public abstract class GeneratedCmuxClient {
     public final ReattachViewResult reattachView(ReattachViewRequest request) throws CmuxException {
         Object result = execute(Commands.REATTACH_VIEW, request.toWire());
         return ReattachViewResult.fromWire(result);
+    }
+
+    public final Object recordNotificationDelivery(RecordNotificationDeliveryRequest request) throws CmuxException {
+        Object result = execute(Commands.RECORD_NOTIFICATION_DELIVERY, request.toWire());
+        return Wire.immutableJson(result);
     }
 
     public final BrowserProviderSnapshot registerBrowserProvider(RegisterBrowserProviderRequest request) throws CmuxException {
@@ -1570,6 +1580,11 @@ public abstract class GeneratedCmuxClient {
 
     public final CmuxStream<ProtocolEvent> urlOpenSubscribe(UrlOpenSubscribeRequest request) throws CmuxException {
         return openStream(Commands.URL_OPEN_SUBSCRIBE, request.toWire());
+    }
+
+    public final Object vaultEnv(VaultEnvRequest request) throws CmuxException {
+        Object result = execute(Commands.VAULT_ENV, request.toWire());
+        return Wire.immutableJson(result);
     }
 
     public final VtStateResult vtState(VtStateRequest request) throws CmuxException {

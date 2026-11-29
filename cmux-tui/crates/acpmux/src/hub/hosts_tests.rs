@@ -750,7 +750,7 @@ async fn an_adoption_resumed_from_its_checkpoint_matches_a_whole_read() {
             for ((incarnation, bytes), whole) in incarnations.iter().zip(saved).zip(&whole) {
                 let _ = std::fs::remove_file(&file);
                 if let Some(bytes) = bytes {
-                    hub.store.save_adoption_checkpoint("chat0", &bytes).unwrap();
+                    hub.store.save_adoption_checkpoint("chat0", bytes.clone()).unwrap();
                     let inputs = hub.fold_inputs(&session);
                     assert!(
                         hub.adoption_checkpoint(&session, incarnation, &inputs).is_some(),
@@ -855,7 +855,7 @@ async fn a_new_hosts_adoption_resumed_from_the_unstarted_folds_matches_a_whole_r
                         continue;
                     }
                     let _ = std::fs::remove_file(&file);
-                    hub.store.save_adoption_checkpoint("chat0", bytes).unwrap();
+                    hub.store.save_adoption_checkpoint("chat0", bytes.clone()).unwrap();
                     let inputs = hub.fold_inputs(&session);
                     let used = hub.adoption_checkpoint(&session, incarnation, &inputs).is_some();
                     // Its own start among the records folded: never resumed from.
@@ -881,8 +881,8 @@ async fn a_new_hosts_adoption_resumed_from_the_unstarted_folds_matches_a_whole_r
 }
 
 /// A checkpoint saved with no host running (a daemon's load of the log) is resumed by the
-/// adoption of a host whose start the log holds after it, as a fold of the whole log reads it,
-/// and never by a host that started at or before it.
+/// adoption of a host whose start the log holds after it (or nowhere), as a fold of the whole log
+/// reads it, and never by a host that started at or before it.
 #[tokio::test]
 async fn a_checkpoint_saved_with_no_host_serves_the_hosts_started_after_it() {
     let incarnations = ["inc", "old", "gone", "next"];
@@ -906,20 +906,27 @@ async fn a_checkpoint_saved_with_no_host_serves_the_hosts_started_after_it() {
                 continue;
             };
             let point: checkpoint::Checkpoint = serde_json::from_slice(&bytes).unwrap();
+            // Its unstarted folds are its folds, written once.
+            let raw: Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(raw.get("unstarted").is_none_or(Value::is_null), "log {n} split {split}");
+            assert_eq!(raw["unstartedSame"], true, "log {n} split {split}");
             for record in &log.records[split..] {
                 hub.store.append("chat0", record).unwrap();
             }
             session.seq.store(log.records.len() as u64, Ordering::SeqCst);
             for (incarnation, whole) in incarnations.iter().zip(&whole) {
-                hub.store.save_adoption_checkpoint("chat0", &bytes).unwrap();
+                hub.store.save_adoption_checkpoint("chat0", bytes.clone()).unwrap();
                 let inputs = hub.fold_inputs(&session);
-                let started_after = log.records.iter().any(|r| {
+                // Its folds are every host's that had not started by it (#58064): a host whose
+                // start the log holds after it, or none at all, resumes from it; one that started
+                // at or before it never does.
+                let started_through = log.records.iter().any(|r| {
                     r.kind == "host_started"
-                        && r.seq > point.seq
+                        && r.seq <= point.seq
                         && r.msg["incarnation"].as_str() == Some(incarnation)
                 });
                 let used = hub.adoption_checkpoint(&session, incarnation, &inputs).is_some();
-                assert_eq!(used, started_after, "log {n} split {split} {incarnation}");
+                assert_eq!(used, !started_through, "log {n} split {split} {incarnation}");
                 resumed += usize::from(used);
                 let state = adoption_state(&hub, &session, incarnation);
                 assert_eq!(&state, whole, "log {n} split {split} {incarnation}");
