@@ -1090,10 +1090,18 @@ function TranscriptView({
   /// (conversation/enteringAbove.ts): the frame count, the rows mounted as the frame began (`ids`; every
   /// commit in it measures against them, so the fold's follow-up commits add none), and the last commit's.
   const [aboveFrame, setAboveFrame] = useState(0);
-  const mountedForAbove = useRef<{ frame: number; ids: ReadonlySet<string>; next: ReadonlySet<string> }>({
+  const mountedForAbove = useRef<{
+    frame: number;
+    ids: ReadonlySet<string>;
+    next: ReadonlySet<string>;
+    /// The last commit let the history above the view in (`history`), so it came in before. The first history (the commit after
+    /// `deferHistory`) mounts in full, as that wait promises; only rows entering over history are clipped.
+    above: boolean;
+  }>({
     frame: 0,
     ids: new Set(),
     next: new Set(),
+    above: false,
   });
   /// The frame guard (conversation/frameGuard.ts, `armFrameGuard`), its last-read and handled offsets.
   /// Made in the first render (one per transcript life), before the rows' `observer`, so its read runs
@@ -4422,11 +4430,12 @@ function TranscriptView({
   const aboveBase =
     mountedForAbove.current.frame === aboveFrame ? mountedForAbove.current.ids : mountedForAbove.current.next;
   const enteringAbove =
-    renderFollowing && !sessionSwitched && !sessionChanged
+    renderFollowing && !sessionSwitched && !sessionChanged && mountedForAbove.current.above
       ? clipEnteringAbove(rangesWanted, onScreen.first, (index) => rows[index]?.id, aboveBase)
       : undefined;
   const scrolledRanges = enteringAbove ?? rangesWanted;
   const aboveWaiting = enteringAbove !== undefined;
+  const historyOpen = history !== undefined;
   useEffect(() => {
     if (!aboveWaiting) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -4495,18 +4504,20 @@ function TranscriptView({
         if (id !== undefined) ids.add(id);
       }
     }
+    const above = historyOpen;
     const kept = mountedForAbove.current;
     mountedForAbove.current = !aboveWaiting
-      ? { frame: aboveFrame, ids, next: ids }
+      ? { frame: aboveFrame, ids, next: ids, above }
       : kept.frame !== aboveFrame
-        ? { frame: aboveFrame, ids: aboveBase, next: ids }
-        : { ...kept, next: ids };
+        ? { frame: aboveFrame, ids: aboveBase, next: ids, above }
+        : { ...kept, next: ids, above };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ranges' contents (mountedRangeKey).
-  }, [mountedRangeKey, rows, aboveWaiting, aboveFrame, aboveBase]);
-  // The live line is mounted: a call's row entering beside it waits for the line's roll out (conversation.css
-  // `data-live-line`). A render-written mark, not `.acpmux-scroll:has(.acpmux-row[data-row-id=...])`: that
-  // `:has()` is rechecked per inserted node and restyles every `X:has(...) Y` element, about 1.5 ms of
-  // forced layout per tool call in a long chat (test/agent-pane-stream-composer-still.test.ts).
+  }, [mountedRangeKey, rows, aboveWaiting, aboveFrame, aboveBase, historyOpen]);
+  // The live line is mounted: a call's row entering beside it waits the line's roll out (conversation.css
+  // `data-live-line`). A mark the render writes, not `.acpmux-scroll:has(.acpmux-row[data-row-id=...])`: a
+  // `:has()` on the scroller over its whole subtree is checked again for every node a commit inserts into
+  // any row, and each check restyles every element under the scroller that some `X:has(...) Y` rule names
+  // (test/agent-pane-stream-composer-still.test.ts), about 1.5 ms of forced layout per tool call in a long chat.
   const liveLineMounted = mountedIndexOf(rows, mountedRanges, LIVE_THINKING) >= 0;
   // Scrolled rows only: a far held row would widen every drawn-height search (`measured`). Held rows are
   // looked up by index instead.
@@ -5423,7 +5434,11 @@ function TranscriptView({
       Boolean(lastRow.below) &&
       turnEndCapture.current === undefined &&
       !thread.current?.hasAttribute(TURN_END_ATTR) &&
-      !(sends !== seenSends.current || performance.now() < sendRiseUntil.current);
+      // Only while the send's own motion plays (its rows rise with the line): the reply's first
+      // words landing after it, still inside the 1 s window `sendRiseUntil` keeps for late rows,
+      // left the line unpinned, and it jumped 30 px down and crept back (send-motion contract,
+      // chromium latest message).
+      !(sends !== seenSends.current || performance.now() < sendClockUntil.current);
     const carry = pinLiveLine(thread.current, pinLive, !followingRef.current);
     // The glide reads where rows lie from this placement (each frame's `top` derives from it), not every mounted row's box. Flowing rows (live resize) lie where the page puts them: read.
     const placedGeometry = layout.geometry;
