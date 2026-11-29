@@ -366,7 +366,7 @@
    right padding (the edge of the time in Finished and of Stop in Running). */
 .acpmux-bg__command[data-open] {
   border-radius: var(--ds-radius-control);
-  background: color-mix(in srgb, var(--ds-color-hover) 50%, transparent);
+  background: var(--ds-surface-card);
 }
 .acpmux-bg__command[data-open] > .acpmux-bg__row {
   border-radius: var(--ds-radius-control) var(--ds-radius-control) 0 0;
