@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Select } from "../../../ui/Select";
@@ -11,7 +11,8 @@ import type {
   CloudEnvironmentVariable,
 } from "../ops";
 import { t } from "../strings";
-import { STATUS, editRun, variableValue, type EnvironmentDraft } from "./cloudEnvironmentRun";
+import { STATUS } from "./cloudEnvironmentStatus";
+import { editRun, variableValue, type EnvironmentDraft } from "./cloudEnvironmentRun";
 import { GroupHeader } from "./GroupHeader";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 
