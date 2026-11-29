@@ -43,6 +43,16 @@ impl Client {
         client
     }
 
+    /// A client that says `hello` at `initialize` (an acpmux CLI, an agent's, the app's).
+    async fn connect_with(hub: &Arc<crate::hub::Hub>, hello: Value) -> Self {
+        let (input, incoming) = mpsc::channel(64);
+        let (output, outgoing) = mpsc::channel(1024);
+        tokio::spawn(serve_connection_with(hub.clone(), incoming, output, Origin::Local));
+        let mut client = Client { input, outgoing, next: 1 };
+        client.ok(method::INITIALIZE, hello).await;
+        client
+    }
+
     async fn call(&mut self, m: &str, params: Value) -> Value {
         let id = self.next;
         self.next += 1;
@@ -120,4 +130,58 @@ async fn only_seen_moves_the_cursor_and_a_restart_keeps_it() {
     let after = c.ok(method::MUX_ATTACH, json!({"sessionId": id, "eventStream": true})).await;
     assert_eq!(after["readThrough"], json!(last - 1), "kept across a restart");
     restarted.shutdown_all().await;
+}
+
+/// `initialize` of a client named `name` that declares `kind` (`cli_caller.rs`), or nothing.
+fn hello(name: &str, kind: Option<&str>) -> Value {
+    let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {},
+        "clientInfo": {"name": name, "version": "0"}});
+    if let Some(kind) = kind {
+        hello["_meta"] = json!({"acpmux": {crate::cli_caller::PROTOCOL_FIELD: crate::cli_caller::PROTOCOL,
+            crate::cli_caller::KIND_FIELD: kind}});
+    }
+    hello
+}
+
+/// cmux#66105: only the person attending a chat marks it seen. A chat that finished unseen
+/// stays unread through every read and send that is not the person looking: another agent's
+/// CLI attaching (even saying `visible: true`), an acpmux CLI's read that says nothing, a prompt
+/// (a chief messaging it, or `cmux agents chat send`), and its `_acpmux/view`. A Chief that read
+/// or messaged a chat right after it reported cleared its dot a second after it showed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_person_looking_reads_a_finished_chat() {
+    let home = tempfile::tempdir().unwrap();
+    let hub = hub(home.path());
+    let req = crate::hub::NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() };
+    let s = hub.new_session(req).await.unwrap();
+    let id = s.id.clone();
+    hub.mark_unread(&s);
+    assert!(s.meta().unread, "the chat finished while nobody looked");
+
+    // Another agent's acpmux CLI (`acpmux last`, `tail`, `attach`): never the person.
+    let mut agent =
+        Client::connect_with(&hub, hello(crate::cli_caller::CLI_NAME, Some("agent"))).await;
+    agent.ok(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0, "visible": true})).await;
+    agent.ok(method::MUX_VIEW, json!({"sessionId": id, "visible": true, "attending": true})).await;
+    assert!(s.meta().unread, "an agent's look is no person's");
+
+    // The person's own acpmux CLI reading the chat without saying it shows it (`acpmux log`).
+    let mut cli =
+        Client::connect_with(&hub, hello(crate::cli_caller::CLI_NAME, Some("terminal"))).await;
+    cli.ok(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})).await;
+    assert!(s.meta().unread, "a CLI read that does not say it shows the chat reads nothing");
+
+    // A prompt from a client that declares nothing (`cmux agents chat send`, a Chief's relay).
+    let mut sender = Client::connect_with(&hub, hello("cmux", None)).await;
+    let prompt = json!({"sessionId": id, "prompt": [{"type": "text", "text": "hello"}]});
+    let sent = sender.call(method::SESSION_PROMPT, prompt).await;
+    assert!(sent.get("error").is_none(), "the prompt ran: {sent}");
+    assert!(s.meta().unread, "sending a chat a message is not looking at it");
+
+    // The person's pane shows the chat and attends it: now it is seen.
+    let mut pane = Client::connect_with(&hub, hello("cmux-next-pane", None)).await;
+    pane.ok(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0, "visible": true})).await;
+    assert!(!s.meta().unread, "the person looking reads it");
+    drop((agent, cli, sender, pane));
+    hub.shutdown_all().await;
 }

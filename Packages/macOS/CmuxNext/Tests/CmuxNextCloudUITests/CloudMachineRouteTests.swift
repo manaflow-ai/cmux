@@ -74,6 +74,22 @@ import Testing
     /// cmux#45773: a machine whose Claude signs in by itself (`claude setup-token`'s token in acpmux's env, or its saved
     /// sign-in) starts a Claude chat with no connection of the chat's own and no gateway; Rust calls that machine
     /// ``CloudMachineRoute/Verdict/holdsCredential``, which refused every such start.
+    /// A team start on the team's gateway carries its route with the launch (`claude_team_route`): an unrouted machine
+    /// with no sign-in starts it, where judging it as carrying nothing showed "Connect Claude to use Cloud" (2026-11-28).
+    @Test func aTeamStartOnAnUnroutedMachineStartsOnTheTeamRoute() {
+        let unrouted = CloudMachineRoute.Agent(daemonRunning: true, routed: false, signsIn: false)
+        let team = CloudMachineRoute.carriesRoute(connection: false, teamRoute: true)
+        #expect(team)
+        #expect(CloudMachineRoute.starts(.notEdge, agent: unrouted, carriesConnection: team))
+        #expect(!CloudMachineRoute.needsConnection(.notEdge, agent: unrouted, carriesConnection: team))
+        let neither = CloudMachineRoute.carriesRoute(connection: false, teamRoute: false)
+        #expect(CloudMachineRoute.needsConnection(.notEdge, agent: unrouted, carriesConnection: neither))
+        #expect(CloudMachineRoute.carriesRoute(connection: true, teamRoute: false))
+        // A down agent service is still refused, team route or not.
+        let down = CloudMachineRoute.Agent(daemonRunning: false, routed: false, signsIn: false)
+        #expect(!CloudMachineRoute.starts(.notEdge, agent: down, carriesConnection: team))
+    }
+
     @Test func aMachineWhoseClaudeSignsInStartsAClaudeChatWithNoConnection() throws {
         for report in [Self.unrouted(variables: ["CLAUDE_CODE_OAUTH_TOKEN"]),
                        Self.unrouted(logins: [("~/.claude/.credentials.json", "claude")]),

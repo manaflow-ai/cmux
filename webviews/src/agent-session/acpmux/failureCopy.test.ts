@@ -59,7 +59,7 @@ test("the gateway's own deadline before calling the model is not a rate limit", 
     "API Error: 503 subrouter gateway had no response within 1m0s (before the upstream call); retry. This is a server-side issue, usually temporary \u2014 try again in a moment. If it persists, check your inference gateway (127.0.0.1:58741).";
   expect(failureKind(stalled, sr2)).toBe("gateway-stalled");
   expect(failureCopy(t, stalled, sr2)).toBe(
-    "Claude Code (sr2 internal)'s gateway did not answer within 1m0s and never reached the model. This is the gateway, not a rate limit: try again, or switch model.",
+    "Claude Code (sr2 internal)'s gateway didn't answer within 1m0s; the model was never reached. Not a rate limit: retry or switch model.",
   );
   expect(failureRecovery("gateway-stalled")).toBe("retry");
   const upstream =
@@ -107,9 +107,25 @@ test("an expired sign-in on an older Cloud machine says Sign in again opens a te
     expect(failureCopy(t, expired, { ...older, terminalSignIn: undefined }), lang).toBe(cause);
   }
   const t = ((key: string) => key) as Translate;
+  // cmux#57418: no credential at all reads as missing, not as one the provider rejected.
   expect(failureCopy(t, "Not logged in · Please run /login", older)).toBe(
-    "turn.failure.cloudAuthRejected turn.failure.cloudSignInInTerminal",
+    "turn.failure.cloudAuthMissing turn.failure.cloudSignInInTerminal",
   );
+  expect(
+    failureCopy(
+      t,
+      "Claude is not signed in here. This Cloud machine's Claude has no model route (Claude home ~/.claude). (Claude said: Not logged in · Please run /login)",
+      { hostKind: "cloud", harness: "claude" },
+    ),
+  ).toBe("turn.failure.cloudAuthMissing");
+  // A sign-in the machine lost to an acpmux restart says so, not that none was ever set up.
+  expect(
+    failureCopy(
+      t,
+      "Claude is not signed in here: this Cloud machine lost the Claude sign-in your Mac sent for this chat (its acpmux restarted while the chat was idle). Keep the cmux app open on your Mac: it sends the sign-in again when it reconnects to this machine. Then send the message again. (Claude said: Not logged in · Please run /login)",
+      { hostKind: "cloud", harness: "claude" },
+    ),
+  ).toBe("turn.failure.cloudAuthLost");
   expect(failureCopy(t, "429 Too Many Requests", older)).toBe("turn.failure.rateLimited");
 });
 

@@ -132,6 +132,8 @@ cmux-sync.workspace = true
 # A move's history pages: the zstd level per page, from the event-log curve and the copy's measured
 # link and compressor (`cmux_bytes::serial`, `cli/run/transfer_live.rs`).
 cmux-bytes.workspace = true
+# The channel file's staged rollout (`cli/host_self_update.rs`, hq RFD 0224).
+cmux-rollout.workspace = true
 cmux-team-messaging.workspace = true
 cmux-session-cloud.workspace = true
 # The opt-in tailnet carrier's path read: tailscaled's LocalAPI first, the CLI when it is
@@ -257,6 +259,8 @@ cmux-tui-util = { workspace = true, features = ["tokio"] }
 cmux-pool-pod.workspace = true
 # Bounded waits (`hub/forward_wait.rs`): every waiting state declares its bound and recovery.
 cmux-bounded = { workspace = true, features = ["tokio"] }
+# One placement cost in dollars (`placement_cost.rs`, RFD 0182 B7).
+cmux-place-cost.workspace = true
 cmux-scope.workspace = true
 # Compressed frames for large messages on a WebSocket (src/frame_compress.rs).
 flate2.workspace = true
@@ -286,6 +290,8 @@ unicode-normalization.workspace = true
 wait-timeout.workspace = true
 zeroize.workspace = true
 regex = "1"
+# Agent session links (agent_link), shared with the web client's routes.
+cmux-web-route.workspace = true
 time.workspace = true
 # Log lines a reader passes on their head are searched, not parsed (src/store.rs `scan_heads`).
 memchr.workspace = true
