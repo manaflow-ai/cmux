@@ -216,13 +216,16 @@ jobs:
       # found it again (the lookup reuses the newest not-cancelled run for the
       # SHA), polled it, and was cancelled at timeout-minutes after 6 h. So a
       # run that stays queued for QUEUE_GRACE_S is cancelled, which takes it out
-      # of the lookup, and this run is a named red. WAIT_BOUND_S ends the wait
+      # of the lookup, and this run is a named red. 2.5 h: healthy gate runs
+      # have waited up to 59 min to start (46162600193), and a dispatch pending
+      # behind a running one in the shared concurrency group can wait a 2h12m
+      # run (46173875173). WAIT_BOUND_S ends the wait
       # before timeout-minutes, so the runner never cuts it off with no verdict.
       - name: Wait for the gate's verdict
         env:
           RUN_ID: ${{ steps.dispatch.outputs.run_id }}
           CANCEL_GRACE_S: "1800"
-          QUEUE_GRACE_S: "3600"
+          QUEUE_GRACE_S: "9000"
           WAIT_BOUND_S: "20400"
         run: |
           set -uo pipefail
@@ -242,10 +245,10 @@ jobs:
               queued* | waiting* | pending* | requested*)
                 now="$(date +%s)"
                 [[ -n "$queued_since" ]] || queued_since="$now"
-                if (( now - queued_since >= ${QUEUE_GRACE_S:-3600} )); then
+                if (( now - queued_since >= ${QUEUE_GRACE_S:-9000} )); then
                   gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/cancel" >/dev/null \
                     || echo "::warning::could not cancel the stuck gate run $run_id"
-                  echo "::error::the App Review gate run $url stayed ${state% } for ${QUEUE_GRACE_S:-3600} s without starting; cancelled it so the next readiness run dispatches a new gate run"
+                  echo "::error::the App Review gate run $url stayed ${state% } for ${QUEUE_GRACE_S:-9000} s without starting; cancelled it so the next readiness run dispatches a new gate run"
                   exit 1
                 fi ;;
               *) queued_since="" ;;
