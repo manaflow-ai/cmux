@@ -52,7 +52,19 @@ pub fn looks_secret(text: &str) -> bool {
         "-----BEGIN",
         "glpat-",
     ];
-    MARKS.iter().any(|m| text.contains(m))
+    MARKS.iter().any(|m| text.contains(m)) || has_url_credential(text)
+}
+
+/// A URL carrying a user and password (`https://user:TOKEN@host`, as a `.gitconfig` `insteadOf`
+/// rewrite holds one): the text between `://` and the next `/` or space has a `:` before an `@`.
+fn has_url_credential(text: &str) -> bool {
+    text.match_indices("://").any(|(i, _)| {
+        let rest = &text[i + 3..];
+        let end =
+            rest.find(|c: char| c == '/' || c.is_whitespace() || c == '"').unwrap_or(rest.len());
+        let authority = &rest[..end];
+        authority.rfind('@').is_some_and(|at| authority[..at].contains(':'))
+    })
 }
 
 fn secret_name(rel: &str) -> bool {
@@ -189,6 +201,15 @@ pub fn write_lines(files: &[SetupFile]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_url_with_a_password_is_secret_and_a_plain_one_is_not() {
+        assert!(looks_secret(
+            "[url \"https://me:abc123@github.com/\"]\n\tinsteadOf = https://github.com/"
+        ));
+        assert!(!looks_secret("[url \"git@github.com:\"]\n\tinsteadOf = https://github.com/"));
+        assert!(!looks_secret("see https://example.com/a@b and ssh://git@host/x"));
+    }
 
     fn home(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("spare-setup-{tag}-{}", std::process::id()));
