@@ -118,6 +118,12 @@ fn dispatch_command(
         | Command::DeleteTerminalCommands(_)) => command_history::handle(mux, client, command),
         Command::ServerStats { include, .. } => cmd_server::server_stats(mux, client, include),
         Command::ProcessCensus => cmd_server::process_census(mux, client),
+        Command::LiveAuto(crate::live_auto::Params { op, worktree }) => {
+            if !mux.control_clients.is_unix(client) {
+                anyhow::bail!("live-auto requires a trusted local connection");
+            }
+            crate::live_auto::command(&op, worktree.as_deref())
+        }
         Command::BrowserHostProvider => cmd_browser::browser_host_provider(mux, client),
         Command::RemoteHostStatus => remote_host_command::status(mux, client),
         Command::RemoteHostCall { method, params } => {
@@ -699,6 +705,9 @@ fn dispatch_command(
         Command::ListNotifications { limit, stats } => {
             cmd_frontend::list_notifications(mux, limit, stats)
         }
+        Command::RecordNotificationDelivery { notification, desktop, reason } => {
+            cmd_frontend::record_notification_delivery(mux, notification, desktop, reason)
+        }
         Command::SetTabPinned { surface, pinned } => {
             cmd_tabs::set_tab_pinned(mux, actor, surface, pinned)
         }
@@ -779,6 +788,7 @@ fn dispatch_command(
         Command::CloudRequestsList(_) => cloud_conversations::requests_list(mux, client),
         Command::CloudSelfhostInfo(_) => cloud_conversations::selfhost_info(mux, client),
         Command::CloudEnvironment(params) => cloud_conversations::environment(mux, client, params),
+        Command::VaultEnv(params) => cloud_conversations::vault_env(mux, client, params),
         Command::CloudConversationSnapshot(params) => {
             cloud_conversations::snapshot(mux, client, params)
         }

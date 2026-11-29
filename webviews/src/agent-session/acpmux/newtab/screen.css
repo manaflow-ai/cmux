@@ -1525,7 +1525,10 @@
   /* The lab's inks, from the theme's text and surface. */
   --uc-ink: var(--cmux-text, var(--agent-text));
   --uc-base: var(--cmux-surface-solid, var(--acpmux-base));
-  --uc-soft: color-mix(in srgb, var(--uc-ink) 74%, var(--uc-base));
+  /* The model's name: the lab's 74 %, never under the theme's fitted secondary share (--cmux-glass-ink-secondary, the
+     least share of the text that reads 4.5:1 on its surface; 68 % on the default themes, so they keep 74 %). Rose Pine
+     Dawn's soft text read 3.84:1 at 74 %; it takes 86 %. */
+  --uc-soft: color-mix(in srgb, var(--uc-ink) max(74%, var(--cmux-glass-ink-secondary, 0%)), var(--uc-base));
   --uc-muted: color-mix(in srgb, var(--uc-ink) 52%, var(--uc-base));
   --uc-dim: color-mix(in srgb, var(--uc-ink) 40%, var(--uc-base));
   --uc-hover: color-mix(in srgb, var(--uc-ink) 6%, transparent);
@@ -1627,6 +1630,10 @@ html:root :is(.nt-composer > .nt-composer-surface, .nt-popover.nt-composer-surfa
   min-height: 0;
   font-size: var(--uc-field-text);
   line-height: var(--uc-field-line);
+  /* The editor's and its stand-in's one-line floors (markdownField.css, .nt-field .acpmux-md above)
+     read this token: on the line drawn here, not the chat's taller one, so a one-line draft is one
+     line tall and the first wrap grows the card a whole line. */
+  --text-content--line-height: var(--uc-field-line);
   letter-spacing: -0.006em;
 }
 :root .nt-screen .nt-field.acpmux-md-field .acpmux-md-placeholder {
@@ -1806,6 +1813,14 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
 :root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:is(:hover, [aria-expanded="true"], [data-popup-open]) :is(.acpmux-model-name, .acpmux-model-short) {
   color: var(--uc-ink);
 }
+/* Keyboard focus on the card's controls draws their hover: the wash and the text ink (#23745: the wash alone marks
+   focus, no outline). Without it a Tab onto a chip, + or the model drew nothing. */
+html:root .nt-screen .nt-composer :is(.nt-above .acpmux-location-button, .nt-foot .acpmux-composer-foot .acpmux-access .acpmux-access-trigger, .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button):focus-visible {
+  background: var(--uc-hover);
+  color: var(--uc-ink);
+}
+html:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:focus-visible { background: var(--uc-hover-strong); }
+html:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:focus-visible :is(.acpmux-model-name, .acpmux-model-short) { color: var(--uc-ink); }
 
 /* Suggestions: 8 px under the card (suggestionsAnchor.ts), the card's corner, 6 px padding; 30 px rows at 14 px radius,
    10 px padding, 9 px gap, 13 px soft ink; the selected row on the 10 % wash in the text ink; 12 px detail in the shared dim ink. Only the

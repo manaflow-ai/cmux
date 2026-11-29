@@ -63,6 +63,7 @@ class CloudChatProofTests(unittest.TestCase):
         imported = "home" in FakeCodexImport.answer
         folders = []
         configs = []
+        claude_homes = set()
         clock = 0.0
         auth_reads = 0
         expected_api = STAGING_API if backend_name == "staging" else "https://cloud-api.cmux.dev"
@@ -70,6 +71,7 @@ class CloudChatProofTests(unittest.TestCase):
         environment = backend_name if environment is None else environment
         launcher = Mock()
         launcher.wait.return_value = 0
+        launcher.poll.return_value = 0  # `open -W` already returned; launch_diagnostics records it
         if not app_exits:
             launcher.wait.side_effect = subprocess.TimeoutExpired("open", 60)
 
@@ -88,9 +90,12 @@ class CloudChatProofTests(unittest.TestCase):
                 import plistlib
                 (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.cmuxterm.app.nightly"}))
 
-            def run(command, *, env, capture_output, text, timeout, input=None):
+            def run(command, *, env=None, capture_output, text, timeout, input=None):
                 nonlocal clock, auth_reads
                 clock += 0.25
+                if command[0] == "/usr/bin/pgrep":
+                    # launch_diagnostics (#64908) lists the app's processes when a launch never answers.
+                    return subprocess.CompletedProcess(command, 1, "", "")
                 self.assertEqual(command[0], str(app / "Contents/Resources/bin/cmux"))
                 # The token reaches the CLI on `cloud secret set`'s stdin only, never its environment or argv.
                 self.assertNotIn(claude_login_cache.TOKEN_ENV, env)
@@ -102,6 +107,12 @@ class CloudChatProofTests(unittest.TestCase):
                 if codex:
                     # Every CLI call of a Codex proof reads the home that holds the imported connection.
                     self.assertEqual(env.get("ACPMUX_HOME"), FAKE_CODEX_HOME)
+                else:
+                    # A Claude proof's CLI calls read the run's own fresh acpmux home, the app's, never ~/.acpmux
+                    # (run 46214019386: `cloud connect claude` found no daemon there).
+                    home = env.get("ACPMUX_HOME") or ""
+                    self.assertTrue(Path(home).name.startswith("ccp-acp-"), home)
+                    claude_homes.add(home)
                 config = env.get("CMUX_NEXT_CONFIG_FILE")
                 if grant:
                     # The app's own scratch cmux.json, private to this run, holding only the consent.
@@ -224,9 +235,22 @@ class CloudChatProofTests(unittest.TestCase):
                 token_env["CODEX_AUTH_JSON"] = FAKE_CODEX_AUTH
             handlers = {each: signal.getsignal(each) for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
             self.addCleanup(lambda: [signal.signal(each, handler) for each, handler in handlers.items()])
+            # The app launch is the one Popen the proof makes for itself; a failed launch also streams the app's
+            # unified log (launch_diagnostics, #64908), which reads as an empty log here.
+            launch = Mock(return_value=launcher)
+
+            def popen(command, **kwargs):
+                if command[1:2] == ["show"] and "--predicate" in command:
+                    log = Mock()
+                    log.stdout = iter(())
+                    log.wait.return_value = 0
+                    return log
+                return launch(command, **kwargs)
+
             with patch.object(sys, "argv", argv), patch("subprocess.run", side_effect=run), \
                     patch.dict(os.environ, token_env), \
-                    patch("subprocess.Popen", return_value=launcher) as launch, \
+                    patch.object(claude_login_cache, "probe", return_value=("ok", "HTTP 200")), \
+                    patch("subprocess.Popen", side_effect=popen), \
                     patch.object(codex_chatgpt_import, "Import", FakeCodexImport), \
                     patch("time.monotonic", side_effect=lambda: clock), \
                     patch("time.sleep", side_effect=sleep), contextlib.redirect_stdout(io.StringIO()):
@@ -246,13 +270,24 @@ class CloudChatProofTests(unittest.TestCase):
                 expected_launch += ["--env", f"ACPMUX_HOME={FAKE_CODEX_HOME}"]
             else:
                 self.assertEqual(FakeCodexImport.made, [], "A Claude proof imports no Codex login")
+                self.assertEqual(len(claude_homes), 1, "The CLI calls and the launch read one acpmux home")
+                home = next(iter(claude_homes))
+                expected_launch += ["--env", f"ACPMUX_HOME={home}"]
+                self.assertFalse(Path(home).exists(), "The proof removes its acpmux home")
             if grant:
                 self.assertEqual(len(configs), 1, "The CLI and the launch read one scratch cmux.json")
                 expected_launch += ["--env", f"CMUX_NEXT_CONFIG_FILE={configs[0]}"]
                 self.assertFalse(configs[0].parent.exists(), "The proof removes its scratch cmux.json")
             self.assertEqual(launch.call_count, 1)
             launch_args, launch_kwargs = launch.call_args
-            self.assertEqual(launch_args, (expected_launch + [str(app), "--args", "--cloud-backend", backend_name],))
+            # The app's own stdout and stderr go to the proof's scratch files, read only when it never answers.
+            launched = list(launch_args[0])
+            output = launched.index("--stdout")
+            self.assertEqual(launched[output + 2], "--stderr")
+            self.assertEqual([Path(launched[output + 1]).name, Path(launched[output + 3]).name], ["app.stdout", "app.stderr"])
+            self.assertFalse(Path(launched[output + 1]).parent.exists(), "The proof removes the app's output files")
+            del launched[output:output + 4]
+            self.assertEqual(launched, expected_launch + [str(app), "--args", "--cloud-backend", backend_name])
             self.assertEqual(launch_kwargs["stdout"], subprocess.DEVNULL)
             self.assertEqual(launch_kwargs["stderr"], subprocess.DEVNULL)
             self.assertNotIn(claude_login_cache.TOKEN_ENV, launch_kwargs["env"], "The launcher never inherits the Claude token")
@@ -346,7 +381,8 @@ class CloudChatProofTests(unittest.TestCase):
                 code, evidence, calls = self.run_proof(backend_name=backend_name, grant=True, login="pass", cache=True)
                 self.assertEqual(code, 0, evidence)
                 self.assertEqual(evidence["claude_login"], {"consent_granted": True, "login": "pass", "cached": True,
-                                                             "connection": True})
+                                                             "connection": True,
+                                                             "rotation": ["slot 0 of 1 ok (HTTP 200)"]})
                 entries = [claude_login_cache.name("stack-user-1", "team-1"),
                            claude_login_cache.name("stack-user-1", None)]
                 self.assertEqual([words[3] for words in calls if words[:3] == ["cloud", "secret", "set"]], entries)

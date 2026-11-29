@@ -16093,6 +16093,16 @@
         "required": true
       }
     },
+    "request:live-auto": {
+      "/op": {
+        "ty": "string",
+        "required": true
+      },
+      "/worktree": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:machine-listening-tcp": {},
     "request:machine-usage": {},
     "request:mark-workspaces-provider-managed": {
@@ -17484,6 +17494,20 @@
       "/surface": {
         "ty": "uint64",
         "required": true
+      }
+    },
+    "request:record-notification-delivery": {
+      "/desktop": {
+        "ty": "string",
+        "required": true
+      },
+      "/notification": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/reason": {
+        "ty": "string",
+        "nullable": true
       }
     },
     "request:register-browser-provider": {
@@ -19307,6 +19331,25 @@
       },
       "/terminal_ids/*": {
         "ty": "string"
+      }
+    },
+    "request:vault-env": {
+      "/access_token": {
+        "ty": "string",
+        "required": true
+      },
+      "/action": {
+        "ty": "string",
+        "required": true
+      },
+      "/params": {
+        "ty": "json",
+        "required": true,
+        "nullable": true
+      },
+      "/platform_origin": {
+        "ty": "string",
+        "required": true
       }
     },
     "request:vt-state": {
@@ -26382,6 +26425,12 @@
         "ty": "uint64"
       }
     },
+    "response:live-auto": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:machine-listening-tcp": {
       "/data/stdout": {
         "ty": "string",
@@ -27597,6 +27646,12 @@
       },
       "/data/state/rows": {
         "ty": "uint16",
+        "required": true
+      }
+    },
+    "response:record-notification-delivery": {
+      "/data": {
+        "ty": "json",
         "required": true
       }
     },
@@ -30643,6 +30698,12 @@
     "response:url-open-subscribe": {
       "/data/url_open_ready": {
         "ty": "boolean",
+        "required": true
+      }
+    },
+    "response:vault-env": {
+      "/data": {
+        "ty": "json",
         "required": true
       }
     },
