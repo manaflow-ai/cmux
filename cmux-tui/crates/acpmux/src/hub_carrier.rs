@@ -3192,6 +3192,12 @@ pub mod tickets;
 #[path = "hub_carrier_mux.rs"]
 mod mux;
 
+/// Tell the fleet's dialers this machine is about to pause, on every kept circuit it serves
+/// (`hub_carrier_mux.rs` [`mux::announce_pausing`]): how many heard it.
+pub async fn announce_pausing() -> usize {
+    mux::announce_pausing().await
+}
+
 #[path = "hub_carrier_broker.rs"]
 pub mod broker;
 

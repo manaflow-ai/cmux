@@ -2952,7 +2952,13 @@ async fn dispatch_method(
                 ));
             }
             let held = crate::daemon::watchdog_hold();
-            Ok(json!({"held": held, "until_resume": held}))
+            // Before the pause: the fleet machines keeping a circuit to this one stop pinging
+            // it, so none of them resumes the paused VM (`hub_carrier_mux.rs`, PAUSING_NOTE).
+            #[cfg(feature = "hub-carrier")]
+            let told = crate::hub_carrier::announce_pausing().await;
+            #[cfg(not(feature = "hub-carrier"))]
+            let told = 0usize;
+            Ok(json!({"held": held, "until_resume": held, "kept_circuits_told": told}))
         }
         method::MUX_FELT_SNAPSHOT => {
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
