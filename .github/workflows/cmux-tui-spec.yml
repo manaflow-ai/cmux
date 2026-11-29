@@ -2085,7 +2085,13 @@ jobs:
             fi
           }
           if [[ $run_acpmux == 1 ]]; then check acpmux-tui -p acpmux-tui --lib frame_work; fi
-          if [[ $run_tui == 1 ]]; then check cmux-tui -p cmux-tui-lib --lib frame_work; fi
+          # The cmux_tui library is the cmux-tui-lib package's since #60340, and cmux-tui's before it. A probe
+          # or replay checks out an older tree with this run's steps (run 46204386392 probed 0c898483ac, which
+          # predates the split: "package ID specification `cmux-tui-lib` did not match any packages"), so the
+          # package is the one the checked-out tree has.
+          tui_lib=cmux-tui-lib
+          [[ -f crates/cmux-tui-lib/Cargo.toml ]] || tui_lib=cmux-tui
+          if [[ $run_tui == 1 ]]; then check cmux-tui -p "$tui_lib" --lib frame_work; fi
           if [[ $run_acpmux == 0 && $run_tui == 0 ]]; then
             echo "No acpmux or cmux-tui input changed; skipping the frame work contracts." >> "$GITHUB_STEP_SUMMARY"
           fi
