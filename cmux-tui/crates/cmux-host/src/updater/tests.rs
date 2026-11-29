@@ -452,6 +452,7 @@ fn state_and_pending_round_trip() {
         cmux_tui_hook: OLD_HOOK.to_owned(),
         old_cmux_tui: OLD_TUI.to_owned(),
         started_at: 9,
+        turns_at_restart: None,
     };
     record_rollback(&mut state, &pending);
     record_rollback(&mut state, &pending);
@@ -3201,4 +3202,42 @@ fn target_for_names_only_published_linux_builds() {
         channel::local_target(),
         channel::target_for(std::env::consts::OS, std::env::consts::ARCH)
     );
+}
+
+// Leo (2026-11-29): "we all need to be building out newer paths as they come to just unfuck
+// ourselves continuously." The census counts turns lost to updates (target 0) from this.
+#[test]
+fn turns_lost_counts_the_sessions_mid_turn_at_the_restart_the_new_acpmux_did_not_keep() {
+    let ls = json!({"sessions": [
+        {"name": "kept-running", "status": "running"},
+        {"name": "kept-ended", "status": "ready"},
+        {"name": "kept-asking", "status": "waiting"},
+        {"name": "closed", "status": "closed"},
+        {"name": "not-adopted", "status": "idle"},
+        {"name": "died", "status": "disconnected"},
+        {"name": "peer-row", "status": "idle", "peer": "other"},
+    ]})
+    .to_string();
+    let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(turns_lost_in(&ls, &[]), Some(0));
+    assert_eq!(
+        turns_lost_in(&ls, &names(&["kept-running", "kept-ended", "kept-asking", "closed"])),
+        Some(0)
+    );
+    assert_eq!(turns_lost_in(&ls, &names(&["not-adopted", "died"])), Some(2));
+    // Gone from the list, or only a peer's row by that name: lost. A name twice counts once.
+    assert_eq!(turns_lost_in(&ls, &names(&["gone", "peer-row", "gone"])), Some(2));
+    assert_eq!(turns_lost_in("not json", &names(&["x"])), None);
+    assert_eq!(turns_lost_in("{}", &names(&["x"])), None);
+}
+
+#[test]
+fn a_pending_file_from_before_turns_at_restart_still_reads() {
+    let old = json!({"from": 1, "to": 2, "commit": "c", "committed_at": 0, "cmux_tui": "a",
+        "cmux_tui_hook": "b", "old_cmux_tui": "o", "started_at": 5});
+    let p: Pending = serde_json::from_value(old).unwrap();
+    assert_eq!(p.turns_at_restart, None);
+    let noted = Pending { turns_at_restart: Some(vec![]), ..p };
+    let back: Pending = serde_json::from_str(&serde_json::to_string(&noted).unwrap()).unwrap();
+    assert_eq!(back, noted);
 }

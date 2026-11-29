@@ -267,6 +267,7 @@ fn nap(end_ms: u64, left_ms: u64) {
 
 /// How long a park or unpark may hold the waiter: a daemon that does not answer never delays
 /// the sleep's own end.
+// timeout: a best-effort park/unpark note; the sleep it rides on must end on time whatever the daemon does.
 const TELL_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Tells the chat's daemon (`method`, best effort, bounded by [`TELL_BUDGET`]).
@@ -291,7 +292,9 @@ pub fn main(args: &[String]) -> anyhow::Result<()> {
         .and_then(|s| s.parse().ok())
         .filter(|s: &f64| s.is_finite() && *s >= 0.0)
         .ok_or_else(|| anyhow::anyhow!("{ARG}: --seconds S is required"))?;
-    let end_ms = wall_ms().saturating_add((seconds * 1000.0).ceil() as u64);
+    // `wall_ms` drops the part of a millisecond already gone, so the end is one past it: a wait
+    // ending at the first wall look at `end_ms` is never under `seconds`, as `sleep`'s is not.
+    let end_ms = wall_ms().saturating_add((seconds * 1000.0).ceil() as u64).saturating_add(1);
     let session = std::env::var(crate::acpmux_mcp_names::SESSION_ENV).ok();
     let call = value("--call").map(str::to_owned);
     let ids = session.zip(call);

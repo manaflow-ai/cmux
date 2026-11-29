@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ChatAccountList, ChatAccounts, NewChatAccount } from "./chatAccounts";
+import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
 import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
@@ -1136,18 +1136,44 @@ const cardWho = () => {
   };
 };
 const openCard = () => click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 token (sr2 claude)" };
+const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 account pool (sr2 claude)" };
 
-test("a chat on SR2 names the SR2 sign-in acpmux reports, not CLI login, and its harness by name (#63167)", async () => {
+test("a chat on SR2 names its harness, not CLI login nor the launcher's pool, and the tab under it (#63167, #66547)", async () => {
   await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
   const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
   expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
   await openCard();
   const who = cardWho();
-  expect(who.name).toBe("SR2 token");
-  expect(who.detail).toBe("Claude Code (sr2 internal)");
+  expect(who.name).toBe("Claude Code (sr2 internal)");
+  expect(who.detail).toBe("Claude Code");
   expect(who.rows).not.toContain("CLI login");
 });
+
+// cmux#66547: a chat Chief started with `cmux agents chat new --harness claude-sr2` read "SR2 token"
+// (a Cloud-only account to the person) while their own new chat on the same harness read "Claude
+// Code (sr2 internal)". Both run the same launcher: whatever a launcher harness reports, the card
+// names the account exactly as the composer does before any sign-in is reported.
+// The first case is the composer's default: a new chat on the harness, nothing reported yet.
+const sr2Default = { name: "Claude Code (sr2 internal)", detail: "Claude Code" };
+for (const signIn of [
+  undefined,
+  "SR2 token (sr2 claude)",
+  "SR2 account pool (sr2 claude)",
+  "Subrouter account pool (sr claude proxy)",
+]) {
+  test(`a chat on a launcher harness reporting ${signIn ?? "nothing"} shows the composer's default account (#66547)`, async () => {
+    await openMenu([claudeCode, sr2, codex], "medium", undefined, {
+      family: "claude-sr2",
+      current: "claude-sr2-Opus",
+      accounts: noRoutes,
+      ...(signIn ? { signIn } : {}),
+    });
+    await openCard();
+    const who = cardWho();
+    expect({ name: who.name, detail: who.detail }).toEqual(sr2Default);
+    expect(`${who.name} ${who.detail} ${who.rows.join(" ")}`).not.toMatch(/token|pool/i);
+  });
+}
 
 test("a Claude Code chat with no route bound names its reported subscription (#63167)", async () => {
   await openMenu([claudeCode, codex], "medium", undefined, {
@@ -1220,7 +1246,7 @@ test("the card never names the account twice: Claude Code over Claude Code (#660
 
 test("a harness this Mac does not have draws no avatar in the corner", async () => {
   await openMenu();
-  await click(tab("Gemini"));
+  await click(tab("Antigravity"));
   const corner = popup().querySelector(".acpmux-cols-corner")!;
   expect(corner.querySelector(".acpmux-cols-profile")).toBeNull();
   expect(corner.querySelector(".acpmux-cols-avatar")).toBeNull();
@@ -1388,7 +1414,7 @@ test("an unknown verdict draws no readiness row, before or during a search", asy
 
 test("a harness this Mac does not have keeps its Install row beside the chat's readiness", async () => {
   await openMenu(undefined, undefined, cases[0]!.auth);
-  await click(tab("Gemini"));
+  await click(tab("Antigravity"));
   expect(authRow()?.textContent).toContain(translate("auth.login.expired", { agent: "Claude Code" }));
   expect(
     [...popup().querySelectorAll("[role=listbox] [role=button]")].some(
@@ -1399,9 +1425,9 @@ test("a harness this Mac does not have keeps its Install row beside the chat's r
 
 test("a harness this Mac does not have leads its list with its note and Install row, above its models", async () => {
   await openMenu();
-  await click(tab("Gemini"));
+  await click(tab("Antigravity"));
   const rows = [...popup().querySelectorAll("[role=listbox][aria-label] > .acpmux-cols-row")]
     .filter((row) => row.closest("[role=listbox]")?.getAttribute("aria-label") === translate("picker.model"))
     .map((row) => row.textContent?.trim());
-  expect(rows.slice(0, 3)).toEqual(["Gemini not installed", translate("harnesses.install"), "Pro"]);
+  expect(rows.slice(0, 3)).toEqual(["Antigravity not installed", translate("harnesses.install"), "Pro"]);
 });

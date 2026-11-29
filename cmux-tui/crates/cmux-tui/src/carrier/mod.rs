@@ -359,26 +359,51 @@ fn reply(line: &str) {
 }
 
 fn fail(failure: &Failure) -> i32 {
-    reply(&contract::failure_line(failure.step.error_code(), Some(&failure.detail)));
-    failure.step.exit_code()
+    fail_to(&reply, failure)
 }
 
 fn usage(detail: &str) -> i32 {
-    reply(&contract::failure_line(BAD_REQUEST, Some(detail)));
+    usage_to(&reply, detail)
+}
+
+/// [`fail`], its line written by `out`.
+fn fail_to(out: &dyn Fn(&str), failure: &Failure) -> i32 {
+    out(&contract::failure_line(failure.step.error_code(), Some(&failure.detail)));
+    failure.step.exit_code()
+}
+
+/// [`usage`], its line written by `out`.
+fn usage_to(out: &dyn Fn(&str), detail: &str) -> i32 {
+    out(&contract::failure_line(BAD_REQUEST, Some(detail)));
     64
+}
+
+/// Reads one environment variable: the process's, or for a serve the hub
+/// runs in-process, its session's environment over the process's.
+type Vars<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
+
+/// The process environment.
+fn process_var(key: &str) -> Option<String> {
+    std::env::var(key).ok()
 }
 
 /// The cmux-platform source from the flags or the environment.
 fn source(args: &DialArgs) -> Result<answer::HttpSource, Failure> {
+    source_with(args, &process_var)
+}
+
+/// [`source`], its environment read from `vars`.
+fn source_with(args: &DialArgs, vars: Vars<'_>) -> Result<answer::HttpSource, Failure> {
     let ticket = |why: String| Failure::fatal(contract::Step::Ticket, why);
-    let api = args
-        .api
-        .clone()
-        .or_else(|| std::env::var(API_ENV).ok())
-        .filter(|a| !a.trim().is_empty())
-        .ok_or_else(|| ticket(format!("name the cmux API with --cloud-api URL or {API_ENV}")))?;
+    let api =
+        args.api.clone().or_else(|| vars(API_ENV)).filter(|a| !a.trim().is_empty()).ok_or_else(
+            || ticket(format!("name the cmux API with --cloud-api URL or {API_ENV}")),
+        )?;
     let api = crate::cli::secure_cloud_origin(api.trim()).map_err(ticket)?;
-    let credential = match (&args.token_file, std::env::var(TOKEN_ENV).ok()) {
+    // The person named this API (--cloud-api or the env), and it passed the origin check; a
+    // redirect off it is still checked.
+    cmux_egress::allow_named(&api);
+    let credential = match (&args.token_file, vars(TOKEN_ENV)) {
         (Some(path), _) => answer::Credential::File(path.clone()),
         (None, Some(value)) => answer::Credential::Value(Zeroizing::new(value)),
         (None, None) => {
@@ -393,18 +418,31 @@ fn source(args: &DialArgs) -> Result<answer::HttpSource, Failure> {
 /// What every dial of one invocation shares: the platform source and this
 /// device's Noise identity. `Err` is the exit code, its line written.
 fn prepare(args: DialArgs) -> Result<(DialArgs, Arc<answer::HttpSource>, StaticIdentity), i32> {
-    let Some(args) = with_team_env(args, std::env::var(TEAM_ENV).ok()) else {
-        return Err(usage(&format!("{TEAM_ENV} is not team_ and 20 lowercase hex digits")));
-    };
-    let source = match source(&args) {
-        Ok(source) => Arc::new(source),
-        Err(failure) => return Err(fail(&failure)),
-    };
-    let identity = match noise_key::device_identity() {
-        Ok(identity) => identity,
-        Err(why) => return Err(fail(&Failure::fatal(contract::Step::Handshake, why))),
-    };
+    let (args, source) = prepare_source(args, &process_var, &reply)?;
+    let identity = device_identity_or(&reply)?;
     Ok((args, source, identity))
+}
+
+/// [`prepare`]'s team and platform source, from `vars`, a failure's line
+/// written by `out`.
+fn prepare_source(
+    args: DialArgs,
+    vars: Vars<'_>,
+    out: &dyn Fn(&str),
+) -> Result<(DialArgs, Arc<answer::HttpSource>), i32> {
+    let Some(args) = with_team_env(args, vars(TEAM_ENV)) else {
+        return Err(usage_to(out, &format!("{TEAM_ENV} is not team_ and 20 lowercase hex digits")));
+    };
+    match source_with(&args, vars) {
+        Ok(source) => Ok((args, Arc::new(source))),
+        Err(failure) => Err(fail_to(out, &failure)),
+    }
+}
+
+/// [`prepare`]'s device identity, a failure's line written by `out`.
+fn device_identity_or(out: &dyn Fn(&str)) -> Result<StaticIdentity, i32> {
+    noise_key::device_identity()
+        .map_err(|why| fail_to(out, &Failure::fatal(contract::Step::Handshake, why)))
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, i32> {
