@@ -20,7 +20,7 @@ export const SETTING_ARMS: Readonly<Record<string, SettingArmEntry>> = {
   menuRowStates: { experiment: "menu-row-states", arm: "on" },
   toastGlass: { experiment: "toast-glass", arm: "host" },
   findGlass: { experiment: "find-glass", arm: "host" },
-  composerHatGroups: { experiment: "subagent-tray-fold-head", arm: "line" },
+  composerHatGroups: { experiment: "subagent-tray-fold-head", arm: "crown" },
   forumCallCard: { experiment: "forum-call-card", arm: "card" },
 };
 
