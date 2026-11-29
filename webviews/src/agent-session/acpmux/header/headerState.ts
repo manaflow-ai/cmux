@@ -141,7 +141,10 @@ const INITIAL: HeaderState = {
 /// page so its first frame draws the row the App will push, not the defaults, which then moved every icon when the
 /// first `pane.tabState` reply landed (Leo, 2026-11-29: "briefly when loading these icons are mismtched alignment").
 const LOOK_KEY = "cmux.agentChat.headerLook";
-type HeaderLook = Pick<HeaderState, "sessionInfo" | "headerControls" | "headerMotion" | "headerIcons" | "topRightLayout">;
+type HeaderLook = Pick<
+  HeaderState,
+  "sessionInfo" | "headerControls" | "headerMotion" | "headerIcons" | "topRightLayout"
+>;
 const lookOf = (state: HeaderState): HeaderLook => ({
   sessionInfo: state.sessionInfo,
   headerControls: state.headerControls,
