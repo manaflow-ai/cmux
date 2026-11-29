@@ -88,6 +88,10 @@ fn agent_never_ran_counts_only_turns_whose_agent_was_gone() {
     assert!(failures.stuck().is_none());
     failures.observe(&exited, 6, 6);
     assert!(!failures.agent_never_ran(6), "one turn ran");
+    let mut exits = HarnessFailures::default();
+    exits.observe(&exited, 1, 1);
+    assert!(exits.agent_never_ran(1));
+    assert!(!exits.ran_after(1).agent_never_ran(1), "unstuck by work: its agent ran");
     let mut cancelled = HarnessFailures::default();
     cancelled.observe(&json!({"status":"cancelled"}), 1, 1);
     assert!(!cancelled.agent_never_ran(1), "a cancelled turn may have called its model");
