@@ -76,3 +76,63 @@ fn a_bare_band_lays_out_nothing_and_bad_json_is_invalid() {
     assert_eq!(call(c"sidebar_region_layout", b"{}").0, ERR_INVALID);
     assert_eq!(call(c"sidebar_band_heights", br#"{"available":1}"#).0, ERR_INVALID);
 }
+
+#[test]
+fn the_drop_op_over_a_held_layout_answers_as_the_band_request_did() {
+    let doc: Value = serde_json::from_str(VECTORS).expect("vectors");
+    let mut asked = 0;
+    for (index, case) in doc["regions"].as_array().expect("cases").iter().enumerate() {
+        let layout = &case["reply"]["layout"];
+        for (at, expected) in case["drop"]
+            .as_array()
+            .expect("drops")
+            .iter()
+            .zip(case["reply"]["drops"].as_array().expect("answers"))
+        {
+            let request = json!({"layout": layout, "sections": case["sections"], "x": at["x"], "y": at["y"], "gap": at["gap"]});
+            let (code, body) = call(c"sidebar_region_drop", request.to_string().as_bytes());
+            assert_eq!(code, OK, "region case {index}");
+            assert!(same(&body.expect("reply"), expected), "region case {index} drop {at}");
+            asked += 1;
+        }
+    }
+    assert!(asked > 100, "the vectors ask {asked} drops");
+    assert_eq!(call(c"sidebar_region_drop", br#"{"x":1,"y":1,"gap":0}"#).0, ERR_INVALID);
+}
+
+#[test]
+fn styles_answer_every_band_section_only_when_asked() {
+    let metrics = json!({"row_height": 28, "header_height": 24, "inset": 8, "section_gap": 8, "padding": 8,
+        "card_padding": 4, "tile_min_width": 42, "tile_height": 36, "tile_gap": 8, "trailing_trim": 6});
+    let section = |id: &str, layout: &str, look: &str| {
+        json!({"id": id, "title": id, "region": "top", "look": look,
+        "arrangement": {"layout": layout, "align": "leading"}, "content": "items", "items": []})
+    };
+    let sections = json!([
+        section("sec_pinned", "grid", "list"),
+        section("a", "tiles", "list"),
+        section("b", "list", "built_in"),
+        section("c", "inline", "list"),
+        section("d", "list", "list")
+    ]);
+    let ask = |look: &str, styles: bool| {
+        let request = json!({"width": 240, "metrics": metrics, "look": look, "sections": sections, "styles": styles});
+        call(c"sidebar_region_layout", request.to_string().as_bytes()).1.expect("reply")
+    };
+    assert!(ask("quiet", false).get("sections").is_none());
+    assert_eq!(
+        ask("tray", true)["sections"],
+        json!([
+            {"section": "sec_pinned", "trailing_trim": 6.0},
+            {"section": "a", "flow": "tiles", "trailing_trim": 0.0},
+            {"section": "b", "flow": "grid", "trailing_trim": 6.0},
+            {"section": "c", "flow": "inline", "trailing_trim": 6.0},
+            {"section": "d", "trailing_trim": 6.0},
+        ])
+    );
+    assert_eq!(ask("card", true)["sections"][4], json!({"section": "d", "trailing_trim": 0.0}));
+    assert_eq!(
+        ask("linesIcons", true)["sections"][2],
+        json!({"section": "b", "flow": "inline", "trailing_trim": 6.0})
+    );
+}
