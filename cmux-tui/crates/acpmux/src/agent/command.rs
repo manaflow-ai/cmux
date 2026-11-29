@@ -467,7 +467,22 @@ fn build_harness_command(
         if !remote_environment {
             use super::session_tmp;
             let base = session_tmp::per_user_base();
-            if let Some(dir) = session_tmp::make(&base, &crate::config::home(), id) {
+            // One retry: a concurrent first spawn can race the base or the
+            // `.home` record. A miss is logged, never silent: without the
+            // folder a Claude's sandboxed scratch lands in the shared
+            // `/tmp/claude-<uid>` that no session cleanup reaches
+            // (gcp-agent-lane-17, 2026-11-29).
+            let home = crate::config::home();
+            let made = session_tmp::make(&base, &home, id)
+                .or_else(|| session_tmp::make(&base, &home, id));
+            if made.is_none() {
+                tracing::warn!(
+                    session = %id,
+                    base = %base.display(),
+                    "session tmp folder not made; the agent keeps the shared TMPDIR"
+                );
+            }
+            if let Some(dir) = made {
                 let ambient = command_env(&cmd);
                 let agent = |key: &str| {
                     env.get(key)
@@ -479,7 +494,11 @@ fn build_harness_command(
                 let uid = unsafe { libc::getuid() };
                 let runtime = session_tmp::user_runtime_dir(uid);
                 let mac = cfg!(target_os = "macos");
-                cmd.envs(session_tmp::env_for(&dir, agent, blank, mac, runtime.as_deref(), uid));
+                let mut pins = session_tmp::env_for(&dir, &agent, blank, mac, runtime.as_deref(), uid);
+                if family_name == "claude" {
+                    pins.extend(session_tmp::claude_tmp_pin(&dir, &pins, &agent, blank));
+                }
+                cmd.envs(pins);
             }
         }
     }
