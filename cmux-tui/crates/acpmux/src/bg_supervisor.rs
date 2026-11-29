@@ -1,46 +1,25 @@
 //! `__bg-supervisor`: every background task of one acpmux build on this machine, run by one
-//! process on one thread. Leo, 2026-11-29: "fuck man you guys are part of the fucking cause. you
-//! have 21 subagents and 33 bg commands" and "we need to improve cmux". A coordinator with 33
-//! background commands had 33 `acpmux __bg-run` runners, each with four threads (a signal waiter,
-//! a stop FIFO reader, an output reader and a blocking `waitid`) and a fifth per stop: the
-//! process count, threads and memory grew with every task while each runner sat idle.
+//! process on one event loop (a tokio current-thread runtime), where each task had its own
+//! `__bg-run` with four threads. A task's lock, stop FIFO, output segments, record, mark, shell and
+//! stop stay [`bg_run`]'s files and steps, so the daemon's side and every reader are unchanged.
+//! Output pipes are non-blocking (epoll or kqueue); one SIGCHLD stream has each task look at its
+//! leader with `waitid(WNOWAIT | WNOHANG)`, so a leader stays unreaped until its pipe ended; a
+//! stop's grace and SIGKILL are loop timers, and only its `ps` tree reads use the blocking pool.
 //!
-//! What a task is stays [`bg_run`]'s: its lock, stop FIFO, output segments, record, mark, shell,
-//! session and stop are the same files and the same steps, so the daemon's side (`hub/bg_tasks.rs`,
-//! `hub/bg_notify.rs`'s lock watcher, `bg_registry.rs`) and every reader are unchanged. Only who
-//! holds them changed: this process holds every task's lock and FIFO, reads every task's output
-//! pipe and learns every leader's exit from one event loop (a tokio current-thread runtime):
-//!
-//! - Output: each task's pipe read end is non-blocking, readiness from epoll or kqueue.
-//! - Exits: one SIGCHLD stream; each SIGCHLD has every running task look at its own leader with
-//!   `waitid(WNOWAIT | WNOHANG)`, so a leader stays unreaped (its pid keeps the group id the
-//!   task's) until the task's pipe ended, as before.
-//! - Stops: a stop line on the FIFO, SIGTERM or SIGINT to this process (every task), or a start
-//!   whose answer failed. The grace and SIGKILL are timers of the loop, not threads; only the
-//!   process-tree reads (`tree::descendants`, `tree::marked`, which run `ps`) go to the blocking
-//!   pool, and only while a stop runs.
-//!
-//! The daemon reaches it on a Unix socket beside its own ([`socket_for`]), named by the runner
-//! binary (path, size and mtime), so a new build starts its own supervisor for new tasks while the
-//! previous one keeps the tasks it runs and exits once it has none ([`IDLE`]). A start is one JSON
-//! [`Spec`] line; the answer `{"pid": N}` comes once the task runs and its record is written, as
-//! the runner's did. Where tasks move into scopes (Linux, `agent_host::scope`), the task starts
-//! behind a gate (`Spec::gate`): its shell waits for one byte before it runs the command, the
-//! daemon places the pid and writes `go`, so nothing the task starts escapes its scope; the
-//! runner got the same by being placed before it read its spec.
-//!
-//! The supervisor leads a session of its own and outlives the daemon, as each runner did. The
-//! daemon starts it when no supervisor answers, under the socket's lock (two starts race to one
-//! listener; the loser says ready and exits). A start that cannot reach a supervisor, a socket
-//! path past the Unix limit, or `ACPMUX_BG_SUPERVISOR=0` runs the task under its own `__bg-run`
-//! as before ([`Unreached`]); `__bg-run` itself runs this same engine for its one task
-//! ([`run_one`]), so a daemon of an older build that starts one still gets every step above.
+//! The daemon reaches it on a socket named by the runner binary ([`socket_for`]), so a new build
+//! starts its own supervisor while the old one keeps its tasks and exits once idle ([`IDLE`]).
+//! Where tasks move into scopes (Linux), a task starts behind a gate (`Spec::gate`): its shell
+//! waits for a byte, the daemon places the pid and writes `go`, so nothing escapes its scope. A
+//! start that cannot reach a supervisor, or `ACPMUX_BG_SUPERVISOR=0`, runs under its own
+//! `__bg-run` ([`Unreached`]), which runs this same engine for its one task ([`run_one`]).
 
 use crate::bg_run::{self, GRACE, Record, Spec, Spool, TASK_MARK};
 use anyhow::{Context as _, anyhow};
 use std::cell::Cell;
 use std::fs::File;
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -262,19 +241,39 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     tokio::task::spawn_blocking(f).await.ok()
 }
 
-/// Where a stop is.
+/// Where a stop is: SIGTERM sent (SIGKILL at its deadline, or once the task ended); SIGKILL sent
+/// (the wait for a pipe still held ends at its deadline); SIGKILL sent, only the exit left.
 enum Phase {
     Running,
-    /// SIGTERM sent; SIGKILL at `deadline`, or once the task ended.
-    Term {
-        deadline: tokio::time::Instant,
-    },
-    /// SIGKILL sent; the wait for a pipe still held ends at `deadline`.
-    Kill {
-        deadline: tokio::time::Instant,
-    },
-    /// SIGKILL sent and nothing left to wait for but the leader's exit.
+    Term(tokio::time::Instant),
+    Kill(tokio::time::Instant),
     Killed,
+}
+
+/// Read `fd` until it would block, each chunk to `each`: true once it ended (EOF or an error).
+fn drain(fd: i32, buf: &mut [u8], mut each: impl FnMut(&[u8])) -> bool {
+    loop {
+        // SAFETY: read into a buffer the caller owns from a descriptor it holds.
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if n > 0 {
+            each(buf.get(..n as usize).unwrap_or_default());
+            continue;
+        }
+        match (n < 0).then(|| std::io::Error::last_os_error().kind()) {
+            Some(std::io::ErrorKind::Interrupted) => {}
+            Some(std::io::ErrorKind::WouldBlock) => return false,
+            _ => return true,
+        }
+    }
+}
+
+/// Whether the leader exited: an unwaitable leader counts as exited and as unsignalable (its
+/// group id is not known to be the task's, so nothing signals it from here on).
+fn look(pid: u32, unsignalable: &mut bool) -> bool {
+    bg_run::leader_state(pid).unwrap_or_else(|()| {
+        *unsignalable = true;
+        true
+    })
 }
 
 /// The task's loop: its output to its spool, its stop lines, its leader's exit, a stop and its
@@ -285,28 +284,15 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
     drop(gate);
     let (dir, id, own) = (spec.dir.clone(), spec.id.clone(), spec.generation.clone());
     let pid = child.id();
-    let mut reader = match AsyncFd::new(reader) {
-        Ok(fd) => Some(fd),
-        Err(e) => {
-            tracing::warn!("bg task {id}: output not watched: {e}");
-            None
-        }
-    };
+    let mut reader =
+        AsyncFd::new(reader).inspect_err(|e| tracing::warn!("bg task {id}: no output: {e}")).ok();
     let control = AsyncFd::new(control).ok();
     let mut buf = vec![0u8; 64 << 10];
     let mut line: Vec<u8> = Vec::new();
     let mut pipe_ended = reader.is_none();
     let mut failed = false;
-    // The leader cannot be waited for: its group id is not known to be the task's, so nothing
-    // signals it from here on.
     let mut unsignalable = false;
-    let mut exited = match bg_run::leader_state(pid) {
-        Ok(e) => e,
-        Err(()) => {
-            unsignalable = true;
-            true
-        }
-    };
+    let mut exited = look(pid, &mut unsignalable);
     let mut phase = Phase::Running;
     let mut stop_wanted = stop_now || *wakes.stop_all.borrow_and_update();
     loop {
@@ -322,13 +308,13 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
                 }
                 let m = mark.clone();
                 blocking(move || signal_tree(pid, &m, libc::SIGTERM)).await;
-                phase = Phase::Term { deadline: tokio::time::Instant::now() + GRACE };
+                phase = Phase::Term(tokio::time::Instant::now() + GRACE);
             }
         }
         // Up to the grace, and no longer than the task takes to end: once the leader exited, the
         // pipe ended and nothing of its tree still runs, SIGKILL goes at once.
         let kill_now = match phase {
-            Phase::Term { deadline } => {
+            Phase::Term(deadline) => {
                 tokio::time::Instant::now() >= deadline
                     || (pipe_ended && exited && {
                         let m = mark.clone();
@@ -344,27 +330,22 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
             }
             let m = mark.clone();
             blocking(move || signal_tree(pid, &m, libc::SIGKILL)).await;
-            phase = if pipe_ended {
-                Phase::Killed
-            } else {
-                Phase::Kill { deadline: tokio::time::Instant::now() + GRACE }
-            };
+            let deadline = tokio::time::Instant::now() + GRACE;
+            phase = if pipe_ended { Phase::Killed } else { Phase::Kill(deadline) };
         }
-        let give_up =
-            matches!(phase, Phase::Kill { deadline } if tokio::time::Instant::now() >= deadline);
         let done = match phase {
             Phase::Running | Phase::Killed => exited && pipe_ended,
-            Phase::Kill { .. } => exited && (pipe_ended || give_up),
-            Phase::Term { .. } => false,
+            Phase::Kill(deadline) => {
+                exited && (pipe_ended || tokio::time::Instant::now() >= deadline)
+            }
+            Phase::Term(_) => false,
         };
         if done {
             break;
         }
         let wake_at = match phase {
-            Phase::Term { deadline } => {
-                Some(deadline.min(tokio::time::Instant::now() + GRACE_LOOK))
-            }
-            Phase::Kill { deadline } => Some(deadline),
+            Phase::Term(deadline) => Some(deadline.min(tokio::time::Instant::now() + GRACE_LOOK)),
+            Phase::Kill(deadline) => Some(deadline),
             _ => None,
         };
         tokio::select! {
@@ -375,35 +356,20 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
                     pipe_ended = true;
                     continue;
                 };
-                loop {
-                    let fd = guard.get_inner().as_raw_fd();
-                    // SAFETY: read into a buffer this function owns from a descriptor it holds.
-                    let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-                    if n > 0 {
-                        // A spool that fails is said in the record; the pipe is still read, so
-                        // the task never blocks on it.
-                        let data = buf.get(..n as usize).unwrap_or_default();
-                        if !failed && let Err(e) = spool.write(data) {
-                            failed = true;
-                            record.output_error = Some(e.to_string());
-                            let _ = bg_run::write_record(&dir, &record);
-                        }
-                        continue;
+                // A spool that fails is said in the record; the pipe is still read, so the task
+                // never blocks on it.
+                pipe_ended = drain(guard.get_inner().as_raw_fd(), &mut buf, |data| {
+                    if !failed && let Err(e) = spool.write(data) {
+                        failed = true;
+                        record.output_error = Some(e.to_string());
+                        let _ = bg_run::write_record(&dir, &record);
                     }
-                    let err = std::io::Error::last_os_error();
-                    if n < 0 && err.kind() == std::io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    if n < 0 && err.kind() == std::io::ErrorKind::WouldBlock {
-                        guard.clear_ready();
-                    } else {
-                        pipe_ended = true;
-                    }
-                    break;
-                }
-                if pipe_ended {
+                });
+                if !pipe_ended {
+                    guard.clear_ready();
+                } else {
                     reader = None;
-                    if matches!(phase, Phase::Kill { .. }) {
+                    if matches!(phase, Phase::Kill(_)) {
                         phase = Phase::Killed;
                     }
                 }
@@ -413,46 +379,28 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
             {
                 let Ok(mut guard) = ready else { continue };
                 let mut small = [0u8; 256];
-                loop {
-                    let fd = guard.get_inner().as_raw_fd();
-                    // SAFETY: as for the output read.
-                    let n = unsafe { libc::read(fd, small.as_mut_ptr().cast(), small.len()) };
-                    if n <= 0 {
-                        let err = std::io::Error::last_os_error();
-                        if n < 0 && err.kind() == std::io::ErrorKind::Interrupted {
-                            continue;
-                        }
-                        guard.clear_ready();
-                        break;
-                    }
-                    for &b in small.get(..n as usize).unwrap_or_default() {
+                // Read and write, the FIFO never ends; only a stop for this task's own folder
+                // generation stops it, and an overlong line is dropped whole.
+                drain(guard.get_inner().as_raw_fd(), &mut small, |data| {
+                    for &b in data {
                         if b != b'\n' {
-                            // Bounded: an overlong line is dropped whole.
                             if line.len() <= bg_run::STOP_LINE_MAX {
                                 line.push(b);
                             }
-                            continue;
+                        } else {
+                            stop_wanted |= !own.is_empty() && line == own.as_bytes();
+                            line.clear();
                         }
-                        // Only a stop for this task's own folder generation stops it.
-                        if !own.is_empty() && line == own.as_bytes() {
-                            stop_wanted = true;
-                        }
-                        line.clear();
                     }
-                }
+                });
+                guard.clear_ready();
             }
             changed = wakes.chld.changed(), if !exited => {
                 if changed.is_err() {
                     // No SIGCHLD stream: look on a short timer instead.
                     tokio::time::sleep(GRACE_LOOK).await;
                 }
-                match bg_run::leader_state(pid) {
-                    Ok(e) => exited = e,
-                    Err(()) => {
-                        unsignalable = true;
-                        exited = true;
-                    }
-                }
+                exited = look(pid, &mut unsignalable);
             }
             changed = wakes.stop_all.changed() => {
                 if changed.is_ok() && *wakes.stop_all.borrow_and_update() {
@@ -472,12 +420,9 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
     drop(reader);
     drop(control);
     let status = child.wait().ok();
-    {
-        use std::os::unix::process::ExitStatusExt;
-        record.ended_at = Some(crate::store::now_ms());
-        record.exit_code = status.and_then(|s| s.code());
-        record.signal = status.and_then(|s| s.signal());
-    }
+    record.ended_at = Some(crate::store::now_ms());
+    record.exit_code = status.and_then(|s| s.code());
+    record.signal = status.and_then(|s| s.signal());
     let _ = bg_run::write_record(&dir, &record);
     let _ = crate::home_fs::remove_file(bg_run::ctl_path(&dir, &id));
     drop(lock);
@@ -564,7 +509,6 @@ pub fn run_one() -> anyhow::Result<()> {
 
 /// `__bg-supervisor SOCKET`: serve starts on SOCKET until no task runs for [`IDLE`].
 pub fn main(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
-    use std::io::Write;
     let socket = PathBuf::from(args.get(1).context("usage: __bg-supervisor SOCKET")?);
     ignore_sigpipe_default_sigchld();
     let lock = crate::home_fs::create_file(socket.with_extension("lock"))?;
@@ -577,16 +521,10 @@ pub fn main(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     let _ = std::fs::remove_file(&socket);
     let listener = std::os::unix::net::UnixListener::bind(&socket)
         .with_context(|| format!("bind {}", socket.display()))?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
-    }
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
-    {
-        let mut out = std::io::stdout().lock();
-        writeln!(out, "ready")?;
-        out.flush()?;
-    }
+    // stdout is line-buffered: the line reaches the daemon as it is printed.
+    println!("ready");
     // The daemon's answer pipe closes now; nothing is printed after.
     if let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
         // SAFETY: dup2 onto stdout, a descriptor this process owns.
@@ -746,14 +684,9 @@ async fn launch(runner: &crate::self_command::SelfCommand, socket: &Path) -> any
     });
     match read {
         Ok(Ok(_)) if ready.trim() == "ready" => Ok(()),
-        Ok(Ok(_)) => Err(anyhow!("the task supervisor did not start")),
         Ok(Err(e)) => Err(e.into()),
-        Err(_) => Err(anyhow!("the task supervisor did not answer in time")),
+        _ => Err(anyhow!("the task supervisor did not say ready in time")),
     }
-}
-
-async fn connect(socket: &Path) -> std::io::Result<tokio::net::UnixStream> {
-    tokio::net::UnixStream::connect(socket).await
 }
 
 /// Reach this build's supervisor, starting it when none answers.
@@ -761,18 +694,18 @@ async fn reach(
     runner: &crate::self_command::SelfCommand,
     socket: &Path,
 ) -> Result<tokio::net::UnixStream, Unreached> {
-    if let Ok(stream) = connect(socket).await {
+    if let Ok(stream) = tokio::net::UnixStream::connect(socket).await {
         return Ok(stream);
     }
     let _one = LAUNCH.lock().await;
-    if let Ok(stream) = connect(socket).await {
+    if let Ok(stream) = tokio::net::UnixStream::connect(socket).await {
         return Ok(stream);
     }
     launch(runner, socket).await.map_err(Unreached)?;
     // A start that lost the race to another says ready before the winner listens.
     let mut last = None;
     for _ in 0..40 {
-        match connect(socket).await {
+        match tokio::net::UnixStream::connect(socket).await {
             Ok(stream) => return Ok(stream),
             Err(e) => last = Some(e),
         }
