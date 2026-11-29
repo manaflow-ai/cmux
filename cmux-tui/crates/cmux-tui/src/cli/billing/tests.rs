@@ -160,8 +160,12 @@ fn japanese_strings_cover_every_message() {
 fn status_names_the_exact_paid_plan_not_the_legacy_pro() {
     let messages = &crate::localization::catalog().billing;
     let line = |value: Value| status_text(&value, messages);
-    for (exact, name) in [("max", "Max"), ("go", "Plus"), ("next_max", "Max"), ("next_pro", "Pro"), ("pro", "Pro")] {
-        let text = line(json!({"authenticated": true, "planId": "pro", "subscriptionPlanId": exact, "teamPlanId": "free"}));
+    for (exact, name) in
+        [("max", "Max"), ("go", "Plus"), ("next_max", "Max"), ("next_pro", "Pro"), ("pro", "Pro")]
+    {
+        let text = line(
+            json!({"authenticated": true, "planId": "pro", "subscriptionPlanId": exact, "teamPlanId": "free"}),
+        );
         assert!(text.contains(name), "{exact}: {text}");
         if name != "Pro" {
             assert!(!text.contains("Pro"), "{exact} shown as Pro: {text}");
