@@ -13,8 +13,7 @@
 //! - a read that fails is not tried again for [`FAIL_MIN_MS`], doubling per failure in a row up
 //!   to [`FAIL_MAX_MS`]: an unreachable peer costs one bounded ssh per backoff, not one per call;
 //! - at most [`MAX_READS`] ssh run at once across all peers, each bounded by
-//!   [`ls_ssh::LS_DEADLINE`](crate::cli::ls_ssh::LS_DEADLINE), and each rides the peer's ssh
-//!   master (`peer_ssh_master.rs`) when its link left one: no login at all;
+//!   [`ls_ssh::LS_DEADLINE`](crate::cli::ls_ssh::LS_DEADLINE);
 //! - a caller waits for the reads it is owed by `waitMs` at most, and is answered from what is
 //!   kept: a peer whose read is still running, or failed, answers its last rows, marked with
 //!   their `asOfMs` (and `stale` when the last read failed), without holding up the rest.
@@ -237,12 +236,8 @@ pub(crate) fn backoff_ms(failures: u32) -> u64 {
 }
 
 /// The down ssh peers by ssh destination: two peer names on one login are read once.
-pub(crate) fn destinations(peers: &[Value]) -> BTreeMap<String, BTreeSet<String>> {
-    let mut destinations = BTreeMap::<_, BTreeSet<_>>::new();
-    for (name, destination) in crate::cli::ls_ssh::down_ssh_peers(peers) {
-        destinations.entry(destination).or_default().insert(name);
-    }
-    destinations
+fn destinations(peers: &[Value]) -> BTreeMap<String, BTreeSet<String>> {
+    crate::cli::ls_ssh::destinations(peers)
 }
 
 /// The request: refused to a Web client or a peer, answered from this daemon's kept listings.

@@ -354,10 +354,10 @@ impl FarRead {
         let ssh = async move {
             let Some(client) = client else { return (Vec::new(), Vec::new()) };
             let read = async {
-                // Each peer's url and link state (`_acpmux/peers`, the read `machine ls` makes).
-                let socket = client.socket().to_owned();
-                let peers = peer_rows(client).await.unwrap_or_default();
-                crate::cli::ls_ssh::rows(&socket, &peers, false, deadline).await
+                // The daemon's kept ssh listings (`server/ssh_listings.rs`); an older daemon's
+                // peers' url and link state (`_acpmux/peers`) only if it has none.
+                let peers = async { peer_rows(client.clone()).await.unwrap_or_default() };
+                crate::cli::ls_ssh::rows(&client, peers, false, deadline).await
             };
             tokio::time::timeout_at(until, read).await.unwrap_or_default()
         };

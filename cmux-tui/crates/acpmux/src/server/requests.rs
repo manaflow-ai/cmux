@@ -3088,6 +3088,7 @@ async fn dispatch_method(
         }
         "_acpmux/peer_status" => super::peer_status::peer_status(hub, conn.origin, &params).await,
         super::vm_host::METHOD => super::vm_host::handle(hub, conn, &params).await,
+        super::ssh_listings::METHOD => super::ssh_listings::handle(hub, conn, &params).await,
         super::autocloud_enroll::METHOD => {
             super::autocloud_enroll::handle(hub, conn, &params).await
         }

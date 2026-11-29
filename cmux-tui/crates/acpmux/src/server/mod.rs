@@ -245,6 +245,7 @@ mod sign_in_follow;
 #[path = "socket_access_tests.rs"]
 mod socket_access_tests;
 pub(crate) mod ssh_carry;
+pub(crate) mod ssh_listings;
 mod stream;
 mod stream_cursor;
 #[cfg(test)]
