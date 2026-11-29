@@ -306,7 +306,7 @@ describe("the vm_create and vm_start lines", () => {
   /**
    * Production 2026-11-29 06:25-06:39Z (cmuxterm-hq#40301): 37 of 81 vm_create rows were failedStep createVm, sendStatus
    * 202, lastPollStatus 202, 7-12 polls, createMs 43-45 s: creates the provider accepted, cut at the 45 s slot budget
-   * and answered 503. Each background poll here moves the clock 10 s.
+   * and answered 503. Each background poll here moves the clock `ms`.
    */
   const pollsTake = (ms: number) => {
     let skew = 0;
@@ -321,7 +321,9 @@ describe("the vm_create and vm_start lines", () => {
 
   it("answers a create the provider accepted (202) and answers past the 45 s slot budget, with its own VM, not a cut", async () => {
     const key = await h.addKey(TEAM, ["vm:write"]);
-    pollsTake(10_000);
+    // 6 s a poll: 9 polls are 54 s, past the 45 s budget. The skewed Date.now does not run the idempotency heartbeat
+    // (Effect's clock), so 90 s of skew would lapse the 90 s IDEMPOTENCY_LEASE_MS here, never live.
+    pollsTake(6_000);
     h.upstream.faults.slowCreates = 1;
     h.upstream.faults.slowCreatePolls = 8;
     try {

@@ -182,7 +182,10 @@ it("gives a create's slot back once when an accepted (202) create answers, so th
   const key = await t.addKey("team_alpha", ["vm:write"]);
   t.upstream.faults.slowCreates = 1;
   const create = (name: string) => t.request("/v1/vms", { ...bearer(key), "idempotency-key": name }, { method: "POST", body: { labels: { role: "burst" } } });
+  const started = performance.now();
   expect((await create("accepted")).status).toBe(201);
+  // At its answer, not at the 45 s slot timer (a timer fiber that could not be interrupted held every create 45 s).
+  expect(performance.now() - started).toBeLessThan(10_000);
   expect(releases).toBe(1);
   expect((await create("next")).status).toBe(201);
   expect(releases).toBe(2);

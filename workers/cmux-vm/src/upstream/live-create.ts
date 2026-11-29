@@ -311,10 +311,11 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       const trail: CallTrail = {};
       const keepTrail = Effect.sync(() => { if (phases !== undefined) phases["send"] = { ...trail }; });
       // The slot goes back at PROVIDER_CREATE_BUDGET_MS even while an accepted create is still polled, or when the call
-      // ends, whichever is first: once, and a release begun by the timer is not cut by the call's own end.
+      // ends, whichever is first: once, and a release begun by the timer is not cut by the call's own end. The send
+      // runs uninterruptible and a fork inherits that, so the sleep is made interruptible or every create waits 45 s.
       let given = false;
       const giveBack = Effect.suspend(() => { if (given) return Effect.void; given = true; return release; });
-      const slotTimer = yield* Effect.fork(Effect.sleep(PROVIDER_CREATE_BUDGET_MS).pipe(Effect.zipRight(Effect.uninterruptible(giveBack))));
+      const slotTimer = yield* Effect.fork(Effect.interruptible(Effect.sleep(PROVIDER_CREATE_BUDGET_MS)).pipe(Effect.zipRight(Effect.uninterruptible(giveBack))));
       const sentAt = Date.now();
       return yield* timedPhase(phases, "createMs", http.json("createVm", "POST", "/v5/vms", sent, { timeoutMs: CREATE_SEND_TIMEOUT_MS, backgroundUntil: createAnswerBy(sentAt, spec.deadlineAt), backgroundAfterSecs: CREATE_BACKGROUND_AFTER_SECS, trail }).pipe(
         Effect.ensuring(keepTrail),
