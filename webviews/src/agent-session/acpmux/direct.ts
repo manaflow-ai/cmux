@@ -1491,6 +1491,10 @@ export class AcpmuxDirectClient {
   /// back as a revisit gets `leftRows`, so the pane's turns shaped ahead from them are reused
   /// (settled-page bench, chat_switch: the first switch to a chat did all a revisit skips).
   private readonly warmedRows = new Map<string, ReadonlyMap<string, AcpmuxRow>>();
+  /// The kept tail each chat was last folded ahead from (`warmRows`), kept or not, so `nextToWarm`
+  /// folds a tail once: 12 recent chats over 4 kept had it fold the evicted ones again in every idle
+  /// slot, forever (composer-typing bench, 2000-char draft: warmRows 2.4 ms of each key's 6.5).
+  private readonly warmedTails = new Map<string, KeptTail>();
   /// Each `warmRows` result, for the pane to shape ahead (`onWarmed`).
   private readonly warmListeners = new Set<(warmed: WarmedChat) => void>();
   private warmIdle?: () => void;
@@ -2589,12 +2593,15 @@ export class AcpmuxDirectClient {
       .filter((session) => session.sessionId && session.sessionId !== this.selectedSessionId)
       .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0))
       .slice(0, READ_AHEAD_RECENT);
+    // Only the WARMED_ROWS_KEPT newest it could fold: a fold past them evicts a newer chat's rows.
+    let folds = 0;
     for (const session of recent) {
       const sessionId = session.sessionId;
-      if (this.leftRows.has(sessionId) || this.warmedRows.has(sessionId)) continue;
-      if (session.coldArchive || this.chatRows.holds(sessionId)) continue;
+      if (this.leftRows.has(sessionId) || session.coldArchive || this.chatRows.holds(sessionId)) continue;
       const tail = keptTail(sessionId);
-      if (tail && !olderThanShown(sessionId, tail)) return sessionId;
+      if (!tail || olderThanShown(sessionId, tail)) continue;
+      if (++folds > WARMED_ROWS_KEPT) return undefined;
+      if (!this.warmedRows.has(sessionId) && tail !== this.warmedTails.get(sessionId)) return sessionId;
     }
     return undefined;
   }
@@ -2607,6 +2614,11 @@ export class AcpmuxDirectClient {
     if (this.closed || this.fedMode || sessionId === this.selectedSessionId) return undefined;
     const tail = keptTail(sessionId);
     if (!tail || olderThanShown(sessionId, tail) || this.chatRows.holds(sessionId)) return undefined;
+    // Folded from this tail, with rows or none: the next fold of it waits for a new tail.
+    this.warmedTails.delete(sessionId);
+    this.warmedTails.set(sessionId, tail);
+    // ends: each pass deletes the oldest key, so the map shrinks to READ_AHEAD_RECENT
+    while (this.warmedTails.size > READ_AHEAD_RECENT) this.warmedTails.delete(this.warmedTails.keys().next().value!);
     const client = AcpmuxDirectClient.fed(sessionId, () => undefined);
     // The open reads the listed entry with the tail (`drawKeptTail`): so does this fold.
     client.sessions = this.sessions;
@@ -7504,7 +7516,20 @@ export class AcpmuxDirectClient {
       // Merged after the opener's read: live events that landed meanwhile are kept.
       this.events = mergeEventRecords(page, this.events);
       this.sawPrompts(page);
-      this.rebuild();
+      // A settled page that meets the rows drawn, under live records reduced past them while it was out (a
+      // switch to a chat that streams): the rows through `drawnThrough` are the page's (`settledAppend`), so
+      // only the turn the records past them go on in folds again, whatever the chat's length. Folding the
+      // whole chat again cost every switch to a working chat a refold of every record it holds (settled-page
+      // bench, chat_switch stream).
+      const meets =
+        !replaced &&
+        view !== undefined &&
+        drawnThrough > 0 &&
+        this.lastSeq > drawnThrough &&
+        page.length > 0 &&
+        page.reduce((low, event) => Math.min(low, event.seq), Infinity) <= drawnThrough + 1;
+      if (meets) this.rebuild(drawnThrough + 1, 0);
+      else this.rebuild();
     }
     // acpmux's list is the order; the replayed `queued` records give each prompt its whole text.
     const latest = watch.latestSummary;
@@ -9303,20 +9328,21 @@ export class AcpmuxDirectClient {
   /// 2026-11-09, a 1.37M-event coordinator at up to 125% CPU: "im not properly seeing your
   /// messages"; 2026-11-12: "even if a chat is long, there should be no percievable difference").
   /// A seek (`replayThrough`) still folds everything it shows.
-  private rebuild(changedFrom?: number): void {
+  /// `newest`: how many of the newest records a refold may fold before it starts cutting back (`rebuildCut`).
+  private rebuild(changedFrom?: number, newest?: number): void {
     const left = this.newerLeft;
-    if (!left) return this.rebuildHeld(changedFrom);
+    if (!left) return this.rebuildHeld(changedFrom, newest);
     // The held records end before the chat's (`newerLeft`): their refold's turn state is the window end's, where a
     // read forward folds on from, and the client keeps the live chat's.
     const live = this.foldFields(FOLD_TURN_KEYS);
-    this.rebuildHeld(changedFrom);
+    this.rebuildHeld(changedFrom, newest);
     left.fold = this.foldFields(FOLD_TURN_KEYS);
     Object.assign(this, live);
   }
 
   /// The next rebuild follows a rail jump that replaced the held window: it keeps no message's frame (`rebuildHeld`).
   private windowReplaced = false;
-  private rebuildHeld(changedFrom?: number): void {
+  private rebuildHeld(changedFrom?: number, newest?: number): void {
     const through = this.replayThrough ?? Number.POSITIVE_INFINITY;
     // A subagent still running started in a turn the refold must read too: its fold starts over.
     let openSince = Infinity;
@@ -9324,8 +9350,10 @@ export class AcpmuxDirectClient {
       if (agent.state === "running") openSince = Math.min(openSince, agent.startedAt);
     let cut =
       this.replayThrough === undefined && changedFrom !== undefined
-        ? rebuildCut(this.events, changedFrom, openSince)
+        ? rebuildCut(this.events, changedFrom, openSince, newest)
         : 0;
+    // Nothing held past `changedFrom`: there is no record to refold from, so the whole chat folds.
+    if (cut >= this.events.length) cut = 0;
     // A row or a subagent drawn from records on both sides of the cut (a compaction whose end comes
     // turns later, a call whose update does, a subagent that goes on) would start over in the
     // refold and draw twice, or lose what came above: the cut goes back to where it started,
@@ -18927,6 +18955,7 @@ export class AcpmuxDirectClient {
     this.warmIdle?.();
     this.warmIdle = undefined;
     this.warmedRows.clear();
+    this.warmedTails.clear();
     this.hoverReads.stop();
     this.shareOnRead.clear();
     clearTimeout(this.sessionReread);

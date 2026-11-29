@@ -1022,6 +1022,18 @@ VM_ADMISSION_REASONS = ("queue_full", "wait_expired")
 VM_SEND_INTS = ("sendMs", "polls", "pollFails", "lastPollStatus")
 VM_SEND_ERRORS = ("timeout", "network")
 VM_FAIL_KINDS = ("capacity_overloaded",)
+# vm_create's failedStep (handlers/vms.ts createFailureOf): an UpstreamError operation ("vm-provider.createVm",
+# "createSendUncertain", "persistCreateIntent: <reason>") or an error _tag. Only the name before any ":" is kept, and
+# only when it is a short identifier: the fast create 503s carried their step, but the reader dropped it.
+VM_FAILED_STEP = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
+
+
+def vm_failed_step(v):
+    """failedStep's operation name (text before any ":"), or None when it is not a short identifier."""
+    if not isinstance(v, str):
+        return None
+    name = v.split(":", 1)[0].strip()
+    return name if VM_FAILED_STEP.match(name) else None
 
 
 def http_status_or_none(v):
@@ -1080,6 +1092,13 @@ def vm_event(j):
         out["failStatus"] = fail_status
     if j.get("failKind") in VM_FAIL_KINDS:
         out["failKind"] = j["failKind"]
+    step = vm_failed_step(j.get("failedStep"))
+    if step is not None:
+        out["failedStep"] = step
+    if "failedStep" in j:
+        failed_status = http_status_or_none("none" if j.get("failedStatus") is None else j.get("failedStatus"))
+        if failed_status is not None:
+            out["failedStatus"] = failed_status
     return out
 
 

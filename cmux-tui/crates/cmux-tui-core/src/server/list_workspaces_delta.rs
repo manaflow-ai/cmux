@@ -8,7 +8,8 @@ pub use crate::workspace_delta::WORKSPACE_LIST_DELTA_CAPABILITY;
 pub(crate) use crate::workspace_delta::{Delta, WorkspaceDeltaRing};
 
 #[cfg(test)]
-use serde_json::{Value, json};
+use serde_json::json;
+use serde_json::Value;
 #[cfg(test)]
 use std::sync::Arc;
 
