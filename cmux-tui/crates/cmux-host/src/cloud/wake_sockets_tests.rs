@@ -3,14 +3,23 @@
 use serde_json::json;
 
 use super::session::Session;
-use super::wake_sockets::{WAKE_SOCKETS_MAX, WakeSocket, wake_sockets};
+use std::collections::HashMap;
+use std::net::IpAddr;
+
+use super::wake_sockets::{
+    PeerRoles, WAKE_SOCKETS_MAX, WakeSocket, owner_name, url_host, wake_sockets, wake_sockets_named,
+};
 use super::wire::DaemonInfo;
 
 const HEADER: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
 
 fn line(local: &str, remote: &str, st: &str, rx: &str) -> String {
+    line_inode(local, remote, st, rx, 12345)
+}
+
+fn line_inode(local: &str, remote: &str, st: &str, rx: &str, inode: u64) -> String {
     format!(
-        "   0: {local} {remote} {st} 00000000:{rx} 00:00000000 00000000  1000        0 12345 1 0000000000000000 20 4 30 10 -1"
+        "   0: {local} {remote} {st} 00000000:{rx} 00:00000000 00000000  1000        0 {inode} 1 0000000000000000 20 4 30 10 -1"
     )
 }
 
@@ -37,14 +46,18 @@ fn a_peer_closed_pooled_connection_reads_close_wait_and_ports_only() {
                 local_port: 50000,
                 remote_port: 443,
                 unread: false,
-                inbound: false
+                inbound: false,
+                owner: "unknown",
+                peer: "other",
             },
             WakeSocket {
                 state: "established",
                 local_port: 9001,
                 remote_port: 54321,
                 unread: true,
-                inbound: true
+                inbound: true,
+                owner: "unknown",
+                peer: "other",
             },
         ]
     );
@@ -97,4 +110,66 @@ fn the_wake_block_carries_the_sockets_read_at_its_resume() {
     let wake = s.reporter.wake().cloned().expect("the ended wake is queued for the report");
     assert_eq!(wake["sockets"], sockets);
     assert_eq!(wake["outcome"], "timeout");
+}
+
+#[test]
+fn each_socket_names_its_owner_and_its_peers_role_never_its_address() {
+    // 104.16.122.11 is the report endpoint, 10.0.0.1 the relay (the table holds addresses
+    // little-endian per word, as the kernel writes them).
+    let report: IpAddr = "104.16.122.11".parse().unwrap();
+    let relay: IpAddr = "10.0.0.1".parse().unwrap();
+    let v4 = [
+        HEADER.to_string(),
+        line_inode("0F02000A:C350", "0B7A1068:01BB", "01", "00000010", 101),
+        line_inode("0F02000A:C351", "0100000A:01BB", "01", "00000010", 102),
+        line_inode("0F02000A:C352", "0200000A:01BB", "08", "00000000", 103),
+    ]
+    .join("\n");
+    // The relay seen as a v4-mapped v6 peer still reads relay.
+    let v6 = [
+        HEADER.to_string(),
+        line_inode(
+            "00000000000000000000000001000000:C353",
+            "0000000000000000FFFF00000100000A:01BB",
+            "01",
+            "00000001",
+            104,
+        ),
+    ]
+    .join("\n");
+    let owners: HashMap<u64, &'static str> =
+        [(101, "cmux-host"), (102, "acpmux"), (104, owner_name("python3\n"))].into_iter().collect();
+    let peers = PeerRoles { report: vec![report], relay: vec![relay] };
+    let got = wake_sockets_named(&[&v4, &v6], &owners, &peers);
+    let named: Vec<(&str, &str, &str)> = got.iter().map(|s| (s.state, s.owner, s.peer)).collect();
+    assert_eq!(
+        named,
+        vec![
+            ("close_wait", "unknown", "other"),
+            ("established", "cmux-host", "report"),
+            ("established", "acpmux", "relay"),
+            ("established", "other", "relay"),
+        ]
+    );
+    for s in &got {
+        let json = s.to_json().to_string();
+        assert!(!json.contains("104.16") && !json.contains("10.0.0"), "never an address: {json}");
+    }
+}
+
+#[test]
+fn owners_are_kept_to_the_short_list() {
+    assert_eq!(owner_name("cmux-host\n"), "cmux-host");
+    assert_eq!(owner_name("acpmux"), "acpmux");
+    assert_eq!(owner_name("sshd"), "sshd");
+    assert_eq!(owner_name("node"), "other");
+    assert_eq!(owner_name(""), "other");
+}
+
+#[test]
+fn hosts_come_from_report_and_relay_urls() {
+    assert_eq!(url_host("https://platform.cmux.internal/v1/x"), Some("platform.cmux.internal"));
+    assert_eq!(url_host("https://api.example:8443"), Some("api.example:8443"));
+    assert_eq!(url_host("relay+do://relay.example"), Some("relay.example"));
+    assert_eq!(url_host("nope"), None);
 }

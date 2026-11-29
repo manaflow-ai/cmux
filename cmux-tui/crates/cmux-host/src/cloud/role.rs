@@ -383,6 +383,24 @@ fn wg_keypair() -> Result<(String, String), String> {
     Ok((text(&private.stdout), text(&public.stdout)))
 }
 
+/// The addresses of the hosts a wake socket's peer is named by (`wake_sockets.rs`): the report
+/// endpoint (the api origin and the platform edge) and the carrier's relay (`carrier.json`).
+fn wake_peers(paths: &Paths, api_origin: &str) -> super::wake_sockets::PeerRoles {
+    use super::wake_sockets::{PeerRoles, url_host};
+    if cfg!(test) {
+        return PeerRoles::default();
+    }
+    let edge = url_host(super::client::EDGE_TOKEN_URL);
+    let report: Vec<&str> = url_host(api_origin).into_iter().chain(edge).collect();
+    let carrier = fs::read_to_string(paths.at(crate::carrier_entry::CARRIER_FILE)).ok();
+    let relay_url = carrier
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .and_then(|v| v.get("relay").and_then(|r| r.as_str()).map(str::to_owned));
+    let relay: Vec<&str> = relay_url.as_deref().and_then(url_host).into_iter().collect();
+    PeerRoles::resolve_hosts(&report, &relay)
+}
+
 /// The `cloud` role.
 pub struct CloudRole {
     paths: Paths,
@@ -607,6 +625,9 @@ struct Worker {
     /// The cmux vault's pull: what devices sealed to this machine, into machine-secrets.env (`vault_thread.rs`).
     vault: Option<super::vault_thread::VaultPull>,
     bind_retry_at: Option<u64>,
+    /// The addresses that name a wake socket's peer (`wake_sockets.rs`), resolved once a session
+    /// is live: never on the resume path, where DNS may not answer yet.
+    wake_peers: super::wake_sockets::PeerRoles,
     bind_backoff: Backoff,
     /// A carrier bind waiting for the session host's Noise key (its
     /// identity file appears once the host has started): the bind token it
@@ -701,6 +722,7 @@ impl Worker {
             additions: None,
             vault: None,
             bind_retry_at: None,
+            wake_peers: super::wake_sockets::PeerRoles::default(),
             bind_backoff: Backoff::new(2_000, 600_000),
             noise_key_wait: None,
             workload: super::workload::Tracker::default(),
@@ -832,7 +854,7 @@ impl Worker {
                 "resume" => {
                     // What may have woken the guest, before the pooled connection below is dropped: a peer's
                     // close of it reads CLOSE_WAIT only until then (wake_sockets.rs).
-                    let sockets = super::wake_sockets::read_wake_sockets();
+                    let sockets = super::wake_sockets::read_wake_sockets(&self.wake_peers);
                     // Connections from before a pause are stale: the resume report below gets a fresh HTTPS
                     // connection instead of hanging.
                     if let Some(live) = &self.live {
@@ -1235,6 +1257,7 @@ impl Worker {
             .with_updater(crate::updater::look::report(&self.paths))
             .after_restart(restarted);
         let reqs = session.start(self.now());
+        self.wake_peers = wake_peers(&self.paths, &bound.api_origin);
         self.live = Some(Live { client: CloudClient::new(http, bound, key), session });
         if let Some(bridge) = &self.bootstrap {
             bridge.enrolled();
