@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
+      pull-requests: read
     # Steps of one head end close together: one dispatch per head at a time; the verify run's own concurrency
     # (per PR, cancel-in-progress) keeps only the newest, which reads every step.
     concurrency:
