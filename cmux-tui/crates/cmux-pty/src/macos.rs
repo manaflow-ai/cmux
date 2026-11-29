@@ -1003,9 +1003,10 @@ mod linux_tests {
 mod input_queue_tests {
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::{PtySize, open};
+    use crate::input_queue::ROOM_WAIT;
 
     const WHEEL_UP: &[u8] = b"\x1b[<65;30;7M";
 
@@ -1017,35 +1018,51 @@ mod input_queue_tests {
         assert_eq!(unsafe { libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &termios) }, 0);
     }
 
-    #[test]
-    fn a_full_input_queue_never_ends_in_a_lone_escape() {
+    /// One busy program: the queue one byte short of full, a wheel report coming, and a read
+    /// `busy` later. `None` when that read came after the writer's wait for room ran out
+    /// ([`ROOM_WAIT`]): past that bound the writer writes as the kernel takes it, by design, so a
+    /// read there says nothing about the cut (a loaded runner oversleeps a 200 ms sleep).
+    fn first_read_after(busy: Duration) -> Option<(usize, u8, Vec<u8>)> {
         let (master, slave) =
             open(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
         let mut slave = slave.0;
         raw(&slave);
         let mut writer = master.take_writer().unwrap();
-        // The program is busy: the queue holds 1,021 bytes, one short of full.
         writer.write_all(&[b'x'; 1021]).unwrap();
+        let started = Instant::now();
         let reports = std::thread::spawn(move || {
             writer.write_all(WHEEL_UP).unwrap();
             writer
         });
         // Let the writer reach the full queue (the old writer blocks there, after the ESC).
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(busy);
 
         // crossterm reads 1,024 bytes at a time; a short read that ends in ESC is the Esc key.
         let mut buffer = [0u8; 1024];
         let first = slave.read(&mut buffer).unwrap();
-        assert!(
-            buffer[first - 1] != 0x1b,
-            "the program read {first} bytes ending in a lone ESC: the wheel report was cut after its ESC"
-        );
+        let in_bound = started.elapsed() < ROOM_WAIT;
+        let last = buffer[first - 1];
         let _writer = reports.join().unwrap();
         let mut got = buffer[..first].to_vec();
         while got.len() < 1021 + WHEEL_UP.len() {
             let n = slave.read(&mut buffer).unwrap();
             got.extend_from_slice(&buffer[..n]);
         }
+        in_bound.then_some((first, last, got))
+    }
+
+    #[test]
+    fn a_full_input_queue_never_ends_in_a_lone_escape() {
+        // The writer waits ROOM_WAIT (250 ms) for room; the program reads well inside it. A run
+        // whose read still lands past the bound (a stalled runner) is tried again, never passed.
+        let busy = ROOM_WAIT / 3;
+        let (first, last, got) = (0..5)
+            .find_map(|_| first_read_after(busy))
+            .expect("five tries in a row read past the writer's wait for room: the runner stalled");
+        assert!(
+            last != 0x1b,
+            "the program read {first} bytes ending in a lone ESC: the wheel report was cut after its ESC"
+        );
         assert_eq!(&got[1021..], WHEEL_UP, "the wheel report arrived changed");
     }
 }

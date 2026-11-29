@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 /// The input a macOS PTY queues for its program (`TTYHOG` less two).
 pub(crate) const CAPACITY: usize = 1022;
 /// The longest an escape sequence waits for room before it is written as the kernel takes it.
-const ROOM_WAIT: Duration = Duration::from_millis(250);
+pub(crate) const ROOM_WAIT: Duration = Duration::from_millis(250);
 /// How often a waiting write checks for room. A bounded delay, only while the program reads
 /// nothing and the next sequence cannot start whole.
 const ROOM_POLL: Duration = Duration::from_millis(1);
