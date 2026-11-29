@@ -414,8 +414,15 @@ export function summaryMarkdown(backend: Backend, steps: Step[], meta: Record<st
 
 /** Preclaim artifacts are public: retain only the step outcome, never an API response or identifier. */
 export function preclaimPublicStep(step: Step): Step {
-  return { ...step, detail: step.status };
+  // A failed step keeps its leading reason code (`login.all_spent`, `gateway.offline`): a fixed word list, no
+  // account, team, install or token. Without it a public preclaim failed "preclaim burst" in 2 ms reading only
+  // "fail" (runs 46283913220, 46292085312), and the cause stayed unreadable.
+  const code = step.status === "fail" ? PUBLIC_REASON_CODE.exec(step.detail)?.[1] : undefined;
+  return { ...step, detail: code ? `${step.status}: ${code}` : step.status };
 }
+
+/** A reason code at the head of a step's detail: dotted lower-case words, then a colon. */
+const PUBLIC_REASON_CODE = /^((?:login|gateway|preclaim|cloud)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*):/;
 
 /** Preclaim artifacts carry no account, team, install, or run identifiers in their metadata. */
 export function preclaimPublicMeta(): Record<string, string> {
@@ -6774,10 +6781,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const stubLeg = modelStub && Boolean(provider);
         const action = gatewayModeAction(g.body, gatewayOnlyRoute, stubLeg);
         if (action === "keep") return { value: null, detail: `${mode}${online ? ", gateway online" : ""}` };
-        if (action === "offline") throw new Error("gateway mode with no gateway online: this run's agent has no login of its own, so its only model route is the team's gateway, which is down; the mode is left on for when it comes back");
+        if (action === "offline") throw new Error("gateway.offline: gateway mode with no gateway online: this run's agent has no login of its own, so its only model route is the team's gateway, which is down; the mode is left on for when it comes back");
         const to = action === "gateway" ? "gateway" : "off";
         const r = await installApi.raw("PUT", "/v1/cloud/inference-gateway", { mode: to, machine: null });
-        if (r.status !== 200) throw new Error(`was ${mode}; PUT ${to} HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
+        if (r.status !== 200) throw new Error(`gateway.put_refused: was ${mode}; PUT ${to} HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
         if (stubLeg && mode === "gateway") {
           // Put back at cleanup ("team gateway mode restored"), so a real leg with no login finds its route as it left it.
           gatewayModeBefore = mode;

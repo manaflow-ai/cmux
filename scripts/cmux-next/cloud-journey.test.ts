@@ -374,6 +374,13 @@ describe("cloud journey", () => {
     expect(md).not.toContain("install_secret");
   });
 
+  test("preclaim public output keeps a failed step's reason code and nothing after it", () => {
+    const failed = preclaimPublicStep({ step: "preclaim burst", status: "fail", ms: 2, detail: "login.all_spent: no usable slot of 2: slot 0 spent (HTTP 429) user_secret" });
+    expect(failed.detail).toBe("fail: login.all_spent");
+    expect(preclaimPublicStep({ step: "x", status: "fail", ms: 1, detail: "user_secret.leak: oops" }).detail).toBe("fail");
+    expect(preclaimPublicStep({ step: "x", status: "pass", ms: 1, detail: "login.all_spent: no" }).detail).toBe("pass");
+  });
+
   test("the preclaim install, cleanup and own-login check run as one exec", () => {
     const dir = mkdtempSync(join(tmpdir(), "preclaim-"));
     const run = (install: string, after = "") => {
