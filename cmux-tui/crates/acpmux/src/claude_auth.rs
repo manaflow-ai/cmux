@@ -341,6 +341,12 @@ pub(crate) fn spawned(session_id: &str) -> Option<Spawned> {
     SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(session_id).cloned()
 }
 
+/// Whether `session_id`'s Claude reaches its model through the hub on this joined machine
+/// ([`crate::joined_model_plane::routes`]).
+pub(crate) fn joined_route(session_id: &str) -> bool {
+    spawned(session_id).is_some_and(|s| crate::joined_model_plane::routes(&s.env))
+}
+
 /// The session now runs another harness: its Claude spawn env no longer applies.
 pub fn forget(session_id: &str) {
     if let Some(map) = SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
