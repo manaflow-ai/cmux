@@ -67,6 +67,14 @@ class HostArtifactsTest(unittest.TestCase):
         self.assertLess(publish.index("done < <(jq -r '.files[]"), publish.index('"$PREFIX/latest.json" PUT'))
         self.assertLess(publish.index("probe PUT"), publish.index("done < <(jq -r '.files[]"))
 
+    def test_rootfs_unpack_sets_no_acls_and_skips_fakeroot_as_root(self) -> None:
+        # fakeroot cannot set POSIX ACLs (every file failed "Operation not supported"), and its per-file round trip
+        # ran a 1.7 GB image at ~6 MB/min on a loaded host; as root the unpack runs directly (66 s for the same image).
+        text = SCRIPT.read_text()
+        self.assertNotIn("--acls", text.replace("# No --acls", ""))
+        self.assertIn('if [ "$(id -u)" = 0 ] && [ "${ROOTFS_FAKEROOT:-0}" != 1 ]; then as=(); fi', text)
+        self.assertIn('"${as[@]}" bash -euo pipefail -c', text)
+
     @unittest.skipUnless(all(shutil.which(t) for t in ("fakeroot", "mkfs.ext4", "zstd", "debugfs")),
                          "needs fakeroot, e2fsprogs and zstd")
     def test_rootfs_carries_the_guest_agent_and_the_fstab_label(self) -> None:
