@@ -370,6 +370,7 @@ class LandTierTests(unittest.TestCase):
             expr = re.sub(r"contains\(None, '[^']*'\)", "False", expr)
             expr = re.sub(r"!contains\(fromJSON\('(\[[^\]]*\])'\), github\.event\.label\.name\)",
                           lambda m: f"(github.event.label.name not in {m.group(1)})", expr)
+            expr = re.sub(r"startsWith\((github\.[\w.]+), '([^']*)'\)", r"(\1.startswith('\2'))", expr)
             expr = re.sub(r"format\('([^']*)', ([^)]*)\)", lambda m: repr(m.group(1).replace("{0}", "99")), expr)
             for name, value in values.items():
                 expr = expr.replace(name, value)
@@ -1144,7 +1145,8 @@ RERUN_ONLY_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "repair")}
 # Push-only jobs: their if: excludes a pull request, so no cheap head ever runs them.
 # chief-evals, cmux-mobile-ffi, cmux-next-terminal and cmux-rd-windows have no pull_request trigger since #54661
 # (advisory-only PR runs off), so no head of theirs is gated.
-NEVER_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "push")}
+# tooling-tests-verdict (#66021) saves the base push run's verdict: push on feat-cmux-next only.
+NEVER_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "push"), ("cmux-next-guards.yml", "tooling-tests-verdict")}
 # Runs on every head: deletes the pull request's preview when it closes; ios-placeholder-bounds (seconds of Python)
 # records a pass on every pull request so land-judge's required list can name it; spec-checks (about 35 s of Python)
 # catches a spec inventory red before the merge (#56203 merged one on the affected tier); egress-new-sites (under a
@@ -1854,7 +1856,8 @@ class RustWorkspacesTierTests(unittest.TestCase):
         step = self.steps["CI tier of this head"]
         self.assertEqual(step.get("id"), "tier")
         self.assertTrue(step.get("continue-on-error"))
-        self.assertIn("head_tier.py tier", step["run"])
+        # The step runs head_tier.py bare (#59853 era `tier` argument gave way to tier= and reason= in $GITHUB_OUTPUT).
+        self.assertRegex(step["run"], r"python3 (-I )?scripts/ci/head_tier\.py( tier)?\s*$")
         for term in ("github.event_name == 'pull_request'", "base.ref == 'feat-cmux-next'", "inputs.sha == ''",
                      "contains(github.workflow_ref, '/.github/workflows/rust-workspaces.yml@')"):
             self.assertIn(term, step["if"])
