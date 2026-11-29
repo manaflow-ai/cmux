@@ -105,8 +105,15 @@ describe("create to streamed first text", () => {
       "not json",
       JSON.stringify({ kind: "stderr", msg: { text: "401 invalid x-api-key" } }),
     ].join("\n");
-    expect(tailFacts(tail)).toBe("session records session_start=1 claude.system.api_retry=2 stderr=1; claude.system.api_retry: attempt 2/10 authentication_failed; stderr: 401 invalid x-api-key");
+    expect(tailFacts(tail)).toBe("claude.system.api_retry: attempt 2/10 authentication_failed; stderr: 401 invalid x-api-key; session records session_start=1 claude.system.api_retry=2 stderr=1");
     expect(tailFacts("")).toBe("the session's records could not be read");
+    // A real turn writes many kinds; probeRow keeps 300 chars of the reply step, so the retries' cause must lead.
+    const busy = [
+      ...["created", "host_started", "initialize", "claude.stdin", "response", "status", "user_message", "turn_started", "session/prompt", "claude.system.hook_started", "claude.system.hook_response", "claude.system.session_title_changed", "claude.control_response", "available_commands_update", "claude.command_lifecycle", "turn_queued", "claude.system.init", "session_info_update", "config_option_update", "tools", "claude.system.status", "claude.rate_limit_event"].map((kind) => JSON.stringify({ kind, msg: {} })),
+      ...Array.from({ length: 10 }, (_, i) => JSON.stringify({ kind: "claude.system.api_retry", msg: { attempt: i + 1, max_retries: 10, error: "rate_limit" } })),
+    ].join("\n");
+    const row = probeRow("p", [{ step: "reply", status: "fail", ms: 300_000, detail: noReplyError(300_000, "", undefined, undefined, tailFacts(busy)) }]);
+    expect(row.error).toContain("claude.system.api_retry: attempt 10/10 rate_limit");
     expect(noReplyError(300_000, "", undefined, undefined, "session records turn_start=1")).toBe("no reply within 300 s; last: ; session records turn_start=1");
   });
 
