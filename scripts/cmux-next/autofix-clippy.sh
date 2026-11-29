@@ -74,8 +74,26 @@ while IFS= read -r package; do
   if [[ "$package" == --workspace ]]; then args+=(--workspace) fmt_args+=(--all); else args+=(-p "$package") fmt_args+=(-p "$package"); fi
 done <<<"$packages"
 
-if ! (cd "$repo/cmux-tui" && cargo clippy --fix --allow-dirty --allow-staged --locked --all-targets "${args[@]}" >"$log" 2>&1); then
-  tail -n 40 "$log" >&2
+clippy_fix() { (cd "$repo/cmux-tui" && cargo clippy --fix --allow-dirty --allow-staged --locked --all-targets "${args[@]}" "$@" >"$log" 2>&1); }
+# rustc's unused_imports fix judges each target alone: an import only the tests use is unused in the lib
+# build, so --fix deletes it there and the lib test no longer builds (run 46206767346: the
+# `pub(crate) use` re-exports of unix_socket_path_fits and ENDPOINT_HARNESS_CAPABILITIES went, E0425 x10,
+# and every other fix in the run was thrown away with them). When the fixes leave the crates unbuildable,
+# they are undone and applied again without that lint; a crate that did not build before any fix stays
+# "could not build" below.
+fix_status=0
+clippy_fix || fix_status=$?
+if ((fix_status != 0)) && ! git -C "$repo" diff --quiet -- cmux-tui && ! stale_lock "$log" >/dev/null; then
+  echo "cargo clippy --fix left $(tr '\n' ' ' <<<"$packages")unbuildable; again without the unused_imports fix" >&2
+  git -C "$repo" checkout --quiet -- cmux-tui
+  fix_status=0
+  clippy_fix -- -A unused_imports || fix_status=$?
+fi
+if ((fix_status != 0)); then
+  # The errors first: with dozens of warnings, the last 40 lines held none
+  # of them (run 46161670618 showed "9 previous errors" and no error text).
+  awk '/^error(\[E[0-9]+\])?: /{show=1} show{print} /^$/{show=0}' "$log" | head -n 200 >&2
+  tail -n 5 "$log" >&2
   if stale_lock "$log"; then
     echo "left: cargo clippy --fix did not run on $(tr '\n' ' ' <<<"$packages")(a stale Cargo.lock; see the job log for the fix)"
   else

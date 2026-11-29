@@ -313,6 +313,61 @@ def env_gates(ps_env_output: str, names=APP_GATES) -> dict | None:
     return {name: found.get(name) for name in names}
 
 
+def acpmux_env_words(ps_env_output: str) -> dict:
+    """ACPMUX_HOME and ACPMUX_SOCKET in `ps -E -ww -o command=` output for one process (pure): {name: value} for those
+    present. A value runs to the next NAME= word, so a home under "Application Support" keeps its space; the environment
+    follows the command, so the last match is the env's own."""
+    found = {}
+    for name in ("ACPMUX_HOME", "ACPMUX_SOCKET"):
+        values = re.findall(rf"(?:^|\s){name}=(.*?)(?=\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)", ps_env_output)
+        if values:
+            found[name] = values[-1]
+    return found
+
+
+def acpmux_daemon_home(socket_path: str | None, rows=None, read_env=None) -> str | None:
+    """The ACPMUX_HOME of the acpmux daemon serving `socket_path`, from its own environment: the app launches it with
+    both (AcpmuxEnvironment+Resolve childEnvironment). A CLI given that ACPMUX_SOCKET alone resolves its home from
+    HOME, and acpmux refuses the pair ("acpmux starts a daemon only where its lock and socket share one home"; cmux19
+    step 1e1bb17a129d, 2026-11-28). None when no daemon shows it. `rows` and `read_env` stand in for the process table
+    and `ps -E` in tests."""
+    if not socket_path:
+        return None
+    want = {socket_path, os.path.realpath(socket_path)}
+    if read_env is None:
+        def read_env(pid):
+            return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
+                                  text=True, timeout=10).stdout
+    for pid, _ppid, cmd in (process_table() if rows is None else rows):
+        if " daemon run" not in cmd:
+            continue
+        try:
+            env = acpmux_env_words(read_env(pid))
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        sock = env.get("ACPMUX_SOCKET")
+        if env.get("ACPMUX_HOME") and sock and (sock in want or os.path.realpath(sock) in want):
+            return env["ACPMUX_HOME"]
+    return None
+
+
+def daemon_socket_paths(lsof_output: str) -> list:
+    """The acpmux daemon's own socket paths in `lsof -U -Fn` output (pure): `<home>/acpmux.sock` or
+    `/tmp/acpmux-<uid>/<hash>.sock`, never the `.mcp.sock` beside it."""
+    return [line[1:] for line in lsof_output.splitlines()
+            if line.startswith("n/") and line.endswith(".sock") and not line.endswith(".mcp.sock") and "acpmux" in line]
+
+
+def acpmux_cli_env(socket_path: str, base: dict | None = None, home: str | None = None) -> dict:
+    """The environment for the bundled acpmux CLI on the daemon at `socket_path`: ACPMUX_SOCKET with the ACPMUX_HOME it
+    belongs to (`home`, else the daemon's own, acpmux_daemon_home), so the CLI never pairs it with HOME's."""
+    env = dict(os.environ if base is None else base, ACPMUX_SOCKET=socket_path)
+    home = home or acpmux_daemon_home(socket_path)
+    if home:
+        env["ACPMUX_HOME"] = home
+    return env
+
+
 def app_gates(pid: int | None, launch_env: dict) -> dict:
     """What the app process runs with for each of APP_GATES: read from its environment (`source: process`), else the
     environment this run gave it plus launchd's (`open` merges `launchctl setenv` values in; `source: launch`)."""
@@ -501,6 +556,7 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
             # The files each process holds open for writing, digested: a write through a mapping moves no mtime.
             held = open_for_write({pid: kind for pid, (kind, _) in owned(app_pid, bundle).items()})
             held_before = file_digests(held_paths(held))
+        tracer = FsUsage.start(list(start)) if os.environ.get("CMUX_BENCH_FS_USAGE") == "1" else None
         time.sleep(measure)  # sleep-ok: the measured idle CPU/wakeup window (`measure` s between the two rusage reads)
     rows = []
     for pid, (kind, cmd) in owned(app_pid, bundle).items():
@@ -558,11 +614,83 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
         # census reads: the files each process holds open for writing name it.
         result["files_written"]["open_for_write"] = open_for_write({row["pid"]: row["kind"] for row in rows})
         result["files_written"]["rewritten_in_place"] = rewritten_in_place(held_before, file_digests(held_before))
+    if measure > 0 and tracer is not None:
+        result["fs_usage"] = tracer.finish(measure)
     return result
 
 
 # The launch's scratch HOME (`launch`), whose stores an idle window's writes land in; None for an attached app.
 STORE_HOME: str | None = None
+
+
+class FsUsage:
+    """`sudo -n fs_usage -w -f filesys,diskio PID...` over one idle window (perf-10x-idle.sh fs_usage=1): bytes written
+    per process and path, the syscalls (write, pwrite, writev) and the device writes (WrData, WrMeta) apart, so a write
+    whose file moved no mtime (unlinked, mapped, a WAL frame over an old one) is named. None of it runs without root."""
+    WRITE_CALLS = ("write", "pwrite", "writev", "pwritev", "write_nocancel", "pwrite_nocancel")
+    BYTES_RE = re.compile(r"\bB=0x([0-9a-fA-F]+)")
+    ELAPSED_RE = re.compile(r"^\d+\.\d+$")
+
+    def __init__(self, proc, path):
+        self.proc, self.path = proc, path
+
+    @classmethod
+    def start(cls, pids):
+        if not pids:
+            return None
+        try:
+            ok = subprocess.run(["sudo", "-n", "-l", "/usr/bin/fs_usage"], capture_output=True, timeout=10).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if not ok:
+            return cls(None, None)
+        path = os.path.join(tempfile.gettempdir(), f"bench-fs-usage-{os.getpid()}-{time.monotonic_ns()}.txt")
+        out = open(path, "w")
+        proc = subprocess.Popen(["sudo", "-n", "/usr/bin/fs_usage", "-w", "-f", "filesys,diskio", *map(str, pids)],
+                                stdout=out, stderr=subprocess.STDOUT)
+        out.close()
+        time.sleep(1)  # sleep-ok: fs_usage's own start before the window it traces
+        return cls(proc, path)
+
+    def finish(self, measure: float, top: int = 30) -> dict:
+        if self.proc is None:
+            return {"traced": False, "reason": "sudo -n /usr/bin/fs_usage is not allowed on this host"}
+        subprocess.run(["sudo", "-n", "kill", "-INT", str(self.proc.pid)], capture_output=True, timeout=10)
+        try:
+            self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["sudo", "-n", "kill", "-KILL", str(self.proc.pid)], capture_output=True, timeout=10)
+        calls, device = {}, {}
+        with open(self.path, errors="replace") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 4:
+                    continue
+                call, proc = parts[1], parts[-1].rsplit(".", 1)[0]
+                m = self.BYTES_RE.search(line)
+                if not m:
+                    continue
+                n = int(m.group(1), 16)
+                rest = [p for p in parts[2:-1] if not re.match(r"^[A-Z]=0x", p) and not p.startswith("F=")]
+                while rest and (self.ELAPSED_RE.match(rest[-1]) or rest[-1] in ("W", "R")):
+                    rest.pop()
+                where = " ".join(p for p in rest if not p.startswith("/dev/disk")) or "?"
+                if call.startswith("WrData") or call.startswith("WrMeta"):
+                    key = (proc, call.split("[")[0], where)
+                    device[key] = device.get(key, 0) + n
+                elif call in self.WRITE_CALLS:
+                    key = (proc, call, where)
+                    calls[key] = calls.get(key, 0) + n
+        os.unlink(self.path)
+        per_hour = 3600 / max(measure, 1) / MB
+
+        def ranked(table):
+            rows = sorted(table.items(), key=lambda item: -item[1])[:top]
+            return [{"process": p, "call": c, "path": w, "bytes": b, "mb_per_h": round(b * per_hour, 2)}
+                    for (p, c, w), b in rows]
+        return {"traced": True, "device": ranked(device), "syscalls": ranked(calls),
+                "device_mb_per_h": round(sum(device.values()) * per_hour, 2),
+                "syscall_mb_per_h": round(sum(calls.values()) * per_hour, 2)}
 
 
 def store_roots(bundle: str) -> list[str]:
@@ -1227,7 +1355,7 @@ class FakeChats:
             added = {}  # five timeouts: the work went on in the app; a missing harness fails `acp new` below
         if added.get("error") or added.get("code"):
             raise SystemExit(f"bench-memory: agent.harness.add: {added.get('message') or added.get('error')}")
-        self.env = dict(os.environ, ACPMUX_SOCKET=self.acpmux_socket(bundle))
+        self.env = acpmux_cli_env(self.acpmux_socket(bundle))
 
     @staticmethod
     def acpmux_socket(bundle: str) -> str:
@@ -1261,8 +1389,9 @@ class FakeChats:
                     listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"],
                                             capture_output=True, text=True, timeout=30).stdout
                     # `<home>/acpmux.sock`, or `/tmp/acpmux-<uid>/<hash>.sock` when that path is too long.
-                    paths = [line[1:] for line in listed.splitlines()
-                             if line.startswith("n/") and line.endswith(".sock") and "acpmux" in line]
+                    # Never `acpmux.mcp.sock` (the MCP endpoint beside it): the CLI gets "no acpmux daemon answers"
+                    # there, and acpmux_daemon_home finds no daemon whose ACPMUX_SOCKET it is (step 3943dfe72a9f).
+                    paths = daemon_socket_paths(listed)
                     if paths:
                         return paths[0]
             time.sleep(1)  # test script: waiting for the app's acpmux to listen
@@ -2039,6 +2168,32 @@ def _put_back_shipped_defaults() -> None:
             print(f"bench-memory: {error}", file=sys.stderr, flush=True)
 
 
+# How the last launch() started the app: "open", "direct", or "direct-after-open" (`open` started nothing).
+launch_how: str | None = None
+OPEN_START_S = 20
+
+
+def wait_started(binary: str, seconds: float) -> bool:
+    """Whether a process of `binary` appears within `seconds` (polls the process table)."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if any(is_binary(cmd, binary) for _, _, cmd in process_table()):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)  # test script: waiting for the launched process to appear
+
+
+def _launch_direct(binary: str, env: dict, log_path: str):
+    """The app binary as a child of this script (see launch's `direct`); returns the Popen."""
+    global _direct_launch
+    _direct_launch = True
+    _webkit_before.update(p for p, _, cmd in process_table() if "com.apple.WebKit." in cmd)
+    env.setdefault("CMUX_NEXT_TEST_WINDOW_FRAME", "40,40,1400,900")
+    with open(log_path, "a") as log:
+        return subprocess.Popen([binary], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+
+
 def launch(bundle: str, config: dict, extra_env: dict | None = None, direct: bool | None = None,
            scratch: str | None = None):
     """Starts the app with a scratch HOME, TMPDIR and config; returns (pid, socket, scratch).
@@ -2052,7 +2207,9 @@ def launch(bundle: str, config: dict, extra_env: dict | None = None, direct: boo
 
     `direct` (default: CMUX_BENCH_LAUNCH=direct) runs the app binary as a child instead, as
     palette-open-stages.py does: a fleet step has no LaunchServices session (`open` starts
-    nothing on the minis, and the AWS workers refuse it), so a measure script must launch so."""
+    nothing on the minis, and the AWS workers refuse it), so a measure script must launch so. An `open` that
+    starts no app process within OPEN_START_S falls back to it (CMUX_BENCH_LAUNCH=open keeps `open`); the
+    report's `launch` says which ran."""
     if direct is None:
         direct = os.environ.get("CMUX_BENCH_LAUNCH") == "direct"
     binary_dir = os.path.join(bundle, "Contents/MacOS")
@@ -2094,17 +2251,25 @@ def launch(bundle: str, config: dict, extra_env: dict | None = None, direct: boo
         json.dump(merged({"updates": {"automatic": "off"}}, config), handle)
     log_path = os.path.join(scratch, "app.log")
     launched_at = time.time()
+    global launch_how
     if direct:
-        global _direct_launch
-        _direct_launch = True
-        _webkit_before.update(p for p, _, cmd in process_table() if "com.apple.WebKit." in cmd)
-        env.setdefault("CMUX_NEXT_TEST_WINDOW_FRAME", "40,40,1400,900")
-        with open(log_path, "a") as log:
-            child = subprocess.Popen([binary], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+        child = _launch_direct(binary, env, log_path)
+        launch_how = "direct"
     else:
         child = None
         argv = ["open", "-n", "-g"] + [arg for name, value in env.items() for arg in ("--env", f"{name}={value}")]
         subprocess.run(argv + ["-a", bundle], check=True, timeout=60)
+        launch_how = "open"
+        # `open` returns 0 and starts nothing when this process is outside the account's GUI launchd session (a fleet
+        # step: the minis, and cmux34 on 2026-11-29 with cmux on its console, step 819e703d). Unless the run asked
+        # for `open` itself, fall back to a direct child, which run_sample attributes the same way (webkit_owned),
+        # and say so: the row records it as launch "direct-after-open".
+        if os.environ.get("CMUX_BENCH_LAUNCH") != "open" and not wait_started(binary, OPEN_START_S):
+            print(f"bench-memory: `open` started no app process within {OPEN_START_S} s; launching it directly",
+                  file=sys.stderr, flush=True)
+            direct = True
+            child = _launch_direct(binary, env, log_path)
+            launch_how = "direct-after-open"
     try:
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
@@ -2707,6 +2872,7 @@ def main():
     if args.env:
         report["env"] = args.env
     report["app_gates"] = app_gates(app_pid, dict(pair.split("=", 1) for pair in args.env))
+    report["launch"] = launch_how
     if args.relaunch_restored:
         report["relaunch"] = relaunch
     if gpu_no_app is not None:

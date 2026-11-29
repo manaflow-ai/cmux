@@ -13,7 +13,7 @@
 //!   no recap: an agent's or a lane's chat is never read that way. A person
 //!   shows a chat by attaching to it with `visible: true` or viewing it
 //!   (`_acpmux/view`), here or through a peer daemon's link, from a
-//!   connection no agent may be behind (`server/view.rs` `shows_person`,
+//!   connection no agent may be behind (`server/view.rs` `recaps_person`,
 //!   #34075). An attach that says nothing about what it shows (a supervisor,
 //!   a script, an agent's CLI following the chat), the subscription a prompt,
 //!   `session/new` or a resume makes for whoever sent it, and a link's own
@@ -136,6 +136,16 @@ pub(crate) struct Away {
     /// A person's own prompt started a turn since the last recap was asked
     /// (`recap_turn_started`); none is asked for without one.
     person_turn: bool,
+}
+
+/// A running recap request of a chat (`Away::asking`), let go however `ask_recap` ends: answered,
+/// panicked, or its task dropped mid-call. Otherwise the chat would never be asked again.
+struct Asking<'a>(&'a Session);
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.0.away.lock().unwrap_or_else(|e| e.into_inner()).asking = false;
+    }
 }
 
 /// The saved `sessionRecap` (`chat-settings.json`), on when there is none.
@@ -601,13 +611,13 @@ impl Hub {
             away.asked_at_turns = Some(turns);
             away.person_turn = false;
         }
+        let _asking = Asking(session);
         let text = match child {
             Some(child) => Self::claude_recap(session, &child).await,
             None => self.fallback_recap(session).await,
         };
         let now_turns = session.meta.lock().unwrap_or_else(|e| e.into_inner()).turn_count;
         let mut away = session.away.lock().unwrap_or_else(|e| e.into_inner());
-        away.asking = false;
         // A turn that began while it was asked makes it stale.
         if let Some(text) = text.filter(|_| now_turns == turns && away.left_at.is_some()) {
             away.ready = Some((text, turns));

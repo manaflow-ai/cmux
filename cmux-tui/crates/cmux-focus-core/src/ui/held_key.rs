@@ -134,7 +134,7 @@ pub fn inputs(keys: &[KeyFacts], option_as_alt: Option<&str>) -> (Vec<HeldKeyInp
         };
         match (one, out.last_mut()) {
             (HeldKeyInput::Text(more), Some(HeldKeyInput::Text(earlier))) => {
-                earlier.push_str(&more)
+                earlier.push_str(&more);
             }
             (one, _) => out.push(one),
         }
