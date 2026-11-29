@@ -25,9 +25,11 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import CoreGraphics
 import CoreMedia
 import CoreVideo
 import Foundation
+import ImageIO
 import ScreenCaptureKit
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -155,7 +157,7 @@ func setFrame(_ element: AXUIElement, _ rect: CGRect) {
 /// The deepest-first element under `root` naming `names` (a Finder icon's or row's title, value or description).
 func findNamed(_ root: AXUIElement, _ names: Set<String>, depth: Int = 0) -> AXUIElement? {
     guard depth < 14 else { return nil }
-    for key in [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute, kAXFilenameAttribute] {
+    for key in [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute, "AXFilename"] {
         if let text: String = attr(root, key), names.contains(text), let f = frame(root), f.width > 4, f.height > 4 { return root }
     }
     let children: [AXUIElement] = attr(root, kAXChildrenAttribute) ?? []
@@ -170,7 +172,7 @@ func cmuxWindow(_ pid: pid_t) -> (CGWindowID, CGRect)? {
     var best: (CGWindowID, CGRect)?, area: CGFloat = 0
     for w in list {
         guard (w[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
-              let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b),
+              let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b as CFDictionary),
               let id = w[kCGWindowNumber as String] as? Int else { continue }
         if r.width * r.height > area { area = r.width * r.height; best = (CGWindowID(id), r) }
     }
@@ -210,7 +212,7 @@ final class Capture: NSObject, SCStreamOutput, @unchecked Sendable {
         }
         if tiles != lastTiles || lastImage == nil, keep || lastImage == nil, let image = image(base, w, h, rb) {
             lastImage = image
-            if keep, kept.count < 90 { kept[frames.count] = image }
+            if keep, kept.count < 60 { kept[frames.count] = image }
         }
         lastTiles = tiles
         frames.append((shown, tiles))
@@ -247,14 +249,14 @@ let name = (filePath as NSString).lastPathComponent
 let names: Set<String> = [name, (name as NSString).deletingPathExtension]
 guard let finderApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { finish("Finder not running") }
 let finder = AXUIElementCreateApplication(finderApp.processIdentifier)
-var item: AXUIElement?, finderWindow: AXUIElement?
+var foundItem: AXUIElement?, foundWindow: AXUIElement?
 for _ in 0..<30 {
     let windows: [AXUIElement] = attr(finder, kAXWindowsAttribute) ?? []
-    for window in windows { if let hit = findNamed(window, names) { item = hit; finderWindow = window; break } }
-    if item != nil { break }
+    for window in windows { if let hit = findNamed(window, names) { foundItem = hit; foundWindow = window; break } }
+    if foundItem != nil { break }
     pump(0.3)
 }
-guard let item, let finderWindow else { finish(permissions["accessibility"]! ? "no Finder item named \(name)" : "no accessibility permission (Finder's item cannot be found)") }
+guard let item = foundItem, let finderWindow = foundWindow else { finish(permissions["accessibility"]! ? "no Finder item named \(name)" : "no accessibility permission (Finder's item cannot be found)") }
 // The Finder window over the top of the cmux window, clear of the composer at its bottom.
 let finderTarget = CGRect(x: cmuxRect.minX + 40, y: cmuxRect.minY + 60, width: min(560, cmuxRect.width - 80), height: min(320, cmuxRect.height * 0.4))
 setFrame(finderWindow, finderTarget)
@@ -315,7 +317,7 @@ capture.queue.sync { capture.recording = false }
 _ = { let s = DispatchSemaphore(value: 0); stream.stopCapture { _ in s.signal() }; _ = s.wait(timeout: .now() + 5) }()
 result["mouse_up_unix"] = wallUp
 
-let frames = capture.frames
+let frames = capture.queue.sync { capture.frames }
 guard frames.count > 10, let fin = frames.last?.tiles else { finish("too few frames (\(frames.count))") }
 let i0 = max(0, (frames.lastIndex { $0.t < tDown } ?? 0)), i1 = max(0, (frames.lastIndex { $0.t < t0 } ?? 0))
 let b0 = frames[i0].tiles, b1 = frames[i1].tiles
@@ -338,8 +340,8 @@ let ms = { (i: Int?) -> Double? in i.map { ticksToMs(Int64(frames[$0].t) - Int64
 let chipMs = ms(chip), settleMs = ms(settled)
 var hz = 0.0
 if frames.count > 2 { hz = Double(frames.count - 1) / (ticksToMs(Int64(frames.last!.t) - Int64(frames.first!.t)) / 1000) }
-result["chip_ms"] = chipMs as Any
-result["settle_ms"] = settleMs as Any
+result["chip_ms"] = chipMs.map { $0 as Any } ?? NSNull()
+result["settle_ms"] = settleMs.map { $0 as Any } ?? NSNull()
 result["capture_hz"] = hz
 // Every frame's change count after the drop: the attachment's looks over time, for reading.
 result["timeline"] = ((i1)..<frames.count).compactMap { i -> [String: Any]? in
