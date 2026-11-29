@@ -52,29 +52,16 @@ function frames() {
   };
 }
 
-const row = (animations: Fake[], reads = { n: 0 }) =>
-  ({
-    dataset: {} as DOMStringMap,
-    getAnimations: () => {
-      reads.n += 1;
-      return animations;
-    },
-  }) as unknown as HTMLElement;
+const row = (animations: Fake[]) => ({ getAnimations: () => animations }) as unknown as Element;
 
 describe("holdEntranceForFirstFrame", () => {
   test("holds the entrance through the frame's rendering, then plays it", () => {
     const fade = fake("cv-enter-fade");
     const clock = frames();
-    const reads = { n: 0 };
-    const entering = row([fade], reads);
-    holdEntranceForFirstFrame(entering, clock);
-    // The commit only marks the row (conversation.css starts its animations paused): reading its
-    // animations there resolved the whole pane's style mid-commit (entranceClock.ts).
-    expect(reads.n).toBe(0);
-    expect(entering.dataset.entranceHeld).toBe("");
+    holdEntranceForFirstFrame(row([fade]), clock);
+    expect(fade.playState).toBe("paused");
+    expect(fade.currentTime).toBe(0);
     clock.flush();
-    expect(reads.n).toBe(1);
-    expect(entering.dataset.entranceHeld).toBeUndefined();
     expect(fade.playState).toBe("paused");
     expect(fade.currentTime).toBe(0);
     clock.paint();
@@ -88,19 +75,16 @@ describe("holdEntranceForFirstFrame", () => {
     const other = fake("cv-fold");
     const clock = frames();
     holdEntranceForFirstFrame(row([shimmer, waapi, other]), clock);
-    clock.flush();
     expect([shimmer, waapi, other].map((animation) => animation.playState)).toEqual(["running", "running", "running"]);
-    expect(clock.posted.size).toBe(0);
+    expect(clock.queued.size).toBe(0);
   });
 
   test("an unmount before the frame cancels the request", () => {
     const fade = fake("cv-enter");
     const clock = frames();
-    const entering = row([fade]);
-    const cancel = holdEntranceForFirstFrame(entering, clock);
+    const cancel = holdEntranceForFirstFrame(row([fade]), clock);
     cancel();
     expect(clock.queued.size).toBe(0);
-    expect(entering.dataset.entranceHeld).toBeUndefined();
   });
 
   test("an unmount after the frame callback cancels the posted release", () => {
@@ -130,18 +114,16 @@ describe("holdEntranceForFirstFrame", () => {
     const clock = frames();
     let asked: GetAnimationsOptions | undefined;
     const sent = {
-      dataset: {} as DOMStringMap,
       getAnimations: (options?: GetAnimationsOptions) => {
         asked = options;
         return options?.subtree ? [pop] : [];
       },
-    } as unknown as HTMLElement;
+    } as unknown as Element;
     holdEntranceForFirstFrame(sent, clock, true);
-    expect(sent.dataset.entranceHeld).toBe("subtree");
-    clock.flush();
     expect(asked).toEqual({ subtree: true });
     expect(pop.playState).toBe("paused");
     expect(pop.currentTime).toBe(0);
+    clock.flush();
     clock.paint();
     expect(pop.playState).toBe("running");
   });
@@ -153,8 +135,7 @@ describe("holdEntranceForFirstFrame", () => {
       getAnimations: (options?: GetAnimationsOptions) => (options?.subtree ? [pop] : []),
     } as unknown as Element;
     holdEntranceForFirstFrame(sent, clock);
-    clock.flush();
     expect(pop.playState).toBe("running");
-    expect(clock.posted.size).toBe(0);
+    expect(clock.queued.size).toBe(0);
   });
 });
