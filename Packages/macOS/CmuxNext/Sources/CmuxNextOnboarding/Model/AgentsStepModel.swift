@@ -113,8 +113,6 @@ public final class AgentsStepModel {
     @ObservationIgnored private var installWatch: InstallFolderWatch?
     /// The agents whose install the folders are watched for: the one Chief answers through.
     @ObservationIgnored var watchedInstalls: Set<String> = ["claude"]
-    /// A Sign In asked from outside the card (``signInWhenFound(_:)``) that waits for the read under way.
-    @ObservationIgnored private var signInAfterRead: String?
 
     init(source: (any AgentSignInSource)?) {
         self.source = source
@@ -145,10 +143,6 @@ public final class AgentsStepModel {
             loaded = true
             read = nil
             finishInstall()
-            if let id = signInAfterRead {
-                signInAfterRead = nil
-                signIn(id, even: true)
-            }
             readFolderChangeSeenDuringRead()
         }
     }
@@ -200,14 +194,6 @@ public final class AgentsStepModel {
         refresh(recheck: true, reload: true)
     }
 
-    /// Sign In from outside the card (a signed-out Chief turn's card, first-run findings N5): the login runs now when
-    /// the agent is installed, even if acpmux reads it as signed in (the turn just failed on its sign-in, which
-    /// acpmux may not see, such as an expired token), else after a fresh read finds it (the list may predate it).
-    public func signInWhenFound(_ id: String) {
-        if agents.contains(where: { $0.id == id }) { return signIn(id, even: true) }
-        signInAfterRead = id
-        refresh(recheck: true)
-    }
 
     /// The window became key again: after a Sign In, acpmux checks the sign-ins again.
     public func cameBack() {
@@ -215,10 +201,9 @@ public final class AgentsStepModel {
         refresh(recheck: true)
     }
 
-    /// Sign In: the agent's login in a terminal tab, where the person answers it. `even`: also when acpmux reads it
-    /// as signed in (a press on a card that says its sign-in just failed).
-    public func signIn(_ id: String, even: Bool = false) {
-        guard let agent = agents.first(where: { $0.id == id }), agent.offersSignIn || even && agent.installed else { return }
+    /// Sign In: the agent's login in a terminal tab, where the person answers it.
+    public func signIn(_ id: String) {
+        guard let agent = agents.first(where: { $0.id == id }), agent.offersSignIn else { return }
         signingIn = id
         signInFailed = false
         // task-owner: one sign-in the person asked for; it only opens the terminal tab.
@@ -256,8 +241,6 @@ public final class AgentsStepModel {
         // One install at a time: a second could finish first and its read would skip this one's sign-in.
         guard installable.contains(where: { $0.id == id }), !installs.values.contains(.installing) else { return }
         installs[id] = .installing
-        // The install ends with its own Sign In: a Sign In asked before it must not open a second tab later.
-        signInAfterRead = nil
         // task-owner: one install the person asked for; it ends with the installer (acpmux bounds it).
         Task { [weak self, source] in
             let failure: String? = if let source { await source.installAgent(id) } else { "cmux could not reach its agents service" }
@@ -287,7 +270,6 @@ public final class AgentsStepModel {
         read?.cancel()
         read = nil
         installWatch = nil
-        signInAfterRead = nil
         folderChangedDuringRead = false
         loading = false
     }

@@ -6,8 +6,8 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// First-run findings N5: Chief's Set Up card follows an agent install made anywhere (the folder watch), and a
-/// signed-out reply's Sign In opens exactly one login. Split from ``FirstRunSetupTests`` (its file is at the size limit).
+/// First-run findings N5: Chief's Set Up card follows an agent install made anywhere (the folder watch), so its
+/// Install turns into Sign In with no click. Split from ``FirstRunSetupTests`` (its file is at the size limit).
 @MainActor @Suite(.serialized) struct FirstRunInstallWatchTests {
     func defaults() throws -> UserDefaults {
         let suite = "cmux-first-run-install-watch-\(UUID().uuidString)"
@@ -80,35 +80,5 @@ import Testing
         await until { model.agents.contains { $0.id == "claude" } }
         #expect(model.agents.map(\.id) == ["claude"], "the change seen during the read was read after it")
         #expect(source.reloads == 1)
-    }
-
-    /// The signed-out reply's Sign In (N5) runs Claude Code's login even when acpmux reads it as signed in (the turn
-    /// just failed on its sign-in: an expired token acpmux cannot see), and a Sign In asked while an install runs never
-    /// opens a second login after the install's own.
-    @Test func aRepliesSignInAlwaysOpensOneLogin() async throws {
-        let setup = FirstRunSetup(defaults: try defaults(), skipsOnboarding: true)
-        let source = MockAgentSignInSource(agents: [OnboardingAgent(id: "claude", name: "Claude Code", brand: "claude", auth: .signedIn)])
-        let model = setup.agents(source: source)
-        model.installFolders = []
-        defer { model.stop() }
-        let signIn = try #require(setup.checkChiefAgent(source: source))
-        #expect(setup.checkChiefAgent(source: source, here: false) == nil, "a Chief on its paired server gets no Sign In here")
-        await until { model.loaded }
-        signIn()
-        await until { source.signIns == ["claude"] }
-        #expect(source.signIns == ["claude"], "a signed-in read does not swallow the press")
-
-        source.agents = [OnboardingAgent(id: "claude", name: "Claude Code", brand: "claude", auth: .unknown, installed: false)]
-        model.refresh(recheck: true)
-        await until { !model.loading && model.installable.contains { $0.id == "claude" } }
-        source.holdNextRead = true
-        signIn()
-        model.install("claude")
-        await until { source.signIns.count == 2 }
-        source.heldRead?.resume()
-        model.cameBack()
-        model.refresh(recheck: true)
-        await until { !model.loading }
-        #expect(source.signIns == ["claude", "claude"], "the install's Sign In only, no second tab from the earlier press")
     }
 }
