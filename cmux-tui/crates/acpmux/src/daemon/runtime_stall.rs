@@ -477,7 +477,7 @@ fn counts(runtime: &tokio::runtime::Handle) -> String {
 /// Writes every thread's stack (or state, where stacks cannot be read) to a new file in `dir`,
 /// prunes the old ones, and returns the file; None when nothing could be written.
 fn capture_stacks(dir: &Path) -> Option<PathBuf> {
-    std::fs::create_dir_all(dir).ok()?;
+    crate::home_fs::create_dirs(dir).ok()?;
     let stamp = chrono_like_stamp();
     let file = dir.join(format!("stall-{stamp}-{}.txt", std::process::id()));
     let written = write_stacks(&file);
@@ -542,7 +542,7 @@ pub(crate) fn prune(dir: &Path, keep: usize) {
         firsts.iter().rev().take(KEEP_FIRSTS).copied().collect();
     let extra = files.len().saturating_sub(keep);
     for old in files.iter().take(extra).filter(|f| !firsts.contains(f)) {
-        let _ = std::fs::remove_file(old);
+        let _ = crate::home_fs::remove_file(old);
     }
 }
 
@@ -646,7 +646,7 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
     for line in lines {
         out.push_str(&line);
     }
-    std::fs::write(file, out)
+    crate::home_fs::write(file, out)
 }
 
 /// The calling thread's id, from `/proc/thread-self` ("PID/task/TID").
