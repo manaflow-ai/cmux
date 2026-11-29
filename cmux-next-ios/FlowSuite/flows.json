@@ -360,6 +360,20 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedJumpTouchCatcher.swift"
       ]
+    },
+    {
+      "id": "feed-reader-stays",
+      "title": "The Feed's rows the person reads stay where they are while rows arrive or change above them, at rest, under a finger, in a fling and as it settles; only the true top shows new rows where they land",
+      "source": ["regression:23"],
+      "kit": ["CmuxMobileLiveTests/FeedReaderStaysTests", "CmuxMobileLiveTests/FeedShiftProbeStallTests", "CmuxMobileLiveTests/FeedApplyCostTests"],
+      "ui": ["FeedArrivalShiftUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedShiftProbe.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStress.swift"
+      ]
     }
   ]
 }

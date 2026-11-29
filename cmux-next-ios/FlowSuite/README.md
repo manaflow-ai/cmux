@@ -99,3 +99,4 @@ Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSI
 | 16 | Slow chat history never shows "Loading chat…" (PR audit) | cmux#51591 | cmux#54975 | chat-slow-history-loading | StartingAgentSourceTests | yes |
 | 17 | macOS half of the kit stops compiling and hides test reds (PR audit) | cmux#56000 | cmux#55509, #56732 | kit-macos-swift-test | `swift test` NoRawTimeoutCopyTests, WorkedFoldTests | yes |
 | 22 | Feed "N new" pill stops short of the top over tall rows | 1d014c9a, bd60cf21 | this PR | feed-new-pill-lands-at-top | FeedJumpLandingTests, FeedNewPillTapUITests (All filter) | yes |
+| 23 | Feed rows shift under the reader as new rows arrive while scrolling (FEED-15, Aziz's iPhone 16 Plus at 517b1e7f) | latent: the table holds rows above at a 140 pt guess and keeps the first row by its index | FEED-15 (#47342) | feed-reader-stays | FeedReaderStaysTests, FeedArrivalShiftUITests (14 cases) | yes |
