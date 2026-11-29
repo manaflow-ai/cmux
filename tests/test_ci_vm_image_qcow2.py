@@ -119,13 +119,33 @@ class RollWiringTest(unittest.TestCase):
 
     def test_qcow2_job_runs_beside_promote_and_never_reds_the_roll(self) -> None:
         job = self.roll["qcow2"]
-        self.assertEqual(job["needs"], ["plan", "bake"])
+        self.assertEqual(job["needs"], ["plan", "bake", "qcow2-grant"])
         self.assertIs(job["continue-on-error"], True)
+        self.assertIs(self.roll["qcow2-grant"]["continue-on-error"], True)
         self.assertIn("needs.bake.outputs.candidate != ''", job["if"])
         for name, other in self.roll.items():
             needs = other.get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
+            if name == "qcow2-revoke":  # only deletes the export's token
+                continue
             self.assertNotIn("qcow2", needs, f"{name} must not wait on the qcow2 export")
+            self.assertNotIn("qcow2-grant", needs if name != "qcow2" else [], f"{name} must not wait on the grant")
+
+    def test_qcow2_gets_presigned_urls_not_a_key(self) -> None:
+        # No key in the bake's environment can write cmux-fleet-artifacts: billing-e2e mints an expiring token,
+        # presigns the five objects, and revokes the token after the export.
+        grant, revoke = self.roll["qcow2-grant"], self.roll["qcow2-revoke"]
+        self.assertEqual(grant["environment"], "billing-e2e")
+        self.assertEqual(revoke["environment"], "billing-e2e")
+        self.assertIn("always()", revoke["if"])
+        grant_runs = "\n".join(step.get("run", "") for step in grant["steps"])
+        self.assertIn("r2-ephemeral-token.py mint --bucket cmux-fleet-artifacts", grant_runs)
+        self.assertIn("r2-ephemeral-token.py revoke", "\n".join(s.get("run", "") for s in revoke["steps"]))
+        export = next(s for s in self.roll["qcow2"]["steps"] if "vm-image-qcow2-publish.sh" in s.get("run", ""))
+        self.assertIn("R2_PRESIGNED_URLS", export["env"])
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", export["env"])
+        for pair in ("probe PUT", "rootfs.tar.zst PUT", "rootfs.tar.zst GET", "$name PUT", "$name.sha256 PUT"):
+            self.assertIn(f'"{pair}"', grant_runs)
 
     def test_qcow2_job_uses_the_bakes_environment_and_the_shared_script(self) -> None:
         job = self.roll["qcow2"]
