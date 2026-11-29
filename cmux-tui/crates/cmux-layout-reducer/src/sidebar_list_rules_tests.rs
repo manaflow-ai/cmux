@@ -186,6 +186,14 @@ fn folds_deep_folds_parents_below_the_top_level_until_opened() {
 // SidebarLayout+DoneFold
 
 #[test]
+fn runs_cut_at_each_top_level_entry() {
+    let drawn = entries(&[(0, 0), (1, 1), (2, 2), (3, 0), (4, 1), (5, 0)]);
+    let indices: Vec<Vec<i64>> =
+        runs(&drawn).iter().map(|run| run.iter().map(|entry| entry.index).collect()).collect();
+    assert_eq!(indices, vec![vec![0, 1, 2], vec![3, 4], vec![5]]);
+}
+
+#[test]
 fn done_rows_fold_behind_one_row_at_the_end_and_open_below_it() {
     let workspaces = vec![Some(ws("a")), Some(done("b")), Some(ws("c")), Some(done("d"))];
     let drawn = entries(&[(0, 0), (1, 0), (2, 0), (3, 0)]);
@@ -239,6 +247,43 @@ fn folds_draw_automatic_then_settled_then_done_then_archived() {
         fold(&drawn, &workspaces, &[], &nested),
         entries(&[(2, 0), (3, 0), (4, 0), (DONE_FOLD, 1), (ARCHIVED_FOLD, 1)])
     );
+}
+
+#[test]
+fn shelved_chats_fold_first_behind_working_and_open_below_it() {
+    let workspaces = vec![
+        Some(done("done")),
+        Some(ws("waits")),
+        Some(ws("settled")),
+        Some(ws("live")),
+        Some(ws("active")),
+    ];
+    let drawn = entries(&[(0, 0), (1, 0), (1, 1), (2, 0), (3, 0), (4, 0)]);
+    let o = FoldOptions {
+        folds_done: true,
+        settled: HashSet::from(["settled".to_owned()]),
+        shelved: HashSet::from(["waits".to_owned(), "active".to_owned(), "done".to_owned()]),
+        active: Some("active".to_owned()),
+        ..FoldOptions::default()
+    };
+    // The shelved chat takes its nested run; Done wins over the shelf; the active chat stays in place.
+    assert_eq!(
+        fold(&drawn, &workspaces, &[], &o),
+        entries(&[(3, 0), (4, 0), (WORKING_FOLD, 2), (SETTLED_FOLD, 1), (DONE_FOLD, 1)])
+    );
+    let open = FoldOptions { open: HashSet::from([FoldKind::Working]), ..o.clone() };
+    assert_eq!(
+        fold(&drawn, &workspaces, &[], &open),
+        entries(&[(3, 0), (4, 0), (WORKING_FOLD, 2), (1, 0), (1, 1), (SETTLED_FOLD, 1), (DONE_FOLD, 1)])
+    );
+    // A filter shows every match where it is.
+    let filtering = FoldOptions { filtering: true, ..o.clone() };
+    assert_eq!(fold(&drawn, &workspaces, &[], &filtering), drawn);
+    // A drag of a shelved row unfolds every list.
+    let shelf_only = FoldOptions { shelved: HashSet::from(["waits".to_owned()]), ..FoldOptions::default() };
+    let shelf_only = FoldOptions { folds_archived: false, archive_section: false, ..shelf_only };
+    assert!(drag_unfolds(&[ws("waits")], &[], &shelf_only));
+    assert!(!drag_unfolds(&[ws("live")], &[], &shelf_only));
 }
 
 #[test]
