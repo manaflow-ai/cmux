@@ -185,7 +185,7 @@ public final class CmuxDialogButtonView: ClickableButton {
         if let keycapView {
             let height = keycapView.height(inButton: bounds.height)
             let width = keycapView.width(forHeight: height)
-            keycapView.frame = NSRect(x: bounds.maxX - keycapStyle.trailing - width, y: (bounds.height - height) / 2,
+            keycapView.frame = NSRect(x: bounds.maxX - keycapView.look.trailing - width, y: (bounds.height - height) / 2,
                                       width: width, height: height)
         }
     }
@@ -260,7 +260,8 @@ extension CmuxDialogButtonView {
     /// centered in the button, leave the leading inset before the title and the keycap's inset after the plate.
     fileprivate func keycapRoom(_ keycap: CmuxDialogKeycapView) -> CGFloat {
         let height = keycap.height(inButton: CmuxDialogMetrics.keycapButtonHeight)
-        return max(0, keycap.style.gap + keycap.width(forHeight: height) + keycap.style.trailing - CmuxDialogMetrics.keycapLeading)
+        let look = keycap.look
+        return max(0, look.gap + keycap.width(forHeight: height) + look.trailing - CmuxDialogMetrics.keycapLeading)
     }
 }
 

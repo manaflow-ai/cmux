@@ -13,6 +13,10 @@ final class CmuxDialogKeycapView: NSView {
     /// The plate's corner when its owner sets it (a tooltip's, concentric with the tooltip); nil: the style's, concentric
     /// with the dialog button.
     let cornerOverride: CGFloat?
+    /// The style's look and plate corner, asked again only when the text size, the button corner or the plate's size
+    /// changes (layout runs on every resize).
+    private var cachedLook: (scale: CGFloat, buttonCorner: CGFloat, look: CmuxDialogKeycapLook)?
+    private var cachedCorner: (size: NSSize, scale: CGFloat, buttonCorner: CGFloat, radius: CGFloat)?
 
     init(_ glyph: String, style: CmuxDialogKeycapStyle = .linearKbd, cornerRadius: CGFloat? = nil) { // concentric-allow: the owner passes its own nested corner (a tooltip's radius less the keycap inset)
         label = ChromeLabel(labelWithString: glyph)
@@ -20,7 +24,7 @@ final class CmuxDialogKeycapView: NSView {
         cornerOverride = cornerRadius
         super.init(frame: .zero)
         wantsLayer = true
-        label.font = Typography.system(.default, size: style.glyphSize, weight: style.glyphWeight)
+        label.font = Typography.system(.default, size: look.glyphSize, weight: look.weight)
         label.alignment = .center
         addSubview(label)
         setAccessibilityElement(false)
@@ -32,22 +36,25 @@ final class CmuxDialogKeycapView: NSView {
     /// The key's width for `height`: on a plate, the glyph and a little room each side, never narrower than square;
     /// a bare glyph, its own width.
     func width(forHeight height: CGFloat) -> CGFloat {
-        guard style.hasPlate else { return ceil(label.naturalSize.width) }
-        return max(height, ceil(label.naturalSize.width) + style.platePadding * 2)
+        let look = look
+        guard look.hasPlate else { return ceil(label.naturalSize.width) }
+        return max(height, ceil(label.naturalSize.width) + look.platePadding * 2)
     }
 
     /// The key's height in a button `buttonHeight` tall.
     func height(inButton buttonHeight: CGFloat) -> CGFloat {
-        guard style.hasPlate else { return ceil(label.naturalSize.height) }
-        return style.plateHeight ?? max(0, buttonHeight - style.trailing * 2)
+        let look = look
+        guard look.hasPlate else { return ceil(label.naturalSize.height) }
+        return look.plateHeight ?? max(0, buttonHeight - look.trailing * 2)
     }
 
     /// Colors the plate (the title's ink, faint) and the glyph (the key hint's ink).
     func paint(ink: NSColor, glyph: NSColor) {
-        layer?.backgroundColor = style.fillAlpha > 0 ? ink.withAlphaComponent(style.fillAlpha).cgColor : nil
-        layer?.borderWidth = style.borderAlpha > 0 ? 1 : 0
-        layer?.borderColor = ink.withAlphaComponent(style.borderAlpha).cgColor
-        label.textColor = glyph.withAlphaComponent(glyph.alphaComponent * style.glyphAlpha)
+        let look = look
+        layer?.backgroundColor = look.fillAlpha > 0 ? ink.withAlphaComponent(look.fillAlpha).cgColor : nil
+        layer?.borderWidth = look.borderAlpha > 0 ? 1 : 0
+        layer?.borderColor = ink.withAlphaComponent(look.borderAlpha).cgColor
+        label.textColor = glyph.withAlphaComponent(glyph.alphaComponent * look.glyphAlpha)
     }
 
     // The button sets the plate's frame in its own layout, after the plate's layout pass: the corner follows the
@@ -68,9 +75,28 @@ final class CmuxDialogKeycapView: NSView {
 
     /// The plate's corner at `size`: the owner's or the style's, at most half the plate's height; 0 with no plate.
     private func plateCornerRadius(fitting size: NSSize) -> CGFloat {
-        guard style.hasPlate else { return 0 }
-        guard let cornerOverride else { return style.keycapCornerRadius(fitting: size) }
+        guard look.hasPlate else { return 0 }
+        guard let cornerOverride else { return styleCornerRadius(fitting: size) }
         return max(0, min(cornerOverride, min(size.width, size.height) / 2))
+    }
+
+    /// The style's look at the person's text size and the button corner now.
+    var look: CmuxDialogKeycapLook {
+        let scale = Typography.userScale, buttonCorner = CmuxDialogMetrics.keycapButtonCornerRadius
+        if let cachedLook, cachedLook.scale == scale, cachedLook.buttonCorner == buttonCorner { return cachedLook.look }
+        let look = style.look
+        cachedLook = (scale, buttonCorner, look)
+        return look
+    }
+
+    private func styleCornerRadius(fitting size: NSSize) -> CGFloat {
+        let scale = Typography.userScale, buttonCorner = CmuxDialogMetrics.keycapButtonCornerRadius
+        if let cachedCorner, cachedCorner.size == size, cachedCorner.scale == scale, cachedCorner.buttonCorner == buttonCorner {
+            return cachedCorner.radius
+        }
+        let radius = style.keycapCornerRadius(fitting: size)
+        cachedCorner = (size, scale, buttonCorner, radius)
+        return radius
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
