@@ -1129,8 +1129,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token }}
+          GH_TOKEN: ${{ steps.base-red-token.outputs.token || github.token }}
+          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token && github.token || '' }}
         run: python3 -I scripts/ci/base_red_skip.py decide-many --workflow cmux-next.yml --runs 60 --job "cmux-next fast tier (cargo)" >> "$GITHUB_OUTPUT"
 
       # Why: note-359
@@ -1750,6 +1750,15 @@ jobs:
           fi
           scripts/cmux-next/check-crash-safety.sh "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
 
+      # Why: manaflow-ai/cmux#65913: a raw KVC write of a private WebKit key raised NSUnknownKeyException and
+      # crashed Nightly; the crash ratchet above only runs in full CI, so this runs on every PR.
+      - name: Private KVC is checked
+        id: raw-kvc
+        continue-on-error: true
+        run: |
+          python3 -I scripts/cmux-next/test_check_raw_kvc.py
+          python3 -I scripts/cmux-next/check-raw-kvc.py "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
+
       # Why: 2026-11-24-checks-34.md, note-141
       - name: Tests inject their notification center
         id: test-notification-centers
@@ -2185,6 +2194,7 @@ jobs:
             ${{ steps.concurrency.outcome }}|Main-thread concurrency
             ${{ steps.webview-factory.outcome }}|One web view factory
             ${{ steps.crash-safety.outcome }}|Crash safety
+            ${{ steps.raw-kvc.outcome }}|Private KVC is checked
             ${{ steps.test-notification-centers.outcome }}|Tests inject their notification center
             ${{ steps.l10n.outcome }}|String tables (21 languages)
             ${{ steps.module-resources.outcome }}|Module resource bundles
@@ -2910,7 +2920,7 @@ jobs:
             {
               echo "### cmux-next fast tier on the build fleet: $1"
               echo
-              printf -- '- %s\n' "${reasons[@]}"
+              printf -- '- %s\n' ${reasons[@]+"${reasons[@]}"}
             } >> "$GITHUB_STEP_SUMMARY"
             case "$1" in
               pass) exit 0 ;;
@@ -4908,8 +4918,8 @@ jobs:
       - name: Red on the base right now?
         id: decide
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token }}
+          GH_TOKEN: ${{ steps.base-red-token.outputs.token || github.token }}
+          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token && github.token || '' }}
         run: python3 -I .base-red-src/scripts/ci/base_red_skip.py decide --workflow cmux-next.yml --job "cmux-next generated files" --events push,workflow_dispatch --dispatch-title "cmux-next base tier" >> "$GITHUB_OUTPUT"
 
   # Why: note-59
