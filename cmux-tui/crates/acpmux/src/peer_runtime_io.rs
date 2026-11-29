@@ -202,7 +202,8 @@ impl Peer {
                 // What this build reads (`server/client_features.rs`): the peer sends a gated
                 // notification only once it is listed.
                 crate::server::client_features::FIELD: crate::server::client_features::own()}}});
-        // The ABI hello (`abi_hello.rs`): this build's revision and build id.
+        // The ABI hello (`abi_hello.rs`): this build's revision, the oldest it still speaks, and
+        // its build id. The far daemon refuses one it shares no revision with, typed.
         if let Some(meta) = hello.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
             crate::abi_hello::stamp(meta);
         }
@@ -294,8 +295,9 @@ impl Peer {
         let (via, opened) = match first {
             Ok(opened) => opened,
             Err(error) => {
-                // No path opened: the network, not a slow peer (`SilenceBudget::dial_struggled`).
-                self.with_silence(SilenceBudget::dial_struggled);
+                // No path opened: the network, not a slow peer, unless other links heard frames
+                // meanwhile (`SilenceBudget::dial_struggled`).
+                self.with_silence(|b| b.dial_struggled(crate::peer_link::frames_heard()));
                 return Err(error);
             }
         };
@@ -467,6 +469,9 @@ impl Peer {
                 init
             })
             .await?;
+            // A far daemon from before the range check answers any hello: this side refuses one
+            // it shares no ABI with, typed, so the link's error names which side to update.
+            crate::protocol::range::check_reply(&init, "the peer daemon")?;
             let v = init
                 .pointer("/_meta/acpmux/version")
                 .and_then(Value::as_str)
@@ -684,7 +689,7 @@ impl Peer {
         if silence > was {
             tracing::info!(peer = %self.name, "silence budget {}s (was {}s; a link dropped for silence opened again: the peer is slow, not gone)", silence.as_secs(), was.as_secs());
         } else if silence < was {
-            tracing::info!(peer = %self.name, "silence budget {}s (was {}s; the redial failed first: the network was gone, not the peer slow)", silence.as_secs(), was.as_secs());
+            tracing::info!(peer = %self.name, "silence budget {}s (was {}s; the redial failed first and no other link heard a frame: the network was gone, not the peer slow)", silence.as_secs(), was.as_secs());
         }
         // The first read's gap is the connect, not an answer.
         if let Some(heard) = &heard {
@@ -792,7 +797,7 @@ impl Peer {
                 if replacing.is_some() && silent < cap {
                     silence_due = Some(now + (cap - silent));
                 } else {
-                    self.with_silence(|b| b.dropped(now));
+                    self.with_silence(|b| b.dropped(now, crate::peer_link::frames_heard()));
                     break Err(self.deadline_passed(format!(
                         "peer stopped answering ({}s without a frame)",
                         silent.as_secs()
@@ -1027,7 +1032,7 @@ impl Peer {
                         continue;
                     }
                     if request_probe {
-                        self.with_silence(SilenceBudget::probe_dropped);
+                        self.with_silence(|b| b.probe_dropped(crate::peer_link::frames_heard()));
                     }
                     break Err(self.deadline_passed(match probe_cause {
                         Some(why) => why,
@@ -1084,7 +1089,10 @@ impl Peer {
                 ended = &mut handshake, if !handshake_ended => {
                     handshake_ended = true;
                     match ended {
-                        Ok(Err(e)) => break Err(format!("handshake failed: {}", e.message)),
+                        Ok(Err(e)) => break Err(format!(
+                            "handshake failed: {}",
+                            crate::protocol::range::describe(&e)
+                        )),
                         Err(e) => break Err(format!("handshake failed: {e}")),
                         Ok(Ok(())) if !self.link().is_ready() => {
                             // The stale-token path sends its reason before it returns.
@@ -1129,7 +1137,7 @@ impl Peer {
                         }
                         Err(e) => {
                             let now = tokio::time::Instant::now();
-                            self.with_silence(|b| b.dropped(now));
+                            self.with_silence(|b| b.dropped(now, crate::peer_link::frames_heard()));
                             break Err(self.deadline_passed(format!("peer stopped answering, and a replacement did not open ({e})")));
                         }
                     }
@@ -1223,6 +1231,7 @@ impl Peer {
                     wake_probe = None;
                     request_probe = false;
                     self.with_link(|l| l.heard(crate::store::now_ms()));
+                    crate::peer_link::heard_frame();
                     let (text, compressed) = match frame {
                         tokio_tungstenite::tungstenite::Message::Text(t) => {
                             self.received.add(t.len(), t.len());
@@ -1243,7 +1252,7 @@ impl Peer {
                         Frame::Close(_) => break Err("peer closed the connection".to_owned()),
                         Frame::Pong(payload) => {
                             if let Some(at) = pinged.iter().position(|(stamp, _)| *stamp == *payload) {
-                                let sent = pinged.drain(..=at).last().map(|(_, sent)| sent);
+                                let sent = pinged.drain(..=at).next_back().map(|(_, sent)| sent);
                                 if let Some(sent) = sent {
                                     self.with_quality(|q| q.pong(sent.elapsed()));
                                 }
@@ -1540,7 +1549,7 @@ impl Peer {
                             }
                             Ok(Err(e)) => break Err(e.to_string()),
                             Err(_) => {
-                                self.with_silence(SilenceBudget::probe_dropped);
+                                self.with_silence(|b| b.probe_dropped(crate::peer_link::frames_heard()));
                                 break Err(self.deadline_passed(stopped_reading(wait)));
                             }
                         }

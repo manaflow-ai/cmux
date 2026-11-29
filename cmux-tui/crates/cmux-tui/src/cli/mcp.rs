@@ -31,6 +31,7 @@ mod cloud_repo_tools;
 mod cloud_tools;
 mod code_mode;
 mod config;
+mod exec_listing;
 mod customize_kit_tools;
 mod customize_library_tool;
 mod customize_tools;
@@ -293,6 +294,15 @@ pub(super) trait Backend {
     fn focus(&self) -> Result<Option<Value>, CallFailure> {
         Ok(None)
     }
+    /// A Cloud chat's own-place call (`cloud_host_call.rs`, cmux#66086), carried to the app that
+    /// shows the chat: its answer, or `None` to run it here as before.
+    fn host_call(
+        &self,
+        _operation: &str,
+        _params: &Map<String, Value>,
+    ) -> Option<Result<Value, CallFailure>> {
+        None
+    }
     /// The terminal this server's client runs in (`CMUX_TUI_TERMINAL_ID`),
     /// for placing it without an app (placement.rs `daemon_caller`).
     fn caller_terminal(&self) -> Option<String> {
@@ -442,6 +452,29 @@ impl Backend for LiveBackend {
 
     fn identity(&self) -> Result<Option<Value>, CallFailure> {
         placement::app_identity(&self.global)
+    }
+
+    #[cfg(unix)]
+    fn host_call(
+        &self,
+        operation: &str,
+        params: &Map<String, Value>,
+    ) -> Option<Result<Value, CallFailure>> {
+        use super::cloud_host_call::{Answer, carried_session, carry, forwarded};
+        let params = forwarded(operation, params)?;
+        // An app that answers `system.identify` owns this daemon and places the chat itself.
+        if self.caller_terminal().is_some() || self.identity().is_ok() {
+            return None;
+        }
+        let session = carried_session(|key| std::env::var(key).ok(), false)?;
+        let (socket, derived) = super::wire::resolve_socket_with_origin(&self.global).ok()?;
+        match carry(&socket, derived, &session, operation, params) {
+            Answer::NoApp => None,
+            Answer::Done(value) => Some(Ok(value)),
+            Answer::Refused(error) => {
+                Some(Err(CallFailure { kind: FailureKind::Rejected, error, idempotency_key: None }))
+            }
+        }
     }
 
     fn resource_sender(&self) -> Option<live_file::Sender> {
@@ -699,6 +732,10 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     server.code_mode = code_mode;
     server.computer_use_only = computer_use_only;
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
+    // Behind acpmux's MCP gateway no notice of this server reaches the client, so a stored first
+    // answer could never be corrected there; the gateway starts a chat from its own kept answers.
+    server.exec_listings = upstream_listing::default_dir()
+        .filter(|_| std::env::var_os(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV).is_none());
     server.upstreams = upstream::specs(std::env::var_os(upstream::ENV))
         .into_iter()
         .map(|spec| upstream::Proxied::new(upstream::Upstream::new(spec)))
@@ -709,6 +746,14 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
         eprintln!("cmux mcp: idle servers keep running: no thread: {error}");
     }
     server.run(io::stdin().lock(), &output)
+}
+
+/// Whether the client of `initialize` `params` lists the tools again on
+/// `notifications/tools/list_changed`: Claude Code does (cmux_exec is always loaded there, and it
+/// re-reads it). Codex and other clients keep their first list, so they never get a stored one.
+fn relists_on_change(params: &Value) -> bool {
+    let name = params.pointer("/clientInfo/name").and_then(Value::as_str).unwrap_or_default();
+    matches!(name.trim().to_ascii_lowercase().as_str(), "claude-code" | "claude code")
 }
 
 /// `cmux mcp tools [--json]`: what `serve` offers and what it leaves out.
@@ -817,6 +862,18 @@ pub(super) struct Server<B> {
     workflow_activity: Option<workflow::Internal>,
     /// The agent chat's other MCP servers (`upstream`), behind this one.
     upstreams: Vec<upstream::Proxied>,
+    /// The client keeps its own Computer Use first (`initialize`).
+    defer: bool,
+    /// Where the last code-mode `tools/list` answer is kept (`exec_listing`); `serve` only.
+    exec_listings: Option<PathBuf>,
+    /// A code-mode `tools/list` was answered in this process.
+    exec_listed: bool,
+    /// The first answer came from `exec_listings` (its key and tools): `run` works it out again
+    /// once it is sent, and tells the client to list again when it differs.
+    exec_stale: Option<(String, Vec<Value>)>,
+    /// The client lists the tools again on `notifications/tools/list_changed` (Claude Code), so
+    /// a stored first answer lasts only until the check after it.
+    relists: bool,
     /// Only cmux Computer Use (`cu_*`, plus `cmux_exec` and `cmux_docs` to
     /// script it): a terminal agent while the cmux tools are off
     /// ([`TERMINAL_AGENT_ENV`]).
@@ -855,6 +912,11 @@ impl<B: Backend> Server<B> {
             allowed: None,
             workflow_activity: None,
             upstreams: Vec::new(),
+            defer: false,
+            exec_listings: None,
+            exec_listed: false,
+            exec_stale: None,
+            relists: false,
             computer_use_only: false,
             call_cap: None,
             call_meta: None,
@@ -901,6 +963,9 @@ impl<B: Backend> Server<B> {
             if self.initialized {
                 output.set_ready();
             }
+            if self.exec_stale.is_some() {
+                self.check_exec_listing(output);
+            }
         }
     }
 
@@ -927,6 +992,8 @@ impl<B: Backend> Server<B> {
                 chat_tools::remember_client(&params);
                 // Codex keeps its own Computer Use first: the folded cu_* tools say so.
                 let defer = acpmux::computer_use::mcp::defers_to_own_computer_use(&params);
+                self.defer = defer;
+                self.relists = relists_on_change(&params);
                 for proxied in &mut self.upstreams {
                     proxied.set_defer(defer);
                 }
@@ -943,7 +1010,7 @@ impl<B: Backend> Server<B> {
                 // transcripts while its schema cost every Claude chat about 450 tokens of
                 // deferred listing (2026-11-09 audit). A script still reaches it as
                 // `cmux.cmux_workflow`, and `cmux workflow` calls it directly.
-                Ok(json!({ "tools": code_mode::descriptors(&self.list(), self.computer_use_only) }))
+                Ok(json!({ "tools": self.exec_descriptors() }))
             }
             "tools/list" => Ok(json!({ "tools": self.list() })),
             "tools/call" => {
@@ -969,6 +1036,75 @@ impl<B: Backend> Server<B> {
             Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
             Err((code, message)) => error_response(id, code, &message),
         })
+    }
+
+    /// The code-mode `tools/list` answer. A `serve` that can tell its client the list changed
+    /// answers its first from the last one stored (`exec_listing`), when there is one, and works
+    /// it out after it is sent ([`Self::check_exec_listing`]); every other answer is worked out
+    /// now, and stored.
+    fn exec_descriptors(&mut self) -> Vec<Value> {
+        let first = !std::mem::replace(&mut self.exec_listed, true);
+        let key = self.exec_listings.as_ref().and_then(|_| self.exec_key());
+        // Only a client that lists again when told, told only once it is initialized
+        // (`watch::Output::tools_changed`): any other would keep the stored answer for its life.
+        if first
+            && self.list_changed
+            && self.relists
+            && self.initialized
+            && let (Some(dir), Some(key)) = (&self.exec_listings, &key)
+            && let Some(tools) = exec_listing::load(dir, key)
+        {
+            self.exec_stale = Some((key.clone(), tools.clone()));
+            return tools;
+        }
+        let tools = code_mode::descriptors(&self.list(), self.computer_use_only);
+        if let (Some(dir), Some(key)) = (&self.exec_listings, &key)
+            && self.listed_whole()
+        {
+            exec_listing::store(dir, key, &tools);
+        }
+        tools
+    }
+
+    /// The list read the app's actions (a Computer Use only server reads none): an answer worked
+    /// out while the app does not answer lacks every app family, so it is never stored over a
+    /// whole one, nor does it tell the client a whole one changed. (A daemon that does not list
+    /// extension ops answers the same way every time: its list is whole.)
+    fn listed_whole(&self) -> bool {
+        self.computer_use_only || self.actions_loaded
+    }
+
+    /// After a stored first answer went out: the answer as it is now, stored, and
+    /// `notifications/tools/list_changed` when it is not the one sent.
+    fn check_exec_listing(&mut self, output: &watch::Output) {
+        let Some((key, sent)) = self.exec_stale.take() else { return };
+        let tools = code_mode::descriptors(&self.list(), self.computer_use_only);
+        if !self.listed_whole() {
+            // The app did not answer: the stored answer, a whole one, stays; the watch tells the
+            // client to list again once the app answers (`watch.rs`). Not checked again here: a
+            // hung app would hold each message up for its read timeout.
+            return;
+        }
+        if let Some(dir) = &self.exec_listings {
+            exec_listing::store(dir, &key, &tools);
+        }
+        if tools != sent {
+            let _ = output.tools_changed();
+        }
+    }
+
+    /// The `exec_listing` key of this chat: its other servers, its client's Computer Use and
+    /// whether it offers Computer Use only.
+    ///
+    /// `None` while a call holds one of the servers (its key cannot be read without waiting on
+    /// that call): the answer is then worked out, and not stored.
+    fn exec_key(&self) -> Option<String> {
+        let mut upstreams = Vec::with_capacity(self.upstreams.len());
+        for proxied in &self.upstreams {
+            let inner = proxied.inner.try_lock().ok()?;
+            upstreams.push((proxied.name.clone(), proxied.prefix.clone(), inner.listing_key()));
+        }
+        Some(exec_listing::key(&upstreams, self.defer, self.computer_use_only))
     }
 
     /// Every tool: the daemon operations, the browser host's REPL ops,
@@ -1563,6 +1699,18 @@ impl<B: Backend> Server<B> {
                     ));
                 }
             }
+        }
+        // A Cloud chat's own workspace or tab is the app's that shows the chat (cmux#66086).
+        if super::cloud_host_call::FORWARDED.contains(&tool.wire)
+            && let Ok(planned) = tool.plan(&arguments)
+            && planned.session.is_none()
+            && let Some(params) = planned.plan.params.as_object()
+            && let Some(answer) = self.backend.host_call(tool.wire, params)
+        {
+            return match answer {
+                Ok(value) => success(value, tool.mutation),
+                Err(failure) => failure_result(failure),
+            };
         }
         let (arguments, mut call) = match self.plan_v2(tool, &arguments) {
             Ok(planned) => planned,
