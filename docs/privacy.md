@@ -130,8 +130,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `app.slack.com` | connects | the Slack integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `auth.kimi.ai` | connects | Kimi's sign-in service, when you connect a Kimi Code subscription | the sign-in's device code for your Kimi tokens, and the refresh token when one expires | when you connect Kimi Code, and when its token is renewed | disconnect Kimi Code in Settings > Models |
 | `auth.kimi.com` | connects | Kimi's sign-in service in China, when you connect a Kimi Code subscription there | the sign-in's device code for your Kimi tokens, and the refresh token when one expires | when you connect Kimi Code in China, and when its token is renewed | disconnect Kimi Code in Settings > Models |
-| `auth.openai.com` | connects | OpenAI's sign-in service, when you sign in with ChatGPT (Codex in Cloud, Settings > Models) | the sign-in's one-time code for your ChatGPT tokens, and the refresh token when one expires | when you sign in with ChatGPT, and when that sign-in's token is renewed | sign out of ChatGPT in Settings > Models |
-| `auth.x.ai` | connects | xAI's sign-in service, when you connect a SuperGrok subscription | the sign-in's device code for your SuperGrok tokens, and the refresh token when one expires | when you connect SuperGrok, and when its token is renewed | disconnect SuperGrok in Settings > Models |
+| `auth.openai.com` | connects | OpenAI's sign-in service, when you sign in with ChatGPT (Codex in Cloud, Settings > Models); its sign-in page also opens when you sign Codex in | the sign-in's one-time code for your ChatGPT tokens, and the refresh token when one expires | when you sign in with ChatGPT, and when that sign-in's token is renewed | sign out of ChatGPT in Settings > Models |
+| `auth.x.ai` | connects | xAI's sign-in service, when you connect a SuperGrok subscription; its sign-in page also opens when you sign that agent in | the sign-in's device code for your SuperGrok tokens, and the refresh token when one expires | when you connect SuperGrok, and when its token is renewed | disconnect SuperGrok in Settings > Models |
 | `avatars.githubusercontent.com` | connects | images in GitHub pages and agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
 | `calendar.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `camo.githubusercontent.com` | connects | images in GitHub pages and agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
@@ -190,7 +190,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `openaccess-api.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `openaccess-cdn.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `opencode.ai` | connects | OpenCode's config schema and installer, when you install OpenCode | a download request for the schema and installer | when you install OpenCode | don't install OpenCode |
-| `openrouter.ai` | connects | OpenRouter's sign-in service, when you connect an OpenRouter account | the sign-in's one-time code for your OpenRouter key | when you connect OpenRouter | disconnect OpenRouter in Settings > Models |
+| `openrouter.ai` | connects | OpenRouter's sign-in service, when you connect an OpenRouter account; Settings also opens its page to get an API key | the sign-in's one-time code for your OpenRouter key | when you connect OpenRouter | disconnect OpenRouter in Settings > Models |
 | `presence.cmux.dev` | connects | update channel push: tells the app a new build is out | an update-channel subscription, no account data | while the app runs, to learn a new build is out | no setting yet |
 | `preview.chatmux.dev` | connects | preview pages of a chatmux session | a page request for the session's preview | when you open a chatmux session's preview | don't open previews |
 | `private-user-images.githubusercontent.com` | connects | images in GitHub pages and agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
@@ -227,10 +227,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 |---|---|---|
 | `lmstudio.ai` | opens | a provider's download page, opened from Settings |
 | `console.mistral.ai` | opens | a page to get an API key, opened from Settings |
-| `openrouter.ai` | opens | a page to get an API key, opened from Settings |
 | `console.x.ai` | opens | a page to get an API key, opened from Settings |
 | `accounts.x.ai` | opens | a provider's sign-in page, opened when you sign that agent in |
-| `auth.x.ai` | opens | a provider's sign-in page, opened when you sign that agent in |
 | `airbnb.com` | opens | a site the address bar suggests before it is in your history |
 | `amazon.com` | opens | a site the address bar suggests before it is in your history |
 | `console.aws.amazon.com` | opens | a page to get an API key, opened from Settings |
@@ -279,7 +277,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `nytimes.com` | opens | a site the address bar suggests before it is in your history |
 | `ollama.com` | opens | a provider's download page, opened from Settings |
 | `openai.com` | opens | a site the address bar suggests before it is in your history |
-| `auth.openai.com` | opens | OpenAI sign-in, opened when you sign Codex in |
 | `developers.openai.com` | opens | setup docs for an agent, opened from onboarding |
 | `platform.openai.com` | opens | a page to get an API key, opened from Settings |
 | `www.qwant.com` | opens | a search engine, when you search with it |
