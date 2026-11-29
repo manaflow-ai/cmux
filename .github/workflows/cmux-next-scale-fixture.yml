@@ -18,6 +18,8 @@ name: cmux-next scale fixture
 on:
   pull_request:
     branches: [feat-cmux-next]
+    # closed: cancel the PR's still-queued fleet steps (SUPERSEDE below); a merged or closed head measures nothing.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/**"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/**"
@@ -88,6 +90,15 @@ jobs:
       - name: Scale fixture on a fleet GUI Mac
         env:
           SHA: ${{ github.event.pull_request.head.sha || inputs.ref }}
+          # Supersede: a detached step outlives its Actions run (concurrency cancels the run, not the fleet step), and its
+          # key carried the run id, so no newer head ever replaced it. 11-29 09:3xZ: 156 of the 306 queued exclusive
+          # steps were scale-fixture steps of older or merged heads, and a before/after proof for #63279 queued behind
+          # them for hours. Before submitting (and on close, instead), cancel this PR's queued steps: keys
+          # scale-fixture-pr<N>-..., and the old-format key of the head this push replaced (EVENT_BEFORE).
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          EVENT_BEFORE: ${{ github.event.before || '' }}
+          PR_ACTION: ${{ github.event.action || '' }}
+          SUPERSEDE: ${{ vars.CI_SCALE_FIXTURE_SUPERSEDE || '1' }}
           WORKSPACES: ${{ inputs.workspaces || '1100' }}
           # Detached (the default): the job submits the step and ends; the controller posts the step's verdict (the
           # bench's exit: pass 0, fail/crashed 1, blind 2; neutral for a queue timeout or a cancel) as the check run
@@ -122,6 +133,35 @@ jobs:
           [[ "$WORKSPACES" =~ ^[0-9]+$ ]] || { echo "::error title=Scale fixture::workspaces must be a whole number"; exit 1; }
           out="$RUNNER_TEMP/scale-fixture"
           mkdir -p "$out"
+          PR_NUMBER="${PR_NUMBER:-}" EVENT_BEFORE="${EVENT_BEFORE:-}" PR_ACTION="${PR_ACTION:-}" SUPERSEDE="${SUPERSEDE:-1}"
+          if [[ "$SUPERSEDE" != 0 && "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            # Never fatal: a client without history/cancel, or a step another login owns, leaves it queued as before.
+            "$client" history --kind ci-step --state queued --label measure --fields id,step_key --format json --limit 1000 \
+              > "$out/queued.json" 2>/dev/null || true
+            python3 -I - "$out/queued.json" "$PR_NUMBER" "$EVENT_BEFORE" "$([[ "$PR_ACTION" == closed ]] || echo "$SHA")" > "$out/stale" <<'PY' || true
+          import json, sys
+          path, pr, before, head = sys.argv[1:5]
+          try:
+              rows = json.load(open(path))
+          except Exception:
+              rows = []
+          mine = (f"scale-fixture-pr{pr}-",) + ((f"scale-fixture-{before}-",) if len(before) == 40 and set(before) != {"0"} else ())
+          for r in rows if isinstance(rows, list) else []:
+              k = str(r.get("step_key") or "")
+              if k.startswith(mine) and not (head and f"-{head}-" in k):
+                  print(r.get("id"))
+          PY
+            n=0
+            while read -r stale; do
+              [[ "$stale" =~ ^[0-9a-f]{24}$ ]] || continue
+              "$client" cancel "$stale" --reason "scale fixture gate: PR #$PR_NUMBER moved past this head (or closed)" >/dev/null 2>&1 && n=$((n+1))
+            done < "$out/stale"
+            echo "scale fixture: cancelled $n queued step(s) of PR #$PR_NUMBER's older heads" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ "$PR_ACTION" == closed ]]; then
+            echo "scale fixture: PR closed; nothing to measure" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           detach=()
           usage="$("$client" run --help 2>/dev/null || true)"
           if [[ "$DETACH" != 0 && "$usage" != *--detach* && "$LOCAL_CLIENT_ONLY" != 1 && -n "${CONTROLLER:-}" ]]; then
@@ -151,7 +191,7 @@ jobs:
           # and the check passes with a warning (the exclusive class's p90 queue wait ran to hours).
           "$client" run --class exclusive --measurement --label measure --display --priority pr \
             --script scripts/measure/split-spring.sh --ref "$SHA" --timeout 4800 --queue-timeout 1800 \
-            --key "scale-fixture-$SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --key "scale-fixture-${PR_NUMBER:+pr$PR_NUMBER-}$SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --artifact artifacts/split-spring/report.json ${detach[@]+"${detach[@]}"} ${build_first[@]+"${build_first[@]}"} \
             --arg=--suite=scale-fixture --arg="--workspaces=$WORKSPACES" 2>&1 | tee "$out/run.log"
           rc="${PIPESTATUS[0]}"

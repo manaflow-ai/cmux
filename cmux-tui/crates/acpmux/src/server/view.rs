@@ -42,7 +42,9 @@ pub(super) fn shows_person(conn: &Conn, visible: Option<&Value>) -> bool {
         Some(Value::Bool(false)) => false,
         _ if !a_person(conn) => false,
         Some(Value::Bool(true)) => true,
-        _ => conn.declared().is_none() && *conn.name.lock_or_recover() != crate::cli_caller::CLI_NAME,
+        _ => {
+            conn.declared().is_none() && *conn.name.lock_or_recover() != crate::cli_caller::CLI_NAME
+        }
     }
 }
 
@@ -58,7 +60,7 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, s: &crate::hub::Session, mut opts: 
     conn.bind_mailbox_receipt(crate::session_identity::SessionReceipt::new(
         crate::session_identity::LOCAL_HOST_ID,
         s.id.clone(),
-        s.meta().agent_session_id,
+        s.read_meta(|m| m.agent_session_id.clone()),
         hub.started_at,
     ));
     // A person's client shows it, here or through a peer's link (whose own subscriptions are
@@ -80,7 +82,7 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, s: &crate::hub::Session, mut opts: 
     conn.interest.attach(&s.id);
     // Its live stream starts after the chat's last record now; read under the subscriptions'
     // lock, so a lap's catch-up never reads from before it (`stream_cursor.rs`).
-    conn.stream_cursors.start(&s.id, s.meta().last_seq);
+    conn.stream_cursors.start(&s.id, s.read_meta(|m| m.last_seq));
     match subs.insert(s.id.clone(), opts) {
         // A peer's chat of the same raw id counted nothing here: this attachment is new.
         None => count_new(hub),
@@ -181,7 +183,7 @@ pub(super) fn subscribe_local(hub: &Hub, conn: &Conn, s: &crate::hub::Session) {
         None => {
             // A lap catches this ACP subscription up from here too (`stream_cursor.rs`); a
             // later prompt keeps the cursor where its stream stands.
-            conn.stream_cursors.start(&s.id, s.meta().last_seq);
+            conn.stream_cursors.start(&s.id, s.read_meta(|m| m.last_seq));
             // A prompt, load, resume or fork is no look at the chat: held hidden, so it neither
             // reads the chat nor makes a turn that ends while it is attached a seen one
             // (cmux#66105). The person's pane says what it shows by its own attach and views.
@@ -192,7 +194,7 @@ pub(super) fn subscribe_local(hub: &Hub, conn: &Conn, s: &crate::hub::Session) {
             conn.outgoing_presence.detach(hub, &s.id);
             // A chat that came back from the peer it moved to goes on from the last record of
             // it sent (`follow.rs`), not from the log's end.
-            let at = conn.follows.to_local(&s.id).unwrap_or_else(|| s.meta().last_seq);
+            let at = conn.follows.to_local(&s.id).unwrap_or_else(|| s.read_meta(|m| m.last_seq));
             conn.stream_cursors.start(&s.id, at);
             opts.remote = false;
             opts.remote_peer = None;
