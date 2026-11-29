@@ -4662,7 +4662,11 @@ mod tests {
         );
         assert!(missing_before >= 150, "the harness drops about 20% on the direct path: {missing_before}");
         assert_eq!(missing_after, 0, "{missing_after} keystrokes reached the peer on no path");
-        assert_eq!(copies_after, 1000, "every keystroke rode the second path once");
+        // Every keystroke, plus the odd Input-sized liveness ping the link sends.
+        assert!(
+            (1000..1010).contains(&copies_after),
+            "every keystroke rode the second path once: {copies_after}"
+        );
     }
 
     /// A bulk download's ACKs are small too: the copy budget keeps them to
