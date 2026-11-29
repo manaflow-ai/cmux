@@ -796,6 +796,17 @@ class ProjectionTests(unittest.TestCase):
                                       "op": "start", "ms": 25001})
         self.assertNotIn("vm_cutoff", json.dumps(row))
 
+    def test_an_exec_wake_keeps_where_it_ended(self):
+        # cmux-platform#2791: a wake that ran out of its 30 s budget names the step it was on.
+        row = logs.line(event({"msg": "cloud.machine.exec_wake", "team": TEAM, "machine": VM, "ok": False,
+                               "ms": 30000, "budget_ms": 30000, "from": "paused", "to": "starting",
+                               "ended": "timeout:starting", "caller": "x"}))
+        self.assertEqual({k: row["log"][k] for k in ("ok", "ms", "budget_ms", "from", "to", "ended")},
+                         {"ok": False, "ms": 30000, "budget_ms": 30000, "from": "paused", "to": "starting",
+                          "ended": "timeout:starting"})
+        self.assertNotIn("caller", row["log"])
+        self.assertNotIn(VM, json.dumps(row))
+
     def test_a_behind_ledger_wake_keeps_how_long_it_was_paused(self):
         # cmux-platform CloudDO reconcileWokenPaused: how soon after its pause an inbound wake landed tells a client's
         # redial (seconds) from a person's return (hours), the census's inbound_soon share.
@@ -1150,6 +1161,15 @@ class IdleKeptTests(unittest.TestCase):
         self.assertEqual(logs.window_needle(["cloud.idle.kept"]), "cloud.idle.kept")
         self.assertIsNone(logs.window_needle(["cloud.idle.kept", "workload"]))
         self.assertIsNone(logs.window_needle(["hunter2 secret"]))
+
+    def test_a_piece_of_an_own_error_phrase_is_a_window_needle(self):
+        # Staging 2026-11-29: the phrase matched only after the 20,000-event cap read a sampled 0 (hq#41390-41393).
+        self.assertEqual(logs.window_needle(["tenant read did not answer"]), "tenant read did not answer")
+        self.assertEqual(logs.window_needle(["the personal VM tenant is still being confirmed"]),
+                         "the personal VM tenant is still being confirmed")
+        self.assertIsNone(logs.window_needle(["did not"]))
+        self.assertIsNone(logs.window_needle(["tenant read did not answer", "retry"]))
+        self.assertIsNone(logs.window_needle(["tenant read hunter2 secret"]))
 
 
 class QueryTests(unittest.TestCase):
