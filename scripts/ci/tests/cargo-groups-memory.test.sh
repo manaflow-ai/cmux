@@ -68,6 +68,14 @@ out=$(FAKE_NPROC=8 bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "ech
 grep -q 'MemAvailable 29 GiB holds fewer than two giants at 16 GiB: 13 GiB for everything else' <<<"$out" || { echo "$out"; echo "FAIL: no giant reserve"; exit 1; }
 grep -q 'giants (acpmux cmux_tui_core) compile one at a time' <<<"$out" || { echo "$out"; echo "FAIL: giants not one at a time uncapped"; exit 1; }
 ! grep -q 'CARGO_BUILD_JOBS=8 for group 1' <<<"$out" || { echo "$out"; echo "FAIL: still sized by cores"; exit 1; }
+grep -q 'CARGO_BUILD_JOBS=5 for group 1, 1 each for the others' <<<"$out" || { echo "$out"; echo "FAIL: giant reserve: group 1 not given the tokens"; exit 1; }
+# 5c. GIANT_RESERVE_TO_GROUP_1: the Cloud machine channel's thin x86_64 leg (cmux-oneshot VM, 8 cores, MemTotal 31,
+# MemAvailable 28, 5 groups; run 46201590577) gave group 1 2 tokens, 2 each for the others, and group 1 took 1220 s.
+# Now 12 GiB holds 6 tokens across 3 groups: 1 each for two others, 4 + the giant's own for group 1.
+meminfo 31 28
+out=$(FAKE_NPROC=8 bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo a" "" "echo b" "" "echo c" "" "echo d" "" "echo e" 2>&1)
+grep -q 'MemAvailable 12 GiB holds 6 tokens across 3 of 5 groups at once' <<<"$out" || { echo "$out"; echo "FAIL: channel leg budget changed"; exit 1; }
+grep -q 'CARGO_BUILD_JOBS=5 for group 1, 1 each for the others' <<<"$out" || { echo "$out"; echo "FAIL: channel leg group 1 not the critical path"; exit 1; }
 # A fat-LTO musl leg (CARGO_GROUPS_HEAVY) keeps its own rule; a memory.max budget keeps the cap (case 6).
 out=$(CARGO_GROUPS_HEAVY="1 5" FAKE_NPROC=8 run)
 ! grep -q 'fewer than two giants' <<<"$out" || { echo "$out"; echo "FAIL: reserve on a heavy leg"; exit 1; }
