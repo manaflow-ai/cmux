@@ -236,8 +236,7 @@ enum WorkspaceStructureHandlers {
         guard let anchor = screen?.defaultPane.flatMap({ screen?.pane($0) }).flatMap({ ChatDockRules.isChatDock($0, services: services) ? nil : $0 })
             ?? ChatDockRules.workspaceDropPane(screen, services: services) else { return .refused(RefusalStrings.workspaceHasNoPane(destination.id)) }
         let selected = pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : first, rest = Array(pane.tabs.dropFirst())
-        let allowed = ActionRunScope.viewChangeAllowed(), transaction = ClientTransactionID.generate()
-        let reveal = TabHandlers.revealer(context, tab: selected, outcome: .workspace(id: destination.id), workspaceID: destination.id)
+        let allowed = ActionRunScope.viewChangeAllowed(), transaction = ClientTransactionID.generate(), reveal = TabHandlers.revealer(context, tab: selected, outcome: .workspace(id: destination.id), workspaceID: destination.id)
         TabMoves.toNewColumn(first, anchor: anchor, afterColumn: daemon.store.scrollingColumn(holding: anchor), services: services, transaction: transaction) { opened in
             guard opened else { return reveal(false) }
             // The rest follow once the store holds the new pane (a reply comes before its events), as a merge's tabs do.

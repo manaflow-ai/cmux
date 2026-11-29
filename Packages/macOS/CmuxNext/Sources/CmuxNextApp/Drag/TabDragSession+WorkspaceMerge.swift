@@ -68,11 +68,12 @@ enum WorkspaceMerge {
 
     private static let fixedKinds: Set<String> = ["home"]
 
-    /// Moves `tabs` one at a time to the end of the pane holding `anchor`.
+    /// Moves `tabs` one at a time to the end of the pane holding `anchor` (by its surface once a move into a new pane gave it a new record).
     static func moveRest(_ tabs: [TabModel], following anchor: TabModel, services: AppServices,
                          completion: @escaping @MainActor (Bool) -> Void) {
         guard let tab = tabs.first else { return completion(true) }
-        guard let (_, pane) = services.locateTab(model: anchor) else { return completion(false) }
+        let store = services.machines.daemon(forTab: tab).store
+        guard let pane = services.locateTab(model: anchor)?.1 ?? store.tab(surface: anchor.surface).flatMap({ store.pane(holding: $0) }) else { return completion(false) }
         TabMoves.move(tab, to: pane, index: pane.tabs.count, services: services) { ok in
             guard ok else { return completion(false) }
             moveRest(Array(tabs.dropFirst()), following: anchor, services: services, completion: completion)
