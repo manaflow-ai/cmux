@@ -346,6 +346,18 @@ class NightlyGateTest(unittest.TestCase):
         start, why, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("web-typecheck", only)
 
+    def test_a_workflow_change_runs_the_workflow_shape_guards_on_the_pr_and_the_landing_head(self) -> None:
+        # cmux#58713 (a repeated env block), #57363 and a runs-on without its JIT label each went red only on the
+        # feat-cmux-next push: ci-guards.yml's ci group, which reads every workflow, never ran on the pull request.
+        t = ci_steps.load()
+        paths = [".github/workflows/web-bundle-matrix.yml"]
+        self.assertIn("ci-workflow-shape-guards", ci_steps.route(t, paths, pr_scope=True)["linux"])
+        self.assertIn("ci-workflow-shape-guards", ci_steps.nightly_gate_steps(t, paths))
+        self.assertNotIn("ci-workflow-shape-guards", ci_steps.route(t, ["docs/x.md"], pr_scope=True).get("linux", []))
+        run = t.steps["ci-workflow-shape-guards"].run
+        for test in ("workflows_have_no_repeated_keys", "write_token_jit_label", "no_shallow_dev_fetch"):
+            self.assertIn(test, run)
+
     def test_a_landing_head_that_changes_the_vm_openapi_runs_the_sdk_codegen_check(self) -> None:
         # cmux#63748 and cmux#64283 changed workers/cmux-vm/openapi.json without regenerating the committed clients;
         # cmux-vm-sdk and cmux-vm-clients-rust are push tier, so `cmux VM clients / rust` and `/ sdk` went red on
@@ -1492,7 +1504,7 @@ class SetupTest(unittest.TestCase):
     def test_the_tables_tool_steps_are_push_tier_and_the_workflow_runs_the_pr_tier(self) -> None:
         # web-tests-affected (cmux#63314) is the one pull request tier step with a tool: it runs only the web tests a
         # change reaches, so it exists for the pull request tier; a push runs every web test in the push-tier shards.
-        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the pull request that changes the protocol schema runs the check (#66085)
+        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
                 self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
@@ -2170,9 +2182,7 @@ class PipelineTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertTrue(web_jobs[job]["if"].endswith(
                     "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}"))
-        # #66350: a post-merge probe (inputs.only web-tests-N) runs one shard; every other run gets all four.
-        self.assertTrue(web_jobs["web-tests"]["strategy"]["matrix"]["shard"].endswith(
-            "|| '[\"1/4\",\"2/4\",\"3/4\",\"4/4\"]') }}"))
+        self.assertEqual(web_jobs["web-tests"]["strategy"]["matrix"]["shard"], ["1/4", "2/4", "3/4", "4/4"])
         pipeline = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         uploads = {s.get("with", {}).get("name"): s for s in pipeline["jobs"]["linux"]["steps"] if "uses" in s}
         for shard in range(1, 5):
