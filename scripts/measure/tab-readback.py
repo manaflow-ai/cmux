@@ -20,13 +20,16 @@ Writes OUT/result.json and prints `TAB_READBACK {json}`. Exit 0 when both parts 
 from __future__ import annotations
 
 import argparse
+import atexit
 import importlib.util
 import itertools
 import json
 import os
 import plistlib
 import re
+import select
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -212,18 +215,110 @@ def refused(reply) -> str | None:
     return str(reply["error"]) if reply.get("error") else None
 
 
+class McpSession:
+    """One `cua-driver mcp` stdio session. cua-driver keeps a get_window_state snapshot only inside the process that
+    read it, so a `cua-driver call click` in a new process refused the token from the read just before it ("element_token
+    is stale; call get_window_state again to refresh; pid ... has no current snapshot": cmuxs-Mac-mini-3, step
+    7a5e152c, 11-29, after the re-read of #67801). The re-read and the click go through this one process, as
+    scripts/ci/startup_paths.py CuaSession does."""
+
+    def __init__(self, binary: str, timeout: float = 90.0):
+        env = dict(os.environ, HOME=lkr.real_home())  # it proxies to the granted daemon under the real HOME
+        env.pop("CFFIXED_USER_HOME", None)
+        self.timeout, self.n = timeout, 0
+        self.p = subprocess.Popen([binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env)
+        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                "clientInfo": {"name": "tab-readback", "version": "1"}})
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        self.p.stdin.flush()
+
+    def rpc(self, method: str, params: dict) -> dict:
+        self.n += 1
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
+        self.p.stdin.flush()
+        end = time.monotonic() + self.timeout
+        while time.monotonic() < end:
+            ready, _, _ = select.select([self.p.stdout], [], [], max(0.0, end - time.monotonic()))
+            if not ready:
+                break
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError(f"cua-driver mcp {method}: exited")
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("id") == self.n:
+                if "error" in msg:
+                    raise RuntimeError(f"cua-driver mcp {method}: {json.dumps(msg['error'])[:300]}")
+                return msg.get("result") or {}
+        raise RuntimeError(f"cua-driver mcp {method}: no answer in {self.timeout:.0f} s")
+
+    def call(self, tool: str, args: dict) -> dict:
+        res = self.rpc("tools/call", {"name": tool, "arguments": args})
+        text = "\n".join(c.get("text", "") for c in res.get("content") or []
+                         if isinstance(c, dict) and c.get("type") == "text")
+        if res.get("isError"):
+            return {"error": text[:400] or "refused"}
+        out = dict(res["structuredContent"]) if isinstance(res.get("structuredContent"), dict) else {}
+        if not out and text:
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                pass
+        if text and "tree_markdown" not in out:
+            out["markdown"] = text
+        return out
+
+    def close(self) -> None:
+        try:
+            self.p.stdin.close()
+            self.p.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            self.p.kill()
+
+
+SESSION: list = []  # [McpSession] once started, [None] when it cannot start (then a process per call)
+SESSION_NOTES: list = []
+
+
+def drive(tool: str, args: dict, timeout: float = 60) -> dict:
+    """A driver call that must share a snapshot with the one before it: through the run's `cua-driver mcp` session,
+    or `cua-driver call` (lkr.cua) when no session starts."""
+    if not SESSION:
+        binary = lkr.cua_binary()
+        try:
+            SESSION.append(McpSession(binary) if binary else None)
+            if SESSION[0]:
+                atexit.register(SESSION[0].close)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            SESSION[:] = [None]
+            SESSION_NOTES.append(f"no mcp session: {str(error)[-200:]}")
+    if SESSION[0] is not None:
+        try:
+            return SESSION[0].call(tool, args)
+        except (OSError, RuntimeError, ValueError) as error:
+            SESSION[0].close()
+            SESSION[:] = [None]
+            SESSION_NOTES.append(f"mcp session ended: {str(error)[-200:]}")
+    return lkr.cua(tool, args, timeout=timeout)
+
+
 def fresh_row(pid: int, element: dict) -> dict:
     """ELEMENT as the window's newest snapshot names it. A snapshot token lasts only until the next walk of that
     pid: ax_elements walks every window, so a row read from one window held a token the driver had already
     dropped (cmux-austin-mini-1, step 7772838f, 11-29: "call get_window_state again to refresh; pid ... has no
     current snapshot", so Mango was never right-clicked). The window is read again just before the click and the
     row matched by role and label in that same answer."""
-    state = lkr.cua("get_window_state", {"pid": pid, "window_id": element["_window"], "include_screenshot": False,
+    state = drive("get_window_state", {"pid": pid, "window_id": element["_window"], "include_screenshot": False,
                                          "include_accessibility_tree": True, "timeout_ms": WALK_TIMEOUT_MS,
                                          "max_depth": 80, "max_elements": 8000}, timeout=60)
     if isinstance(state, dict) and isinstance(state.get("structuredContent"), dict):
         state = dict(state["structuredContent"], **{k: v for k, v in state.items() if k != "structuredContent"})
-    markdown = state.get("tree_markdown") if isinstance(state, dict) else None
+    markdown = (state.get("tree_markdown") or state.get("markdown")) if isinstance(state, dict) else None
     if not isinstance(markdown, str):
         return element
     rows = markdown_nodes(markdown, element["_window"], snapshot_of(state))
@@ -281,7 +376,7 @@ def press(pid: int, element: dict, button: str = "left") -> dict:
         args = {"pid": pid, "window_id": element["_window"], **token}
         if button != "left":
             args["button"] = button
-        reply = lkr.cua("click", args)
+        reply = drive("click", args)
         why = refused(reply)
         if not why:
             return reply
@@ -292,7 +387,8 @@ def press(pid: int, element: dict, button: str = "left") -> dict:
     f = frame_of(element)
     if not f:
         if candidates:
-            return {"error": "refused: " + " | ".join(tried)[:700], "role": element.get("role")}
+            return {"error": "refused: " + " | ".join(tried)[:700], "role": element.get("role"),
+                    "session": SESSION_NOTES[-2:] or ("mcp" if SESSION and SESSION[0] else "call")}
         return {"error": "not clickable: no index, token or frame", "role": element.get("role")}
     return lkr.cua("click", {"x": f["x"] + f["w"] / 2, "y": f["y"] + f["h"] / 2, "scope": "desktop",
                              **({"button": button} if button != "left" else {})})
@@ -408,7 +504,17 @@ def pin_part(sock: str, daemon: str, pid: int, out: Path, scale: float) -> dict:
     steps.append({"step": "before", "placement": before, "group_members": before_members,
                   "shots": lkr.shoot(pid, folder, "00-before")})
     mark("pin: before unpin")
-    row = mango_row(pid)
+    # cmuxs-Mac-mini, step 9fe04598, 11-29: the window stayed on Home with only Chief in its sidebar, so no AX row
+    # named Mango existed. Select Mango's workspace first, then read the tree until its row shows (10 s).
+    focused = lkr.rpc(sock, "action.run", {"action": "workspace.select", "origin": "script", "focus": True,
+                                           "target": f"workspace:{names['Mango']}", "args": {}}, timeout=30)
+    steps.append({"step": "select Mango", "reply": focused})
+    row = None
+    for _ in range(10):
+        row = mango_row(pid)
+        if row:
+            break
+        time.sleep(1)
     via, reply = None, None
     if row and not frame_of(row):
         # A markdown-only tree has no frames, so the pointer cannot rest on the row: its menu's Unpin Workspace,
