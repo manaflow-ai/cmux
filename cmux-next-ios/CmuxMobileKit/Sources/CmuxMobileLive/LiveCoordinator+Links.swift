@@ -577,7 +577,6 @@ extension LiveCoordinator {
     private func rebindWorkspaces(_ session: MacSession, _ link: any MacLink) {
         // Single flight: a loss while the loop runs (one of its own tries failing in its setup) is
         // its own. A running loop is always this link's: a new link ends the old one (`linkChanged`).
-        guard session.workspacesRebind == nil else { return }
         let macID = session.macID
         let id = UUID()
         // task-owner: stored in `session.workspacesRebind`; ended by a bind that holds, the tries running
