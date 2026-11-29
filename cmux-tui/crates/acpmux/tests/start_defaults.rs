@@ -289,8 +289,33 @@ async fn a_refused_start_model_is_skipped_and_a_saved_effort_the_model_lacks_giv
     // The chat still starts (on the harness's own model), with the effort set.
     app.new_chat("claude").await;
     assert_eq!(take_calls(&calls), set("claude-opus-5-5", "medium"));
-    app.new_chat("codex").await;
+    let codex = app.new_chat("codex").await;
     assert_eq!(take_calls(&calls), set("gpt-5.5", "medium"));
+    // Never silent (Leo 2026-11-28: "show the incompatibility and keep the human's choice"):
+    // the model stays as picked, the pick stays saved, the start view names the level the model
+    // lacks, and the chat logs it where it starts.
+    assert_eq!(saved(&dir, "codex"), json!({"model": "gpt-5.5", "effort": "max"}));
+    let harnesses = app.call("_acpmux/harnesses", json!({})).await;
+    assert_eq!(
+        harnesses["harnesses"]["codex"]["start"],
+        json!({"model": "gpt-5.5", "modelSource": "saved", "effort": "medium", "effortSource": "catalog",
+               "effortUnfit": {"effort": "max", "model": "gpt-5.5"}})
+    );
+    assert_eq!(harnesses["harnesses"]["claude"]["start"].get("effortUnfit"), None);
+    let events = app
+        .call("_acpmux/events", json!({"sessionId": codex, "kinds": ["start_default_skipped"]}))
+        .await;
+    let skipped: Vec<&Value> = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["msg"])
+        .filter(|m| m.get("effort").is_some())
+        .collect();
+    assert_eq!(
+        skipped,
+        vec![&json!({"effort": "max", "modelId": "gpt-5.5", "reason": "unsupported_by_model"})]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
