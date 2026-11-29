@@ -1109,7 +1109,6 @@ class LiveFromWholeApp(unittest.TestCase):
         for path, content in (
             ("Packages/macOS/CmuxNext/Sources/CmuxNextViews/Panel.swift", "struct Panel {}\n"),
             ("Packages/macOS/CmuxNext/Resources/config.json", "{}\n"),
-            ("webviews/src/main.tsx", "export const panel = 1;\n"),
             ("cmux-tui/frontends/web/src/main.ts", "export const panel = 1;\n"),
         ):
             with self.subTest(path=path):
@@ -1120,6 +1119,21 @@ class LiveFromWholeApp(unittest.TestCase):
                 self.assertEqual(out["floor"], native)
                 self.assertIn(path, out["floor_paths"])
                 self.assertEqual(self.hot.pins_daemon(self.repo, native), [])
+
+    def test_webviews_ride_the_web_channel_unless_the_web_abi_moves(self):
+        # webviews/ reaches a running NIGHTLY on the web update channel (plans/cmux-next/web-ota.md), so a
+        # web-only merge keeps the whole-app list going; a web-abi.json bump needs native code and floors it.
+        self.commit("webviews/src/web-abi.json", '{"abi": 9}\n')
+        web = self.commit("webviews/src/main.tsx", "export const panel = 1;\n")
+        daemon = self.commit("cmux-tui/crates/cmux-wg/src/lib.rs", web)
+        out = self.hot.live_from(self.repo, daemon, 3)
+        self.assertEqual(out["live_from"][:2], [daemon, web])
+        self.assertNotEqual(out["floor"], web)
+        bumped = self.commit("webviews/src/web-abi.json", '{"abi": 10}\n')
+        with_web = self.commit("webviews/src/main.tsx", "export const panel = 2;\n")
+        out = self.hot.live_from(self.repo, with_web, 3)
+        self.assertEqual((out["live_from"], out["floor"]), ([with_web, bumped], bumped))
+        self.assertIn("webviews/src/web-abi.json", out["floor_paths"])
 
     def test_daemon_from_walks_past_the_whole_app_floor(self):
         # The nightly-live channel swaps only the daemon: an app built before a Swift or web change can still
