@@ -1,6 +1,6 @@
 import { idFactory, STATE_MAX_BYTES, stateFull, utf8Length, type Principal } from "@cmux/ownership"
 import { describe, expect, it } from "vitest"
-import { dropStaleKrlNotices, KRL_NOTICE_TTL_MS, userDomain, type KrlNotice, type UserState } from "../src/domains/user.ts"
+import { dropStaleKrlNotices, KRL_NOTICE_HOSTLESS_MS, KRL_NOTICE_TTL_MS, userDomain, type KrlNotice, type UserState } from "../src/domains/user.ts"
 import { deliverKrlNotices, krlDueAt } from "../src/user-krl.ts"
 import type { Env } from "../src/env.ts"
 
@@ -50,8 +50,8 @@ describe("KRL notices are bounded by their TTL", () => {
     expect(Object.keys(r.state.ssh_revoke_pending ?? {}).sort()).toEqual([id("fresh", 0), id("fresh", 1), id("fresh", 2)])
   })
 
-  it("keeps a server install's notice past the TTL when its host team is not known, and a notice exactly at it", () => {
-    const s = seed(0, 0, 2)
+  it("keeps a server install's notice past the TTL when its host team is not known (within KRL_NOTICE_HOSTLESS_MS), and a notice exactly at it", () => {
+    const s = { ...seed(0, 0), ssh_revoke_pending: { a: { user: USER, teams, at: NOW - KRL_NOTICE_TTL_MS - 1, server: true as const } } }
     const atEdge = { ...s, ssh_revoke_pending: { ...s.ssh_revoke_pending, edge: { user: USER, teams, at: NOW - KRL_NOTICE_TTL_MS } } }
     expect(dropStaleKrlNotices(atEdge, NOW)).toBe(atEdge)
   })
@@ -62,7 +62,7 @@ describe("KRL notices are bounded by their TTL", () => {
     const s = seed(0, 0, 2)
     const withHosts = { ...s, installs: { [id("srv", 0)]: { id: id("srv", 0), kind: "vm", bound_team: teams[2] }, [id("srv", 1)]: { id: id("srv", 1), kind: "vm", bound_team: "team_elsewhere0000000000" } } } as unknown as UserState
     const out = dropStaleKrlNotices(withHosts, NOW)
-    expect(out.ssh_revoke_pending).toEqual({ [id("srv", 0)]: { user: USER, teams: [teams[2]], at: 0, server: true } })
+    expect(out.ssh_revoke_pending).toEqual({ [id("srv", 0)]: { user: USER, teams: [teams[2]], at: 0, server: true, host: teams[2] } })
     // Narrowed once, it is stable: the next commit changes nothing.
     expect(dropStaleKrlNotices(out, NOW)).toBe(out)
   })
@@ -76,6 +76,38 @@ describe("KRL notices are bounded by their TTL", () => {
     await deliverKrlNotices(env, s, retry, NOW, () => {})
     expect(asked).toEqual([teams[1]])
     expect(retry.attempts).toBe(1)
+  })
+
+  // After cmux#68502 the probe account's head stayed full: most of its server notices belong to VM installs whose
+  // records MAX_REVOKED_INSTALLS pruned, so no host team was known and each kept every team for good.
+  it("a head full of server notices whose installs were pruned heals on its next install.register", () => {
+    const full = seed(0, 3, 6_000)
+    const pad: Record<string, KrlNotice> = {}
+    for (let k = 0; k < 2_000; k++) pad[id("old", k)] = { user: USER, teams, at: NOW - KRL_NOTICE_HOSTLESS_MS - 1 - k, server: true }
+    const s = { ...full, ssh_revoke_pending: { ...full.ssh_revoke_pending, ...pad } }
+    expect(utf8Length(JSON.stringify(s))).toBeGreaterThan(STATE_MAX_BYTES)
+    const r = register(s, 2)
+    expect(r.ok, JSON.stringify(r).slice(0, 300)).toBe(true)
+    if (!r.ok) return
+    expect(stateFull(JSON.stringify(r.state), "user:test", "install.register")).toBeUndefined()
+    expect(Object.keys(r.state.ssh_revoke_pending ?? {}).sort()).toEqual([id("fresh", 0), id("fresh", 1), id("fresh", 2)])
+  })
+
+  it("keeps a host-less server notice until KRL_NOTICE_HOSTLESS_MS, and narrows one by the host it carries", () => {
+    const pending: Record<string, KrlNotice> = {
+      young: { user: USER, teams, at: NOW - KRL_NOTICE_HOSTLESS_MS, server: true },
+      carried: { user: USER, teams, at: NOW - KRL_NOTICE_TTL_MS - 1, server: true, host: teams[3] }
+    }
+    const out = dropStaleKrlNotices({ ...seed(0, 0), ssh_revoke_pending: pending }, NOW)
+    expect(out.ssh_revoke_pending).toEqual({ young: pending.young, carried: { ...pending.carried, teams: [teams[3]] } })
+  })
+
+  it("a revoked VM install's notice carries its host team", () => {
+    const vm = id("inst", 9)
+    const s = { ...seed(0, 0), installs: { [vm]: { id: vm, kind: "vm", bound_team: teams[1], grant: "g", revoked_at: null } } } as unknown as UserState
+    const r = userDomain.reduce(s, "install.revoke", { install: vm }, ctx(session, 3))
+    if (!r.ok) return expect(r.ok, JSON.stringify(r).slice(0, 300)).toBe(true)
+    expect(r.state.ssh_revoke_pending?.[vm]).toMatchObject({ server: true, host: teams[1] })
   })
 
   it("stays bounded under a steady revoke stream that no team ever confirms", () => {
