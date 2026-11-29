@@ -27,6 +27,20 @@ pub(super) fn delivery_attempt<T: serde::de::DeserializeOwned>(
         .map_err(|_| RpcError::invalid_params("invalid deliveryAttempt"))
 }
 
+/// A permission answer's one-tap `choiceId` (`hub/ask_choices.rs`), which goes alone: one that
+/// is not a string, or that has an option, answers or annotations (`extra`) beside it, is refused.
+pub(super) fn lone_choice(params: &Value, extra: bool) -> Result<Option<&str>, RpcError> {
+    let Some(choice) = params.get("choiceId").filter(|v| !v.is_null()) else { return Ok(None) };
+    let choice =
+        choice.as_str().ok_or_else(|| RpcError::invalid_params("choiceId must be a string"))?;
+    if extra {
+        return Err(RpcError::invalid_params(
+            "choiceId goes alone: no optionId, answers or annotations beside it",
+        ));
+    }
+    Ok(Some(choice))
+}
+
 /// `transferBlocked` is the cached durable transfer decision (`hub/transfer_authority.rs`):
 /// true while a move away is begun or committed, null until a restored log is read.
 pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
