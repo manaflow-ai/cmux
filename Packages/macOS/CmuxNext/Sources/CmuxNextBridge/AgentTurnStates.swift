@@ -447,6 +447,9 @@ public final class AgentTurnStateStore {
     @Observable @MainActor
     final class Session {
         var state: AgentTurnState?
+        /// A remote chat's (``AgentTurnStateStore/noteRemote(_:host:machine:)``) live page wires, by each wire's
+        /// token: its ``state`` holds only while one is attached, and goes when the last one detaches.
+        @ObservationIgnored var remoteWires: Set<String> = []
         /// Each acpmux peer's row of this session id (chats of other machines), by peer.
         var peers: [String: AgentPeerRow] = [:]
         /// The last message (expanded sidebar rows, cx-13w3.1).
