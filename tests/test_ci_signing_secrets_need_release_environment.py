@@ -101,6 +101,39 @@ def allowed_for(secret: str, reader: tuple[str, str] | None = None) -> set[str]:
     return RELEASE_ENVIRONMENTS
 
 
+def called_readers_outside_environment(uses: str, secrets: set[str], dynamic: bool) -> list[str] | None:
+    """For a job that passes signing secrets to `uses`, each job of the called workflow that reads one of
+    them outside that secret's own environment. None when the call cannot be judged (not a local workflow,
+    `secrets: inherit` or a computed lookup, or a called job whose environment is not literal)."""
+    if dynamic or not uses.startswith("./.github/workflows/"):
+        return None
+    called = ROOT / uses.removeprefix("./")
+    if not called.is_file():
+        return None
+    document = yaml.safe_load(called.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        return None
+    outside: list[str] = []
+    for job_name, job in (document.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        read, read_all = referenced_secrets(job)
+        read = read & secrets
+        if read_all:
+            return None
+        if not read:
+            continue
+        values = environment_values(document, job)
+        if values is None:
+            return None
+        entered = values - {""}
+        for secret in sorted(read):
+            allowed = allowed_for(secret, (called.name, job_name))
+            if not entered or not entered <= allowed:
+                outside.append(f"{called.name} {job_name} reads {secret} in {sorted(entered) or 'no environment'}")
+    return outside
+
+
 def referenced_secrets(node: object) -> tuple[set[str], bool]:
     """The signing secrets a node reads (tests/workflow_jobs.py: secrets.X, secrets['X'], any case), and
     whether it can read every secret at once (a computed index, toJSON(secrets), secrets: inherit)."""
@@ -196,10 +229,16 @@ def main() -> int:
                         "the signer must be dispatch-only and bind an exact protected ref"
                     )
             if "uses" in job:
-                failures.append(
-                    f"{where}: passes signing secrets {sorted(secrets)} into a reusable workflow; "
-                    "the called job must read them from its own release environment"
-                )
+                # A called workflow sees only the secrets its caller passes, so a local one whose every
+                # reader of them runs in that secret's own environment is the release boundary itself
+                # (ios-internal-nightly.yml review-gate -> ios-review-gate.yml asc-validate, #50706).
+                unprotected = called_readers_outside_environment(str(job["uses"]), secrets, dynamic)
+                if unprotected is None or unprotected:
+                    failures.append(
+                        f"{where}: passes signing secrets {sorted(secrets)} into a reusable workflow; "
+                        "the called job must read them from its own release environment"
+                        + (f" ({'; '.join(unprotected)})" if unprotected else "")
+                    )
                 continue
             values = environment_values(document, job)
             if values is None:
