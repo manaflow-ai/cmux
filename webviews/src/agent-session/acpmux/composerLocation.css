@@ -463,6 +463,7 @@
    step smaller (the tokens on the composer's root). + is a 16 px glyph in a 28 px button at Default,
    so the button keeps the row's inset. The provider mark is the model chip's first child. New Tab's +
    is outside a bar and drew 18 px before. */
+:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) .acpmux-picker-button > :is(.acpmux-icon, .agent-mark):first-child {
   width: var(--acpmux-composer-glyph);
   height: var(--acpmux-composer-glyph);
@@ -482,6 +483,13 @@
 :is(.acpmux-composer, .nt-composer) .acpmux-location-button > .ui-ghost-icon:last-child > .acpmux-icon {
   width: var(--acpmux-composer-chevron);
   height: var(--acpmux-composer-chevron);
+}
+/* The location chips' chevron box is the chevron's size, as the picker chips' bare chevron is: in the
+   glyph-sized box the smaller chevron sat centered, 2 px further from its words than the mode chip's
+   and past the 8 px rule (Leo, 2026-11-27: "these chevrons are too close dont we have any guidelines
+   for these yet?"; test/composer-chevron-after-label.test.ts). */
+:is(.acpmux-composer, .nt-composer) .acpmux-location-button > .ui-ghost-icon:last-child:not(:first-child) {
+  width: var(--acpmux-composer-chevron);
 }
 /* A leading glyph that changed size stays on the column it stood on. The mode's shield drew 18 px:
    it keeps that box's center, under + (composer-alignment-centers.test.ts). The margins take up the
@@ -513,23 +521,13 @@
   font-size: var(--text-control);
   line-height: var(--text-control--line-height);
 }
-/* The composer's action glyphs, + and the trailing Send (and Stop in its slot) and mic, one size and
-   one line weight in both looks and on New Tab (newtab/screen.css restates the tokens). #52622 drew +
-   at the shield's 18 px with the icons' 1.25 line, so it stood bigger and brighter than Stop and the mic
-   beside it (cmux#66236; the person: "it needs to be the same size and same color as the other icons").
-   test/composer-icon-parity.test.ts keeps every rule that sizes + on these tokens. */
-:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button > .acpmux-icon,
+/* The trailing glyphs, Send (and Stop in its slot) and the mic, one size and one line weight in
+   both looks and on New Tab (newtab/screen.css restates the tokens). */
 :is(.acpmux-composer, .nt-composer) :is(.acpmux-send, .acpmux-mic) > .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) .acpmux-send > .acpmux-send-layer > .acpmux-icon {
   width: var(--acpmux-composer-trail-glyph);
   height: var(--acpmux-composer-trail-glyph);
   stroke-width: var(--acpmux-composer-trail-stroke);
-}
-/* +'s glyph is its button's only child, so the chips' chevron rule (`.acpmux-picker-button
-   .acpmux-icon:last-child`, styles.css) held it muted and it never lit under the pointer as the mic's
-   does. It draws in its button's ink. */
-:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button > .acpmux-icon {
-  color: inherit;
 }
 /* Resume's ▶ is a plain line glyph beside the mic, never a filled disc (cmux#51039; the person,
    2026-11-22: "i dont like how jarring this button is here for resuming the session? we should make
@@ -1351,7 +1349,9 @@
   order: -1;
   flex: 0 0 var(--cmux-menu-icon-size);
 }
-.acpmux-folder-choices .acpmux-location-row[data-no-folder] { color: var(--agent-muted); }
+/* Add project… and No folder share one muted color, label and icon. */
+.acpmux-folder-choices .acpmux-location-row[data-no-folder],
+.acpmux-folder-choices .acpmux-location-action:not([data-choose]) { color: var(--agent-muted); }
 /* A project's badge takes the icon column the actions use, so badges, icons and labels share one left edge. */
 .acpmux-folder-choices .acpmux-project-badge { --acpmux-project-badge-size: var(--cmux-menu-icon-size); }
 /* Match the environment picker (#33137): hover/search/arrow navigation is neutral; the check
@@ -1766,11 +1766,15 @@
   align-items: center;
   height: var(--acpmux-composer-control);
 }
-/* Claude Code's +: a bare glyph at rest with no edge (Lucas 2026-11-23). Its hover chip's corner is the box's
-   minus the inset (--acpmux-plus-chip-radius), so the two stay concentric. The round look (codex) draws its own
-   +. Its glyph is the trailing glyphs' (the rule beside Send's and the mic's below, cmux#66236). */
+/* Claude Code's +: a bare glyph at rest, a step over the other icons (ask-bfa9b41590, Leo 2026-11-23: "our +
+   symbol is too small"), with no edge (Lucas 2026-11-23). Its hover chip's corner is the box's minus the inset
+   (--acpmux-plus-chip-radius), so the two stay concentric. The round look (codex) draws its own +. */
 :is(.acpmux-composer:not([data-composer-look="codex"]), .nt-composer) .acpmux-composer-plus .acpmux-picker-button {
   border-radius: var(--acpmux-plus-chip-radius); /* radius-allow: concentric with the composer's corner */
+}
+:is(.acpmux-composer:not([data-composer-look="codex"]), .nt-composer) .acpmux-composer-plus .acpmux-picker-button .acpmux-icon {
+  width: var(--acpmux-shield-box);
+  height: var(--acpmux-shield-box);
 }
 .acpmux-composer-extension-tools,
 .acpmux-composer-extension-buttons {
@@ -2185,10 +2189,9 @@
   height: var(--ui-ghost-icon-size);
 }
 
-/* A location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the height the
-   person gave it, not its own cap, and scrolls inside it; the search field and the actions keep theirs.
-   A popover only: a location menu that is a menu (Branch, Cloud environment) scrolls its rows in the
-   menu's own scroller (popupSurface.css). */
+/* The folder location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the
+   height the person gave it, not its own cap, and scrolls inside it; the search field and the actions
+   keep theirs. A popover only: a location menu that is a menu (Branch) does not resize. */
 .acpmux-menu.acpmux-location-menu[data-resized-height]:not(.ui-menu, .acpmux-folder-popover) {
   display: flex;
   flex-direction: column;

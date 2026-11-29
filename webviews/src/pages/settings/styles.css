@@ -3523,11 +3523,6 @@ button.menu-disclosure {
   visibility: hidden;
 }
 
-.models-dialog-backdrop {
-  -webkit-backdrop-filter: var(--ds-glass-lens-blur);
-  backdrop-filter: var(--ds-glass-lens-blur);
-}
-
 :root[data-reduce-transparency] .models-dialog-backdrop {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -4273,6 +4268,13 @@ button.menu-disclosure {
   flex-direction: column;
   gap: var(--ds-space-3);
   width: 100%;
+  min-width: 0;
+}
+
+/* The editor's menu host is the control's flex item: sized to its content it ended the editor short
+   of the card's control edge (the json row's rule above), so it fills the control's width. */
+.row-layout-menu {
+  flex: 1 1 100%;
   min-width: 0;
 }
 
