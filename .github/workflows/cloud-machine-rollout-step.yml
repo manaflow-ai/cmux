@@ -38,7 +38,8 @@ jobs:
     environment:
       name: artifacts
       deployment: false
-    runs-on: cmux-linux
+    # main's twin (#65776) runs on the secret pool: an `artifacts` environment job, as ui-proof-stale-sweep.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 5
     permissions:
       contents: read
