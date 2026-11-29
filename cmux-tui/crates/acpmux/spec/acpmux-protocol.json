@@ -2032,12 +2032,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/machine_ports_call",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/keys_mint",
       "params": true,
       "result": true
@@ -5450,22 +5444,14 @@
     },
     "HereDeviceKind": {
       "description": "The kind of device a heartbeat comes from.",
-      "oneOf": [
-        {
-          "enum": [
-            "mac",
-            "vm",
-            "phone",
-            "web"
-          ],
-          "type": "string"
-        },
-        {
-          "const": "other",
-          "description": "Also any kind a newer client sends that this daemon doesn't know.",
-          "type": "string"
-        }
-      ]
+      "enum": [
+        "mac",
+        "vm",
+        "phone",
+        "web",
+        "other"
+      ],
+      "type": "string"
     },
     "HereKind": {
       "enum": [
