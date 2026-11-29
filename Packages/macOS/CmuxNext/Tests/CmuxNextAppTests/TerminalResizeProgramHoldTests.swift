@@ -279,6 +279,8 @@ struct TerminalResizeProgramHoldTests {
         print("RM press bound: p2's size only shown \(refreshes) refreshes after its grid went")
         #expect(refreshes <= TerminalFramePresenter.resizeHoldTicks,
                 "p2's terminal took its pane's new size \(refreshes) refreshes after its grid went, not within the bound \(TerminalFramePresenter.resizeHoldTicks)")
+        #expect(refreshes >= TerminalFramePresenter.resizeHoldTicks,
+                "p2's size only showed \(refreshes) refreshes after its grid went: its terminal did not hold for the program (review of 0851aa7d)")
     }
 
     /// RESIZE P0 23 (P2 of RESIZE P0 22, trace of film 034647): the hold's bound counts from the refresh in which the
