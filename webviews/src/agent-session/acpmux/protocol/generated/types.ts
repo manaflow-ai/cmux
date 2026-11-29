@@ -191,20 +191,20 @@ export type AllowanceExpiry = "session_stop_or_daemon_restart";
  */
 export interface AnswerMeta {
   /** `{device, feedItem}`, from the person's connection only. */
-  answeredBy?: (AnsweredBy | null);
+  answeredBy?: AnsweredBy | null;
   /**
    * An enrolled approver's signed answer beside `decisionNonce`: a phone's
    * (`hub/approvers.rs`) or a Mac's (`hub/mac_approvers.rs`).
    */
-  approverDecision?: (ApproverDecision | null);
+  approverDecision?: ApproverDecision | null;
   /**
    * A group's one-time allow from an enrolled Mac (`_acpmux/permission_group_respond`):
    * one signed allow per pending member of the group, by permission id.
    */
-  approverDecisions?: (Record<string, MemberApproverDecision> | null);
-  decisionNonce?: (string | null);
-  personDecision?: (string | null);
-  via?: (string | null);
+  approverDecisions?: Record<string, MemberApproverDecision> | null;
+  decisionNonce?: string | null;
+  personDecision?: string | null;
+  via?: string | null;
 }
 
 export interface AnsweredBy {
@@ -261,57 +261,57 @@ export interface ArchiveParams {
 
 export interface AttachParams {
   /** Page forward from here (oldest first) when `beforeSeq` is absent. */
-  afterSeq?: (number | null);
+  afterSeq?: number | null;
   /**
    * False attaches showing the chat to a person who is away (`_acpmux/view` `attending`): it
    * sees nothing, so a reconnect while they are away keeps the chat's unread; default true.
    */
-  attending?: (boolean | null);
+  attending?: boolean | null;
   /** The newest `limit` records before this one. */
-  beforeSeq?: (number | null);
+  beforeSeq?: number | null;
   /**
    * Send every matching record as `_acpmux/event`; else the agent's
    * updates arrive as ACP `session/update` and acpmux's own as
    * `_acpmux/event`.
    */
-  eventStream?: (boolean | null);
+  eventStream?: boolean | null;
   /**
    * The hold of a chat whose rows come from the row store (`attach-hold-v1`,
    * `server/requests.rs` `hold_attach_filter`): no page and no log read, only the exact
    * page-state `kinds` streamed live; needs `eventStream: true`.
    */
-  hold?: (boolean | null);
-  kinds?: (EventKinds | null);
+  hold?: boolean | null;
+  kinds?: EventKinds | null;
   /** Default 2000. */
-  limit?: (number | null);
-  maxBytes?: (number | null);
+  limit?: number | null;
+  maxBytes?: number | null;
   /**
    * True from a client that never draws the breakdown (the phone): the reply's `session`
    * leaves `timeBreakdown` out whatever its version (`server/requests/time_breakdown_gate.rs`).
    */
-  omitTimeBreakdown?: (boolean | null);
+  omitTimeBreakdown?: boolean | null;
   /**
    * True: the client draws nothing of the chat while it is hidden (`visible: false`), so the
    * agent's `session/update` stream is left out until `_acpmux/view` shows it, which then sends
    * one `_acpmux/lagged` naming the chat (`server/view.rs`); default false.
    */
-  quietHidden?: (boolean | null);
+  quietHidden?: boolean | null;
   sessionId: string;
   /**
    * Answer from the chat's settled view first (`settled-attach-v1`,
    * `server/requests/settled_attach.rs`): a read, falling back to a plain page.
    */
-  settled?: (boolean | null);
+  settled?: boolean | null;
   /**
    * The `timeBreakdownVersion` of the breakdown copy this client holds (from an earlier
    * attach): while the chat's copy is the same, the reply's `session` leaves `timeBreakdown`
    * out (`server/requests/time_breakdown_gate.rs`). Absent, or another version: sent whole.
    */
-  timeBreakdownVersion?: (string | null);
+  timeBreakdownVersion?: string | null;
   /** False attaches without showing the chat (`hub/seen.rs`); default true. */
-  visible?: (boolean | null);
+  visible?: boolean | null;
   /** Wait for restart-time log restoration before answering; false serves the page immediately. */
-  waitLogs?: (boolean | null);
+  waitLogs?: boolean | null;
 }
 
 export type AttachResult = {
@@ -332,20 +332,20 @@ export type AttachResult = {
    * The attaching person's seen cursor (`hub/seen.rs` `read_through`): the newest log seq they
    * saw while attending; null before they saw any. An older acpmux leaves it out.
    */
-  readThrough: (number | null);
+  readThrough: number | null;
   session: SessionDetail;
   /**
    * The version of the session's `timeBreakdown` copy (a hash of it); null when it has none.
    * Sent back as the attach's `timeBreakdownVersion`, the next reply leaves an unchanged copy
    * out of `session`. An older acpmux leaves it out.
    */
-  timeBreakdownVersion: (string | null);
+  timeBreakdownVersion: string | null;
   /**
    * The prompt that opened the turn the page starts inside, when the page starts inside one
    * with older records before it (`server/requests/turn_opener.rs`); null otherwise. An older
    * acpmux leaves it out, and its client reads it with `_acpmux/events`.
    */
-  turnOpener: (SessionEvent | null);
+  turnOpener: SessionEvent | null;
 } & Record<string, unknown>;
 
 export interface AttachmentParams {
@@ -360,29 +360,29 @@ export interface AttachmentParams {
  */
 export interface Author {
   /** A link guest's prompts wait for the chat owner's approval. */
-  approval?: (AuthorApproval | null);
+  approval?: AuthorApproval | null;
   /** `tailnet:<login>` until accounts are mapped, then `user_…`; one line of at most 256 bytes. */
   id: string;
-  login?: (string | null);
+  login?: string | null;
   /** One line of 1 to 64 characters. */
   name: string;
-  node?: (string | null);
+  node?: string | null;
 }
 
 export type AuthorApproval = "owner";
 
 export type AuthorMeta = {
-  acpmux?: (AuthorMetaFields | null);
+  acpmux?: AuthorMetaFields | null;
 } & Record<string, unknown>;
 
 /** `_meta.acpmux` of a request that may name its person; other fields pass. */
 export type AuthorMetaFields = {
   /** None: the chat's owner. */
-  author?: (Author | null);
+  author?: Author | null;
 } & Record<string, unknown>;
 
 /** Whether a harness's autocompact is capped (`UsageStats.autocompact`). */
-export type Autocompact = ("capped" | "none" | "unknown");
+export type Autocompact = "capped" | "none" | "unknown";
 
 export interface BookmarkGetParams {
   _meta?: RequestMeta;
@@ -414,21 +414,21 @@ export interface BtwParams {
  */
 export type CapacityWait = {
   /** The harness's raw error, cut to 600 characters, for a details disclosure only. */
-  error?: (string | null);
+  error?: string | null;
   /** `capacity` or `rate_limit`. */
   reason: RetryReason;
   /** When it goes on (epoch ms); absent while the continuation is still being decided. */
-  resumesAt?: (number | null);
+  resumesAt?: number | null;
   /** Since when it waits (epoch ms): the cut turn's end. */
-  since?: (number | null);
+  since?: number | null;
   /** The cut turn the wait continues, when there is one. */
-  turnId?: (string | null);
+  turnId?: string | null;
 } & Record<string, unknown>;
 
 /** The carrier a live link runs over (`carrier`); null while no link is open. */
-export type Carrier = ("direct" | "ssh" | "hub" | "cloud");
+export type Carrier = "direct" | "ssh" | "hub" | "cloud";
 
-export type ChangedSession = (SessionSummary | PurgedSession);
+export type ChangedSession = SessionSummary | PurgedSession;
 
 export type ChatAllowance = {
   active: boolean;
@@ -475,15 +475,15 @@ export type CoverageLabel = "acp_requests_only";
 export type CreatedBy = {
   kind: CreatorKind;
   /** The acpmux session whose agent created it; only for `agent`. */
-  session?: (string | null);
+  session?: string | null;
   /**
    * The cmux workspace it was created from (lowercase UUID): the agent session's
    * workspace for an agent, else the one the create named.
    */
-  workspace?: (string | null);
+  workspace?: string | null;
 } & Record<string, unknown>;
 
-export type CreatorKind = ("person" | "agent" | "script");
+export type CreatorKind = "person" | "agent" | "script";
 
 export interface CustomizeRunParams {
   _meta?: RequestMeta;
@@ -506,7 +506,7 @@ export type DeliveryState = "queued" | "acknowledged";
  * different kinds, the one a person can act on first is kept ([`DialFail::rank`]). Null
  * before any route went down, or when no failure so far had a type.
  */
-export type DialFail = ("timeout" | "refused" | "auth" | "pathChanged" | "unreachable");
+export type DialFail = "timeout" | "refused" | "auth" | "pathChanged" | "unreachable";
 
 /** An acknowledgement with nothing in it. */
 export type Done = Record<string, unknown>;
@@ -525,7 +525,7 @@ export type Dot = {
  * Why a link is down (`cause`), so a surface can tell this Mac's network apart from the
  * machine. Null while the link is up or on its way the first time.
  */
-export type DownCause = ("localNetwork" | "hubDown" | "peerDown" | "auth");
+export type DownCause = "localNetwork" | "hubDown" | "peerDown" | "auth";
 
 export interface DraftGetParams {
   _meta?: RequestMeta;
@@ -556,63 +556,63 @@ export type Enforcement = {
 /** The facts of a typed failure (`errorKind`); only the keys that apply are present. */
 export type ErrorDetails = {
   /** The program that could not start. */
-  binary?: (string | null);
-  cwd?: (string | null);
-  exitCode?: (number | null);
-  freeBytes?: (number | null);
+  binary?: string | null;
+  cwd?: string | null;
+  exitCode?: number | null;
+  freeBytes?: number | null;
   /** When the peer last answered (RFC 3339). */
-  lastSeenAt?: (string | null);
+  lastSeenAt?: string | null;
   /** The folder whose disk is full or low. */
-  path?: (string | null);
+  path?: string | null;
   /** The peer, by its name in `acpmux host ls`. */
-  peer?: (string | null);
+  peer?: string | null;
   /** The message is held in the durable outbox and goes when the peer or daemon is back. */
-  queued?: (boolean | null);
-  retryAfterMs?: (number | null);
-  signal?: (string | null);
-  totalBytes?: (number | null);
+  queued?: boolean | null;
+  retryAfterMs?: number | null;
+  signal?: string | null;
+  totalBytes?: number | null;
 } & Record<string, unknown>;
 
 /**
  * Which records a page or an event stream carries: one kind, or any of
  * several. Absent or null: every record.
  */
-export type EventKinds = (string | string[]);
+export type EventKinds = string | string[];
 
 export interface EventsParams {
-  _meta?: (AuthorMeta | null);
+  _meta?: AuthorMeta | null;
   /** Records after this one; it may not lie beyond the last record. */
-  afterSeq?: (number | null);
+  afterSeq?: number | null;
   /** The newest `limit` records before this one. */
-  beforeSeq?: (number | null);
+  beforeSeq?: number | null;
   /**
    * True: answered in order, after every line already queued to this connection, as an attach
    * is. A pane's stall check sets it: it compares the newest record with what the stream has
    * delivered, so an answer ahead of the records queued before it reads a healthy stream as
    * stalled (`server/outbound.rs` `reply_lane`). Default false: a tool call's read goes ahead.
    */
-  inOrder?: (boolean | null);
-  kinds?: (EventKinds | null);
+  inOrder?: boolean | null;
+  kinds?: EventKinds | null;
   /** Default 5000. */
-  limit?: (number | null);
-  maxBytes?: (number | null);
+  limit?: number | null;
+  maxBytes?: number | null;
   /**
    * The prompts before `beforeSeq`, newest page first and oldest first within a page, each cut
    * to its id and the start of its text (`Hub::prompt_index`). `limit` and `maxBytes` bound the
    * page; `hasMore` says an older page remains, whose `beforeSeq` is the first event's seq.
    */
-  promptIndex?: (boolean | null);
+  promptIndex?: boolean | null;
   sessionId: string;
   /**
    * Read the transcript after this reader's New line, or their persisted readThrough cursor while away.
    * Without a cursor the page is empty. Incompatible with afterSeq, beforeSeq, promptIndex and turnOpener.
    */
-  sinceSeen?: (boolean | null);
+  sinceSeen?: boolean | null;
   /**
    * Only this subagent's own records: the updates acpmux tagged with it and those that start
    * or change it (`EventFilter::of_subagent`). A subagent pane reads its subagent with it.
    */
-  subagent?: (string | null);
+  subagent?: string | null;
 }
 
 export type EventsResult = {
@@ -631,11 +631,20 @@ export type EventsResult = {
    */
   pageThrough: number;
   /** The cutover used by sinceSeen, null on a first visit. Absent from ordinary pages. */
-  seenSeq?: (number | null);
+  seenSeq?: number | null;
 } & Record<string, unknown>;
 
 /** What a footer fact is about. */
-export type FactKind = ("machine" | "folder" | "branch" | "harness" | "model" | "context" | "subagents" | "queued" | "turn");
+export type FactKind =
+  | "machine"
+  | "folder"
+  | "branch"
+  | "harness"
+  | "model"
+  | "context"
+  | "subagents"
+  | "queued"
+  | "turn";
 
 /**
  * `_acpmux/follow` (RFD 0141 phase 3): follow the person `target` (an id live in a chat on this
@@ -643,13 +652,13 @@ export type FactKind = ("machine" | "folder" | "branch" | "harness" | "model" | 
  * record's `following`. Refusals: `presence.follow_not_live`, `presence.follow_self`.
  */
 export interface FollowParams {
-  _meta?: (AuthorMeta | null);
-  target?: (string | null);
+  _meta?: AuthorMeta | null;
+  target?: string | null;
 }
 
 /** `_acpmux/follow`'s answer: whom the caller follows now. */
 export type FollowResult = {
-  following?: (string | null);
+  following?: string | null;
 } & Record<string, unknown>;
 
 /** One piece of the footer's quiet metadata. */
@@ -661,15 +670,15 @@ export type FooterFact = {
    * its own switch (`composer-machine-at-rest`, default off). Absent otherwise.
    */
   atRest?: boolean;
-  count?: (number | null);
+  count?: number | null;
   /** The share of the context window used, 0 to 1. */
-  fraction?: (number | null);
+  fraction?: number | null;
   kind: FactKind;
   /** Worth a counter in the footer row itself now; else the hover card lists it only. */
   live: boolean;
   /** The running turn's start, ms since the epoch. */
-  since?: (number | null);
-  text?: (string | null);
+  since?: number | null;
+  text?: string | null;
 } & Record<string, unknown>;
 
 /**
@@ -679,27 +688,27 @@ export type FooterFact = {
 export interface ForkParams {
   _meta?: unknown;
   /** Recorded prompt identity, nonempty and at most 512 UTF-8 bytes. Claude/Codex only. */
-  beforePromptId?: (string | null);
+  beforePromptId?: string | null;
   /**
    * The caller's name for this fork while it is made, at most 128 bytes: `_acpmux/kill` with
    * `cancelFork` and this token stops it, or takes it back once made (`hub/fork_cancel.rs`).
    */
-  cancelToken?: (string | null);
+  cancelToken?: string | null;
   /** With `live`: the harness the fork runs on, carrying the conversation over (a model switch). */
-  harness?: (string | null);
-  live?: (boolean | null);
+  harness?: string | null;
+  live?: boolean | null;
   /**
    * With `live`: the permission mode the fork starts in, one of the modes the chat's harness
    * lists (`modes.availableModes`); another is refused. Capability `acp.session.fork.subagent.v1`.
    */
-  mode?: (string | null);
+  mode?: string | null;
   /**
    * The model the fork starts on, at most 256 bytes: with `harness` that harness's, else the
    * chat's own harness's (set before the reply, or the fork is refused and removed).
    */
-  model?: (string | null);
+  model?: string | null;
   /** Persisted retry identity, nonempty and at most 512 UTF-8 bytes; scoped to the source. */
-  requestId?: (string | null);
+  requestId?: string | null;
   sessionId: string;
   /**
    * With `live`: fork one of the chat's subagents into a chat of its own, from the subagent's
@@ -708,8 +717,8 @@ export interface ForkParams {
    * A Claude Code or Codex chat only; a running subagent forks through its last settled step.
    * Capability `acp.session.fork.subagent.v1`.
    */
-  subagentId?: (string | null);
-  throughSeq?: (number | null);
+  subagentId?: string | null;
+  throughSeq?: number | null;
 }
 
 export interface ForumRulesParams {
@@ -733,7 +742,7 @@ export type Glyph = {
 /** A row that left the list since a follow's cursor. */
 export type GoneRow = {
   /** The peer a remote session ran on. */
-  peer?: (string | null);
+  peer?: string | null;
   sessionId: string;
 } & Record<string, unknown>;
 
@@ -805,7 +814,7 @@ export interface HarnessesParams {
 }
 
 /** What the person on a device is doing, as its client sees it. */
-export type HereActivity = ("present" | "working" | "away");
+export type HereActivity = "present" | "working" | "away";
 
 export type HereBeatDone = {
   /** Whether the beat changed what `_acpmux/here` answers. */
@@ -819,7 +828,7 @@ export type HereBeatDone = {
  */
 export interface HereBeatParams {
   /** The person, when a peer forwards for one of its own; none is this machine's owner. */
-  _meta?: (AuthorMeta | null);
+  _meta?: AuthorMeta | null;
   activity: HereActivity;
   /** The device's stable id, one line of at most 128 bytes. */
   device: string;
@@ -865,7 +874,7 @@ export interface HereParams {
   /** Include acknowledgement state for peers this daemon has exchanged chat state with. */
   includeSync?: boolean;
   /** Only who shows this chat or workspace; agents match by session id. */
-  scope?: (string | null);
+  scope?: string | null;
 }
 
 export type HereResult = {
@@ -875,9 +884,9 @@ export type HereResult = {
    * What the sidebar's status icon shows (RFD 0140), reduced here so no client re-derives it.
    * Present exactly when `sync` is.
    */
-  summary?: (HereSummary | null);
+  summary?: HereSummary | null;
   /** Absent unless requested. Empty means no peer has exchanged yet, not globally synced. */
-  sync?: (HereSyncPeer[] | null);
+  sync?: HereSyncPeer[] | null;
 } & Record<string, unknown>;
 
 /** Best first. */
@@ -905,7 +914,7 @@ export type HereSyncPeer = {
 } & Record<string, unknown>;
 
 /** The sync state the status icon draws, most urgent first. */
-export type HereSyncState = ("offline" | "syncing" | "synced" | "alone");
+export type HereSyncState = "offline" | "syncing" | "synced" | "alone";
 
 export interface InboxThreadParams {
   _meta?: RequestMeta;
@@ -946,27 +955,27 @@ export interface KillParams {
 /** The session's lane (cx-v9k2f), decided once by the daemon (`views::lane`). */
 export type Lane = {
   /** The failed or lost turn's error text, secrets masked (`secret_scan`). */
-  error: (string | null);
+  error: string | null;
   /** Unix ms the state began; null when the daemon does not know. */
-  since: (number | null);
+  since: number | null;
   /**
    * A `working` lane that has stalled: since when its turn has had no tool
    * call in flight and no sign of its model (`turn.stalledSince`); null
    * otherwise. The state stays `working`, so a client that reads only it
    * is unchanged.
    */
-  stalledSince: (number | null);
+  stalledSince: number | null;
   state: LaneState;
   /**
    * What the session is doing now, one line: the running turn's prompt,
    * else the agent's last reply line, secrets masked (`secret_scan`).
    */
-  step: (string | null);
+  step: string | null;
   /**
    * The session's title, else its latest prompt, one line, secrets masked
    * (`secret_scan`).
    */
-  title: (string | null);
+  title: string | null;
 } & Record<string, unknown>;
 
 export type LaneState = "working" | "input" | "failed" | "lost" | "idle";
@@ -991,8 +1000,8 @@ export type LastReturn = {
  */
 export type LastTurn = {
   /** Why a turn ended without an answer, e.g. `outcome_unknown`. */
-  detail?: (string | null);
-  details?: (ErrorDetails | null);
+  detail?: string | null;
+  details?: ErrorDetails | null;
   endedAt: number;
   /**
    * What kind of failure a failed turn was (`recovery.rs`): `disk.full`, `disk.low`,
@@ -1001,21 +1010,21 @@ export type LastTurn = {
    * error. The same key is on a request's error `data` and on the `turn_error` and
    * `turn_result` records.
    */
-  errorKind?: (string | null);
-  errorSource?: (string | null);
-  errorText?: (string | null);
+  errorKind?: string | null;
+  errorSource?: string | null;
+  errorText?: string | null;
   /** When a `capacity` turn's continuation runs, while it waits. */
-  heldUntil?: (number | null);
-  promptId?: (string | null);
+  heldUntil?: number | null;
+  promptId?: string | null;
   /** One sentence saying what to do about the failure. */
-  recovery?: (string | null);
+  recovery?: string | null;
   /**
    * `completed`, `failed` or `cancelled`; on a session row, `capacity` for a failed turn a
    * capacity error cut whose continuation acpmux waits for or runs (`hub/auto_resume.rs`).
    */
-  status?: (string | null);
-  stopReason?: (string | null);
-  turnId?: (string | null);
+  status?: string | null;
+  stopReason?: string | null;
+  turnId?: string | null;
 } & Record<string, unknown>;
 
 /**
@@ -1036,7 +1045,7 @@ export type LifecycleReceipt = {
  * hysteresis so it does not flap (`peer_link_quality.rs`). Null until the link measured a
  * round trip, and while it is not up.
  */
-export type LinkTier = ("good" | "slow" | "poor");
+export type LinkTier = "good" | "slow" | "poor";
 
 /** `_acpmux/live_list` takes no params. */
 export type LiveListParams = Record<string, never>;
@@ -1052,7 +1061,7 @@ export type LiveListResult = {
 
 /** `_acpmux/live` (RFD 0141 phase 1): turns the owner's Live on or off; no `live` only reads it. */
 export interface LiveParams {
-  live?: (boolean | null);
+  live?: boolean | null;
 }
 
 /** `_acpmux/live`'s answer: Live now. */
@@ -1074,7 +1083,17 @@ export type LoopEpisodeSummary = {
 } & Record<string, unknown>;
 
 /** A machine link's whole state (`link`): what every surface draws, from acpmux alone. */
-export type MachineLink = ("connected" | "connecting" | "reconnecting" | "restarting" | "degraded" | "offline" | "authFailed" | "updateRequired" | "paused" | "idle");
+export type MachineLink =
+  | "connected"
+  | "connecting"
+  | "reconnecting"
+  | "restarting"
+  | "degraded"
+  | "offline"
+  | "authFailed"
+  | "updateRequired"
+  | "paused"
+  | "idle";
 
 export interface MailAckParams {
   messageId: string;
@@ -1098,12 +1117,12 @@ export type MailMessage = {
 export type MailPageResult = {
   cursor: number;
   messages: MailRow[];
-  nextCursor?: (number | null);
+  nextCursor?: number | null;
 } & Record<string, unknown>;
 
 export interface MailReadParams {
-  after?: (number | null);
-  limit?: (number | null);
+  after?: number | null;
+  limit?: number | null;
   recipient: string;
 }
 
@@ -1115,12 +1134,12 @@ export type MailRow = {
 export interface MailSendParams {
   body: string;
   id: string;
-  metadata?: (Record<string, unknown> | null);
+  metadata?: Record<string, unknown> | null;
   /** Session recipient for ordinary mail. Omit when `target` is supplied. */
-  recipient?: (string | null);
+  recipient?: string | null;
   sender: string;
   /** Quiet reports alias (`reports:<person>`). Omit for session mail. */
-  target?: (string | null);
+  target?: string | null;
 }
 
 export type MailSendResult = {
@@ -1131,10 +1150,10 @@ export type MailSendResult = {
 } & Record<string, unknown>;
 
 export interface MailWaitParams {
-  after?: (number | null);
-  limit?: (number | null);
+  after?: number | null;
+  limit?: number | null;
   recipient: string;
-  timeoutMs?: (number | null);
+  timeoutMs?: number | null;
 }
 
 /**
@@ -1142,8 +1161,8 @@ export interface MailWaitParams {
  * moves back to it (never forward).
  */
 export interface MarkUnreadParams {
-  _meta?: (AuthorMeta | null);
-  readThrough?: (number | null);
+  _meta?: AuthorMeta | null;
+  readThrough?: number | null;
   sessionId: string;
 }
 
@@ -1190,8 +1209,8 @@ export type MessageRole = "agent" | "user";
 
 export type MessageSender = {
   /** The sender's given name (`session_handle.rs`), shown first: "Mango · HOST/NAME". */
-  displayName?: (string | null);
-  host?: (string | null);
+  displayName?: string | null;
+  host?: string | null;
   name: string;
   sessionId: string;
 } & Record<string, unknown>;
@@ -1225,7 +1244,12 @@ export interface OfferRespondParams {
 }
 
 /** The one thing a person does about an [`OfflineReason`] (`action`). */
-export type OfflineAction = ("reconnect" | "start-machine" | "sign-in" | "restart-daemon" | "free-disk");
+export type OfflineAction =
+  | "reconnect"
+  | "start-machine"
+  | "sign-in"
+  | "restart-daemon"
+  | "free-disk";
 
 /**
  * Why a down link is `offline` and what a person does about it (`reason`): a terminal named
@@ -1234,7 +1258,12 @@ export type OfflineAction = ("reconnect" | "start-machine" | "sign-in" | "restar
  * Attempts go on behind it (`nextRetryAt`, hourly once parked); the reason only makes the
  * reported state true. Each has one [`OfflineAction`].
  */
-export type OfflineReason = ("credential-unavailable" | "machine-stopped" | "login-needed" | "restart-budget-exceeded" | "disk-full");
+export type OfflineReason =
+  | "credential-unavailable"
+  | "machine-stopped"
+  | "login-needed"
+  | "restart-budget-exceeded"
+  | "disk-full";
 
 /**
  * One person in a chat. The hub never marks the caller's own entry: a connection may carry
@@ -1250,7 +1279,7 @@ export type Participant = {
 } & Record<string, unknown>;
 
 /** A peer link's state, folded for older apps (`state`): read `link` for the whole of it. */
-export type PeerLinkState = ("connecting" | "connected" | "degraded" | "reconnecting" | "offline");
+export type PeerLinkState = "connecting" | "connected" | "degraded" | "reconnecting" | "offline";
 
 export interface PeerReconnectParams {
   _meta?: RequestMeta;
@@ -1289,28 +1318,28 @@ export interface PeerSnapshotParams {
  */
 export type PeerStateChanged = {
   /** What a person does about `reason`; null when there is none. */
-  action: (OfflineAction | null);
+  action: OfflineAction | null;
   /** When the note was made, ms since the epoch. */
   at: number;
   /** The carrier the open link runs over; null while none is open. */
-  carrier: (Carrier | null);
+  carrier: Carrier | null;
   /** Why the link is down; null while it is up or on its way the first time. */
-  cause: (DownCause | null);
+  cause: DownCause | null;
   /**
    * Why the route last went down (a failed dial, or a path that died while another
    * answered); null before any did, or when no failure so far had a type. Kept while the
    * link is up again, so a surface can say why it moved. A word this build does not know (a
    * newer daemon's) reads as null, so the rest of the note still lands.
    */
-  downReason: (DialFail | null);
+  downReason: DialFail | null;
   /** Why the link is down, when it is. */
-  error: (string | null);
+  error: string | null;
   /** The last frame from the peer, ms since the epoch. */
-  lastSeen: (number | null);
+  lastSeen: number | null;
   /** The link's whole state: what a surface draws. */
   link: MachineLink;
   /** When acpmux dials again on its own, ms since the epoch; null while it is not waiting. */
-  nextRetryAt: (number | null);
+  nextRetryAt: number | null;
   /** The peer's name, as in `_acpmux/peers`. */
   peer: string;
   /**
@@ -1318,12 +1347,12 @@ export type PeerStateChanged = {
    * it; null while the link is not up, before it measured a round trip, and from an older
    * acpmux. A tier this build does not know reads as null.
    */
-  quality: (LinkTier | null);
+  quality: LinkTier | null;
   /**
    * Why a down link is `offline` (or `authFailed`) and will not heal by retrying alone;
    * null otherwise. Attempts still go on (`nextRetryAt`).
    */
-  reason: (OfflineReason | null);
+  reason: OfflineReason | null;
   /** When `link` took its value, ms since the epoch. */
   since: number;
   /** `link` folded to the older five words, for an app that predates `link`. */
@@ -1332,7 +1361,7 @@ export type PeerStateChanged = {
    * The composer status dot's item for this link (`composer_status::machine_link_item`);
    * null while the link is up or paused, and from an older acpmux.
    */
-  status: (StatusItem | null);
+  status: StatusItem | null;
 } & Record<string, unknown>;
 
 export interface PeersParams {
@@ -1366,7 +1395,7 @@ export type PermissionDecision = "allow_once" | "allow_chat" | "deny";
 /** A batch of permission requests from one turn, decided together. */
 export type PermissionGroup = {
   /** The decision taken, once one was. */
-  decision: (PermissionDecision | null);
+  decision: PermissionDecision | null;
   /**
    * What a respond may choose: all three, or `deny` alone when a pending
    * item has no single allow-once option.
@@ -1377,7 +1406,7 @@ export type PermissionGroup = {
   revision: number;
   sessionId: string;
   state: PermissionGroupState;
-  turnId: (string | null);
+  turnId: string | null;
 } & Record<string, unknown>;
 
 export type PermissionGroupItem = {
@@ -1385,7 +1414,7 @@ export type PermissionGroupItem = {
    * A shell call's command as the agent wrote it, without the line acpmux put before a
    * subagent's command to name its caller (`bg_hook::without_subagent_mark`).
    */
-  command?: (string | null);
+  command?: string | null;
   permissionId: string;
   /** The agent's `session/request_permission` params. */
   request: Record<string, unknown>;
@@ -1394,7 +1423,7 @@ export type PermissionGroupItem = {
    * What the call does, in the agent's plain words (a shell call's `description`), for the
    * row in place of the command (Leo 2026-11-23: "i also dont know why you asked me this").
    */
-  summary?: (string | null);
+  summary?: string | null;
 } & Record<string, unknown>;
 
 export type PermissionGroupList = {
@@ -1403,7 +1432,7 @@ export type PermissionGroupList = {
    * refusal's reason (`permission.person_required`: only the person
    * allows a group, and a peer's link never is one). A deny still counts.
    */
-  allowRefused?: (string | null);
+  allowRefused?: string | null;
   batching: PermissionBatching;
   chatAllowance: ChatAllowance;
   coverage: PermissionCoverage;
@@ -1413,7 +1442,7 @@ export type PermissionGroupList = {
    * one-time allow signed by an enrolled Mac for every pending member
    * (`_meta.acpmux.approverDecisions`, `hub/mac_approvers.rs`).
    */
-  macAllowOnce?: (boolean | null);
+  macAllowOnce?: boolean | null;
 } & Record<string, unknown>;
 
 export type PermissionGroupReceipt = {
@@ -1423,7 +1452,7 @@ export type PermissionGroupReceipt = {
 } & Record<string, unknown>;
 
 export interface PermissionGroupRespondParams {
-  _meta?: (RequestMeta2 | null);
+  _meta?: RequestMeta2 | null;
   decision: PermissionDecision;
   /** 1 to 256 bytes; the same key with the same body replays the receipt. */
   decisionKey: string;
@@ -1450,22 +1479,22 @@ export type PermissionItemState = "pending" | "resolved" | "cancelled";
  */
 export type PermissionPending = {
   /** Signs an allow relayed for the person (`hub/person.rs`). */
-  decisionNonce?: (string | null);
+  decisionNonce?: string | null;
   /** The batch it joined, if any. */
-  groupId?: (string | null);
+  groupId?: string | null;
   permissionId: string;
-  personInstance?: (string | null);
+  personInstance?: string | null;
   /** The agent's `session/request_permission` params. */
   request: Record<string, unknown>;
   seq: number;
   sessionId: string;
-  turnId?: (string | null);
+  turnId?: string | null;
   /** `attach` or `watch`. */
   via: string;
 } & Record<string, unknown>;
 
 export interface PermissionRespondParams {
-  _meta?: (RequestMeta2 | null);
+  _meta?: RequestMeta2 | null;
   /** Claude Code AskUserQuestion annotations beside the answers, by question text: `{preview?, notes?}`. */
   annotations?: unknown;
   /** A question's answers, by question. */
@@ -1473,7 +1502,7 @@ export interface PermissionRespondParams {
   /** Fork first (fork_risky.rs): the copy the app made before allowing, `{machine, fork, forkMs}`. */
   forkCheckpoint?: unknown;
   /** The option chosen; absent cancels the request. */
-  optionId?: (string | null);
+  optionId?: string | null;
   permissionId: string;
   sessionId: string;
 }
@@ -1530,7 +1559,7 @@ export interface ProcessBackgroundParams {
   /** The chat's id, name or unique prefix. */
   sessionId: string;
   /** Only the task this tool call started. */
-  toolCallId?: (string | null);
+  toolCallId?: string | null;
 }
 
 export type ProcessBackgroundResult = {
@@ -1568,7 +1597,7 @@ export interface ProcessTailParams {
 }
 
 /** What another agent's message asks of the session it goes to. */
-export type PromptClass = ("block" | "question" | "result" | "fyi");
+export type PromptClass = "block" | "question" | "result" | "fyi";
 
 export interface PromptCoachParams {
   _meta?: RequestMeta;
@@ -1638,7 +1667,7 @@ export interface QueueGetParams {
 }
 
 /** Who put a queued prompt in the queue ([`of`]). */
-export type QueueOrigin = ("person" | "agent" | "acpmux");
+export type QueueOrigin = "person" | "agent" | "acpmux";
 
 export interface QueueRemoveParams {
   _meta?: RequestMeta;
@@ -1652,7 +1681,7 @@ export type QueuedAuthor = {
    * Their profile picture (`_meta.provenance` `fromAvatar`, an `https://` URL), left out when
    * they have none (and from an older acpmux).
    */
-  avatar?: (string | null);
+  avatar?: string | null;
   /** `tailnet:<login>`, `user_…` or `guest:<share>.<guest>`. */
   id: string;
   name: string;
@@ -1667,7 +1696,7 @@ export type QueuedImage = {
   id: string;
   mimeType: string;
   /** Its file name, when the client gave one. */
-  name: (string | null);
+  name: string | null;
   /** The app it came from (`{name, bundleId?, site?}`), as the prompt's display metadata named it. Absent otherwise. */
   source?: unknown;
 } & Record<string, unknown>;
@@ -1680,7 +1709,7 @@ export type QueuedPromptSummary = {
    * name and offers none of its own actions on it (only they change it, `queue.not_author`).
    * Kept across a restart and by their own edit.
    */
-  author: (QueuedAuthor | null);
+  author: QueuedAuthor | null;
   /**
    * A person's prompt that waits for the chat's owner (`author.approval: "owner"`): the queue
    * runs past it until the owner approves it (`_acpmux/queue_approve`, naming `turnId` and `revision`) or
@@ -1692,24 +1721,24 @@ export type QueuedPromptSummary = {
    * `result` when it named none; null for the person's own prompt and from a peer on an older
    * acpmux.
    */
-  class: (PromptClass | null);
+  class: PromptClass | null;
   client: string;
   /**
    * The sending agent's name when it is another agent's message, null for the person's: an
    * app draws it as a received message waiting for the turn, not as a composer row.
    */
-  fromAgent: (string | null);
+  fromAgent: string | null;
   /**
    * That session's harness family (`claude`, `codex`, ...), bound the same way: what an app
    * draws the sender's icon from. Null when unknown (a mesh relay carries none yet).
    */
-  fromHarness: (string | null);
+  fromHarness: string | null;
   /**
    * The sending session's id when the daemon bound it (its caller token, a peer daemon's word
    * on its own proven caller, the mesh relay's sender, a lane's report), null otherwise
    * (`prompt_provenance.rs` `FROM_SESSION_ID`). Display only, never authority.
    */
-  fromSessionId: (string | null);
+  fromSessionId: string | null;
   /** Waits behind a failed turn until the queue is resumed. */
   held: boolean;
   /**
@@ -1735,7 +1764,7 @@ export type QueuedPromptSummary = {
    * continuation), which an app draws apart from the person's rows with none of their actions.
    * Absent from an older acpmux.
    */
-  origin: (QueueOrigin | null);
+  origin: QueueOrigin | null;
   prompt: string;
   promptId: string;
   /**
@@ -1754,7 +1783,7 @@ export type QueuedPromptSummary = {
    * subagent's resume, not as the person's prompt. Null for any other prompt, and once edited
    * (an edit drops the provenance).
    */
-  subagentRetry: (QueuedSubagentRetry | null);
+  subagentRetry: QueuedSubagentRetry | null;
   turnId: string;
 } & Record<string, unknown>;
 
@@ -1763,9 +1792,9 @@ export type QueuedSubagentRetry = {
   /** The Agent tool's id for it, which the agent resumes it by. */
   agentId: string;
   /** The transient error it failed on. */
-  error: (string | null);
+  error: string | null;
   /** Its task or name, when acpmux knew one. */
-  name: (string | null);
+  name: string | null;
 } & Record<string, unknown>;
 
 export interface ReleaseToWatchParams {
@@ -1778,12 +1807,12 @@ export type RequestMeta = {
 } & Record<string, unknown>;
 
 export interface RequestMeta2 {
-  acpmux?: (AnswerMeta | null);
+  acpmux?: AnswerMeta | null;
   /**
    * The app's gesture ticket for this exact pick (`transport.gesture`);
    * the app's relay reads it, acpmux does not.
    */
-  cmuxGesture?: (string | null);
+  cmuxGesture?: string | null;
 }
 
 export interface ResolveParams {
@@ -1807,7 +1836,7 @@ export interface RetryParams {
    * One of the chat's failed subagents to resume instead, by its id or agent id
    * (`hub/subagent_retry_manual.rs`), never taken as the chat's own turn.
    */
-  subagentId?: (string | null);
+  subagentId?: string | null;
 }
 
 /**
@@ -1818,7 +1847,13 @@ export interface RetryParams {
  * context window (`context`: it is compacted, then continued at once), or the machine's disk
  * was full (`disk`: it goes on once space is free again).
  */
-export type RetryReason = "capacity" | "rate_limit" | "transport" | "agent_exited" | "context" | "disk";
+export type RetryReason =
+  | "capacity"
+  | "rate_limit"
+  | "transport"
+  | "agent_exited"
+  | "context"
+  | "disk";
 
 /**
  * What `_acpmux/retry` sent: the prompt `promptId` (for the chat's turn `P~resume-n`, the next
@@ -1828,7 +1863,7 @@ export type RetryReason = "capacity" | "rate_limit" | "transport" | "agent_exite
 export type RetryResult = {
   kind: RetryKind;
   promptId: string;
-  turnId?: (string | null);
+  turnId?: string | null;
 } & Record<string, unknown>;
 
 /**
@@ -1897,7 +1932,7 @@ export type SeenDone = {
  */
 export interface SeenParams {
   /** Whose cursor: an author's, the owner's when absent. */
-  _meta?: (AuthorMeta | null);
+  _meta?: AuthorMeta | null;
   /** The newest log seq of a row that was on screen. */
   seq: number;
   sessionId: string;
@@ -1907,17 +1942,17 @@ export interface SeenParams {
  * Whose credential a sign-in refusal is about, so a client names that party and offers the one
  * fix that works: sign in to the agent, replace the provider's key, or sign in to cmux.
  */
-export type SessionAuthCredential = ("login" | "apiKey" | "cmux");
+export type SessionAuthCredential = "login" | "apiKey" | "cmux";
 
 /**
  * `terminal`: run `command` in a terminal on `host` (null: this machine). `route`: edit or
  * sign in again to the route `routeId`.
  */
 export type SessionAuthLogin = {
-  command?: (string | null);
-  host?: (string | null);
+  command?: string | null;
+  host?: string | null;
   kind: SessionAuthLoginKind;
-  routeId?: (string | null);
+  routeId?: string | null;
 } & Record<string, unknown>;
 
 export type SessionAuthLoginKind = "terminal" | "route";
@@ -1929,8 +1964,8 @@ export type SessionAuthLoginKind = "terminal" | "route";
  */
 export interface SessionAuthParams {
   refresh?: boolean;
-  sessionId?: (string | null);
-  target?: (SessionAuthTarget | null);
+  sessionId?: string | null;
+  target?: SessionAuthTarget | null;
 }
 
 /**
@@ -1943,36 +1978,43 @@ export type SessionAuthResult = {
    * agent's own login, an API key a provider issued, or the person's cmux account. Absent when
    * the evidence does not say (a route of another kind names it by `routeId`).
    */
-  credential?: (SessionAuthCredential | null);
+  credential?: SessionAuthCredential | null;
   /** One sentence: the probe's status, the turn's error, or the check that ran. */
   detail: string;
   /** When the evidence was observed (ms since the epoch); null when `source` is `none`. */
-  evidenceAt?: (number | null);
+  evidenceAt?: number | null;
   /**
    * The chat whose turn is the evidence (`source` `turn`): for a `target`, a chat on this
    * daemon with the same harness, account home and route.
    */
-  fromSessionId?: (string | null);
+  fromSessionId?: string | null;
   harness: string;
   /** The peer the chat runs on; null on this daemon. */
-  host?: (string | null);
+  host?: string | null;
   /** How to sign in: only for `signedOut`, `expired` and `routeAuthNeeded`. */
-  login?: (SessionAuthLogin | null);
+  login?: SessionAuthLogin | null;
   /**
    * The provider that issued a refused API key, by its id as the chat's model names it
    * (`opencode-go` in `opencode-go/deepseek-v4.1-flash`) or as the agent's family implies it
    * (`anthropic` for Claude Code); only with `credential` `apiKey`.
    */
-  provider?: (string | null);
+  provider?: string | null;
   /** The route the chat is bound to; null when it is not routed. */
-  routeId?: (string | null);
+  routeId?: string | null;
   source: SessionAuthSource;
   state: SessionAuthState;
 } & Record<string, unknown>;
 
 export type SessionAuthSource = "peerLink" | "routeProbe" | "turn" | "authCheck" | "none";
 
-export type SessionAuthState = "ready" | "signedOut" | "expired" | "routeAuthNeeded" | "routeUnreachable" | "peerUnreachable" | "unknown";
+export type SessionAuthState =
+  | "ready"
+  | "signedOut"
+  | "expired"
+  | "routeAuthNeeded"
+  | "routeUnreachable"
+  | "peerUnreachable"
+  | "unknown";
 
 /**
  * The chat a send would start: its harness, the peer it runs on (`host`, a peer name; absent:
@@ -1981,10 +2023,10 @@ export type SessionAuthState = "ready" | "signedOut" | "expired" | "routeAuthNee
  */
 export type SessionAuthTarget = {
   /** Absolute project directory on the destination daemon. Absent: project auth is unknown. */
-  cwd?: (string | null);
+  cwd?: string | null;
   harness: string;
-  host?: (string | null);
-  routeId?: (string | null);
+  host?: string | null;
+  routeId?: string | null;
 } & Record<string, unknown>;
 
 export interface SessionCancelParams {
@@ -2005,14 +2047,14 @@ export type SessionChanged = {
    */
   listSeq: number;
   /** The peer a remote session runs on. */
-  peer?: (string | null);
+  peer?: string | null;
   recordKind: string;
   /**
    * To a connection that asked for patches (`initialize` `_meta.acpmux.sessionChangedDelta`):
    * this row's number among the chat's rows it heard; the next `_acpmux/session_patch` of the
    * chat applies to it (`server/session_patch.rs`). Absent for every other connection.
    */
-  rowSeq?: (number | null);
+  rowSeq?: number | null;
   seq: number;
   session: ChangedSession;
   sessionId: string;
@@ -2025,12 +2067,12 @@ export type SessionChanged = {
 export type SessionDetail = {
   agentCapabilities?: unknown;
   agentInfo?: unknown;
-  agentSessionId?: (string | null);
+  agentSessionId?: string | null;
   /**
    * The plan the person last approved in this chat (`hub/plan_build.rs`), which the pane keeps
    * in sight while the agent builds it. Absent until one, and from a peer on an older acpmux.
    */
-  approvedPlan?: (ApprovedPlan | null);
+  approvedPlan?: ApprovedPlan | null;
   /** Attached clients. */
   attached: number;
   /**
@@ -2043,7 +2085,7 @@ export type SessionDetail = {
    * It waits for capacity and goes on by itself (`hub/capacity_wait.rs`). Absent otherwise,
    * and from a peer on an older acpmux.
    */
-  capacityWait?: (CapacityWait | null);
+  capacityWait?: CapacityWait | null;
   /** Its sub-sessions that are not closed. */
   children: number;
   /**
@@ -2054,7 +2096,7 @@ export type SessionDetail = {
    * fact, and without the facts that repeat its own fields (`composer_status::census`).
    * Absent from an older acpmux.
    */
-  composerStatus?: (ComposerStatus | null);
+  composerStatus?: ComposerStatus | null;
   configOptions?: unknown;
   createdAt: number;
   /**
@@ -2063,7 +2105,7 @@ export type SessionDetail = {
    * Null for a fork, a moved-in session and one saved before it existed; absent from a
    * peer on an older acpmux.
    */
-  createdBy?: (CreatedBy | null);
+  createdBy?: CreatedBy | null;
   /**
    * It holds its owner's launch credential (`agent_credentials.rs`) while its agent is
    * hibernated, so the credential is in this daemon's memory and nowhere else: a daemon restart
@@ -2073,7 +2115,7 @@ export type SessionDetail = {
    * otherwise, and from an older acpmux.
    */
   credentialOnlyHere?: boolean;
-  currentModeId?: (string | null);
+  currentModeId?: string | null;
   /** Lossy when the path is not UTF-8. */
   cwd: string;
   /**
@@ -2087,17 +2129,17 @@ export type SessionDetail = {
    * --handle`), absent otherwise (a derived handle is no name a person chose; show `name`).
    * Its former names and handles are `formerNames` ("Mango (fka claude-sr2-coord-old)").
    */
-  displayName?: (string | null);
+  displayName?: string | null;
   /**
    * The harness's current reasoning effort, when it reports one.
    * Additive for older clients and peers.
    */
-  effort?: (string | null);
+  effort?: string | null;
   enforcement: Enforcement;
   eventCount: number;
-  family?: (string | null);
+  family?: string | null;
   /** Where a fork branched off its parent. */
-  forkSeq?: (number | null);
+  forkSeq?: number | null;
   /**
    * Whether the chat forks, and edits, through any completed turn, not only its latest: its
    * harness cuts a conversation at a turn (Claude Code and Codex, `config::turn_cut`), whatever
@@ -2105,22 +2147,22 @@ export type SessionDetail = {
    * as the summary was built) and from a peer on an older acpmux: a client then falls back to
    * the family, never reads absence as false.
    */
-  forksAnyTurn?: (boolean | null);
+  forksAnyTurn?: boolean | null;
   /**
    * The names it had before its renames, oldest first: each still names it where no session
    * has it as its current name. Absent when it was never renamed, and from an older acpmux.
    */
   formerNames?: string[];
   /** The session's spoken handle, independent of its task name and ids. Older peers omit it. */
-  handle?: (string | null);
+  handle?: string | null;
   harness: string;
   /** The refused operation, redacted and bounded; cleared on recovery. */
-  harnessSandboxError?: (string | null);
+  harnessSandboxError?: string | null;
   /**
    * Unix milliseconds when its harness first refused a command because the harness's own
    * sandbox did not start (`hub/harness_sandbox.rs`). Omitted for peers.
    */
-  harnessSandboxFailed?: (number | null);
+  harnessSandboxFailed?: number | null;
   /**
    * Whether its harness refuses commands now for that reason; a completed command or a new
    * harness process ends it (`hub/harness_sandbox.rs`). Omitted for peers.
@@ -2136,41 +2178,41 @@ export type SessionDetail = {
    * The icon it set (`session_icon.rs`), drawn like a harness `iconSpec`; absent draws the
    * harness mark.
    */
-  icon?: (SessionIcon | null);
+  icon?: SessionIcon | null;
   /** The status dot every client draws (`status_indicator`); null for none. */
-  indicator?: (Indicator | null);
+  indicator?: Indicator | null;
   /** Since when it waits on the person (`lane`); null while it does not. */
-  inputSince?: (number | null);
+  inputSince?: number | null;
   /** What it is doing and since when (`views::lane`); null for a closed session. */
-  lane?: (Lane | null);
+  lane?: Lane | null;
   /** One sidebar line; null before the first prompt. */
-  lastMessage?: (LastMessage | null);
-  lastPrompt?: (string | null);
+  lastMessage?: LastMessage | null;
+  lastPrompt?: string | null;
   /**
    * The person's return to the chat while they stay on it (`hub/seen.rs`): `since` and the
    * `turns` that ended unseen. A client opening the chat then draws "New since you looked" at
    * `since`, also when its attach answers before its list read.
    */
-  lastReturn?: (LastReturn | null);
+  lastReturn?: LastReturn | null;
   lastSeq: number;
-  lastTurn?: (LastTurn | null);
+  lastTurn?: LastTurn | null;
   /**
    * An optional controller/daemon lifecycle receipt. It is absent until a
    * producer supplies a validated receipt; clients must not infer one from
    * status or placement fields.
    */
-  lifecycleReceipt?: (LifecycleReceipt | null);
+  lifecycleReceipt?: LifecycleReceipt | null;
   /**
    * A live repeated-tool episode (`hub/loop_detector.rs`), if this turn is looping.
    * Additive so older clients and peers can omit it.
    */
-  loopEpisode?: (LoopEpisodeSummary | null);
+  loopEpisode?: LoopEpisodeSummary | null;
   /**
    * The MCP servers the harness says it loaded, from its own report (Claude
    * Code's system/init); null when it reports none (every ACP harness).
    */
-  mcpServers?: (McpServerSummary[] | null);
-  model?: (string | null);
+  mcpServers?: McpServerSummary[] | null;
+  model?: string | null;
   models?: unknown;
   /** The agent's ACP session modes. */
   modes?: unknown;
@@ -2195,10 +2237,10 @@ export type SessionDetail = {
    * session a person or the app started. Not the fork parent (`parentId`). Absent
    * from a peer on an older acpmux.
    */
-  parent?: (string | null);
-  parentId?: (string | null);
+  parent?: string | null;
+  parentId?: string | null;
   /** The peer daemon a remote session runs on; absent for this daemon's own. */
-  peer?: (string | null);
+  peer?: string | null;
   /** Permission requests waiting for an answer. */
   pending: unknown[];
   pendingPermissions: number;
@@ -2207,14 +2249,14 @@ export type SessionDetail = {
    * (`hub/protected_hold.rs`). `session resume` names it and NOW says why the queue does not
    * drain. Absent otherwise, and from a peer on an older acpmux.
    */
-  personHold?: (PersonHold | null);
+  personHold?: PersonHold | null;
   /**
    * A person pinned it (`_acpmux/pin`), on any of their replicas (`hub/synced.rs`). Absent
    * otherwise, and from a peer on an older acpmux.
    */
   pinned?: boolean;
-  policy?: (string | null);
-  preview?: (string | null);
+  policy?: string | null;
+  preview?: string | null;
   /**
    * The pull request URLs its `gh pr create` calls printed, oldest first;
    * absent from a peer on an older acpmux.
@@ -2230,13 +2272,13 @@ export type SessionDetail = {
    * retry` or the person's own prompt (`hub/rate_hold.rs`). Absent otherwise, and from a peer
    * on an older acpmux.
    */
-  rateLimitParked?: (number | null);
+  rateLimitParked?: number | null;
   /**
    * The account's rate limit holds every turn of this chat until this time (Unix ms): what
    * comes in queues and goes in as one turn at the reset (`hub/rate_hold.rs`). `acpmux ls` shows
    * "rate-limited until HH:MMZ". Absent otherwise, and from a peer on an older acpmux.
    */
-  rateLimitedUntil?: (number | null);
+  rateLimitedUntil?: number | null;
   /**
    * What the chat costs its machine now, versioned (`v`): `resident` (a harness runs),
    * `busy` (a turn runs), `hibernatedAt`, and the idle `policy` with this chat's
@@ -2254,7 +2296,7 @@ export type SessionDetail = {
    * The automatic retry of its failed last turn that waits (`hub/auto_resume.rs`); null
    * when none waits.
    */
-  retry?: (RetrySummary | null);
+  retry?: RetrySummary | null;
   /**
    * Its last turn failed on an error an automatic retry answers, and whether, and when, it
    * is retried is not settled yet: `retry` is about to be set or stay null, or the retry is
@@ -2275,27 +2317,27 @@ export type SessionDetail = {
    * The log seq the person had seen when they last stopped showing the chat: a client
    * opening it while `unreadTurns` is above 0 draws "New since you looked" after it.
    */
-  seenSeq?: (number | null);
+  seenSeq?: number | null;
   sessionId: string;
   /** Its name among its parent's sub-sessions; null for a root. */
-  shortName?: (string | null);
+  shortName?: string | null;
   /** Some attached client shows the chat. */
   shown: boolean;
   /** The parent's tool call that started it, when acpmux could tell. */
-  spawnToolCallId?: (string | null);
+  spawnToolCallId?: string | null;
   /**
    * The session whose agent started this one, kept only while that parent
    * is listed and is a root itself: one level, for lists that fold one level.
    * `parent` without those rules, else an older client's `spawnedBy` tag.
    */
-  spawnedBy?: (string | null);
+  spawnedBy?: string | null;
   /**
    * The session whose agent started this one with its `start_session`
    * tool (`hub/subsessions.rs`); null for a session a person or client
    * started. Kept when the parent is closed or gone, so a client draws
    * the tree from these links at any depth.
    */
-  startedBy?: (string | null);
+  startedBy?: string | null;
   /**
    * Its agent is being started (a start, a wake or a mode change holds the session's spawn
    * lease, as `stop --if-idle` reads it): a daemon restart now ends that start, so an update
@@ -2314,10 +2356,10 @@ export type SessionDetail = {
   /** The agent takes a prompt mid-turn. */
   steering: boolean;
   /** Last classified error, redacted and bounded. Omitted for peers. */
-  stuckError?: (string | null);
-  stuckReason?: (StuckReason | null);
+  stuckError?: string | null;
+  stuckReason?: StuckReason | null;
   /** Unix milliseconds when the third failure established stuck. Omitted for peers. */
-  stuckSince?: (number | null);
+  stuckSince?: number | null;
   /** Tags that have not expired. */
   tags: Record<string, string>;
   /**
@@ -2332,18 +2374,18 @@ export type SessionDetail = {
    * Incremental wall-time and token attribution for the chat. This is seeded by a detail or
    * attach read and omitted from census rows until then (`hub/time_breakdown.rs`).
    */
-  timeBreakdown?: (TimeBreakdown | null);
-  title?: (string | null);
+  timeBreakdown?: TimeBreakdown | null;
+  title?: string | null;
   /**
    * Who supplied `title`: `prompt` is the first-prompt fallback, while
    * `harness`, `generated` and `adopted` are real chat titles. Older peers
    * may omit this field.
    */
-  titleSource?: (string | null);
+  titleSource?: string | null;
   /** The chat's tools (`hub/tools.rs`), present on per-session reads and attachments. */
-  tools?: (ToolSummary[] | null);
+  tools?: ToolSummary[] | null;
   /** `_acpmux/set_tools` can change them; omitted from census rows. */
-  toolsMutable?: (boolean | null);
+  toolsMutable?: boolean | null;
   /**
    * The seq of its newest transcript record (`hub/paging.rs` `is_transcript`): unlike
    * `updatedAt` and `lastSeq`, bookkeeping (an agent start's `agent_start_waiting`, usage,
@@ -2352,7 +2394,7 @@ export type SessionDetail = {
    * Absent from a peer on an older acpmux.
    */
   transcriptSeq?: number;
-  turn?: (TurnSummary | null);
+  turn?: TurnSummary | null;
   turnCount: number;
   unread: boolean;
   /**
@@ -2367,7 +2409,7 @@ export type SessionDetail = {
    * (`usage_stats.rs`); absent until a Claude Code or Codex chat's records
    * are found, for any other harness, and from a peer on an older acpmux.
    */
-  usageStats?: (UsageStats | null);
+  usageStats?: UsageStats | null;
   /**
    * What it waits on the person for: `question` (an agent question), `permission`,
    * `secret` (a private card asking a secret's value), `elevation` (a card asking the
@@ -2375,9 +2417,9 @@ export type SessionDetail = {
    * server); null while it waits on nothing. A `waiting` status always has one. Only the
    * person allows a permission or answers a card.
    */
-  waitingOn?: (string | null);
+  waitingOn?: string | null;
   /** The first prompt of the question it waits on, cut to 120 characters. */
-  waitingPrompt?: (string | null);
+  waitingPrompt?: string | null;
   /**
    * A sub-session whose queued prompt waits for a free run slot of its parent: the parent
    * runs as many sub-sessions as its `maxRunning` allows (`hub/subsession_runs.rs`). Absent
@@ -2385,7 +2427,7 @@ export type SessionDetail = {
    */
   waitsForSlot?: boolean;
   /** The family of a conversation another app runs that this chat only shows; null otherwise. */
-  watching?: (string | null);
+  watching?: string | null;
   /**
    * Work runs below it with no turn open: a background subagent, a harness background process,
    * or a sub-session at work (what keeps the idle pass from ending it, `hub/idle.rs`). An app
@@ -2416,26 +2458,30 @@ export type SessionEvent = {
 } & Record<string, unknown>;
 
 /** The icon clients draw for one chat. */
-export type SessionIcon = ({
-  brand: string;
-  kind: "brand";
-  source?: string;
-} & Record<string, unknown> | {
-  kind: "emoji";
-  source?: string;
-  text: string;
-} & Record<string, unknown> | {
-  hue: number;
-  kind: "symbol";
-  name: string;
-  source?: string;
-  text: string;
-} & Record<string, unknown> | {
-  data: string;
-  kind: "image";
-  mime: string;
-  source?: string;
-} & Record<string, unknown>);
+export type SessionIcon =
+  | ({
+      brand: string;
+      kind: "brand";
+      source?: string;
+    } & Record<string, unknown>)
+  | ({
+      kind: "emoji";
+      source?: string;
+      text: string;
+    } & Record<string, unknown>)
+  | ({
+      hue: number;
+      kind: "symbol";
+      name: string;
+      source?: string;
+      text: string;
+    } & Record<string, unknown>)
+  | ({
+      data: string;
+      kind: "image";
+      mime: string;
+      source?: string;
+    } & Record<string, unknown>);
 
 export interface SessionNewParams {
   _meta?: RequestMeta;
@@ -2458,9 +2504,9 @@ export type SessionPatch = {
   listSeq: number;
   patch: unknown;
   /** The peer a remote session runs on. */
-  peer?: (string | null);
+  peer?: string | null;
   /** A peer's chat: the id its row has here. */
-  qualifiedSessionId?: (string | null);
+  qualifiedSessionId?: string | null;
   recordKind: string;
   rowSeq: number;
   seq: number;
@@ -2504,12 +2550,12 @@ export interface SessionSetModelParams {
  * acpmux may lack newer fields, so nullable ones are optional here.
  */
 export type SessionSummary = {
-  agentSessionId?: (string | null);
+  agentSessionId?: string | null;
   /**
    * The plan the person last approved in this chat (`hub/plan_build.rs`), which the pane keeps
    * in sight while the agent builds it. Absent until one, and from a peer on an older acpmux.
    */
-  approvedPlan?: (ApprovedPlan | null);
+  approvedPlan?: ApprovedPlan | null;
   /** Attached clients. */
   attached: number;
   /**
@@ -2522,7 +2568,7 @@ export type SessionSummary = {
    * It waits for capacity and goes on by itself (`hub/capacity_wait.rs`). Absent otherwise,
    * and from a peer on an older acpmux.
    */
-  capacityWait?: (CapacityWait | null);
+  capacityWait?: CapacityWait | null;
   /** Its sub-sessions that are not closed. */
   children: number;
   /**
@@ -2533,7 +2579,7 @@ export type SessionSummary = {
    * fact, and without the facts that repeat its own fields (`composer_status::census`).
    * Absent from an older acpmux.
    */
-  composerStatus?: (ComposerStatus | null);
+  composerStatus?: ComposerStatus | null;
   createdAt: number;
   /**
    * Who created it (`hub/created_by.rs`): `{kind: "person"|"agent"|"script", workspace?,
@@ -2541,7 +2587,7 @@ export type SessionSummary = {
    * Null for a fork, a moved-in session and one saved before it existed; absent from a
    * peer on an older acpmux.
    */
-  createdBy?: (CreatedBy | null);
+  createdBy?: CreatedBy | null;
   /**
    * It holds its owner's launch credential (`agent_credentials.rs`) while its agent is
    * hibernated, so the credential is in this daemon's memory and nowhere else: a daemon restart
@@ -2551,7 +2597,7 @@ export type SessionSummary = {
    * otherwise, and from an older acpmux.
    */
   credentialOnlyHere?: boolean;
-  currentModeId?: (string | null);
+  currentModeId?: string | null;
   /** Lossy when the path is not UTF-8. */
   cwd: string;
   /**
@@ -2565,17 +2611,17 @@ export type SessionSummary = {
    * --handle`), absent otherwise (a derived handle is no name a person chose; show `name`).
    * Its former names and handles are `formerNames` ("Mango (fka claude-sr2-coord-old)").
    */
-  displayName?: (string | null);
+  displayName?: string | null;
   /**
    * The harness's current reasoning effort, when it reports one.
    * Additive for older clients and peers.
    */
-  effort?: (string | null);
+  effort?: string | null;
   enforcement: Enforcement;
   eventCount: number;
-  family?: (string | null);
+  family?: string | null;
   /** Where a fork branched off its parent. */
-  forkSeq?: (number | null);
+  forkSeq?: number | null;
   /**
    * Whether the chat forks, and edits, through any completed turn, not only its latest: its
    * harness cuts a conversation at a turn (Claude Code and Codex, `config::turn_cut`), whatever
@@ -2583,22 +2629,22 @@ export type SessionSummary = {
    * as the summary was built) and from a peer on an older acpmux: a client then falls back to
    * the family, never reads absence as false.
    */
-  forksAnyTurn?: (boolean | null);
+  forksAnyTurn?: boolean | null;
   /**
    * The names it had before its renames, oldest first: each still names it where no session
    * has it as its current name. Absent when it was never renamed, and from an older acpmux.
    */
   formerNames?: string[];
   /** The session's spoken handle, independent of its task name and ids. Older peers omit it. */
-  handle?: (string | null);
+  handle?: string | null;
   harness: string;
   /** The refused operation, redacted and bounded; cleared on recovery. */
-  harnessSandboxError?: (string | null);
+  harnessSandboxError?: string | null;
   /**
    * Unix milliseconds when its harness first refused a command because the harness's own
    * sandbox did not start (`hub/harness_sandbox.rs`). Omitted for peers.
    */
-  harnessSandboxFailed?: (number | null);
+  harnessSandboxFailed?: number | null;
   /**
    * Whether its harness refuses commands now for that reason; a completed command or a new
    * harness process ends it (`hub/harness_sandbox.rs`). Omitted for peers.
@@ -2614,41 +2660,41 @@ export type SessionSummary = {
    * The icon it set (`session_icon.rs`), drawn like a harness `iconSpec`; absent draws the
    * harness mark.
    */
-  icon?: (SessionIcon | null);
+  icon?: SessionIcon | null;
   /** The status dot every client draws (`status_indicator`); null for none. */
-  indicator?: (Indicator | null);
+  indicator?: Indicator | null;
   /** Since when it waits on the person (`lane`); null while it does not. */
-  inputSince?: (number | null);
+  inputSince?: number | null;
   /** What it is doing and since when (`views::lane`); null for a closed session. */
-  lane?: (Lane | null);
+  lane?: Lane | null;
   /** One sidebar line; null before the first prompt. */
-  lastMessage?: (LastMessage | null);
-  lastPrompt?: (string | null);
+  lastMessage?: LastMessage | null;
+  lastPrompt?: string | null;
   /**
    * The person's return to the chat while they stay on it (`hub/seen.rs`): `since` and the
    * `turns` that ended unseen. A client opening the chat then draws "New since you looked" at
    * `since`, also when its attach answers before its list read.
    */
-  lastReturn?: (LastReturn | null);
+  lastReturn?: LastReturn | null;
   lastSeq: number;
-  lastTurn?: (LastTurn | null);
+  lastTurn?: LastTurn | null;
   /**
    * An optional controller/daemon lifecycle receipt. It is absent until a
    * producer supplies a validated receipt; clients must not infer one from
    * status or placement fields.
    */
-  lifecycleReceipt?: (LifecycleReceipt | null);
+  lifecycleReceipt?: LifecycleReceipt | null;
   /**
    * A live repeated-tool episode (`hub/loop_detector.rs`), if this turn is looping.
    * Additive so older clients and peers can omit it.
    */
-  loopEpisode?: (LoopEpisodeSummary | null);
+  loopEpisode?: LoopEpisodeSummary | null;
   /**
    * The MCP servers the harness says it loaded, from its own report (Claude
    * Code's system/init); null when it reports none (every ACP harness).
    */
-  mcpServers?: (McpServerSummary[] | null);
-  model?: (string | null);
+  mcpServers?: McpServerSummary[] | null;
+  model?: string | null;
   /**
    * Moved to another daemon (`acpmux session move`): where it runs now,
    * `{host?, sessionId, cwd?, branch?, commit?}`. It never runs here again. Absent otherwise,
@@ -2670,24 +2716,24 @@ export type SessionSummary = {
    * session a person or the app started. Not the fork parent (`parentId`). Absent
    * from a peer on an older acpmux.
    */
-  parent?: (string | null);
-  parentId?: (string | null);
+  parent?: string | null;
+  parentId?: string | null;
   /** The peer daemon a remote session runs on; absent for this daemon's own. */
-  peer?: (string | null);
+  peer?: string | null;
   pendingPermissions: number;
   /**
    * A daemon start holds what this chat queued until a person opens it: its folder is guarded
    * (`hub/protected_hold.rs`). `session resume` names it and NOW says why the queue does not
    * drain. Absent otherwise, and from a peer on an older acpmux.
    */
-  personHold?: (PersonHold | null);
+  personHold?: PersonHold | null;
   /**
    * A person pinned it (`_acpmux/pin`), on any of their replicas (`hub/synced.rs`). Absent
    * otherwise, and from a peer on an older acpmux.
    */
   pinned?: boolean;
-  policy?: (string | null);
-  preview?: (string | null);
+  policy?: string | null;
+  preview?: string | null;
   /**
    * The pull request URLs its `gh pr create` calls printed, oldest first;
    * absent from a peer on an older acpmux.
@@ -2703,13 +2749,13 @@ export type SessionSummary = {
    * retry` or the person's own prompt (`hub/rate_hold.rs`). Absent otherwise, and from a peer
    * on an older acpmux.
    */
-  rateLimitParked?: (number | null);
+  rateLimitParked?: number | null;
   /**
    * The account's rate limit holds every turn of this chat until this time (Unix ms): what
    * comes in queues and goes in as one turn at the reset (`hub/rate_hold.rs`). `acpmux ls` shows
    * "rate-limited until HH:MMZ". Absent otherwise, and from a peer on an older acpmux.
    */
-  rateLimitedUntil?: (number | null);
+  rateLimitedUntil?: number | null;
   /**
    * What the chat costs its machine now, versioned (`v`): `resident` (a harness runs),
    * `busy` (a turn runs), `hibernatedAt`, and the idle `policy` with this chat's
@@ -2727,7 +2773,7 @@ export type SessionSummary = {
    * The automatic retry of its failed last turn that waits (`hub/auto_resume.rs`); null
    * when none waits.
    */
-  retry?: (RetrySummary | null);
+  retry?: RetrySummary | null;
   /**
    * Its last turn failed on an error an automatic retry answers, and whether, and when, it
    * is retried is not settled yet: `retry` is about to be set or stay null, or the retry is
@@ -2746,27 +2792,27 @@ export type SessionSummary = {
    * The log seq the person had seen when they last stopped showing the chat: a client
    * opening it while `unreadTurns` is above 0 draws "New since you looked" after it.
    */
-  seenSeq?: (number | null);
+  seenSeq?: number | null;
   sessionId: string;
   /** Its name among its parent's sub-sessions; null for a root. */
-  shortName?: (string | null);
+  shortName?: string | null;
   /** Some attached client shows the chat. */
   shown: boolean;
   /** The parent's tool call that started it, when acpmux could tell. */
-  spawnToolCallId?: (string | null);
+  spawnToolCallId?: string | null;
   /**
    * The session whose agent started this one, kept only while that parent
    * is listed and is a root itself: one level, for lists that fold one level.
    * `parent` without those rules, else an older client's `spawnedBy` tag.
    */
-  spawnedBy?: (string | null);
+  spawnedBy?: string | null;
   /**
    * The session whose agent started this one with its `start_session`
    * tool (`hub/subsessions.rs`); null for a session a person or client
    * started. Kept when the parent is closed or gone, so a client draws
    * the tree from these links at any depth.
    */
-  startedBy?: (string | null);
+  startedBy?: string | null;
   /**
    * Its agent is being started (a start, a wake or a mode change holds the session's spawn
    * lease, as `stop --if-idle` reads it): a daemon restart now ends that start, so an update
@@ -2785,10 +2831,10 @@ export type SessionSummary = {
   /** The agent takes a prompt mid-turn. */
   steering: boolean;
   /** Last classified error, redacted and bounded. Omitted for peers. */
-  stuckError?: (string | null);
-  stuckReason?: (StuckReason | null);
+  stuckError?: string | null;
+  stuckReason?: StuckReason | null;
   /** Unix milliseconds when the third failure established stuck. Omitted for peers. */
-  stuckSince?: (number | null);
+  stuckSince?: number | null;
   /** Tags that have not expired. */
   tags: Record<string, string>;
   /**
@@ -2803,18 +2849,18 @@ export type SessionSummary = {
    * Incremental wall-time and token attribution for the chat. This is seeded by a detail or
    * attach read and omitted from census rows until then (`hub/time_breakdown.rs`).
    */
-  timeBreakdown?: (TimeBreakdown | null);
-  title?: (string | null);
+  timeBreakdown?: TimeBreakdown | null;
+  title?: string | null;
   /**
    * Who supplied `title`: `prompt` is the first-prompt fallback, while
    * `harness`, `generated` and `adopted` are real chat titles. Older peers
    * may omit this field.
    */
-  titleSource?: (string | null);
+  titleSource?: string | null;
   /** The chat's tools (`hub/tools.rs`), present on per-session reads and attachments. */
-  tools?: (ToolSummary[] | null);
+  tools?: ToolSummary[] | null;
   /** `_acpmux/set_tools` can change them; omitted from census rows. */
-  toolsMutable?: (boolean | null);
+  toolsMutable?: boolean | null;
   /**
    * The seq of its newest transcript record (`hub/paging.rs` `is_transcript`): unlike
    * `updatedAt` and `lastSeq`, bookkeeping (an agent start's `agent_start_waiting`, usage,
@@ -2823,7 +2869,7 @@ export type SessionSummary = {
    * Absent from a peer on an older acpmux.
    */
   transcriptSeq?: number;
-  turn?: (TurnSummary | null);
+  turn?: TurnSummary | null;
   turnCount: number;
   unread: boolean;
   /**
@@ -2837,7 +2883,7 @@ export type SessionSummary = {
    * (`usage_stats.rs`); absent until a Claude Code or Codex chat's records
    * are found, for any other harness, and from a peer on an older acpmux.
    */
-  usageStats?: (UsageStats | null);
+  usageStats?: UsageStats | null;
   /**
    * What it waits on the person for: `question` (an agent question), `permission`,
    * `secret` (a private card asking a secret's value), `elevation` (a card asking the
@@ -2845,9 +2891,9 @@ export type SessionSummary = {
    * server); null while it waits on nothing. A `waiting` status always has one. Only the
    * person allows a permission or answers a card.
    */
-  waitingOn?: (string | null);
+  waitingOn?: string | null;
   /** The first prompt of the question it waits on, cut to 120 characters. */
-  waitingPrompt?: (string | null);
+  waitingPrompt?: string | null;
   /**
    * A sub-session whose queued prompt waits for a free run slot of its parent: the parent
    * runs as many sub-sessions as its `maxRunning` allows (`hub/subsession_runs.rs`). Absent
@@ -2855,7 +2901,7 @@ export type SessionSummary = {
    */
   waitsForSlot?: boolean;
   /** The family of a conversation another app runs that this chat only shows; null otherwise. */
-  watching?: (string | null);
+  watching?: string | null;
   /**
    * Work runs below it with no turn open: a background subagent, a harness background process,
    * or a sub-session at work (what keeps the idle pass from ending it, `hub/idle.rs`). An app
@@ -2868,45 +2914,45 @@ export type SessionSummary = {
 /** Also the page fields of `_acpmux/watch` (`hub::session_pages`). */
 export interface SessionsParams {
   /** A previous reply's `nextCursor`: the page starts after that session. */
-  cursor?: (string | null);
+  cursor?: string | null;
   /** `_acpmux/sessions` only: exclude these statuses before pagination. */
-  excludeStatus?: (string[] | null);
+  excludeStatus?: string[] | null;
   /** Page size, at least 1. Without it the reply is the whole list. */
-  limit?: (number | null);
+  limit?: number | null;
   /** `_acpmux/sessions` only: exclude peer sessions before pagination. */
-  localOnly?: (boolean | null);
+  localOnly?: boolean | null;
   /** `_acpmux/sessions` only: `sessionId` orders by immutable ID for complete scans. */
-  orderBy?: (string | null);
+  orderBy?: string | null;
   /**
    * `_acpmux/sessions` only (a watch refuses it): only the sessions this acpmux peer owns
    * (its name, e.g. `huge-blue`). Empty is no filter.
    */
-  peer?: (string | null);
+  peer?: string | null;
   /**
    * `_acpmux/sessions` only (a watch refuses it): only the sessions with a pending permission
    * or question, local and peer, summarized alone and answered without the list's pace.
    * Takes no other filter; the reply is never paged (capability `session-list-pending-v1`).
    */
-  pendingOnly?: (boolean | null);
+  pendingOnly?: boolean | null;
   /**
    * `_acpmux/sessions` only (a watch refuses it): only the sessions in this status
    * (`running`, `ready`, `idle`, `waiting`, `closed`). Empty is no filter.
    */
-  status?: (string | null);
+  status?: string | null;
   /**
    * `_acpmux/sessions` only (a watch refuses it): exclude side chats (a `side` tag) and
    * sessions another chat's agent started (`spawnedBy`, `startedBy`) before pagination: the
    * chats a list shows on their own (capability `session-list-top-level-v1`).
    */
-  topLevelOnly?: (boolean | null);
+  topLevelOnly?: boolean | null;
   /**
    * `_acpmux/sessions` only: read each chat's usage from its harness's records first
    * (`usageStats`; at most one read every 5 s, waited for at most 750 ms). Without it the
    * rows carry what the last read found.
    */
-  usage?: (boolean | null);
+  usage?: boolean | null;
   /** Include tool inventories explicitly; default census rows omit them. */
-  withTools?: (boolean | null);
+  withTools?: boolean | null;
 }
 
 export type SessionsResult = {
@@ -2914,32 +2960,32 @@ export type SessionsResult = {
    * A watch that sent `afterSeq`: `sessions` holds only the rows changed since, and `gone` the
    * rows that went; the client's other rows stand.
    */
-  follow?: (boolean | null);
+  follow?: boolean | null;
   /** With `follow`: the rows that went since `afterSeq`. */
-  gone?: (GoneRow[] | null);
+  gone?: GoneRow[] | null;
   /** With `listSeq`: this daemon run's id for list positions. */
-  listEpoch?: (string | null);
+  listEpoch?: string | null;
   /**
    * A watch's reply: the list position it is current to (`hub/row_log.rs`). Every change after
    * it reaches the watcher as a `session_changed` with a higher `listSeq`; a row replaces the
    * one held only when its position is not lower.
    */
-  listSeq?: (number | null);
+  listSeq?: number | null;
   /**
    * With `follow`: cut at the page's size; `listSeq` is the last position it holds, and the
    * client follows again from there.
    */
-  more?: (boolean | null);
+  more?: boolean | null;
   /**
    * With `limit`: the cursor for the next page, null when the list is
    * done. Absent without `limit`.
    */
-  nextCursor?: (string | null);
+  nextCursor?: string | null;
   /**
    * A watch whose `afterSeq` the log could not follow (another daemon run, or older than its
    * oldest removal): this is the list's first page, and the client drops the rows it held.
    */
-  reset?: (boolean | null);
+  reset?: boolean | null;
   /** Local and peer sessions, newest first, then by `sessionId`. */
   sessions: SessionSummary[];
 } & Record<string, unknown>;
@@ -3008,31 +3054,39 @@ export interface StashPushParams {
 }
 
 /** The one thing a person does about an item. */
-export type StatusAction = ("reconnect" | "resumeQueue" | "signIn" | "update");
+export type StatusAction = "reconnect" | "resumeQueue" | "signIn" | "update";
 
 /** One entry of the dot's rundown. */
 export type StatusItem = {
   /** The one thing a person does about it; absent when there is none. */
-  action?: (StatusAction | null);
+  action?: StatusAction | null;
   kind: StatusKind;
   level: StatusLevel;
   /** The dot shows it no earlier than this, ms since the epoch; absent: at once. */
-  showAt?: (number | null);
+  showAt?: number | null;
   /** Since when it holds, ms since the epoch; absent when unknown. */
-  since?: (number | null);
+  since?: number | null;
   /** The machine or harness the words name as `{subject}`; absent when they name none. */
-  subject?: (string | null);
+  subject?: string | null;
   /** When it ends on its own (a rate limit's reset), ms since the epoch; absent otherwise. */
-  until?: (number | null);
+  until?: number | null;
   /** A string-catalog key (`status.machineLink.reconnecting`), never English. */
   words: string;
 } & Record<string, unknown>;
 
 /** What an item is about. One words-key prefix each ([`StatusKind::words_prefix`]). */
-export type StatusKind = ("machineLink" | "rateLimited" | "stuck" | "queuePaused" | "harnessSandbox" | "agentService" | "restoringSessions" | "sendsHeld");
+export type StatusKind =
+  | "machineLink"
+  | "rateLimited"
+  | "stuck"
+  | "queuePaused"
+  | "harnessSandbox"
+  | "agentService"
+  | "restoringSessions"
+  | "sendsHeld";
 
 /** How much an item matters; ordered, `problem` worst. */
-export type StatusLevel = ("info" | "attention" | "problem");
+export type StatusLevel = "info" | "attention" | "problem";
 
 export interface StatusParams {
   _meta?: RequestMeta;
@@ -3110,12 +3164,12 @@ export type TimeBreakdown = {
   spans: TimeSpan[];
   tokensComplete: boolean;
   totalMs: number;
-  totalTokens?: (number | null);
+  totalTokens?: number | null;
 } & Record<string, unknown>;
 
 export type TimeCategory = {
   id: string;
-  tokens?: (number | null);
+  tokens?: number | null;
   wallMs: number;
 } & Record<string, unknown>;
 
@@ -3126,13 +3180,13 @@ export type TimeSpan = {
    * The prompt the turn answers (its record's `promptId`): a chat on the row store names a turn
    * by its prompt, not by `turnId`. None for a turn whose records carry no `promptId`.
    */
-  promptId?: (string | null);
+  promptId?: string | null;
   startAt: number;
-  tokens?: (number | null);
-  turnId?: (string | null);
+  tokens?: number | null;
+  turnId?: string | null;
   turnSeq: number;
   /** Whole-turn usage, not usage attributed to this interval. */
-  turnTokens?: (number | null);
+  turnTokens?: number | null;
 } & Record<string, unknown>;
 
 /** One row of a chat's tool list (`store::ToolRow`). */
@@ -3185,7 +3239,7 @@ export type TurnSummary = {
    * What the turn does right now: its latest tool call's title, masked
    * (`secret_scan`); null until it calls one (`hub/activity.rs`).
    */
-  activity: (string | null);
+  activity: string | null;
   client: string;
   prompt: string;
   promptId: string;
@@ -3195,12 +3249,12 @@ export type TurnSummary = {
    * 2 min past the bound it declared, from then (`hub/activity.rs`);
    * null while it has not.
    */
-  stalledSince: (number | null);
+  stalledSince: number | null;
   startedAt: number;
   turnId: string;
   turnSeq: number;
   /** What it sleeps on (RFD 0179 idea 12): its oldest tool call in flight; null while none is. */
-  wchan: (Wchan | null);
+  wchan: Wchan | null;
 } & Record<string, unknown>;
 
 /**
@@ -3208,7 +3262,7 @@ export type TurnSummary = {
  * lapses after 8 s. The connection must be attached to the chat.
  */
 export interface TypingParams {
-  _meta?: (AuthorMeta | null);
+  _meta?: AuthorMeta | null;
   on: boolean;
   sessionId: string;
 }
@@ -3224,19 +3278,19 @@ export interface UsageParams {
    * The `digest` of the last reply the client holds: while the stats read the same, the reply
    * is `{digest, unchanged: true}` and carries none.
    */
-  known?: (string | null);
+  known?: string | null;
 }
 
 export type UsageResult = {
   /** Names what `usage` holds: equal digests, equal stats (within one daemon run). */
   digest: string;
   /** `known` is `digest`: the client's stats stand. */
-  unchanged?: (boolean | null);
+  unchanged?: boolean | null;
   /**
    * Every listed chat that reports usage, its `usageStats` by the `sessionId` its row lists it
    * under (this daemon's chats and the peers' rows). Absent with `unchanged`.
    */
-  usage?: (Record<string, UsageStats> | null);
+  usage?: Record<string, UsageStats> | null;
 } & Record<string, unknown>;
 
 /**
@@ -3258,51 +3312,51 @@ export type UsageStats = {
    * `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` of a known window, `autoCompactWindow`;
    * Codex's `model_auto_compact_token_limit`); null otherwise.
    */
-  autocompactCap: (number | null);
+  autocompactCap: number | null;
   /** Cache-read prompt tokens by call model in the rolling last hour. */
-  cacheReadByModel1h: (Record<string, number> | null);
+  cacheReadByModel1h: Record<string, number> | null;
   /** Cache-read prompt tokens by call model in the completed UTC hour preceding updatedAt. */
-  cacheReadByModelPreviousUtcHour: (Record<string, number> | null);
+  cacheReadByModelPreviousUtcHour: Record<string, number> | null;
   /**
    * Of those calls' prompt tokens (input, cache read and cache write), the share the prompt
    * cache served (0 to 1); null with no calls or when the day is not read whole.
    */
-  cacheReadShare24h: (number | null);
+  cacheReadShare24h: number | null;
   /** Model calls of the last 24 hours, subagents' included. */
-  calls24h: (number | null);
+  calls24h: number | null;
   /** Compactions in the last 24 hours. */
-  compactions24h: (number | null);
+  compactions24h: number | null;
   /** The last call's context: its input, cache read and cache write tokens. */
-  contextTokens: (number | null);
+  contextTokens: number | null;
   /** The model's context window, as the harness reported it, else the catalog's. */
-  contextWindow: (number | null);
+  contextWindow: number | null;
   /** `costUsd24h` over the priced calls: what one call costs at list prices, USD. */
-  costPerCallUsd24h: (number | null);
+  costPerCallUsd24h: number | null;
   /**
    * Those tokens at the model catalog's list prices, USD; null when no model
    * they ran on has a price, or when `tokens24h` is null.
    */
-  costUsd24h: (number | null);
+  costUsd24h: number | null;
   /**
    * The executable its harness runs, by file name (`claude`, `claude-sr2`,
    * `codex-acp`); `harness` is the profile. Null when this daemon did not
    * start it (an adopted, watched or revived chat).
    */
-  launcher: (string | null);
+  launcher: string | null;
   /** Subagents started in the last hour. */
-  subagents1h: (number | null);
+  subagents1h: number | null;
   /** Subagents started in the last 24 hours. */
-  subagents24h: (number | null);
+  subagents24h: number | null;
   /** Subagents that run now. */
-  subagentsLive: (number | null);
+  subagentsLive: number | null;
   /**
    * Tokens of the last 24 hours, subagents' included: input, output, cache
    * read and cache write.
    */
-  tokens24h: (number | null);
-  tokensByModel1h: (Record<string, number> | null);
+  tokens24h: number | null;
+  tokensByModel1h: Record<string, number> | null;
   /** Tokens per call model in the completed UTC hour preceding the hour of updatedAt. */
-  tokensByModelPreviousUtcHour: (Record<string, number> | null);
+  tokensByModelPreviousUtcHour: Record<string, number> | null;
   /** Unix ms of the read these come from. */
   updatedAt: number;
 } & Record<string, unknown>;
@@ -3312,7 +3366,7 @@ export type UsageStats = {
  * on the chat (`hub/seen.rs`), so the client draws it without waiting for its list.
  */
 export type ViewDone = {
-  lastReturn?: (LastReturn | null);
+  lastReturn?: LastReturn | null;
 } & Record<string, unknown>;
 
 export interface ViewParams {
@@ -3320,20 +3374,20 @@ export interface ViewParams {
    * An author changes only that person's presence (`hub/presence.rs`), not whether the
    * chat counts as shown.
    */
-  _meta?: (AuthorMeta | null);
+  _meta?: AuthorMeta | null;
   /**
    * Its person attends the chat it shows: on screen, window key, input within the client's
    * idle window. Absent: true. A shown chat nobody attends stays shown, but its turns are
    * unread (`hub/seen.rs`).
    */
-  attending?: (boolean | null);
+  attending?: boolean | null;
   /** A transient cutover for recap reads while this view is visible and attended. */
-  cutoverSeq?: (number | null);
+  cutoverSeq?: number | null;
   /**
    * With `attending: false`, the log seq the client had at its person's last input: where the
    * chat is left off, when earlier than now.
    */
-  seenSeq?: (number | null);
+  seenSeq?: number | null;
   sessionId: string;
   /** The attached client shows the chat (`hub/seen.rs`). */
   visible: boolean;
@@ -3352,18 +3406,18 @@ export interface WatchParams {
    * rows changed since and `gone`, not the list (`follow: true`); one the log cannot follow is
    * answered with the list's first page and `reset: true`.
    */
-  afterSeq?: (number | null);
-  cursor?: (string | null);
+  afterSeq?: number | null;
+  cursor?: string | null;
   /**
    * Default true: every session's changes arrive as
    * `_acpmux/session_changed`.
    */
-  enabled?: (boolean | null);
-  limit?: (number | null);
+  enabled?: boolean | null;
+  limit?: number | null;
   /** The `listEpoch` that `afterSeq` came with: a cursor of another daemon run is reset. */
-  listEpoch?: (string | null);
+  listEpoch?: string | null;
   /** Include tool inventories explicitly; default census rows omit them. */
-  withTools?: (boolean | null);
+  withTools?: boolean | null;
 }
 
 export interface WatchTakeOverParams {
@@ -3375,10 +3429,10 @@ export interface WatchTakeOverParams {
 /** A running turn's oldest tool call in flight (`TurnSummary::wchan`, `hub/activity.rs`). */
 export type Wchan = {
   /** The bound it declared at its start (`rawInput.timeout`, ms); null when it declared none. */
-  boundMs: (number | null);
+  boundMs: number | null;
   /** When acpmux first saw it, ms since the epoch. */
   startedAt: number;
   /** Its title, masked (`secret_scan`) and cut; null while untitled. */
-  title: (string | null);
+  title: string | null;
   toolCallId: string;
 } & Record<string, unknown>;

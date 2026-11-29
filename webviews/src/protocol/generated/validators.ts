@@ -9,13 +9,14 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const ENUM_43: ReadonlyArray<unknown> = ["webkit","cef","browser"];
+const ENUM_43: ReadonlyArray<unknown> = ["webkit", "cef", "browser"];
 
 function checkEndpoint(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "kind")) errs.push({ path: path, message: "missing required property \"kind\"" });
+    if (!Object.hasOwn(value, "kind"))
+      errs.push({ path: path, message: 'missing required property "kind"' });
     if (Object.hasOwn(value, "kind")) {
       const prop1: unknown = value["kind"];
       checkEndpointKind(prop1, path + "/kind", errs);
@@ -41,27 +42,29 @@ function checkEndpointKind(value: unknown, path: string, errs: ValidationIssue[]
   if (!(typeof value === "string")) {
     branch5.push({ path: path, message: "expected string" });
   } else {
-    if (value !== "ws") branch5.push({ path: path, message: "expected \"ws\"" });
+    if (value !== "ws") branch5.push({ path: path, message: 'expected "ws"' });
   }
   if (branch5.length === 0) matched4 += 1;
   const branch6: ValidationIssue[] = [];
   if (!(typeof value === "string")) {
     branch6.push({ path: path, message: "expected string" });
   } else {
-    if (value !== "unix") branch6.push({ path: path, message: "expected \"unix\"" });
+    if (value !== "unix") branch6.push({ path: path, message: 'expected "unix"' });
   }
   if (branch6.length === 0) matched4 += 1;
-  if (matched4 !== 1) errs.push({ path: path, message: `matched ${matched4} of 2 schemas, expected exactly one` });
+  if (matched4 !== 1)
+    errs.push({ path: path, message: `matched ${matched4} of 2 schemas, expected exactly one` });
 }
 
 function checkGitDiff(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "files")) errs.push({ path: path, message: "missing required property \"files\"" });
+    if (!Object.hasOwn(value, "files"))
+      errs.push({ path: path, message: 'missing required property "files"' });
     if (Object.hasOwn(value, "files")) {
       const prop7: unknown = value["files"];
-      if (!(Array.isArray(prop7))) {
+      if (!Array.isArray(prop7)) {
         errs.push({ path: path + "/files", message: "expected array" });
       } else {
         for (let i8 = 0; i8 < prop7.length; i8 += 1) {
@@ -74,28 +77,33 @@ function checkGitDiff(value: unknown, path: string, errs: ValidationIssue[]): vo
 }
 
 function checkGitDiffFile(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "path")) errs.push({ path: path, message: "missing required property \"path\"" });
-    if (!Object.hasOwn(value, "additions")) errs.push({ path: path, message: "missing required property \"additions\"" });
-    if (!Object.hasOwn(value, "deletions")) errs.push({ path: path, message: "missing required property \"deletions\"" });
+    if (!Object.hasOwn(value, "path"))
+      errs.push({ path: path, message: 'missing required property "path"' });
+    if (!Object.hasOwn(value, "additions"))
+      errs.push({ path: path, message: 'missing required property "additions"' });
+    if (!Object.hasOwn(value, "deletions"))
+      errs.push({ path: path, message: 'missing required property "deletions"' });
     if (Object.hasOwn(value, "additions")) {
       const prop10: unknown = value["additions"];
-      if (!((typeof prop10 === "number" && Number.isInteger(prop10)))) {
+      if (!(typeof prop10 === "number" && Number.isInteger(prop10))) {
         errs.push({ path: path + "/additions", message: "expected integer" });
       } else {
         if (prop10 < 0) errs.push({ path: path + "/additions", message: "less than 0" });
-        if (!Number.isInteger(prop10) || prop10 < 0 || prop10 > 9007199254740991) errs.push({ path: path + "/additions", message: "not a valid uint64" });
+        if (!Number.isInteger(prop10) || prop10 < 0 || prop10 > 9007199254740991)
+          errs.push({ path: path + "/additions", message: "not a valid uint64" });
       }
     }
     if (Object.hasOwn(value, "deletions")) {
       const prop11: unknown = value["deletions"];
-      if (!((typeof prop11 === "number" && Number.isInteger(prop11)))) {
+      if (!(typeof prop11 === "number" && Number.isInteger(prop11))) {
         errs.push({ path: path + "/deletions", message: "expected integer" });
       } else {
         if (prop11 < 0) errs.push({ path: path + "/deletions", message: "less than 0" });
-        if (!Number.isInteger(prop11) || prop11 < 0 || prop11 > 9007199254740991) errs.push({ path: path + "/deletions", message: "not a valid uint64" });
+        if (!Number.isInteger(prop11) || prop11 < 0 || prop11 > 9007199254740991)
+          errs.push({ path: path + "/deletions", message: "not a valid uint64" });
       }
     }
     if (Object.hasOwn(value, "patch")) {
@@ -114,10 +122,11 @@ function checkGitDiffFile(value: unknown, path: string, errs: ValidationIssue[])
 }
 
 function checkGitDiffParams(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "cwd")) errs.push({ path: path, message: "missing required property \"cwd\"" });
+    if (!Object.hasOwn(value, "cwd"))
+      errs.push({ path: path, message: 'missing required property "cwd"' });
     if (Object.hasOwn(value, "base")) {
       const prop14: unknown = value["base"];
       if (!(typeof prop14 === "string" || prop14 === null)) {
@@ -140,12 +149,15 @@ function checkGitDiffParams(value: unknown, path: string, errs: ValidationIssue[
 }
 
 function checkGitFileStatus(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "path")) errs.push({ path: path, message: "missing required property \"path\"" });
-    if (!Object.hasOwn(value, "index")) errs.push({ path: path, message: "missing required property \"index\"" });
-    if (!Object.hasOwn(value, "worktree")) errs.push({ path: path, message: "missing required property \"worktree\"" });
+    if (!Object.hasOwn(value, "path"))
+      errs.push({ path: path, message: 'missing required property "path"' });
+    if (!Object.hasOwn(value, "index"))
+      errs.push({ path: path, message: 'missing required property "index"' });
+    if (!Object.hasOwn(value, "worktree"))
+      errs.push({ path: path, message: 'missing required property "worktree"' });
     if (Object.hasOwn(value, "index")) {
       const prop17: unknown = value["index"];
       if (!(typeof prop17 === "string")) {
@@ -168,11 +180,13 @@ function checkGitFileStatus(value: unknown, path: string, errs: ValidationIssue[
 }
 
 function checkGitStatus(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "branch")) errs.push({ path: path, message: "missing required property \"branch\"" });
-    if (!Object.hasOwn(value, "files")) errs.push({ path: path, message: "missing required property \"files\"" });
+    if (!Object.hasOwn(value, "branch"))
+      errs.push({ path: path, message: 'missing required property "branch"' });
+    if (!Object.hasOwn(value, "files"))
+      errs.push({ path: path, message: 'missing required property "files"' });
     if (Object.hasOwn(value, "branch")) {
       const prop20: unknown = value["branch"];
       if (!(typeof prop20 === "string" || prop20 === null)) {
@@ -181,7 +195,7 @@ function checkGitStatus(value: unknown, path: string, errs: ValidationIssue[]): 
     }
     if (Object.hasOwn(value, "files")) {
       const prop21: unknown = value["files"];
-      if (!(Array.isArray(prop21))) {
+      if (!Array.isArray(prop21)) {
         errs.push({ path: path + "/files", message: "expected array" });
       } else {
         for (let i22 = 0; i22 < prop21.length; i22 += 1) {
@@ -194,10 +208,11 @@ function checkGitStatus(value: unknown, path: string, errs: ValidationIssue[]): 
 }
 
 function checkGitStatusParams(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "cwd")) errs.push({ path: path, message: "missing required property \"cwd\"" });
+    if (!Object.hasOwn(value, "cwd"))
+      errs.push({ path: path, message: 'missing required property "cwd"' });
     if (Object.hasOwn(value, "cwd")) {
       const prop24: unknown = value["cwd"];
       if (!(typeof prop24 === "string")) {
@@ -208,11 +223,13 @@ function checkGitStatusParams(value: unknown, path: string, errs: ValidationIssu
 }
 
 function checkHelloEventRef(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "name")) errs.push({ path: path, message: "missing required property \"name\"" });
-    if (!Object.hasOwn(value, "scope")) errs.push({ path: path, message: "missing required property \"scope\"" });
+    if (!Object.hasOwn(value, "name"))
+      errs.push({ path: path, message: 'missing required property "name"' });
+    if (!Object.hasOwn(value, "scope"))
+      errs.push({ path: path, message: 'missing required property "scope"' });
     if (Object.hasOwn(value, "name")) {
       const prop25: unknown = value["name"];
       if (!(typeof prop25 === "string")) {
@@ -229,11 +246,13 @@ function checkHelloEventRef(value: unknown, path: string, errs: ValidationIssue[
 }
 
 function checkHelloIr(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "version")) errs.push({ path: path, message: "missing required property \"version\"" });
-    if (!Object.hasOwn(value, "sha256")) errs.push({ path: path, message: "missing required property \"sha256\"" });
+    if (!Object.hasOwn(value, "version"))
+      errs.push({ path: path, message: 'missing required property "version"' });
+    if (!Object.hasOwn(value, "sha256"))
+      errs.push({ path: path, message: 'missing required property "sha256"' });
     if (Object.hasOwn(value, "sha256")) {
       const prop27: unknown = value["sha256"];
       if (!(typeof prop27 === "string")) {
@@ -250,12 +269,15 @@ function checkHelloIr(value: unknown, path: string, errs: ValidationIssue[]): vo
 }
 
 function checkHelloOpRef(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "name")) errs.push({ path: path, message: "missing required property \"name\"" });
-    if (!Object.hasOwn(value, "kind")) errs.push({ path: path, message: "missing required property \"kind\"" });
-    if (!Object.hasOwn(value, "scope")) errs.push({ path: path, message: "missing required property \"scope\"" });
+    if (!Object.hasOwn(value, "name"))
+      errs.push({ path: path, message: 'missing required property "name"' });
+    if (!Object.hasOwn(value, "kind"))
+      errs.push({ path: path, message: 'missing required property "kind"' });
+    if (!Object.hasOwn(value, "scope"))
+      errs.push({ path: path, message: 'missing required property "scope"' });
     if (Object.hasOwn(value, "kind")) {
       const prop29: unknown = value["kind"];
       if (!(typeof prop29 === "string")) {
@@ -278,10 +300,11 @@ function checkHelloOpRef(value: unknown, path: string, errs: ValidationIssue[]):
 }
 
 function checkHelloParams(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "name")) errs.push({ path: path, message: "missing required property \"name\"" });
+    if (!Object.hasOwn(value, "name"))
+      errs.push({ path: path, message: 'missing required property "name"' });
     if (Object.hasOwn(value, "name")) {
       const prop32: unknown = value["name"];
       if (!(typeof prop32 === "string")) {
@@ -292,10 +315,11 @@ function checkHelloParams(value: unknown, path: string, errs: ValidationIssue[])
 }
 
 function checkHelloResult(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "message")) errs.push({ path: path, message: "missing required property \"message\"" });
+    if (!Object.hasOwn(value, "message"))
+      errs.push({ path: path, message: 'missing required property "message"' });
     if (Object.hasOwn(value, "message")) {
       const prop33: unknown = value["message"];
       if (!(typeof prop33 === "string")) {
@@ -306,12 +330,15 @@ function checkHelloResult(value: unknown, path: string, errs: ValidationIssue[])
 }
 
 function checkInterfaceListing(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "name")) errs.push({ path: path, message: "missing required property \"name\"" });
-    if (!Object.hasOwn(value, "version")) errs.push({ path: path, message: "missing required property \"version\"" });
-    if (!Object.hasOwn(value, "providers")) errs.push({ path: path, message: "missing required property \"providers\"" });
+    if (!Object.hasOwn(value, "name"))
+      errs.push({ path: path, message: 'missing required property "name"' });
+    if (!Object.hasOwn(value, "version"))
+      errs.push({ path: path, message: 'missing required property "version"' });
+    if (!Object.hasOwn(value, "providers"))
+      errs.push({ path: path, message: 'missing required property "providers"' });
     if (Object.hasOwn(value, "name")) {
       const prop34: unknown = value["name"];
       if (!(typeof prop34 === "string")) {
@@ -320,7 +347,7 @@ function checkInterfaceListing(value: unknown, path: string, errs: ValidationIss
     }
     if (Object.hasOwn(value, "providers")) {
       const prop35: unknown = value["providers"];
-      if (!(Array.isArray(prop35))) {
+      if (!Array.isArray(prop35)) {
         errs.push({ path: path + "/providers", message: "expected array" });
       } else {
         for (let i36 = 0; i36 < prop35.length; i36 += 1) {
@@ -331,18 +358,19 @@ function checkInterfaceListing(value: unknown, path: string, errs: ValidationIss
     }
     if (Object.hasOwn(value, "version")) {
       const prop38: unknown = value["version"];
-      if (!((typeof prop38 === "number" && Number.isInteger(prop38)))) {
+      if (!(typeof prop38 === "number" && Number.isInteger(prop38))) {
         errs.push({ path: path + "/version", message: "expected integer" });
       } else {
         if (prop38 < 0) errs.push({ path: path + "/version", message: "less than 0" });
-        if (!Number.isInteger(prop38) || prop38 < 0 || prop38 > 4294967295) errs.push({ path: path + "/version", message: "not a valid uint32" });
+        if (!Number.isInteger(prop38) || prop38 < 0 || prop38 > 4294967295)
+          errs.push({ path: path + "/version", message: "not a valid uint32" });
       }
     }
   }
 }
 
 function checkInterfacesListParams(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
     if (Object.hasOwn(value, "name")) {
@@ -355,13 +383,14 @@ function checkInterfacesListParams(value: unknown, path: string, errs: Validatio
 }
 
 function checkInterfacesListResult(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "interfaces")) errs.push({ path: path, message: "missing required property \"interfaces\"" });
+    if (!Object.hasOwn(value, "interfaces"))
+      errs.push({ path: path, message: 'missing required property "interfaces"' });
     if (Object.hasOwn(value, "interfaces")) {
       const prop40: unknown = value["interfaces"];
-      if (!(Array.isArray(prop40))) {
+      if (!Array.isArray(prop40)) {
         errs.push({ path: path + "/interfaces", message: "expected array" });
       } else {
         for (let i41 = 0; i41 < prop40.length; i41 += 1) {
@@ -377,22 +406,28 @@ function checkPageEngine(value: unknown, path: string, errs: ValidationIssue[]):
   if (!(typeof value === "string")) {
     errs.push({ path: path, message: "expected string" });
   } else {
-    if (!ENUM_43.includes(value)) errs.push({ path: path, message: "expected one of [\"webkit\",\"cef\",\"browser\"]" });
+    if (!ENUM_43.includes(value))
+      errs.push({ path: path, message: 'expected one of ["webkit","cef","browser"]' });
   }
 }
 
 function checkPageManifest(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "id")) errs.push({ path: path, message: "missing required property \"id\"" });
-    if (!Object.hasOwn(value, "route")) errs.push({ path: path, message: "missing required property \"route\"" });
-    if (!Object.hasOwn(value, "entry")) errs.push({ path: path, message: "missing required property \"entry\"" });
-    if (!Object.hasOwn(value, "namespace")) errs.push({ path: path, message: "missing required property \"namespace\"" });
-    if (!Object.hasOwn(value, "provider")) errs.push({ path: path, message: "missing required property \"provider\"" });
+    if (!Object.hasOwn(value, "id"))
+      errs.push({ path: path, message: 'missing required property "id"' });
+    if (!Object.hasOwn(value, "route"))
+      errs.push({ path: path, message: 'missing required property "route"' });
+    if (!Object.hasOwn(value, "entry"))
+      errs.push({ path: path, message: 'missing required property "entry"' });
+    if (!Object.hasOwn(value, "namespace"))
+      errs.push({ path: path, message: 'missing required property "namespace"' });
+    if (!Object.hasOwn(value, "provider"))
+      errs.push({ path: path, message: 'missing required property "provider"' });
     if (Object.hasOwn(value, "consumes")) {
       const prop44: unknown = value["consumes"];
-      if (!(Array.isArray(prop44))) {
+      if (!Array.isArray(prop44)) {
         errs.push({ path: path + "/consumes", message: "expected array" });
       } else {
         for (let i45 = 0; i45 < prop44.length; i45 += 1) {
@@ -405,7 +440,7 @@ function checkPageManifest(value: unknown, path: string, errs: ValidationIssue[]
     }
     if (Object.hasOwn(value, "engines")) {
       const prop47: unknown = value["engines"];
-      if (!(Array.isArray(prop47))) {
+      if (!Array.isArray(prop47)) {
         errs.push({ path: path + "/engines", message: "expected array" });
       } else {
         for (let i48 = 0; i48 < prop47.length; i48 += 1) {
@@ -444,7 +479,7 @@ function checkPageManifest(value: unknown, path: string, errs: ValidationIssue[]
     }
     if (Object.hasOwn(value, "scopes")) {
       const prop55: unknown = value["scopes"];
-      if (!(Array.isArray(prop55))) {
+      if (!Array.isArray(prop55)) {
         errs.push({ path: path + "/scopes", message: "expected array" });
       } else {
         for (let i56 = 0; i56 < prop55.length; i56 += 1) {
@@ -461,29 +496,33 @@ function checkPageManifest(value: unknown, path: string, errs: ValidationIssue[]
 function checkPageProvider(value: unknown, path: string, errs: ValidationIssue[]): void {
   let matched58 = 0;
   const branch59: ValidationIssue[] = [];
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     branch59.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "kind")) branch59.push({ path: path, message: "missing required property \"kind\"" });
+    if (!Object.hasOwn(value, "kind"))
+      branch59.push({ path: path, message: 'missing required property "kind"' });
     if (Object.hasOwn(value, "kind")) {
       const prop60: unknown = value["kind"];
       if (!(typeof prop60 === "string")) {
         branch59.push({ path: path + "/kind", message: "expected string" });
       } else {
-        if (prop60 !== "daemon-module") branch59.push({ path: path + "/kind", message: "expected \"daemon-module\"" });
+        if (prop60 !== "daemon-module")
+          branch59.push({ path: path + "/kind", message: 'expected "daemon-module"' });
       }
     }
   }
   if (branch59.length === 0) matched58 += 1;
   const branch61: ValidationIssue[] = [];
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     branch61.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "kind")) branch61.push({ path: path, message: "missing required property \"kind\"" });
-    if (!Object.hasOwn(value, "command")) branch61.push({ path: path, message: "missing required property \"command\"" });
+    if (!Object.hasOwn(value, "kind"))
+      branch61.push({ path: path, message: 'missing required property "kind"' });
+    if (!Object.hasOwn(value, "command"))
+      branch61.push({ path: path, message: 'missing required property "command"' });
     if (Object.hasOwn(value, "args")) {
       const prop62: unknown = value["args"];
-      if (!(Array.isArray(prop62))) {
+      if (!Array.isArray(prop62)) {
         branch61.push({ path: path + "/args", message: "expected array" });
       } else {
         for (let i63 = 0; i63 < prop62.length; i63 += 1) {
@@ -505,43 +544,48 @@ function checkPageProvider(value: unknown, path: string, errs: ValidationIssue[]
       if (!(typeof prop66 === "string")) {
         branch61.push({ path: path + "/kind", message: "expected string" });
       } else {
-        if (prop66 !== "process") branch61.push({ path: path + "/kind", message: "expected \"process\"" });
+        if (prop66 !== "process")
+          branch61.push({ path: path + "/kind", message: 'expected "process"' });
       }
     }
   }
   if (branch61.length === 0) matched58 += 1;
   const branch67: ValidationIssue[] = [];
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     branch67.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "kind")) branch67.push({ path: path, message: "missing required property \"kind\"" });
+    if (!Object.hasOwn(value, "kind"))
+      branch67.push({ path: path, message: 'missing required property "kind"' });
     if (Object.hasOwn(value, "kind")) {
       const prop68: unknown = value["kind"];
       if (!(typeof prop68 === "string")) {
         branch67.push({ path: path + "/kind", message: "expected string" });
       } else {
-        if (prop68 !== "external") branch67.push({ path: path + "/kind", message: "expected \"external\"" });
+        if (prop68 !== "external")
+          branch67.push({ path: path + "/kind", message: 'expected "external"' });
       }
     }
   }
   if (branch67.length === 0) matched58 += 1;
-  if (matched58 !== 1) errs.push({ path: path, message: `matched ${matched58} of 3 schemas, expected exactly one` });
+  if (matched58 !== 1)
+    errs.push({ path: path, message: `matched ${matched58} of 3 schemas, expected exactly one` });
 }
 
 function checkPagesListParams(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   }
 }
 
 function checkPagesListResult(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "pages")) errs.push({ path: path, message: "missing required property \"pages\"" });
+    if (!Object.hasOwn(value, "pages"))
+      errs.push({ path: path, message: 'missing required property "pages"' });
     if (Object.hasOwn(value, "pages")) {
       const prop69: unknown = value["pages"];
-      if (!(Array.isArray(prop69))) {
+      if (!Array.isArray(prop69)) {
         errs.push({ path: path + "/pages", message: "expected array" });
       } else {
         for (let i70 = 0; i70 < prop69.length; i70 += 1) {
@@ -554,14 +598,19 @@ function checkPagesListResult(value: unknown, path: string, errs: ValidationIssu
 }
 
 function checkProviderHello(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "proto")) errs.push({ path: path, message: "missing required property \"proto\"" });
-    if (!Object.hasOwn(value, "app")) errs.push({ path: path, message: "missing required property \"app\"" });
-    if (!Object.hasOwn(value, "namespaces")) errs.push({ path: path, message: "missing required property \"namespaces\"" });
-    if (!Object.hasOwn(value, "ops")) errs.push({ path: path, message: "missing required property \"ops\"" });
-    if (!Object.hasOwn(value, "ir")) errs.push({ path: path, message: "missing required property \"ir\"" });
+    if (!Object.hasOwn(value, "proto"))
+      errs.push({ path: path, message: 'missing required property "proto"' });
+    if (!Object.hasOwn(value, "app"))
+      errs.push({ path: path, message: 'missing required property "app"' });
+    if (!Object.hasOwn(value, "namespaces"))
+      errs.push({ path: path, message: 'missing required property "namespaces"' });
+    if (!Object.hasOwn(value, "ops"))
+      errs.push({ path: path, message: 'missing required property "ops"' });
+    if (!Object.hasOwn(value, "ir"))
+      errs.push({ path: path, message: 'missing required property "ir"' });
     if (Object.hasOwn(value, "app")) {
       const prop72: unknown = value["app"];
       if (!(typeof prop72 === "string")) {
@@ -576,7 +625,7 @@ function checkProviderHello(value: unknown, path: string, errs: ValidationIssue[
     }
     if (Object.hasOwn(value, "endpoints")) {
       const prop74: unknown = value["endpoints"];
-      if (!(Array.isArray(prop74))) {
+      if (!Array.isArray(prop74)) {
         errs.push({ path: path + "/endpoints", message: "expected array" });
       } else {
         for (let i75 = 0; i75 < prop74.length; i75 += 1) {
@@ -587,7 +636,7 @@ function checkProviderHello(value: unknown, path: string, errs: ValidationIssue[
     }
     if (Object.hasOwn(value, "events")) {
       const prop77: unknown = value["events"];
-      if (!(Array.isArray(prop77))) {
+      if (!Array.isArray(prop77)) {
         errs.push({ path: path + "/events", message: "expected array" });
       } else {
         for (let i78 = 0; i78 < prop77.length; i78 += 1) {
@@ -598,7 +647,7 @@ function checkProviderHello(value: unknown, path: string, errs: ValidationIssue[
     }
     if (Object.hasOwn(value, "interfaces")) {
       const prop80: unknown = value["interfaces"];
-      if (!(Array.isArray(prop80))) {
+      if (!Array.isArray(prop80)) {
         errs.push({ path: path + "/interfaces", message: "expected array" });
       } else {
         for (let i81 = 0; i81 < prop80.length; i81 += 1) {
@@ -615,7 +664,7 @@ function checkProviderHello(value: unknown, path: string, errs: ValidationIssue[
     }
     if (Object.hasOwn(value, "namespaces")) {
       const prop84: unknown = value["namespaces"];
-      if (!(Array.isArray(prop84))) {
+      if (!Array.isArray(prop84)) {
         errs.push({ path: path + "/namespaces", message: "expected array" });
       } else {
         for (let i85 = 0; i85 < prop84.length; i85 += 1) {
@@ -628,7 +677,7 @@ function checkProviderHello(value: unknown, path: string, errs: ValidationIssue[
     }
     if (Object.hasOwn(value, "ops")) {
       const prop87: unknown = value["ops"];
-      if (!(Array.isArray(prop87))) {
+      if (!Array.isArray(prop87)) {
         errs.push({ path: path + "/ops", message: "expected array" });
       } else {
         for (let i88 = 0; i88 < prop87.length; i88 += 1) {
@@ -647,12 +696,15 @@ function checkProviderHello(value: unknown, path: string, errs: ValidationIssue[
 }
 
 function checkProviderInfo(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "app_id")) errs.push({ path: path, message: "missing required property \"app_id\"" });
-    if (!Object.hasOwn(value, "namespace")) errs.push({ path: path, message: "missing required property \"namespace\"" });
-    if (!Object.hasOwn(value, "endpoints")) errs.push({ path: path, message: "missing required property \"endpoints\"" });
+    if (!Object.hasOwn(value, "app_id"))
+      errs.push({ path: path, message: 'missing required property "app_id"' });
+    if (!Object.hasOwn(value, "namespace"))
+      errs.push({ path: path, message: 'missing required property "namespace"' });
+    if (!Object.hasOwn(value, "endpoints"))
+      errs.push({ path: path, message: 'missing required property "endpoints"' });
     if (Object.hasOwn(value, "app_id")) {
       const prop91: unknown = value["app_id"];
       if (!(typeof prop91 === "string")) {
@@ -661,7 +713,7 @@ function checkProviderInfo(value: unknown, path: string, errs: ValidationIssue[]
     }
     if (Object.hasOwn(value, "endpoints")) {
       const prop92: unknown = value["endpoints"];
-      if (!(Array.isArray(prop92))) {
+      if (!Array.isArray(prop92)) {
         errs.push({ path: path + "/endpoints", message: "expected array" });
       } else {
         for (let i93 = 0; i93 < prop92.length; i93 += 1) {
@@ -680,11 +732,13 @@ function checkProviderInfo(value: unknown, path: string, errs: ValidationIssue[]
 }
 
 function checkProviderWelcome(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "router_key")) errs.push({ path: path, message: "missing required property \"router_key\"" });
-    if (!Object.hasOwn(value, "provider")) errs.push({ path: path, message: "missing required property \"provider\"" });
+    if (!Object.hasOwn(value, "router_key"))
+      errs.push({ path: path, message: 'missing required property "router_key"' });
+    if (!Object.hasOwn(value, "provider"))
+      errs.push({ path: path, message: 'missing required property "provider"' });
     if (Object.hasOwn(value, "provider")) {
       const prop96: unknown = value["provider"];
       if (!(typeof prop96 === "string")) {
@@ -701,10 +755,11 @@ function checkProviderWelcome(value: unknown, path: string, errs: ValidationIssu
 }
 
 function checkResolveParams(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "namespace")) errs.push({ path: path, message: "missing required property \"namespace\"" });
+    if (!Object.hasOwn(value, "namespace"))
+      errs.push({ path: path, message: 'missing required property "namespace"' });
     if (Object.hasOwn(value, "namespace")) {
       const prop98: unknown = value["namespace"];
       if (!(typeof prop98 === "string")) {
@@ -715,15 +770,21 @@ function checkResolveParams(value: unknown, path: string, errs: ValidationIssue[
 }
 
 function checkResolveResult(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "app_id")) errs.push({ path: path, message: "missing required property \"app_id\"" });
-    if (!Object.hasOwn(value, "endpoint")) errs.push({ path: path, message: "missing required property \"endpoint\"" });
-    if (!Object.hasOwn(value, "exp")) errs.push({ path: path, message: "missing required property \"exp\"" });
-    if (!Object.hasOwn(value, "ir")) errs.push({ path: path, message: "missing required property \"ir\"" });
-    if (!Object.hasOwn(value, "namespace")) errs.push({ path: path, message: "missing required property \"namespace\"" });
-    if (!Object.hasOwn(value, "token")) errs.push({ path: path, message: "missing required property \"token\"" });
+    if (!Object.hasOwn(value, "app_id"))
+      errs.push({ path: path, message: 'missing required property "app_id"' });
+    if (!Object.hasOwn(value, "endpoint"))
+      errs.push({ path: path, message: 'missing required property "endpoint"' });
+    if (!Object.hasOwn(value, "exp"))
+      errs.push({ path: path, message: 'missing required property "exp"' });
+    if (!Object.hasOwn(value, "ir"))
+      errs.push({ path: path, message: 'missing required property "ir"' });
+    if (!Object.hasOwn(value, "namespace"))
+      errs.push({ path: path, message: 'missing required property "namespace"' });
+    if (!Object.hasOwn(value, "token"))
+      errs.push({ path: path, message: 'missing required property "token"' });
     if (Object.hasOwn(value, "app_id")) {
       const prop99: unknown = value["app_id"];
       if (!(typeof prop99 === "string")) {
@@ -741,7 +802,8 @@ function checkResolveResult(value: unknown, path: string, errs: ValidationIssue[
       } else {
         if (typeof prop101 === "number") {
           if (prop101 < 0) errs.push({ path: path + "/exp", message: "less than 0" });
-          if (!Number.isInteger(prop101) || prop101 < 0 || prop101 > 9007199254740991) errs.push({ path: path + "/exp", message: "not a valid uint64" });
+          if (!Number.isInteger(prop101) || prop101 < 0 || prop101 > 9007199254740991)
+            errs.push({ path: path + "/exp", message: "not a valid uint64" });
         }
       }
     }
@@ -767,10 +829,11 @@ function checkResolveResult(value: unknown, path: string, errs: ValidationIssue[
 }
 
 function checkTokenRefreshParams(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "token")) errs.push({ path: path, message: "missing required property \"token\"" });
+    if (!Object.hasOwn(value, "token"))
+      errs.push({ path: path, message: 'missing required property "token"' });
     if (Object.hasOwn(value, "token")) {
       const prop105: unknown = value["token"];
       if (!(typeof prop105 === "string")) {
@@ -781,18 +844,21 @@ function checkTokenRefreshParams(value: unknown, path: string, errs: ValidationI
 }
 
 function checkTokenRefreshResult(value: unknown, path: string, errs: ValidationIssue[]): void {
-  if (!(isObject(value))) {
+  if (!isObject(value)) {
     errs.push({ path: path, message: "expected object" });
   } else {
-    if (!Object.hasOwn(value, "token")) errs.push({ path: path, message: "missing required property \"token\"" });
-    if (!Object.hasOwn(value, "exp")) errs.push({ path: path, message: "missing required property \"exp\"" });
+    if (!Object.hasOwn(value, "token"))
+      errs.push({ path: path, message: 'missing required property "token"' });
+    if (!Object.hasOwn(value, "exp"))
+      errs.push({ path: path, message: 'missing required property "exp"' });
     if (Object.hasOwn(value, "exp")) {
       const prop106: unknown = value["exp"];
-      if (!((typeof prop106 === "number" && Number.isInteger(prop106)))) {
+      if (!(typeof prop106 === "number" && Number.isInteger(prop106))) {
         errs.push({ path: path + "/exp", message: "expected integer" });
       } else {
         if (prop106 < 0) errs.push({ path: path + "/exp", message: "less than 0" });
-        if (!Number.isInteger(prop106) || prop106 < 0 || prop106 > 9007199254740991) errs.push({ path: path + "/exp", message: "not a valid uint64" });
+        if (!Number.isInteger(prop106) || prop106 < 0 || prop106 > 9007199254740991)
+          errs.push({ path: path + "/exp", message: "not a valid uint64" });
       }
     }
     if (Object.hasOwn(value, "token")) {

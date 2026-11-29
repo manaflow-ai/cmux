@@ -5,12 +5,12 @@
 export interface Endpoint {
   kind: EndpointKind;
   /** The socket path, for `unix`. */
-  path?: (string | null);
+  path?: string | null;
   /** The WebSocket URL, for `ws`. */
-  url?: (string | null);
+  url?: string | null;
 }
 
-export type EndpointKind = ("ws" | "unix");
+export type EndpointKind = "ws" | "unix";
 
 export interface GitDiff {
   files: GitDiffFile[];
@@ -21,7 +21,7 @@ export interface GitDiffFile {
   additions: number;
   deletions: number;
   /** The unified patch, when requested and within the size limit. */
-  patch?: (string | null);
+  patch?: string | null;
   path: string;
 }
 
@@ -32,7 +32,7 @@ export interface GitDiffParams {
    * (the empty tree before the first commit). Untracked files are not
    * part of the diff.
    */
-  base?: (string | null);
+  base?: string | null;
   /** Absolute path inside the working tree. */
   cwd: string;
   /** Include each file's unified patch. */
@@ -53,7 +53,7 @@ export interface GitFileStatus {
 /** Working tree status. */
 export interface GitStatus {
   /** The checked-out branch; null when HEAD is detached. */
-  branch: (string | null);
+  branch: string | null;
   files: GitFileStatus[];
 }
 
@@ -101,7 +101,7 @@ export interface InterfaceListing {
 
 export interface InterfacesListParams {
   /** Only this interface (`cmux.diff.source/1`). */
-  name?: (string | null);
+  name?: string | null;
 }
 
 export interface InterfacesListResult {
@@ -128,15 +128,18 @@ export interface PageManifest {
 }
 
 /** Who serves a page's namespace. */
-export type PageProvider = ({
-  kind: "daemon-module";
-} | {
-  args?: string[];
-  command: string;
-  kind: "process";
-} | {
-  kind: "external";
-});
+export type PageProvider =
+  | {
+      kind: "daemon-module";
+    }
+  | {
+      args?: string[];
+      command: string;
+      kind: "process";
+    }
+  | {
+      kind: "external";
+    };
 
 export type PagesListParams = Record<string, never>;
 
@@ -155,7 +158,7 @@ export interface ProviderHello {
    * The app credential; required on the router's socket, unused on an
    * inherited socketpair.
    */
-  credential?: (string | null);
+  credential?: string | null;
   /** Where pages connect to it (data plane). */
   endpoints?: Endpoint[];
   events?: HelloEventRef[];
@@ -195,7 +198,7 @@ export interface ResolveResult {
   app_id: string;
   endpoint: Endpoint;
   /** The token's expiry, unix seconds. */
-  exp: (number | null);
+  exp: number | null;
   /**
    * Hex SHA-256 of the IR (fragment) the provider serves, from its hello;
    * a client fetches that schema once to validate the namespace.
@@ -206,7 +209,7 @@ export interface ResolveResult {
    * A token with `aud` = `app_id`, for a page connection; null for a
    * native peer on the router socket, which mints through its host.
    */
-  token: (string | null);
+  token: string | null;
 }
 
 export interface TokenRefreshParams {
