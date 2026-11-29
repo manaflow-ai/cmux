@@ -187,7 +187,13 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && !failure() && needs.plan.result == 'success' && (needs.plan.outputs.run == 'true') }}
     name: ${{ matrix.name }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The daemon and chat parts compile the acpmux lib test in release, one rustc that peaks at 18.3 GB RSS even at
+    # CARGO_BUILD_JOBS=1 (cmux-tui-spec.yml's measurement), over a cmux-linux slot's 14 GiB memory.max: nightly-next
+    # run 46207768846 lost it to SIGKILL in 9 of its 12 daemon/chat cells (11-28 16:53Z on), and its `mem` hog, sized
+    # from the host's MemAvailable, starved two slots' runners. Every part is also a bench: each cell takes a one-job
+    # n2d-standard-8 VM (32 GB), as cmux-next-perf-budgets.yml's Linux parts do, so a p95 measures one machine type
+    # and no other slot's CI.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-perf-jit-x64' }} # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; a bench needs its VM to itself
     timeout-minutes: 150
     permissions:
       contents: read
@@ -199,6 +205,11 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+
+      # A one-job JIT VM need not carry the pinned toolchain the pool image does.
+      - name: Set up pinned Rust
+        if: matrix.part == 'daemon' || matrix.part == 'chat'
+        uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: matrix.part == 'webview'
