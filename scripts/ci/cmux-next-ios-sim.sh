@@ -722,6 +722,13 @@ work="$root/.build/ios-sim"
 # fixed checkout path; its .build survives the slot's git clean) the next step builds incrementally
 # instead of from nothing. Each build first drops outputs whose binary-target headers changed
 # (ios_sim_dd_guard). A fresh checkout starts it empty, as before.
+#
+# cmux-ci-warm-contract: swiftpm-v1
+#
+# The worker's warm-slot contract (hq build-fleet/internal/warmscripts): the script guards each kept
+# DerivedData (xcode_binary_module_guard) before it builds, runs no `swift build` of a shared package,
+# and writes the commit to .build/.cmux-ci-built-ref once the app is built (ios_sim_built), so a step
+# whose tests fail keeps the build and one whose build failed or stopped leaves a cold slot.
 kept_dd="$root/.build/ios-sim-dd"
 rm -rf "$out" "$work"
 mkdir -p "$out/screens" "$out/bench" "$work"
@@ -1124,6 +1131,11 @@ ios_sim_dd_guard() {
   [[ $rc -ne 75 ]] || { note "- SwiftPM packages did not resolve on any try: no build ran (exit 75, rerun the step)"; exit 75; }
   [[ -d "$1/Build" ]] && note "- DerivedData: kept in $1 (incremental)" || note "- DerivedData: empty in $1 (cold)"
 }
+# ios_sim_built: the app built at this commit; the worker keeps this step's .build (see the contract above).
+ios_sim_built() { git rev-parse HEAD >"$root/.build/.cmux-ci-built-ref" 2>/dev/null || true; }
+if [[ -f "$root/.build/.cmux-ci-built-ref" ]]; then
+  note "- DerivedData last built at $(cut -c1-12 "$root/.build/.cmux-ci-built-ref")"
+fi
 if [[ "$mode" == ui-build ]]; then
   # The same build-for-testing as test ui='s prebuild below, alone, and its products as the artifact.
   ui_build_args=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
@@ -1140,6 +1152,7 @@ if [[ "$mode" == ui-build ]]; then
   set -e
   cp "$work/ui-build.log" "$out/ui-build.log" 2>/dev/null || true
   [[ $status -eq 0 ]] || { tail -40 "$work/ui-build.log"; note "- UI test build: exit $status"; exit 1; }
+  ios_sim_built
   xcodebuild_s=$((SECONDS - ui_t0))
   products="$dd_root/dd-ui/Build/Products"
   ls "$products"/*iphonesimulator*.xctestrun >/dev/null 2>&1 || { echo "error: build-for-testing left no .xctestrun in $products" >&2; exit 1; }
@@ -1270,6 +1283,7 @@ grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/build.log" | sort -u | head -40
 [[ $status -eq 0 ]] || {
   [[ -z "$ui_prebuild_pid" ]] || kill "$ui_prebuild_pid" 2>/dev/null || true
   tail -40 "$work/build.log"; exit 1; }
+ios_sim_built
 app="$dd/Build/Products/$configuration-iphonesimulator/CmuxMobileApp.app"
 if [[ "$mode" == release-build ]]; then
   [[ -d "$app" ]] || { echo "error: Release app missing at $app" >&2; exit 1; }

@@ -57,6 +57,19 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertIn("stale-pcm-retry-needed.sh", tail)
         self.assertIn('clear-stale-scheme-build-state.sh" "$dd"', tail)
 
+    def test_declares_the_warm_contract_and_marks_a_finished_build(self):
+        script = script_text()
+        self.assertIn("\n# cmux-ci-warm-contract: swiftpm-v1\n", script)
+        self.assertIn('git rev-parse HEAD >"$root/.build/.cmux-ci-built-ref"', script)
+        # Marked only once a build succeeded: after each build's status check.
+        main = script.index('"${build_command[@]}" >"$work/build.log"')
+        check = script.index('tail -40 "$work/build.log"; exit 1; }', main)
+        self.assertEqual(script.index("ios_sim_built\n", main), script.index("\n", check) + 1)
+        ui = script.index('xcodebuild build-for-testing "${ui_build_args[@]}"')
+        ui_check = script.index('note "- UI test build: exit $status"; exit 1; }', ui)
+        self.assertLess(ui_check, script.index("ios_sim_built\n", ui))
+        self.assertLess(script.index("ios_sim_built\n", ui), script.index("exit 0", ui))
+
     def run_guard(self, rc, built):
         tmp = tempfile.TemporaryDirectory(prefix="cmux-ios-sim-dd-")
         self.addCleanup(tmp.cleanup)
