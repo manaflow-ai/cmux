@@ -12,8 +12,8 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use cmux_tui_core::scrolled_back_anchor::{restore_scrolled_back_anchor, scrolled_back_anchor};
 use cmux_daemon_conn_core::handshake::Verdict;
+use cmux_tui_core::scrolled_back_anchor::{restore_scrolled_back_anchor, scrolled_back_anchor};
 use cmux_tui_core::server::{VIEWPORT_COLUMN_RESIZE_CAPABILITY, VIEWPORT_SPLITS_CAPABILITY};
 use cmux_tui_core::sizing_policy::TerminalSizingState;
 use cmux_tui_core::{
