@@ -148,7 +148,8 @@ fn wedge(daemon: &mut Daemon, home: &Path) -> Instant {
     let wedged = Instant::now();
     // The wedge holds: a client's request is not answered.
     std::thread::sleep(Duration::from_millis(500));
-    daemon.fail_if(daemon.child.try_wait().unwrap().is_some(), "the daemon exited at the wedge");
+    let exited = daemon.child.try_wait().unwrap().is_some();
+    daemon.fail_if(exited, "the daemon exited at the wedge");
     wedged
 }
 
