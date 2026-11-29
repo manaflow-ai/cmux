@@ -444,8 +444,8 @@ PREFLIGHT_CALLEE = "cmux-next-compile-preflight.yml"
 
 def preflight_web(event: dict, callees: dict, files: list[str] | None, start: list[str] | None = None,
                   exact=None) -> tuple[bool, str]:
-    """(whether the compile preflight's web job runs at this head, why). START: the callees this head starts (None:
-    assume the preflight does). EXACT: compile_preflight.router_web (tests pass a fake)."""
+    """(whether the compile preflight's web job runs at this head, why). START: the callees this head starts (kept for
+    callers; the answer no longer depends on it). EXACT: compile_preflight.router_web (tests pass a fake)."""
     config = callees.get(PREFLIGHT_CALLEE)
     if config is None:
         return True, "no compile preflight in pr_router.json: runs"
@@ -457,8 +457,10 @@ def preflight_web(event: dict, callees: dict, files: list[str] | None, start: li
         return True, "no changed file listed: runs"
     if "paths-ignore" in config and not matches_filter({"paths-ignore": config["paths-ignore"]}, files):
         return False, "every changed file is one no web bundle reads (pr_router.json paths-ignore): skips"
-    if start is not None and PREFLIGHT_CALLEE not in start:
-        return True, "the compile preflight does not start at this head"
+    # A head the preflight does not start at (tier none, a carried or same-head pass, no `affects` path) still runs the
+    # callee (pr-router.yml has no start gate on it), so the same exact answer decides: its first step would build
+    # nothing either. Before, this answered "runs": 20 of 27 sampled no-build web jobs (pr-router runs 2026-11-28 20Z),
+    # ~55 s of runner each, for a ~3 s check here.
     if os.environ.get("CI_ROUTER_WEB_EXACT", "1") == "0":
         return True, "a changed file may reach a web bundle: runs (CI_ROUTER_WEB_EXACT=0; its first step decides)"
     # The job's own first step (compile_preflight.py web-touched), answered here; anything unread runs the job.
@@ -546,6 +548,34 @@ def ios_touched(files: list[str] | None) -> bool:
         return ios_fast_verdict.affects(files)
     except Exception:  # noqa: BLE001 - unreadable routes more, never less
         return True
+
+
+# pr-pipeline.yml's ios fast verdict runner (ios-fast-runner) took a Linux runner on every pipeline only to read the diff
+# and answer run=false: 459 of them in 3 h to 05:27Z on 2026-11-28 (63 s median, 479 runner-min, about 1.9 per merged
+# PR), for 90 ios fast verdict jobs. Its plan (scripts/ci/ios_fast_verdict.py plan) runs only when a changed path is
+# this check's own file or one the ios-kit step routes that can change the Swift surface; affects() answers that from
+# the diff here, and base_marked_paths adds a Rust file whose base text named the FFI marks (a removed uniffi export),
+# so the router skips the runner exactly where its plan would say run=false. Unknown, unreadable or any error starts it.
+# Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period." vars.CI_IOS_FAST_ROUTER_SKIP=0
+# starts the runner on every pipeline again.
+def ios_fast_skip(files: list[str] | None) -> tuple[bool, str]:
+    """(whether pr-pipeline.yml's ios fast verdict runner skips at this head, why)."""
+    if os.environ.get("CI_IOS_FAST_ROUTER_SKIP", "1").strip() == "0":
+        return False, "CI_IOS_FAST_ROUTER_SKIP=0: the runner plans"
+    if not files:
+        return False, "changed files unknown: the runner plans"
+    try:
+        import ios_fast_verdict
+        if ios_fast_verdict.affects(files):
+            return False, "a changed path reaches an iOS target: the runner plans"
+        step = ios_fast_verdict.kit_step()
+        routed_rust = [p for p in files if ios_fast_verdict.rust_inner(p) and ios_fast_verdict.routes_ios(step, p)]
+        if routed_rust and any(ios_fast_verdict.routes_ios(step, p)
+                               for p in ios_fast_verdict.base_marked_paths(routed_rust)):
+            return False, "a changed Rust file named the FFI marks at the base: the runner plans"
+    except Exception as e:  # noqa: BLE001 - the router routes more, never less
+        return False, f"the iOS check failed here ({type(e).__name__}): the runner plans"
+    return True, "no changed path reaches an iOS target: the ios fast verdict runner skips"
 
 
 def land_update_head(event: dict, callees: dict) -> bool:
@@ -646,7 +676,8 @@ def run_jobs(run: dict | None, repo: str, token: str) -> list | None:
                 f"{head_tier.API}/repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100&page={page}",
                 headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
                          "X-GitHub-Api-Version": "2022-11-28"})
-            status, body, _ = deadline_http.request(req, head_tier.VERDICT_SECONDS)
+            status, body, _ = head_tier.read_with_spares(
+                req, lambda r: deadline_http.request(r, head_tier.VERDICT_SECONDS))
             data = json.loads(body) if status == 200 else None
             if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
                 return None
@@ -823,13 +854,13 @@ def same_head_applies(event: dict, switch: str = "1") -> bool:
     return FULL_CI not in head_tier.labels_of(event) and added != FULL_CI
 
 
-def earlier_router_runs(runs: list | None, current: str) -> list[dict] | None:
-    """This head's pr-router.yml runs other than CURRENT (this run's id), newest first, at most SAME_HEAD_RUNS; None
-    when RUNS is unread."""
+def earlier_router_runs(runs: list | None, current: str, workflow: str = "pr-router.yml") -> list[dict] | None:
+    """This head's WORKFLOW (a .github/workflows file name) runs other than CURRENT (this run's id), newest first, at
+    most SAME_HEAD_RUNS; None when RUNS is unread. scripts/ci/same_head_job.py reads it for a workflow's own job."""
     if not isinstance(runs, list):
         return None
     mine = [r for r in runs if isinstance(r, dict)
-            and str(r.get("path") or "").split("@")[0].endswith("/pr-router.yml")
+            and str(r.get("path") or "").split("@")[0].endswith(f"/{workflow}")
             and str(r.get("id") or "") != str(current) and re.fullmatch(r"\d+", str(r.get("id") or ""))]
     return sorted(mine, key=lambda r: int(r["id"]), reverse=True)[:SAME_HEAD_RUNS]
 
@@ -923,7 +954,7 @@ def areas_output(files: list[str] | None) -> str:
 def write_outputs(start: list[str], why: dict[str, str], files: list[str] | None,
                   table: list[str] | None = None, status: str = "", ios: tuple[str, str] = ("", ""),
                   ui: tuple[str, str] = ("", ""), only: list[str] | None = None,
-                  preflight: tuple[bool, str] = (True, "")) -> None:
+                  preflight: tuple[bool, str] = (True, ""), ios_skip: tuple[bool, str] = (False, "")) -> None:
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"start={json.dumps(start, separators=(',', ':'))}\n")
         out.write(f"areas={areas_output(files)}\n")
@@ -935,10 +966,12 @@ def write_outputs(start: list[str], why: dict[str, str], files: list[str] | None
         out.write(f"ui_status={ui[0]}\n")
         out.write(f"ui_status_description={ui[1]}\n")
         out.write(f"preflight_web={'true' if preflight[0] else 'false'}\n")
+        out.write(f"ios_fast_skip={'true' if ios_skip[0] else 'false'}\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     lines = ["### pr router", "",
              f"changed files: {len(files) if files is not None else 'unknown'}", "",
              f"compile preflight web job: {'runs' if preflight[0] else 'skips'} ({preflight[1]})", "",
+             f"ios fast verdict runner: {'skips' if ios_skip[0] else 'plans'} ({ios_skip[1]})", "",
              "| workflow | starts | why |", "|---|---|---|"]
     lines += [f"| `{name}` | {'yes' if name in start else 'no'} | {reason} |" for name, reason in sorted(why.items())]
     text = "\n".join(lines) + "\n"
@@ -976,7 +1009,8 @@ def main(argv: list[str]) -> int:
         held = (carried or rows) and not head_tier.full_rerun(decided)
         status = "pending" if status and held else status
         write_outputs(start, why, files, table, status, ios_status(event, files, start, status),
-                      ui_status(event, files), only, preflight_web(event, callees, files, start))
+                      ui_status(event, files), only, preflight_web(event, callees, files, start),
+                      ios_fast_skip(files))
         return 0
     if mode == "check":
         problems = check(callees, ENTRY.read_text(), ENTRY.parent)
