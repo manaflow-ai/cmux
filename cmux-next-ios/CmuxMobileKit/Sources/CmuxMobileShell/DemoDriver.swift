@@ -1044,9 +1044,15 @@ struct DemoDriver {
         let sendDirectory = root + "/sent"
         model.composerText = "cd " + ComposerSubmit.shellQuoted(firstDirectory)
         model.send()
-        guard await until(30, { model.attachmentSender?.uploadDestination?.cwd == firstDirectory }),
-              let original = model.demoPickAttachmentImage() else {
-            step("live-attach no image-pick"); return false
+        // Two causes, named apart so a red run says which: the terminal never reported the new cwd
+        // (the upload destination the pick needs), or the pick itself returned nothing.
+        guard await until(30, { model.attachmentSender?.uploadDestination?.cwd == firstDirectory }) else {
+            let cwd = model.attachmentSender?.uploadDestination?.cwd ?? "none"
+            let sender = model.attachmentSender == nil ? "no sender" : "sender"
+            step("live-attach no image-pick: cwd=\(cwd) want=\(firstDirectory) \(sender)"); return false
+        }
+        guard let original = model.demoPickAttachmentImage() else {
+            step("live-attach no image-pick: the pick returned nothing at cwd \(firstDirectory)"); return false
         }
         guard await until(60, {
             guard let tile = model.attachments.first else { return false }
