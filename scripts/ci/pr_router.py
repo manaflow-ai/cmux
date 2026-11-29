@@ -377,7 +377,8 @@ def route(event: dict, callees: dict, files: list[str] | None,
                          f"${SAME_HEAD_RERUN_VAR}=0 runs it)")
             continue
         gates, gate_reason = landing_gates(config, files) if landing_affected else ([], "")
-        if (name == IOS_VERDICT_CALLEE and head_tier.land_affected((tier, tier_reason)) and ios_verdict_on()
+        if (name == IOS_VERDICT_CALLEE and (head_tier.land_affected((tier, tier_reason))
+                                             or head_tier.land_ask_held((tier, tier_reason))) and ios_verdict_on()
                 and ios_touched(files)):
             # A landing head on the affected tier starts no full-tier job, so without this nothing iOS compiles
             # before the merge and the base breaks for the iOS developer an hour later (IOS_VERDICT_CALLEE).
