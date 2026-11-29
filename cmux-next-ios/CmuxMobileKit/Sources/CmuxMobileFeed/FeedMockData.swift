@@ -15,8 +15,8 @@ extension FeedStore {
                  workspaceTitle: "cmux.com", markdown: markdown, quote: quote, createdAt: now.addingTimeInterval(-ago))
     }
 
-    /// A second Claude chat (the `ws-ios` workspace's agent tab): a run of events from one busy chat
-    /// (the `feed-closed-*` demos close its tab).
+    /// A second Claude chat (the `ws-ios` workspace's agent tab): its run of events in a row is the
+    /// Feed's stack of one busy chat.
     static func claudeIOS(_ id: String, _ kind: FeedItem.Kind, _ markdown: String, quote: FeedItem.Quote?, ago: TimeInterval, now: Date) -> FeedItem {
         FeedItem(id: id, kind: kind, workspaceID: "ws-ios", tabID: "t-ios-claude", agentName: "Claude", harness: "claude",
                  workspaceTitle: "cmux-next-ios", markdown: markdown, quote: quote, createdAt: now.addingTimeInterval(-ago))
@@ -92,7 +92,7 @@ extension FeedStore {
 
             I added `BackoffTests` covering the cap and the jitter bounds.
             """, quote: .init("why does reconnect hammer the relay after sleep?"), ago: 900, now: now),
-            // Four events in a row from one chat, newest first.
+            // Four events in a row from one chat, newest first: the Feed folds the three older ones.
             claudeIOS("f-run-4", .finished, """
             **Finished:** the workspaces list is redesigned. Rows show the agent's status and the branch, and the list keeps its place when a workspace changes.
             """, quote: .init("Redesign the workspaces list"), ago: 960, now: now),
