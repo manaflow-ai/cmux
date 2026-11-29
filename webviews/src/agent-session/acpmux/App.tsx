@@ -52,10 +52,12 @@ import { pendingMessagesRow, searchablePendingRows, withWaitingRows } from "./co
 import { type QueuedMessageActionsValue } from "./conversation/QueuedMessageCard";
 import { AcpmuxDirectClient, type HarnessBlock, isTrustRefusal, type WarmedChat } from "./direct";
 import { watchRestoredTail } from "./restoredTail";
+import { useHeldFork } from "./forkHold";
 import { drawsCopy } from "./conversation/turnEndFold";
 import {
   authBlocksSend,
   authText,
+  composerAuthQuery,
   isAuthPreflightPending,
   sessionLogin,
   useRouteAuthSwitch,
@@ -347,6 +349,7 @@ import { settleTrayExit } from "./subagents/trayMotionModel";
 import { useStopPresence } from "./composer/turnPresence";
 import { configureWorkflowCardOpen, configureWorkflowCardSideTab } from "./summary/workflowCardModel";
 import {
+  chatHatShows,
   type DoneLineCache,
   finishedTrayItems,
   type TrayItem,
@@ -2105,16 +2108,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const authObservation = (snapshot.isWorking ? 1 : 0) + (connected ? 2 : 0);
   // Before the first prompt there is no session id, so ask acpmux about the exact harness the
   // composer displays. An unknown target answer stays unknown; it must never become a sign-in card.
-  const authQuery = snapshot.sessionId
-    ? { sessionId: snapshot.sessionId }
-    : healthHarness && agentLocal
-      ? {
-          target: {
-            harness: healthHarness,
-            ...(snapshot.summary?.cwd?.startsWith("/") ? { cwd: snapshot.summary.cwd } : {}),
-          },
-        }
-      : undefined;
+  // A started chat whose next message runs on another harness (a held pick the send forks onto, a
+  // switch waiting for the next prompt) asks about that harness: the chat it leaves, signed out or
+  // not, never holds the send that leaves it (cmux#65995).
+  const heldForkPick = useHeldFork(snapshot.sessionId);
+  const waitingSwitch = switchView.intent && !switchView.intent.shown ? switchView.intent.harness : undefined;
+  const authQuery = composerAuthQuery({
+    ...(snapshot.sessionId ? { sessionId: snapshot.sessionId } : {}),
+    ...(healthHarness ? { harness: healthHarness } : {}),
+    ...((heldForkPick?.harness ?? waitingSwitch) ? { next: heldForkPick?.harness ?? waitingSwitch } : {}),
+    ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
+    local: agentLocal,
+  });
   const {
     auth: sessionAuth,
     pending: authPending,
@@ -6753,7 +6758,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudTypeWoke.current = undefined;
     setCloudTypeWaking(false);
   }, [cloudWakeChat]);
-  const hasTray = !quick && !freshView && (trayList.length > 0 || trayFinished.length > 0);
+  const hasTray = chatHatShows({
+    quick,
+    freshView,
+    subagent: shownSubagentId,
+    running: trayList.length,
+    finished: trayFinished.length,
+  });
   // The tray's motion (subagents/trayMotion.tsx): the chat on screen as of this render, which the
   // tray reads as it goes (it plays its exit only while its own chat still shows), and the chat that
   // last rendered without one (a tray that appears in it eases in; one a chat opens with is there).
@@ -6765,10 +6776,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const trayEnters = shownSessionId !== undefined && trayAbsentIn.current === shownSessionId;
   // Absence counts only once the chat's own rows are read: a partial snapshot during a slow switch
   // would make a tray it already had look new.
-  if (!hasTray && snapshot.chatRead === true) trayAbsentIn.current = shownSessionId;
-  // A chat switch, or the tray moving to another placement (another host), is not the tray leaving:
-  // its kept copy goes before the frame paints.
-  useLayoutEffect(() => settleTrayExit(), [shownSessionId, trayPlacement]);
+  // A subagent shown in place hides the chat's hat without its work ending: it counts as no absence.
+  if (!hasTray && snapshot.chatRead === true && shownSubagentId === undefined) trayAbsentIn.current = shownSessionId;
+  // A chat switch, a subagent shown in place or back, or the tray moving to another placement
+  // (another host), is not the tray leaving: its kept copy goes before the frame paints.
+  useLayoutEffect(() => settleTrayExit(), [shownSessionId, shownSubagentId, trayPlacement]);
   const trayNode = hasTray ? (
     <BackgroundTaskOutputContext.Provider value={backgroundTaskOutput}>
       <SubagentClockContext.Provider value={snapshot.clockOffsetMs ?? 0}>

@@ -94,6 +94,9 @@ mod fanout;
 #[cfg(test)]
 #[path = "fanout_encode_tests.rs"]
 mod fanout_encode_tests;
+#[cfg(test)]
+#[path = "fanout_row_tests.rs"]
+mod fanout_row_tests;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
 #[path = "fanout_interest_tests.rs"]
@@ -147,6 +150,8 @@ pub(crate) mod machine_enroll;
 mod machine_files_relay;
 pub(crate) mod machine_health;
 mod machine_join_ssh;
+mod machine_ports_relay;
+mod machine_relays;
 #[cfg(feature = "hub-carrier")]
 mod machine_routes;
 mod machine_tunnel;
