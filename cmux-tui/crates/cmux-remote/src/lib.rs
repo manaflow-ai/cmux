@@ -27,6 +27,8 @@ mod mux_lanes;
 pub mod observability;
 mod owner_lock;
 mod per_lane;
+pub mod phase_timing;
+mod port_holder;
 pub mod provider;
 pub mod resume_hold;
 pub mod resume_pipe;
@@ -37,12 +39,14 @@ pub mod service;
 pub mod services;
 pub mod session;
 mod ssh_args;
+pub mod switch_duplicate;
 pub use ssh_artifacts::{
     LinuxPin, PinnedPayload, SSH_PAYLOAD_DOWNLOAD_CAPABILITY,
     SSH_PAYLOAD_MACOS_FROM_CLIENT_CAPABILITY, pinned_linux_payload, pinned_linux_pin,
 };
 mod ssh_artifacts;
 pub mod ssh_bootstrap;
+pub mod ssh_control;
 mod ssh_payload_proxy;
 #[cfg(unix)]
 pub mod unix_socket;

@@ -8,13 +8,13 @@
 //! count after the write is taken as seen, and `ClipboardSync` skips a text both sides
 //! already have.
 //!
-//! macOS: NSPasteboard (mac/pasteboard.rs). X11 has no change count: a clipboard there is
-//! a selection the owner serves on request (ICCCM), so it needs an owner window and an
-//! XFixes selection watch; not done yet, and an X11 host does not offer the cap. Windows
-//! has no `serve` session yet (windows_host.rs), so it offers nothing either.
+//! macOS: NSPasteboard (mac/pasteboard.rs). Linux: the session's X display (x11_clipboard.rs:
+//! an owner window serves CLIPBOARD and PRIMARY, an XFixes watch counts other apps' copies).
+//! A Wayland session without XWayland has no X display, so it offers nothing. Windows has no
+//! `serve` session yet (windows_host.rs), so it offers nothing either.
 
-// Off macOS no real pasteboard constructs a channel; the tests' fake one does.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// Off macOS and Linux no real pasteboard constructs a channel; the tests' fake one does.
+#![cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 
 use cmux_rd_proto::clipboard::{ClipboardPart, ClipboardSync, Offer, MAX_CLIPBOARD_TEXT};
 use cmux_rd_proto::control::Control;
@@ -42,41 +42,59 @@ pub trait Pasteboard {
     fn write_text(&mut self, text: &str) -> Result<(), String>;
 }
 
-/// Whether this host offers `clipboard.text`: only when the person sharing turned clipboard
-/// sync on for this session (`serve`'s setup `"clipboard": true`; `host` never offers it), and
-/// only where the host has a clipboard it can watch (macOS). Off by default: a new way for
-/// the shared machine's clipboard to leave it is opt-in until a person decides otherwise.
-/// With `link` only, as its one caller (`serve`).
+/// Whether this host offers `clipboard.text`: only when the app that approved the session
+/// asked for it (`serve`'s setup `"clipboard": true`, which the app and `linux-host` send for
+/// every session that holds control: Leo, 2026-11-29, "the clipboard was not shared to the
+/// screen sharing thing"; `host` never offers it), and only where the host has a clipboard it
+/// can watch (macOS, an X display). With `link` only, as its one caller (`serve`).
 #[cfg(feature = "link")]
-pub fn offered(opted_in: bool) -> bool {
-    opted_in && available()
+pub fn offered(asked: bool, display: &str) -> bool {
+    asked && available(display)
 }
 
 #[cfg(feature = "link")]
-fn available() -> bool {
+fn available(display: &str) -> bool {
     #[cfg(target_os = "macos")]
     {
+        let _ = display;
         crate::mac::pasteboard::available()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
+        crate::x11_clipboard::available(display)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = display;
         false
     }
 }
 
-/// The session's clipboard channel when the viewer and this host both listed the cap.
-pub fn open(negotiated_caps: &[String], now_us: u64) -> Option<ClipboardChannel> {
+/// The session's clipboard channel when the viewer and this host both listed the cap;
+/// `display` is the session's (Linux: its X display).
+pub fn open(negotiated_caps: &[String], display: &str, now_us: u64) -> Option<ClipboardChannel> {
     if !negotiated_caps.iter().any(|c| c == cmux_rd_core::service::caps::CLIPBOARD_TEXT) {
         return None;
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = display;
         let board = crate::mac::pasteboard::MacPasteboard::open()?;
         Some(ClipboardChannel::new(Box::new(board), now_us))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
-        let _ = now_us;
+        match crate::x11_clipboard::X11Clipboard::open(display) {
+            Ok(board) => Some(ClipboardChannel::new(Box::new(board), now_us)),
+            Err(e) => {
+                eprintln!("cmux-rd host: no clipboard on {display}: {e}");
+                None
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (display, now_us);
         None
     }
 }
@@ -212,149 +230,5 @@ impl ClipboardChannel {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    /// A pasteboard in memory: the test changes it as another app would.
-    #[derive(Default)]
-    struct Fake {
-        count: i64,
-        text: Option<String>,
-        reads: usize,
-        writes: Vec<String>,
-    }
-
-    #[derive(Clone, Default)]
-    struct Shared(Rc<RefCell<Fake>>);
-
-    impl Shared {
-        fn copy(&self, text: &str) {
-            let mut f = self.0.borrow_mut();
-            f.count += 1;
-            f.text = Some(text.to_owned());
-        }
-    }
-
-    impl Pasteboard for Shared {
-        fn change_count(&mut self) -> i64 {
-            self.0.borrow().count
-        }
-        fn read_text(&mut self, max: usize) -> TextRead {
-            let mut f = self.0.borrow_mut();
-            f.reads += 1;
-            match &f.text {
-                None => TextRead::None,
-                Some(t) if t.len() > max => TextRead::TooLarge(t.len()),
-                Some(t) => TextRead::Text(t.clone()),
-            }
-        }
-        fn write_text(&mut self, text: &str) -> Result<(), String> {
-            let mut f = self.0.borrow_mut();
-            f.count += 1;
-            f.text = Some(text.to_owned());
-            f.writes.push(text.to_owned());
-            Ok(())
-        }
-    }
-
-    fn part(seq: u64, text: &str) -> ClipboardPart {
-        ClipboardPart { seq, text: text.into(), offset: None, total: None }
-    }
-
-    fn sent_text(c: Option<Control>) -> Option<String> {
-        c.and_then(Control::into_clipboard_part).map(|p| p.text)
-    }
-
-    #[cfg(feature = "link")]
-    #[test]
-    fn the_cap_is_never_offered_unless_the_person_sharing_turned_it_on() {
-        assert!(!offered(false));
-        // Off macOS there is no clipboard to watch, opt-in or not.
-        if !cfg!(target_os = "macos") {
-            assert!(!offered(true));
-        }
-    }
-
-    #[test]
-    fn a_view_session_never_applies_the_viewers_clipboard() {
-        let board = Shared::default();
-        let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
-        assert_eq!(ch.on_part(part(1, "secret"), false), Received::Refused("view"));
-        assert!(board.0.borrow().writes.is_empty());
-        assert_eq!(ch.counters().view_refused, 1);
-        assert_eq!(ch.on_part(part(2, "ok"), true), Received::Applied(2));
-        assert_eq!(board.0.borrow().writes, vec!["ok".to_owned()]);
-    }
-
-    #[test]
-    fn the_session_log_names_refusals_and_says_nothing_without_them() {
-        let board = Shared::default();
-        let mut ch = ClipboardChannel::new(Box::new(board), 0);
-        assert_eq!(ch.counters().log_line(), None);
-        ch.on_part(part(1, "secret"), false);
-        let line = ch.counters().log_line().expect("a refusal is logged");
-        assert!(line.contains("1 refused in view"), "{line}");
-    }
-
-    #[test]
-    fn a_view_session_never_reads_or_sends_the_hosts_clipboard() {
-        let board = Shared::default();
-        let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
-        board.copy("host secret");
-        for t in 0..10 {
-            assert!(ch.poll(t * POLL_INTERVAL_US, false).is_none());
-        }
-        assert_eq!(board.0.borrow().reads, 0);
-        assert_eq!(ch.next_deadline_us(false), None);
-        // Control comes back: the change made in view is not sent later.
-        assert!(ch.poll(11 * POLL_INTERVAL_US, true).is_none());
-        assert_eq!(board.0.borrow().reads, 0);
-    }
-
-    #[test]
-    fn a_host_change_goes_out_once_at_the_poll_rate() {
-        let board = Shared::default();
-        board.copy("before the session");
-        let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
-        // What the clipboard held at the start is not sent.
-        assert!(ch.poll(POLL_INTERVAL_US, true).is_none());
-        board.copy("copied on the host");
-        // Not before the next poll.
-        assert!(ch.poll(POLL_INTERVAL_US + 1, true).is_none());
-        assert_eq!(ch.next_deadline_us(true), Some(2 * POLL_INTERVAL_US));
-        assert_eq!(
-            sent_text(ch.poll(2 * POLL_INTERVAL_US, true)).as_deref(),
-            Some("copied on the host")
-        );
-        assert!(ch.poll(3 * POLL_INTERVAL_US, true).is_none());
-        assert_eq!(board.0.borrow().reads, 1);
-    }
-
-    #[test]
-    fn the_viewers_text_is_not_echoed_back() {
-        let board = Shared::default();
-        let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
-        assert_eq!(ch.on_part(part(1, "from viewer"), true), Received::Applied(1));
-        for t in 1..5 {
-            assert!(ch.poll(t * POLL_INTERVAL_US, true).is_none());
-        }
-        // Another app copies the same text again (a new change count): still not sent,
-        // the viewer has it.
-        board.copy("from viewer");
-        assert!(ch.poll(6 * POLL_INTERVAL_US, true).is_none());
-        // A different text is.
-        board.copy("new on host");
-        assert_eq!(sent_text(ch.poll(7 * POLL_INTERVAL_US, true)).as_deref(), Some("new on host"));
-    }
-
-    #[test]
-    fn a_host_text_over_the_bound_is_counted_not_sent() {
-        let board = Shared::default();
-        let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
-        board.copy(&"x".repeat(MAX_CLIPBOARD_TEXT + 1));
-        assert!(ch.poll(POLL_INTERVAL_US, true).is_none());
-        assert_eq!(ch.counters().local_too_large, 1);
-    }
-}
+#[path = "clipboard_tests.rs"]
+mod tests;

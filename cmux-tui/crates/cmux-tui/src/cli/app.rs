@@ -17,6 +17,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use cmux_json::JsonSet as _;
 use serde_json::{Map, Value, json};
 
 use super::{GlobalArgs, OutputMode, UsageError};
@@ -34,6 +35,7 @@ pub(super) use run::{
 mod agent_open;
 mod batch;
 mod call;
+mod chat_memory;
 mod chat_perf;
 mod classic;
 mod events;
@@ -44,10 +46,13 @@ mod join;
 mod keybinding;
 mod launch_times;
 mod live;
+mod mac_screen_replay;
+mod machine_ports;
 mod nightly;
 mod open;
 mod open_link;
 mod page;
+mod phone;
 mod published;
 mod record;
 mod renderers;
@@ -59,9 +64,11 @@ mod space;
 mod try_cmd;
 mod version;
 pub(super) mod wait;
+mod web_cas;
 mod web_pieces;
 pub(super) use try_cmd::cu_upgrade;
 pub(crate) use try_cmd::spawn_daemon_updates;
+pub(super) use web_cas::USAGE as WEB_CAS_USAGE;
 pub(super) use web_pieces::USAGE as WEB_PIECES_USAGE;
 
 /// Scopes that belong to the app, whatever follows.
@@ -98,6 +105,10 @@ pub(super) const REMOTE_VIEWS_METHOD: &str = "remote_view.state";
 /// The app method `cmux app mac-screens` reads; the app registers it in every
 /// build (MacScreenPages.releaseMethods, whose test reads this line).
 pub(super) const MAC_SCREENS_METHOD: &str = "mac_screen.state";
+/// The app method `cmux app hangs` reads: the main thread's stall counts (over 100 and 250 ms),
+/// longest stall, busy share and newest stalls by top frame names. The app registers it in every
+/// build (AppHangsControl.method, whose test reads this line); it is read-only and clears nothing.
+pub(super) const APP_HANGS_METHOD: &str = "app.hangs";
 /// The app method `cmux app clicks` reads; the app registers it in every build
 /// (ClickTrace.controlMethod, whose test reads this line).
 pub(super) const CLICKS_METHOD: &str = "input.clicks";
@@ -193,6 +204,12 @@ pub(super) enum AppCommand {
         params: Value,
         out: Option<String>,
     },
+    /// `browser tab_…@phone <verb>`: a page verb on the tab the iPhone shows
+    /// in its own web view, through this Mac's link host (app/phone.rs).
+    Phone {
+        device: Option<String>,
+        then: Box<AppCommand>,
+    },
     /// `app renderers`: `renderers.list`, joined into one row per renderer pid (app/renderers.rs).
     Renderers {
         params: Value,
@@ -206,6 +223,18 @@ pub(super) enum AppCommand {
     ChatPerf {
         params: Value,
         seconds: u64,
+    },
+    /// `app mac-screen-replay`: `mac_screen.replay`, then `mac_screen.state` until the replay's
+    /// pane has presented its frames (app/mac_screen_replay.rs).
+    MacScreenReplay(mac_screen_replay::Replay),
+    /// `app chat memory`: `agent.chat.memory` pids, read here (app/chat_memory.rs).
+    ChatMemory {
+        empty: Value,
+    },
+    /// `app chat perf --page-source`: `agent.chat.perf {"page_source": true}`, how the chat pages
+    /// made since launch got their page; no tab, no capture (app/chat_perf.rs).
+    ChatPageSource {
+        params: Value,
     },
     /// Local settings completion/schema/validation (`app/settings.rs`).
     Settings(settings::Command),
@@ -233,9 +262,13 @@ pub(super) enum AppCommand {
     Record(record::Request),
     /// `cmux app health`: chat, model picker and terminal checks (cli/app/health.rs).
     Health(health::Command),
+    /// `cmux machine NAME ports`: another machine's listening ports (app/machine_ports.rs).
+    MachinePorts(machine_ports::Command),
     /// `cmux app web-pieces check|status`: what each web piece of a web update serves, from the
     /// signed switch file (app/web_pieces.rs).
     WebPieces(web_pieces::Command),
+    /// `cmux app web-cas fetch`: a web update by cas/1 Range GETs (app/web_cas.rs).
+    WebCas(web_cas::Command),
 }
 
 /// Whether `args` (after the global options) is the classic `cmux identify`,
@@ -254,6 +287,12 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
             timeout: Some(READ_TIMEOUT),
             pick: None,
         }));
+    }
+    if scope == "browser"
+        && let [_, target, phone_args @ ..] = args
+        && let Some(command) = phone::parse(target, phone_args)
+    {
+        return command.map(Some);
     }
     if scope == "browser"
         && let Some(target) = args.get(1)
@@ -282,6 +321,9 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         "nightly" => return nightly::parse(tail).map(|command| Some(AppCommand::Nightly(command))),
         "live" => return live::parse(tail).map(|command| Some(AppCommand::Live(command))),
         _ => {}
+    }
+    if let Some(command) = machine_ports::parse(args) {
+        return command.map(Some);
     }
     if !APP_SCOPES.contains(&scope.as_str()) {
         return Ok(None);
@@ -345,6 +387,9 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("app", _) if published::owns(rest) => {
             AppCommand::Published(published::parse(rest).map_err(UsageError::new)?)
         }
+        ("app", Some(verb @ ("versions" | "use"))) => {
+            AppCommand::Nightly(nightly::parse_app(verb, rest.get(1..).unwrap_or_default())?)
+        }
         ("app", Some("ping")) => call("system.ping", json!({})),
         ("app", Some("identify")) => call("system.identify", json!({})),
         ("app", Some("capabilities")) => call("system.capabilities", json!({})),
@@ -352,8 +397,15 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("app", Some("launch-times")) => launch_times::parse(rest)?,
         ("app", Some("health")) => health::parse(rest)?,
         ("app", Some("web-pieces")) => web_pieces::parse(rest)?,
+        ("app", Some("web-cas")) => web_cas::parse(rest)?,
         ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "perf") => {
             chat_perf::parse(rest)?
+        }
+        // A recorded screen share played through a Screen Sharing tab with no host peer
+        // (`mac_screen.replay`, every build), then its Decode and Present once presented.
+        ("app", Some("mac-screen-replay")) => mac_screen_replay::parse(rest)?,
+        ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "memory") => {
+            chat_memory::parse(rest)?
         }
         // The Cloud desktop tabs (`remote_view.state`, every build): per tab its
         // viewer, whether it is connected and who has control; never a credential
@@ -378,6 +430,17 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
                 params.insert("tab".into(), json!(tab));
             }
             call(MAC_SCREENS_METHOD, Value::Object(params))
+        }
+        // The main thread's stalls (`app.hangs`, every build): counts over 100 and 250 ms,
+        // the longest, the main thread's busy share and the newest stalls' top frame names.
+        // Read-only; it clears nothing.
+        ("app", Some("hangs")) => {
+            let options = Options::parse(rest.get(1..).unwrap_or_default(), &["limit"], &[])?;
+            let mut params = Map::new();
+            if let Some(limit) = options.value("limit") {
+                params.insert("limit".into(), json!(parse_limit(limit, "app")?));
+            }
+            call(APP_HANGS_METHOD, Value::Object(params))
         }
         // Where the person's last presses went (`input.clicks`, every build): per press
         // the window it reached, whether the overlay or a divider catcher took or
@@ -715,7 +778,12 @@ pub(super) fn run_action(
             return Err(UsageError::new(messages.unexpected_argument.replace("{value}", flag)));
         };
         match name {
-            "wait" | "no-wait" | "interactive" => {
+            "wait" | "no-wait" | "interactive" | "join-only" => {
+                if name == "join-only" {
+                    params.insert("join_only".into(), json!(true));
+                    index += 1;
+                    continue;
+                }
                 let key = if name == "interactive" { "interactive" } else { "wait" };
                 params.insert(key.into(), json!(name != "no-wait"));
                 index += 1;
@@ -919,10 +987,37 @@ pub(super) fn run_cli_action(global: &GlobalArgs, name: &str, args: &[String]) -
         }
         Err(_) => return None,
     };
+    let terminal = {
+        use std::io::IsTerminal as _;
+        std::io::stderr().is_terminal()
+    };
+    if let Some(notice) = person_wait_notice(name, &command, terminal) {
+        eprintln!("{notice}");
+    }
     match call(global, &mut stream, command) {
         Ran::Done(code) => Some(code),
         Ran::NoSuchCliAction { .. } => None,
     }
+}
+
+/// The line a terminal sees while a run waits for the person's answer in the
+/// app (`apps install` shows the App Store's consent card and commits only on
+/// its click): without it the command sat silent for up to 200 s and read as a
+/// hang (ask-b6bc62ad66). `None` off a terminal (a caller that pipes stderr,
+/// like `cmux setup install`, says it itself) or for a run that does not wait
+/// for a person.
+pub(super) fn person_wait_notice(
+    name: &str,
+    command: &AppCommand,
+    terminal: bool,
+) -> Option<String> {
+    let AppCommand::Call { timeout: Some(timeout), .. } = command else { return None };
+    (terminal && PERSON_ACTIONS.contains(&name) && *timeout == PERSON_RUN_TIMEOUT).then(|| {
+        format!(
+            "Waiting for you in cmux: confirm or decline `{name}` on its card there (up to {} s).",
+            PERSON_RUN_TIMEOUT.as_secs() - 10
+        )
+    })
 }
 
 enum Ran {
@@ -957,7 +1052,12 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
         // Its own connections, one per capture in flight.
         AppCommand::Record(request) => return Ran::Done(record::run(global, request.clone())),
         AppCommand::Health(command) => return Ran::Done(health::run(global, command)),
+        AppCommand::MachinePorts(command) => return Ran::Done(machine_ports::run(global, command)),
         AppCommand::WebPieces(command) => return Ran::Done(web_pieces::run(global, command)),
+        AppCommand::Phone { device, then } => {
+            return Ran::Done(phone::run(global, device.as_deref(), then));
+        }
+        AppCommand::WebCas(command) => return Ran::Done(web_cas::run(global, command)),
         _ => {}
     }
     let mut stream = match connect_command(global) {
@@ -1095,6 +1195,15 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::ChatPerf { params, seconds } => {
             return Ran::Done(chat_perf::run(global, stream, params, seconds));
         }
+        AppCommand::MacScreenReplay(replay) => {
+            return Ran::Done(mac_screen_replay::run(global, stream, replay));
+        }
+        AppCommand::ChatMemory { empty } => {
+            return Ran::Done(chat_memory::run(global, stream, &empty));
+        }
+        AppCommand::ChatPageSource { params } => {
+            return Ran::Done(chat_perf::run_page_source(global, stream, params));
+        }
         AppCommand::Record(request) => return Ran::Done(record::run(global, request)),
         AppCommand::Settings(command) => return Ran::Done(command.run(global)),
         AppCommand::Right { params, then } => return right::run(global, stream, params, *then),
@@ -1110,7 +1219,14 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::Published(parsed) => return Ran::Done(published::run(global, &parsed)),
         AppCommand::LaunchTimes(command) => return Ran::Done(launch_times::run(global, &command)),
         AppCommand::Health(command) => return Ran::Done(health::run(global, &command)),
+        AppCommand::MachinePorts(command) => {
+            return Ran::Done(machine_ports::run(global, &command));
+        }
         AppCommand::WebPieces(command) => return Ran::Done(web_pieces::run(global, &command)),
+        AppCommand::Phone { device, then } => {
+            return Ran::Done(phone::run(global, device.as_deref(), &then));
+        }
+        AppCommand::WebCas(command) => return Ran::Done(web_cas::run(global, &command)),
         AppCommand::Open { requests, stop_on_failure } => {
             let mut status = 0;
             for request in requests {
@@ -1177,6 +1293,12 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
     {
         eprintln!("{note}");
     }
+    // `tab new-mac-screen` answers with the tab it opened: the Screen Sharing tabs before the run,
+    // so the new one is the one that was not there (mac_screen_view).
+    let mac_screens_before = super::mac_screen_view::opens_tab(method, &params)
+        .then(|| super::mac_screen_view::request_state(stream, None).ok())
+        .flatten()
+        .map(|state| super::mac_screen_view::keys(&state));
     let response = match wait::request(global, stream, method, &params, timeout)
         .and_then(|response| join_change(global, stream, method, &params, timeout, response))
     {
@@ -1197,6 +1319,14 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 None => None,
             }
             .unwrap_or(result);
+            let mut value = value;
+            if let Some(before) = &mac_screens_before
+                && let Ok(after) = super::mac_screen_view::request_state(stream, None)
+            {
+                let device = params.pointer("/args/device").and_then(Value::as_str);
+                let row = super::mac_screen_view::opened_row(before, &after, device);
+                super::mac_screen_view::with_opened(&mut value, row);
+            }
             warn_unstable_handles(method, &value, global.output);
             open_created(global, stream, &params, &value);
             if global.output == OutputMode::Human
@@ -1275,7 +1405,7 @@ fn join_change(
 }
 
 /// After a person's `cloud new-machine` (`cmux machine new`) made a machine, the app opens it
-/// (`cloud open-machine`): a workspace on the machine is shown, so the window's new-terminal
+/// (`cloud new-terminal-on-machine`): a workspace on the machine is shown, so the window's new-terminal
 /// button opens there (Leo, 2026-11-06: "the terminal I open on the top right button works thru
 /// that machine"). A JSON or quiet run (a script, an agent) leaves the window as it was, and so
 /// does a machine still starting. A failed open is a note: the machine is made either way.
@@ -1294,11 +1424,13 @@ fn open_created(global: &GlobalArgs, stream: &mut UnixStream, params: &Value, va
     }
 }
 
-/// [`open_created`]'s `cloud open-machine` run. `--focus`: a CLI run changes the window only
-/// when it asks to (the app's `allowsViewChange`).
+/// [`open_created`]'s `cloud new-terminal-on-machine` run: a new machine has no workspace yet,
+/// so this opens its first one. Not `cloud open-machine`, which is the app's own (GUI-only, no
+/// CLI verb: the CLI's run of it failed with "No CLI command"). `--focus`: a CLI run changes
+/// the window only when it asks to (the app's `allowsViewChange`).
 fn open_created_command(target: String) -> Result<AppCommand, UsageError> {
     let args = ["--target".to_owned(), target, "--focus".to_owned()];
-    run_action("cloud open-machine", &args, ActionName::Cli)
+    run_action("cloud new-terminal-on-machine", &args, ActionName::Cli)
 }
 
 /// The machine a person's `cloud new-machine` made, for [`open_created`]; `None` otherwise.
@@ -1524,9 +1656,18 @@ fn with_read_barrier(method: &str, mut params: Value) -> Value {
 /// inside the app's 2 s deadline; on a loaded app (2026-11-02, a Cloud
 /// `start-session` waiting on the person) it timed out `action describe` and
 /// `agents dialog list` ("timed out: identify (no reply within 2.0
-/// seconds)"), and the CLI's one retry doubled the wait.
-const NO_DAEMON_STATE: [&str; 5] =
-    ["system.ping", "system.capabilities", "action.list", "action.describe", "feed.list"];
+/// seconds)"), and the CLI's one retry doubled the wait. `agent.acpmux` names
+/// the app's acpmux socket from its bundle and environment: `cmux agents chat
+/// new` asks it before every start, and on a loaded Mac its barrier held a new
+/// chat for seconds before acpmux was asked to create it (cmux#59876).
+const NO_DAEMON_STATE: [&str; 6] = [
+    "system.ping",
+    "system.capabilities",
+    "action.list",
+    "action.describe",
+    "feed.list",
+    "agent.acpmux",
+];
 
 /// The app methods that place a new tab or report where the caller is: the
 /// app opens an agent's tabs in the column right of its chat
@@ -1559,9 +1700,9 @@ pub(super) fn caller_from(env: impl Fn(&str) -> Option<String>) -> Option<Value>
     if let Some(session) = set("CMUX_AGENT_SESSION") {
         let mut caller = json!({ "agent_session": session });
         if home_chat {
-            caller["home_chat"] = json!(true);
+            caller.set("home_chat", json!(true));
         } else if let Some(workspace) = set("CMUX_WORKSPACE_ID") {
-            caller["workspace"] = json!(workspace);
+            caller.set("workspace", json!(workspace));
         }
         return Some(caller);
     }

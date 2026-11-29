@@ -10,6 +10,14 @@
 // composer's right-click). "both" (text and row, which showed each attachment twice) reads as "strip".
 // It is only a look: a draft's text, its attachment marks and their order are the same in every
 // view, so switching never changes what is sent. Anything else reads as "strip".
+// One value, three writers, no precedence: Settings' Attachment View, the composer's right-click
+// (composer/attachmentViewMenu.ts) and a sent prompt's right-click (Swift AgentPaneContextMenu
+// `attachmentViewRows`, `chat.menu.attachmentView`) each write `agentPane.attachmentView`, so the
+// last pick wins and every composer, New Tab and every sent message follow it at once. No view
+// keeps one per message. Each view puts an attachment in one place (Leo, 2026-11-27: inline was
+// showing "inline + top bar"): "inline", in the text where it was placed, and one with no recorded
+// place at the end of its message, never in a row over it; "strip", in the row over the text and
+// never in it. A message of attachments alone draws them alone in either.
 // `agentPane.composerVimKeys` (`composerVimKeys`) is off by default: on, the chat's prompt takes the minimal
 // modal vim of composer/vimKeys.ts (Esc for normal mode); off, the composer never reads those keys.
 // `agentPane.scrollToBottomOnSend` is on by default and preserves the existing send-to-latest
@@ -27,9 +35,6 @@
 // AgentPaneTunables.harnessSwitchInStartedChat, off by default; no cmux.json key): off, a chat with
 // a message keeps its harness and its model menu lists that harness's models alone (ComposerPickers).
 // `showMachineLoadWarnings` is the user setting for the Computer menu's cached host-health detail.
-// `showOverloadNotice` is `developerTools.overloadNotice` (Settings > Advanced > Developer Tools), off by
-// default (https://github.com/manaflow-ai/cmux/issues/56156): off, the chat never asks acpmux whether this
-// Mac is overloaded and never draws OverloadNotice.tsx's banner; only the host's `true` turns it on.
 // `composerRing` is `agentPane.composerRing` ("context" by default): what the ring at the end of the
 // quiet row shows, the chat's context window or the account's plan usage limits (5-hour, weekly;
 // PlanUsageCard.tsx), picked from the ring's right-click (Leo 2026-11-04: "i guess we can turn that
@@ -48,6 +53,8 @@
 // `emptyChatComposerPosition` is `agentPane.emptyChatComposerPosition` ("bottom" by default): "center"
 // sits a chat's composer in the middle of the pane until its first message (styles.css,
 // [data-empty-chat-composer="center"]). Anything else reads as "bottom".
+// `composerPlaceholder` is `agentPane.composerPlaceholder` ("" by default): the idle prompt's text in
+// every chat; empty keeps cmux's own. A profile sets its reference app's (examples/looks/t3code).
 // `followUpMode` is `agentPane.followUpMode` ("steer" by default): what Return and Send do with a
 // message sent while an agent that steers is mid-turn, "steer" it into the turn or "queue" it for after
 // (followUpMode.ts); ⌘Return does the other. Anything else reads as "steer".
@@ -90,11 +97,11 @@ export type ComposerSettings = {
   harnessPlacement: HarnessPlacement;
   harnessSwitch: boolean;
   showMachineLoadWarnings: boolean;
-  showOverloadNotice: boolean;
   newChatsIn: NewChatPlace;
   composerRing: ComposerRing;
   composerLook: ComposerLookSetting;
   emptyChatComposerPosition: EmptyChatComposerPosition;
+  composerPlaceholder: string;
   followUpMode: FollowUpMode;
   cloudEnvironments: boolean;
   cloudLeaseOnOpen: boolean;
@@ -115,11 +122,11 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   harnessPlacement: "symbols",
   harnessSwitch: false,
   showMachineLoadWarnings: true,
-  showOverloadNotice: false,
   newChatsIn: "local",
   composerRing: "context",
   composerLook: "auto",
   emptyChatComposerPosition: "bottom",
+  composerPlaceholder: "",
   followUpMode: "steer",
   cloudEnvironments: true,
   cloudLeaseOnOpen: true,
@@ -135,7 +142,6 @@ type ComposerFlag =
   | "harnessSwitch"
   | "scrollToBottomOnSend"
   | "showMachineLoadWarnings"
-  | "showOverloadNotice"
   | "cloudEnvironments"
   | "cloudLeaseOnOpen";
 
@@ -154,6 +160,7 @@ export function readComposerSettings(value: unknown): ComposerSettings {
       ? (raw.dictationSource as DictationSource)
       : "cmux",
     dictationShortcut: typeof raw.dictationShortcut === "string" ? raw.dictationShortcut : "",
+    composerPlaceholder: typeof raw.composerPlaceholder === "string" ? raw.composerPlaceholder : "",
     spellChecking: flag("spellChecking"),
     composerVimKeys: flag("composerVimKeys"),
     attachmentView,
@@ -167,7 +174,6 @@ export function readComposerSettings(value: unknown): ComposerSettings {
         : "symbols",
     harnessSwitch: flag("harnessSwitch"),
     showMachineLoadWarnings: flag("showMachineLoadWarnings"),
-    showOverloadNotice: flag("showOverloadNotice"),
     newChatsIn: raw.newChatsIn === "cloud" ? "cloud" : "local",
     composerRing: raw.composerRing === "planUsage" ? "planUsage" : "context",
     composerLook: raw.composerLook === "studio" ? "studio" : "auto",

@@ -89,11 +89,13 @@ output_areas() {
     case "$path" in
       Packages/macOS/CmuxNext/ci-target-graph.json) echo graph ;;
       */generated/strings.json) echo strings; echo webviews ;;
-      cmux-tui/bindings/*) echo sdk ;;
+      cmux-tui/bindings/* | cmux-tui/spec/api-compat.surface.json) echo sdk ;;
       # The exports read the actions area only; what is built from them follows them (built_from).
       plans/cmux-next/action-surfaces.json | plans/cmux-next/action-catalog.json | plans/cmux-next/actions.md | plans/cmux-next/links.json) echo actions ;;
       plans/cmux-next/daemon-capabilities.json) echo capabilities ;;
       schemas/settings/settings-schema.json | docs/mdm/*) echo settings ;;
+      # Grown from the settings schema by cmux-config's writer (base-autofix.sh 5c).
+      schemas/settings/published-keys.txt) echo settings ;;
       "$snapshot") echo settings; echo actions ;;
       web/data/cmux-shortcuts.generated.json) echo shortcuts; echo actions ;;
       # The docs reference pages (base-autofix.sh 1e1): the settings reference from the settings export,
@@ -103,8 +105,10 @@ output_areas() {
       # tip holds what the old one wrote.
       web/data/next-docs/settings-reference.generated.json) echo settings; echo shortcuts ;;
       web/data/next-docs/*.generated.json) echo actions; echo shortcuts ;;
-      cmux-tui/crates/cmux-app-host/generated/* | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) echo apphost; echo actions ;;
+      cmux-tui/crates/cmux-app-host/generated/* | cmux-tui/crates/cmux-app-host/schema/merged/* | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) echo apphost; echo actions ;;
       scripts/lint-namespace-types-ratchet.txt) echo ratchets ;;
+      # The undeclared-job record (base-autofix.sh 6).
+      scripts/ci/job-inputs-always.json) echo jobinputs ;;
       # The namespace lint's safe rewrites (base-autofix.sh 1f').
       Packages/*.swift | ios/cmux/*.swift) echo ratchets ;;
       clients/ts/cloud/* | cmux-tui/crates/cmux-cloud-wire/src/generated/*) echo cloud ;;
@@ -112,6 +116,8 @@ output_areas() {
       # The Cargo locks (base-autofix.sh --locks) follow every Cargo manifest (autofix-areas.sh locks); before
       # cmux-tui/*, which would claim cmux-app-ffi's lock for formatting.
       Cargo.lock | */Cargo.lock) echo locks ;;
+      # The phone's app-level API contract (base-autofix.sh 5b2); unclaimed, it would never land on a moved tip.
+      cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json | cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json) echo phoneapi ;;
       # The iPhone app's uniffi Swift bindings (base-autofix.sh 5a).
       cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/*) echo iosffi ;;
       # Undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix).
@@ -132,7 +138,7 @@ export_of() {
 # The exports a file is generated from (base-autofix.sh). The snapshot is derived again instead.
 built_from() {
   case "$1" in
-    web/data/cmux-shortcuts.generated.json | cmux-tui/crates/cmux-app-host/generated/* \
+    web/data/cmux-shortcuts.generated.json | cmux-tui/crates/cmux-app-host/generated/* | cmux-tui/crates/cmux-app-host/schema/merged/* \
       | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) echo actions ;;
     */generated/strings.json | web/data/next-docs/settings-reference.generated.json) echo settings ;;
     web/data/next-docs/*.generated.json) echo actions ;;
@@ -200,10 +206,40 @@ held=""
 # Only a hold writes it (held_exit): a run that pushed nothing for another reason (the branch kept
 # moving, a rejection, an unreadable tip) leaves it empty, so no stale list reads as a hold.
 held_exit=0
+# The names of the tests a swift_parity log reports FAILED, sorted, one per line.
+parity_failed_tests() { sed -n 's/^test \([^ ]*\) \.\.\. FAILED$/\1/p' "$1" | LC_ALL=C sort -u; }
 trap 'if [[ -n "${CMUX_BASE_AUTOFIX_HELD:-}" ]]; then if ((held_exit)); then printf "%s" "$held"; fi > "$CMUX_BASE_AUTOFIX_HELD"; fi' EXIT
 # The action catalog's swift_parity test in checkout DIR. land.sh injects its write token through
 # git's config environment. Cargo executes build scripts/tests: none may inherit publication
 # credentials. The parent retains its authentication for fetch/push; only this check runs without it.
+# Every stale Cargo.lock regenerated in the checkout at the tip (cargo-locks.py fix: `cargo update
+# --workspace`, a resolve that builds nothing) and staged. Fails, leaving the tree as it was, when the fixer
+# is missing, leaves a lock stale (`left:`), or writes anything but a Cargo.lock. Like action_parity, cargo
+# sees no publication credentials.
+remake_locks() {
+  local top out changed
+  top="$(git rev-parse --show-toplevel)"
+  [[ -f "$top/scripts/cmux-next/cargo-locks.py" ]] || {
+    echo "::warning::no scripts/cmux-next/cargo-locks.py on ${tip:0:12}; the held Cargo locks wait for the next run" >&2
+    return 1
+  }
+  out="$(
+    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+    for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
+      [[ -z "$auth_var" ]] || unset "$auth_var"
+    done
+    cd "$top" && python3 scripts/cmux-next/cargo-locks.py fix 2>&1
+  )" || true
+  printf '%s\n' "$out" | grep -E '^(fixed|left|stale|unchecked):' || true
+  changed="$(git -C "$top" diff --name-only)"
+  if grep -q '^left:' <<<"$out" || grep -vqE '(^|/)Cargo\.lock$' <<<"${changed:-Cargo.lock}"; then
+    echo "::warning::the Cargo locks could not be made again on ${tip:0:12}; they wait for the next run" >&2
+    git -C "$top" checkout --quiet -- . 2>/dev/null || true
+    return 1
+  fi
+  [[ -z "$changed" ]] || (cd "$top" && mapfile -t locks <<<"$changed" && git add -- "${locks[@]}")
+  echo "Made the Cargo locks again on ${tip:0:12}: ${changed:-none was stale there}"
+}
 action_parity() { # <dir>
   (
     unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
@@ -214,14 +250,26 @@ action_parity() { # <dir>
     cargo test --locked --manifest-path "$1/cmux-tui/Cargo.toml" -p cmux-action-catalog --test swift_parity
   )
 }
-# The same check at commit REV, in a throwaway worktree that builds into this checkout's target dir.
-action_parity_at() { # <rev>
-  local dir status=0
-  dir="$(mktemp -d)"
-  git worktree add --quiet --detach "$dir/tree" "$1" || { rm -rf "$dir"; return 0; }
-  CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(git rev-parse --show-toplevel)/cmux-tui/target}" action_parity "$dir/tree" || status=$?
-  git worktree remove --force "$dir/tree" >/dev/null 2>&1 || true
-  rm -rf "$dir"
+# The same check at commit REV (output to the log OUT, else stdout), in a second worktree at one fixed
+# path with its own target dir. The tests bake their checkout's path in (env!("CARGO_MANIFEST_DIR")),
+# and cargo's fingerprints are workspace-relative: a build of another tree into the candidate's target
+# dir left the candidate's next run reading the deleted tree's files (run 46102037292, 2026-11-28:
+# "plans/cmux-next/action-surfaces.json: No such file or directory" under /tmp/tmp.*/tree).
+parity_tip_tree="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/base-autofix-parity-tip"
+action_parity_at() { # <rev> [out]
+  local status=0 target
+  target="${CARGO_TARGET_DIR:-$(git rev-parse --show-toplevel)/cmux-tui/target}-parity-tip"
+  git worktree remove --force "$parity_tip_tree" >/dev/null 2>&1 || true
+  rm -rf "$parity_tip_tree"
+  git worktree prune
+  # An unreadable tip counts as passing, as before: the caller then refuses the push.
+  git worktree add --quiet --detach "$parity_tip_tree" "$1" >/dev/null 2>&1 || return 0
+  if [[ -n "${2:-}" ]]; then
+    CARGO_TARGET_DIR="$target" action_parity "$parity_tip_tree" > "$2" 2>&1 || status=$?
+  else
+    CARGO_TARGET_DIR="$target" action_parity "$parity_tip_tree" || status=$?
+  fi
+  git worktree remove --force "$parity_tip_tree" >/dev/null 2>&1 || true
   return "$status"
 }
 # The tip the last rejected push went onto; a rejection that did not move the branch is no race.
@@ -229,7 +277,7 @@ rejected_on=""
 # The compile gate's verdicts in this push ("pass|fail PATCH_ID" lines), and the Swift files it held this attempt.
 compile_verdicts=""
 for ((attempt = 1; attempt <= attempts; attempt++)); do
-  git fetch --quiet --no-tags "$remote" "refs/heads/$branch" || {
+  git fetch --no-recurse-submodules --quiet --no-tags "$remote" "refs/heads/$branch" || {
     echo "::error::cannot read $branch from the remote" >&2
     exit 1
   }
@@ -447,6 +495,19 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         held+="$snapshot"$'\n'
       fi
     fi
+    # The Cargo locks are made again on the tip, as the snapshot is: a lock is the manifests' resolve and
+    # nothing else, so the tip's own lock is derived there rather than held. 2026-11-29: #67155 moved
+    # cmux-rd-host to 0.2.11 and left cmux-tui/Cargo.lock stale. Run 46267761313 fixed the lock at 13:58Z,
+    # but every base push in the next half hour moved a Cargo manifest, so the moved-tip landing held
+    # the lock. The candidate then built swift_parity --locked against the tip's stale lock, which failed
+    # before naming a test, so the whole repair was refused. The base stayed red on every --locked
+    # cargo step, and the merge train's tips with it.
+    if grep -qE '(^|/)Cargo\.lock$' <<<"$held"; then
+      if remake_locks; then
+        held="$(grep -vE '(^|/)Cargo\.lock$' <<<"$held" | sed '/^$/d' || true)"
+        [[ -z "$held" ]] || held+=$'\n'
+      fi
+    fi
     if git diff --cached --quiet; then
       if [[ -n "$held" ]]; then
         held_exit=1
@@ -511,25 +572,47 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
   # Judge the final candidate, including a repair reconstructed on a moved tip. A source,
   # export or re-pin marker disagreement is never safe progress. Keep this inside the retry
   # loop: a green result for the old candidate does not cover the next one.
-  if ! action_parity "$(git rev-parse --show-toplevel)"; then
-    # A parity red the base tip already has, on a repair that writes none of the check's inputs, is
-    # not this repair's: it lands anyway. Refusing it kept a stale cmux-next-ios/rust/Cargo.lock on
-    # feat-cmux-next for 54 minutes on 2026-11-23 (run 45101521205: the lock was fixed, and the
-    # whole repair was dropped for the base's own swift_parity red).
-    # The test's own affected-reads line names its inputs; this default is that line on 2026-11-23.
-    parity_reads="$(sed -n 's#^ *// affected-reads: ##p' \
-      "$(git rev-parse --show-toplevel)/cmux-tui/crates/cmux-action-catalog/tests/swift_parity.rs" 2>/dev/null | head -1 || true)"
-    parity_reads="${parity_reads:-plans/cmux-next/action-catalog.json plans/cmux-next/action-surfaces.json Packages/macOS/CmuxNext/Sources cmux-tui/crates/cmux-action-catalog}"
-    # shellcheck disable=SC2086 # parity_reads is a list of paths
-    if git diff --quiet "$tip" HEAD -- $parity_reads cmux-tui/Cargo.lock cmux-tui/Cargo.toml \
-      && ! action_parity_at "$tip"; then
-      echo "::warning::swift_parity fails at the base tip ${tip:0:12} too, and this repair writes none of its inputs; pushing the repair anyway. The base red is its own fix."
+  # A candidate that fails only tests the tip already fails is no worse than the tip and lands.
+  parity_log="$(mktemp)"
+  if ! action_parity "$(git rev-parse --show-toplevel)" 2>&1 | tee "$parity_log"; then
+    candidate_failed="$(parity_failed_tests "$parity_log")"
+    tip_failed=""
+    if [[ -n "$candidate_failed" ]]; then
+      echo "swift_parity failed on the candidate ($(echo $candidate_failed)); checking the tip ${tip:0:12}."
+      action_parity_at "$tip" "$parity_log.tip" || true
+      tip_failed="$(parity_failed_tests "$parity_log.tip" 2>/dev/null)" || tip_failed=""
+      rm -f "$parity_log.tip"
+    fi
+    if [[ -n "$candidate_failed" ]]; then
+      new_failed="$(LC_ALL=C comm -23 <(printf '%s\n' "$candidate_failed") <(printf '%s\n' "$tip_failed") | sed '/^$/d')"
+      if [[ -n "$new_failed" ]]; then
+        echo "::error::swift_parity failed at $(git rev-parse HEAD); no automatic repair was pushed." >&2
+        echo "failing here but passing at the tip ${tip:0:12}: $(echo $new_failed)" >&2
+        echo "next: regenerate all action exports at this head and reconcile the re-pin markers in a reviewed fix, then rerun base autofix." >&2
+        rm -f "$parity_log"
+        exit 1
+      fi
+      echo "::warning::swift_parity fails at the tip ${tip:0:12} too ($(echo $tip_failed)); this repair adds no failure, so it lands. The tip's own red needs the action exports regenerated."
     else
-      echo "::error::swift_parity failed at $(git rev-parse HEAD); no automatic repair was pushed." >&2
-      echo "next: regenerate all action exports at this head and reconcile the re-pin markers in a reviewed fix, then rerun base autofix." >&2
-      exit 1
+      # Older parity runners can fail before naming tests. Preserve the existing safety rule:
+      # an unnamed failure is accepted only when the tip has the same red and this repair did
+      # not modify any input consumed by swift_parity.
+      parity_reads="$(sed -n 's#^ *// affected-reads: ##p' \
+        "$(git rev-parse --show-toplevel)/cmux-tui/crates/cmux-action-catalog/tests/swift_parity.rs" 2>/dev/null | head -1 || true)"
+      parity_reads="${parity_reads:-plans/cmux-next/action-catalog.json plans/cmux-next/action-surfaces.json Packages/macOS/CmuxNext/Sources cmux-tui/crates/cmux-action-catalog}"
+      # shellcheck disable=SC2086 # parity_reads is a list of paths
+      if git diff --quiet "$tip" HEAD -- $parity_reads cmux-tui/Cargo.lock cmux-tui/Cargo.toml \
+        && ! action_parity_at "$tip"; then
+        echo "::warning::swift_parity fails at the base tip ${tip:0:12} too, and this repair writes none of its inputs; pushing the repair anyway. The base red is its own fix."
+      else
+        echo "::error::swift_parity failed at $(git rev-parse HEAD); no automatic repair was pushed." >&2
+        echo "next: regenerate all action exports at this head and reconcile the re-pin markers in a reviewed fix, then rerun base autofix." >&2
+        rm -f "$parity_log"
+        exit 1
+      fi
     fi
   fi
+  rm -f "$parity_log"
   # A plain push: it fails rather than overwrite a commit pushed meanwhile.
   if git push --quiet "$remote" "HEAD:refs/heads/$branch"; then
     echo "Pushed $(git rev-parse --short HEAD) to $branch."
@@ -537,6 +620,9 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       echo "::error::pushed the repair without its Swift changes, which the build fleet did not pass; not pushed:" >&2
       printf '%s\n' "$compile_held" | sed 's/^/  /' >&2
       echo "next: fix the generator that wrote them (base-autofix.sh), or the base if it does not compile on its own." >&2
+      # CMUX_BASE_AUTOFIX_COMPILE_HELD names a file for them: base-autofix-land.sh fails the run for them
+      # even when it leaves the held files to the next run.
+      [[ -z "${CMUX_BASE_AUTOFIX_COMPILE_HELD:-}" ]] || printf '%s\n' "$compile_held" > "$CMUX_BASE_AUTOFIX_COMPILE_HELD"
       [[ -z "$held" ]] || held_exit=1
       exit 1
     fi

@@ -48,7 +48,6 @@
 //! secret values up to 64 KiB.
 
 use crate::panic_free::JsonFields;
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -70,35 +69,9 @@ const MAX_NAME_BYTES: usize = 128;
 /// The largest secret value a person can share.
 const MAX_SECRET_BYTES: usize = 64 * 1024;
 
-/// The requests this daemon keeps.
-#[derive(Default)]
-pub(crate) struct AccessRequests {
-    requests: Mutex<BTreeMap<String, Request>>,
-}
-
-struct Request {
-    kind: &'static str,
-    /// A file request's path on the Mac.
-    path: Option<String>,
-    /// A secret request's name.
-    name: Option<String>,
-    session: Option<String>,
-    reason: Option<String>,
-    /// The asker's capability to read a secret's value: answered to the
-    /// `access-request` call only, never listed.
-    read_token: Zeroizing<String>,
-    made: Instant,
-    /// When it was answered, and how.
-    answer: Option<(Instant, Answer)>,
-}
-
-enum Answer {
-    Delivered(String),
-    /// A secret the person shared, until its first status read takes it
-    /// (then None). Wiped from memory when taken or forgotten.
-    Secret(Option<Zeroizing<String>>),
-    Denied(Option<String>),
-}
+// The store lives below `server` (crate::access_request_store), so `Mux` names no server
+// type for it; the verbs that read and answer it stay here.
+use crate::access_request_store::{AccessRequests, Answer, Request};
 
 #[derive(Clone, Copy)]
 enum Refusal {
@@ -161,7 +134,7 @@ pub(super) fn try_handle(
     };
     let id = object.remove("id");
     // Trust first: an untrusted client gets one answer whatever it sent.
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Some(reply(writer, id, Err(Refusal::NotTrusted)));
     }
     if !mux.on_cloud_host() {
@@ -417,73 +390,5 @@ fn reply(writer: &MessageWriter, id: Option<Value>, result: Result<Value, Refusa
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn requests_past_the_old_cap_of_64_are_kept_and_listed() {
-        let requests = AccessRequests::default();
-        let now = Instant::now();
-        for index in 0..200 {
-            let mut params = Map::new();
-            params.insert("kind".into(), json!("secret"));
-            params.insert("name".into(), json!(format!("SECRET_{index}")));
-            let Ok(answer) = handle(&requests, "access-request", params, now) else {
-                panic!("request {index} refused");
-            };
-            assert!(answer["request_id"].is_string(), "{answer}");
-        }
-        let Ok(listed) = handle(&requests, "access-request-list", Map::new(), now) else {
-            panic!("list refused");
-        };
-        assert_eq!(listed["requests"].as_array().map(Vec::len), Some(200));
-    }
-
-    fn call(requests: &AccessRequests, cmd: &str, params: Value) -> Value {
-        let Value::Object(params) = params else { panic!("params") };
-        match handle(requests, cmd, params, Instant::now()) {
-            Ok(value) => value,
-            Err(refusal) => panic!("{cmd} refused: {}", refusal.code()),
-        }
-    }
-
-    #[test]
-    fn a_shared_secret_is_answered_only_to_the_read_that_brings_the_askers_token() {
-        let requests = AccessRequests::default();
-        let made = call(
-            &requests,
-            "access-request",
-            json!({"kind": "secret", "name": "NPM_TOKEN", "session": "chat-a"}),
-        );
-        let (id, token) = (made["request_id"].clone(), made["read_token"].clone());
-        assert!(token.as_str().is_some_and(|token| token.len() == 32), "{made}");
-        let listed = call(&requests, "access-request-list", json!({}));
-        assert!(!listed.to_string().contains(token.as_str().unwrap()), "{listed}");
-        call(
-            &requests,
-            "access-request-answer",
-            json!({"request_id": id, "outcome": "delivered", "value": "fake-value"}),
-        );
-        // Another chat names the request, with no token or a guessed one.
-        for params in [
-            json!({"request_id": id}),
-            json!({"request_id": id, "read_token": "0".repeat(32)}),
-            json!({"request_id": id, "read_token": ""}),
-        ] {
-            let status = call(&requests, "access-request-status", params);
-            assert_eq!(status, json!({"state": "delivered"}));
-        }
-        let status = call(
-            &requests,
-            "access-request-status",
-            json!({"request_id": id, "read_token": token}),
-        );
-        assert_eq!(status["value"], "fake-value", "{status}");
-        let again = call(
-            &requests,
-            "access-request-status",
-            json!({"request_id": id, "read_token": token}),
-        );
-        assert_eq!(again, json!({"state": "delivered", "taken": true}));
-    }
-}
+#[path = "access_requests_tests.rs"]
+mod tests;

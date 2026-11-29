@@ -25,8 +25,10 @@
   /* Progress rows, times, command meta: text, so the theme's secondary ink, which holds 4.5:1 on every fill.
      The tertiary ink (--agent-soft) is a mark ink held at 3:1: on a card it read 3.52:1 light, 3.94:1 dark. */
   --cv-text-dim: var(--agent-muted);
-  /* Background activity follows Claude Code's secondary reading level. */
-  --cv-activity-text: color-mix(in srgb, var(--cv-fg) var(--instrument-ink-tool-row, 58%), transparent);
+  /* Background activity follows Claude Code's secondary reading level, never below text contrast: the
+     theme's floor (ThemeTokens.toolRowInkFloor, the least share of the text that reads 4.5:1 on the
+     window) wins where the level falls short, as on Sakura's and Frutiger Aero 2027's light paper. */
+  --cv-activity-text: color-mix(in srgb, var(--cv-fg) max(var(--instrument-ink-tool-row, 58%), var(--agent-tool-row-floor, 0%)), transparent);
   --cv-fg: var(--agent-text);
   --cv-rule: color-mix(in srgb, var(--cv-fg) 8%, transparent); /* #383934 */
   --cv-bubble: color-mix(in srgb, var(--cv-fg) 5%, transparent); /* #31322d */
@@ -104,10 +106,30 @@
      (ChatGPT about 33 at our size); gallery agent-pane.row-air compares 0, 6, 10 and 12. */
   --cv-row-air: 10px;
   --cv-tool-row-height: calc(22px + var(--cv-row-air));
+  /* The shared row metric (rowMetric.ts ROW_METRIC; Leo, 2026-11-17, on a chat whose rows had grown
+     apart: "these are too big"): every one-line activity row, whatever its kind, is the row above tall,
+     its words this size (one under the prose, so a list of work reads under the replies), a session chip
+     no taller than its words, and its glyph this size in the 16 icon column. No row kind sets a
+     height, size or chip of its own: test/transcript-row-metric-tokens.test.ts holds these to
+     rowMetric.ts and test/transcript-activity-row-density.test.ts measures every kind. */
+  --cv-row-font-size: calc(var(--cv-font-size) * 13 / 14);
+  --cv-row-chip-height: 16px;
+  --cv-row-glyph: 16px;
+  /* "Worked for" and the "N new messages" tag on its line keep the prose's size, the 14 they drew before the
+     row metric (#57402) took the other rows to 13: one size for the pair (Leo, 2026-11-27, of the shrunken
+     footer: "why did this get changed smaller font size than before? wasn't the original size
+     uncontroversial?"). */
+  --cv-worked-font-size: var(--cv-font-size);
+  /* "Worked for"'s rule: this much under its words and this much over the next row. */
+  --cv-worked-rule-above: 2px;
+  --cv-worked-rule-below: 6px;
   /* A name chip on a row (AgentTag.css): a quieter wash than the inset surface, and the theme's secondary ink, so the
      chips stop reading as a second row of buttons (same ask; gallery agent-pane.row-air, `data-chip-look`). */
   --cv-chip-bg: color-mix(in srgb, var(--cv-text) 7%, transparent);
-  --cv-chip-ink: color-mix(in srgb, var(--cv-text) 82%, transparent);
+  /* Between the text and the secondary ink, never under the secondary: 53% text over the secondary is the old 82% of
+     the text where the secondary is its plain 62% mix, and darker where the theme fits its secondary up to 4.5:1, as on
+     Rose Pine Dawn, whose 82% read 4.04:1 on the chip (control-contrast cv-agent-tag). */
+  --cv-chip-ink: color-mix(in srgb, var(--cv-text) 53%, var(--cv-text-muted));
   --cv-thought-pitch: var(--instrument-thinking-line-height, 20px); /* an opened thought's line pitch (.cv-thought__text line-height) */
   --cv-glyph-slot: var(--grid-transcript-icon-box);
   --cv-glyph-line: var(--grid-transcript-icon-box);
@@ -154,7 +176,7 @@
      group: the tool rows' line, so every one-line row is one height (Leo, 2026-11-01: "doesn't make
      sense for these to be spaced differently", #29965). */
   --cv-message-line: var(--cv-tool-row-height);
-  --cv-message-subhead: 22px; /* a sender's head inside that group */
+  --cv-message-subhead: var(--cv-tool-row-height); /* a sender's head inside that group */
   --cv-message-preview-line: 18px; /* a message row's first line, under it (messageLineLook.ts) */
   --cv-live-gap: 10px; /* over the running turn's live line, inside its row */
   --cv-disclosure-line-height: var(--cv-tool-row-height);
@@ -184,6 +206,9 @@
      videos (chips.css .cv-media), as Claude's composer thumbnails (gallery agent-pane.media-radius
      compares 12, 8, and the sent 12 / reply 8 they were). */
   --cv-media-radius: 8px;
+  /* A capsule's corner, half of any height it has: the fork switcher's arrows and count
+     (.cv-user__versions). */
+  --cv-capsule-radius: 999px;
   --cv-disclosure-gap: var(--ds-space-1, 4px);
   /* A transcript row's disclosure chevron, ChatGPT's "Worked for 11s ⌄" (Leo, 2026-11-03: "this how
      chatgpt does their chevrons"): its glyph box, and the gap from the last visible word to its ink.
@@ -440,8 +465,11 @@
    bubble's column, its tiles' 4px side margins outside it so their edges are the bubble's, the same
    gap under it (each tile's 2px bottom margin and this). A placed prompt's attachments draw in its
    text, where they were put (.cv-user__inline-image). */
-/* A prompt's file chips (UserBubble.tsx legacy band) keep the same column and gap. */
+/* A prompt's file chips (UserBubble.tsx legacy band) keep the same column and gap. An image sent as
+   its file's link is a thumbnail in this band: each item sits on the band's bottom edge, as in the
+   thumbnail band, so a chip beside a thumbnail is next to the bubble, not at the thumbnail's top. */
 .cv-user__files:not(.cv-user__inline-strip, .cv-message__files) {
+  align-items: flex-end;
   max-width: 70%;
   margin-bottom: var(--cv-user-attachment-gap);
 }
@@ -450,6 +478,15 @@
   margin-inline-end: -4px;
   margin-bottom: calc(var(--cv-user-attachment-gap) - var(--grid-half-step));
 }
+/* The inline view draws an unplaced prompt's attachments at the end of its bubble, under its text
+   (UserBubble.tsx `legacyInBubble`): the bubble's width, from its start, the band's gap above. */
+.cv-user__images.cv-user__images--in-bubble,
+.cv-user__files.cv-user__files--in-bubble {
+  justify-content: flex-start;
+  max-width: 100%;
+  margin-top: var(--cv-user-attachment-gap);
+  margin-bottom: 0;
+}
 /* A tile in the strip lays its thumbnail out as a flex box, not on a text line: a line adds the
    font's descent (3px) under the thumbnail, so the gap to the bubble would be 9px, not the 6px
    model.ts reserves. */
@@ -457,7 +494,8 @@
   display: flex;
 }
 .cv-user__images button,
-.cv-user__inline-image button {
+.cv-user__inline-image button,
+.cv-user__image-open {
   max-width: 100%;
   min-width: 0;
   padding: 0;
@@ -472,9 +510,14 @@
    from a size that turns out wrong letterboxes the image, never crops it. A neutral backing under it,
    so a transparent image still shows its content, and the bubble's corner with a faint hairline,
    not a bright frame. An image sent inline in the text (InlinePromptContent.tsx) is the same
-   thumbnail. Its size is a width and an aspect ratio, so a narrow bubble scales it down whole. */
+   thumbnail. Its size is a width and an aspect ratio, so a narrow bubble scales it down whole.
+   The thumbnail and its button also match by their own class: an image sent as its file's link
+   draws in the file band (UserBubble.tsx `SentLinkedImage` in `cv-user__files`), where the band
+   selectors miss it, and its `height` attribute then drew it at its full height, stretched, in a
+   native button's grey frame. */
 .cv-user__images img,
-.cv-user__inline-image img {
+.cv-user__inline-image img,
+img.cv-user__image {
   display: block;
   width: 160px;
   max-width: 100%;
@@ -529,7 +572,7 @@
   padding: 0 4px;
   border-radius: 4px;
   color: #fff; /* theme-fixed: on its own black scrim over media */
-  background: rgb(0 0 0 / 0.55);
+  background: rgb(0 0 0 / 0.55); /* chat-surface-allow: a scrim over video, dark in both themes so its white text reads on any frame */
   font-size: var(--text-detail);
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
   line-height: 1.4;
@@ -613,13 +656,13 @@
   padding: var(--ds-space-1) var(--ds-space-2);
   border: 0;
   border-radius: var(--ds-radius-control);
-  background: color-mix(in srgb, var(--agent-text) 10%, transparent);
+  background: var(--ds-surface-inset);
   color: var(--agent-text);
   font: inherit;
   cursor: default;
 }
 .cv-user__image-retry:hover {
-  background: color-mix(in srgb, var(--agent-text) 18%, transparent);
+  background: var(--ds-surface-hover-layer), var(--ds-surface-inset);
 }
 .cv-user__image-retry:focus-visible {
   outline: var(--cmux-focus-ring-width) solid var(--agent-text);
@@ -902,24 +945,12 @@
 .cv-user__cancel:disabled:hover {
   color: inherit;
 }
-/* Why Retry waits, before it, in the quieter ink. */
-.cv-user__retry-wait {
-  color: var(--cv-text-muted);
-}
 .cv-user__failure {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: baseline;
   gap: 8px;
-}
-.cv-user__delivery-details {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  margin-top: 2px;
-  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
 }
 
 /* ---------- Side preview panel (ArtifactPanel.tsx) ---------- */
@@ -1325,7 +1356,7 @@
 .cv-user__versions[data-version-slot="footer"] {
   margin-inline-end: var(--grid-base);
   padding-inline: var(--grid-half-step);
-  border-radius: 999px;
+  border-radius: var(--cv-capsule-radius);
   background: var(--ds-surface-inset);
 }
 .cv-user__versions .cv-user__version-count {
@@ -1375,7 +1406,7 @@
 }
 :root[data-fork-switcher-look="head-pill"] .cv-user__versions[data-version-slot="head"] {
   padding-inline: var(--grid-half-step);
-  border-radius: 999px;
+  border-radius: var(--cv-capsule-radius);
   background: var(--ds-surface-inset);
 }
 /* The switcher's two slots (VersionSwitcher.tsx): the footer's is shown, the head's is not, unless the
@@ -1391,7 +1422,7 @@
 :root[data-fork-switcher-look="pill"] .cv-user__versions[data-version-slot="footer"] {
   margin-inline-end: var(--grid-base);
   padding-inline: var(--grid-half-step);
-  border-radius: 999px;
+  border-radius: var(--cv-capsule-radius);
   background: var(--ds-surface-inset);
 }
 :root[data-fork-switcher-look="pill"] .cv-user__versions .cv-user__version-count {
@@ -1402,7 +1433,7 @@
 :root[data-fork-switcher-look="outline"] .cv-user__versions[data-version-slot="footer"] {
   margin-inline-end: var(--grid-base);
   padding-inline: var(--grid-half-step);
-  border-radius: 999px;
+  border-radius: var(--cv-capsule-radius);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cv-text) 16%, transparent);
 }
 :root[data-fork-switcher-look="outline"] .cv-user__versions .cv-user__version-count {
@@ -1414,7 +1445,7 @@
 :root[data-fork-switcher-look="roomy"] .cv-user__versions[data-version-slot="footer"] {
   margin-inline-end: var(--grid-base);
   padding-inline: var(--grid-base);
-  border-radius: 999px;
+  border-radius: var(--cv-capsule-radius);
   background: var(--ds-surface-inset);
 }
 :root[data-fork-switcher-look="roomy"] .cv-user__versions .cv-user__version-count {
@@ -1430,7 +1461,7 @@
 }
 :root[data-fork-switcher-look="head-pill"] .cv-user__versions[data-version-slot="head"] {
   padding-inline: var(--grid-half-step);
-  border-radius: 999px;
+  border-radius: var(--cv-capsule-radius);
   background: var(--ds-surface-inset);
 }
 :root[data-fork-switcher-look="head-pill"] .cv-user__versions .cv-user__version-count {
@@ -1601,6 +1632,11 @@
   border-radius: var(--cv-code-radius, 5px);
   background: var(--cv-code-bg);
 }
+/* A hyphenated piece of inline code is one run: no line ends at its hyphens (softBreaksModel.tsx
+   `codeBreaks`, cmux#65928: `cloud-` above, `chats-7` below). */
+.cv-code .cv-nobr {
+  white-space: nowrap;
+}
 /* An agent link written as code (conversation/SessionRef.tsx): the code's look in the link's
    colour, underlined as every link is. A `HOST/NAME` that names a session is the session chip's
    wash (.acpmux-started-chip) on the code itself, so it keeps its place when it turns into one. */
@@ -1615,7 +1651,7 @@
   background: var(--ds-surface-inset);
 }
 .acpmux-started-chip.cv-session-ref:hover > .cv-code {
-  background: color-mix(in srgb, var(--cv-text, var(--agent-text)) 16%, transparent);
+  background: var(--ds-surface-hover-layer), var(--ds-surface-inset);
 }
 /* Written UTC times stay quiet until the reader points at or focuses them. */
 .cv-time-hover {
@@ -2005,6 +2041,12 @@
 .cv-iconbtn.cv-codeblock__action[aria-pressed="true"] {
   color: var(--cv-text);
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): Copy's glyph read 1.7:1 on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-iconbtn.cv-codeblock__action {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
 .cv-codeblock__body {
   display: block;
   margin: 0 1px 13px 13px;
@@ -2285,6 +2327,35 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A file that folds (EditDiff `collapsible`, the edited-files card): its name is the toggle, a chevron
+   before it that points down while open and right while folded, as a disclosure does. The header's bare
+   space folds it too. */
+.cv-edit-diff__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.cv-edit-diff__chevron {
+  flex: none;
+  color: var(--agent-muted);
+}
+.cv-edit-diff[data-collapsed] .cv-edit-diff__chevron {
+  transform: rotate(-90deg);
+}
+.cv-edit-diff[data-collapsed] > .cv-edit-diff__header {
+  border-bottom-color: transparent;
+}
+.cv-edit-diff__body[hidden] {
+  display: none;
+}
 .cv-edit-diff__add {
   flex: none;
   /* A tenth toward the text, so the count holds 4.5:1 on a card's fill too (the raw status ink was 4.43:1). */
@@ -2393,7 +2464,7 @@
 }
 .cv-edit-diff__loading-line > span {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--cv-text-muted) 24%, transparent);
+  background: color-mix(in srgb, var(--cv-text-muted) 24%, transparent); /* chat-surface-allow: a loading bar is a mark in the muted ink, not a surface */
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
@@ -2492,10 +2563,23 @@ pre.cv-math-source {
   --cmux-scroller-fade-in: var(--agent-motion-in, 120ms);
   --cmux-scroller-fade-out: var(--agent-motion-move, 180ms);
   /* Transcript arrivals follow Claude Code's softer standard step. Reuse the host-scaled move token
-     so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. */
-  --agent-motion-arrive: var(--agent-motion-move, var(--cmux-motion-standard, 180ms));
-  /* Its width is what a row's 100cqw reads: an opened edited-files card spans it (EditedFilesCard.css). */
-  container-type: inline-size;
+     so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. A look
+     may give arrivals their own step (--cmux-motion-arrive, 0 to 600 ms; 0 lands rows in place);
+     off or reduced motion drops it (below), so the host's clock rules again. */
+  --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms)));
+  /* Never a size container (nor .acpmux-stage above it): WebKit re-resolves a size container's whole
+     subtree on every width change, so a pane drag restyled every mounted row each step (23 ms a step at
+     2000 turns, 2 ms without; Leo, 2026-11-29: "we don't fucking adjust fast like Claude Code does when
+     the, you know, the pane is resized"). #60500 removed the last 100cqw read here; a block that needs
+     its width declares its own container (cv-fit, MessageGroupHead). test/css-invalidation-scope.test.ts. */
+}
+/* Off or reduced motion keeps cmux's arrival clock, whatever a look sets (the guaranteed-invalid
+   value, so the read above falls back to the host's move token). */
+:root[data-agent-motion="off"],
+:root[data-agent-motion="reduced"],
+:root[data-cmux-motion="off"],
+:root[data-cmux-motion="reduced"] {
+  --cmux-motion-arrive: initial;
 }
 /* Where Session Info lies over the chat, the transcript leaves its box out (session-info/chatCut.ts):
    nothing scrolls behind its glass, so it never flickers under a scroll (Leo, 2026-11-03). Only the
@@ -2657,7 +2741,7 @@ pre.cv-math-source {
    row rather than the prose so a range remains visible while its rows virtualize in and out. */
 .acpmux-row[data-transcript-selected="true"] {
   border-radius: 8px;
-  background: color-mix(in srgb, var(--agent-accent) 8%, transparent);
+  background: color-mix(in srgb, var(--agent-accent) 8%, transparent); /* chat-surface-allow: the accent role colour, not a surface level */
 }
 /* Response focus rings are opt-in (focusRing.enabled, #23745): the shared desktop ring leaves the
    row out (desktop.css), so without the setting the row draws nothing, not the engine's own
@@ -2810,7 +2894,7 @@ pre.cv-math-source {
   box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--ds-surface-card-line);
 }
 .acpmux-ask-action.is-primary:hover {
-  background: color-mix(in srgb, var(--agent-accent) 88%, var(--cv-fg));
+  background: color-mix(in srgb, var(--agent-accent) 88%, var(--cv-fg)); /* chat-surface-allow: the primary button is the accent role */
 }
 .acpmux-ask-action:disabled {
   opacity: 0.5;
@@ -2913,7 +2997,7 @@ body {
   align-items: center;
   gap: var(--grid-gap);
   font-family: var(--cv-font);
-  font-size: var(--cv-font-size);
+  font-size: var(--cv-worked-font-size);
   line-height: 20px;
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   color: var(--cv-activity-text);
@@ -2924,7 +3008,7 @@ body {
 :is(button, a[href]).cv-worked {
   cursor: default;
 }
-.cv-worked.is-toggle {
+.cv-worked:is(.is-toggle, [data-empty]) {
   cursor: default;
   height: var(--cv-tool-row-height);
 }
@@ -2936,6 +3020,16 @@ body {
   bottom: 0;
   height: 1px;
   background: var(--cv-rule);
+}
+/* A closed turn that said nothing after its work (`workedAlone`: tool rows alone, no reply) has no
+   reply for the rule to set off, so it draws none: the line ends the turn on its own, not a rule over
+   an empty band (Leo, 2026-11-27: "that's fine btw. but we do have a slightly awkward rendering
+   situation here"). The line keeps its height, so nothing moves; opened, the rule sets off its work.
+   The unread divider's lit rule (unread.css) is more specific and still draws. */
+/* A failed turn with nothing to fold (`foldEmpty`, data-empty: "Failed after 6s" over its error card)
+   is the same closed line, words alone: no rule, the closed fold's spacing (ask-3868c53401). */
+.cv-worked.has-divider[data-alone]:is([aria-expanded="false"], [data-empty])::after {
+  background: transparent;
 }
 .cv-worked__chevron {
   margin-top: 0;
@@ -3080,6 +3174,12 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--cv-text-muted);
+}
+/* The subagents' live count in the line (summary/LiveCount.tsx, #61696) leads with its 12 px mark: the
+   mark centres in the 16 px glyph slot on the icon column, as every transcript row's glyph does, so
+   its box's left edge is the column, not 2 px left of it (gallery icon-column, invariants.ts leadEdge). */
+.cv-thinking > .acpmux-live-count > svg {
+  margin-inline-start: calc((var(--cv-glyph-slot) - 12px) / 2);
 }
 /* The running turn's line as its last row (`below`): its words stand 16px under a reply (the reply
    keeps the footer's 4px meta gap) and 20px under a tool row, as the Codex and Claude desktop apps
@@ -3316,9 +3416,25 @@ body {
   display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-shimmer__row:has(> .cv-roll-out),
+  /* The clip is the line's own box, the box its soft edge (motion.css `data-text-roll`) masks, so the
+     words leave through the edge's transparent end (Leo, 2026-11-29: "on the thinking to tool call
+     swapover thing, you need to be fading the top edge as the thing gets traded out so that it's not
+     a weird jarring cut at the top"). The words' row clipped them too, 6 px inside the line (a 20 px
+     row centred in the line's row), where the edge had already come to full ink: the old words' tops
+     were sliced off at full ink every roll, and the new words' feet at the bottom
+     (thinking-swap-top-edge.test.ts). The old words also fade as they rise (`cv-roll-out-ink`), so
+     the edge's own easing back to nothing as the roll lands never meets them at full ink, and their
+     copy, parked above the words' row once the roll ends, leaves no descender in the line's top.
+     Other looks for the gallery (`data-live-edge`, TurnTransitions.gallery.tsx): `row`, the clip
+     before this; `clip`, the clip at the line with no fade; `deep`, this with a 40% edge. */
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-worked--live:has(.cv-roll-out) {
     overflow-y: clip;
+  }
+  :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) [data-live-edge="row"] .cv-shimmer__row:has(> .cv-roll-out) {
+    overflow-y: clip;
+  }
+  :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) [data-live-edge="deep"] .cv-worked--live[data-text-roll] {
+    --ui-text-roll-fade: 40%;
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-roll-out {
     display: block;
@@ -3331,7 +3447,9 @@ body {
     user-select: none;
     -webkit-user-select: none;
     color: var(--cv-text-dim);
-    animation: cv-roll-out var(--ui-text-roll-ms, 180ms) var(--ui-text-roll-ease, ease-out) both;
+    animation:
+      cv-roll-out var(--ui-text-roll-ms, 180ms) var(--ui-text-roll-ease, ease-out) both,
+      cv-roll-out-ink var(--ui-text-roll-ms, 180ms) linear both;
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-roll-out::before {
     content: attr(data-lead);
@@ -3357,10 +3475,15 @@ body {
     user-select: none;
     -webkit-user-select: none;
     color: var(--cv-text-dim);
-    animation: cv-roll-out var(--ui-text-roll-ms, 180ms) var(--ui-text-roll-ease, ease-out) both;
+    animation:
+      cv-roll-out var(--ui-text-roll-ms, 180ms) var(--ui-text-roll-ease, ease-out) both,
+      cv-roll-out-ink var(--ui-text-roll-ms, 180ms) linear both;
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-roll-out__tail::after {
     content: attr(data-tail);
+  }
+  :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) :is([data-live-edge="row"], [data-live-edge="clip"]) :is(.cv-roll-out, .cv-roll-out__tail) {
+    animation: cv-roll-out var(--ui-text-roll-ms, 180ms) var(--ui-text-roll-ease, ease-out) both;
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-worked--live[data-roll="odd"] > .cv-worked__count,
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-worked--live[data-roll="odd"] > .cv-shimmer__row > :is(.cv-worked__time, .cv-worked__own) {
@@ -3565,6 +3688,17 @@ body {
   }
   to {
     translate: 0 -100%;
+  }
+}
+/* The leaving words' ink as they roll out (`.cv-roll-out`): full while they cross the words' row, gone
+   by the time they reach the line's top, where the soft edge has eased back to a hard one. */
+@keyframes cv-roll-out-ink {
+  0%,
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
   }
 }
 @keyframes cv-roll-in-odd {
@@ -3917,6 +4051,28 @@ body {
   :root[data-thinking-band] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band > .cv-row-shimmer__lit {
     animation-name: cmux-continuous-shimmer-lit-wide;
   }
+  /* A look's stepped pass (agentPane.display.thinking.shimmerSteps, off by default): the band crosses at
+     an even pace in --cv-shimmer-steps jumps, as the codex reference (steps(48), 2 s) and the
+     thread-workspace reference (live-tool-shine 2.2s steps(30)) draw it, so it runs the cadenced sweep's
+     linear keyframes under a steps() clock instead of the sampled ease. */
+  :root[data-thinking-shimmer-steps] .cv-shimmer__band.is-shimmer-continuous,
+  :root[data-thinking-shimmer-steps] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band {
+    animation-name: cmux-cadenced-shimmer-band;
+    animation-timing-function: steps(var(--cv-shimmer-steps, 48), end);
+  }
+  :root[data-thinking-shimmer-steps] .cv-shimmer__band.is-shimmer-continuous > .cv-shimmer__lit,
+  :root[data-thinking-shimmer-steps] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band > .cv-row-shimmer__lit {
+    animation-name: cmux-cadenced-shimmer-lit;
+    animation-timing-function: steps(var(--cv-shimmer-steps, 48), end);
+  }
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-shimmer__band.is-shimmer-continuous,
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band {
+    animation-name: cmux-cadenced-shimmer-band-wide;
+  }
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-shimmer__band.is-shimmer-continuous > .cv-shimmer__lit,
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band > .cv-row-shimmer__lit {
+    animation-name: cmux-cadenced-shimmer-lit-wide;
+  }
 }
 /* A look's band width (agentPane.display.thinking.shimmerBand, px; 0 keeps the band half the line): the
    lit window is that wide on any line, short or long, as Claude's two or three words are. The band layer
@@ -3972,7 +4128,7 @@ body {
   gap: 0;
   margin: 0;
   font-family: var(--cv-font);
-  font-size: var(--cv-font-size);
+  font-size: var(--cv-row-font-size);
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   -webkit-font-smoothing: antialiased;
 }
@@ -4181,6 +4337,12 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   height: var(--cv-glyph-line);
   margin-right: calc(var(--cv-row-icon-gap) - var(--cv-tool-gap));
 }
+/* The row's glyph box is the shared metric's (rowMetric.ts `glyph`): a tool glyph's ink is 12 in it,
+   the size of a sender's mark, so every row kind's glyph reads at one size (transcript-icon-column). */
+.cv-tool__icon > svg {
+  width: var(--cv-row-glyph);
+  height: var(--cv-row-glyph);
+}
 .cv-tool__text {
   flex: 0 1 auto;
   min-width: 0;
@@ -4189,6 +4351,16 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A notice (rows/NoticeRow.tsx) wraps a long text, such as an error's reason, on the row's 20px lines,
+   with the row's air above and below; one line keeps the row's height. model.ts `noticeHeight` counts
+   the lines. */
+.cv-notice {
+  padding-block: calc(var(--cv-row-air) / 2);
+}
+.cv-notice > .cv-tool__text {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* Tool row type, set by a transcript look (transcriptLook.ts toolTypeVariables; Leo, 2026-11-18:
    "you guys need to be tuning font sizes for tool calls and such too"). Each rule applies only while
@@ -4388,7 +4560,7 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   text-overflow: clip;
   transition: color var(--cv-fold-duration) var(--cv-fold-ease);
 }
-.cv-thought__preview:is(.is-open, .is-closing) {
+.cv-thought__preview.is-open {
   display: block;
   -webkit-line-clamp: none;
 }
@@ -4904,7 +5076,7 @@ button.cv-video-frames__frame:focus-visible {
   padding: 0 4px;
   border-radius: 4px;
   color: #fff; /* theme-fixed: on its own black scrim over media */
-  background: rgb(0 0 0 / 0.55);
+  background: rgb(0 0 0 / 0.55); /* chat-surface-allow: a scrim over video, dark in both themes so its white text reads on any frame */
   font-size: var(--text-detail);
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
   line-height: 16px;
@@ -4947,6 +5119,12 @@ button.cv-video-frames__frame:focus-visible {
   padding-left: 0;
   box-shadow: none;
 }
+/* An opened MCP group's call (McpCallRows.tsx McpGroupCalls): its line and what opens under it laid
+   out as the group's own column lays them, held together so the group's window measures it as one. */
+.cv-mcp-step {
+  display: flex;
+  flex-direction: column;
+}
 /* "+K more" lines up with the calls' text, past their glyphs. */
 .cv-tool-group.is-flat .cv-tool-group__more {
   display: flex;
@@ -4983,7 +5161,7 @@ button.cv-video-frames__frame:focus-visible {
   box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--ds-surface-card-line);
   border-radius: 8px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--ds-surface-card) 72%, transparent);
+  background: var(--ds-surface-card);
 }
 :root[data-tool-steps-look="ios-sheet"] .cv-steps > .cv-step {
   padding: 0;
@@ -5037,6 +5215,11 @@ button.cv-video-frames__frame:focus-visible {
   padding: 4px var(--cv-step-inset);
 }
 :root:is([data-tool-steps-look="card"], [data-tool-steps-look="tree"], [data-tool-steps-look="zebra"]) .cv-step + .cv-step {
+  border-top: var(--cmux-hairline, .5px) solid var(--cv-rule);
+}
+/* A windowed run's box for the steps it does not draw (stepWindow.tsx) stands in for them: the step
+   after it keeps the hairline it has under the step before. */
+:root:is([data-tool-steps-look="card"], [data-tool-steps-look="tree"]) .cv-steps__rest + .cv-step {
   border-top: var(--cmux-hairline, .5px) solid var(--cv-rule);
 }
 :root:is([data-tool-steps-look="card"], [data-tool-steps-look="tree"], [data-tool-steps-look="zebra"]) .cv-step > .cv-tool {
@@ -5222,6 +5405,11 @@ button.cv-video-frames__frame:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: inherit;
+}
+/* On the line, the command's mono box sits on the words' baseline at its own size: at the row's
+   line height its other font's ascent stood 2px out of the row (22 in a 20 row). */
+.cv-bgtask__text .cv-bgtask__command {
+  line-height: 1;
 }
 .cv-bgtask__state {
   color: var(--cv-text-muted);
@@ -5535,7 +5723,7 @@ button.cv-video-frames__frame:focus-visible {
 }
 .cv-received {
   font-family: var(--cv-font);
-  font-size: var(--cv-font-size);
+  font-size: var(--cv-row-font-size);
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   -webkit-font-smoothing: antialiased;
   /* The transcript's text tone, as every message row between agents (AgentMessageRow.css "One line,
@@ -6527,26 +6715,6 @@ a.cv-sha:focus-visible {
   letter-spacing: var(--text-caption--letter-spacing);
   white-space: nowrap;
 }
-/* A failed turn's mark (TurnRows.tsx `endMark`, G04) in the failure ink (failedTurnMark.experiment.ts):
-   its own 24 square in the 32 footer line, the buttons' size, after them, so it never moves them. */
-.cv-turn-actions .cv-turn-end-mark {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--cv-footer-button);
-  height: var(--cv-footer-row);
-  color: var(--cv-footer-ink);
-  font-size: var(--text-caption);
-  letter-spacing: var(--text-caption--letter-spacing);
-  white-space: nowrap;
-}
-.cv-turn-actions .cv-turn-end-mark--failed {
-  color: var(--agent-status-failure);
-}
-.cv-turn-actions .cv-turn-end-mark--word {
-  padding-inline: calc(var(--ds-space-1) * 0.5);
-}
 .cv-iconbtn.cv-turn-continue:disabled,
 .cv-user__queued-hover .cv-message-retry .cv-iconbtn:disabled {
   opacity: 0.5;
@@ -6635,7 +6803,7 @@ a.cv-sha:focus-visible {
   line-height: calc(var(--cv-font-size) * 18 / 14);
 }
 .cv-turn-auth-action:hover {
-  background: color-mix(in srgb, var(--agent-accent) 10%, transparent);
+  background: color-mix(in srgb, var(--agent-accent) 10%, transparent); /* chat-surface-allow: the accent role colour, not a surface level */
 }
 .cv-turn-auth-action:focus-visible {
   outline: 1.5px solid color-mix(in srgb, var(--agent-accent) 55%, transparent);
@@ -6653,10 +6821,15 @@ a.cv-sha:focus-visible {
    response ... i think we go with claude code here. idk when we decided to always show all buttons
    always. let's not"). Its line is kept, so showing it moves nothing. A failed turn's row (its
    Retry) and a stopped turn's Continue stay shown. Replaces 2026-11-03's rule
-   (cmux#34939) that every finished turn's row showed at rest. */
+   (cmux#34939) that every finished turn's row showed at rest.
+   The chat's last reply keeps its buttons shown at rest (model.ts finalFooterId,
+   `acpmux-row--final-footer`), so the reply you act on next needs no hover (Lucas, 2026-11-26). Its
+   age still shows on hover only. A turn held for capacity (TurnRows.tsx `--waiting`) keeps its
+   calm wait card alone at rest. */
 .acpmux-turnSummary .cv-turn-actions {
   opacity: 0;
 }
+.acpmux-turnSummary.acpmux-row--final-footer .cv-turn-actions:not(.cv-turn-actions--waiting),
 .acpmux-turnSummary[data-turn-revealed] .cv-turn-actions,
 .acpmux-turnSummary:focus-visible .cv-turn-actions,
 .acpmux-turnSummary:hover .cv-turn-actions,
@@ -6710,7 +6883,7 @@ a.cv-sha:focus-visible {
 }
 .cv-read-aloud[data-reading] {
   color: var(--agent-accent, var(--cv-text));
-  background: color-mix(in srgb, var(--agent-accent, currentColor) 14%, transparent);
+  background: color-mix(in srgb, var(--agent-accent, currentColor) 14%, transparent); /* chat-surface-allow: the accent role colour, not a surface level */
 }
 /* Every reply's age in a prompt's age's type, its own row's too (MessageActions.tsx ReplyActions,
    which has no footer rail), so the two ages read as one label (Leo, 2026-11-08: "they need to be
@@ -6816,13 +6989,13 @@ a.cv-sha:focus-visible {
   display: block;
   block-size: 2px;
   max-inline-size: 240px;
-  background: color-mix(in srgb, currentColor 12%, transparent);
+  background: color-mix(in srgb, currentColor 12%, transparent); /* chat-surface-allow: a meter track and its fill are marks in the ink, not surfaces */
   overflow: hidden;
 }
 .cv-capacity-wait__fill {
   display: block;
   block-size: 100%;
-  background: color-mix(in srgb, currentColor 45%, transparent);
+  background: color-mix(in srgb, currentColor 45%, transparent); /* chat-surface-allow: a meter track and its fill are marks in the ink, not surfaces */
   transition: inline-size var(--cmux-motion-micro) linear;
 }
 /* An agent's ask for one setting or connection (settings_ask; the settings-ask-card experiment's
@@ -6905,7 +7078,7 @@ a.cv-sha:focus-visible {
   width: 8px;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: var(--acpmux-needs-you-mark);
+  background: var(--acpmux-attention-mark);
 }
 .cv-settings-ask-chip__label {
   min-width: 0;
@@ -6954,7 +7127,7 @@ a.cv-sha:focus-visible {
   color: var(--transient-action-ink);
 }
 .cv-turn-error__primary:hover {
-  background: color-mix(in srgb, var(--transient-action-fill) 88%, var(--ds-color-fg));
+  background: color-mix(in srgb, var(--transient-action-fill) 88%, var(--ds-color-fg)); /* chat-surface-allow: the primary button is the transient action fill, a role */
 }
 /* The `link` arm: a link that ends the cause sentence, blue as every link (#22345). */
 .cv-turn-error__offer-link {
@@ -7118,8 +7291,8 @@ a.cv-sha:focus-visible {
     animation: cv-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) both;
   }
   /* A row's entry holds nothing once it ends (backwards, not both): its end is the row's own rest
-     (opacity 1, no translate), and a translate held past it would win over the one a fold ride
-     moves the row by (conversation/foldRide.ts), leaving a live notice still while rows move. */
+     (opacity 1, no translate), and a translate held past it would win over the one a row's glide
+     moves it by, leaving a live notice still while rows move. */
   .acpmux-row--enter {
     animation: cv-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) backwards;
   }
@@ -7254,7 +7427,11 @@ a.cv-sha:focus-visible {
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) .acpmux-row__message-presentation,
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) + .acpmux-thinking.acpmux-row--enter,
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) + .acpmux-working + .acpmux-thinking.acpmux-row--enter,
-  .acpmux-thinking.acpmux-row--enter[data-send-thinking] {
+  /* As specific as the live-activity fade above (`.acpmux-row.acpmux-row--enter:not(...):not(...)`),
+     and later, so it wins: since #55713 a sent prompt's "Working for" (`.acpmux-worked`) stands between
+     it and its thinking row from the send, so the sibling selectors no longer reach it and this mark
+     alone carries the send clock. */
+  .acpmux-row.acpmux-thinking.acpmux-row--enter[data-send-thinking]:not(.acpmux-user) {
     animation-duration: var(--agent-motion-send-fade, var(--agent-motion-send, 180ms));
     animation-timing-function: var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1));
   }
@@ -7460,7 +7637,8 @@ a.cv-sha:focus-visible {
  * read as lag (Leo, 2026-11-09: "thinking, tool calls, etc... cannot lag nor can they take long").
  * A zero token (motion off, the minimal motion under load) makes it zero. */
 .cv-fresh {
-  animation: cv-enter-fade var(--agent-motion-in, 120ms) var(--agent-ease-out, ease-out) both;
+  animation: cv-enter-fade var(--cmux-motion-stream, var(--agent-motion-in, 120ms)) /* motion-allow: the look sets the word fade (cmux.agentPane.style/1, #62388); unset, the micro step */
+    var(--cmux-ease-stream, var(--agent-ease-out, ease-out)) both;
 }
 
 /* Footnotes (Markdown.tsx): a superscript number that scrolls to its note, and the notes
@@ -7531,19 +7709,33 @@ a.cv-sha:focus-visible {
   margin-inline: 0;
   display: flex;
   flex-direction: column;
-  /* .ui-glass with the popover level's tint and blur (ImageViewer.tsx; the Dialog takes no data-glass-level): light enough that the pane reads behind it as a
-     backdrop under the blur (Leo, 2026-11-05: "this screenshot preview has too much opacity"). The page
+  /* .ui-glass as a lightbox scrim (ImageViewer.tsx, ReplyMedia.tsx, VideoPlayback.tsx; the Dialog takes no
+     data-glass-level): the pane stays in view behind the image at a lowered opacity, as a lightbox's
+     dimmed page does, not frosted out under the popover level's 72% and 24 px blur (Leo, 2026-11-05: "this
+     screenshot preview has too much opacity"; 2026-11-27: "the screenshots thing needs to not opaque out
+     everything else. just have what normal standards are for this. some lowered opaity?"). The page
      color is clear in a translucent window, so Reduce Transparency's solid fill is the opaque surface. */
   /* glass-opaque-allow: Reduce Transparency's fill only (glass.css applies it under that setting) */
   --glass-opaque: var(--cmux-surface-solid, var(--agent-page-bg));
-  --glass-tint: color-mix(in srgb, var(--cmux-surface-solid, var(--agent-page-bg)) var(--ds-glass-popover-tint), transparent);
-  --glass-backdrop: var(--ds-glass-popover-blur);
+  --glass-tint: color-mix(in srgb, var(--cmux-surface-solid, var(--agent-page-bg)) var(--acpmux-media-scrim-tint), transparent);
+  --glass-backdrop: var(--acpmux-media-scrim-blur);
+  --acpmux-media-scrim-tint: 50%;
+  /* glass-raw-blur-allow: a lightbox scrim's softening (the pane stays legible as shapes, the bar's words read over it), not a glass level */
+  --acpmux-media-scrim-blur: blur(4px);
   color: var(--agent-text);
   outline: none;
   /* Image viewing is a direct response to a click: show the already decoded image in its final
    * stage immediately. The dialog's close transition still uses its own token. */
   --ui-popup-open: 0s;
   --ui-dialog-open: 0s;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .acpmux-image-viewer {
+    --acpmux-media-scrim-blur: none;
+  }
+}
+:root:is([data-reduce-transparency], [data-glass="off"]) .acpmux-image-viewer {
+  --acpmux-media-scrim-blur: none;
 }
 .acpmux-image-viewer-backdrop {
   position: fixed;
@@ -7874,7 +8066,7 @@ a.cv-sha:focus-visible {
   padding: 0 var(--ds-space-3);
   border: 0;
   border-radius: var(--ds-radius-popup);
-  background: var(--agent-control, color-mix(in srgb, var(--agent-text) 10%, var(--agent-page-bg)));
+  background: var(--agent-control, var(--ds-surface-inset));
   box-shadow: inset 0 0 0 1px var(--agent-border);
   color: var(--agent-text);
   font: inherit;
@@ -7981,10 +8173,10 @@ a.cv-sha:focus-visible {
 }
 /* Find matches: the theme's highlight (the yellow is only for an unthemed preview). */
 ::highlight(acpmux-find) {
-  background-color: color-mix(in srgb, var(--agent-highlight, #f5c542) 40%, transparent);
+  background-color: color-mix(in srgb, var(--agent-highlight, #f5c542) 40%, transparent); /* chat-surface-allow: the find highlight is its own role colour */
 }
 ::highlight(acpmux-find-active) {
-  background-color: var(--agent-highlight, #f5c542);
+  background-color: var(--agent-highlight, #f5c542); /* chat-surface-allow: the find highlight is its own role colour */
   color: var(--agent-highlight-text, #1d1d1f);
 }
 
@@ -8084,7 +8276,7 @@ a.cv-sha:focus-visible {
       width: 20px;
       height: 20px;
       border-radius: 50%;
-      background: radial-gradient(
+      background: radial-gradient( /* chat-surface-allow: the floating glass arrow backing (no backdrop-filter), glass not a level */
         closest-side,
         color-mix(in srgb, var(--glass-surface) 72%, transparent) 45%,
         transparent
@@ -8349,12 +8541,12 @@ a.cv-sha:focus-visible {
   padding: calc(var(--ds-space-1) / 2) var(--ds-space-2);
   border: 1px solid color-mix(in srgb, var(--agent-accent) 34%, transparent);
   border-radius: var(--ds-radius-control);
-  background: color-mix(in srgb, var(--agent-accent) 6%, transparent);
+  background: color-mix(in srgb, var(--agent-accent) 6%, transparent); /* chat-surface-allow: the accent role colour, not a surface level */
   color: var(--agent-accent);
   cursor: default;
 }
 .cv-bgtask__open:hover {
-  background: color-mix(in srgb, var(--agent-accent) 12%, transparent);
+  background: color-mix(in srgb, var(--agent-accent) 12%, transparent); /* chat-surface-allow: the accent role colour, not a surface level */
 }
 .cv-bgtask__open:focus-visible {
   outline: 1.5px solid color-mix(in srgb, var(--agent-accent) 55%, transparent);
@@ -8762,114 +8954,19 @@ article.acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
 }
 /* The running turn's line while the chat waits on the person (waitingOn.ts) has no colour of its
    own: no white, the line's own tone and the live spot's one shimmer, as "Thinking" (Leo,
-   2026-11-22: "this is still white. stop having white things"). It holds still: no clock.
-   The Thinking line's form of it (Thinking.tsx), as Claude desktop's "Needs your input" (Leo,
-   2026-11-05): a ringed dot in the attention mark's colour, then the words on a pill tinted with it,
-   under the live spot's one shimmer like every status there (Leo, 2026-11-22). The mark is the one needs-input colour (styles.css --acpmux-needs-you-mark). */
+   2026-11-22: "this is still white. stop having white things"). It holds still: no clock. No
+   coloured dot and no tinted pill either: the words alone, as the fold's "Waiting for you" line
+   (WorkingFor.tsx) and the question card's muted "Needs your input" header draw it. */
 .cv-thinking.cv-waiting {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
-}
-.cv-waiting__pill {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  height: var(--ds-control-icon);
-  padding: 0 var(--ds-space-2);
-  box-sizing: border-box;
-  /* Small-radius rects, not capsules (agent-pane-no-capsules.test.ts). */
-  border-radius: var(--ds-radius-control);
-  background: color-mix(in srgb, var(--acpmux-needs-you-mark) var(--instrument-ink-pill, 16%), transparent);
-  /* The words in the needs-you ink (the mark toward the text), not the raw mark on its own tint: the
-     raw mark was 2.64:1 in light; the dot keeps the mark's hue. */
-  color: var(--acpmux-needs-you-ink);
-  line-height: var(--ds-control-icon);
-}
-/* The ringed dot on the 12px glyph step: an 8px dot in the mark's colour inside a 2px ring of it. */
-.cv-needs-input-glyph {
-  flex: none;
-  width: var(--grid-glyph);
-  height: var(--grid-glyph);
-  border-radius: 50%;
-  background: radial-gradient(
-    circle closest-side,
-    var(--acpmux-needs-you-mark) 66%,
-    color-mix(in srgb, var(--acpmux-needs-you-mark) 30%, transparent) 67%
-  );
-}
-/* Once answered the dot stays a moment before the Thinking words and shrinks into them, its room
-   closing with it, so the words slide back to the line's start (Leo, 2026-11-05: "it, like, shrinks
-   the thing, the circle into the Thinking... portion afterwards which is cute"). The motion's
-   standard step; with motion off or reduced it is not drawn at all. */
-.cv-needs-input-glyph.is-answered {
-  align-self: center;
-  margin-inline-end: var(--ds-space-2);
-  animation: cv-needs-input-answered var(--agent-motion-arrive, 80ms) var(--cmux-ease-out) both;
-}
-@keyframes cv-needs-input-answered {
-  from {
-    transform: scale(1);
-  }
-  to {
-    width: 0;
-    margin-inline: 0;
-    transform: scale(0);
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-needs-input-glyph.is-answered {
-    display: none;
-  }
-}
-:root:is([data-agent-motion="off"], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .cv-needs-input-glyph.is-answered {
-  display: none;
-}
-/* An ask that opens under a line already drawn: the dot grows in from nothing, its room opening with
-   it (the 8px gap too), so the pill's words slide over in the same motion rather than jump (Leo,
-   2026-11-08: "I mostly just meant the yellow circle thing"). The house settle curve and step
-   (180 ms); with motion off or reduced the dot is simply there. */
-.cv-needs-input-glyph.is-asked {
-  animation: cv-needs-input-asked var(--cmux-motion-settle, 180ms) var(--cmux-ease-settle) both;
-}
-@keyframes cv-needs-input-asked {
-  from {
-    width: 0;
-    margin-inline-end: -8px;
-    transform: scale(0);
-    opacity: 0;
-  }
-  to {
-    transform: scale(1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-needs-input-glyph.is-asked {
-    animation: none;
-  }
-}
-:root:is([data-agent-motion="off"], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .cv-needs-input-glyph.is-asked {
-  animation: none;
 }
 
-/* The live line while the harness retries a failed model request (Thinking.tsx `retryParts`): the
-   cause under the live spot's one shimmer, as "Thinking" (Leo, 2026-11-22: "all in the "thinking"
-   spot should glimmer like that"), the count and error muted, the error the part that gives way. */
+/* The live line while the harness retries a failed model request (Thinking.tsx `retryParts`): one
+   short line under the live spot's one shimmer, as "Thinking" (Leo, 2026-11-22: "all in the
+   "thinking" spot should glimmer like that"); the count and the error are its tooltip. */
 .cv-retrying {
-  flex: 0 0 auto;
-}
-.cv-retrying__error {
   flex: 0 1 auto;
   min-width: 0;
-}
-.cv-retrying__words {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* Interleaved sent attachments stay in the prompt's reading order, as macOS Messages does. */
@@ -8985,6 +9082,24 @@ article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), 
 article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__body > .cv-user__actions {
   top: calc(100% + (var(--grid-gap-block) - var(--cv-meta-row)) / 2);
 }
+/* A person's own message right over another of theirs: the two stick together, the footer gap apart
+   (transcriptGrid.ts), so the upper one's action row has no gap to sit in. It sits beside its bubble
+   instead, bottom-aligned at the bubble's inner edge (flipped when the look puts bubbles on the left), with
+   no layout room, so hovering still moves nothing. */
+@supports (anchor-name: --cv-user-bubble) {
+  .cv-user__bubble {
+    anchor-name: --cv-user-bubble;
+  }
+  article.acpmux-row--before-own-message .cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__actions,
+  article.acpmux-row--before-own-message .cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__body > .cv-user__actions {
+    position-anchor: --cv-user-bubble;
+    top: auto;
+    bottom: anchor(bottom);
+    right: anchor(left);
+    margin: 0 var(--grid-gap-footer) calc((var(--cv-line-height) + 2 * var(--grid-gap-footer) - var(--cv-meta-row)) / 2) 0;
+    position-try-fallbacks: flip-inline;
+  }
+}
 
 
 .cv-repo-recovery {
@@ -9014,7 +9129,7 @@ article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), 
   color: var(--agent-text);
   background: var(--ds-surface-inset);
 }
-.cv-repo-recovery button:hover { background: color-mix(in srgb, var(--agent-text) 15%, transparent); }
+.cv-repo-recovery button:hover { background: var(--ds-surface-hover-layer), var(--ds-surface-inset); }
 /* The wait's ETA, beside its reason: tabular so the countdown does not jiggle. */
 .cv-repo-recovery__eta { font-variant-numeric: var(--instrument-type-numerals, tabular-nums); }
 /* The verified end of a recovery ("GitHub connected · owner/repo attached"): a small chip in the
@@ -9027,7 +9142,7 @@ article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), 
   padding: 0 var(--ds-space-2);
   line-height: 1.6;
   color: var(--agent-status-success);
-  background: color-mix(in srgb, var(--agent-status-success) 12%, transparent);
+  background: color-mix(in srgb, var(--agent-status-success) 12%, transparent); /* chat-surface-allow: a status role colour, not a surface level */
 }
 /* Stacked (messageLineLook.ts): the received line holds the sender alone, so its name may take the
    line's width instead of sharing it with the first line, which is under it. */
@@ -9080,11 +9195,7 @@ article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), 
   justify-content: center;
 }
 .cv-selection-reply:hover {
-  background: linear-gradient(
-      color-mix(in srgb, var(--agent-text) 8%, transparent),
-      color-mix(in srgb, var(--agent-text) 8%, transparent)
-    ),
-    var(--glass-tint);
+  background: var(--ds-surface-hover-layer), var(--glass-tint);
 }
 /* Liquid Glass off (appearance.liquidGlass): the same solid surface, through its veil, so the hover
    wash above still draws over a solid fill. */
@@ -9092,6 +9203,15 @@ article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), 
   --cv-selection-reply-veil: 100%;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+/* A modal dialog over the pane (ui/Dialog.tsx: the image viewer, the video player, a confirm) or the
+   full-pane Computer Use preview covers the transcript, so the chip goes while it is open: on the body
+   at the dropdown layer, it drew over the viewer's image. The selection stays, so the chip comes back
+   in its place when the cover closes. Hidden, not removed: the chip keeps the size its place was
+   measured with. */
+:root:has(.ui-backdrop, .acpmux-cu-preview[data-full]) .cv-selection-reply {
+  visibility: hidden;
+  pointer-events: none;
 }
 /* A background task's result the person has not seen (ReactionMark.tsx): a 6px accent dot at the
    row's edge, before its check and time, until the next prompt. It never pulses. */
@@ -9113,12 +9233,12 @@ article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), 
 .cv-reaction-mark:last-child {
   margin-right: 0;
 }
-/* A failed call draws no failure mark (Lucas, 2026-11-06): no "Failed" / "Exit 1" word, no
-   "(N failed)" count, no cause line and no tint. The words stay for screen readers (Find already
-   skips them), and an opened Shell block still says the exit code. */
-/* Out of the row's flow and clipped away whole, still read aloud; a failed glyph (it holds an svg)
-   is not a word. The cause line and the inline cause go the same way. */
-.cv-tool :is(.cv-tool__failed, .cv-command__failed):not(:has(svg)),
+/* A failed call says so in a word on its row ("Exit 1", a step's "failed") and its run's line counts
+   it ("(2 failed)"), in the failure tone (Leo, 2026-11-29, on folds with failed commands: "the folding
+   states when there are errored/failed commands is weird"). Hidden, a fold that the Worked for line or
+   an MCP row called failed opened to rows that all looked passed. The cause line under a row stays
+   unseen (Lucas, 2026-11-06, Codex parity): out of the row's flow and clipped away whole, still read
+   aloud; an opened Shell block says the exit code and the output. */
 :is(.cv-tool-error, .cv-tool-error__inline) {
   position: absolute;
   overflow: hidden;
@@ -9132,7 +9252,7 @@ article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), 
 
 /* "Worked for 22s ›" (Lucas, 2026-11-06, Codex parity): the whole line lights under the
    pointer, its time too. Its rule sits between its words and the next row, the reply or
-   the fold's rows: 4 under the line, 8 over the next row, and no stack gap after it
+   the fold's rows: --cv-worked-rule-above under the line, --cv-worked-rule-below over the next row (rowMetric.ts; Leo, 2026-11-17: "these are too big"), and no stack gap after it
    (transcriptGrid.ts MARK_WORKED; Lucas, 2026-11-07; Leo, 2026-11-09: "we need to reduce the
    after"). model.ts `WORKED_GAP_PT` estimates the room.
    Its chevron is every row's (`.cv-rotor`). */
@@ -9152,6 +9272,12 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   height: 100%;
   cursor: default;
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): "Working for" read 4.39:1. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-worked__toggle {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
 /* The label and its chevron, hugging (#55615), and an unseen copy of them at the widest time in the
    same cell: the cell is as wide as the wider, so the slack while the seconds tick sits after the
    chevron. test: WorkingForChevron.test.tsx, test/turn-header-steady-browser.test.ts. */
@@ -9169,7 +9295,8 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   overflow: hidden;
   white-space: nowrap;
 }
-.cv-worked__toggle:is(:hover, :focus-visible) * {
+/* With nothing under the fold yet (`disabled`, WorkingFor.tsx) the label opens nothing, so it does not light. */
+.cv-worked__toggle:not(:disabled):is(:hover, :focus-visible) * {
   color: var(--cv-text);
 }
 .cv-worked__toggle:focus-visible {
@@ -9177,10 +9304,10 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   outline-offset: 2px;
   border-radius: 4px;
 }
-.cv-worked.has-divider.is-toggle {
-  height: calc(var(--cv-tool-row-height) + var(--grid-gap-foot));
-  padding-bottom: var(--grid-gap-foot);
-  margin-bottom: var(--grid-gap);
+.cv-worked.has-divider:is(.is-toggle, [data-empty]) {
+  height: calc(var(--cv-tool-row-height) + var(--cv-worked-rule-above));
+  padding-bottom: var(--cv-worked-rule-above);
+  margin-bottom: var(--cv-worked-rule-below);
 }
 /* Where a prompt was sent from (SentFromLine.tsx): the sender chip, then "self-reported" when acpmux
    could not confirm it. */
@@ -9419,11 +9546,18 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 .acpmux-agent-line__time,
 .acpmux-done-mark__time,
 .acpmux-bg__time,
-.acpmux-bg-card__time,
 .acpmux-agents-list__time,
 .acpmux-queued-video-time {
   white-space: nowrap;
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+}
+
+/* A waiting prompt's buttons keep the row's end slot (RowSlots.tsx): the footer
+   spans the row, so Copy's right edge is a landed prompt's at every text length, never after the
+   note's words (Leo, 2026-11-17: "STOP MAKING THE COPY BUTTON MOVE WITH THE TEXT WHY WAS IT NOT
+   JUST AT THE RIGHT EDGE"; doc transcript-motion-model.md rule 10). */
+.cv-user__actions--pending > .cv-row-slots {
+  flex: 1 1 auto;
 }
 
 /* A read's file name (ReadLabel.tsx): underlined under the pointer, as the Codex app's is; its full
@@ -9587,5 +9721,5 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   position: absolute;
   inset: 0;
   border-radius: var(--surface-card-radius);
-  background: color-mix(in srgb, var(--agent-text) 6%, transparent);
+  background: var(--ds-surface-card);
 }

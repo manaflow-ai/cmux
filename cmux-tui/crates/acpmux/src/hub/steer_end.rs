@@ -323,6 +323,16 @@ impl Hub {
         };
         if step_now {
             params["_meta"]["steerNow"] = json!(true);
+            // The person's own words stop the step: no line after them may say no one asked
+            // for the stop (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`, only for an
+            // agent's or acpmux's message sent now).
+            if super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
+                && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
+            {
+                if let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut) {
+                    meta.insert(crate::claude_stdio::PERSON_STEER_NOW.into(), json!(true));
+                }
+            }
         }
         // Another session's plain message goes in with the other agents' messages waiting for
         // this step, as one message (claude_stdio `steer_batch.rs`). One read now goes alone at
@@ -340,6 +350,20 @@ impl Hub {
             && !super::digest::inbox_digest::is_digest(opts.provenance.as_ref())
         {
             params["_meta"]["batch"] = json!({"from": from});
+        } else if !step_now
+            && super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
+            && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
+            && !super::subsession_guard::is_family_prompt(opts.provenance.as_ref())
+            && super::forum::slash_command(&blocks).is_none()
+            && !crate::prompt_uploads::any(&blocks)
+        {
+            // The person's plain steer goes in with their others waiting for this step, as one
+            // message, so one message sent in pieces reads and carries as one (`steer_batch.rs`).
+            // Keyed by its author: two people of a shared chat never share a line.
+            let author = crate::author::of_provenance(opts.provenance.as_ref()).unwrap_or("");
+            if let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut) {
+                meta.insert("batch".to_owned(), json!({"person": author}));
+            }
         }
         // Counted in the turn before the agent can read it (`lane_reports.rs`).
         let count = self.lane_steer_in(session, opts.provenance.as_ref());
@@ -589,7 +613,7 @@ impl Hub {
         child: &Arc<ChildAgent>,
         prompt_id: &str,
     ) -> bool {
-        let Some(sid) = session.meta().agent_session_id else { return false };
+        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return false };
         let params = json!({"sessionId": sid, "promptId": prompt_id});
         let answer = child.request(method::MUX_STEER_WITHDRAW, params).await;
         matches!(&answer, Ok(v) if v["withdrawn"] == true)
@@ -605,18 +629,8 @@ fn steer_entered_turn(answer: &Result<Value, RpcError>) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_steer_the_turn_took_counts_as_in_it() {
-        let err = |m: &str| Err(RpcError::internal(m.to_owned()));
-        assert!(steer_entered_turn(&Ok(json!({}))));
-        assert!(steer_entered_turn(&err("agent process closed")));
-        assert!(!steer_entered_turn(&err(crate::claude_stdio::STEER_NO_TURN)));
-        assert!(!steer_entered_turn(&err(crate::claude_stdio::STEER_WITHDRAWN)));
-    }
-}
+#[path = "steer_end_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "steer_end_race_tests.rs"]

@@ -15,7 +15,10 @@ import React, {
 } from "react";
 import type { SignIn } from "./signIn";
 import { useChatAccounts } from "./chatAccounts";
-import { useClaudeConnectFlow } from "./ClaudeConnectRow";
+import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
+import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
+import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
+import { CloudServedContext } from "./cloudServed";
 import type { QuickMenuExtras } from "./QuickModelMenu";
 import { sessionModels } from "./modelCatalog";
 import { modelChipFallback } from "./agents";
@@ -29,7 +32,14 @@ import {
   rememberResolvedDefault,
   resolvedModel,
 } from "./defaultChoice";
-import { loadLastChips, rememberLastChips } from "./chipMemory";
+import {
+  loadLastChips,
+  rememberLastChips,
+  type ChipPlace,
+  lastChipsKey,
+  levelPicked,
+  noteLevelPicked,
+} from "./chipMemory";
 import type { AcpmuxSnapshot, AcpmuxUsageLimits } from "./model";
 import { useComposerContribution } from "./composer/extensionCommands";
 import { modelPickerLayoutFrom } from "./composer/modelPickerLayoutFrom";
@@ -64,6 +74,7 @@ import {
   openCloudSettings,
   pickerOnCloud,
   useCloudFamilies,
+  cloudServedEntries,
 } from "./cloudPickerEntries";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";
@@ -85,6 +96,7 @@ import {
   useStartMode,
 } from "./startMode";
 import { chipProbe } from "./chipProbe";
+import { useNewChatMode } from "./newChatMode";
 import type { PickerCatalog } from "./modelCatalogData";
 import { catalogProfiles } from "./pickerProfiles";
 import { switchTargets } from "./cmuxCommands";
@@ -111,8 +123,9 @@ import {
   MenuSeparator,
 } from "../../ui/Menu";
 import { cx } from "../../ui/cx";
-import { registerPicker } from "./pickerOpeners";
-import { MENU_WINDOW_AT, MenuWindowRows, sectionStarts, useMenuWindow } from "../../ui/menuWindow";
+import { registerPicker, ChatViewParked } from "./pickerOpeners";
+import { MENU_WINDOW_AT, sectionStarts, useMenuWindow } from "../../ui/menuWindow";
+import { MenuWindowRows } from "../../ui/MenuWindowRows";
 import { PLAN_TOGGLE_OPENER } from "./composerControls";
 import { SHORTCUT_ACTIONS, tooltipProps, useShortcut } from "./shortcuts";
 import { experimentArm } from "../../experiments/experiment";
@@ -170,7 +183,9 @@ type Props = {
   snapshot: AcpmuxSnapshot;
   onModel(modelId: string): void;
   /** A rejected promise (or a throw) means the agent refused the mode: the access chip goes back to the mode in force. */
-  onMode(modeId: string): void | Promise<unknown>;
+  /** `harness` is the agent the chip names (a New Tab's face when its snapshot names none), the one a
+   * pick before the chat has a session starts. */
+  onMode(modeId: string, harness?: string): void | Promise<unknown>;
   onEffort(configId: string, value: string): void;
   /// How long a combo must hold before it counts as recent.
   settleMs?: number;
@@ -218,6 +233,10 @@ type Props = {
   /** The chips belong to a page with no chat yet (a New Tab): no prompt has gone, so the harness
    * is never fixed there, even once the page's deferred chat has started behind it. */
   startsChat?: boolean;
+  /** A level held outside the chips for the chat their first send starts (a Cloud start's pick,
+   * cloudAgentPick.ts): the chip names it until a pick here replaces it, also after the chips mount
+   * again (cmux#59716). */
+  startLevel?: { harness: string; value: string };
 };
 
 /// The composer bar's controls after the + button: one model button that names the model and its
@@ -230,7 +249,7 @@ export function ComposerPickers({
   snapshot,
   onModel,
   onMode,
-  onEffort,
+  onEffort: sendOption,
   onHarness,
   fork,
   onHarnessHint,
@@ -248,6 +267,7 @@ export function ComposerPickers({
   holdsModePick = false,
   holdsStartMode = false,
   startsChat = false,
+  startLevel,
 }: Props) {
   acpmuxPerf.render("composer:pickers");
   const reasoningMenu = useComposerContribution(modelPickerLayoutFrom, undefined);
@@ -261,6 +281,10 @@ export function ComposerPickers({
   const { showContextUsage, harnessSwitch, reasoningSlider, reasoningSliderStyle } = useComposerSettings();
   const studio = useComposerLook() === "studio";
   const chatAccounts = useChatAccounts();
+  // A look's compact model menu (customize-app-profiles): when its search field shows, and whether it
+  // draws the Account row (chatDisplay.ts MODEL_MENU_SEARCH_FIELD_KEY, MODEL_MENU_ACCOUNT_ROW_KEY).
+  const menuSearchField = useModelMenuSearchField();
+  const menuAccountRow = useModelMenuAccountRow();
   // With no Claude connection that serves Cloud, the Claude section's Connect row and its dialog.
   const claudeConnect = useClaudeConnectFlow();
   const summary = snapshot.summary;
@@ -300,13 +324,35 @@ export function ComposerPickers({
   const sessionId = summary?.sessionId;
   const forks = locked && fork === true && !!sessionId;
   const onCloud = pickerOnCloud(snapshot);
+  // A level the person picked (a chip, a menu row, a model's level) is the only writer of the level a new
+  // chat draws (chipMemory.ts): a level the session reports on its own (a backend option list, a model's
+  // default) never is (Leo 2026-11-28: "Backend option lists must not overwrite them."). Fast mode and the
+  // other options go through `sendOption` directly. `levelPlace` is this render's `chipHarness`/`chipPlace`.
+  const levelPlace = useRef<{ harness?: string; place?: ChipPlace }>({});
+  const onEffort = useCallback(
+    (configId: string, value: string) => {
+      const { harness: picked, place } = levelPlace.current;
+      if (picked && place) noteLevelPicked(picked, place, value);
+      sendOption(configId, value);
+    },
+    [sendOption],
+  );
+  const cloudSetup = useContext(CloudServedContext);
+  const cloudServed = cloudSetup?.served;
   const cloudSwitch = onCloud && locked && !forks;
   // On Cloud, never this Mac's list: none of the machine's agents listed yet leaves the picker empty.
-  const pickerEntries = onCloud ? cloudPickerEntries(allEntries) : allEntries;
+  const legacyCloud = onCloud && !cloudServed;
+  // A Cloud picker lists only what the Cloud machine runs; this Mac's launch profiles (claude-sr2) stay
+  // out of it, served or not (cmux#66503).
+  const pickerEntries = legacyCloud
+    ? cloudPickerEntries(allEntries)
+    : onCloud && cloudServed
+      ? cloudServedEntries(allEntries, cloudServed)
+      : allEntries;
   // On Cloud, Claude Code and Codex are pickable once a connection serves their family on Cloud; the rest
   // list as signed out with Cloud's set up button (cloudPickerEntries.ts `useCloudFamilies`).
-  const cloudFamilies = useCloudFamilies(onCloud);
-  const cloudSetUpNeeded = onCloud ? cloudSignedOut(pickerEntries, cloudFamilies.families) : undefined;
+  const cloudFamilies = useCloudFamilies(legacyCloud && !cloudSetup);
+  const cloudSetUpNeeded = legacyCloud ? cloudSignedOut(pickerEntries, cloudFamilies.families) : undefined;
   // Installed launch configurations are separate from route-backed accounts in the model menu; a
   // Cloud machine has none of them.
   const profiles = pickerCatalog && !onCloud ? catalogProfiles(snapshot.catalog, pickerCatalog.harnesses) : undefined;
@@ -486,7 +532,7 @@ export function ComposerPickers({
           choices: fastOption.options,
           lastOnValue:
             fastOption.currentValue && fastOption.currentValue !== fastOff.value ? fastOption.currentValue : undefined,
-          onPick: (value: string) => onEffort(fastOption.id, value),
+          onPick: (value: string) => sendOption(fastOption.id, value),
         }
       : undefined;
   // Fast mode is offered where the running model honors it, or while it is still on.
@@ -562,7 +608,10 @@ export function ComposerPickers({
   // that model offering it (the effect above); the same model only changes the effort.
   // A pick in a chat on another machine names that machine's models: this one's new chats keep theirs.
   // A pick for a Cloud machine is the machine's (cloudAgentPick.ts), never this Mac's remembered pick.
-  const remembers = !summary?.host && summary?.hostKind !== "cloud" && !onCloud;
+  // Only a New Tab's pick is New Tab's (lastPick.ts): a started chat's pick is that chat's, which
+  // acpmux saves as the next chat's start (Leo 2026-11-27: "it should purely just be new tab"). A
+  // New Tab's chips name no session (newTabStart), and neither does its chat before it starts.
+  const remembers = !summary?.host && summary?.hostKind !== "cloud" && !onCloud && (onNewTab || !summary?.sessionId);
   // Before the chat has a session (a New Tab's deferred chat, a harness still starting) the switch
   // holds every pick and applies it before the first prompt (harnessSwitch.ts): a combo's effort and
   // Fast go to it at once, so a prompt sent right after the pick runs on the whole combo. An option
@@ -681,11 +730,11 @@ export function ComposerPickers({
     if (!picked.fast) return;
     // The model already runs: fast mode changes now; else once the agent reports the model.
     if (picked.model === current && fastMode) {
-      if (comboFast && fastMode.currentValue !== comboFast.value) onEffort(comboFast.configId, comboFast.value);
+      if (comboFast && fastMode.currentValue !== comboFast.value) sendOption(comboFast.configId, comboFast.value);
     } else if (presession)
       // Held as what it means on the option drawn now (a catalog's priority tier, pendingSpeed.ts),
       // else as plain on: the switch maps either onto the names the session reports.
-      onEffort(comboFast?.configId ?? fastOption?.id ?? HELD_FAST_ID, comboFast?.value ?? HELD_FAST_ON);
+      sendOption(comboFast?.configId ?? fastOption?.id ?? HELD_FAST_ID, comboFast?.value ?? HELD_FAST_ON);
     else fastWanted.current = { sessionId: summary?.sessionId, model: picked.model };
   };
   // A pick of a model whose harness this Mac cannot run yet (Lawrence 2026-11-07: "search for any
@@ -786,7 +835,7 @@ export function ComposerPickers({
     }
     if (current !== wanted.model || !fastMode) return;
     fastWanted.current = undefined;
-    if (comboFast && fastValue !== comboFast.value) onEffort(comboFast.configId, comboFast.value);
+    if (comboFast && fastValue !== comboFast.value) sendOption(comboFast.configId, comboFast.value);
   });
   // A default model draws as the model it resolves to: the running session's, else the one this
   // harness's default last resolved to, else the model placeholder.
@@ -794,7 +843,7 @@ export function ComposerPickers({
   // pick here, else its profile's, else its first listed model, else the catalog's default.
   const startingId = (agent: string) => {
     const entry = pickerCatalog?.harnesses.find((candidate) => (candidate.acpmuxHarness ?? candidate.id) === agent);
-    const asked = defaultModel(agent, snapshot.catalog, harnessProfiles, folder ?? summary?.cwd);
+    const asked = defaultModel(agent, snapshot.catalog, harnessProfiles, folder ?? summary?.cwd, onNewTab);
     const id = asked && !isDefaultChoice({ id: asked }) ? asked : entry?.defaultModel;
     return id && !isDefaultChoice({ id }) ? id : undefined;
   };
@@ -954,7 +1003,20 @@ export function ComposerPickers({
   const effortChoice = efforts.find((choice) => choice.id === effortValue);
   const ultracodeOn = ultracode !== undefined && ultracode.current === ultracode.on;
   // Another chat's chips are no guess for an opened chat that ran before (opensListed).
-  const lastChips = awaiting && chipHarness && !opensListed ? loadLastChips()[chipHarness] : undefined;
+  // This Mac's chats and Cloud's keep their own (chipMemory.ts): a new chat starting on a Cloud
+  // machine draws what Cloud chats last showed, never this Mac's. A chat on another Mac keeps none.
+  const chipPlace: ChipPlace | undefined = onCloud
+    ? "cloud"
+    : snapshot.origin === "remote" || snapshot.origin === "peer" || summary?.peer || summary?.host
+      ? undefined
+      : "local";
+  useEffect(() => {
+    levelPlace.current = { harness: chipHarness, place: chipPlace };
+  }, [chipHarness, chipPlace]);
+  const lastChips =
+    awaiting && chipHarness && !opensListed && chipPlace
+      ? loadLastChips()[lastChipsKey(chipHarness, chipPlace)]
+      : undefined;
   // A harness no chat has shown here yet (a fresh profile, the New Tab's first chat) names the
   // level acpmux starts it on (`_acpmux/harnesses` start).
   // An opened chat that ran before names the level its listed row reports, never a start level.
@@ -1005,14 +1067,21 @@ export function ComposerPickers({
   // what acpmux starts the chat on when no setting names one (its curated catalog's default for the
   // model, hub/start_defaults.rs), so the chip names it from the first frame and acpmux's answer
   // replaces it only when it differs (Lucas 2026-10-24).
+  // A Cloud start's chip (Cloud or Auto picked) names only the level held for it (`startLevel`, Cloud's
+  // own pick, which the Cloud send carries): this Mac's start level and the level this Mac's chats last
+  // showed are This Mac's, and the machine never gets them (model-picker-local-cloud-state).
+  const cloudStartChip = (snapshot.startsOnCloud === true || snapshot.cloudPicker === true) && !summary?.sessionId;
   const heldValue =
     (heldPick && heldPick.harness === chipHarness ? heldPick.value : undefined) ??
-    startEffort ??
-    heldLevels.find((choice) => choice.name === lastChips?.effort)?.id ??
-    (opensListed ? undefined : heldOption?.currentValue) ??
-    (snapshot.catalog.length === 0 && !opensListed
+    (startLevel && startLevel.harness === chipHarness ? startLevel.value : undefined) ??
+    (cloudStartChip
       ? heldLevels.find((choice) => choice.id === heldModel?.defaultEffort)?.id
-      : undefined);
+      : (startEffort ??
+        heldLevels.find((choice) => choice.name === lastChips?.effort)?.id ??
+        (opensListed ? undefined : heldOption?.currentValue) ??
+        (snapshot.catalog.length === 0 && !opensListed
+          ? heldLevels.find((choice) => choice.id === heldModel?.defaultEffort)?.id
+          : undefined)));
   // The held chip steps down as the reported one does: "Med" in a narrow row (composerRowFit.ts).
   const heldChoice = heldLevels.find((choice) => choice.id === heldValue);
   const heldShort = heldChoice && heldChoice.id !== "ultracode" ? shortLevel(heldChoice, t) : undefined;
@@ -1024,9 +1093,21 @@ export function ComposerPickers({
   // level there (cloudStartMode): this Mac's answer for the agent the machine runs tells that level,
   // never the mode itself, which is the machine's harness's (cloud-ergo-start-chat).
   const local = fresh && snapshot.origin !== "remote" && snapshot.origin !== "peer" && !snapshot.startsOnCloud;
-  const asksStart = awaiting && local && modes.length === 0;
+  // The access chip waits on the chat's modes, not on its session id: a session acpmux attached
+  // reports its id before its modes (`summary.modes` absent), and dropping the start mode in that
+  // gap blanked the chip between "Bypass permissions" and the reported mode (Leo 2026-11-26: "the
+  // bypass permissions appears then disappears after it loaded in").
+  // Only a harness known to report modes waits: one that reports none never fills the gap.
   const chipCatalogEntry = snapshot.catalog.find((entry) => entry.id === chipHarness);
   const chipFamily = summary?.family ?? chipCatalogEntry?.family;
+  const modesComing =
+    !!summary?.sessionId &&
+    !switching &&
+    !summary.modes &&
+    chipCatalogEntry?.modeless !== true &&
+    (chipCatalogEntry?.reportsModes === true || harnessFamilyMenu(chipFamily, chipHarness) !== undefined);
+  const modesAwaited = modes.length === 0 && (awaiting || modesComing);
+  const asksStart = modesAwaited && local;
   // The agent the Cloud machine starts (cloudStartAgent): the composer's own, except UniiChat (a Mac
   // with no agent CLI shows it), which the send leaves out so the machine starts Claude. Another
   // agent whose Cloud modes cmux does not know keeps the chip's generic label: the machine decides.
@@ -1043,6 +1124,7 @@ export function ComposerPickers({
     folder ?? summary?.cwd,
     asksStart || startsCloud,
   );
+  const rememberedStartId = useNewChatMode(snapshot.cloudPicker === true ? "cloud" : "local", chipHarness);
   // This Mac's start mode names only a chat this Mac starts; for a Cloud start it is the level.
   const startAnswer = startsCloud ? undefined : levelAnswer;
   // A chat this Mac's acpmux runs: not a peer's, a remote host's or the cloud's. A peer's chat comes
@@ -1124,8 +1206,7 @@ export function ComposerPickers({
     harnessFamilyMenu(chipFamily, chipHarness) !== undefined ||
     !!startAnswer?.modeId;
   const modeless =
-    awaiting &&
-    modes.length === 0 &&
+    modesAwaited &&
     ((profileModes?.modeless ?? chipCatalogEntry?.modeless) === true || (chipCatalogEntry !== undefined && !someModes));
   // A harness whose modes acpmux knows only from its harness row (`reported`: its startup probe, or
   // a chat of it this daemon ran, such as Antigravity's) and where acpmux sets no start mode (it has
@@ -1141,14 +1222,26 @@ export function ComposerPickers({
   const ownStart: KeptStartMode | undefined = ownStartRow
     ? { modeId: ownStartRow.id, ...(ownStartRow.name ? { name: ownStartRow.name } : {}) }
     : undefined;
+  // The mode this bucket's last new chat was picked into (newChatMode.ts, cmux#57157): a new chat on
+  // this Mac starts in This Mac's last pick, an Auto one in Cloud's, and the chip names it from the
+  // first frame (App.tsx and the first send apply it to the session).
+  const rememberedRow = rememberedStartId
+    ? (harnessFamilyMenu(chipFamily, chipHarness)?.rows.find((row) => row.id === rememberedStartId) ??
+      (profileModes?.modes?.availableModes ?? reportedRows).find((row) => row.id === rememberedStartId))
+    : undefined;
+  const rememberedStart: KeptStartMode | undefined =
+    rememberedRow && asksStart && !startsCloud && onThisMac
+      ? { modeId: rememberedRow.id, ...(rememberedRow.name ? { name: rememberedRow.name } : {}) }
+      : undefined;
   const startMode: KeptStartMode | undefined =
     (cloudStart ? { modeId: cloudStart.id, name: cloudStart.name } : undefined) ??
     (modeless
       ? undefined
-      : (startAnswer ??
+      : (rememberedStart ??
+        startAnswer ??
         (highest ? { modeId: highest.id, name: highest.name } : undefined) ??
         ownStart ??
-        (awaiting && modes.length === 0 ? MODE_PLACEHOLDER : undefined)));
+        (modesAwaited ? MODE_PLACEHOLDER : undefined)));
   // Another folder's answer (acpmux has not answered for this one yet) only holds the chip's
   // place: this folder's profile or preset may start the chat in another mode, so it names none.
   // The harness's own menu names the start mode as it names the mode once the chat reports it.
@@ -1190,7 +1283,12 @@ export function ComposerPickers({
   // (pendingAccessModes) are the ones the machine starts in.
   const accessModes = cloudAsking ? [] : modes;
   const pendingAccessModes: ModeChoice[] = (() => {
-    if (!(holdsModePick || holdsStartMode) || !startMode || (namedStart && isPlan(namedStart.modeId))) return [];
+    // A New Tab whose snapshot names no harness yet still names one on its chips (the picker's face):
+    // its pick starts that one, so the chip is a live menu there too, never the inert placeholder
+    // (probe local-composer-matrix-nightly gui.lc_mode.mode_not_picked: "no mode menu opened").
+    const facePick = startsChat && !summary?.sessionId && chipHarness !== undefined;
+    if (!(holdsModePick || holdsStartMode || facePick) || !startMode || (namedStart && isPlan(namedStart.modeId)))
+      return [];
     const menu =
       pendingMenu ??
       harnessFamilyMenu(
@@ -1256,10 +1354,16 @@ export function ComposerPickers({
       pendingAccessModes: pendingAccessModes.map((choice) => choice.id),
     };
   });
+  // Each side keeps its own (chipMemory.ts `ChipPlace`, cmux#63719): a Cloud chat's level is Cloud's,
+  // never the one this Mac's next chat draws before it reports. A Cloud start's chips draw Cloud's own
+  // pick (cloudStartChip below), never this memory.
   useEffect(() => {
-    if (!awaiting && chipHarness && summary?.sessionId && effortShown)
-      rememberLastChips(chipHarness, { effort: effortShown });
-  }, [awaiting, chipHarness, summary?.sessionId, effortShown]);
+    // Only the level the person picked here: a level the session reports on its own is not kept.
+    const picked = chipHarness && chipPlace ? levelPicked(chipHarness, chipPlace) : undefined;
+    if (!awaiting && chipHarness && chipPlace && summary?.sessionId && effortShown && picked !== undefined)
+      if (picked === (ultracodeOn ? "ultracode" : effortValue))
+        rememberLastChips(chipHarness, { effort: effortShown }, chipPlace);
+  }, [awaiting, chipHarness, chipPlace, summary?.sessionId, effortShown, effortValue, ultracodeOn]);
   // The controls row's short forms (composerRowFit.ts): the model's name without its vendor
   // ("Opus 5.5": the catalog's short name, else the name less its harness's vendor word), its
   // family for a narrow row ("Opus"), and the effort level's short name ("Med").
@@ -1312,7 +1416,7 @@ export function ComposerPickers({
         : undefined;
   // Accounts are this Mac's acpmux routes: a chat on another machine has none here.
   const quickAccount: QuickMenuExtras["account"] =
-    chatAccounts && summary?.sessionId && !summary.host && summary.hostKind !== "cloud"
+    menuAccountRow && chatAccounts && summary?.sessionId && !summary.host && summary.hostKind !== "cloud" && !onCloud
       ? { sessionId: summary.sessionId, accounts: chatAccounts }
       : undefined;
   // Fast mode is one checkbox row in the menu, after Account. On is any tier past off;
@@ -1328,17 +1432,58 @@ export function ComposerPickers({
   const quick: QuickMenuExtras = {
     ...(quickEffort ? { effort: quickEffort } : {}),
     ...(quickAccount ? { account: quickAccount } : {}),
+    // The sign-in the chat's agent really runs on, on this Mac or a Cloud machine (cmux#63167).
+    ...(summary?.authSource ? { signIn: summary.authSource } : {}),
     ...(quickFast ? { fast: quickFast } : {}),
+    // "always" is the menu's own default, so it adds nothing.
+    ...(menuSearchField !== "always" ? { searchField: menuSearchField } : {}),
   };
   // The button names the effort after the model ("Opus 5.5  Medium"), and its short name for a
   // narrow row ("Med"). Before the session reports, it names the held pick.
   // Studio's look (composerLook.ts) draws the effort as its own chip after the model's, as the
   // reference composer does, so the model chip names only the model there.
   const studioEffort = studio && !held ? quickEffort : undefined;
+  // The person's own level (Settings row, else saved pick) that the model this chat starts on does not
+  // offer (acpmux `start.effortUnfit`, hub/start_defaults.rs): the chip keeps naming their level,
+  // marked, its title naming the level the chat starts on, until they pick one or the chat reports
+  // (Leo 2026-11-28: "Never silently change the model when reasoning effort is unsupported; show the
+  // incompatibility and keep the human's choice."). Cloud's chip names Cloud's own level, never this Mac's.
+  const startUnfit =
+    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort
+      ? snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effortUnfit
+      : undefined;
+  const unfitShown =
+    startUnfit &&
+    named.id === startUnfit.model &&
+    !(heldPick && heldPick.harness === chipHarness) &&
+    !(startLevel && startLevel.harness === chipHarness)
+      ? startUnfit
+      : undefined;
+  const unfitKey = unfitShown ? LEVEL_KEYS[unfitShown.effort] : undefined;
+  const unfitName = unfitShown ? (unfitKey ? t(unfitKey) : unfitShown.effort) : undefined;
+  const unfitShortKey = unfitShown ? SHORT_LEVEL_KEYS[unfitShown.effort] : undefined;
+  const unfitNote =
+    unfitShown && unfitName
+      ? t("effort.unfit", {
+          model: modelName ?? unfitShown.model,
+          level: unfitName,
+          start: heldChoice?.name ?? pendingEffort ?? startEffort ?? "",
+        })
+      : undefined;
   const quickDetail = studioEffort
     ? undefined
-    : (effortLabel ?? (awaiting ? (heldChoice?.name ?? pendingEffort) : undefined));
-  const quickShort = studioEffort ? undefined : effortLabel ? effortShort : awaiting ? heldShort : undefined;
+    : (unfitName ?? effortLabel ?? (awaiting ? (heldChoice?.name ?? pendingEffort) : undefined));
+  const quickShort = studioEffort
+    ? undefined
+    : unfitName
+      ? unfitShortKey
+        ? t(unfitShortKey)
+        : undefined
+      : effortLabel
+        ? effortShort
+        : awaiting
+          ? heldShort
+          : undefined;
   const usageNote =
     showContextUsage && contextPercent !== undefined
       ? t(PICKER_LABELS.context, { percent: contextPercent })
@@ -1386,13 +1531,17 @@ export function ComposerPickers({
     : faceFor(named.id, modelName ?? t(PICKER_LABELS.model), chipMark, {
         ...(quickDetail ? { detail: quickDetail } : {}),
         ...(quickShort ? { detailShort: quickShort } : {}),
+        ...(unfitNote ? { detailUnfit: unfitNote } : {}),
       });
   // A New Tab on a Mac whose acpmux names no default (only the built-in Chief and UniiChat) starts
   // on no agent (newTabStart): its chip is Add harness, as with none installed.
   const unpickedNewTab = onNewTab && !harness && listedNoDefault(snapshot.catalog);
   const picksModel =
-    !unpickedNewTab &&
-    (snapshot.catalog.length > 0 || Boolean(harness) || Boolean(pickerCatalog?.harnesses.length && !harnessesListed));
+    !!cloudServed ||
+    (!unpickedNewTab &&
+      (snapshot.catalog.length > 0 ||
+        Boolean(harness) ||
+        Boolean(pickerCatalog?.harnesses.length && !harnessesListed)));
   const chips = (
     <div className="acpmux-chips">
       {claudeConnect.card}
@@ -1439,12 +1588,16 @@ export function ComposerPickers({
           {...(cloudSetUpNeeded
             ? {
                 signedOut: pickableSignedOut(cloudSetUpNeeded, summary),
-                onLogIn: (_harness: string, family: string) => cloudFamilies.setUp(family),
+                onLogIn: (_harness: string, family: string) => {
+                  const brand = family === "codex" ? CODEX_CONNECT_BRAND : CLAUDE_CONNECT_BRAND;
+                  if (claudeConnect.row?.brands.includes(brand)) claudeConnect.row.onConnect(brand);
+                  else cloudFamilies.setUp(family);
+                },
               }
             : signIn
               ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn }
               : {})}
-          {...(claudeConnect.row && !onCloud ? { claudeConnect: claudeConnect.row } : {})}
+          {...(claudeConnect.row ? { claudeConnect: claudeConnect.row } : {})}
           {...(fastMode && (!reasoningMenu || (fastOffered && !held && !switching))
             ? { fastMode: { ...fastMode, lastOnValue: fastMode.lastOnValue ?? rememberedFastValue } }
             : {})}
@@ -1455,7 +1608,13 @@ export function ComposerPickers({
               : undefined
           }
           usage={usageNote}
-          quick={reasoningMenu && (held || switching) ? { ...quick, effort: undefined } : quick}
+          // Studio's look already draws the effort as its own chip (studioEffort below), so a profile's
+          // separate reasoning menu would draw a second one beside it ("Medium Medium").
+          quick={
+            reasoningMenu && (held || switching || (reasoningMenu === "separate" && studioEffort))
+              ? { ...quick, effort: undefined }
+              : quick
+          }
           reasoningMenu={reasoningMenu}
           {...(held
             ? heldDetail
@@ -1518,7 +1677,7 @@ export function ComposerPickers({
           help={t(PICKER_LABELS.modeHelp)}
           refusedReason={t(PICKER_LABELS.modeRefused)}
           approvesAll={summary?.enforcement?.policy === "approve-all"}
-          onMode={onMode}
+          onMode={(modeId) => onMode(modeId, chipHarness)}
           {...(pendingMenu
             ? { heading: t(pendingMenu.heading ?? PICKER_LABELS.mode), numbered: pendingMenu.numbered }
             : {})}
@@ -1558,7 +1717,7 @@ export function ComposerPickers({
         options={opening || snapshot.switching?.phase === "starting" ? [] : extraOptions}
         managed={fullAccessManaged}
         managedReason={t(PICKER_LABELS.fullAccessManaged)}
-        onPick={(configId, value) => onEffort(configId, value)}
+        onPick={(configId, value) => sendOption(configId, value)}
       />
     </div>
   );
@@ -1646,7 +1805,8 @@ function AccessMenu({
   const newTab = useContext(OnNewTab);
   const [open, setOpen] = useState(false);
   // Right-click and automation open it by its label (pickerOpeners.ts).
-  useEffect(() => registerPicker(label, () => setOpen(true)), [label]);
+  const parked = useContext(ChatViewParked);
+  useEffect(() => (parked ? undefined : registerPicker(label, () => setOpen(true))), [label, parked]);
   const modeShortcut = useShortcut(SHORTCUT_ACTIONS.composerSwitchMode);
   // A pick draws at once, until the session reports a mode: the picked one, or (once the agent
   // answered) any other than the one the pick left, which the agent runs instead (it mapped the
@@ -1689,6 +1849,15 @@ function AccessMenu({
     ? { id: value, name: t(PICKER_LABELS.approvesAll), icon: "shield-alert" }
     : reportedMode;
   const fullAccess = answeredForYou || unrestricted(value);
+  // The label holds the room of the longest name a pick can show (composerLocation.css draws it
+  // unseen under the shown one), so picking another mode never resizes the chip: the model chip
+  // beside it stays where it is (Leo, cmux#53226: "the model picker doesn't move around and stuff
+  // when i select cloud, change modes and stuff"). A wider mode at 400 px took the row's room, and
+  // the row's fit shortened the model's level to "Med" to make it.
+  const widest = [...modes.map((choice) => choice.name), offMenu?.name, currentMode?.name].reduce<string>(
+    (longest, name) => (name && name.length > longest.length ? name : longest),
+    "",
+  );
   const pick = (next: string) => {
     if (blocked(next)) return;
     const pick = { sessionId, modeId: next, from: current };
@@ -1713,7 +1882,7 @@ function AccessMenu({
   // button keeps the mode's symbol.
   const iconless = numbered && heading !== undefined;
   // Past MENU_WINDOW_AT modes (an agent reports as many as it has) only the rows near the menu's
-  // viewport draw (menuWindow.tsx).
+  // viewport draw (menuWindow.ts).
   const menu = useMenuWindow(
     open,
     [modes.length],
@@ -1782,7 +1951,7 @@ function AccessMenu({
           aria-haspopup="menu"
         >
           <ModeIcon modeId={value} icon={currentMode?.icon} />
-          <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full">
+          <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full" data-widest={widest}>
             {currentMode?.name ?? label}
           </span>
           <ChevronIcon />
@@ -1791,7 +1960,6 @@ function AccessMenu({
           side={newTab ? "bottom" : "top"}
           align="start"
           className="acpmux-access-menu"
-          resize={{ id: "composer.access" }}
           // ui-allow: 1 to 9 pick the mode in that place while the menu is open, as in Claude's mode menu.
           onKeyDown={(event) => {
             if (event.metaKey || event.ctrlKey || event.altKey || !/^[1-9]$/.test(event.key)) {
@@ -2017,14 +2185,16 @@ export function ContextRing({
   const arcRadius = ring.radius;
   const meter = useRingMotion(chat, planShown ? "plan" : contextKnown ? "context" : undefined, fraction);
   const counts = meter.motion !== "ease-number-jumps" && meter.motion !== "instant";
+  const parked = useContext(ChatViewParked);
   useEffect(() => {
     // Keep the automation path truthful too: before the first usage report the ring is
     // intentionally inert, so opening it by label must not reveal an empty 0% card.
+    if (parked) return;
     const unregister = registerPicker(t("context.title"), () => {
       if (known) setPinned(true);
     });
     return unregister;
-  }, [known, t]);
+  }, [known, t, parked]);
   useEffect(() => {
     // Usage can disappear when a session resets: no pinned card over a stale reading.
     if (!known) closeCard();
@@ -2309,7 +2479,6 @@ export function Picker({
   tooltip,
   shortcut,
   onOpen,
-  resizeId,
   returnHint = false,
   side = "top",
 }: {
@@ -2324,8 +2493,6 @@ export function Picker({
   /// The keycaps of the shortcut that opens it, shown after the tooltip (shortcuts.ts).
   shortcut?: string | undefined;
   onOpen?: () => void;
-  /// Resizable from its edges away from the button, its size kept under this name (ui/PopupResize.tsx).
-  resizeId?: string;
   /// The highlighted row ends in the Return keycap and its choice's `verb` (the + menu). Off: no hint.
   returnHint?: boolean;
   /// Where the menu opens: over the button (a composer's bar at the bottom of its pane), or under it (New Tab's +).
@@ -2344,9 +2511,10 @@ export function Picker({
     },
     [open],
   );
-  useEffect(() => registerPicker(label, open), [label, open]);
+  const parked = useContext(ChatViewParked);
+  useEffect(() => (parked ? undefined : registerPicker(label, open)), [label, open, parked]);
   // Past MENU_WINDOW_AT rows (the host's catalog rows are not bounded) only the rows near the
-  // menu's viewport draw (menuWindow.tsx).
+  // menu's viewport draw (menuWindow.ts).
   const sizes = sections.map((section) => section.choices.length);
   const starts = sectionStarts(sizes);
   const windowed = sizes.reduce((sum, size) => sum + size, 0) > MENU_WINDOW_AT;
@@ -2389,7 +2557,6 @@ export function Picker({
           finalFocus={undefined}
           className={cx("acpmux-menu acpmux-picker-menu", className)}
           {...(menu ? { onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void menu.keyDown(event) } : {})}
-          {...(resizeId ? { resize: { id: resizeId } } : {})}
         >
           {heading && (
             <div className="acpmux-menu-heading" aria-hidden="true">

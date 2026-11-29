@@ -11,12 +11,14 @@ import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, u
 import { flushSync } from "react-dom";
 import { HIDDEN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
 import { layoutGeometry, type AcpmuxRow, type TranscriptLayout } from "../model";
+import { writeScrollTop } from "../conversation/scrollController";
 import { useCountedRender } from "../perfRender";
-import { useT, type StringKey } from "../i18n";
+import { useT } from "../i18n";
 import { layoutScrollTop, physicalScrollTop } from "../conversation/scrollCoordinates";
 import { MinimapTick } from "../../../ui/MinimapTick";
 import { trailingTimer } from "../../../ui/trailingTimer";
 import { useRailPlacement } from "./useRailPlacement";
+import { learnPromptCount, seededPromptCount } from "./railCountSeed";
 import { usePromptMarks } from "./promptMarks";
 import { HOVER_INTENT, useHoverIntent } from "../../../ui/hoverIntent";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
@@ -47,12 +49,16 @@ import { INCOMING_LOOK, threadMinimapIncoming } from "./incoming.experiment";
 import { experimentArm } from "../../../experiments/experiment";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { tickRanges } from "./tickWindow";
+import { drawTicksAfterPaint } from "./ticksFrame";
+import { showsChatSnapshot } from "../chatSnapshot/live";
 import { RailRows, tickRows, turnRows } from "./railRows";
 import { PromptHeads } from "../promptHeads";
 import { useThreadMinimapArm, setRailShow, useRailControl, useRailShow } from "../chatDisplay";
-import { RAIL_SHOWS, type RailShow } from "./railShow";
+import { RAIL_SHOWS } from "./railShow";
 import { threadMinimapReplies } from "./replies.experiment";
 import { RailShowControl } from "./RailShowControl";
+import { RAIL_SHOW_LABEL } from "./railShowLabels";
+import { MinimapSource, useMinimapSource, type MinimapSourceValues } from "./minimapSource";
 import {
   CARD_DELAY,
   JUMP_CURVE,
@@ -96,19 +102,7 @@ import { type Anchor, type TickRef, tickIndex, prependedBy } from "./threadMinim
 import { railEdge } from "./railSide";
 import { focusCameFromKey } from "../../../ui/focusModality";
 import { focusRoute } from "../../../ui/focusRoute";
-
-/// The rail menu's show items (railShow.ts `RailShow`).
-export const RAIL_SHOW_LABEL = {
-  prompts: "minimap.filterAll",
-  mine: "minimap.filterMine",
-  received: "minimap.filterAgents",
-  replies: "minimap.showReplies",
-  everything: "minimap.showEverything",
-  errors: "minimap.showErrors",
-  edits: "minimap.showEdits",
-  tools: "minimap.showTools",
-  subagents: "minimap.showSubagents",
-} as const satisfies Record<RailShow, StringKey>;
+import { watchPress, type PressEnd } from "../../../ui/pressRelease";
 
 /// How long a step's scroll counts as under way for the next step, so repeats keep stepping.
 const STEP_PENDING_MS = STEP_MS + 150;
@@ -171,19 +165,6 @@ const within = (element: Element | null, to: EventTarget | null) =>
 
 const bubbleOf = (row: HTMLElement | undefined) => row?.querySelector<HTMLElement>(".cv-user__bubble");
 
-/// What the transcript hands the rail on each of its renders: every one of these changes with a
-/// streamed token (VirtualTranscript).
-export type MinimapSourceValues = {
-  rows: readonly AcpmuxRow[];
-  layout: TranscriptLayout;
-  /// The transcript's offset as it renders (layout coordinates).
-  scrollTop: number;
-  /// Whether the transcript scrolls at all (its layout, dock space included, is taller than it).
-  scrolls: boolean;
-  /// Where `rows` first differs from the last snapshot (model.ts minimapTurns).
-  change?: RowsChange;
-};
-
 /// The rail's turns read from the transcript's rows (model.ts minimapTurns), by its renders and by
 /// MinimapSource's probe. `committed` is the turns of the last commit: the next read goes on from
 /// them and leaves them as they are, so a render React drops before it commits changes nothing
@@ -241,41 +222,6 @@ class TurnReader {
   }
 }
 
-/// The rail's stable handle on the transcript's rows, layout and offset (ThreadMinimap `source`). The
-/// transcript writes each render's values into it and passes `update`'s version beside it: the version
-/// moves only when the rail would draw something else (a prompt, a tick, the band of prompts on screen,
-/// the full-height map's proportions), so a token that only grows the live reply renders no rail. The
-/// rail reads the latest values from it when it draws, and its handlers when they run.
-export class MinimapSource {
-  current: MinimapSourceValues | undefined;
-  private version = 0;
-  /// The mounted rail's check: whether `next` changes what it drew last commit. Absent while no rail is
-  /// mounted, when every render is a new version.
-  private probe: ((next: MinimapSourceValues) => boolean) | undefined;
-  /// The mounted rail's probe, from its commit until `clearProbe`.
-  setProbe(probe: (next: MinimapSourceValues) => boolean) {
-    this.probe = probe;
-  }
-  clearProbe(probe: (next: MinimapSourceValues) => boolean) {
-    if (this.probe === probe) this.probe = undefined;
-  }
-  /// Takes this render's values; the version the rail renders at.
-  update(next: MinimapSourceValues): number {
-    const was = this.current;
-    this.current = next;
-    if (
-      !was ||
-      was.rows !== next.rows ||
-      was.layout !== next.layout ||
-      was.scrollTop !== next.scrollTop ||
-      was.scrolls !== next.scrolls ||
-      was.change !== next.change
-    )
-      if (!this.probe || this.probe(next)) this.version += 1;
-    return this.version;
-  }
-}
-
 /// The row tops of `source`'s latest layout, read when asked: a streamed token's new layout is read
 /// without rendering the rail. Kept per layout, so its geometry is wrapped once.
 function latestTopsOf(source: MinimapSource): RowTops {
@@ -290,12 +236,6 @@ function latestTopsOf(source: MinimapSource): RowTops {
     }
     return read(index);
   };
-}
-
-/// One MinimapSource for the transcript's life.
-export function useMinimapSource(): MinimapSource {
-  const [source] = useState(() => new MinimapSource());
-  return source;
 }
 
 type ThreadMinimapProps = Parameters<typeof ThreadMinimapView>[0];
@@ -330,7 +270,7 @@ function ThreadMinimapView({
   source,
   earlier = PromptHeads.EMPTY,
   later = PromptHeads.EMPTY,
-  promptCount,
+  promptCount: summaryCount,
   loadThrough,
   loadPromptIndex,
   sessionId,
@@ -409,6 +349,14 @@ function ThreadMinimapView({
   /// The transcript's values this render draws (MinimapSource): the latest it rendered.
   const values = source.current!;
   const { rows, layout, change, scrollTop, scrolls } = values;
+  /// The rows the rail lays out while the prompt index is out: the summary's count less what it was
+  /// over by when the index last named this chat's prompts (railCountSeed.ts). The summary counts
+  /// turns, and a carried or watched turn has no prompt of its own, so a chat whose two differ moved
+  /// every tick and its band when the index answered, seconds after a restart.
+  const promptCount = seededPromptCount(sessionId, summaryCount);
+  /// The summary's count while it stood in for the index, learned against the rail's rows the frame
+  /// the index (or the last older page) replaces it.
+  const counted = useRef<{ sessionId?: string; count: number } | undefined>(undefined);
   // Every streamed token is a new `rows`: `turns` then changes with the live reply (the card reads
   // it), while `ticks` stays as long as the prompts do, so the tick list below renders nothing.
   const read = useMemo(
@@ -417,7 +365,21 @@ function ThreadMinimapView({
   );
   useLayoutEffect(() => {
     turnReader.commit(read);
-  }, [turnReader, read]);
+    if (summaryCount !== undefined) {
+      counted.current = { sessionId, count: summaryCount };
+      return;
+    }
+    const was = counted.current;
+    counted.current = undefined;
+    // Every row the model reads, before the rail folds or filters them: the count stands in for the
+    // same rows (model.ts `withEarlier`).
+    if (was && was.sessionId === sessionId && !read.pendingCount)
+      learnPromptCount(
+        sessionId,
+        was.count,
+        (read.earlier?.length ?? 0) + read.turns.length + (read.later?.length ?? 0),
+      );
+  }, [turnReader, read, sessionId, summaryCount]);
   const loadedTurns = read.turns;
   /// What the rail shows (railShow.ts `RailShow`), one setting for every rail: picked from its
   /// right-click menu or its head control, so every pane changes at once.
@@ -427,31 +389,47 @@ function ThreadMinimapView({
   const lastEntries = useRef<{ turns: readonly MinimapTurn[]; ticks: readonly MinimapTickRow[] } | undefined>(
     undefined,
   );
-  // A run of other chats' messages next to each other draws as one tick (model.ts `foldIncoming`):
-  // the rail's jumps, hover, keys and bookmarks all read the folded lists. The full-height map keeps
-  // a mark per prompt (`loadedTurns`). A rail showing anything but every prompt draws each entry it
-  // keeps as its own tick (model.ts `railEntries`), and falls back to every prompt when it would keep
-  // none, so the rail and its menu stay. The indexed prompts (`read.earlier`) come before the held
-  // ones as rows of the rail's own (railRows.ts). The index names no sender and no reply, so they are
-  // the person's prompts: `keepsIndexed` says which choices keep them.
+  // The rail ticks only the person's prompts: another agent's message, a notice, a task's result or
+  // harness bookkeeping gets none (model.ts `railEntries`, `others`; Leo, 2026-11-27: "honestly
+  // non-user messages shouldnt appear in the scroll rail anymore"), and the indexed prompts
+  // (`read.earlier`, before the held ones as rows of the rail's own, railRows.ts) drop the ones acpmux
+  // marks `others` (`PromptHeads.persons`). Only the `received` choice ticks them. Every prompt
+  // (`prompts`) keeps the pending ticks the count names. Any other choice draws each entry it keeps as
+  // its own tick and falls back to the person's prompts when it would keep none, so the rail and its
+  // menu stay; the index names no reply, so `keepsIndexed` says which choices keep it. The full-height
+  // map keeps a mark per prompt (`loadedTurns`), a run of other chats' messages folded into one
+  // (model.ts `foldIncoming`).
   const named = useMemo(() => {
     const indexed = read.earlier ?? PromptHeads.EMPTY;
     const newer = read.later ?? PromptHeads.EMPTY;
+    const own = (kept: { turns: readonly MinimapTurn[]; ticks: readonly MinimapTickRow[] }, filtered: boolean) => ({
+      turns: sameEntries(lastEntries.current?.turns, kept.turns),
+      ticks: sameEntries(lastEntries.current?.ticks, kept.ticks),
+      filtered,
+    });
     // The full-height map draws every loaded turn and finds its jump in these lists: it never filters.
-    const kept = show === "prompts" || full ? undefined : railEntries(read.turns, read.ticks, 0, show);
-    const keptIndexed = keepsIndexed(show) ? indexed : PromptHeads.EMPTY;
-    const keptNewer = keepsIndexed(show) ? newer : PromptHeads.EMPTY;
-    if (kept && (kept.ticks.length || keptIndexed.length || keptNewer.length)) {
-      const turns = sameEntries(lastEntries.current?.turns, kept.turns);
-      const ticks = sameEntries(lastEntries.current?.ticks, kept.ticks);
-      return { turns, ticks, earlier: keptIndexed, later: keptNewer, filtered: true };
+    if (full) {
+      const folded = incomingLook.fold ? foldIncoming(read.turns, read.ticks, 0) : read;
+      return { turns: folded.turns, ticks: folded.ticks, earlier: indexed, later: newer, filtered: false, gaps: false };
     }
-    const folded = incomingLook.fold ? foldIncoming(read.turns, read.ticks, 0) : read;
-    return { turns: folded.turns, ticks: folded.ticks, earlier: indexed, later: newer, filtered: false };
+    const persons = { earlier: PromptHeads.persons(indexed), later: PromptHeads.persons(newer) };
+    // Every prompt the person typed: it left out others' (`gaps`) when its lists are not the read's.
+    const prompts = () => {
+      const kept = railEntries(read.turns, read.ticks, 0, "prompts");
+      const gaps = kept.ticks !== read.ticks || persons.earlier !== indexed || persons.later !== newer;
+      return { ...own(kept, false), ...persons, gaps };
+    };
+    if (show === "prompts") return prompts();
+    const kept = railEntries(read.turns, read.ticks, 0, show);
+    const keptIndexed = keepsIndexed(show) ? persons.earlier : PromptHeads.EMPTY;
+    const keptNewer = keepsIndexed(show) ? persons.later : PromptHeads.EMPTY;
+    if (kept.ticks.length || keptIndexed.length || keptNewer.length)
+      return { ...own(kept, true), earlier: keptIndexed, later: keptNewer, gaps: true };
+    return prompts();
   }, [show, full, incomingLook.fold, read]);
   useLayoutEffect(() => {
-    lastEntries.current = named.filtered ? named : undefined;
-  }, [named]);
+    lastEntries.current = full ? undefined : named;
+  }, [named, full]);
   // Prompts known only by count have no sender yet: a filtered rail draws none of them.
   const pendingCount = named.filtered ? 0 : (read.pendingCount ?? 0);
   const loadedStart = pendingCount + named.earlier.length;
@@ -620,6 +598,9 @@ function ThreadMinimapView({
   /// scrolls under a still pointer, the hovered row is the one now under it.
   const pointerY = useRef<number | undefined>(undefined);
   const swallowClick = useRef(false);
+  /// Stops following the press (watchPress); the rail gone mid-press leaves no listener behind.
+  const stopPress = useRef<() => void>(undefined);
+  useEffect(() => () => stopPress.current?.(), []);
   /// The scroller's offset as of its last scroll event. The transcript hands `scrollTop` down a
   /// frame or two late (React schedules a scroll's render), so the band of lit rows read it here
   /// instead and follows the reader on the scroll's own frame.
@@ -753,7 +734,7 @@ function ThreadMinimapView({
     shown,
     hovered,
     loadedStart,
-    filtered: named.filtered,
+    filtered: named.filtered || named.gaps,
   });
   useLayoutEffect(() => {
     live.current = {
@@ -769,7 +750,7 @@ function ThreadMinimapView({
       shown,
       hovered,
       loadedStart,
-      filtered: named.filtered,
+      filtered: named.filtered || named.gaps,
     };
   });
 
@@ -871,6 +852,7 @@ function ThreadMinimapView({
       event.preventDefault();
       event.stopPropagation();
       railBrowsing.current = { sessionId: live.current.sessionId };
+      // scroll-writer-ok: the prompt rail's own list, not the transcript.
       target.scrollTop += wheelPixels(event, target.clientHeight);
     };
     node.addEventListener("wheel", wheel, { capture: true, passive: false });
@@ -1170,7 +1152,7 @@ function ThreadMinimapView({
         );
       if (how === "scrub" || how === "click" || !row || reducedMotion()) {
         stopScroll(node);
-        node.scrollTop = to;
+        writeScrollTop(node, to, "minimap");
         if (how !== "scrub") settle();
       } else if (how === "step")
         animateScroll(node, target, STEP_MS, STEP_CURVE, settle, undefined, { explicit: true });
@@ -1337,6 +1319,7 @@ function ThreadMinimapView({
         const room = Math.max(0, turns.length * rowPitch - height);
         const next = Math.max(0, Math.min(room, scrolled + moved));
         if (next !== scrolled) {
+          // scroll-writer-ok: the prompt rail's own list, not the transcript.
           node.scrollTop = next;
           listOffset.current = next;
           moved -= next - scrolled;
@@ -1438,6 +1421,7 @@ function ThreadMinimapView({
     if (!overflow) {
       railBrowsing.current = undefined;
       if (listOffset.current === 0) return;
+      // scroll-writer-ok: the prompt rail's own list, not the transcript.
       node.scrollTop = 0;
       listOffset.current = 0;
       setListTop(0);
@@ -1473,6 +1457,9 @@ function ThreadMinimapView({
     }
     restTimer.cancel();
     const place = () => {
+      // A wheel over the rail between this commit and the frame is the person
+      // browsing it: their offset wins, as it did when the commit placed the list itself.
+      if (railBrowsing.current && railBrowsing.current.sessionId === sessionId) return;
       const current = listOffset.current;
       const next = railScrollTop(
         { first: onScreen.first, last: onScreen.last },
@@ -1482,6 +1469,7 @@ function ThreadMinimapView({
         rowPitch,
       );
       if (Math.abs(next - current) < 0.5) return;
+      // scroll-writer-ok: the prompt rail's own list, not the transcript.
       node.scrollTop = next;
       // railScrollTop keeps it inside the list's room, so the list takes it as it is.
       listOffset.current = next;
@@ -1496,8 +1484,11 @@ function ThreadMinimapView({
     // arrive, and each commit paid that layout here (bench/chat-fast-scroll.bench.ts rail_click_paint).
     // In the frame the page is laid out once by then and the write only moves the list; a commit that
     // moves the band again before that frame replaces the pending place, so the list moves once a frame.
-    // With no frames to wait for (a DOM test's environment), the commit places it.
-    if (typeof requestAnimationFrame !== "function") {
+    // With no frames to wait for (a DOM test's environment), the commit places it. Under a relaunch's
+    // chat copy (chatSnapshot/live.ts) the commit places it too: no frame of the live page shows, and
+    // the swap waits for the live rail to sit where the copy's does, so the frame's wait held the swap
+    // a frame on every relaunch (bench/first-load-after-restart.bench.ts).
+    if (typeof requestAnimationFrame !== "function" || showsChatSnapshot()) {
       place();
       return;
     }
@@ -1630,9 +1621,29 @@ function ThreadMinimapView({
     [held.focused, held.hovered, reveal, showCard ? held.card : undefined, domFocused],
     rowPitch,
   );
-  const drawnKey = drawn.join(" ");
+  /// A chat's ticks draw after its first paint, not in the open's commit: that commit drew about 180
+  /// ticks with the transcript's newest message and the next about 200 more (bench/chat-open.bench.ts
+  /// PROFILE=1), so the open waited on the rail. Until the frame after a chat's first commit, the list
+  /// is one spacer as tall as every row, so the rail keeps its size and nothing moves when they come.
+  /// Under a relaunch's chat copy (chatSnapshot/live.ts) the live pane is not on screen, and the swap
+  /// waits for the live rail's ticks to match the copy's (swapDiff.ts `tick-first`): waiting a paint
+  /// for them there held the swap about 100 ms (bench/first-load-after-restart.bench.ts), so they draw
+  /// in that commit.
+  const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(() =>
+    showsChatSnapshot() ? { sessionId } : undefined,
+  );
+  const ticksDrawn = ticksFor !== undefined && ticksFor.sessionId === sessionId;
+  useEffect(() => {
+    if (ticksDrawn) return;
+    if (showsChatSnapshot()) {
+      setTicksFor({ sessionId });
+      return;
+    }
+    return drawTicksAfterPaint(() => setTicksFor({ sessionId }));
+  }, [ticksDrawn, sessionId]);
+  const drawnKey = ticksDrawn ? `drawn ${drawn.join(" ")}` : "none";
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ranges' contents, not the new array.
-  const ranges = useMemo(() => drawn, [drawnKey]);
+  const ranges = useMemo(() => (ticksDrawn ? drawn : NO_RANGES), [drawnKey]);
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs after every commit on purpose: it keeps the rows' keys as of this commit, and its setState calls run only when the ticks moved a row.
   useLayoutEffect(() => {
     // Reading the page's focus lays nothing out.
@@ -1648,6 +1659,21 @@ function ThreadMinimapView({
   /// The rail going (a short chat, no room): its keyboard tick, hover and card go with it, so the rail
   /// that comes back draws none of them. Only on the change, so a rail that mounts hidden cools nothing.
   const wasShown = useRef(shown);
+  /// The chat this pane last drew without the rail for want of a prompt (none yet) or the arm (off):
+  /// only a rail appearing in it fades in (threadMinimap.css), as a new chat's first prompt does. A
+  /// chat opened, switched to or drawn again after a restart, its prompts on the first frame, paints
+  /// its rail final, as it paints its rows (Leo, 2026-11-25: "and then the scroll rail re-rednered").
+  const drawnWithout = useRef<{ sessionId?: string } | undefined>(undefined);
+  const arrival = useRef<{ sessionId?: string; fade: boolean } | undefined>(undefined);
+  if (!shown) arrival.current = undefined;
+  else if (!arrival.current || arrival.current.sessionId !== sessionId)
+    arrival.current = { sessionId, fade: drawnWithout.current?.sessionId === sessionId };
+  const fadeIn = arrival.current?.fade === true;
+  useLayoutEffect(() => {
+    // Read from the chat's prompts and the arm, not the view's height: a restart's first frame can
+    // draw before the view is measured, and its rail, prompts known all along, must not fade.
+    drawnWithout.current = !shown && (arm !== "compact" || known < MIN_PROMPTS) ? { sessionId } : undefined;
+  });
   useLayoutEffect(() => {
     const went = wasShown.current && !shown;
     wasShown.current = shown;
@@ -1689,17 +1715,18 @@ function ThreadMinimapView({
     const index = Math.floor((clientY - node.getBoundingClientRect().top + node.scrollTop) / rowPitch);
     return Math.max(0, Math.min(turns.length - 1, index));
   };
-  const endScrub = (event: React.PointerEvent<HTMLElement>) => {
+  /// Ends the press `state` on `node` (watchPress: its pointerup, also a release the page never heard).
+  const endScrub = (state: NonNullable<typeof scrub.current>, node: HTMLElement, how: PressEnd) => {
+    stopPress.current = undefined;
+    if (scrub.current !== state) return;
     pressing.current = false;
-    const state = scrub.current;
     scrub.current = undefined;
-    if (!state?.moved) return;
+    if (!state.moved) return;
     // The click a drag ends with never jumps. The next press clears it, not a timer: a slow frame
     // can run a timer between the pointerup and its click.
-    swallowClick.current = true;
+    if (how === "up" || how === "cancel") swallowClick.current = true;
     setScrubbing(false);
-    if (event.currentTarget.hasPointerCapture?.(state.pointer))
-      event.currentTarget.releasePointerCapture(state.pointer);
+    if (node.hasPointerCapture?.(state.pointer)) node.releasePointerCapture(state.pointer);
   };
   const browsing = railBrowsing.current && railBrowsing.current.sessionId === sessionId;
   const fades = railFades(browsing ? undefined : onScreen, turns.length, height, listTop, rowPitch);
@@ -1792,6 +1819,7 @@ function ThreadMinimapView({
           data-scrubbing={scrubbing || undefined}
           data-reduce={reduce || undefined}
           data-snap={snap || undefined}
+          data-arrive={fadeIn || undefined}
           onPointerLeave={(event) => {
             if (scrub.current?.moved) return;
             pointerY.current = undefined;
@@ -1862,7 +1890,13 @@ function ThreadMinimapView({
               if (!within(event.currentTarget, event.relatedTarget)) setDomFocus(undefined);
             }}
             onScroll={(event) => {
-              listOffset.current = event.currentTarget.scrollTop;
+              const offset = event.currentTarget.scrollTop;
+              // The rail's own write (a chat switch placing the list, its rows added above), already
+              // drawn at this offset, with no pointer over the rail to follow: nothing to commit. A
+              // flushSync here rendered every pending update of the pane before the frame painted
+              // (7-10 ms inside each chat switch's first frame; settled-page bench, chat_switch).
+              if (offset === listOffset.current && offset === listTop && pointerY.current === undefined) return;
+              listOffset.current = offset;
               // Committed in the scroll event, before the frame paints: a scroll is a continuous
               // event, whose update React renders in a task after the frame, so the frame showed the
               // list at its new offset with the rows of the old one (blank at the edge it scrolled
@@ -1888,20 +1922,15 @@ function ThreadMinimapView({
               swallowClick.current = false;
               const state = { pointer: event.pointerId, y: event.clientY, moved: false };
               scrub.current = state;
-              // A press released off the rail (before it moved far enough to capture the pointer) sends
-              // its pointerup elsewhere: the window sees it bubble (after the list's own, which ends a drag)
-              // and ends the press, so a later hover cannot scrub.
-              const page = event.currentTarget.ownerDocument.defaultView ?? window;
-              const released = () => {
-                page.removeEventListener("pointerup", released);
-                page.removeEventListener("pointercancel", released);
-                if (scrub.current !== state) return;
-                scrub.current = undefined;
-                pressing.current = false;
-                if (state.moved) setScrubbing(false);
-              };
-              page.addEventListener("pointerup", released);
-              page.addEventListener("pointercancel", released);
+              // The press ends wherever it is released: on the rail, off it (before it moved far enough
+              // to capture the pointer), or where the page never hears it (over another window, or
+              // after the window lost focus), so a later hover cannot scrub.
+              const node = event.currentTarget;
+              stopPress.current?.();
+              stopPress.current = watchPress(node.ownerDocument, {
+                pointerId: event.pointerId,
+                end: (how) => endScrub(state, node, how),
+              });
             }}
             onPointerMove={(event) => {
               pointerY.current = event.clientY;
@@ -1937,8 +1966,6 @@ function ThreadMinimapView({
               setCardRow(index);
               jump(index, "scrub");
             }}
-            onPointerUp={endScrub}
-            onPointerCancel={endScrub}
           >
             <TickList
               ticks={ticks}
@@ -2088,8 +2115,18 @@ const TickList = memo(function TickList({
     const after = tail === undefined ? -1 : (ticks.keyIndex(tail) ?? -1);
     const pending = new Set(initial ? [] : entrance!.pending);
     if (!initial && (after >= 0 || entrance!.ticks.length === 0)) {
-      for (let index = Math.max(ticks.pendingCount, after + 1); index < ticks.length; index++)
-        pending.add(ticks.at(index)!.key);
+      // Only the newest prompts can still enter: past PENDING_ENTRANCES newer ones, a prompt no
+      // longer just arrived, so it draws in place.
+      const start = Math.max(ticks.pendingCount, after + 1, ticks.length - PENDING_ENTRANCES);
+      for (let index = start; index < ticks.length; index++) pending.add(ticks.at(index)!.key);
+    }
+    // A prompt that was never drawn (a hidden chat, a rail scrolled up while the chat grows) left
+    // its key here for good: the set grew with every prompt the chat gained, and was copied whole
+    // on each new one (Leo, 2026-11-14: "memory and cpu staying flat on infinite chats"). The
+    // oldest go first, so the set and its copy stay PENDING_ENTRANCES at most.
+    for (const key of pending) {
+      if (pending.size <= PENDING_ENTRANCES) break;
+      pending.delete(key);
     }
     entrance = { sessionId, ticks, pending };
   }
@@ -2156,6 +2193,9 @@ const TickList = memo(function TickList({
     );
   }
 });
+
+/// No rows drawn: a chat's list before its first paint (ThreadMinimapView `ticksDrawn`).
+const NO_RANGES: ReadonlyArray<readonly [number, number]> = [];
 
 /// The rows not drawn, as one block as tall as they are.
 function Spacer({ rows, pitch }: { rows: number; pitch: number }) {
@@ -2272,6 +2312,9 @@ const Tick = memo(function Tick({
 }, tickPropsEqual);
 
 const MOUNT_ONLY = new Set(["place", "entering"]);
+
+/// The most prompts that wait to enter on the rail at once (TickList `pending`): the newest ones.
+const PENDING_ENTRANCES = 64;
 
 /// A tick's props as `memo` compares them, but for `place` and `entering`, which only its mount reads.
 function tickPropsEqual(was: Readonly<Record<string, unknown>>, next: Readonly<Record<string, unknown>>): boolean {

@@ -47,22 +47,8 @@ final class WindowManager {
     private var loadObservation: Task<Void, Never>?
     var membershipObservation: Task<Void, Never>?
     /// Records connected sessions in the home session (rooms, data-model.md 1.1).
-    /// A refused record shows once as a toast on the front window (the machine is not saved for restore).
-    private(set) lazy var sessionRegistrar = SessionRegistrar(machines: services.machines, notice: { [weak self] session, message in
-        guard let window = self?.active?.window ?? NSApp.mainWindow else { return false }
-        // Until closed or taken back: it is the person's only sign that this machine will not be restored.
-        let older = self?.notSavedToasts[session]
-        let handle = CmuxToastCenter.shared.show(CmuxToast(id: "session-registration.not-saved.\(session)", message: message,
-                                                           duration: CmuxToast.untilClosed), in: window)
-        self?.notSavedToasts[session] = handle
-        // A toast with the same id replaces the older one only in the same window.
-        if older !== handle { older?.dismiss() }
-        return true
-    }, withdraw: { [weak self] session in
-        self?.notSavedToasts.removeValue(forKey: session)?.dismiss()
-    })
-    /// The "not saved for restore" toast shown for each session, so it can be taken back.
-    private var notSavedToasts: [String: CmuxToastHandle] = [:]
+    /// A refused record is logged and counted, not shown (the person cannot act on it).
+    private(set) lazy var sessionRegistrar = SessionRegistrar(machines: services.machines)
     /// New workspaces windows asked for before the daemon reported them (`WorkspaceClaims`).
     var claims = WorkspaceClaims()
     /// Spaces off (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
@@ -195,8 +181,6 @@ final class WindowManager {
 
     func didActivate(_ controller: WindowController) {
         lastActive = controller
-        // A "not saved for restore" notice that came while no window could show it shows now.
-        sessionRegistrar.showPendingNotices()
         if keepsOrder { return }
         registry.apply { $0.activate(controller.state.id); return WindowRegistry.Changes() }
     }
@@ -240,11 +224,9 @@ final class WindowManager {
                                                       display: services.daemon.launchSnapshotWindows?.lastDisplay))
         }
         let store = services.daemon.store; DebugTimings.markLaunch("window.restore_wait_start") // the wait on the daemon's first tree
-        loadObservation = Task { [weak self] in
-            for await loaded in ObservationStream({ store.isLoaded }) where loaded {
-                DebugTimings.markLaunch("window.restore_wait_end"); await self?.restore()
-                return
-            }
+        store.whenLoaded { [weak self] in // in the turn the tree applies, not a main-queue job later (DaemonStore.whenLoaded)
+            guard let self, !isTerminating else { return }; DebugTimings.markLaunch("window.restore_wait_end")
+            if #available(macOS 26, *) { loadObservation = Task.immediate { [weak self] in await self?.restore() } } else { loadObservation = Task { [weak self] in await self?.restore() } } // task-owner: one restore; cancelled at quit
         }
     }
 
@@ -353,9 +335,9 @@ final class WindowManager {
         let isFirstRun = firstWorkspace != nil && document.windows.isEmpty // Meet Chief decides before Home's welcome:
         services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending)
         Task {
+            let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
             await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
-            // One step at a time: the Set Up cmux card, or the first-run windows one after another.
-            await services.onboarding.showFirstRunSteps(isFirstRun: isFirstRun)
+            await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
             // A new person's first launch: a new agent chat, ready to type (cmux#48416).
             await services.onboarding.openFirstChat(isFirstRun: isFirstRun)
             // Then, once per channel: `cmux` in Terminal that would not run this app.
@@ -437,7 +419,7 @@ final class WindowManager {
         // No saved frame or sidebar (no record, or a window the record lost): the layout cache's, where it last drew.
         let cached = chosen == nil && (restoring || !restored) ? layoutCache?.window(opening: window.id, isLaunch: window.id == launchWindowID) : nil
         var frame = (window.frame ?? chosen ?? cached.flatMap { layoutCache?.frame(for: $0.id) }).map { WindowPlacementFallback.visible($0, display: window.display) }
-        let placement = services.environment.testWindow
+        let placement = WindowPlacement.testScreen == nil ? nil : services.environment.testWindow // nil once a parked copy is reopened
         if let placement, let placed = placement.windowFrame(ordinal: placedWindows, visibleFrames: NSScreen.screens.map(\.visibleFrame)) {
             frame = placed
             placedWindows += 1
@@ -447,15 +429,15 @@ final class WindowManager {
         }
         let controller = WindowController(state: state, services: services, frame: frame); DebugTimings.markLaunch("window.init_done")
         controller.window?.animationBehavior = Motion.panes.windowOpenBehavior(restoring: restoresSession(window.id)) // REOPEN-F2: a restore shows in place; a new window opens like one (#38128)
-        let sidebar = state.sidebarWidth == nil && window.id == launchWindowID ? cached?.sidebar : nil // a record's sidebar always wins
-        controller.sidebar.restore(width: state.sidebarWidth ?? sidebar?.width, hidden: sidebar?.collapsed ?? state.sidebarHidden)
+        DebugTimings.markLaunch("window.animation_set"); let sidebar = state.sidebarWidth == nil && window.id == launchWindowID ? cached?.sidebar : nil // a record's sidebar always wins
+        controller.sidebar.restore(width: state.sidebarWidth ?? sidebar?.width, hidden: sidebar?.collapsed ?? state.sidebarHidden); DebugTimings.markLaunch("window.sidebar_restored")
         if registry.value.isIncognito(window.id) { controller.showIncognitoBadge() }
-        services.dragSession.installWorkspaceHandoff(on: controller)
+        services.dragSession.installWorkspaceHandoff(on: controller); DebugTimings.markLaunch("window.handoff_installed")
         controllers.append(controller)
         // Its content goes in before it is ordered in (the launch snapshot's workspace, else the
         // connecting state), so its first frame on screen draws it, never the backdrop alone; the
         // controller's own observer would install it a main-actor hop later.
-        controller.showWorkspace(requested: state.workspaceID)
+        DebugTimings.markLaunch("window.configured"); controller.showWorkspace(requested: state.workspaceID); DebugTimings.markLaunch("window.workspace_shown")
         // A window none of whose workspaces is mirrored yet stays off screen
         // until `contentDidAppear` (never an empty frame). The launch window
         // (no workspaces) shows the connecting state at once.
@@ -496,15 +478,15 @@ final class WindowManager {
 
     /// Orders a new window in without taking focus under no-activate.
     func present(_ controller: WindowController) {
-        controller.sidebar.sectionsPass?.completeFirstFrame() // the first frame reads each band item's value (SidebarFirstFrame)
+        controller.sidebar.sectionsPass?.completeFirstFrame(); DebugTimings.markLaunch("window.present.sections_done") // the first frame reads each band item's value (SidebarFirstFrame)
         // Tests: never on the user's display. Otherwise one rule: under no-activate behind the others (in front on a test screen), never key.
         let behind = behindWindows.remove(controller.state.id) != nil
-        services.background.windowWillAppear(activates: !behind && ordersWindowsIn) // leave background mode first (cx-ghagp)
+        services.background.windowWillAppear(activates: !behind && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
         let restacks = restacking.remove(controller.state.id) != nil
         if ordersWindowsIn, let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
             // A restored window shown alone comes forward without key; the order keeps its saved place.
-            let kept = keepsOrder
+            let kept = keepsOrder; DebugTimings.markLaunch("window.present.show_start")
             keepsOrder = restacks
             WindowActivation.show(window, restacks ? .bringForward : behind ? .presentBehind : .present); DebugTimings.markLaunch("window.ordered_front")
             keepsOrder = kept

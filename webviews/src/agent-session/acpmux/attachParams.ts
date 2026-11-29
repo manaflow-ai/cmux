@@ -27,6 +27,13 @@ export const QUEUE_KINDS = ["queue_order", "queue_updated", "prompt_refused"];
 /// the chat's `limits` changing.
 export const SUBSESSION_KIND = "subsession";
 
+/// The keys a plain attach sends, and only those: the relay params contract
+/// (test/agent-pane-relay-params-contract.test.ts) reads them off this type.
+export type PlainAttach = Pick<
+  AttachParams,
+  "sessionId" | "waitLogs" | "settled" | "afterSeq" | "limit" | "maxBytes" | "kinds" | "eventStream" | "visible"
+> & { attending: boolean; quietHidden: boolean };
+
 /// The attach of a chat drawn by v1: its newest page, then its records live. With `afterSeq` (a
 /// reconnect that holds the chat through that seq) the page is the records after it instead, oldest
 /// first (acpmux requests.rs: `afterSeq` alone pages forward), so a reconnect reads only what it
@@ -39,9 +46,11 @@ export function plainAttach(
     attending?: boolean;
     local: boolean;
     maxBytes: number;
+    /// The most records the page holds (400 when unset, every attach's count before the first page).
+    limit?: number;
     afterSeq?: number;
   },
-): AttachParams & { attending: boolean } {
+): PlainAttach {
   const forward = options.afterSeq !== undefined && options.afterSeq > 0;
   return {
     sessionId,
@@ -55,7 +64,7 @@ export function plainAttach(
     // ones after the cursor.
     ...(options.settled && !forward ? { settled: true } : {}),
     ...(forward ? { afterSeq: options.afterSeq } : {}),
-    limit: 400,
+    limit: options.limit ?? 400,
     // The most opening a chat downloads, however large its tool output (a remote session's open).
     maxBytes: options.maxBytes,
     // At most 8 kinds: a remote cmux-tui before cx-kpd0v refuses more. Session offers come with

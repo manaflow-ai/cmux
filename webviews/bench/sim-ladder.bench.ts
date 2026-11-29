@@ -58,11 +58,14 @@ import {
   FLOOR,
   interpolate,
   majorGcEnds,
+  steadyStart,
   marginalRatio,
   type Metric,
   type Sample,
   SIGMAS,
   ratioInterval,
+  rungSeTarget,
+  leastSe,
 } from "./ladderRatio";
 import { perfRow } from "./perfRow";
 
@@ -74,10 +77,22 @@ const flag = (name: string) => {
 const AXES = (flag("--axes") ?? "chats,tabs").split(",") as ("chats" | "tabs")[];
 // 10/50/100: both spans (40 then 50 items) are wide enough for a shared runner to resolve a per-item CPU cost; with 1/10/100
 // the low span (9 items) read under the noise, the floor became the denominator and a real 0.6 ms/s per tab read 1.2-1.3.
-const RUNGS = (flag("--rungs") ?? "10,50,100")
-  .split(",")
-  .map(Number)
-  .sort((a, b) => a - b);
+const parseRungs = (list: string) =>
+  list
+    .split(",")
+    .map(Number)
+    .sort((a, b) => a - b);
+const RUNGS = parseRungs(flag("--rungs") ?? "10,50,100");
+// --tabs-rungs / --chats-rungs: one axis's rungs (default --rungs). Goal sim-fidelity-flat-ladder-500-tabs reads tabs at
+// 50/200/500: the scale of Leo's infinite-tabs pursuit, and spans (150, 300) wide enough that a per-tab cost reads over
+// the noise of a shared runner.
+const AXIS_RUNGS = {
+  chats: parseRungs(flag("--chats-rungs") ?? RUNGS.join(",")),
+  tabs: parseRungs(flag("--tabs-rungs") ?? RUNGS.join(",")),
+};
+// --row-prefix NAME: the PERF_ROW names' prefix (default sim_ladder). The 500-tab ladder (web-ui-suite.ts sim-ladder-500)
+// publishes as sim_ladder_500.*, its own series beside the 10/50/100 ladder's, so neither run's rows rebase the other's.
+const ROW = flag("--row-prefix") ?? "sim_ladder";
 const PROFILE_FILE = flag("--profile");
 /// A profile's value by key, wherever its schema nests it (v0 and v1 group keys under pages, sessions, metrics, ...).
 type Json = Record<string, unknown>;
@@ -127,6 +142,13 @@ const WINDOW_MS = Number(flag("--window") ?? 5000);
 // in 45 s counts, at the rung's own rate, and the spread of the 9 windows says how far the reading can be trusted.
 // The fidelity mode keeps its 3 (its streams last the settle and three windows).
 const CPU_WINDOWS = Number(flag("--cpu-windows") ?? (PROFILE ? 3 : 9));
+// A fixed-window rung (tabs) whose 9 windows read a standard error over ladderRatio.ts rungSeTarget (7.1 ms/s at
+// x10, 4.1 at x50 and x100 at 10/50/100) reads 3 more at a time, up to 36 (180 s): sim_ladder.ratio_max is judged on
+// the interval's high end. On cmux-gcp-perf-jit-x64 (8 vCPU, 11-29) one run read tabs cpu_window 1.88, its interval up
+// to 2.72, while six local runs at that head (96 cores, and 8 pinned) read 1.0-1.03; on 8 pinned cores beside four
+// bursty hogs, up to 18 windows at a 7.1 target still read its interval up to 1.67 (cmux#67118). A window's spread is
+// 15-30 ms/s, so 4.1 takes 13-53 windows. At most 3 x 135 s more than 9 windows, under the suite's 2,400 s.
+const CPU_WINDOWS_MAX = Number(flag("--cpu-windows-max") ?? (PROFILE ? CPU_WINDOWS : 4 * CPU_WINDOWS));
 // The chats axis reads CPU and script time over whole collection cycles of the shared heap instead (ladderRatio.ts
 // cycleRate): nine 5 s windows still read chats CPU to +- 13 ms/s, as whether the 45 s held a 1.3 s (x10) or 5.9 s
 // (x50) collection was phase. Each chats rung runs until GC_CYCLES major collections after its first have ended, at
@@ -134,8 +156,12 @@ const CPU_WINDOWS = Number(flag("--cpu-windows") ?? (PROFILE ? 3 : 9));
 // collection yet and is never counted. Cycles run 8-30 s at x10 and 20-100 s at x50 and x100 (x100 traced 35 s, then
 // 89 s with none before a 170 s cap), so the cap is 300 s. Under MIN_CYCLES closed cycles a rung's rate stands with no
 // error (the ladder prints its interval as "?" and the cycle counts beside it).
+// The three chats rungs share 3 x CYCLE_CAP_MS of tracing: a rung may take what the ones before it left over, but
+// never what the ones after it are still owed (CYCLE_CAP_MS each). A steady cycle at x10 lasts about 20 s and the
+// rung ends in about 70 s, while at x100 one lasts 160-205 s, so a 300 s cap of its own closed a single cycle in each of
+// 3 runs (its rate with no error, and the ratio's top marginal one cycle's phase).
 // The bound: three chats rungs at most 3 x (CYCLE_CAP_MS + SETTLE_MS) of measuring, 16 min at the defaults; with the
-// tabs axis and the loads, under the suite's 1,700 s (web-ui-suite.ts).
+// tabs axis and the loads, under the suite's 2,400 s (web-ui-suite.ts).
 const GC_CYCLES = Number(flag("--gc-cycles") ?? 3);
 const MIN_CYCLES = 3;
 const CYCLE_CAP_MS = Number(flag("--cycle-cap") ?? 300_000);
@@ -145,6 +171,11 @@ const SCRIPT_SAMPLE_MS = 10_000;
 const changesPerMin = fromProfile("sessions_changed_per_min");
 const RATE = Number(flag("--rate") ?? (changesPerMin !== null ? changesPerMin / 60 : 20));
 const FREEZE = argv.includes("--freeze");
+// --freeze-tabs: freeze only the browser tabs (Page.setWebLifecycleState frozen once hidden), the chats stay awake. The
+// NIGHTLY freezes a hidden tab after 30 s (HiddenChatPages.swift, HibernationPlanner.swift) and discards it after 30 min
+// (BrowserHibernationSetting "moderate"), so at 500 tabs every tab but the few just left is frozen; an awake hidden tab
+// at 500 measures a state the app never holds.
+const FREEZE_TABS = FREEZE || argv.includes("--freeze-tabs");
 const SETTLE_MS = Number(flag("--settle") ?? 20_000);
 // Extra Chrome switches, comma-separated (e.g. --disable-features=IntensiveWakeUpThrottling), for experiments.
 const CHROME_ARGS = (flag("--chrome-args") ?? "").split(",").filter(Boolean);
@@ -181,7 +212,11 @@ const FRAME_HZ = Number(flag("--frame-hz") ?? fromProfile("display_hz") ?? 60);
 const DIR = flag("--dir") ?? path.resolve(import.meta.dir, "..");
 const PROMPT = ".acpmux-composer-prompt[contenteditable='true'], .acpmux-composer-prompt [contenteditable='true']";
 const VERSION = 6;
-if (RUNGS.length !== 3 || RUNGS.some((n) => !Number.isInteger(n) || n < 1) || RUNGS[0] === RUNGS[1]) {
+if (
+  [RUNGS, AXIS_RUNGS.chats, AXIS_RUNGS.tabs].some(
+    (rungs) => rungs.length !== 3 || rungs.some((n) => !Number.isInteger(n) || n < 1) || new Set(rungs).size !== 3,
+  )
+) {
   console.error("usage: --rungs LOW,MID,TOP (three distinct counts, e.g. 1,10,100)");
   process.exit(2);
 }
@@ -316,8 +351,15 @@ async function launchChrome(): Promise<{
   const exe = chrome || shell;
   if (!exe) throw new Error("sim-ladder: no Chrome (set CMUX_CHROME_HEADLESS_SHELL or install google-chrome)");
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "sim-ladder-"));
+  // Chrome dies with this process. An abort (SIGABRT, an OOM kill, `timeout -s KILL`) skips close() below, and Chrome
+  // lived on: a tabs 50/200/500 run aborted at its x200 rung left 348 Chrome processes holding 26 GB and the session's
+  // pids cap, so the next run and every shell in that session failed to fork. setpriv's death signal reaches the
+  // browser process; its renderers exit when the browser's IPC closes. Bun.spawn forks from the main thread, which
+  // lives as long as the process, so the signal fires only when the bench is gone.
+  const setpriv = Bun.which("setpriv");
   const proc = Bun.spawn(
     [
+      ...(setpriv ? [setpriv, "--pdeathsig", "KILL"] : []),
       exe,
       ...(shell ? [] : ["--headless=new"]),
       "--remote-debugging-port=0",
@@ -523,6 +565,8 @@ let lastLoadMs = 0;
 let lastSe: Partial<Record<Metric, number>> = {};
 /// The last measure()'s whole collection cycles (null: a fixed-window rung).
 let lastCycles: number | null = null;
+/// How long the last measure() traced collections, ms (0: a fixed-window rung).
+let lastTraceMs = 0;
 
 const libc = dlopen("libc.so.6", {
   clock_gettime: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
@@ -557,7 +601,8 @@ async function traceMajorGcs(browserCdp: CDPSession, deadline: number) {
       await browserCdp.send("Tracing.end");
       await complete;
       const found = majorGcEnds(events);
-      if (found.ends.length >= GC_CYCLES + 1 || performance.now() >= deadline) return found;
+      // GC_CYCLES steady cycles: the early ones after the forced collection do not count (ladderRatio.ts steadyStart).
+      if (found.ends.length - steadyStart(found.ends) >= GC_CYCLES + 1 || performance.now() >= deadline) return found;
     }
   } finally {
     browserCdp.off("Tracing.dataCollected", onData as any);
@@ -571,6 +616,9 @@ async function measure(
   focused: Page,
   browserCdp: CDPSession,
   cycles = false,
+  capMs = CYCLE_CAP_MS,
+  rung = RUNGS[RUNGS.length - 1]!,
+  rungs = RUNGS,
 ): Promise<Sample> {
   // Loading a rung leaves garbage (the seeded chats' parse and render temporaries: x50 held 1.8-2.2 GB live against 855 MB
   // after a collection) that V8 collects at a moment of its own: one major collection of 4-6 s of ThreadPoolForeground CPU
@@ -698,8 +746,43 @@ async function measure(
   // The chats axis runs until GC_CYCLES whole cycles of the shared heap have ended (at most CYCLE_CAP_MS); the rest
   // run CPU_WINDOWS windows.
   let gc: { pid: number | null; ends: number[]; heaps: number[] } = { pid: null, ends: [], heaps: [] };
-  if (cycles) gc = await traceMajorGcs(browserCdp, t0 + CYCLE_CAP_MS);
-  else await focused.waitForTimeout(Math.max(0, CPU_WINDOWS * WINDOW_MS - (performance.now() - t0)));
+  if (cycles) {
+    gc = await traceMajorGcs(browserCdp, t0 + capMs);
+    lastTraceMs = performance.now() - t0;
+    const from = steadyStart(gc.ends);
+    if (from > 0)
+      console.log(
+        `SIM-LADDER   left out ${from} early cycle(s) after the forced collection (major gc ends at ${gc.ends
+          .slice(0, from + 1)
+          .map((t) => ((t - start) / 1e6).toFixed(1))
+          .join(", ")} s; heaps ${gc.heaps
+          .slice(0, from + 1)
+          .map((h) => Math.round(h / 1048576))
+          .join(", ")} MB)`,
+      );
+    gc = { pid: gc.pid, ends: gc.ends.slice(from), heaps: gc.heaps.slice(from) };
+  } else {
+    await focused.waitForTimeout(Math.max(0, CPU_WINDOWS * WINDOW_MS - (performance.now() - t0)));
+    // Past CPU_WINDOWS, three windows more at a time while the windows' standard error is over the rung's target, up to
+    // CPU_WINDOWS_MAX: a noisier runner reads longer instead of reading a noise as a ratio.
+    const target = rungSeTarget("cpu_window_ms_per_s", rungs, rung);
+    for (let n = CPU_WINDOWS; n < CPU_WINDOWS_MAX; n += 3) {
+      const t = cpuT.slice();
+      const v = cpuV.slice();
+      const w = Array.from(
+        { length: n },
+        (_, i) =>
+          ((interpolate(t, v, start + (i + 1) * WINDOW_MS * 1000) - interpolate(t, v, start + i * WINDOW_MS * 1000)) *
+            1e6) /
+          (WINDOW_MS * 1000),
+      );
+      const mean = w.reduce((x, y) => x + y, 0) / n;
+      const se = Math.sqrt(w.reduce((x, y) => x + (y - mean) ** 2, 0) / (n - 1) / n);
+      if (se <= target) break;
+      console.log(`SIM-LADDER   cpu se ${se.toFixed(1)} ms/s over ${n} windows, over its ${target.toFixed(1)}: 3 more`);
+      await focused.waitForTimeout(Math.max(0, (n + 3) * WINDOW_MS - (performance.now() - t0)));
+    }
+  }
   scriptOn = false;
   clearInterval(cpuTimer);
   await scriptLoop;
@@ -735,15 +818,19 @@ async function measure(
   const avg = windows.reduce((sum, w) => sum + w, 0) / Math.max(1, windows.length);
   const sd = Math.sqrt(windows.reduce((sum, w) => sum + (w - avg) ** 2, 0) / Math.max(1, windows.length - 1));
   const windowSe = sd / Math.sqrt(Math.max(1, windows.length));
+  // cpu_ms_per_s is the least window (the profile mode: the least third), so its error is the least's, not the mean's.
+  const leastOf = CPU_WINDOWS > 3 || cycles ? windows : thirds;
+  const leastErr = leastSe(leastOf);
+  const least = leastErr === null ? {} : { cpu_ms_per_s: leastErr };
   const meanAll = ((cpuV[cpuV.length - 1]! - cpuV[0]!) * 1e6) / (end - start);
   const scriptAll = ((scriptV[scriptV.length - 1]! - scriptV[0]!) * 1e6) / (scriptT[scriptT.length - 1]! - scriptT[0]!);
   console.log(
-    `SIM-LADDER   cpu windows ms/s ${windows.map(Math.round).join(", ")} | mean ${Math.round(meanAll)} +- ${windowSe.toFixed(1)} (se) over ${secs.toFixed(0)} s`,
+    `SIM-LADDER   cpu windows ms/s ${windows.map(Math.round).join(", ")} | mean ${Math.round(meanAll)} +- ${windowSe.toFixed(1)} (se), least ${Math.round(Math.min(...leastOf))} +- ${leastErr === null ? "?" : leastErr.toFixed(1)} over ${secs.toFixed(0)} s`,
   );
   let cpuRate =
     CPU_WINDOWS > 3 || cycles ? meanAll : [...windows].sort((a, b) => a - b)[Math.floor(windows.length / 2)]!;
   let scriptRate = scriptAll;
-  lastSe = { cpu_window_ms_per_s: windowSe, cpu_ms_per_s: windowSe };
+  lastSe = { cpu_window_ms_per_s: windowSe, ...least };
   lastCycles = null;
   if (cycles) {
     // Whole cycles: from the end of the first major collection seen to the end of the last, every collection between
@@ -757,12 +844,12 @@ async function measure(
       // Under MIN_CYCLES closed cycles the rate has no error worth the name: none is reported, not the windows'.
       const enough = cpu.cycles >= MIN_CYCLES;
       lastSe = {
-        cpu_ms_per_s: windowSe,
+        ...least,
         ...(enough && cpu.se !== null ? { cpu_window_ms_per_s: cpu.se * 1e6 } : {}),
         ...(enough && scr.se !== null ? { script_ms_per_s: scr.se * 1e6 } : {}),
       };
       console.log(
-        `SIM-LADDER   whole gc cycles ${cpu.cycles} over ${(cpu.span / 1e6).toFixed(1)} s (renderer ${gc.pid}, major gc ends at ${gc.ends.map((t) => ((t - start) / 1e6).toFixed(1)).join(", ")} s): cpu ${cpuRate.toFixed(1)} +- ${lastSe.cpu_window_ms_per_s === undefined ? "?" : lastSe.cpu_window_ms_per_s.toFixed(1)} ms/s (per cycle ${cpu.perCycle.map((r) => Math.round(r * 1e6)).join(", ")}), script ${scriptRate.toFixed(1)} +- ${lastSe.script_ms_per_s === undefined ? "?" : lastSe.script_ms_per_s.toFixed(1)} ms/s`,
+        `SIM-LADDER   whole gc cycles ${cpu.cycles} over ${(cpu.span / 1e6).toFixed(1)} s (renderer ${gc.pid}, major gc ends at ${gc.ends.map((t) => ((t - start) / 1e6).toFixed(1)).join(", ")} s): cpu ${cpuRate.toFixed(1)} +- ${lastSe.cpu_window_ms_per_s === undefined ? "?" : lastSe.cpu_window_ms_per_s.toFixed(1)} ms/s (per cycle ${cpu.perCycle.map((r) => Math.round(r * 1e6)).join(", ")}), script ${scriptRate.toFixed(1)} +- ${lastSe.script_ms_per_s === undefined ? "?" : lastSe.script_ms_per_s.toFixed(1)} ms/s, cap ${(capMs / 1000).toFixed(0)} s`,
       );
       // Each closed cycle's CPU against the heap its closing collection started from: a cost per cycle that grows faster
       // than the heap is the collector's own superlinearity, not the measure's.
@@ -773,7 +860,7 @@ async function measure(
       );
     } else
       console.log(
-        `SIM-LADDER   whole gc cycles 0: ${gc.ends.length} major gc end(s) in ${secs.toFixed(0)} s (cap ${CYCLE_CAP_MS / 1000} s); the run's mean stands`,
+        `SIM-LADDER   whole gc cycles 0: ${gc.ends.length} major gc end(s) in ${secs.toFixed(0)} s (cap ${capMs / 1000} s); the run's mean stands`,
       );
   }
   // Memory after a full collection: what the pages keep, not how far each heap has grown since its last GC (chats x100
@@ -789,7 +876,8 @@ async function measure(
         ]),
       ),
   );
-  // The heap after the collection, one reading per renderer (its isolate), summed.
+  // The heap after the collection, one reading per renderer (its isolate), summed. A read that failed or timed out is
+  // NaN, not 0: chats x200 under load1 74 read 0 MB of a 2.3 GB heap and published a -1.03 heap ratio from it.
   const heaps = await Promise.all(
     items
       .filter((item, index) => index === 0 || item.page.url() !== items[0]!.page.url())
@@ -797,15 +885,19 @@ async function measure(
         Promise.race([
           item.cdp
             .send("Performance.getMetrics")
-            .then((m) => m.metrics.find((x) => x.name === "JSHeapUsedSize")?.value ?? 0)
-            .catch(() => 0),
-          new Promise<number>((resolve) => setTimeout(() => resolve(0), 3000)),
+            .then((m) => m.metrics.find((x) => x.name === "JSHeapUsedSize")?.value ?? Number.NaN)
+            .catch(() => Number.NaN),
+          new Promise<number>((resolve) => setTimeout(() => resolve(Number.NaN), 3000)),
         ]),
       ),
   );
+  if (heaps.some((bytes) => !Number.isFinite(bytes)))
+    console.log(
+      `SIM-LADDER   heap unread: ${heaps.filter((bytes) => !Number.isFinite(bytes)).length} of ${heaps.length} renderer(s) did not answer`,
+    );
   console.log(`SIM-LADDER   pss split MB ${pssSplit(pids)}`);
   return {
-    cpu_ms_per_s: Math.round(CPU_WINDOWS > 3 || cycles ? Math.min(...windows) : Math.min(...thirds)),
+    cpu_ms_per_s: Math.round(Math.min(...leastOf)),
     cpu_window_ms_per_s: Math.round(cpuRate),
     heap_mb: Math.round(heaps.reduce((sum, bytes) => sum + bytes, 0) / 1048576),
     script_ms_per_s: Math.round(scriptRate),
@@ -825,16 +917,27 @@ releases.push(() => site.stop(true));
 const report: Record<string, unknown> = {
   version: VERSION,
   rungs: RUNGS,
+  axis_rungs: AXIS_RUNGS,
   sessions: SESSIONS,
   rows: ROWS,
   window_ms: WINDOW_MS,
   cpu_windows: CPU_WINDOWS,
   rate: RATE,
   freeze: FREEZE,
+  freeze_tabs: FREEZE_TABS,
   cores: os.cpus().length,
   load1: os.loadavg()[0],
 };
 const ratios: Record<string, number> = {};
+// The judged ratio: a metric's interval high end where it has one (ratioInterval, +-SIGMAS se), else its point ratio.
+// One run's point estimate is two noises divided (the CPU_WINDOWS note: one head read 1.44, 1.01 and 1.00, CI 4.0), so a
+// ladder that reads 1.0 by luck must not read met: perf labs judge a change on its interval over repeats (Chromium
+// Pinpoint, LLVM LNT), never on one sample. A metric no rung could read leaves the judged row unpublished (UNMEASURED).
+const judged: Record<string, number> = {};
+const unread: string[] = [];
+// sim_ladder.ratio_max's version, one ahead of the rest: its p95 became the interval high end (the point ratio is now
+// p50), so the cron rebases it instead of calling the change a regression; a later VERSION bump keeps it ahead.
+const RATIO_MAX_VERSION = VERSION + 1;
 
 /// The resident set of one process, MB.
 function rssMB(pid: number): number {
@@ -848,9 +951,13 @@ function rssMB(pid: number): number {
 /// A profile's scene: its pages, sessions and load. `mix` set, runAxis builds this one scene and measures it once.
 /// `visible` of the chats are shown (each in a window of its own) and stream a reply a delta every `streamMs`.
 type Mix = { chats: number; visible: number; tabs: number; hogs: number; streamMs: number | null };
-type Scene = { sample: Sample; agentRssMB: number; churn: boolean };
+// mainBusyPct: the focused chat's renderer main thread, its task time over the window's wall time (CDP TaskDuration), %:
+// the reading replay-under-load.bench.ts publishes as renderer_main_busy_pct (NOW's renderer-main-busy goal).
+type Scene = { sample: Sample; agentRssMB: number; mainBusyPct: number | null; churn: boolean };
 
 async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undefined> {
+  // This axis's rungs (--tabs-rungs, --chats-rungs); the fidelity mode's mix ignores them.
+  const RUNGS = AXIS_RUNGS[axis];
   const chrome = await launchChrome();
   const browser = chrome.browser;
   // The launched Chrome is this process's descendant, and one axis runs at a time: its renderers are ours.
@@ -864,10 +971,13 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
     // The default context: with noDefaults it is the one Playwright adds no focus emulation to.
     const context = browser.contexts()[0]!;
     // The fidelity mode lists the sessions as a fleet Mac's rows (long titles, previews, peers, PRs; mockFixture.ts
-    // `fleetListedSession`), as the profiled app's 3,761-row list is; the ladder keeps its light rows.
+    // `fleetListedSession`), as the profiled app's 3,761-row list is; the ladder keeps its light rows. Each page holds
+    // the list's first page (sessionPages.ts SESSION_PAGE) and reads the rest only when asked, as the app's pages do
+    // against acpmux (`cmuxAcpmuxMockPaged`): a mock that answered the whole list held SESSIONS rows in every chat.
     await context.addInitScript(
       ([size, shape]) => {
         (globalThis as any).cmuxAcpmuxMockListSize = size;
+        (globalThis as any).cmuxAcpmuxMockPaged = true;
         if (shape) (globalThis as any).cmuxAcpmuxMockListShape = shape;
       },
       [SESSIONS, PROFILE !== undefined ? "fleet" : null] as const,
@@ -960,8 +1070,9 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
       const [state, frames] = await visibility(page);
       if (state !== "hidden" || frames > 0)
         throw new Error(`sim-ladder: ${kind} #${index} reads ${state} at ${frames} frames, not hidden`);
-      if (FREEZE) await cdp.send("Page.setWebLifecycleState", { state: "frozen" }).catch(() => undefined);
-      items.push({ page, cdp, awake: !FREEZE });
+      const freeze = kind === "tabs" ? FREEZE_TABS : FREEZE;
+      if (freeze) await cdp.send("Page.setWebLifecycleState", { state: "frozen" }).catch(() => undefined);
+      items.push({ page, cdp, awake: !freeze });
       if (CHURN_HIDDEN && kind === "chats" && hasChurn)
         void page
           .evaluate((o) => (window as any).cmuxAcpmuxDebug.sessionChurn(o), { seconds: 3600, changes_per_second: RATE })
@@ -1017,10 +1128,25 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
                 .catch((error: unknown) => ({ error: String(error) })),
             );
       try {
+        const taskSeconds = async () => {
+          const { metrics } = (await items[0]!.cdp.send("Performance.getMetrics")) as {
+            metrics: { name: string; value: number }[];
+          };
+          return metrics.find((m) => m.name === "TaskDuration")?.value ?? null;
+        };
+        const taskBefore = await taskSeconds();
+        const wallBefore = performance.now();
         const sample = await measure(rootPid, items, focused, browserCdp);
+        const taskAfter = await taskSeconds();
+        const wallMs = performance.now() - wallBefore;
+        const mainBusyPct =
+          taskBefore !== null && taskAfter !== null && wallMs > 0
+            ? Math.round(((taskAfter - taskBefore) * 1000 * 1000) / wallMs) / 10
+            : null;
         return {
           sample,
           agentRssMB: Math.round(rssMB(agentPid)),
+          mainBusyPct,
           churn: hasChurn,
         };
       } finally {
@@ -1031,11 +1157,30 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
     }
     // The chats axis counts the focused chat as the first; the tabs axis counts tabs beside it.
     let count = axis === "chats" ? 1 : 0;
-    for (const rung of RUNGS) {
-      while (count < rung) await add(count++);
+    let cycleBudgetMs = RUNGS.length * CYCLE_CAP_MS;
+    for (const [i, rung] of RUNGS.entries()) {
+      while (count < rung) {
+        const startedMs = Date.now();
+        try {
+          await add(count);
+        } catch (error) {
+          // Where a ladder breaks is a result: name the item it broke on and what the browser held then.
+          const pids = renderers(rootPid);
+          const pss = pids.map((pid) => Math.round(rssMB(pid)));
+          console.log(
+            `SIM-LADDER broke ${axis} #${count} on the way to x${rung} after ${Date.now() - startedMs} ms | renderers ${pids.length}, largest ${Math.max(...pss)} MB`,
+          );
+          throw error;
+        }
+        if (count % 10 === 0) console.log(`SIM-LADDER   added ${axis} #${count} in ${Date.now() - startedMs} ms`);
+        count += 1;
+      }
       await focused.bringToFront();
       startChurn(RATE);
-      samples[rung] = await measure(rootPid, items, focused, browserCdp, axis === "chats");
+      const capMs = cycleBudgetMs - (RUNGS.length - 1 - i) * CYCLE_CAP_MS;
+      lastTraceMs = 0;
+      samples[rung] = await measure(rootPid, items, focused, browserCdp, axis === "chats", capMs, rung, RUNGS);
+      cycleBudgetMs -= Math.min(lastTraceMs, capMs);
       loadMs[`${axis}.${rung}`] = lastLoadMs;
       ses[rung] = lastSe;
       cycleCounts[rung] = lastCycles;
@@ -1069,6 +1214,14 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
   report[`${axis}_gc_cycles`] = Object.fromEntries(RUNGS.map((rung) => [rung, cycleCounts[rung] ?? null]));
   for (const metric of [...Object.keys(FLOOR), "frame_p95_ms"] as Metric[]) {
     const values = RUNGS.map((rung) => samples[rung]![metric]);
+    // A rung that could not read the metric gives it no ratio: "?" here, and no row a reader would take as measured.
+    if (values.some((value) => !Number.isFinite(value))) {
+      console.log(
+        `SIM-LADDER ${axis} ${metric} ${values.map((v) => (Number.isFinite(v) ? v : "?")).join(" / ")} | ratio ? (unread at a rung)`,
+      );
+      unread.push(`${axis}.${metric}`);
+      continue;
+    }
     // The CPU and script readings carry their standard error (whole cycles, or a rung's windows) where the run had one
     // at every rung; the rest are one reading after a collection.
     const se = RUNGS.every((rung) => ses[rung]?.[metric] !== undefined)
@@ -1080,6 +1233,7 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
     const high = (values[2]! - values[1]!) / (RUNGS[2]! - RUNGS[1]!);
     const ci = se && metric !== "frame_p95_ms" ? ratioInterval(metric, RUNGS, values, se) : undefined;
     const r2 = (n: number) => Math.round(n * 100) / 100;
+    judged[`${axis}.${metric}`] = ci ? Math.max(ratio, r2(ci.hi)) : ratio;
     console.log(
       `SIM-LADDER ${axis} ${metric} ${values.join(" / ")} | per item ${low.toFixed(2)} then ${high.toFixed(2)} | ratio ${ratio}` +
         (ci
@@ -1090,14 +1244,14 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
     );
     if (ci)
       perfRow({
-        name: `sim_ladder.${axis}.${metric}.ratio_ci`,
+        name: `${ROW}.${axis}.${metric}.ratio_ci`,
         p50: r2(ci.lo),
         p95: r2(ci.hi),
         unit: "x",
         version: VERSION,
       });
     perfRow({
-      name: `sim_ladder.${axis}.${metric}.ratio`,
+      name: `${ROW}.${axis}.${metric}.ratio`,
       p95: ratio,
       unit: "x",
       target: 1.2,
@@ -1112,13 +1266,20 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
 async function runProfile() {
   const chats = Math.max(1, fromProfile("agent_total", "agent_pages") ?? 1);
   const visible = Math.min(chats, Math.max(1, fromProfile("agent_visible") ?? 1));
-  // The app's events spread over its running chats; a shown chat streams its share: a delta every running/events s.
+  // A shown chat streams at the rate the app's measured chat took records in over its capture (perf_sensor.py
+  // `shown_chat_events_per_s`, records.all.count over the window): a delta every 1/rate s, none when it was idle.
+  // Without that read, the app's events spread over its running chats: a delta every running/events s.
+  const shownRate = fromProfile("shown_chat_events_per_s");
   const events = fromProfile("events_per_s");
   const running = fromProfile("running_sessions", "running");
   const streamMs =
-    events !== null && events > 0
-      ? Math.min(1000, Math.max(4, Math.round((1000 * Math.max(1, running ?? 1)) / events)))
-      : null;
+    shownRate !== null
+      ? shownRate > 0
+        ? Math.min(1000, Math.max(4, Math.round(1000 / shownRate)))
+        : null
+      : events !== null && events > 0
+        ? Math.min(1000, Math.max(4, Math.round((1000 * Math.max(1, running ?? 1)) / events)))
+        : null;
   const tabs = fromProfile("browser_tabs") ?? 0;
   const load = fromProfile("load_1m", "load1");
   const appCores = fromProfile("cores", "ncpu");
@@ -1172,6 +1333,14 @@ async function runProfile() {
     renderer_cpu_ms_per_s: {
       sim: scene.sample.cpu_ms_per_s,
       app: appCpu === null ? null : Math.round(appCpu * 10),
+      extra: true,
+    },
+    // NOW's renderer-main-busy goal reads this off replay-under-load (perf_sensor.vm_replay) and, from the app,
+    // perf_sensor.leo_nightly.renderer_main_busy_pct; a profile without it leaves the pair the sim's alone.
+    renderer_main_busy_pct: {
+      sim: scene.mainBusyPct,
+      app: fromProfile("renderer_main_busy_pct"),
+      why: "UNMEASURED: the app's profile gives no renderer main-thread busy %",
       extra: true,
     },
   };
@@ -1228,7 +1397,7 @@ try {
   if (!PROFILE) {
     report.load_collection_ms = loadMs;
     for (const axis of AXES)
-      for (const rung of RUNGS) {
+      for (const rung of AXIS_RUNGS[axis]) {
         const x = (report[axis] as Record<number, Sample> | undefined)?.[rung];
         if (x)
           console.log(
@@ -1236,15 +1405,26 @@ try {
           );
       }
   }
-  if (!PROFILE) console.log(`SIM-LADDER ratio_max ${worst?.[1]} (${worst?.[0]})`);
-  if (worst)
+  const worstJudged = PROFILE ? undefined : Object.entries(judged).sort((a, b) => b[1] - a[1])[0];
+  if (!PROFILE) {
+    report.ratio_max_judged = worstJudged?.[1] ?? null;
+    report.worst_judged = worstJudged?.[0] ?? null;
+    report.unread = unread;
+  }
+  if (!PROFILE)
+    console.log(
+      `SIM-LADDER ratio_max ${worst?.[1]} (${worst?.[0]}) | judged (interval high end) ${worstJudged?.[1]} (${worstJudged?.[0]})` +
+        (unread.length ? ` | UNMEASURED, unread: ${unread.join(", ")}` : ""),
+    );
+  if (worst && worstJudged && !unread.length)
     perfRow({
-      name: "sim_ladder.ratio_max",
-      p95: worst[1],
+      name: `${ROW}.ratio_max`,
+      p50: worst[1],
+      p95: worstJudged[1],
       unit: "x",
       target: 1.2,
       floor: 0.1,
-      version: VERSION,
+      version: RATIO_MAX_VERSION,
     });
   console.log(`SIM-LADDER-JSON ${JSON.stringify(report)}`);
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(report, null, 2));

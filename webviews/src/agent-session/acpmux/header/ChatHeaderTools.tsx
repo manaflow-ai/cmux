@@ -8,7 +8,15 @@
 // checks (cx-tcwj, Codex desktop's PR chip; PullRequestChip.tsx), when the App found one. Every control
 // renders from the first frame at its final size; data fills in place.
 import { KeyHint } from "../../../ui/KeyHint";
-import { memo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useContext,
+} from "react";
 import { useT, type StringKey } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { HeaderIcon } from "./HeaderIcon";
@@ -22,13 +30,14 @@ import {
   useIconArrivals,
   type HeaderMotionStyle,
 } from "./headerMotion";
-import { HeaderToolPreview, PREVIEW_INTENT_DELAY, type HeaderToolPreviewTarget } from "./HeaderToolPreview";
+import { HeaderToolPreview, type HeaderToolPreviewTarget } from "./HeaderToolPreview";
+import { PREVIEW_INTENT_DELAY } from "./headerToolPreviewPlacement";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { menuLetter, type MenuTyping } from "./menuLetters";
 import { HEADER_ACTIONS } from "./headerActions";
 import { headerQuickTools, type HeaderQuickTool } from "./headerQuickTools";
 import { headerRelevance } from "./headerRelevance";
-import { useHeaderFold } from "./headerOverflow";
+import { HEADER_FOLD_PANEL, useHeaderFold } from "./headerOverflow";
 import { nativeChatMenu, nativeCustomizeMenu } from "./nativeMenuBindings";
 import { HEADER_SYMBOLS } from "./headerSymbols";
 import { useNativeRowTools, type NativeRowToolsHost } from "./useNativeRowTools";
@@ -37,7 +46,7 @@ import type { NeedsYouItem } from "../needsYou/model";
 import { newKinds, type HeaderControls, type NewKind } from "./headerTrio";
 import { HeaderNewButton } from "./HeaderNewButton";
 import { useShortcut } from "../shortcuts";
-import { registerPicker } from "../pickerOpeners";
+import { registerPicker, ChatViewParked } from "../pickerOpeners";
 import {
   Menu,
   MenuButton,
@@ -57,6 +66,7 @@ import { WorktreePill } from "./WorktreePill";
 import { useWorktree } from "./worktreePillModel";
 import { useWorktreeOps } from "./worktreeOps";
 import { usePullRequestOps } from "./pullRequestOps";
+import type { PullRequestAction } from "./usePullRequestActions";
 import type { MergeResult } from "./PullRequestMerge";
 import {
   QUICK_ACTION_DEFAULTS,
@@ -78,6 +88,7 @@ import {
   menuItemForShortcut,
 } from "./chatHeaderToolsModel";
 import { tooltipProps } from "../shortcuts";
+import { usePaneView } from "../paneViewStore";
 import { experimentArm } from "../../../experiments/experiment";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import {
@@ -98,7 +109,16 @@ import {
 /// `chat` names the chat the props are for: on a switch every callback is new, so a menu kept open
 /// across it runs the chat it opened for (through that chat's guardedChatMenu), never the new one's.
 export function ChatHeaderTools({ chat, ...props }: ChatHeaderToolsProps & { chat?: string }) {
-  const stable = useStableProps(props, { menu: [[]], summary: [[true], [false]] }, chat);
+  // A web row whose menu surely has rows reads them only as it opens (ChatMenu's `items`), so the
+  // pane's render builds none: chatMenuItems was ~6.5 ms of each attach's renders, twice (here and
+  // in the view). The native row publishes its rows, and a menu that may be empty is drawn
+  // disabled, so those still read them on every render.
+  const lazyMenu = props.menuHasRows === true && props.nativeRowTools?.enabled !== true;
+  const stable = useStableProps(
+    props,
+    lazyMenu ? { summary: [[true], [false]] } : { menu: [[]], summary: [[true], [false]] },
+    chat,
+  );
   return <ChatHeaderToolsMemo {...stable} />;
 }
 
@@ -120,11 +140,14 @@ function ChatHeaderToolsView({
   tabTools = true,
   summary,
   menu,
+  menuHasRows = false,
   onMenuOpen,
   expand,
   onExpanded,
   pullRequestChip,
   onMergePullRequest,
+  onPullRequestAction,
+  pullRequestScope,
   folder,
   readStatus,
   statusKey,
@@ -170,6 +193,9 @@ function ChatHeaderToolsView({
   summary: ReactNode | ((native: boolean) => ReactNode);
   /// The menu's rows, read when it opens.
   menu: () => ChatMenuItem[];
+  /// The menu has rows whatever the chat's state (chatMenuHasRows): a header without the native row
+  /// then reads them only when the menu opens, never while it renders.
+  menuHasRows?: boolean;
   /// Runs before the menu opens; the menu shows once it settles.
   onMenuOpen?: () => Promise<unknown>;
   /// A row with children to show open (the palette's Continue In…); `onExpanded` clears it.
@@ -179,6 +205,8 @@ function ChatHeaderToolsView({
   pullRequestChip?: boolean;
   /// Merge on the PR chip (cx-ncc.77.4): merges that pull request; rejects with why not.
   onMergePullRequest?: (pullRequest: { number: number; url: string }) => Promise<MergeResult>;
+  onPullRequestAction?: PullRequestAction;
+  pullRequestScope?: string;
   /// The chat's folder on this Mac and its `git.status`: a worktree chat's branch shows (cx-lyqio.3b),
   /// read again when `statusKey` changes.
   folder?: string;
@@ -238,7 +266,7 @@ function ChatHeaderToolsView({
       : [...GLASS_CAPSULE_ACTIONS].reduce((list, id) => withShown(list, id, true), savedActions);
   const worktree = useWorktree(folder, readStatus, statusKey);
   const worktreeOps = useWorktreeOps(worktree, folder, onApplyWorktree, onRemoveWorktree);
-  const pullRequestOps = usePullRequestOps(pullRequest, onMergePullRequest);
+  const pullRequestOps = usePullRequestOps(pullRequest, onMergePullRequest, onPullRequestAction, pullRequestScope);
   const nativeNeedsYouMenu = nativeNeedsYou?.nativeMenu === true;
   const [needsYouFailure, setNeedsYouFailure] = useState<NativeRowNeedsYou["failure"]>();
   const nativeNeedsYouForTools = nativeNeedsYouMenu
@@ -271,6 +299,7 @@ function ChatHeaderToolsView({
   // Changes is listed there with its button too.
   // Built when "..." reads its rows, after the App's tab state refresh (onMenuOpen): the props of this
   // render, and the lit splits as the App last pushed them.
+  const paneView = usePaneView();
   const live = useRef({
     actions,
     tabTools,
@@ -283,7 +312,12 @@ function ChatHeaderToolsView({
     onFiles,
     onSplitDown,
     overflow: [] as HeaderQuickTool[],
+    // The folded panel toggle (Session Info or the summary), clicked from its "..." row: the hidden button itself.
+    panelFolded: false,
   });
+  // The tools row: declared before "..."'s rows, which a published (native) menu builds during render
+  // and which read the folded panel toggle from it.
+  const toolsRef = useRef<HTMLDivElement>(null);
   live.current = {
     actions,
     tabTools,
@@ -296,6 +330,7 @@ function ChatHeaderToolsView({
     onFiles,
     onSplitDown,
     overflow: live.current.overflow,
+    panelFolded: live.current.panelFolded,
   };
   const foldedRows = (): ChatMenuItem[] => {
     const {
@@ -310,21 +345,37 @@ function ChatHeaderToolsView({
       onFiles,
       onSplitDown,
       overflow,
+      panelFolded,
     } = live.current;
     if (!tabTools) return [];
-    const { lit } = headerState();
+    // The panel toggle folds last, so its row leads "..." above the quick actions that folded before it.
+    const panel = panelFolded ? toolsRef.current?.querySelector<HTMLElement>(".acpmux-header-panel-toggle") : null;
+    const panelRow: ChatMenuItem[] = panel
+      ? [
+          {
+            key: "quick-panel",
+            label: panel.getAttribute("aria-label") ?? "",
+            icon: "view.list.short",
+            onSelect: () => panel.click(),
+          },
+        ]
+      : [];
+    const { lit } = headerState(paneView);
     const shownIds = new Set(actions.map((action) => action.id));
     // The buttons the pane is too narrow for come first, in their order: Changes keeps its own row below.
-    const folded: ChatMenuItem[] = overflow
-      .filter((tool) => tool.id !== "changes")
-      .map((tool) => ({
-        key: `quick-${tool.id}`,
-        label: tool.label,
-        icon: tool.icon,
-        shortcutAction: (HEADER_ACTIONS as Record<string, string | undefined>)[tool.id],
-        disabled: !tool.run,
-        onSelect: () => tool.run?.(),
-      }));
+    const folded: ChatMenuItem[] = [
+      ...panelRow,
+      ...overflow
+        .filter((tool) => tool.id !== "changes")
+        .map((tool) => ({
+          key: `quick-${tool.id}`,
+          label: tool.label,
+          icon: tool.icon,
+          shortcutAction: (HEADER_ACTIONS as Record<string, string | undefined>)[tool.id],
+          disabled: !tool.run,
+          onSelect: () => tool.run?.(),
+        })),
+    ];
     // Changes stays in "..." beside its button, as in the Codex and Claude apps' chat menus (hq#2569 item 4).
     if (onChanges && (hasChanges || lit.includes(HEADER_ACTIONS.changes)))
       folded.push({
@@ -404,8 +455,8 @@ function ChatHeaderToolsView({
   // The native row's "..." is built now, so its dormant icons go in before it is; the web row resets
   // this below once it knows what folds. `standard` keeps today's order untouched.
   if (headerIcons !== "standard") live.current.overflow = relevance.dormant;
-  const chatRows = rows();
-  const chatMenu = nativeChatMenu(chatRows);
+  const chatRows = menuHasRows && nativeRowTools?.enabled !== true ? undefined : rows();
+  const chatMenu = chatRows && nativeChatMenu(chatRows);
   const nativeSearch: RowToolBinding[] =
     glassLook !== "off" && onSearch
       ? [
@@ -476,7 +527,6 @@ function ChatHeaderToolsView({
       ? topRightLayout
       : undefined;
   // A pane too narrow for every button folds the trailing ones into "..." instead of cutting them off.
-  const toolsRef = useRef<HTMLDivElement>(null);
   const webButtons = !native && !trio && tabTools && actions.length > 0;
   // The plain row's own buttons: a consolidated layout draws its set instead.
   const rowButtons = webButtons && !consolidated;
@@ -485,8 +535,18 @@ function ChatHeaderToolsView({
   const peek = headerIcons === "contextualPeek" && !native;
   // Peek's dormant icons take room too: a narrow pane folds them first, then the trailing shown ones.
   const candidates = peek ? [...relevance.shown, ...relevance.dormant] : relevance.shown;
-  const fold = useHeaderFold(toolsRef, rowButtons ? candidates.length : 0);
-  const drawn = new Set(rowButtons ? candidates.slice(0, candidates.length - fold) : []);
+  // The fold order (Leo, 2026-11-29: "its browser icon then terminal icon should gradually just shrink out of view,
+  // leaving only the session info, then leaving only hte ellipsis"): the trailing quick action first (Browser, then
+  // Terminal in the default row), then the panel toggle, and "..." never.
+  const hasPanel = !native && (Boolean(sessionInfo) || Boolean(summary));
+  const foldOrder = rowButtons
+    ? [...candidates.map((tool) => tool.id).reverse(), ...(hasPanel ? [HEADER_FOLD_PANEL] : [])]
+    : [];
+  const fold = useHeaderFold(toolsRef, foldOrder);
+  const quickFold = Math.min(fold, candidates.length);
+  const panelFolded = rowButtons && hasPanel && fold > candidates.length;
+  live.current.panelFolded = panelFolded;
+  const drawn = new Set(rowButtons ? candidates.slice(0, candidates.length - quickFold) : []);
   const folded = rowButtons ? candidates.filter((tool) => !drawn.has(tool)) : [];
   // Dormant icons wait at the top of "..." unless Peek draws them.
   live.current.overflow = trio
@@ -582,7 +642,7 @@ function ChatHeaderToolsView({
     native && glassLook !== "off" ? null : (
       <ChatMenu
         items={rows}
-        disabled={chatRows.length === 0}
+        disabled={chatRows?.length === 0}
         onOpen={onMenuOpen}
         nativeOpen={
           native && chatMenu
@@ -646,7 +706,7 @@ function ChatHeaderToolsView({
       <div ref={toolsRef} className="acpmux-header-tools" data-header-controls="trio" onPointerEnter={onPointerEnter}>
         {worktree && <WorktreePill worktree={worktree} onApply={onApplyWorktree} onRemove={onRemoveWorktree} />}
         {pullRequest && pullRequestChip !== false && (
-          <PullRequestChip pullRequest={pullRequest} onMerge={onMergePullRequest} />
+          <PullRequestChip ops={pullRequestOps} pullRequest={pullRequest} onMerge={onMergePullRequest} />
         )}
         {/* Needs You only with open asks: an alert, not a fourth control. */}
         {inboxRelevant && inbox}
@@ -667,6 +727,7 @@ function ChatHeaderToolsView({
       data-motion-mode={style === "still" ? undefined : motionMode()}
       data-activity={cue?.cue}
       data-activity-on={cue?.on}
+      data-header-fold-panel={panelFolded ? "" : undefined}
     >
       {preview && <HeaderToolPreview target={preview} />}
       {dormant}
@@ -880,11 +941,12 @@ export function ChatMenu({
   }, [expand, onExpanded]);
   // Automation and captures open it by its label, as a click does (see pickerOpeners.ts).
   const label = t("chatMenu.open");
+  const parked = useContext(ChatViewParked);
   useEffect(() => {
     const pickerLabel = registerPickerLabel === undefined ? label : registerPickerLabel;
-    if (pickerLabel === null) return;
+    if (pickerLabel === null || parked) return;
     return registerPicker(pickerLabel, () => showRef.current());
-  }, [label, registerPickerLabel]);
+  }, [label, registerPickerLabel, parked]);
   const onOpenChange = (next: boolean) => {
     if (next) return show();
     opening.current++;

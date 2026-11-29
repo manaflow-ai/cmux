@@ -26,12 +26,17 @@ With --scenarios all, also (Leo, 2026-11-16: "opening closing tabs and workspace
 states before but like / testing it under actual extreme load is the point and seeing what oddities arise is
 meaningful"):
   webkit-return      a WebKit page shown, switch to the terminal and back
+  chat-chat-return   two chats in the pane: the long chat shown, switch to a second (shorter) chat, and back; each
+                     switch judged against the last frame of the chat it lands on (Leo, 2026-11-29: "when i click to
+                     and from agent chat tabs, they load fine but there's a brief flicker each time")
   new-workspace      `workspace new` from the measured workspace: the settled frame, the sidebar's insert and end
   switch-workspace   back to the measured workspace (against its last frame), then to the new one again
   close-workspace    close the new workspace: against the measured workspace's last frame when it is the one shown
   rapid-open-5       five new tabs as fast as the socket takes them (animations retarget mid-flight)
   rapid-close-3      three of them closed as fast
   open-while-close   a close, then a new tab while the close still animates
+  browser-split      splitBrowserRight from the terminal (ask-08552f8ea0, #56574): blank frames in the new pane's half of the
+                     content (the right 40%) fail; the layout's own motion, the first page time and the shift are reported
 Loads (--loads; parse_load, LOAD_PRESETS): idle and cpu and agents as before, and the instant-at-any-load modes:
   L0 idle; L1 the focused chat streams 60 chunks/s and a 2,000 lines/s tool output; L2 10 other chats streaming at
   30 chunks/s (3 as tabs of a pane split beside the measured one, the rest in background workspaces); L3 the focused
@@ -361,6 +366,74 @@ def session_id(stdout):
     return found.group(0) if found else None
 
 
+def acpmux_socket_for(home, uid=None):
+    """The socket a daemon whose ACPMUX_HOME is `home` listens on (AcpmuxEnvironment.defaultSocketPath):
+    `<home>/acpmux.sock` under 96 bytes, else `/tmp/acpmux-<uid>/<fnv1a64(home)>.sock`."""
+    preferred = os.path.join(home, "acpmux.sock")
+    if len(preferred.encode()) < 96:
+        return preferred
+    return f"/tmp/acpmux-{os.getuid() if uid is None else uid}/{fnv1a64(home):016x}.sock"
+
+
+def fnv1a64(text):
+    """cmux-agent-pane-policy `environment::fnv1a64` over the text's UTF-8 bytes."""
+    digest = 0xcbf29ce484222325
+    for byte in text.encode():
+        digest = ((digest ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return digest
+
+
+def daemon_home_for(socket_path, user_home, uid=None):
+    """The acpmux home of the app's daemon that listens on `socket_path`, among the homes a build under `user_home` picks
+    (NIGHTLY `~/.acpmux`, any other build `~/.acpmux/builds/<key>`), each as given and resolved (/tmp is /private/tmp);
+    None when none matches."""
+    if not socket_path:
+        return None
+    roots = []
+    for base in (user_home, os.path.realpath(user_home)):
+        root = os.path.join(base, ".acpmux")
+        if root in roots:
+            continue
+        roots.append(root)
+    for root in roots:
+        candidates = [root]
+        try:
+            candidates += [os.path.join(root, "builds", name) for name in sorted(os.listdir(os.path.join(root, "builds")))]
+        except OSError:
+            pass
+        for home in candidates:
+            if acpmux_socket_for(home, uid) == socket_path:
+                return home
+    return None
+
+
+def daemon_home_from_lock(socket_path, rows, open_files=None):
+    """The home of the acpmux daemon listening on `socket_path`, from the files it holds open: a daemon keeps its
+    `<home>/daemon.lock` open (and flocked) for its whole life (acpmux daemon/lock.rs), whatever its environment shows.
+    None when no daemon process has both. `rows` is bench_memory.process_table(); `open_files(pid) -> [path]` stands
+    in for lsof in tests."""
+    if not socket_path:
+        return None
+    want = {socket_path, os.path.realpath(socket_path)}
+    if open_files is None:
+        def open_files(pid):
+            listed = subprocess.run(["lsof", "-p", str(pid), "-Fn"], capture_output=True, text=True, timeout=30).stdout
+            return [line[1:] for line in listed.splitlines() if line.startswith("n/")]
+    for pid, _ppid, cmd in rows:
+        if " daemon run" not in cmd:
+            continue
+        try:
+            names = open_files(pid)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if not any(name in want or os.path.realpath(name) in want for name in names):
+            continue
+        for name in names:
+            if os.path.basename(name) == "daemon.lock":
+                return os.path.dirname(name)
+    return None
+
+
 class Agents:
     """Chats on the app's own acpmux (the test agents registered as harnesses of the app)."""
 
@@ -376,7 +449,25 @@ class Agents:
                 if "timeout" not in json.dumps(added):
                     break
                 time.sleep(5)  # test script: the app is still starting; the add goes on, try again
-        self.env = dict(os.environ, ACPMUX_SOCKET=bm.FakeChats.acpmux_socket(bundle))
+        socket_path = bm.FakeChats.acpmux_socket(bundle)
+        self.env = dict(os.environ, ACPMUX_SOCKET=socket_path)
+        # ACPMUX_SOCKET counts only beside the ACPMUX_HOME it belongs to (acpmux config.rs autostart_refusal): with the
+        # step's own home inherited, `acpmux new` refused the app's socket ("acpmux starts a daemon only where its lock
+        # and socket share one home") and the chat rows were unmeasurable on cmux9s and cmux19, 2026-11-28.
+        # The daemon's own environment first (bench_memory.acpmux_daemon_home), then the daemon.lock it holds open, then
+        # the homes a build picks. Step 74766dab (cmux10, 2026-11-29) had the first and last both None, so acpmux refused
+        # with a bare home mismatch; a refusal now names the socket and each lookup (self.home_lookup, in new()).
+        read_home = getattr(bm, "acpmux_daemon_home", None)
+        tried = {"daemon env": read_home(socket_path) if read_home else None}
+        home = tried["daemon env"]
+        if not home and hasattr(bm, "process_table"):
+            tried["daemon.lock"] = home = daemon_home_from_lock(socket_path, bm.process_table())
+        if not home and getattr(app, "root", None):
+            tried["build homes"] = home = daemon_home_for(socket_path, os.path.join(app.root, "h"))
+        self.home_lookup = f"socket {socket_path}, home {home} ({', '.join(f'{k}: {v}' for k, v in tried.items())})"
+        say(f"acpmux {self.home_lookup}")
+        if home:
+            self.env["ACPMUX_HOME"] = home
         self.streaming = []
         self.new_argvs = new_session_argvs(self.help_text())
 
@@ -398,7 +489,8 @@ class Agents:
             if made.returncode == 0 and session:
                 return session
             tried.append(f"`acpmux {' '.join(argv)}`: {(made.stdout + made.stderr).strip()[-300:]}")
-        raise Unmeasurable(f"new session on {agent_id}: " + " | ".join(tried))
+        raise Unmeasurable(f"new session on {agent_id} ({getattr(self, 'home_lookup', 'no home lookup')}): "
+                           + " | ".join(tried))
 
     def long_chat(self, turns):
         started = time.monotonic()
@@ -580,7 +672,7 @@ class Harness:
                     return workspace.get("id")
         return None
 
-    def build(self, chat_session):
+    def build(self, chat_session, second_session=None):
         before = set(self.workspace_ids())
         reply = self.c.action("workspace new")
         if reply.get("error"):
@@ -603,6 +695,14 @@ class Harness:
                 self.wait_tabs(2)
                 order.append("chat")
                 time.sleep(4)  # test script: the long transcript loads
+                if second_session:
+                    reply = self.c.action("agent.openSessionTab", session=second_session)
+                    if reply.get("error"):
+                        self.chat2_note = f"agent.openSessionTab (second chat): {reply['error']}"
+                    else:
+                        self.wait_tabs(len(order) + 1)
+                        order.append("chat2")
+                        time.sleep(3)  # test script: the second transcript loads
         page = os.path.join(self.root, "page.html")
         with open(page, "w") as handle:
             handle.write(page_html())
@@ -659,6 +759,13 @@ class Harness:
                 self.chat_note = "the chat tab shows the same pixels as the terminal (its page not in the capture?)"
             else:
                 self.refs["chat"] = chat
+        if "chat2" in self.index and "chat" in self.refs:
+            second = shown["chat2"]
+            cfirst, csecond = (judge.crop(f, self.rec.w, self.content) for f in (self.refs["chat"], second))
+            if judge.diff_share(cfirst, csecond) <= self.args.tolerance:
+                self.chat2_note = "the two chat tabs show the same pixels (the second chat's page not in the capture?)"
+            else:
+                self.refs["chat2"] = second
 
     def chrome_rect(self):
         chrome = self.c.call("debug.pane_chrome", timeout=10)
@@ -813,6 +920,22 @@ class Harness:
         self.select("terminal")
         self.calibrate()
 
+    def pane_of_tab(self, tab_id):
+        """The id of the pane holding tab `tab_id`, or None."""
+        for workspace in self.c.topology().get("workspaces") or []:
+            for screen in workspace.get("screens") or []:
+                for pane in screen.get("panes") or []:
+                    if tab_id and any(t.get("id") == tab_id for t in pane.get("tabs") or []):
+                        return pane.get("id")
+        return None
+
+    def pane_layout(self):
+        """Every pane by workspace and screen with its tabs' ids and kinds: the log line a missed split prints."""
+        return [{"ws": w.get("id"), "screen": s.get("id"), "pane": p.get("id"),
+                 "tabs": [[t.get("id"), t.get("kind")] for t in p.get("tabs") or []]}
+                for w in self.c.topology().get("workspaces") or [] for s in w.get("screens") or []
+                for p in s.get("panes") or []]
+
     def all_panes(self):
         return [p.get("id") for w in self.c.topology().get("workspaces") or [] for s in w.get("screens") or []
                 for p in s.get("panes") or []]
@@ -915,6 +1038,38 @@ class Harness:
         if not close["error"] and len(tabs) != len(tabs0):
             close["error"] = f"the pane has {len(tabs)} tabs after the close, want {len(tabs0)}"
         return new, close
+
+    def browser_split_round(self, load, r):
+        """browser-split: Split Browser Right of the measured pane, judged on its new half; the new pane closes after."""
+        label = f"browser-split/{load} round {r}"
+        self.select("terminal")
+        self.wait_selected("terminal")
+        time.sleep(self.args.settle)  # sleep-ok: --settle, the recorded span before the leave flip (its last AMBIENT_S are the ambient baseline)
+        # The measured pane by its terminal tab: a split may leave the pane under a new id (round 1 of 2d321396 on
+        # NIGHTLY 4624602551001 split, then rounds 2-5 got "No pane matches" for the old id).
+        self.pane_id = self.pane_of_tab(self.ids.get("terminal")) or self.pane_id
+        before = set(self.all_panes())
+        layout0 = self.pane_layout()
+        self.flip3(label)
+        reply = self.c.action("splitBrowserRight", target=f"pane:{self.pane_id}")
+        time.sleep(self.args.record + 0.3)  # sleep-ok: --record, the recording window after the action
+        self.rec.flip(f"{label}:end")
+        made = [p for p in self.all_panes() if p not in before]
+        if not made and not reply.get("error"):
+            # A split the daemon echoes late still closes after (it is not judged: its frames fell past the window).
+            wait_until(lambda: [p for p in self.all_panes() if p not in before], "the split's pane", timeout=5,
+                       raise_on_timeout=False)
+            late = [p for p in self.all_panes() if p not in before]
+            say(f"  {label}: no new pane in the record window; late={late} reply={json.dumps(reply)[:400]}")
+            say(f"    panes before {json.dumps(layout0)[:900]}")
+            say(f"    panes after  {json.dumps(self.pane_layout())[:900]}")
+            for pane in late:
+                self.c.action("closePane", target=f"pane:{pane}")
+        error = f"splitBrowserRight: {reply['error']}" if reply.get("error") else (None if made else "no new pane after splitBrowserRight")
+        for pane in made:
+            self.c.action("closePane", target=f"pane:{pane}")
+        wait_until(lambda: not [p for p in made if p in self.all_panes()], "the new pane closed", timeout=15, raise_on_timeout=False)
+        return [("browser-split", {"label": label, "kind": "settled", "region": "right", "error": error})]
 
     def workspace_round(self, load, r):
         """new-workspace, switch-workspace (back, then to it again) and close-workspace; the items to judge, by name."""
@@ -1061,7 +1216,13 @@ class Harness:
                 reference = self.at(frames, flips[item["ref_flip"]]) if item.get("ref_flip") in flips else None
             else:
                 reference = self.refs.get(item.get("neighbor"))
-            switch = self.judge(window, mark, reference=reference, strip=strip)
+            if item.get("region") == "right":
+                x0, y0, x1, y1 = self.content
+                switch = judge.judge_switch(window, mark, self.rec.w, (x0 + int((x1 - x0) * 0.6), y0, x1, y1), self.rec.frame_ms,
+                                            reference=reference, strip=None, px_per_point=self.rec.scale, tolerance=self.args.tolerance)
+                switch["gate"] = "blank-only"
+            else:
+                switch = self.judge(window, mark, reference=reference, strip=strip)
             if kind == "close":
                 switch["neighbor"] = item.get("neighbor")
             if item.get("strip") == "sidebar" and getattr(self, "sidebar", None):
@@ -1104,6 +1265,11 @@ class Harness:
             scenarios = [s for s in scenarios if s != "chat-long-return"]
             for load in loads:
                 notes[("chat-long-return", load)] = self.chat_note or "no chat"
+        if "chat-chat-return" in scenarios and not ("chat" in self.refs and "chat2" in self.refs):
+            scenarios = [s for s in scenarios if s != "chat-chat-return"]
+            for load in loads:
+                notes[("chat-chat-return", load)] = (getattr(self, "chat2_note", None) or self.chat_note
+                                                     or "no second chat")
         if "webkit-return" in scenarios and "webkit" not in self.refs:
             scenarios = [s for s in scenarios if s != "webkit-return"]
             for load in loads:
@@ -1136,11 +1302,18 @@ class Harness:
                                                ("webkit-return", ("webkit", "terminal"))):
                         if name in scenarios:
                             pending.append((name, self.returning(shown, via, f"{name}/{load} round {r}")))
+                    if "chat-chat-return" in scenarios:
+                        # Both directions: to the second chat from the long one, and back.
+                        for shown, via, way in (("chat2", "chat", "to"), ("chat", "chat2", "from")):
+                            pending.append(("chat-chat-return",
+                                            self.returning(shown, via, f"chat-chat-return/{load} round {r} {way}")))
                     if "new-tab" in scenarios or "close-tab" in scenarios:
                         new, close = self.new_and_close(f"new-tab/{load} round {r}", f"close-tab/{load} round {r}")
                         pending.append(("new-tab", new))
                         if close is not None:
                             pending.append(("close-tab", close))
+                    if "browser-split" in scenarios:
+                        pending += self.browser_split_round(load, r)
                     if any(s in scenarios for s in ("new-workspace", "switch-workspace", "close-workspace")):
                         pending += self.workspace_round(load, r)
                     if any(s in scenarios for s in ("rapid-open-5", "rapid-close-3", "open-while-close")):
@@ -1306,12 +1479,16 @@ def main(argv=None):
         app.launch()
         # The chat and the chat loads are optional: a setup fault in either leaves the terminal and page scenarios
         # measured, and names the fault on the rows it cost.
-        agents, session, sessions, setup = None, None, [], {}
+        agents, session, second, sessions, setup = None, None, None, [], {}
         try:
             agents = Agents(app, bundle)
             session, seed_s = agents.long_chat(args.chat_turns)
             say(f"long chat {session}: {args.chat_turns} turns in {seed_s} s")
             extra["seed_s"] = seed_s
+            if "chat-chat-return" in scenarios:
+                second_turns = max(2, min(40, args.chat_turns // 5))
+                second, second_s = agents.long_chat(second_turns)
+                say(f"second chat {second}: {second_turns} turns in {second_s} s")
         except Exception as error:  # noqa: BLE001 - reported on the chat's rows
             setup["chat"] = f"chat setup: {type(error).__name__}: {error}"[:600]
             say(setup["chat"])
@@ -1334,7 +1511,7 @@ def main(argv=None):
         harness.watch = watch
         harness.chat_note = setup.get("chat")
         harness.long_session = session
-        harness.build(session)
+        harness.build(session, second)
         if scale:
             made = matrix.open_scale_workspaces(harness, scale_ids, scale[1], say)
             extra["scale"]["workspaces_shown"] = len(harness.workspace_ids())

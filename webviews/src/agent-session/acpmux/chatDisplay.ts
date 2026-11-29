@@ -19,6 +19,7 @@ import {
   type RailShow,
 } from "./threadMinimap/railShow";
 import { useSyncExternalStore } from "react";
+import type { SessionInfoPlacement } from "./session-info/sessionInfoModel";
 import {
   defaultDetailOf,
   presentationOfDetail,
@@ -57,9 +58,12 @@ import {
   resolveChatFontFaces,
 } from "./chatFontFaces";
 import { configureStatusVerbs } from "./statusVerbs";
+import { configureLiveLineTokens } from "./conversation/liveLineTokens";
+import { hiddenSessionInfoSections, type PickableSessionInfoSection } from "./session-info/shownSections";
 import { configureKeyStyle } from "../../ui/keyStyle";
 import { configureChatLayout } from "./chatLayout";
 import { configureThinkingLook } from "./conversation/thinkingLook";
+import { configureStreamingStyle } from "./conversation/streamingStyle";
 import { isUnreadBannerMode, type UnreadBannerMode } from "./conversation/unreadState";
 import {
   DEFAULT_RESOLVED_TRANSCRIPT_LOOK,
@@ -117,7 +121,8 @@ export interface ChatDisplay {
   /// 2026-10-20), and pushes the chat aside only when the gutter has no room for it, so it never
   /// lies over the transcript's text (Leo, 2026-10-21); `push` always moves the chat aside. Not a
   /// look: the Text & Width popover's Reset leaves it.
-  sessionInfo: "push" | "overlay";
+  /// `inline` draws it as a band atop the transcript, in the chat's flow (sessionInfoModel.ts).
+  sessionInfo: SessionInfoPlacement;
   /// The prompt rail edge; its context menu writes the same saved setting.
   railSide: "left" | "right";
   /// cmux's Minimal Mode (`sidebar.minimal`, the palette's Enable Minimal Mode), which the chat
@@ -143,6 +148,9 @@ export interface ChatDisplay {
 /// Settings > Agent Chat > Session Info (Swift AgentPaneDisplaySettingsSchema has the same row).
 /// The host sends a value saved under the row's old key under this one (Swift RenamedSettingKeys).
 export const SESSION_INFO_PLACEMENT_KEY = "agentPane.display.sessionInfo.placement";
+/// A saved Session Info placement; anything else is the default, `overlay`.
+export const sessionInfoPlacementOf = (value: unknown): SessionInfoPlacement =>
+  value === "push" || value === "inline" ? value : "overlay";
 export const RAIL_SIDE_KEY = "agentPane.display.rail.side";
 /// Settings > Agent Chat: the machine · folder chip's placement below the tab row.
 export const ENVIRONMENT_PLACEMENT_KEY = "agentPane.display.environment.placement";
@@ -174,6 +182,9 @@ export const TRAY_TUCKED_KEY = "agentPane.display.trayTucked";
 /// the rule's gate. Off by default because Leo, 2026-11-22: "hm im not necessarily sure if people
 /// will be wanting to do the send pop by default". Not part of ChatDisplay: no row is measured again.
 export const SEND_POP_KEY = "agentPane.display.sendPop";
+/// A sent prompt scrolls to the top of the transcript, with room under it for the reply (off by default;
+/// Leo, cmux#56827: "sent message scrolls to top"). Read by VirtualTranscript's room under the rows.
+export const SEND_SCROLLS_TO_TOP_KEY = "agentPane.display.sendScrollsToTop";
 /// Settings > Agent Chat > Running Tray Handle, the middle by default: where along the composer's top
 /// edge the hat's tuck chevron and, tucked, its pull tab sit (subagents/TrayPullTab.tsx; Leo,
 /// 2026-11-04: "I also wonder if we'd want the grabber/dogear/whatever design thing on maybe the left…
@@ -239,6 +250,21 @@ export const MODEL_PICKER_ORDER_KEY = "agentPane.display.modelPickerOrder";
 /// turns it on. Not part of ChatDisplay.
 export const MODEL_PICKER_STYLE_KEY = "agentPane.display.modelPickerStyle";
 export type ModelPickerStyle = "list" | "menu";
+/// Settings > Agent Chat > Only This Chat's Agent Updates (harnessUpdateList.ts `ownOnly`): the model
+/// menus' update footer offers the chat's own agent CLI alone, as a one-agent app's model menu does
+/// (the Claude Code app lists no Codex update; customize-app-profiles). Off by default: every
+/// outdated agent CLI (Leo 2026-11-12, ask-3fdf0982ec). A look turns it on. Not part of ChatDisplay.
+export const OWN_HARNESS_UPDATES_KEY = "agentPane.display.ownHarnessUpdatesOnly";
+/// Settings > Agent Chat > Model Menu Search Field (QuickModelMenu.tsx `searchField`): "always", the
+/// default, the field on top from the start; "typed", only once a key is typed, so the menu opens as a
+/// plain model list (the codex-app reference's model menu; customize-app-profiles); "long", past 8
+/// models or once typed. A look sets it. Not part of ChatDisplay.
+export const MODEL_MENU_SEARCH_FIELD_KEY = "agentPane.display.modelMenu.searchField";
+export type ModelMenuSearchField = "always" | "typed" | "long";
+/// Settings > Agent Chat > Account Row in Model Menu (ComposerPickers.tsx `quickAccount`): on by default;
+/// off, the compact menu draws no Account row, as the codex-app reference's model menu. A look turns it
+/// off. Not part of ChatDisplay.
+export const MODEL_MENU_ACCOUNT_ROW_KEY = "agentPane.display.modelMenu.accountRow";
 /// The viewer's picks the page makes and the host keeps (`pane.setDisplay`): the modules that own
 /// them read them with `pickedDisplayValue` and follow `subscribeChatDisplay`.
 const PICKED_KEYS = [MODEL_CHIP_ICON_KEY, QUEUEING_KEY, MODEL_PICKER_ORDER_KEY] as const;
@@ -418,7 +444,7 @@ export function resolveChatDisplay(raw: unknown): ChatDisplay {
       number(values[CHAT_DISPLAY.codeScale.key], CHAT_DISPLAY.codeScale) ??
       number(values[MARKDOWN_FOLLOWED.codeScale], CHAT_DISPLAY.codeScale),
     codeLigatures: !declaresFirstFamily(values[CHAT_FONT_FACES_KEY], codeFamily),
-    sessionInfo: values[SESSION_INFO_PLACEMENT_KEY] === "push" ? "push" : "overlay",
+    sessionInfo: sessionInfoPlacementOf(values[SESSION_INFO_PLACEMENT_KEY]),
     railSide: values[RAIL_SIDE_KEY] === "right" ? "right" : "left",
     minimal: values[MINIMAL_MODE_KEY] === true,
     environmentPlacement: isEnvironmentPlacement(values[ENVIRONMENT_PLACEMENT_KEY])
@@ -595,9 +621,11 @@ const quoteFamily = (name: string) => (/[,\s]/.test(name) && !name.includes(",")
 let current = DEFAULT_CHAT_DISPLAY;
 let raw: Values = {};
 let minimapOn = false;
+let renderPipelineOn = false;
 let statusPillsOn = false;
 let headerBreadcrumbOn = false;
 let subagentOfOn = false;
+let sendScrollsToTopOn = false;
 let trayTuckedOn = false;
 let sendPopOn = false;
 let trayHandle: TrayHandleSide = "middle";
@@ -611,9 +639,15 @@ let autoCloudOn = false;
 let defaultImage = "auto";
 let commandLabels = "null";
 let promptCoachOn = true;
+/// The Session Info sections the person turned off (session-info/shownSections.ts), none by default.
+const NO_HIDDEN_SECTIONS: readonly PickableSessionInfoSection[] = [];
+let sessionInfoHidden: readonly PickableSessionInfoSection[] = NO_HIDDEN_SECTIONS;
 let environmentCardOn = false;
 let changesPillOn = false;
 let modelPickerStyle: ModelPickerStyle = "list";
+let ownHarnessUpdatesOnly = false;
+let modelMenuSearchField: ModelMenuSearchField = "always";
+let modelMenuAccountRow = true;
 /// The PICKED_KEYS values as JSON, so a change to one of them alone reaches its listeners.
 let picked = "[]";
 /// Whether a `display` value came (the host's, or the page's own change): until then the picks are
@@ -661,12 +695,75 @@ export function chatPartAttributes(display: ChatDisplay): Record<string, string 
   };
 }
 
-/// The host's `display` event: the page follows at once.
+/// The page's own changes to a held key (HELD_KEYS) the host may not have echoed yet: the value and when the hold ends.
+/// The host echoes a write a second or more later, and an echo of an earlier write can land after a
+/// newer change (tucking the hat, then bringing it back): without the hold, that stale echo undid the
+/// newer change and the next echo redid it, so the hat tucked and untucked again and its entrance
+/// played twice. While the hold lasts the page's value wins over the host's for that key; when it
+/// ends, the host's last value counts again.
+const held = new Map<string, { value: unknown; until: number }>();
+/// Longer than the host's slowest echo seen (about 3.3 s after the write).
+const HOLD_MS = 5_000;
+/// The keys held: a toggle the person flips by hand whose flip plays motion (the hat's tuck). Any other
+/// key follows the host at once, so a change from Settings, the CLI or another pane shows at once.
+const HELD_KEYS: ReadonlySet<string> = new Set([TRAY_TUCKED_KEY]);
+let heldTimer: ReturnType<typeof setTimeout> | undefined;
+/// The host's last `display` value, as it sent it.
+let hostValues: Values = {};
+
+/// The host's values with the page's held changes on top; drops the holds that ended.
+function withHeld(values: Values): Values {
+  if (held.size === 0) return values;
+  const now = Date.now();
+  const next = { ...values };
+  for (const [key, mine] of held) {
+    if (mine.until <= now) held.delete(key);
+    else if (mine.value === null || mine.value === undefined) delete next[key];
+    else next[key] = mine.value;
+  }
+  return next;
+}
+
+/// When the last hold ends, the host's last value shows again (a change made elsewhere meanwhile).
+function scheduleHoldEnd(): void {
+  if (heldTimer !== undefined) clearTimeout(heldTimer);
+  heldTimer = undefined;
+  if (held.size === 0) return;
+  const last = Math.max(...[...held.values()].map((mine) => mine.until));
+  heldTimer = setTimeout(
+    () => {
+      heldTimer = undefined;
+      // Only the keys whose hold ended take the host's last value; every other key stays as shown (an
+      // edit still waiting for its write, a value another pane sent).
+      const now = Date.now();
+      const next = { ...raw };
+      for (const [key, mine] of held) {
+        if (mine.until > now) continue;
+        held.delete(key);
+        if (key in hostValues) next[key] = hostValues[key];
+        else delete next[key];
+      }
+      showChatDisplay(next);
+      scheduleHoldEnd();
+    },
+    Math.max(0, last - Date.now()),
+  );
+}
+
+/// The host's `display` event: the page follows at once, except for its own changes still held.
 export function setChatDisplay(value: unknown): void {
-  raw = (value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Values) } : {}) as Values;
+  hostValues = (value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Values) } : {}) as Values;
+  showChatDisplay(withHeld(hostValues));
+}
+
+/// Shows `values` as the chat's keys.
+function showChatDisplay(values: Values): void {
+  raw = values;
   configureStatusVerbs(raw);
+  configureLiveLineTokens(raw);
   configureChatLayout(raw);
   configureThinkingLook(raw);
+  configureStreamingStyle(raw);
   configureSenderIconLook(raw);
   // `app.keyStyle` and `app.shortcutLayout` (Swift AgentPaneDisplaySetting.followedAppPaths): every list here.
   configureKeyStyle(raw);
@@ -674,9 +771,11 @@ export function setChatDisplay(value: unknown): void {
   const nextHighContrastArm = experimentArm(highContrastLook);
   const next = resolveChatDisplay(highContrastLookValues(readingValues, nextHighContrastArm));
   const minimap = raw[CHAT_MINIMAP_KEY] === true;
+  const renderPipeline = raw["experiments.chat_render_pipeline"] === true;
   const statusPills = raw[CHAT_LIST_STATUS_PILLS_KEY] === true;
   const headerBreadcrumb = raw[HEADER_BREADCRUMB_KEY] === true;
   const subagentOf = raw[SUBAGENT_OF_KEY] === true;
+  const sendScrollsToTop = raw[SEND_SCROLLS_TO_TOP_KEY] === true;
   const trayTucked = raw[TRAY_TUCKED_KEY] === true;
   // Read by turns.ts at shaping time and part of each turn's cache key, so a change shapes the turns again.
   setCompactShortTurns(raw[COMPACT_SHORT_TURNS_KEY] === true);
@@ -705,9 +804,16 @@ export function setChatDisplay(value: unknown): void {
   const image = typeof storedImage === "string" && CLOUD_ENVIRONMENT_ID.test(storedImage) ? storedImage : "auto";
   const labels = JSON.stringify(raw[COMMAND_LABELS_KEY] ?? null);
   const coach = raw[PROMPT_COACH_KEY] !== false;
+  const hiddenSections = hiddenSessionInfoSections(raw);
+  const sameHiddenSections = hiddenSections.join(",") === sessionInfoHidden.join(",");
   const environmentCard = raw[ENVIRONMENT_CARD_KEY] === true;
   const changesPill = raw[CHANGES_PILL_KEY] === true;
   const pickerStyle: ModelPickerStyle = raw[MODEL_PICKER_STYLE_KEY] === "menu" ? "menu" : "list";
+  const ownUpdates = raw[OWN_HARNESS_UPDATES_KEY] === true;
+  const storedSearchField = raw[MODEL_MENU_SEARCH_FIELD_KEY];
+  const menuSearchField: ModelMenuSearchField =
+    storedSearchField === "typed" || storedSearchField === "long" ? storedSearchField : "always";
+  const menuAccountRow = raw[MODEL_MENU_ACCOUNT_ROW_KEY] !== false;
   const pickedNow = JSON.stringify(PICKED_KEYS.map((key) => raw[key] ?? null));
   const first = !received;
   received = true;
@@ -733,9 +839,11 @@ export function setChatDisplay(value: unknown): void {
     sameLook &&
     !facesChanged &&
     minimap === minimapOn &&
+    renderPipeline === renderPipelineOn &&
     statusPills === statusPillsOn &&
     headerBreadcrumb === headerBreadcrumbOn &&
     subagentOf === subagentOfOn &&
+    sendScrollsToTop === sendScrollsToTopOn &&
     trayTucked === trayTuckedOn &&
     handle === trayHandle &&
     show === railShow &&
@@ -750,19 +858,29 @@ export function setChatDisplay(value: unknown): void {
     coach === promptCoachOn &&
     environmentCard === environmentCardOn &&
     changesPill === changesPillOn &&
-    pickerStyle === modelPickerStyle
+    pickerStyle === modelPickerStyle &&
+    ownUpdates === ownHarnessUpdatesOnly &&
+    menuSearchField === modelMenuSearchField &&
+    menuAccountRow === modelMenuAccountRow &&
+    sameHiddenSections
   )
     return;
+  if (!sameHiddenSections) sessionInfoHidden = hiddenSections.length === 0 ? NO_HIDDEN_SECTIONS : hiddenSections;
   picked = pickedNow;
   commandLabels = labels;
   promptCoachOn = coach;
   environmentCardOn = environmentCard;
   changesPillOn = changesPill;
   modelPickerStyle = pickerStyle;
+  ownHarnessUpdatesOnly = ownUpdates;
+  modelMenuSearchField = menuSearchField;
+  modelMenuAccountRow = menuAccountRow;
   minimapOn = minimap;
+  renderPipelineOn = renderPipeline;
   statusPillsOn = statusPills;
   headerBreadcrumbOn = headerBreadcrumb;
   subagentOfOn = subagentOf;
+  sendScrollsToTopOn = sendScrollsToTop;
   trayTuckedOn = trayTucked;
   trayHandle = handle;
   railShow = show;
@@ -807,6 +925,11 @@ const WRITE_DELAY_MS = 250;
 /// App's route to the host.
 export function registerChatDisplayHost(write: DisplayHost | undefined): void {
   displayHost = write;
+  // With no host, nothing echoes: no change of the page's waits for one.
+  if (!write) {
+    held.clear();
+    scheduleHoldEnd();
+  }
 }
 
 /// A change from the page's own popover: shows at once (the host's event confirms it). `null`
@@ -815,8 +938,12 @@ export function changeChatDisplay(key: string, value: unknown): void {
   const next = { ...raw };
   if (value === null || value === undefined) delete next[key];
   else next[key] = value;
-  setChatDisplay(next);
+  showChatDisplay(next);
   if (!displayHost) return;
+  if (HELD_KEYS.has(key)) {
+    held.set(key, { value: value ?? null, until: Date.now() + HOLD_MS });
+    scheduleHoldEnd();
+  }
   const pending = unsent.get(key);
   if (pending !== undefined) clearTimeout(pending);
   const write = displayHost;
@@ -880,12 +1007,16 @@ export function notePickedElsewhere(key: (typeof PICKED_KEYS)[number], value: un
   const next = { ...raw };
   if (value === null || value === undefined) delete next[key];
   else next[key] = value;
-  setChatDisplay(next);
+  showChatDisplay(next);
 }
 /// Tests: the page starts again as a new page does, with no `display` value yet.
 export function resetChatDisplayForTests(): void {
   for (const pending of unsent.values()) clearTimeout(pending);
   unsent.clear();
+  held.clear();
+  if (heldTimer !== undefined) clearTimeout(heldTimer);
+  heldTimer = undefined;
+  hostValues = {};
   displayHost = undefined;
   raw = {};
   chatDetail = "normal";
@@ -925,6 +1056,14 @@ export const promptCoachEnabled = (): boolean => promptCoachOn;
 const promptCoachSnapshot = () => promptCoachOn;
 export const usePromptCoachOn = (): boolean =>
   useSyncExternalStore(subscribe, promptCoachSnapshot, promptCoachSnapshot);
+const renderPipelineSnapshot = () => renderPipelineOn;
+export const useChatRenderPipeline = (): boolean =>
+  useSyncExternalStore(subscribe, renderPipelineSnapshot, renderPipelineSnapshot);
+const sessionInfoHiddenSnapshot = () => sessionInfoHidden;
+/// The Session Info sections the person turned off (`agentPane.display.sessionInfo.sections.<id>`
+/// false): SessionInfo.tsx draws none of them. Not part of ChatDisplay: no transcript row moves.
+export const useSessionInfoHiddenSections = (): readonly PickableSessionInfoSection[] =>
+  useSyncExternalStore(subscribe, sessionInfoHiddenSnapshot, sessionInfoHiddenSnapshot);
 const environmentCardSnapshot = () => environmentCardOn;
 /// Whether the chat draws its Environment card at its top right (ENVIRONMENT_CARD_KEY).
 export const useEnvironmentCardOn = (): boolean =>
@@ -933,10 +1072,26 @@ const changesPillSnapshot = () => changesPillOn;
 /// Whether the chat draws its changes pill over the composer (CHANGES_PILL_KEY).
 export const useChangesPillOn = (): boolean =>
   useSyncExternalStore(subscribe, changesPillSnapshot, changesPillSnapshot);
+const sendScrollsToTopSnapshot = () => sendScrollsToTopOn;
+/// Whether a sent prompt scrolls to the transcript's top (SEND_SCROLLS_TO_TOP_KEY).
+export const useSendScrollsToTop = (): boolean =>
+  useSyncExternalStore(subscribe, sendScrollsToTopSnapshot, sendScrollsToTopSnapshot);
 const modelPickerStyleSnapshot = () => modelPickerStyle;
+const ownHarnessUpdatesSnapshot = () => ownHarnessUpdatesOnly;
+/// Whether the model menus' update footer offers the chat's own agent alone (OWN_HARNESS_UPDATES_KEY).
+export const useOwnHarnessUpdatesOnly = (): boolean =>
+  useSyncExternalStore(subscribe, ownHarnessUpdatesSnapshot, ownHarnessUpdatesSnapshot);
 /// What a click on the model chip opens (MODEL_PICKER_STYLE_KEY): the harness columns or the compact menu.
 export const useModelPickerStyle = (): ModelPickerStyle =>
   useSyncExternalStore(subscribe, modelPickerStyleSnapshot, modelPickerStyleSnapshot);
+const modelMenuSearchFieldSnapshot = () => modelMenuSearchField;
+/// When the compact model menu shows its search field (MODEL_MENU_SEARCH_FIELD_KEY).
+export const useModelMenuSearchField = (): ModelMenuSearchField =>
+  useSyncExternalStore(subscribe, modelMenuSearchFieldSnapshot, modelMenuSearchFieldSnapshot);
+const modelMenuAccountRowSnapshot = () => modelMenuAccountRow;
+/// Whether the compact model menu draws its Account row (MODEL_MENU_ACCOUNT_ROW_KEY).
+export const useModelMenuAccountRow = (): boolean =>
+  useSyncExternalStore(subscribe, modelMenuAccountRowSnapshot, modelMenuAccountRowSnapshot);
 const trayTuckedSnapshot = () => trayTuckedOn;
 /// Whether a sent prompt pops in, read when a row enters (VirtualTranscript.tsx): the root's gate,
 /// which SEND_POP_KEY sets and a bench's arm may set by hand, as the CSS rule reads it.

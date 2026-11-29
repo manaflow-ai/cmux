@@ -6,6 +6,9 @@ use super::*;
 
 /// The wire name of every catalog op.
 pub mod op_names {
+    pub const APPKV_DELETE: &str = "appkv.delete";
+    pub const APPKV_LIST: &str = "appkv.list";
+    pub const APPKV_SET: &str = "appkv.set";
     pub const AUTOMATION_AUDIT_LIST: &str = "automation.audit.list";
     pub const AUTOMATION_CREATE: &str = "automation.create";
     pub const AUTOMATION_DELETE: &str = "automation.delete";
@@ -35,6 +38,8 @@ pub mod op_names {
     pub const CHIEF_DELETE: &str = "chief.delete";
     pub const CHIEF_LIST: &str = "chief.list";
     pub const CHIEF_UPDATE: &str = "chief.update";
+    pub const CLOUD_ALLOTMENT_GET: &str = "cloud.allotment.get";
+    pub const CLOUD_ALLOTMENT_SET: &str = "cloud.allotment.set";
     pub const CLOUD_BILLING_CHECKOUT: &str = "cloud.billing.checkout";
     pub const CLOUD_ENVIRONMENT_BOOT: &str = "cloud.environment.boot";
     pub const CLOUD_ENVIRONMENT_BUILD: &str = "cloud.environment.build";
@@ -188,6 +193,7 @@ pub mod op_names {
     pub const SLACK_POST_AS_BOT: &str = "slack.post_as_bot";
     pub const SSO_CONNECTION_ACTIVATE: &str = "sso.connection.activate";
     pub const SSO_CONNECTION_CREATE: &str = "sso.connection.create";
+    pub const SSO_CONNECTION_CREATE_SAML: &str = "sso.connection.create_saml";
     pub const SSO_CONNECTION_DISABLE: &str = "sso.connection.disable";
     pub const SSO_CONNECTION_LIST: &str = "sso.connection.list";
     pub const SSO_CONNECTION_SET_SECRET: &str = "sso.connection.set_secret";
@@ -225,6 +231,10 @@ pub mod op_names {
     pub const TEAM_POLICY_HISTORY: &str = "team.policy.history";
     pub const TEAM_POLICY_ROLLBACK: &str = "team.policy.rollback";
     pub const TEAM_POLICY_UPDATE: &str = "team.policy.update";
+    pub const TEAM_PROVIDER_KEY_REMOVE: &str = "team.provider_key.remove";
+    pub const TEAM_PROVIDER_KEY_SET: &str = "team.provider_key.set";
+    pub const TEAM_PROVIDER_KEY_STATUS: &str = "team.provider_key.status";
+    pub const TEAM_PROVIDER_KEY_TEST: &str = "team.provider_key.test";
     pub const TEAM_VM_ACCOUNTS: &str = "team_vm.accounts";
     pub const TEAM_VM_ENSURE_AWAKE: &str = "team_vm.ensure_awake";
     pub const TEAM_VM_JOURNAL_APPEND: &str = "team_vm.journal.append";
@@ -259,6 +269,9 @@ pub mod op_names {
 
     /// Every catalog op name, sorted.
     pub const ALL: &[&str] = &[
+        APPKV_DELETE,
+        APPKV_LIST,
+        APPKV_SET,
         AUTOMATION_AUDIT_LIST,
         AUTOMATION_CREATE,
         AUTOMATION_DELETE,
@@ -288,6 +301,8 @@ pub mod op_names {
         CHIEF_DELETE,
         CHIEF_LIST,
         CHIEF_UPDATE,
+        CLOUD_ALLOTMENT_GET,
+        CLOUD_ALLOTMENT_SET,
         CLOUD_BILLING_CHECKOUT,
         CLOUD_ENVIRONMENT_BOOT,
         CLOUD_ENVIRONMENT_BUILD,
@@ -441,6 +456,7 @@ pub mod op_names {
         SLACK_POST_AS_BOT,
         SSO_CONNECTION_ACTIVATE,
         SSO_CONNECTION_CREATE,
+        SSO_CONNECTION_CREATE_SAML,
         SSO_CONNECTION_DISABLE,
         SSO_CONNECTION_LIST,
         SSO_CONNECTION_SET_SECRET,
@@ -478,6 +494,10 @@ pub mod op_names {
         TEAM_POLICY_HISTORY,
         TEAM_POLICY_ROLLBACK,
         TEAM_POLICY_UPDATE,
+        TEAM_PROVIDER_KEY_REMOVE,
+        TEAM_PROVIDER_KEY_SET,
+        TEAM_PROVIDER_KEY_STATUS,
+        TEAM_PROVIDER_KEY_TEST,
         TEAM_VM_ACCOUNTS,
         TEAM_VM_ENSURE_AWAKE,
         TEAM_VM_JOURNAL_APPEND,
@@ -515,6 +535,9 @@ pub mod op_names {
 /// Runs `visitor` with the op named `name`; `None` when the catalog has no such op.
 pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output> {
     Some(match name {
+        "appkv.delete" => visitor.visit::<AppkvDeleteOp>(),
+        "appkv.list" => visitor.visit::<AppkvListOp>(),
+        "appkv.set" => visitor.visit::<AppkvSetOp>(),
         "automation.audit.list" => visitor.visit::<AutomationAuditListOp>(),
         "automation.create" => visitor.visit::<AutomationCreateOp>(),
         "automation.delete" => visitor.visit::<AutomationDeleteOp>(),
@@ -544,6 +567,8 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "chief.delete" => visitor.visit::<ChiefDeleteOp>(),
         "chief.list" => visitor.visit::<ChiefListOp>(),
         "chief.update" => visitor.visit::<ChiefUpdateOp>(),
+        "cloud.allotment.get" => visitor.visit::<CloudAllotmentGetOp>(),
+        "cloud.allotment.set" => visitor.visit::<CloudAllotmentSetOp>(),
         "cloud.billing.checkout" => visitor.visit::<CloudBillingCheckoutOp>(),
         "cloud.environment.boot" => visitor.visit::<CloudEnvironmentBootOp>(),
         "cloud.environment.build" => visitor.visit::<CloudEnvironmentBuildOp>(),
@@ -697,6 +722,7 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "slack.post_as_bot" => visitor.visit::<SlackPostAsBotOp>(),
         "sso.connection.activate" => visitor.visit::<SsoConnectionActivateOp>(),
         "sso.connection.create" => visitor.visit::<SsoConnectionCreateOp>(),
+        "sso.connection.create_saml" => visitor.visit::<SsoConnectionCreateSamlOp>(),
         "sso.connection.disable" => visitor.visit::<SsoConnectionDisableOp>(),
         "sso.connection.list" => visitor.visit::<SsoConnectionListOp>(),
         "sso.connection.set_secret" => visitor.visit::<SsoConnectionSetSecretOp>(),
@@ -734,6 +760,10 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "team.policy.history" => visitor.visit::<TeamPolicyHistoryOp>(),
         "team.policy.rollback" => visitor.visit::<TeamPolicyRollbackOp>(),
         "team.policy.update" => visitor.visit::<TeamPolicyUpdateOp>(),
+        "team.provider_key.remove" => visitor.visit::<TeamProviderKeyRemoveOp>(),
+        "team.provider_key.set" => visitor.visit::<TeamProviderKeySetOp>(),
+        "team.provider_key.status" => visitor.visit::<TeamProviderKeyStatusOp>(),
+        "team.provider_key.test" => visitor.visit::<TeamProviderKeyTestOp>(),
         "team_vm.accounts" => visitor.visit::<TeamVmAccountsOp>(),
         "team_vm.ensure_awake" => visitor.visit::<TeamVmEnsureAwakeOp>(),
         "team_vm.journal.append" => visitor.visit::<TeamVmJournalAppendOp>(),

@@ -199,8 +199,10 @@
   gap: var(--ds-space-2);
 }
 .acpmux-question-ask .acpmux-question-body[data-preview] { padding-right: 0; }
+/* 4 px between option rows (Lucas, 2026-11-27: 2 px ran the rows' text and fills together; 6 px was a
+   little too much). */
 .acpmux-question-ask .acpmux-question-rows {
-  gap: var(--grid-half-step);
+  gap: var(--ds-space-1);
   padding: 0;
 }
 /* A row: the mark and the tail on its centre line, the label and its detail tight under each other. */
@@ -301,9 +303,14 @@
 .acpmux-question-footer > .acpmux-question-other-room { flex: 1 1 180px; }
 .acpmux-question-footer > .acpmux-question-row:is(:hover, [data-highlighted], :focus-visible) { background: transparent; }
 .acpmux-question-footer > .acpmux-question-row:is([data-highlighted], :focus-visible) { color: var(--agent-text); }
+/* The field is one line tall, as the "Type your answer" button it replaces, so the words stay on the
+   row's centre line on click. The base 24 px least height drew them 3 px higher: a textarea puts its
+   text at the top of its box, and the row centres the box. 2 px of side padding, taken back by the
+   margin, gives the caret room: at padding 0 the field's own clip cut the caret in half at the start. */
 .acpmux-question-footer .acpmux-question-other :is(input, textarea) {
-  margin: 0;
-  padding: 0;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--grid-half-step));
+  padding: 0 var(--grid-half-step);
   background: transparent;
   box-shadow: none;
   font-size: var(--text-body);
@@ -333,6 +340,12 @@
 .acpmux-question-ask .acpmux-question-skip {
   background: transparent;
   color: var(--agent-muted);
+}
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): Skip read 2.5:1, #aaaaaa on the busy picture's green. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-question-ask .acpmux-question-skip {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
 }
 .acpmux-question-ask .acpmux-question-skip:hover:not(:disabled) {
   background: var(--acpmux-question-hover);
@@ -367,6 +380,15 @@
   color: var(--agent-muted);
 }
 .acpmux-question-nav-button:disabled { color: var(--agent-soft); }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): a disabled arrow read 1.56:1. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-question-nav-button {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-question-nav-button:disabled {
+  color: var(--ui-picture-ink-disabled);
+}
 .acpmux-question-nav-button:hover:not(:disabled) { background: var(--acpmux-question-hover); color: var(--agent-text); }
 .acpmux-question-nav-button:active:not(:disabled) { background: var(--acpmux-question-highlight); }
 .acpmux-question-nav-button:focus-visible { outline: 1.5px solid var(--agent-text); outline-offset: 2px; }

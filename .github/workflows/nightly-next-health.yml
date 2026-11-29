@@ -101,7 +101,7 @@ jobs:
       why: ${{ steps.judge.outputs.why }}
       blind: ${{ steps.judge.outputs.blind }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -155,7 +155,7 @@ jobs:
               python3 -I scripts/ci/nightly_next_health.py sentry-read --feed health/feed.xml --build "$build" --out "health/reading-$build.json"
             fi
             result="$(python3 -I scripts/ci/nightly_next_health.py judge --feed health/feed.xml --reading "health/reading-$build.json" \
-              --build "$build" --now "$now" --run-url "$RUN_URL" --out "health/out/$build.json" "${existing[@]}")"
+              --build "$build" --now "$now" --run-url "$RUN_URL" --out "health/out/$build.json" ${existing[@]+"${existing[@]}"})"
             echo "$result"
             if [ "$first" = 1 ]; then
               first=0
@@ -228,7 +228,7 @@ jobs:
       WHY: ${{ needs.judge.outputs.why }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: |

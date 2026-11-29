@@ -48,6 +48,8 @@ pub struct FakeOptions {
     pub strip_wg_version: bool,
     /// What `GET /v1/ice` returns besides Cloudflare STUN (a [`TestTurn`]).
     pub ice_servers: Vec<crate::api::IceServer>,
+    /// Additive hop/1 entries returned as `hopServers` by `GET /v1/ice`.
+    pub hop_servers: Vec<crate::api::HopServer>,
     /// `GET /v1/ice` answers after this long (a slow Worker or TURN API).
     pub ice_delay: std::time::Duration,
     /// The STUN server `GET /v1/ice` names instead of Cloudflare's
@@ -58,6 +60,23 @@ pub struct FakeOptions {
     /// A relay join's upgrade is answered this much later (a slow network or
     /// a far Worker), so a join can race a path that starts working.
     pub relay_join_delay: std::time::Duration,
+    /// Refuse a signal whose kind is not in team-hub.ts `SIGNAL_KINDS` with a
+    /// session-scoped `bad_request`, as the real hub does.
+    pub enforce_signal_kinds: bool,
+    /// Do not forward a `wg-relay` that comes before any `wg-init` of its
+    /// session (it still binds the session, as the hub does): what an older Mac
+    /// does with it (it drops signals of a session it has not seen), so only the
+    /// phone's early cue is lost.
+    pub drop_early_wg_relay: bool,
+    /// Stamp each device's relay ticket on the `wg-*` signals sent to it
+    /// (`relayTicket`) and admit a relay join only with it. Off (the default, as
+    /// the production backend): no tickets, and a join is admitted by its Bearer
+    /// token for a device the session's first admitted signal bound.
+    pub relay_tickets: bool,
+    /// One network leg (say 20 ms), for counting a dial in legs: a signal or a relay
+    /// frame takes two (sender to the service, service to the peer), a relay join
+    /// four (TCP open, then the upgrade and its answer).
+    pub signal_leg: std::time::Duration,
     /// Answer `/v1/relay-cache/...` (the Worker's `LINK_RELAY_CACHE=on`, RFD 0142 R2 and R9;
     /// `testing/relay_cache.rs`). Off: every cache route answers `503 relay_cache_off`, as the
     /// Worker does by default.
@@ -65,6 +84,11 @@ pub struct FakeOptions {
     /// The relay-held send queue (RFD 0142 R8; the Worker's `LINK_RELAY_HOLD=on`): `hold` frames are kept,
     /// in memory, per session, as link-relay.ts keeps them. Off: answered `hold_refused` `off`.
     pub relay_hold: bool,
+    /// The relay's tail replay (RFD 0142 R3; link-relay.ts, on unless the Worker's
+    /// `LINK_RELAY_TAIL=off`): the last second (at most 256 KiB) of frames sent toward a
+    /// device, or meant for it while it had no socket, goes out again on its next join.
+    /// Off here by default, as before the Worker kept a tail.
+    pub relay_tail: bool,
     /// An older hub: never answer a `wg-init`'s `ticketEarly` with a `wg-ticket`
     /// (PROTOCOL.md "Early relay ticket").
     pub no_early_ticket: bool,
@@ -114,7 +138,7 @@ struct State {
     /// The relay's joined sockets: sessionId → device → its socket.
     relays: HashMap<String, HashMap<String, mpsc::UnboundedSender<Message>>>,
     /// Each device's relay ticket per session, stamped on the `wg-*` signals
-    /// sent to it (team-hub.ts `relayTicket`): (sessionId, device) → ticket.
+    /// sent to it ([`FakeOptions::relay_tickets`]): (sessionId, device) → ticket.
     tickets: HashMap<(String, String), String>,
     relay_joins: u64,
     /// Each device's relay joins, in order: device → when.
@@ -131,6 +155,13 @@ struct State {
     holds_acked: u64,
     /// Devices whose relay joins hang until they wake ([`FakeSignaling::set_asleep`]).
     asleep: std::collections::HashSet<String>,
+    /// The relay's tail ([`FakeOptions::relay_tail`]): sessionId → its tail, the Rust model of
+    /// link-relay.ts `tail` ([`crate::relay_tail::RelayTail`]: 1 s, 256 KiB a session).
+    tails: HashMap<String, crate::relay_tail::RelayTail>,
+    /// Frames sent again on a join from a tail.
+    relay_replayed: u64,
+    /// Devices whose relay socket's network died ([`FakeSignaling::blackhole_relay`]).
+    relay_blackholed: std::collections::HashSet<String>,
 }
 
 pub struct FakeSignaling {
@@ -206,6 +237,18 @@ impl FakeSignaling {
     /// Relay frames forwarded so far.
     pub fn relay_frames(&self) -> u64 {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).relay_frames
+    }
+
+    /// Frames the relay sent again from a tail on a join ([`FakeOptions::relay_tail`]).
+    pub fn relay_replayed(&self) -> u64 {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).relay_replayed
+    }
+
+    /// `device`'s relay socket's network dies without a word: what the relay sends it is
+    /// lost and what it sends never arrives, until its next join (the relay cannot tell a
+    /// dead TCP connection from a quiet one).
+    pub fn blackhole_relay(&self, device: &str) {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).relay_blackholed.insert(device.to_owned());
     }
 
     /// Close every relay socket of `device` (a proxy that resets it).
@@ -404,25 +447,56 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
                     let relayed = value["payload"]["relayed"].clone();
                     value["payload"]["endpoints"] = if relayed.is_array() { relayed } else { json!([]) };
                 }
+                if options.enforce_signal_kinds
+                    && !matches!(
+                        value["payload"]["kind"].as_str(),
+                        Some(
+                            "webrtc-offer"
+                                | "webrtc-answer"
+                                | "webrtc-ice"
+                                | "wg-init"
+                                | "wg-resp"
+                                | "wg-endpoints"
+                                | "wg-relay"
+                                | "bye"
+                        )
+                    )
+                {
+                    let _ = out_tx.send(Message::Text(
+                        json!({"type":"error","code":"bad_request","message":"unknown payload kind","sessionId":session})
+                            .to_string()
+                            .into(),
+                    ));
+                    continue;
+                }
                 let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
                 let existing = state.sessions.get(&session).cloned();
                 let admitted = match &existing {
                     Some((a, b)) => (a == &device && b == &to) || (b == &device && a == &to),
                     None => state.devices.get(&to).is_some_and(|target| target.user == user),
                 };
+                // An admitted first signal binds the session, the peer online or not
+                // (team-hub.ts `admit`); the relay admits its two devices from then on.
+                if admitted && existing.is_none() {
+                    state.sessions.insert(session.clone(), (device.clone(), to.clone()));
+                }
+                let kind = value["payload"]["kind"].as_str().unwrap_or_default().to_owned();
+                if admitted
+                    && options.drop_early_wg_relay
+                    && kind == "wg-relay"
+                    && !state.forwarded.iter().any(|(s, k, _)| *s == session && k == "wg-init")
+                {
+                    continue;
+                }
                 let target = state.devices.get(&to).map(|d| d.out.clone());
                 match (admitted, target) {
                     (true, Some(target)) => {
-                        let kind = value["payload"]["kind"].as_str().unwrap_or_default().to_owned();
                         state.forwarded.push((session.clone(), kind.clone(), std::time::Instant::now()));
-                        if existing.is_none() {
-                            state.sessions.insert(session.clone(), (device.clone(), to.clone()));
-                        }
                         // The recipient's own relay ticket, never a client's value.
                         if let Some(object) = value.as_object_mut() {
                             object.remove("relayTicket");
                         }
-                        if kind.starts_with("wg-") {
+                        if options.relay_tickets && kind.starts_with("wg-") {
                             let ticket = state
                                 .tickets
                                 .entry((session.clone(), to.clone()))
@@ -430,7 +504,16 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
                                 .clone();
                             value["relayTicket"] = Value::String(ticket);
                         }
-                        let _ = target.send(Message::Text(value.to_string().into()));
+                        let text = value.to_string();
+                        if options.signal_leg.is_zero() {
+                            let _ = target.send(Message::Text(text.into()));
+                        } else {
+                            let leg = options.signal_leg * 2;
+                            tokio::spawn(async move {
+                                tokio::time::sleep(leg).await;
+                                let _ = target.send(Message::Text(text.into()));
+                            });
+                        }
                         // team-hub.ts: the dialer's own ticket, back at once.
                         if early_ticket {
                             let ticket = state
@@ -520,6 +603,9 @@ async fn serve_relay(
         let lower = line.to_ascii_lowercase();
         lower.starts_with("sec-websocket-protocol:") && lower.contains(crate::dial::relay::SUBPROTOCOL)
     });
+    // The join reaches the Worker after its TCP and TLS legs: it is admitted by the
+    // session as it stands then, as the hub's relayPeer answers on arrival.
+    tokio::time::sleep(options.relay_join_delay + options.signal_leg * 4).await;
     let peer = {
         let state = state.lock().unwrap_or_else(PoisonError::into_inner);
         state.sessions.get(&session).and_then(|(a, b)| {
@@ -531,11 +617,12 @@ async fn serve_relay(
                 return None;
             };
             let same_user = state.devices.get(&device).is_none_or(|d| Some(&d.user) == user.as_ref());
-            // The joining device's own ticket, as the Worker requires.
-            let ticket_ok = state
-                .tickets
-                .get(&(session.clone(), device.clone()))
-                .is_some_and(|ticket| presented.as_deref() == Some(ticket.as_str()));
+            // In ticket mode, the joining device's own ticket; else the session alone.
+            let ticket_ok = !options.relay_tickets
+                || state
+                    .tickets
+                    .get(&(session.clone(), device.clone()))
+                    .is_some_and(|ticket| presented.as_deref() == Some(ticket.as_str()));
             (same_user && ticket_ok).then(|| other.clone())
         })
     };
@@ -549,7 +636,6 @@ async fn serve_relay(
     } else {
         None
     };
-    tokio::time::sleep(options.relay_join_delay).await;
     loop {
         let mut woken = std::pin::pin!(wakes().notified());
         woken.as_mut().enable();
@@ -576,8 +662,16 @@ async fn serve_relay(
     let Some(peer) = peer else { return };
     let Ok(device_bytes) = uuid::Uuid::parse_str(&device).map(|id| *id.as_bytes()) else { return };
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
-    let peer_out = {
+    let (peer_out, again) = {
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.relay_blackholed.remove(&device);
+        // The tail kept toward this device goes out on its join, once.
+        // link-relay.ts `replayTail`: this device's last second, taken out of the session's tail.
+        let again: Vec<bytes::Bytes> = match state.tails.get_mut(&session) {
+            Some(tail) if options.relay_tail => tail.take(&device, unix_ms()),
+            _ => Vec::new(),
+        };
+        state.relay_replayed += again.len() as u64;
         state.relay_joins += 1;
         state.relay_joined.push((device.clone(), std::time::Instant::now()));
         let sockets = state.relays.entry(session.clone()).or_default();
@@ -587,10 +681,13 @@ async fn serve_relay(
                 reason: "replaced".into(),
             })));
         }
-        sockets.get(&peer).cloned()
+        (sockets.get(&peer).cloned(), again)
     };
     let _ =
         out_tx.send(Message::Text(json!({"type":"joined","peer": peer_out.is_some()}).to_string().into()));
+    for frame in again {
+        let _ = out_tx.send(Message::Binary(frame));
+    }
     if let Some(peer_out) = &peer_out {
         let _ = peer_out.send(Message::Text(json!({"type":"peer","online": true}).to_string().into()));
     }
@@ -622,10 +719,6 @@ async fn serve_relay(
         }
         let _ = sink.close().await;
     });
-    let peer_socket = |state: &Arc<Mutex<State>>| {
-        let state = state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.relays.get(&session).and_then(|sockets| sockets.get(&peer).cloned())
-    };
     while let Some(Ok(message)) = source.next().await {
         match message {
             Message::Binary(bytes) => {
@@ -636,17 +729,34 @@ async fn serve_relay(
                 }
                 frame.peer = PeerId(device_bytes);
                 let Ok(encoded) = frame.encode() else { continue };
-                match peer_socket(&state) {
-                    Some(target) => {
-                        tracing::trace!(%session, from = %device, to = %peer, "fake relay forwards a frame");
-                        state.lock().unwrap_or_else(PoisonError::into_inner).relay_frames += 1;
-                        let _ = target.send(Message::Binary(encoded.into()));
+                // One leg to the service, which then looks the peer up, and one on to it.
+                let one_leg = options.signal_leg;
+                let relay_tail = options.relay_tail;
+                let encoded = bytes::Bytes::from(encoded);
+                let (state, session, device, peer, out_tx) =
+                    (Arc::clone(&state), session.clone(), device.clone(), peer.clone(), out_tx.clone());
+                let forward = async move {
+                    tokio::time::sleep(one_leg).await;
+                    match relay_target(&state, &session, &device, &peer, relay_tail, &encoded) {
+                        Err(()) => {}
+                        Ok(Some(target)) => {
+                            tracing::trace!(%session, from = %device, to = %peer, "fake relay forwards a frame");
+                            state.lock().unwrap_or_else(PoisonError::into_inner).relay_frames += 1;
+                            tokio::time::sleep(one_leg).await;
+                            let _ = target.send(Message::Binary(encoded));
+                        }
+                        Ok(None) => {
+                            tracing::debug!(%session, from = %device, to = %peer, "fake relay: the peer has not joined");
+                            let _ = out_tx.send(Message::Text(
+                                json!({"type":"peer","online": false}).to_string().into(),
+                            ));
+                        }
                     }
-                    None => {
-                        tracing::debug!(%session, from = %device, to = %peer, "fake relay: the peer has not joined");
-                        let _ = out_tx
-                            .send(Message::Text(json!({"type":"peer","online": false}).to_string().into()));
-                    }
+                };
+                if one_leg.is_zero() {
+                    forward.await;
+                } else {
+                    tokio::spawn(forward);
                 }
             }
             Message::Text(text) if text.as_str() == "ping" => {
@@ -668,6 +778,29 @@ async fn serve_relay(
             let _ = peer_out.send(Message::Text(json!({"type":"peer","online": false}).to_string().into()));
         }
     }
+}
+
+/// The peer's relay socket, after keeping `frame` in its tail when `relay_tail` is on; `Err`
+/// while either side's network is dead ([`FakeSignaling::blackhole_relay`]).
+fn relay_target(
+    state: &Mutex<State>,
+    session: &str,
+    device: &str,
+    peer: &str,
+    relay_tail: bool,
+    frame: &bytes::Bytes,
+) -> Result<Option<mpsc::UnboundedSender<Message>>, ()> {
+    let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+    if state.relay_blackholed.contains(device) {
+        return Err(());
+    }
+    if relay_tail {
+        state.tails.entry(session.to_owned()).or_default().keep(peer, frame.clone(), unix_ms());
+    }
+    if state.relay_blackholed.contains(peer) {
+        return Err(());
+    }
+    Ok(state.relays.get(session).and_then(|sockets| sockets.get(peer).cloned()))
 }
 
 fn held_item_message(item: &FakeHeld) -> Message {
@@ -859,7 +992,21 @@ async fn answer_http(
         servers.extend(ice.iter().map(|server| {
             json!({"urls": server.urls, "username": server.username, "credential": server.credential})
         }));
-        ("200 OK", json!({"iceServers": servers, "ttl": 3600, "turn": !ice.is_empty()}))
+        let hop_servers: Vec<Value> = options
+            .hop_servers
+            .iter()
+            .filter_map(|hop| {
+                let url = hop.url.as_ref()?;
+                let ticket =
+                    hop.ticket.clone().unwrap_or_else(|| format!("dev-{}", uuid::Uuid::new_v4().simple()));
+                Some(json!({"kind": hop.kind.as_deref().unwrap_or("hop"), "url": url, "ticket": ticket}))
+            })
+            .collect();
+        let mut reply = json!({"iceServers": servers, "ttl": 3600, "turn": !ice.is_empty()});
+        if !hop_servers.is_empty() {
+            reply["hopServers"] = Value::Array(hop_servers);
+        }
+        ("200 OK", reply)
     } else if line.starts_with("POST /v1/devices") {
         // A device id belongs to the user who registered it first (PROTOCOL.md `POST /v1/devices`).
         let id = body.get("deviceId").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -913,6 +1060,55 @@ struct RecordedRelays {
     granted: Arc<Mutex<Vec<(std::time::Instant, std::net::SocketAddr)>>>,
 }
 
+impl RecordedRelays {
+    /// A relay socket on a port this server has not granted before, while the range
+    /// has one: upstream picks a random port, so a roam's new allocation could get
+    /// the port its released one just held (1 in 100), and a test could not tell
+    /// the new allocation from the old (`roaming_gate`, cmux#66797). Ports another
+    /// process holds are skipped; a full range falls back to upstream's pick.
+    async fn fresh_conn(
+        &self,
+        use_ipv4: bool,
+        requested_port: u16,
+    ) -> Result<(Arc<dyn webrtc::util::Conn + Send + Sync>, std::net::SocketAddr), webrtc::turn::Error> {
+        use webrtc::turn::relay::RelayAddressGenerator as _;
+        if requested_port != 0 {
+            return self.inner.allocate_conn(use_ipv4, requested_port).await;
+        }
+        let (min, max) = (self.inner.min_port, self.inner.max_port);
+        let (used, last) = {
+            let granted = self.granted.lock().unwrap_or_else(PoisonError::into_inner);
+            let used: std::collections::HashSet<u16> = granted.iter().map(|(_, addr)| addr.port()).collect();
+            (used, granted.last().map(|(_, addr)| addr.port()))
+        };
+        let span = u32::from(max - min) + 1;
+        // The first allocation starts anywhere in the range: nextest runs each test in its
+        // own process, all on the same range, and a shared start would make them queue.
+        let seed = || {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.subsec_nanos());
+            nanos ^ std::process::id().wrapping_mul(2_654_435_761)
+        };
+        let start = last.map_or_else(seed, |port| u32::from(port.saturating_sub(min)) + 1);
+        let mut tries = 0;
+        for step in 0..span {
+            let port = min + u16::try_from((start + step) % span).expect("port in range");
+            if used.contains(&port) {
+                continue;
+            }
+            if let Ok(found) = self.inner.allocate_conn(use_ipv4, port).await {
+                return Ok(found);
+            }
+            tries += 1;
+            if tries >= self.inner.max_retries.max(1) {
+                break;
+            }
+        }
+        self.inner.allocate_conn(use_ipv4, 0).await
+    }
+}
+
 #[async_trait::async_trait]
 impl webrtc::turn::relay::RelayAddressGenerator for RecordedRelays {
     fn validate(&self) -> Result<(), webrtc::turn::Error> {
@@ -924,7 +1120,7 @@ impl webrtc::turn::relay::RelayAddressGenerator for RecordedRelays {
         use_ipv4: bool,
         requested_port: u16,
     ) -> Result<(Arc<dyn webrtc::util::Conn + Send + Sync>, std::net::SocketAddr), webrtc::turn::Error> {
-        let (conn, relayed) = self.inner.allocate_conn(use_ipv4, requested_port).await?;
+        let (conn, relayed) = self.fresh_conn(use_ipv4, requested_port).await?;
         // The relay socket listens on 127.0.0.1 and reports `relay_address`
         // (also 127.0.0.1): both spellings are the same socket.
         RELAYED.lock().unwrap_or_else(PoisonError::into_inner).push(relayed);
@@ -1016,6 +1212,18 @@ impl webrtc::turn::auth::AuthHandler for TestAuth {
         _source: std::net::SocketAddr,
     ) -> Result<Vec<u8>, webrtc::turn::Error> {
         Ok(webrtc::turn::auth::generate_auth_key(username, realm, "secret"))
+    }
+}
+
+/// A host name [`TestTurn`]'s TLS certificate also names (beside `127.0.0.1`), for a test
+/// that dials it by name through its own resolver (`route_literals`).
+pub const TEST_TURN_HOST: &str = "turn.cmux.test";
+
+/// [`TestTurn::ice`] with `host` in place of `127.0.0.1`.
+pub fn ice_named(ice: &crate::api::IceServer, host: &str) -> crate::api::IceServer {
+    crate::api::IceServer {
+        urls: ice.urls.iter().map(|url| url.replace("127.0.0.1", host)).collect(),
+        ..ice.clone()
     }
 }
 
@@ -1270,8 +1478,11 @@ impl TestTurn {
                 (chain, key, Arc::new(rustls::RootCertStore::empty()))
             }
             None => {
-                let certified =
-                    rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).expect("certificate");
+                let certified = rcgen::generate_simple_self_signed(vec![
+                    "127.0.0.1".to_owned(),
+                    TEST_TURN_HOST.to_owned(),
+                ])
+                .expect("certificate");
                 let mut roots = rustls::RootCertStore::empty();
                 roots.add(certified.cert.der().clone()).expect("root");
                 let key = rustls::pki_types::PrivateKeyDer::Pkcs8(

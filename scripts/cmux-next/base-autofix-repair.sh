@@ -4,7 +4,7 @@
 # commit and never sees the push token.
 #
 # The workflow's Changed areas step decides the repairs (GRAPH, STRINGS, SDK, CAPABILITIES, SHORTCUTS, APPHOST,
-# ACTIONS, SETTINGS, RATCHETS, CLOUD, LOCKS, IOSFFI, FMT, CLIPPY: true or false); the Mac job hands on its verdicts
+# ACTIONS, SETTINGS, RATCHETS, CLOUD, LOCKS, ACPMUXIR, PHONEAPI, IOSFFI, FMT, CLIPPY: true or false); the Mac job hands on its verdicts
 # (EXPORTS_VERIFIED, SETTINGS_VERIFIED) and its exports (EXPORTS_DIR, when it made any); the
 # webviews-fmt job hands on WEBVIEWS_PATCH. The CI target graph is dumped from REPO's own manifest
 # in the pinned Swift 6.2 Linux container (ci-target-graph.py).
@@ -84,9 +84,16 @@ fi
 [[ "${RATCHETS:-}" == true ]] && args+=(--ratchets)
 [[ "${CLOUD:-}" == true ]] && args+=(--cloud-clients)
 [[ "${LOCKS:-}" == true ]] && args+=(--locks)
+[[ "${ACPMUXIR:-}" == true ]] && args+=(--acpmux-ir)
+[[ "${PHONEAPI:-}" == true ]] && args+=(--phone-api)
 [[ "${IOSFFI:-}" == true ]] && args+=(--ios-ffi)
 [[ "${FMT:-}" == true ]] || args+=(--no-fmt)
 if [[ "${CLIPPY:-}" == true && -n "${CLIPPY_CHANGED:-}" && -s "$CLIPPY_CHANGED" ]]; then
+  # 15 of the job's 65 minutes (autofix-clippy.sh, CMUX_AUTOFIX_CLIPPY_BUDGET_S): a cold whole-workspace pass
+  # outran the job (run 46278765736), and the repairs after it took 33 cold (run 46267761313: the acpmux protocol
+  # bless 18), so 1 + 15 + 33 stays inside the 57 minutes the last round's push needs. Past it clippy is left and
+  # the other repairs still land; the next run's diff is narrow.
+  CMUX_AUTOFIX_CLIPPY_BUDGET_S="${CMUX_AUTOFIX_CLIPPY_BUDGET_S:-900}" \
   "${CMUX_BASE_AUTOFIX_CLIPPY:-$here/autofix-clippy.sh}" --affected "$repo" <"$CLIPPY_CHANGED" \
     || echo "left: cargo clippy --fix failed (see the job log)"
 fi

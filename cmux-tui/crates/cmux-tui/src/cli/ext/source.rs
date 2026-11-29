@@ -43,9 +43,12 @@ pub(super) fn parse(raw: &str, cwd: &Path) -> Result<Source, String> {
         None => (raw, None),
     };
     let (base, tail) = split_tree(spec);
+    // The registry's ref form (`github.com/OWNER/NAME@COMMIT`, the community catalog's `ref` and
+    // `install_app`) is an https URL written without its scheme.
+    let base = with_https(base);
     // Messages echo the source without any login or token in it.
     let raw = redact_login(raw);
-    let mut repo = machine_repo::parse(base).map_err(|invalid| {
+    let mut repo = machine_repo::parse(&base).map_err(|invalid| {
         match invalid {
             Invalid::Unrecognized => format!(
                 "{raw}: give an extension folder, OWNER/NAME on GitHub, or an https git URL (a GitHub /tree/REF/PATH link works too)"
@@ -89,6 +92,19 @@ pub(super) fn redact_login(url: &str) -> String {
     url.to_string()
 }
 
+/// `HOST/OWNER/NAME[@REF]` (a first part with a dot, no scheme, no `:`) as `https://HOST/...`;
+/// anything else as it is. `OWNER/NAME` keeps meaning GitHub: an owner never holds a dot.
+fn with_https(base: &str) -> std::borrow::Cow<'_, str> {
+    let path = base.split('@').next().unwrap_or(base);
+    let parts: Vec<&str> = path.split('/').collect();
+    let hosted = !base.contains("://")
+        && !path.contains(':')
+        && parts.len() >= 3
+        && parts[0].contains('.')
+        && parts.iter().all(|part| !part.is_empty());
+    if hosted { format!("https://{base}").into() } else { base.into() }
+}
+
 /// A GitHub `/tree/` link split into the repository and the path after `tree`. Other forms are
 /// returned whole, with no tail.
 fn split_tree(spec: &str) -> (&str, Vec<String>) {
@@ -120,19 +136,17 @@ fn clean_subdir(path: &str) -> Result<String, String> {
     }
 }
 
-/// Where `repo` is cloned: `CACHE/cmux/extensions/HOST/OWNER/NAME`.
+/// Where `repo` is cloned: `CACHE/extensions/HOST/OWNER/NAME`, `CACHE` being [`user_cache`].
 pub(super) fn cache_dir(cache: &Path, repo: &Repo) -> PathBuf {
-    let mut dir = cache.join("cmux").join("extensions").join(&repo.host);
+    let mut dir = cache.join("extensions").join(&repo.host);
     dir.extend(repo.owner.split('/'));
     dir.join(&repo.name)
 }
 
-/// This user's cache folder: `XDG_CACHE_HOME`, else `~/.cache`.
+/// cmux NEXT's own cache folder ([`cmux_config::cache_dir`]), never cmux Classic's
+/// `~/.cache/cmux` on macOS.
 pub(super) fn user_cache() -> Option<PathBuf> {
-    std::env::var_os("XDG_CACHE_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+    cmux_config::cache_dir()
 }
 
 /// What a fetch checked out.

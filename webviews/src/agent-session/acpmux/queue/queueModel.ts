@@ -5,10 +5,6 @@
 // as acpmux stops reporting it, and an answer goes the way Needs you sends it (needsYou/).
 import { questionAnswers, type NeedsYouAnswer, type NeedsYouItem } from "../needsYou/model";
 import { questionFromPermission, type AgentQuestion } from "../question/model";
-
-export const QUEUE_METHOD = "_acpmux/review_queue";
-export const VERDICT_METHOD = "_acpmux/review_verdict";
-export const AUDIT_METHOD = "_acpmux/audit";
 /// How many items one read asks for (acpmux's own default).
 export const QUEUE_LIMIT = 200;
 
@@ -75,7 +71,7 @@ const ROW_READS: Record<Exclude<keyof QueueItem, "score" | "impact">, true> = {
 };
 // Left out: `score`, the sort key acpmux works out from the item's age at each read
 // (review_queue.rs `score`), and `impact`, its weight; the read has already sorted by them.
-const rowRead = (item: QueueItem) =>
+const read = (item: QueueItem) =>
   JSON.stringify(Object.keys(ROW_READS).map((key) => item[key as keyof typeof ROW_READS]));
 
 /// A new read's items, each one the previous read's object when nothing its row reads changed, so a
@@ -84,7 +80,7 @@ export function keptItems(previous: readonly QueueItem[], next: readonly QueueIt
   const byId = new Map(previous.map((item) => [item.id, item]));
   return next.map((item) => {
     const old = byId.get(item.id);
-    return old && rowRead(old) === rowRead(item) ? old : item;
+    return old && read(old) === read(item) ? old : item;
   });
 }
 

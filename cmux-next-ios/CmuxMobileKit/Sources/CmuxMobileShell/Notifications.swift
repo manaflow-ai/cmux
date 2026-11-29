@@ -1,5 +1,4 @@
 #if os(iOS)
-import CmuxDeviceHub
 import CmuxMobileAgentChat
 import CmuxMobileChief
 import CmuxMobileDesign
@@ -8,7 +7,6 @@ import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileScreenSharing
 import CmuxMobileSettings
-import CmuxMobileTerminal
 import Foundation
 import OSLog
 import Observation
@@ -199,11 +197,9 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
     private var apnsObserver: APNsActivationObserver?
 
     public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        LaunchMarks.shared.mark("did_finish_launching")
+        defer { LaunchMarks.shared.mark("did_finish_launching_done") }
         UNUserNotificationCenter.current().delegate = self
-        // A terminal page turns with the phone.
-        TerminalPageOrientation.shared.onChange = { ScreenSharingOrientation.shared.terminalShown($0) }
-        // So does an agent chat pushed on Home or the Feed, like a workspace's chat tab page.
-        AgentChatPageOrientation.shared.onChange = { ScreenSharingOrientation.shared.tabPage("pushed-agent-chat", shows: $0) }
         // The App Group resolves once, off the main thread (its lookup is a synchronous XPC).
         PushAppGroup.prime()
         PushReplies.shared.registerCategories()
@@ -365,7 +361,7 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
         for device in all where device.kind == "mac" {
             out.append(SettingsDevice(ids: [device.deviceId], kind: .mac, name: device.name, online: device.online ?? false,
                                       lastSeenAt: device.lastSeenDate, addedAt: device.createdDate, isThisDevice: false, receivesNotifications: false,
-                                      machineID: device.machineId, teamID: device.teamId))
+                                      machineID: device.machineId, teamID: device.teamId, deviceKind: device.modelKind))
         }
         let phones = all.filter { $0.kind == "phone" }
         let presence = phones.filter { $0.name.hasSuffix(Self.presenceSuffix) }
@@ -378,7 +374,8 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
             let sameName = phones.filter { $0.name == phone.name && $0.teamId == phone.teamId }.count
             let ids = [phone.deviceId] + (partners.count == 1 && (mine || sameName == 1) ? [partners[0].deviceId] : [])
             out.append(SettingsDevice(ids: ids, kind: .phone, name: phone.name, online: nil, lastSeenAt: phone.lastSeenDate,
-                                      addedAt: phone.createdDate, isThisDevice: mine, receivesNotifications: phone.push ?? false))
+                                      addedAt: phone.createdDate, isThisDevice: mine, receivesNotifications: phone.push ?? false,
+                                      deviceKind: phone.modelKind))
         }
         // The id last: Macs that share a name keep one order across loads.
         return out.sorted { ($0.kind == .mac ? 0 : 1, $0.isThisDevice ? 0 : 1, $0.name, $0.id) < ($1.kind == .mac ? 0 : 1, $1.isThisDevice ? 0 : 1, $1.name, $1.id) }
@@ -433,15 +430,5 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
     func deleteAccountData() async throws {}
 
     func removeThisPhoneFromMacs() async {}
-
-    /// The mock account's Macs as Screen Sharing lists them: each once, sharing its screen,
-    /// online as Devices shows it.
-    static func hubDevices(_ macs: [MacDevice]) -> [HubDevice] {
-        macs.reduce(into: [HubDevice]()) { out, mac in
-            guard !out.contains(where: { $0.id == mac.id }) else { return }
-            out.append(HubDevice(id: mac.id, name: mac.name, platform: .macos, lastSeenAt: mac.lastSeenAt,
-                                 macScreenShared: true, online: mac.isOnline))
-        }
-    }
 }
 #endif

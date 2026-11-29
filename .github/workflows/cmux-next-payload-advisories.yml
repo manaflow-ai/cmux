@@ -41,7 +41,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Compare pinned payloads with upstream security advisories
@@ -63,6 +63,10 @@ jobs:
           esac
       - name: Open, update, or close the payload-advisory issue
         if: github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && steps.advisories.outputs.code != '3'
+        # Issue upkeep is bookkeeping, not the verdict: a GitHub API error here (the job token's
+        # installation rate limit, 2026-11-26..29 runs 45767076283, 45928043123, 46278467073) stays
+        # this step's error annotation and never turns the check red.
+        continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CODE: ${{ steps.advisories.outputs.code }}

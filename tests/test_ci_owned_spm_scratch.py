@@ -6,6 +6,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,10 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 WORKFLOW = ROOT / ".github/workflows/ci-macos.yml"
+import sys as _step_sys  # noqa: E402
+from pathlib import Path as _StepPath  # noqa: E402
+_step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
+from cmux_next_step_text import inline_steps  # noqa: E402
 NEXT_WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 RUNNER = "mini-glaeda-2"
 
@@ -44,6 +49,25 @@ def git(workspace: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(workspace), *args], check=True, capture_output=True,
                    env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                         "GIT_COMMITTER_EMAIL": "t@t"})
+
+
+class OwnedRunner(unittest.TestCase):
+    def test_a_scheduler_runner_is_owned_and_a_hosted_one_is_not(self):
+        # Runs 46228845392 / 46233165323: a scheduler job built CmuxNext from nothing for want of this.
+        self.assertTrue(scratch.owned_runner("cmuxs-mac-mini-6-cv2-261129062600-0275"))
+        self.assertTrue(scratch.owned_runner(RUNNER))
+        for hosted in ("", "GitHub Actions 12", "blacksmith-6vcpu-macos-26-abc", "mini-cv2-x"):
+            self.assertFalse(scratch.owned_runner(hosted), hosted)
+
+    def test_the_swift_link_steps_take_scheduler_runners(self):
+        lines = NEXT_WORKFLOW.read_text().splitlines()
+        link_ifs = []
+        for i, line in enumerate(lines):
+            if "owned_spm_scratch.py link " in line:
+                link_ifs.append(next(l for l in reversed(lines[max(0, i - 12):i]) if l.strip().startswith("if:")))
+        self.assertGreaterEqual(len(link_ifs), 2)
+        for cond in link_ifs:
+            self.assertIn("contains(runner.name, '-cv2-')", cond)
 
 
 class Scratch(unittest.TestCase):
@@ -802,7 +826,7 @@ class Scratch(unittest.TestCase):
             self.reserve.start()
 
     def test_the_fast_tier_builds_in_the_leased_root(self):
-        text = NEXT_WORKFLOW.read_text()
+        text = inline_steps(NEXT_WORKFLOW.read_text())
         job = text[text.index("\n  fast-tier:\n"):text.index("\n  fast-tier-cargo:\n")]
         self.assertIn("owned_spm_scratch.py lease", job)
         self.assertNotIn("owned_spm_scratch.py link", job)
@@ -1037,7 +1061,7 @@ class SeedRoot(unittest.TestCase):
         self.assertEqual(self.names(), ["new", "old"])
 
     def test_the_workflow_names_the_off_switch_on_every_seed_lease(self):
-        text = NEXT_WORKFLOW.read_text()
+        text = inline_steps(NEXT_WORKFLOW.read_text())
         self.assertEqual(text.count("CMUX_FAST_TIER_OWNED_SEED:"), text.count("CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}"))
 
     def test_the_jobs_own_workspace_is_never_the_seed_root(self):
@@ -1112,24 +1136,40 @@ class SeedRoot(unittest.TestCase):
 
     def test_the_second_root_is_tried_after_the_first_and_turns_off(self):
         self.assertEqual([root for root, _ in scratch.seed_roots({})],
-                         [scratch.SEED_WORKSPACE, scratch.SECOND_SEED_WORKSPACE])
+                         [scratch.SEED_WORKSPACE, scratch.SECOND_SEED_WORKSPACE, scratch.THIRD_SEED_WORKSPACE])
         self.assertEqual([root for root, _ in scratch.seed_roots({"CMUX_FAST_TIER_SECOND_SEED_ROOT": "0"})],
+                         [scratch.SEED_WORKSPACE, scratch.THIRD_SEED_WORKSPACE])
+        self.assertEqual([root for root, _ in scratch.seed_roots({"CMUX_FAST_TIER_SECOND_SEED_ROOT": "0",
+                                                                  "CMUX_FAST_TIER_THIRD_SEED_ROOT": "0"})],
                          [scratch.SEED_WORKSPACE])
         self.assertEqual(scratch.SECOND_SEED_WORKSPACE.parent.parent, scratch.SEED_WORKSPACE.parent.parent)
+        self.assertEqual(scratch.THIRD_SEED_WORKSPACE.parent.parent, scratch.SEED_WORKSPACE.parent.parent)
+        self.assertIs(dict(scratch.seed_roots({}))[scratch.THIRD_SEED_WORKSPACE], scratch.second_seed_fits)
+
+    def test_an_unmarked_third_root_is_never_taken(self):
+        """A mini takes the third root only where provisioning marked its parent (hq mini-fleet.json seedRoots)."""
+        third = Path(self.tmp.name) / "runner/_work/cmux-3/cmux"
+        third.parent.mkdir(parents=True)
+        self.assertIsNone(scratch.seed_lease(self.workspace, third, RUNNER, fits=scratch.second_seed_fits))
 
     def test_the_seed_workflow_builds_a_seed_at_the_second_root_behind_the_variable(self):
         text = (ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text()
         self.assertIn(f'"workspace": "{scratch.SECOND_SEED_WORKSPACE}"', text)
         self.assertIn("SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}", text)
         self.assertIn('if p["pool"] != "blacksmith-root2"', text)
+        self.assertIn(f'"workspace": "{scratch.THIRD_SEED_WORKSPACE}"', text)
+        self.assertIn("THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}", text)
+        self.assertIn('if p["pool"] != "blacksmith-root3"', text)
         self.assertIn("CMUX_FAST_CACHE_WORKSPACE: ${{ matrix.workspace }}", text)
         for name in ("Compute fast-tier cache keys", "Record the build's input times", "Run the fast tier",
                      "Check that every build passed"):
             block = text[text.index(f"- name: {name}\n"):]
             block = block[:block.index("\n      - name:", 10)]
             self.assertIn("working-directory: ${{ matrix.workspace }}", block, name)
-        self.assertEqual(NEXT_WORKFLOW.read_text().count(
+        self.assertEqual(inline_steps(NEXT_WORKFLOW.read_text()).count(
             "CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  #"), 2)
+        self.assertEqual(inline_steps(NEXT_WORKFLOW.read_text()).count(
+            "CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  #"), 2)
 
     def test_a_restored_seed_is_reported_seeded(self):
         temp = Path(self.tmp.name) / "runner-temp"
@@ -1139,7 +1179,7 @@ class SeedRoot(unittest.TestCase):
         self.assertEqual((payload["state"], payload["reason"]), ("seeded", "base seed"))
 
     def test_the_workflow_restores_the_seed_on_an_owned_mini_behind_the_setting(self):
-        text = NEXT_WORKFLOW.read_text()
+        text = inline_steps(NEXT_WORKFLOW.read_text())
         job = text[text.index("\n  fast-tier:\n"):text.index("\n  fast-tier-cargo:\n")]
         self.assertIn("CMUX_FAST_TIER_OWNED_SEED: ${{ (vars.CI_FAST_TIER_OWNED_SEED || '1') != '0' && '1' || '' }}", job)
         for step in ("Compute fast-tier cache keys", "Restore the CmuxNext build"):
@@ -1154,7 +1194,7 @@ class SeedRoot(unittest.TestCase):
     def test_generated_files_builds_and_checks_in_the_seed_root(self):
         """note-410: generated files takes the seed root like the fast tier, restores the seed there, and
         every step that reads the build or writes the checkout runs in that root, not the slot's workspace."""
-        text = NEXT_WORKFLOW.read_text()
+        text = inline_steps(NEXT_WORKFLOW.read_text())
         start = text.index("\n  generated-files:\n")
         job = text[start:text.index("\n  generated-verdict:\n", start)]
 

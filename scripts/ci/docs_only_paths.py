@@ -36,6 +36,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -80,9 +81,20 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
     "docs/ci/health-report.md",  # tests/test_ci_health_report.py
     "docs/privacy.md",  # tests/test_outbound_hosts.py
     "docs/network-requirements.md",  # tests/test_network_allowlist.py
+    "docs/ci/cmux-next-workflow-notes.md",  # tests/test_cmux_next_checks_workflow.py (note-553)
+    "docs/benches/coverage-map.md",  # tests/test_bench_coverage_map.py
+    "README.md",  # tests/test_ci_linux_guard_routing.py
+    "README.ja.md",  # tests/test_ci_linux_guard_routing.py
     "**/notices/**",  # third-party notice inputs (hand-written.md, REVIEW.md) that the bundle and release tests read
     "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md",  # tests/test_supplychain_security.py
     "cmux-tui/README.md",  # the Testbox tour named its public fallback here
+    # Read by the cmux-tui spec checks (scripts/ci/spec_checks.py INPUTS; tests/test_ci_spec_checks.py lists any new
+    # one): an event heading removed from spec/events.md alone is a spec inventory red (#56203's class).
+    "cmux-tui/spec/**",
+    "cmux-tui/docs/**",
+    "cmux-tui/bindings/**",
+    "cmux-tui/frontends/README*.md",
+    "cmux-tui/frontends/web/README*.md",
     # Compiled in by include_str! (the detector lists any new one).
     "docs/remote-agents-and-cloud.md",
     "docs/cmux-next/customize-recipes.md",
@@ -293,11 +305,13 @@ jobs:
       missing: ${{{{ steps.plan.outputs.missing }}}}
     steps:
       - name: Checkout the planner
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # The merge commit's parent too: merge_commit_files lists the changed paths with git when the REST reads fail.
+          # The merge commit and its parents' trees: merge_files() and merge_commit_files() list the changed paths
+          # with git, no API call.
           fetch-depth: 2
+          filter: blob:none
           sparse-checkout: |
             scripts/ci/docs_only_paths.py
             scripts/ci/workflow_paths_cover_inputs.py
@@ -368,6 +382,28 @@ def plan_fallback(event: dict, calls: dict, files: list[str] | None, runs: list[
     return [name for name in due if name not in started]
 
 
+def merge_files(head_sha: str, root: Path = Path(".")) -> list[str] | None:
+    """The files the pull request's merge commit (the gate's checkout, fetch-depth 2) changes against its base parent,
+    or None when the checkout is not that commit's merge of HEAD_SHA (a stale or missing merge ref) or git fails.
+
+    No REST call: the gate's pulls/{n}/files and actions/runs reads answered 403 on every one of the 61 gates of
+    2026-11-24T09Z..11-25T09Z that called a workflow (the repository's GITHUB_TOKEN budget was spent), and each then
+    called every due workflow, so a `full-ci` label on a pull request of 17 to 26 files ran ci.yml twice for one head
+    (1.6k runner-minutes that day). The merge's own change is a subset of the pull request's three-dot diff (a merge
+    differs from its base parent only where the head side changed a file), so a code file here is a code file GitHub's
+    `paths:` saw; an all-docs list proves nothing and the caller reads the API as before.
+    """
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True,
+                              timeout=60).stdout
+    try:
+        if git("rev-parse", "HEAD^2").strip() != head_sha:
+            return None
+        return [line for line in git("diff", "--no-renames", "--name-only", "HEAD^1", "HEAD").splitlines() if line]
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def _name(run: dict) -> str:
     return Path(str(run.get("path") or "")).name
 
@@ -413,7 +449,11 @@ def _api(path: str) -> object:
     })
     import deadline_http  # noqa: PLC0415 - the gate's sparse checkout has it; --sync never calls this
 
-    _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
+    try:
+        _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
+    except urllib.error.HTTPError as error:
+        from github_refusal import describe  # noqa: PLC0415 - only a refusal needs it
+        raise RuntimeError(f"GET {path}: {describe(error)}") from error
     return json.loads(body)
 
 
@@ -479,6 +519,15 @@ def fallback_main() -> int:
     runs: list[dict] | None = None
     since: float | None = None
     total = int(pr.get("changed_files") or 0)
+    if 0 < total <= PATHS_FILTER_LIMIT:
+        merged = merge_files(str((pr.get("head") or {}).get("sha") or ""))
+        if merged and not docs_only(merged):
+            # GitHub's filter saw every file and one is code: each due workflow started on its own (plan_fallback).
+            missing = plan_fallback(event, calls, merged, [], None)
+            print(f"changed files: {total} (from the merge commit, not docs-only); calling: {missing or 'none'}")
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                out.write(f"missing={json.dumps(missing, separators=(',', ':'))}\n")
+            return 0
     try:
         if 0 < total <= FILES_API_LIMIT:
             names: list[str] = []
