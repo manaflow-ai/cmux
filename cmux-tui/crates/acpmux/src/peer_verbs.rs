@@ -19,11 +19,11 @@
 //! the oldest `cmux-tui` acpmux supports serves it or acpmux gates it here. The detector
 //! (`peer_verbs_tests.rs`) fails a verb added to acpmux's calls without either.
 
+use cmux_process::{Command, Stdio};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 /// A `cmux-tui` verb acpmux runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +65,7 @@ pub struct PeerNeedsUpdate {
 impl PeerNeedsUpdate {
     pub fn message(&self) -> String {
         format!(
-            "{} at {} needs an update: it has no `{}` verb, which this acpmux runs. Update both together (`acpmux host self-update`, or update the cmux app).",
+            "{} at {} has no `{}` verb, which this acpmux runs; `acpmux host self-update` installs a matching pair.",
             self.peer,
             self.path.display(),
             self.verb
@@ -120,19 +120,10 @@ pub fn probe(cli: &Path, verb: Verb) -> bool {
         .stderr(Stdio::piped())
         .spawn();
     let Ok(mut child) = child else { return false };
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < PROBE_BOUND => {
-                std::thread::sleep(Duration::from_millis(10))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return false;
-            }
-        }
+    if !matches!(child.wait_timeout(PROBE_BOUND), Ok(Some(_))) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return false;
     }
     let Ok(out) = child.wait_with_output() else { return false };
     let text =

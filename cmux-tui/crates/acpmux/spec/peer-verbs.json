@@ -6,13 +6,13 @@
     {
       "verb": "chief acp",
       "oldest_serves": false,
-      "gate": "src/hub/lifecycle.rs peer_verbs::check_argv",
+      "gate": "src/hub/tools.rs peer_verbs::check_argv",
       "why": "2026-11-24 Linux host: the cmux-tui beside acpmux had no chief verb (hub/launch_backoff.rs)"
     },
     {
       "verb": "repo mcp-lazy",
       "oldest_serves": false,
-      "gate": "src/agent_tools.rs peer_verbs::REPO_MCP_LAZY",
+      "gate": "src/agent_tools.rs peer_verbs::serves_mcp_lazy",
       "why": "not shown served at oldest_supported; a peer without it starts project MCP servers at once"
     }
   ]
