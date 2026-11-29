@@ -505,7 +505,14 @@ export const RowFrame = React.memo(function RowFrame({
       )}
     </article>
   );
-}, sameRowFrame);
+}, (a, b) => {
+  const same = sameRowFrame(a as never, b as never);
+  if (!same && (b as { row?: { id?: string } }).row?.id !== "thinking-live") {
+    const A = a as Record<string, unknown>, B = b as Record<string, unknown>;
+    for (const k of Object.keys(B)) if (k !== "children" && !sameRowFrame({ [k]: A[k] }, { [k]: B[k] })) (globalThis as any).__xf = ((globalThis as any).__xf ?? {}), ((globalThis as any).__xf[k] = ((globalThis as any).__xf[k] ?? 0) + 1), acpmuxPerf.render("XF:" + k);
+  }
+  return same;
+});
 
 /// Who spoke, for assistive technology: each article is one message in the transcript feed.
 const speaker = (kind: string, t: Translate) =>
