@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 275df2b7d897a9a28bdfc3c95a3535e214d8123c608fc704115a7c2414831292
+// app-ffi-pin-checksum: e2b1bec03f7c9c209fadf4bd168b38306c9ad3e3cde2537f589d5e1796a3d9ff
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -247,6 +247,12 @@ let uiLayerPreviewProducts: [Product] = [
     // The UI shell's HomeEngine host (Prototypes/UiLayerHost cmux-ui-home --shoot) draws HomeEngine's playgrounds
     // from an incremental build of HomeEngine and what it needs, without the app composition root.
     .library(name: "CmuxNextUiHomeModules", targets: ["CmuxNextHomeEngine"]),
+    // The UI shell's view-module hosts (cmux-ui-layout, -browser, -agentpane, -screen --shoot): one product per
+    // module, so a push to one rebuilds only that module, what it needs and its small host.
+    .library(name: "CmuxNextUiLayoutModules", targets: ["CmuxNextLayout"]),
+    .library(name: "CmuxNextUiBrowserModules", targets: ["CmuxNextBrowser"]),
+    .library(name: "CmuxNextUiAgentPaneModules", targets: ["CmuxNextAgentPane"]),
+    .library(name: "CmuxNextUiScreenModules", targets: ["CmuxNextMacScreen"]),
     // The UI shell's Settings window and Cloud UI hosts (cmux-ui-settings, cmux-ui-cloud --shoot): one product per
     // module, so a push to one rebuilds only that module, what it needs and its small host.
     .library(name: "CmuxNextUiSettingsModules", targets: ["CmuxNextSettingsWindow"]),
@@ -977,6 +983,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextImportSuggestions",
                 "CmuxNextOnboarding",
                 "CmuxNextSettings",
+                "CmuxNextWakeups",
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings

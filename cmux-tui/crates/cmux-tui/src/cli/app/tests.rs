@@ -1235,6 +1235,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::Settings(_)
         | AppCommand::Nightly(_)
         | AppCommand::Health(_)
+        | AppCommand::MachinePorts(_)
         | AppCommand::Live(_)
         | AppCommand::Try(_)
         | AppCommand::Share(_)
@@ -2476,4 +2477,20 @@ fn no_focus_asks_the_app_to_leave_the_view_alone() {
     // `cmux vm start-session --help` lists it.
     let help = super::super::cloud_help::verb_help("start-session", false).unwrap();
     assert!(help.contains("[--no-focus]"), "{help}");
+}
+
+/// `cmux apps install REF` waits up to 200 s for the person's click on the App Store's consent
+/// card; a terminal is told so instead of sitting silent (ask-b6bc62ad66), a pipe is not.
+#[test]
+fn apps_install_tells_a_terminal_it_waits_for_the_person() {
+    let words: Vec<String> = ["--app", "github.com/manaflow-ai/cmux-extension-sample"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let command = run_action("apps install", &words, ActionName::Cli).expect("apps install parses");
+    let notice = person_wait_notice("apps install", &command, true).expect("a terminal is told");
+    assert!(notice.contains("apps install") && notice.contains("200 s"), "{notice}");
+    assert_eq!(person_wait_notice("apps install", &command, false), None);
+    let list = run_action("apps reload", &[], ActionName::Cli).expect("apps reload parses");
+    assert_eq!(person_wait_notice("apps reload", &list, true), None);
 }
