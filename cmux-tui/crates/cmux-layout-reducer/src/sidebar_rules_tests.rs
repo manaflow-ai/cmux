@@ -439,4 +439,19 @@ fn the_json_channel_answers_each_rule() {
         json!({ "rule": "label_plan", "statuses": [null, "resuming"], "quiet_resume": true }),
     );
     assert_eq!(verdicts["verdicts"], json!(["keep", "hold_unless_allowed"]));
+    let within = answer(json!({ "rule": "travel_within", "travel": 40.0, "run_height": 28.0 }));
+    assert_eq!(within["travel"], json!(28.0));
+    let unbounded = answer(json!({ "rule": "travel_within", "travel": 40.0 }));
+    assert_eq!(unbounded["travel"], json!(40.0), "an infinite run bounds nothing");
+    let none = answer(json!({ "rule": "shortest_run", "rows": [] }));
+    assert_eq!(none["height"], Value::Null);
+    let link = answer(json!({ "rule": "link_status", "status": "reconnecting" }));
+    assert_eq!(link, json!({ "on_its_way": true, "heals": true }));
+    let loading =
+        answer(json!({ "rule": "seed_loading", "launching": true, "section": { "id": "pinned" } }));
+    assert_eq!(loading["loading"], json!(true));
+    let holds = answer(
+        json!({ "rule": "fold_holds", "folds": fold["folds"], "group": "g", "collapsed": true }),
+    );
+    assert_eq!(holds["holds"], json!(true));
 }
