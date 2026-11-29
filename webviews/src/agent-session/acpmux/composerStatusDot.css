@@ -12,6 +12,15 @@
   order: -1;
   flex: none;
 }
+/* Hidden, the dot and its counters give their box up when the row runs out of room: an invisible
+   22 px reserve took "Medium" from "Opus 5.5 Medium" at 400 px with "Bypass permissions" picked
+   (cloud-composer-chips#model-holds-still-400). With room to spare they keep the box, so a dot that
+   shows moves nothing; composerRowFit.ts counts a hidden one at its min width. */
+.acpmux-composer-foot.acpmux-composer-foot .acpmux-composer-status > button:not([data-shown]) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
 .acpmux-composer-foot.acpmux-composer-foot .acpmux-composer-status > button:last-of-type {
   margin-inline-end: auto;
 }

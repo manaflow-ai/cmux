@@ -6,7 +6,9 @@
 //! Every field but `at` is left out when it cannot be read: off Linux most are,
 //! and the command still prints `at` and exits 0. Reads only: it never starts a
 //! daemon, and a daemon that does not answer within `DAEMON_WAIT` leaves `busy`,
-//! `localTurns` and `heavy` out.
+//! `localTurns` and `heavy` out. `busy` and `localTurns` come first from the daemon's
+//! turn count file (`turns_file.rs`, `$ACPMUX_HOME/turns.json`) when it is fresh: then the
+//! daemon has `FILE_WAIT` for the rest.
 //!
 //! `rootTotalBytes`, `rootUsedBytes` and `rootFreeBytes` are the root filesystem's; `diskSplit`
 //! is the last split of its used bytes into system, project and caches (`disk_usage.rs`), read
@@ -29,6 +31,8 @@ use std::time::Duration;
 const CPU_WINDOW: Duration = Duration::from_secs(1);
 /// How long the daemon has to say whether a turn runs.
 const DAEMON_WAIT: Duration = crate::rpc::ANSWER_WAIT;
+/// How long the daemon has for the rest when its turn count file answered `busy`.
+const FILE_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -347,7 +351,8 @@ pub fn heavy_of_tool(update: &serde_json::Value) -> Option<Heavy> {
     }
 }
 
-/// `busy` and `localTurns` from `daemon status`'s `host_pressure.local_turns`.
+/// `busy` and `localTurns` from `daemon status`'s `host_pressure.local_turns` (with no fresh
+/// `turns_file`).
 pub fn turns_of(status: &serde_json::Value) -> Option<u64> {
     status.pointer("/host_pressure/local_turns")?.as_u64()
 }
@@ -367,10 +372,15 @@ pub fn mem_stall_of(
 /// The sample: the `/proc` reads (blocking, about [`CPU_WINDOW`]) beside the daemon's answer.
 pub async fn sample() -> Load {
     let reads = tokio::task::spawn_blocking(read_host);
-    let status = tokio::time::timeout(DAEMON_WAIT, daemon_status()).await.ok().flatten();
+    // The daemon's turn count file first (`turns_file.rs`): it needs no answer, and a pegged
+    // machine's daemon answers too late (read-back 46217896376). With it, the daemon has only
+    // `FILE_WAIT` for `heavy` and `memStall`.
+    let file = crate::turns_file::read_fresh();
+    let wait = if file.is_some() { FILE_WAIT } else { DAEMON_WAIT };
+    let status = tokio::time::timeout(wait, daemon_status()).await.ok().flatten();
     let mut load = reads.await.unwrap_or_default();
     load.at = crate::store::now_ms();
-    let turns = status.as_ref().and_then(turns_of);
+    let turns = file.or_else(|| status.as_ref().and_then(turns_of));
     load.local_turns = turns;
     load.busy = turns.map(|n| n > 0);
     load.heavy = status.as_ref().and_then(heavy_of);

@@ -18,7 +18,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 : "${SNAPSHOT:?SNAPSHOT (sh-...) is required}" "${TAG:?TAG is required}" "${OUT_DIR:?OUT_DIR is required}"
 : "${R2_BUCKET:=cmux-fleet-artifacts}"
-if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ]; then
+# R2_PRESIGNED_URLS: instead of a key, a JSON object of presigned URLs by "NAME METHOD" for exactly the objects below
+# (cloud-vm-image-roll.yml's qcow2-grant job mints an expiring write token in billing-e2e and presigns them, because
+# no key this job's environment holds can write cmux-fleet-artifacts).
+if [ -z "${R2_PRESIGNED_URLS:-}" ] && { [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ]; }; then
   echo "::warning title=qcow2 export::no R2 credentials in this run; nothing exported"
   exit 0
 fi
@@ -34,7 +37,13 @@ if [ -n "$missing" ]; then
 fi
 
 prefix="cmux-vm-image/$TAG"
-presign() { python3 "$root/scripts/ci/r2-presign.py" --endpoint-url "$R2_ENDPOINT" --bucket "$R2_BUCKET" --key "$prefix/$1" --method "$2" --expires 7200; }
+presign() {
+  if [ -n "${R2_PRESIGNED_URLS:-}" ]; then
+    jq -er --arg k "$1 $2" '.[$k] // error("no presigned URL for \($k)")' <<<"$R2_PRESIGNED_URLS"
+  else
+    python3 "$root/scripts/ci/r2-presign.py" --endpoint-url "$R2_ENDPOINT" --bucket "$R2_BUCKET" --key "$prefix/$1" --method "$2" --expires 7200
+  fi
+}
 
 # Probe the key first, from this runner: a key that cannot write this bucket fails here in seconds, with R2's reason,
 # not after the export VM has spent minutes on the tarball (roll 45690843632: 403 on the guest's PUT).
