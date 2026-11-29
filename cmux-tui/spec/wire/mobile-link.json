@@ -356,6 +356,9 @@
       "param:localhost#port",
       "service:localhost"
     ],
+    "localhost-hosts-v1": [
+      "param:localhost#host"
+    ],
     "mac-display-v1": [
       "control:surface.tab/d~"
     ],

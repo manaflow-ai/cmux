@@ -468,7 +468,7 @@ export function startNotes(data: any): string[] {
   if (typeof warm === "boolean") out.push(`session_new_warm ${warm}`);
   const home = data?.agent_home;
   if (home && typeof home === "object") {
-    const parts = ["ok", "code", "exit", "ms"].filter((k) => home[k] !== undefined).map((k) => `${k} ${home[k]}`);
+    const parts = ["ok", "code", "exit", "ms", "queued_ms", "mint_ms"].filter((k) => home[k] !== undefined).map((k) => `${k} ${home[k]}`);
     if (parts.length) out.push(`agent_home ${parts.join(", ")}`);
   }
   return out;
@@ -1771,4 +1771,128 @@ export function chaosProbeRow(probe: string, results: ChaosResult[], run?: strin
     faults: results,
     ...(run ? { run } : {}),
   };
+}
+
+/**
+ * Leo, 2026-11-29: "what's our time until useful work can exist without your computer being up?" Two answers, each
+ * from the machine's own journal: sign-in to the first tool call the agent ran on the VM (firstToolCallCommand), and,
+ * with the Mac cut mid-turn and the turn left to finish on the VM, reconnect to the client holding all of it
+ * (macComesBack).
+ */
+/** The guest command that prints the chat's first tool call's journal time (`@@first_tool MS`, none: `@@first_tool -`) and the guest clock (`@@guest_now MS`). */
+export function firstToolCallCommand(session: string): string {
+  const py = [
+    "import json, sys",
+    "at = '-'",
+    "for line in sys.stdin:",
+    "    try: e = json.loads(line)",
+    "    except ValueError: continue",
+    "    if isinstance(e, dict) and e.get('kind') == 'tool_call' and isinstance(e.get('at'), (int, float)):",
+    "        at = str(int(e['at'])); break",
+    "print('@@first_tool ' + at)",
+  ].join("\n");
+  return `t=$(mktemp) && { "$c" acp tail ${shq(session)} --since 0 > "$t" 2>/dev/null; rc=$?; python3 -I -c ${shq(py)} < "$t"; rm -f "$t"; ` +
+    `echo "@@guest_now $(date +%s%3N)"; echo "@@exit $rc"; }`;
+}
+
+/**
+ * The first tool call's time on this host's clock from firstToolCallCommand's output and the exec's local send and
+ * answer times: the guest clock read sits between them, so its offset is known to half the round trip (`skew_ms`).
+ * null fields with `why` when the answer holds no tool call or no clock.
+ */
+export function firstToolCallAt(stdout: string, sentAt: number, answeredAt: number): { at: number | null; skew_ms: number; why: string } {
+  const skew = Math.max(0, Math.round((answeredAt - sentAt) / 2));
+  if (!/@@exit 0\b/.test(stdout)) return { at: null, skew_ms: skew, why: `the journal could not be read: ${stdout.trim().slice(-160)}` };
+  const first = /@@first_tool (\S+)/.exec(stdout)?.[1];
+  const now = Number(/@@guest_now (\d+)/.exec(stdout)?.[1]);
+  if (!first || first === "-") return { at: null, skew_ms: skew, why: "the chat's journal holds no tool call" };
+  if (!Number.isFinite(now) || now <= 0) return { at: null, skew_ms: skew, why: "the guest clock could not be read" };
+  const offset = now - (sentAt + answeredAt) / 2;
+  return { at: Math.round(Number(first) - offset), skew_ms: skew, why: "" };
+}
+
+/** Sign-in (epoch ms, this host) to the first tool call `session` ran on the machine, read over `exec`. */
+export async function signInToFirstToolCall(exec: ChaosExec, guest: string, session: string, signedInAt: number): Promise<{ ms: number | null; detail: string }> {
+  const sentAt = Date.now();
+  const r = await exec(`${guest}${firstToolCallCommand(session)}`, 60_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+  const got = firstToolCallAt(r.stdout, sentAt, Date.now());
+  if (got.at === null) return { ms: null, detail: got.why };
+  const ms = got.at - signedInAt;
+  return { ms, detail: `the first tool call ran on the VM ${ms} ms after sign-in (session ${session}, guest clock to ±${got.skew_ms} ms)` };
+}
+
+/** The newest seq of the chat's journal on the machine (journalCommand), or the reason it could not be read. */
+async function journalHead(ctx: ChaosContext, session: string, baseline: number): Promise<number | string> {
+  const r = await ctx.exec(`${ctx.guest}${journalCommand(session, baseline)}`, 120_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+  if (!/@@exit 0/.test(r.stdout)) return `the machine's journal could not be read: ${(r.stdout + r.stderr).slice(-200)}`;
+  return lastSeq(r.stdout, baseline);
+}
+
+/** The highest `seq` of journalCommand's lines, or `floor` with none. */
+export function lastSeq(stdout: string, floor = 0): number {
+  let seq = floor;
+  for (const line of stdout.split("\n")) {
+    try {
+      const n = JSON.parse(line)?.seq;
+      if (typeof n === "number" && n > seq) seq = n;
+    } catch { /* the @@exit line */ }
+  }
+  return seq;
+}
+
+/** One Mac-comes-back sample: reconnect to the client attached, and to it holding all the turn did while it was away. */
+export type MacBackSample = { ok: boolean; attach_ms: number | null; caught_up_ms: number | null; cut_at_step: number; away_seq: number; detail: string };
+
+/**
+ * The Mac side cut mid-turn (the client's carrier dial ended and kept down, ChatClient.suspend, as a Mac that sleeps
+ * or drops its network), the counting turn left to finish on the VM (judged over exec, not the carrier), then the
+ * client back (wake) and timed from the reconnect to holding the journal's last seq. Reuses runChaos's counting turn.
+ */
+export async function macComesBack(ctx: ChaosContext, samples: number): Promise<MacBackSample[]> {
+  const out: MacBackSample[] = [];
+  const chat = new ChatClient(ctx);
+  const failed = (detail: string): MacBackSample => ({ ok: false, attach_ms: null, caught_up_ms: null, cut_at_step: 0, away_seq: 0, detail });
+  try {
+    const opened = await chat.open(ctx.harness ?? "claude").then(() => "", (e: Error) => e.message);
+    if (opened) return [failed(`the client's chat could not be opened over the carrier: ${opened}`)];
+    const facts = await chatFacts(ctx, chat.session);
+    if (!facts.cwd) return [failed(`the counting files have no folder (${facts.text})`)];
+    for (let i = 0; i < samples; i++) {
+      const tag = `${safeTag(ctx.tag)}-macback-${i}`;
+      await chat.caughtUp(chat.held, 60_000);
+      const baseline = chat.held;
+      const from = chat.received.length;
+      const wrote = await idempotentExec(ctx.exec, `${ctx.guest}${countingFilesCommand(facts.cwd, tag)}`, 60_000, 60_000);
+      const dir = /@@dir (\S+)/.exec(wrote.stdout)?.[1];
+      if (!dir) { out.push(failed(`the counting files could not be written: ${(wrote.stdout + wrote.stderr).trim().slice(-200)}`)); continue; }
+      const sent = await chat.prompt(countingPrompt(tag, "mac comes back", dir)).then(() => "", (e: Error) => e.message);
+      if (sent) { out.push(failed(`the turn did not start: ${sent}`)); continue; }
+      const third = Math.ceil(COUNT_STEPS / 3);
+      let reached = 0;
+      for (const until = Date.now() + 120_000; Date.now() < until && reached < third; await sleep(250)) reached = chat.reached(tag, from);
+      if (reached === 0) { out.push(failed("the client saw no step of the turn within 120 s, so the Mac side was not cut")); continue; }
+      const heldAtCut = chat.held;
+      chat.suspend();
+      const turn = await turnOutcome(ctx, countMarker(tag), chat.session);
+      const head = await journalHead(ctx, chat.session, baseline);
+      const backAt = Date.now();
+      chat.wake();
+      if (typeof head === "string") { await chat.waitAttached(backAt + RECOVER_DEADLINE_MS); out.push({ ...failed(head), cut_at_step: reached }); continue; }
+      const attached = await chat.waitAttached(backAt + RECOVER_DEADLINE_MS);
+      const attachMs = attached ? Date.now() - backAt : null;
+      const caught = attached && await chat.caughtUp(head, Math.max(1, backAt + RECOVER_DEADLINE_MS - Date.now()));
+      const caughtMs = caught ? Date.now() - backAt : null;
+      const shown = chat.reached(tag, from);
+      const ok = turn.ok && caughtMs !== null && shown >= COUNT_STEPS;
+      const detail = `cut at step ${reached} of ${COUNT_STEPS} (seq ${heldAtCut}); the turn on the VM ${turn.text}, its journal to seq ${head}; ` +
+        (attachMs === null ? `the client did not attach again within ${RECOVER_DEADLINE_MS / 1000} s` : `attached ${attachMs} ms after the reconnect`) +
+        (caughtMs === null ? (attachMs === null ? "" : `, holding seq ${chat.held} of ${head} at ${RECOVER_DEADLINE_MS / 1000} s`) : `, held all of it at ${caughtMs} ms`) +
+        `; the client shows step ${shown} of ${COUNT_STEPS}`;
+      ctx.log?.(`mac comes back ${i + 1}/${samples}: ${detail}`);
+      out.push({ ok, attach_ms: attachMs, caught_up_ms: caughtMs, cut_at_step: reached, away_seq: Math.max(0, head - heldAtCut), detail });
+    }
+  } finally {
+    chat.stop();
+  }
+  return out;
 }
