@@ -489,8 +489,6 @@ fn duress(daemon: &Daemon, ids: &[String], k: usize) -> Value {
     })
 }
 
-#[test]
-#[ignore = "manual: minutes of chats made per N; run on a fleet Mac or Linux CI"]
 /// With `ACPMUX_COST_DHAT_DIR` (a `dhat-heap` daemon), the heap of the daemon `tag` by
 /// acpmux allocation site: `COST-DHAT {"tag", "heap"}` (gb held at its peak, eb at its exit).
 fn heap_sites(tag: &str) {
@@ -500,6 +498,8 @@ fn heap_sites(tag: &str) {
     println!("COST-DHAT {}", json!({"tag": tag, "heap": heap}));
 }
 
+#[test]
+#[ignore = "manual: minutes of chats made per N; run on a fleet Mac or Linux CI"]
 fn daemon_cost_per_local_chat() {
     let ns: Vec<usize> = std::env::var("ACPMUX_COST_NS")
         .unwrap_or_else(|_| "0,25,100,300".into())
