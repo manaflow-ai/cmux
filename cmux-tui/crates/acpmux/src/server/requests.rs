@@ -9,6 +9,7 @@ mod briefs;
 pub(super) mod cancel_refused;
 mod composer;
 mod context;
+mod create_marks;
 mod events;
 mod info;
 mod initialize;
@@ -1871,13 +1872,9 @@ async fn dispatch_method(
             };
             hub.person.enroll(key, verified)
         }
-        // Computer Use on another of the person's machines (`computer_use_relay.rs`).
-        method::MUX_COMPUTER_USE_CALL => super::computer_use_relay::call(hub, conn, &params).await,
-        method::MUX_COMPUTER_USE_MACHINES => super::computer_use_relay::machines(hub, conn).await,
-        method::MUX_COMPUTER_USE_STATE => super::computer_use_relay::state(hub, conn).await,
-        // A file or command action on another of the person's machines (`machine_files_relay.rs`).
-        method::MUX_MACHINE_FILES_CALL => {
-            super::machine_files_relay::call(hub, conn, &params).await
+        // Calls that reach another of the person's machines (`machine_relays.rs`).
+        m if super::machine_relays::handles(m) => {
+            super::machine_relays::dispatch(hub, conn, m, &params).await
         }
         // A scoped key from the machine that keeps its provider's bootstrap (`keys_relay.rs`).
         method::MUX_KEYS_MINT => super::keys_relay::mint(hub, conn, &params).await,
@@ -2233,15 +2230,7 @@ async fn dispatch_method(
                 summary.set("admission", w);
             }
             successor::warn(hub, succ.as_ref(), &s, &mut summary).await;
-            // The stop condition it keeps (`hub/stop_condition.rs`): a caller that asked for one
-            // and does not see it here knows its agent can stop at any turn end.
-            if meta.stop_condition.is_some() {
-                summary.set(crate::hub::stop_condition::FIELD, Value::Bool(true));
-            }
-            // Read-only in a folder not trusted (`hub/restricted.rs`).
-            if meta.restricted {
-                summary.set(crate::hub::restricted::FIELD, Value::Bool(true));
-            }
+            create_marks::mark(&meta, &mut summary);
             Ok(json!({
                 "sessionId": s.id,
                 "modes": crate::hub::permission_modes::of_session(&meta),
@@ -2941,12 +2930,12 @@ async fn dispatch_method(
             Ok(hub.list_counts())
         }
         method::MUX_STATUS => Ok(hub.status().await),
-        // A dhat-heap build's profile, written now (`heap_profile.rs`); the local socket only.
+        // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
                 return Err(RpcError::method_not_found(m));
             }
-            Ok(crate::heap_profile::dump())
+            crate::heap_profile::serve(params.clone()).await
         }
         // The felt-latency histograms (`cmux-felt`): names and numbers only, but this machine's
         // own clients only, like the perf watch beside it.
