@@ -289,8 +289,11 @@ if [ -n "${CMUX_DERIVED_DATA_PATH:-}" ]; then
     rsync -aL --no-times "$package_framework_root/" "$stable_framework_destination/"
     export DYLD_LIBRARY_PATH="$stable_framework_destination:$app_framework_destination${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
     test -f "$stable_framework_destination/CmuxAgentJournal_27B6EF8727F6C277_PackageProduct.framework/Versions/A/CmuxAgentJournal_27B6EF8727F6C277_PackageProduct"
+    # This replaces the xctestrun's own DYLD_LIBRARY_PATH, so keep the two
+    # directories Xcode put there: the built products and the platform's
+    # usr/lib, where the test bundle finds @rpath/libXCTestSwiftSupport.dylib.
     app_host_test_runner_environment+=(
-      "TEST_RUNNER_DYLD_LIBRARY_PATH=$package_framework_destination:$app_framework_destination"
+      "TEST_RUNNER_DYLD_LIBRARY_PATH=$package_framework_destination:$app_framework_destination:$package_products_dir:${DEVELOPER_DIR:-$(xcode-select -p)}/Platforms/MacOSX.platform/Developer/usr/lib"
     )
   fi
 fi
