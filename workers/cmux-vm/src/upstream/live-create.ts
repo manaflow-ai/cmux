@@ -40,6 +40,13 @@ const sameIdleTimeout = (reported: number | null | undefined, requested: number)
  * and then kept its disk forever. Production (and local tests) keep exactly what was asked: a user's machine is never
  * timed out here.
  */
+/**
+ * A disk grow needs a running VM. One asked of a VM the provider still reports "starting" (a Cloud chat grows its disk
+ * right after the machine first answers, and a VM recovered by its slug can still be booting, while the provider's state
+ * can lag: production 2026-11-26 01:08-01:29Z, 18 such 409s) waits for it, at most this many reads.
+ */
+export const GROW_START_POLLS = 30;
+export const DEFAULT_START_POLL_MS = 2_000;
 export const NON_PRODUCTION_AUTO_DELETE_SECONDS = 24 * 3600;
 const AUTO_DELETED_ENVIRONMENTS: ReadonlySet<Environment> = new Set<Environment>(["staging", "preview"]);
 
@@ -427,20 +434,38 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     const joined = networkId === null ? null : joinedOn(answer, networkId);
     const path = `/v5/vms/${encodeURIComponent(created.id)}`;
     const discard = http.json("discardVm", "DELETE", path).pipe(Effect.ignore);
-    const grow = (size: SizeRequest) => {
+    // A resize keeps the provider's status (failedStatus on the vm_create line); only an unreadable answer has none.
+    const asResizeError = (error: unknown) => error instanceof UpstreamError ? new UpstreamError({ operation: "resizeVm", status: error.status }) : new UpstreamError({ operation: "resizeVm", status: null });
+    const readVm = http.json("resizeVm", "GET", path).pipe(Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(asResizeError));
+    const grow = (size: SizeRequest) => journal.active.pipe(Effect.zipRight(Effect.gen(function* () {
+      // A VM found at its slug (a same-key retry's first read, or the read after a cut create) can still be "starting":
+      // its create is in flight at the provider, and a disk grow needs a running VM, so the grow was refused and the
+      // create answered 503 (staging 2026-11-29 09:16-09:22Z, after the deploy of 3d251b07: every recovered create that
+      // failed, failed at vm-provider.resizeVm). The grow waits for it, as the resize endpoint does (live.ts resizeVm),
+      // and sizes itself from the read that found it running. A VM the create answered with is grown at once, as before.
+      let current: UpstreamVm = created;
+      const growsDisk = () => size.diskMib !== undefined && size.diskMib > current.resources.storage;
+      const foundAtSlug = Option.isSome(existing) || tookOverAfterSend;
+      let reads = 0;
+      for (; foundAtSlug && growsDisk() && current.state === "starting" && reads < GROW_START_POLLS; reads += 1) {
+        yield* Effect.sleep(config.startPollMs ?? DEFAULT_START_POLL_MS);
+        current = yield* readVm;
+      }
+      if (phases !== undefined && reads > 0) phases["growStartReads"] = reads;
       const growth: Record<string, number> = {};
-      if (size.vcpus !== undefined && size.vcpus > created.resources.cpu) growth["cpu"] = size.vcpus;
-      if (size.memoryMib !== undefined && size.memoryMib > created.resources.memory) growth["memory"] = size.memoryMib;
-      if (size.diskMib !== undefined && size.diskMib > created.resources.storage) growth["storage"] = size.diskMib;
-      return journal.active.pipe(Effect.zipRight(Object.keys(growth).length === 0 ? Effect.succeed(created) : timedPhase(phases, "resizeMs", http.json("resizeVm", "POST", `${path}/resize`, growth, { timeoutMs: 120_000 }).pipe(
-        Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(() => new UpstreamError({ operation: "resizeVm", status: null })),
+      if (size.vcpus !== undefined && size.vcpus > current.resources.cpu) growth["cpu"] = size.vcpus;
+      if (size.memoryMib !== undefined && size.memoryMib > current.resources.memory) growth["memory"] = size.memoryMib;
+      if (size.diskMib !== undefined && size.diskMib > current.resources.storage) growth["storage"] = size.diskMib;
+      if (Object.keys(growth).length === 0) return current;
+      return yield* timedPhase(phases, "resizeMs", http.json("resizeVm", "POST", `${path}/resize`, growth, { timeoutMs: 120_000 }).pipe(
+        Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(asResizeError),
         Effect.flatMap((vm) => resourceFloorsReached(vm, size) ? Effect.succeed(vm) : Effect.fail(new UpstreamError({ operation: "resizeVm", status: null }))),
-        Effect.catchAll((error) => http.json("resizeVm", "GET", path).pipe(
-          Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(() => error),
+        Effect.catchAll((error) => readVm.pipe(
+          Effect.mapError(() => error),
           Effect.flatMap((vm) => resourceFloorsReached(vm, size) ? Effect.succeed(vm) : Effect.fail(error)),
         )),
-      ))));
-    };
+      ));
+    })));
     return { upstreamId: created.id, vm: created, discard, grow, joined };
   });
 };
