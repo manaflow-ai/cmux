@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46280458642",
+  "recorded_at": "2026-11-29T16:14:36Z",
+  "reason": "image inputs changed in a1bdaa38eee0d8d17d35d9ab719a135724b2143e..756fd8107107b300e3583be3e425872b4ff82aaf; cmux-tui stays 0d98fc1abad8 (the Cloud machine channel serves it)",
+  "dry_run": false,
+  "cmux_tui": "0d98fc1abad800844a109b823f98eee48058ef50",
+  "fixes": [
+    {
+      "sha": "756fd8107107b300e3583be3e425872b4ff82aaf",
+      "mergedAt": "2026-11-29T15:48:10Z",
+      "subject": "cloud-vm-image-roll: promote a gated bake when the tip's inputs lock moved meanwhile (#68015)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T16:14:36Z",
+    "snapshot_id": "sh-0e78686c402f45beb7ebcb0c7a45938e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46280458642): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "855edc95a203a27bc0553e03ca05406d7e16a441",
+    "image": "cloud-native-auto-0d98fc1a-46280458642-1",
+    "revision": "ci-46280458642-1",
+    "at": "2026-11-29T16:14:36Z"
+  },
+  "rolled_back": false
+}
