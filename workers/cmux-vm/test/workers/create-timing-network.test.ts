@@ -284,6 +284,18 @@ describe("the vm_create and vm_start lines", () => {
     expect(lines[0]).not.toHaveProperty("failKind");
   });
 
+  // Staging 2026-11-29 06:25-06:28Z: 9 retries that found their cut create's VM failed after the provider call with
+  // failedStep "ServiceUnavailable" and nothing else, so no line said whether the grow, the fence or the write failed.
+  it("names the dependency of a 503 after the provider answered: the ownership write of a made VM", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    h.recordFault.before = 1;
+    const lines = await linesOf("vm_create", async () => { expect((await create(key, {}, "names-record-step")).status).toBe(503); });
+    expect(lines[0]).toMatchObject({ ok: false, failedStep: "database.ownership.record", failedStatus: null });
+    const retried = await linesOf("vm_create", async () => { expect((await create(key, {}, "names-record-step")).status).toBe(201); });
+    expect(retried[0]).toMatchObject({ ok: true, recovered: true });
+    expect(retried[0]).not.toHaveProperty("failedStep");
+  });
+
   it("says a create with no answer was cut, by a network error, and keeps that on the line of the VM it recovered", async () => {
     const key = await h.addKey(TEAM, ["vm:write"]);
     h.upstream.faults.lostCreateResponses = 1;
