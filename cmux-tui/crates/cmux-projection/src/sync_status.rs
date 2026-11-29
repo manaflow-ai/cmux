@@ -347,6 +347,14 @@ struct ProgressInner {
     budget: u64,
 }
 
+/// An overlay's sync-status state: the files the Mac warmed (part of the working set) and the
+/// bulk copy's [`Progress`].
+#[derive(Default)]
+pub struct Tracker {
+    pub(crate) warmed: Mutex<std::collections::HashSet<u32>>,
+    pub(crate) bulk: Progress,
+}
+
 /// The bulk copy's live progress, updated after every batch and chunk, read by the status.
 #[derive(Default)]
 pub struct Progress {

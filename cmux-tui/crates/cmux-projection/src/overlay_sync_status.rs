@@ -79,18 +79,18 @@ impl Overlay {
             }
         }
         let remaining = full.missing_bytes().saturating_add(missing_rebuildable);
-        let budget = self.bulk_progress.budget();
+        let budget = self.sync.bulk.budget();
         // The copy stops at its budget of cached bytes (`bulk_copy`): a tree whose missing bytes
         // would take the cache past it never completes.
         let over = budget > 0 && self.cache_bytes().saturating_add(remaining) > budget;
-        let copy = self.bulk_progress.state(remaining, over);
+        let copy = self.sync.bulk.state(remaining, over);
         TreeStatus::of(working_set, full, rebuildable_bytes, &copy)
     }
 
     /// Bytes the bulk copy moved since this overlay opened.
     #[must_use]
     pub fn bulk_moved_bytes(&self) -> u64 {
-        self.bulk_progress.moved_bytes()
+        self.sync.bulk.moved_bytes()
     }
 
     /// Whether the cache or the content store holds every blob of file `id` of `size` bytes.
@@ -102,7 +102,9 @@ impl Overlay {
     /// every file at or under `selected`.
     fn working_files(&self, selected: &[String]) -> HashSet<u32> {
         let (mut files, _) = self.pinned_files();
-        files.extend(self.warmed.lock().unwrap_or_else(PoisonError::into_inner).iter().copied());
+        files.extend(
+            self.sync.warmed.lock().unwrap_or_else(PoisonError::into_inner).iter().copied(),
+        );
         files.extend(self.replay_files());
         for path in selected {
             if let Ok(path) = pin::normalize(path)
