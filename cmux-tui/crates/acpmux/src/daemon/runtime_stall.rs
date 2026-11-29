@@ -205,9 +205,9 @@ fn stamp() {
 }
 
 /// The longest the watch sleeps on a parked runtime before it looks again, in case the unpark
-/// hook is not the one this runtime runs (a runtime built elsewhere): one wake a half minute.
+/// hook is not the one this runtime runs (a runtime built elsewhere): one wake in 10 minutes.
 // timeout: bound on the idle sleep; when passed the watch looks at the runtime again
-const IDLE_REST_BOUND: Duration = Duration::from_secs(30);
+const IDLE_REST_BOUND: Duration = Duration::from_secs(600);
 
 /// Whether the park hook ran on this process's runtime: only then does an unpark wake the watch.
 static HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -265,6 +265,11 @@ pub(crate) fn rest_for(bound: Duration, idle: impl Fn() -> bool) -> bool {
         .wait_timeout_while(turn, bound, |_| RESTING.load(Ordering::SeqCst))
         .unwrap_or_else(|e| e.into_inner());
     RESTING.store(false, Ordering::SeqCst);
+    // At the bound with every worker still parked: the runtime ran every task it had, so the beat
+    // is now. Left at the last park, the bound read as a stall of its own length.
+    if idle() {
+        stamp();
+    }
     true
 }
 
