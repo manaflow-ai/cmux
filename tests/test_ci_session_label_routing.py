@@ -137,6 +137,20 @@ class MediaTourRunnerReadsTheCensus(unittest.TestCase):
         self.assertIn("in CI_OWNED_POOL_SLOTS", done.stdout)
 
 
+    def test_a_census_ten_minutes_old_still_decides(self):
+        """Run 46217839956: the census was 576 s old, past the pool's 5 min, and the tour fell back and skipped."""
+        import base64, datetime as dt, gzip, json  # noqa: E401
+        generated = dt.datetime(2026, 11, 29, 2, 43, 58, tzinfo=dt.timezone.utc)
+        doc = {"schema": "runner-state/v1", "repository": "manaflow-ai/cmux", "complete": True,
+               "generated_at": "2026-11-29T02:43:58Z", "repository_runners": [], "scale_sets": {},
+               "runner_groups": {"glaeda-minis": [self.runner(["glaeda-session-std-xcode-27.2"])]}}
+        raw = base64.b64encode(gzip.compress(json.dumps(doc).encode())).decode()
+        env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "CI_RUNNER_STATE": raw}
+        runners = media.census(env, now=generated + dt.timedelta(seconds=576))
+        self.assertIsNotNone(runners)
+        self.assertEqual(self.pick(runners)[0], "glaeda-session-std-xcode-27.2")
+        self.assertIsNone(media.census(env, now=generated + dt.timedelta(seconds=media.CENSUS_MAX_AGE_SECONDS + 60)))
+
 class AutofixActionExports(unittest.TestCase):
     # Each workflow's job that reads the idle gui runner for its Mac exports.
     WORKFLOWS = {"cmux-next-pr-autofix.yml": "action-areas", "cmux-next-base-autofix.yml": "pushed-exports"}

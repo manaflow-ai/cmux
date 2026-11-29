@@ -394,12 +394,20 @@ const variants: Record<string, SettingsPageVariant> = {
     note: "Give Agents cmux’s Tools (on by default) with its Claude Code and Codex switches, each coding agent on this Mac, and the manual lines for agents started elsewhere.",
   }),
 };
+// A category whose only part is a card behind a Labs setting draws nothing while the lab is off
+// (AutomationsCard returns null without labs.automations, #56635), so its plain state never shows
+// a card and the stage stops on "Gallery control missing: [data-card]". Each such category's plain
+// state turns its lab on; add the next gated category here.
+const categoryLabs: Record<string, Record<string, unknown>> = {
+  automations: { "labs.automations": true },
+};
 for (const category of categories) {
   // The theme studio (every bundled theme) is Appearance's since the Theme page moved there.
   const allThemes = category.id === "appearance";
   // Variant names are lower kebab case: the New Tab category's id is newTab.
   const name = category.id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  variants[name] = variant(category.id, { allThemes });
+  const labs = categoryLabs[category.id];
+  variants[name] = variant(category.id, { allThemes, ...(labs && { options: { values: labs } }) });
   variants[`${name}-customized`] = variant(category.id, { allThemes, options: { values: customValues } });
   // Every group gets a scroll/focus target, including controls below the initial viewport.
   for (const [index, group] of category.groups.entries())
