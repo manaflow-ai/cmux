@@ -205,6 +205,9 @@ public final class AgentEventJournal {
         taps[token] = nil
     }
 
+    /// Taps registered (tests: a held list that goes away leaves none).
+    var tapCount: Int { taps.count }
+
     public init() {}
 
     /// The kept rows, oldest first (a copy).
@@ -400,6 +403,13 @@ final class EventInspectorRows {
         arrivedWhileHeld = 0
         stubsShown = 0
         released &+= 1
+    }
+
+    /// The pill: the held records land. Returns the newest landed record's id (where the jump goes).
+    func landHeld(journal: AgentEventJournal) -> Int? {
+        let newest = newestHeldID
+        setHolding(false, journal: journal)
+        return newest
     }
 
     /// A record that came while holding.

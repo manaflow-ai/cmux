@@ -121,6 +121,11 @@ import UIKit
 
     /// A finished 2000-item subagent: answers, thoughts and runs of tool calls.
     static func finishedLongStore(_ count: Int = 2000) -> AgentChatStore {
+        longStore(count, running: false)
+    }
+
+    /// A 2000-item subagent, still running or finished.
+    static func longStore(_ count: Int = 2000, running: Bool) -> AgentChatStore {
         let store = AgentChatStore(source: SmoothChatTests.Silent())
         store.nextFrame = nil
         store.apply(.subagent(AgentSubagentChange(id: "s", name: "Probe", task: "Check the transport", state: .running,
@@ -133,7 +138,7 @@ import UIKit
                                                                                      status: .completed))))
             }
         }
-        store.apply(.subagent(AgentSubagentChange(id: "s", state: .completed, at: ChatTranscriptSourceTests.at)))
+        if !running { store.apply(.subagent(AgentSubagentChange(id: "s", state: .completed, at: ChatTranscriptSourceTests.at))) }
         return store
     }
 
@@ -192,6 +197,55 @@ import UIKit
         #expect(visible > 0)
         #expect(host.list.layoutsMadeNow <= visible + 4,
                 "\(host.list.layoutsMadeNow) rows laid out on the main thread for \(visible) on screen")
+    }
+
+    // MARK: The reader's place (SUB-8: the row being read moves at most 0.5 pt)
+
+    /// A reader away from the end of a long subagent while its rows' layouts land off the main
+    /// thread (#47189 review, finding 3): the row they read does not move. Running, they drag up
+    /// three screens from the followed end; finished, they go from its top to two screens from its
+    /// end (short of the end, where the content's own bottom would move the offset).
+    /// The host kept whether the end is followed to itself, and the list's surface said following
+    /// always: the list's reader anchor was off for every subagent, and each landing above the
+    /// reader moved what they read by its estimate's error.
+    @Test(arguments: [true, false])
+    func aReaderAwayFromTheEndStaysPutWhileLayoutsLand(running: Bool) async throws {
+        let store = Self.longStore(running: running)
+        let host = SubagentTranscriptHost(store: store, subagentID: "s")
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        window.rootViewController = host
+        window.isHidden = false
+        let view = host.list.collectionView
+        for _ in 0..<120 where !host.positioned { await Self.frame(window) }
+        #expect(host.positioned, "the transcript was placed")
+        #expect(host.follows == running, "opens following only a running subagent's end")
+        // The reader takes the transcript before the rest of its rows are laid out.
+        let landedBefore = host.list.layoutsMadeOffMain
+        host.scrollViewWillBeginDragging(view)
+        let end = view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height
+        view.contentOffset.y = end - view.bounds.height * (running ? 3 : 2)
+        window.layoutIfNeeded()
+        #expect(!host.follows)
+        #expect(!host.list.surface.following, "the list follows the end for a reader away from it (running: \(running))")
+        let read = try #require(host.list.layout.firstRow(below: view.contentOffset.y + view.adjustedContentInset.top))
+        let start = read.top - view.contentOffset.y
+        var worst: CGFloat = 0
+        var made = -1
+        var still = 0
+        let deadline = Date().addingTimeInterval(20)
+        while still < 10, Date() < deadline {
+            await Self.frame(window)
+            let top = try #require(host.list.layout.top(of: read.id), "the row being read stays in the list")
+            worst = max(worst, abs(top - view.contentOffset.y - start))
+            if host.list.layoutsMadeOffMain == made { still += 1 } else { still = 0 }
+            made = host.list.layoutsMadeOffMain
+        }
+        let landed = host.list.layoutsMadeOffMain - landedBefore
+        let kind = running ? "running" : "finished"
+        let note = "\(kind): \(landedBefore) layouts landed before the reader scrolled, \(landed) after; the row being read (\(read.id)) moved at most \(worst) pt"
+        Attachment.record(note, named: "sub8-reader-\(kind).txt")
+        #expect(landed > 0, "no layout landed after the reader scrolled (\(landedBefore) before): the case did not happen")
+        #expect(worst <= 0.5, "the row being read (\(read.id)) moved \(worst) pt while \(landed) layouts landed")
     }
 }
 #endif

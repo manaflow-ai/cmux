@@ -333,9 +333,7 @@ struct EventInspectorList: View {
             .overlay(alignment: .top) {
                 if held > 0 || pill.arrived > 0 {
                     Button {
-                        let newest = memo.newestHeldID
-                        memo.setHolding(false, journal: journal)
-                        jumpTo = newest
+                        jumpTo = memo.landHeld(journal: journal)
                     } label: {
                         Label(pill.text, systemImage: "arrow.up")
                             .font(.subheadline.weight(.semibold))

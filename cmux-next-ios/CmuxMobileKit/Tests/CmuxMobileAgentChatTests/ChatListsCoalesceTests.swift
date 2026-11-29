@@ -209,36 +209,17 @@ import Testing
         }
     }
 
-    /// SUB-8's guard (SB ≤ 0.5 pt): a finished subagent whose tall row is measured while the
-    /// reader is near the end does not move the reader's row.
-    @Test func aFinishedTranscriptMeasuringATallRowNearTheEndMovesNothing() {
-        var follow = SubagentFollow()
-        // The reader scrolls to 40 pt from the end of a finished transcript and comes to rest.
-        _ = follow.changed(atEnd: true, grew: false, scrolling: true, running: false)
-        _ = follow.changed(atEnd: true, grew: false, scrolling: false, running: false)
-        // A log row near the reader is measured: its estimate grows by 14,000 pt.
-        var offset = 9_000.0
-        var height = 10_000.0
-        for growth in [2_000.0, 6_000.0, 6_000.0] {
-            let anchor = follow.sizeChangeAnchor(running: false)
-            let next = SubagentFollow.offset(offset, anchor: anchor, old: height, new: height + growth)
-            let shift = abs(next - offset)
-            #expect(shift <= 0.5, "a measured row moved the reader's row \(shift) pt (anchor \(anchor))")
-            // Mutating calls stay outside #expect (its expansion takes the value immutably).
-            let scrolls = follow.changed(atEnd: false, grew: true, scrolling: false, running: false)
-            #expect(!scrolls, "a finished transcript never scrolls to its end")
-            offset = next
-            height += growth
-        }
-    }
+    // SUB-8's guard (SB ≤ 0.5 pt) on the real host and list:
+    // ListWorkCountersTests.aReaderAwayFromTheEndStaysPutWhileLayoutsLand.
 
-    /// The same reader on a running subagent follows its end: growth keeps the end in place.
-    @Test func aRunningTranscriptAtTheEndKeepsTheEndInPlace() {
+    /// Following a running subagent's end anchors size changes at the end; the reader's own
+    /// scroll away anchors them at the top, and growth then never scrolls (the layout's
+    /// `followsBottom` and the list's surface read this state through the host).
+    @Test func aRunningTranscriptAtTheEndAnchorsItsEndUntilTheReaderLeaves() {
         var follow = SubagentFollow()
         _ = follow.changed(atEnd: true, grew: false, scrolling: false, running: true)
         #expect(follow.sizeChangeAnchor(running: true) == .bottom)
-        let offset = SubagentFollow.offset(9_000, anchor: .bottom, old: 10_000, new: 10_120)
-        #expect(offset == 9_120, "the end stays in place")
+        #expect(follow.sizeChangeAnchor(running: false) == .top, "a finished subagent's end is not followed")
         // Scrolled away by the reader, growth moves nothing.
         _ = follow.changed(atEnd: false, grew: false, scrolling: true, running: true)
         #expect(follow.sizeChangeAnchor(running: true) == .top)
@@ -554,6 +535,113 @@ import Testing
         _ = rows.rows(journal)
         rows.setHolding(false, journal: journal)
         #expect(rows.rows(journal).map(\.id) == brute(journal, "tool_call"))
+    }
+
+    /// The hold ends while records keep coming (#47189 review, finding 1): the records since the
+    /// last read land once, by the reader back at the top or by the pill. They came through the
+    /// tap; the next read went on from where the last one stopped and added them a second time,
+    /// duplicate ids in the list (and Copy, and a header that disagreed with the rows).
+    @Test(arguments: ["", "tool_call"], [false, true])
+    func endingAHoldUnderAStreamLandsEachRecordOnce(_ query: String, byThePill: Bool) {
+        let journal = journal()
+        let rows = EventInspectorRows(offMainAbove: .max)
+        for n in 0..<100 { journal.record(Self.record(n)) }
+        rows.setQuery(query, journal: journal)
+        _ = rows.rows(journal)
+        rows.setHolding(true, journal: journal)
+        for n in 100..<110 { journal.record(Self.record(n)) }
+        _ = rows.rows(journal)
+        // After this frame's read, before the next: 3 more, then the hold ends.
+        for n in 110..<113 { journal.record(Self.record(n)) }
+        if byThePill { _ = rows.landHeld(journal: journal) } else { rows.setHolding(false, journal: journal) }
+        let ids = rows.rows(journal).map(\.id)
+        let twice = Dictionary(grouping: ids, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
+        #expect(twice.isEmpty, "ids in the list twice after the hold: \(twice)")
+        #expect(ids == brute(journal, query), "\(ids.count) rows for the journal's \(brute(journal, query).count) matches")
+        #expect(rows.matchingCount(journal) == ids.count, "the header counts \(rows.matchingCount(journal)) over \(ids.count) rows")
+        // And on: the records after it land once too.
+        for n in 113..<120 { journal.record(Self.record(n)) }
+        if byThePill { rows.setHolding(false, journal: journal) }
+        #expect(rows.rows(journal).map(\.id) == brute(journal, query))
+    }
+
+    /// The pill lands the held records, and the list goes on holding while the reader stays away
+    /// from the top (#47189 review, finding 2). The hold follows changes of the reader's place
+    /// (24 pt from the top), and the pill's jump leaves the list's header above the newest row:
+    /// the place did not change, so after a tap nothing held again and rows came in above the
+    /// reader every frame. Back at the top, the hold ends.
+    @Test func afterThePillTheListHoldsAgainWhileTheReaderStaysAway() {
+        let journal = journal()
+        let rows = EventInspectorRows(offMainAbove: .max)
+        for n in 0..<100 { journal.record(Self.record(n)) }
+        _ = rows.rows(journal)
+        rows.setHolding(true, journal: journal)
+        for n in 100..<110 { journal.record(Self.record(n)) }
+        _ = rows.rows(journal)
+        let jump = rows.landHeld(journal: journal)
+        #expect(jump == 109, "the pill jumps to the newest landed record (\(String(describing: jump)))")
+        let landed = rows.rows(journal).map(\.id)
+        #expect(landed == Array(0..<110), "the pill lands the held records")
+        #expect(rows.heldCount == 0 && rows.arrivedWhileHeld == 0, "the pill goes")
+        // Still away (the reader's place did not change): the next records wait behind the pill.
+        for n in 110..<115 { journal.record(Self.record(n)) }
+        let after = rows.rows(journal).map(\.id)
+        #expect(after == landed, "records after the pill came in above the reader: \(after.suffix(6))")
+        #expect(rows.heldCount == 5 && rows.arrivedWhileHeld == 5, "held \(rows.heldCount), the pill says \(rows.arrivedWhileHeld)")
+        // A second tap lands them and goes on holding.
+        #expect(rows.landHeld(journal: journal) == 114)
+        for n in 115..<117 { journal.record(Self.record(n)) }
+        #expect(rows.rows(journal).map(\.id) == Array(0..<115) && rows.heldCount == 2)
+        // Back at the top: they land.
+        rows.setHolding(false, journal: journal)
+        #expect(rows.rows(journal).map(\.id) == Array(0..<117))
+        // Not holding, the pill's action holds nothing (no change of place came).
+        #expect(rows.landHeld(journal: journal) == nil)
+        journal.record(Self.record(117))
+        #expect(rows.rows(journal).last?.id == 117)
+    }
+
+    /// Clear while held, with records coming after it (#47189 review, finding 4): what came after
+    /// the Clear lands with the hold's end. The held ones were let go with the old ones and the
+    /// read went on from the journal's end, so they never came back: "7 events" over 2 rows.
+    @Test(arguments: ["", "tool_call"])
+    func aClearWhileHeldKeepsTheRecordsAfterIt(_ query: String) {
+        let journal = journal()
+        let rows = EventInspectorRows(offMainAbove: .max)
+        for n in 0..<50 { journal.record(Self.record(n)) }
+        rows.setQuery(query, journal: journal)
+        _ = rows.rows(journal)
+        rows.setHolding(true, journal: journal)
+        journal.clear()
+        for n in 50..<55 { journal.record(Self.record(n)) }
+        _ = rows.rows(journal)
+        #expect(rows.heldCount == brute(journal, query).count,
+                "held \(rows.heldCount) of the \(brute(journal, query).count) matches after the Clear")
+        #expect(rows.arrivedWhileHeld == rows.heldCount, "the pill counts them")
+        for n in 55..<57 { journal.record(Self.record(n)) }
+        _ = rows.rows(journal)
+        rows.setHolding(false, journal: journal)
+        let ids = rows.rows(journal).map(\.id)
+        #expect(ids == brute(journal, query), "rows \(ids), the journal's matches \(brute(journal, query))")
+        #expect(rows.matchingCount(journal) == ids.count, "the header counts \(rows.matchingCount(journal)) over \(ids.count) rows")
+    }
+
+    /// The inspector left while held (back from a list scrolled away from its top): no tap stays on
+    /// the journal, which lives as long as the chat's source (#47189 review, finding 5).
+    @Test func aHeldListThatGoesAwayLeavesNoTap() {
+        let journal = journal()
+        for n in 0..<10 { journal.record(Self.record(n)) }
+        do {
+            let rows = EventInspectorRows(offMainAbove: .max)
+            _ = rows.rows(journal)
+            rows.setHolding(true, journal: journal)
+            #expect(journal.tapCount == 1)
+            journal.record(Self.record(10))
+            #expect(rows.heldCount == 1)
+        }
+        #expect(journal.tapCount == 0, "a held list that went away left \(journal.tapCount) taps on the journal")
+        journal.record(Self.record(11))
+        #expect(journal.count == 12)
     }
 
     // MARK: The "N new events" pill: the real count, "500+" over the journal's limit
