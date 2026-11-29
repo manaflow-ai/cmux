@@ -39,7 +39,12 @@ pub struct Slot {
 
 /// The index of the engine's current entry (`own_current`) among the merged entries.
 pub fn position(back: usize, forward: usize, own_current: i64) -> usize {
-    if own_current == 0 { back } else { back + forward + own_current.max(0) as usize }
+    if own_current == 0 {
+        return back;
+    }
+    // A negative index counts as 0, like Swift's `max(0, …)`.
+    let own = usize::try_from(own_current).unwrap_or(0);
+    back.saturating_add(forward).saturating_add(own)
 }
 
 /// Every entry in order: `back`, the engine's first, `forward`, the engine's others.
@@ -73,7 +78,9 @@ pub fn session(
     own_current: i64,
 ) -> (Vec<Slot>, usize) {
     let all = arranged(back, forward, has_url.len());
-    let kept = |slot: &Slot| slot.source != Source::Own || has_url[slot.index];
+    let kept = |slot: &Slot| {
+        slot.source != Source::Own || has_url.get(slot.index).copied().unwrap_or(false)
+    };
     let before =
         all.iter().take(position(back, forward, own_current)).filter(|slot| kept(slot)).count();
     let slots: Vec<Slot> = all.into_iter().filter(|slot| kept(slot)).collect();
