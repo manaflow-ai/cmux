@@ -2825,6 +2825,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_next_guards_route.py
 
+      - name: Validate a Cargo.lock names its workspace crates at their versions
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_ci_cargo_lock_members.py
+
       - name: Validate cmux-next self-hosted checkouts retry once
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_next_checkout_retry.py
