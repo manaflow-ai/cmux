@@ -64,7 +64,7 @@ import { keyHasScope, type KeyHasScope } from "../proofs/key-has-scope.ts";
 import { vmNetworkAllowed, vmNetworkEvidenceOf, type VmNetworkAllowed } from "../proofs/vm-network.ts";
 import { tenantMayCreate, type TenantMayCreate } from "../proofs/tenant-may-create.ts";
 import { tenantDeletedVm, tenantOwnsMesh, tenantOwnsSnapshot, tenantOwnsVm, visitOwnedVms, type TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
-import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest } from "../upstream/client.ts";
+import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_PAST_DEADLINE, CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest } from "../upstream/client.ts";
 import { ORPHAN_MIN_AGE_MS } from "../upstream/orphan-sweep.ts";
 import { audited, auditableVmId, dependencyDown, withCaller, withOwnedVm } from "./common.ts";
 import { meshEnabledFor } from "./mesh.ts";
@@ -91,6 +91,11 @@ const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | Quot
   // The provider create queue had no slot within the create's budget (limits/create-admission.ts): nothing was sent,
   // and the same key's retry is welcome. Named, so the platform's line says why instead of "(no response)".
   if (error.operation === CREATE_QUEUE_FULL) return unavailable(`vm-provider.${CREATE_QUEUE_FULL}`);
+  // The create's own deadline (x-cmux-create-deadline, less the margin) has passed: nothing was sent, and no retry under
+  // that deadline can finish. Its own name, so the platform fails the create at once instead of retrying it
+  // (cmux-platform vmapi/CloudProvider.ts createPastDeadline). Still a 503: a platform from before the name retries it
+  // as it did createQueueFull.
+  if (error.operation === CREATE_PAST_DEADLINE) return unavailable(`vm-provider.${CREATE_PAST_DEADLINE}`);
   // The VM this key's create took over had none of its TLS edge rule and was deleted (upstream/live-create.ts
   // CREATE_EDGE_RULE_MISSING). Named, so the platform sends the create once more under a fresh key, never this one.
   if (error.operation === CREATE_EDGE_RULE_MISSING) return unavailable(`vm-provider.${CREATE_EDGE_RULE_MISSING}`);
@@ -266,7 +271,8 @@ const FAILED_DEPENDENCY = /\(([A-Za-z][A-Za-z0-9._-]{0,63})(?: \((?:HTTP (\d{3})
  * Why a sent create failed, numbers and fixed tokens only: `failStatus` the provider's HTTP status ("none": no answer),
  * `failKind` its classification (capacity_overloaded), `createCut` given up unanswered at CREATE_SEND_TIMEOUT_MS, and
  * `send` what the provider answered the POST (live-http.ts CallTrail: first status and ms, a cut's timeout or network
- * error, a 202's polls). A recovered create keeps the failure it recovered from.
+ * error, a 202's polls). A recovered create keeps the failure it recovered from. `growStartReads`: the reads a VM found
+ * at its slug took to stop "starting" before its disk grow (live-create.ts grow).
  * A failed create also names the step that failed: `failedStep` (createSendUncertain, createQueueFull, createVm, ...)
  * and `failedStatus`, including a failure before any provider call.
  */
@@ -290,6 +296,7 @@ const vmCreateLine = (phases: TimedPhases, request: { readonly ok: boolean; read
   ...("failStatus" in phases ? { failStatus: phases["failStatus"], ...(phases["failKind"] === undefined ? {} : { failKind: phases["failKind"] }), createCut: phases["createCut"] ?? false } : {}),
   recoverAfterMs: phases["recoverAfterMs"] ?? null,
   resizeMs: phases["resizeMs"] ?? null,
+  ...("growStartReads" in phases ? { growStartReads: phases["growStartReads"] } : {}),
   recordMs: phases["recordMs"] ?? null,
   ...("recordConflict" in phases ? { recordConflict: phases["recordConflict"] } : {}),
   meshAtCreate: request.meshId !== null,
@@ -614,7 +621,7 @@ const createDeadlineOf = (raw: string | undefined): number | undefined =>
   raw !== undefined && /^[0-9]{13}$/u.test(raw.trim()) ? Number(raw.trim()) : undefined;
 
 const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined, background = false, deadlineAt?: number) =>
-  withCaller("vm:write", "write", (caller, scope) =>
+  withCaller("vm:write", "create", (caller, scope) =>
     Effect.flatMap(Clock.currentTimeMillis, (entered) =>
     Effect.gen(function* () {
       const principal = caller.value;
@@ -780,7 +787,7 @@ const FORK_INCOMPLETE_MESSAGE =
  *   leaves it to expire.
  */
 const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string | undefined) =>
-  withCaller("vm:write", "write", (caller, scope) =>
+  withCaller("vm:write", "create", (caller, scope) =>
     Effect.gen(function* () {
       const parsedSource = parseVmId(rawVmId);
       if (Option.isNone(parsedSource)) return yield* Effect.fail(vmNotFound());
