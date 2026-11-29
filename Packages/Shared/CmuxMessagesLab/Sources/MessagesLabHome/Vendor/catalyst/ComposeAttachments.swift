@@ -72,6 +72,23 @@ final class ComposeAttachmentStrip {
         a.kind == "image" && (a.width ?? 0) > 0 && (a.height ?? 0) > 0 && a.asset != nil
     }
 
+    /// cmux: a dropped video shows its poster frame in the message box, with a play badge, not a
+    /// "QuickTime movie" file pill (user 2026-11-29: a dropped 30 s screen recording should just
+    /// show). Flag `home.composer.videoPosterChips` (default on; false: the file pill as before).
+    static var videoPosterChips: Bool {
+        UserDefaults.standard.object(forKey: "home.composer.videoPosterChips") as? Bool ?? true
+    }
+
+    /// A video with its poster and display size, shown as a picture (`videoPosterChips`).
+    static func isVideoPoster(_ a: Attachment) -> Bool {
+        a.kind == "video" && (a.width ?? 0) > 0 && (a.height ?? 0) > 0 && a.poster != nil && videoPosterChips
+    }
+
+    /// The file a picture tile shows: an image's own asset, a video's poster; nil for a file pill.
+    static func pictureAsset(_ a: Attachment) -> String? {
+        isImage(a) ? a.asset : isVideoPoster(a) ? a.poster : nil
+    }
+
     /// Tiles (field coordinates, top-left of the field) and the strip height
     /// (what the field grows by).
     static func layout(_ atts: [Attachment], width: CGFloat, scale: CGFloat) -> (tiles: [Tile], height: CGFloat) {
@@ -81,7 +98,7 @@ final class ComposeAttachmentStrip {
         var x = left, y = top, rowH: CGFloat = 0
         for a in atts {
             var size = CGSize(width: fileWidth, height: fileHeight)
-            if isImage(a) {
+            if pictureAsset(a) != nil {
                 let w = CGFloat(a.width ?? 1) / scale, h = CGFloat(a.height ?? 1) / scale
                 let k = min(1, boxWidth / w, imageMaxHeight / h)    // aspect-fit, never upscaled
                 size = CGSize(width: max(1, w * k), height: max(1, h * k))
@@ -89,7 +106,7 @@ final class ComposeAttachmentStrip {
             size.width = min(size.width, right - left)
             if x > left, x + size.width > right { x = left; y += rowH + gap; rowH = 0 }
             let r = CGRect(x: x, y: y, width: size.width, height: size.height).integralToScale(scale)
-            tiles.append(Tile(id: a.id, rect: r, image: isImage(a)))
+            tiles.append(Tile(id: a.id, rect: r, image: pictureAsset(a) != nil))
             x = r.maxX + gap
             rowH = max(rowH, r.height)
         }
@@ -221,7 +238,7 @@ final class ComposeAttachmentStrip {
     // MARK: Thumbnails (ImageIO, off main)
 
     private func loadThumbnail(_ a: Attachment, into l: CALayer, pixels: CGSize) {
-        guard let asset = a.asset else { return }
+        guard let asset = Self.pictureAsset(a) else { return }
         let maxPx = CrashGuard.int(ceil(max(pixels.width, pixels.height))) // no trap on NaN
         let key = "\(asset)#\(maxPx)"
         if let img = thumbs[key] { l.contents = img; return }

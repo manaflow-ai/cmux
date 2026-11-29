@@ -326,7 +326,7 @@ enum AttachmentMedia {
 
 #if canImport(AVFoundation)
 
-    struct Movie {
+    struct Movie: @unchecked Sendable { // the poster CGImage is immutable
         var width: Int?
         var height: Int?
         var durationMs: Int?
@@ -358,7 +358,7 @@ enum AttachmentMedia {
     }
 
 #else
-    struct Movie {
+    struct Movie: Sendable {
         var width: Int?
         var height: Int?
         var durationMs: Int?
@@ -439,8 +439,15 @@ enum AttachmentMedia {
                 return try await prepare(fileURL: clean, root: root, name: name, keepLocation: true)
             }
         }
+        // A movie's size, duration and poster are read from the source while its bytes are hashed
+        // into the cache, not after: the chip waits for the longer of the two, not their sum
+        // (a dropped 30 s screen recording, user 2026-11-29).
+        let readsMovie = mime.hasPrefix("video/") || mime.hasPrefix("audio/")
+        async let early = movieFacts(readsMovie ? fileURL : nil)
         let (hash, cached, byteCount) = try ingest(fileURL: fileURL, root: root)
-        return try await describe(cached: cached, hash: hash, byteCount: byteCount, name: name, mimeType: mime, root: root)
+        let movie = await early
+        return try await describe(cached: cached, hash: hash, byteCount: byteCount, name: name, mimeType: mime, root: root,
+                                  movie: movie)
     }
 
     /// Types whose location lives in movie metadata: video, and M4A audio
@@ -957,8 +964,15 @@ enum AttachmentMedia {
 
     /// Media facts are best effort: a file whose media cannot be read still
     /// sends, without a size, duration or poster.
+    /// A movie's facts, best effort (nil: none asked or unreadable).
+    private static func movieFacts(_ url: URL?) async -> Movie? {
+        guard let url else { return nil }
+        return try? await inspectMovie(url)
+    }
+
+    /// `movie`: the movie facts already read (from the source, beside the hash); nil reads them from `cached`.
     private static func describe(cached: URL, hash: String, byteCount: Int, name: String, mimeType: String,
-                                 root: URL) async throws -> LocalAttachment {
+                                 root: URL, movie early: Movie? = nil) async throws -> LocalAttachment {
         var ref = AttachmentRef(hash: hash, name: name, mimeType: mimeType, byteCount: byteCount)
         var posterURL: URL?
         var previewURL: URL?
@@ -970,7 +984,8 @@ enum AttachmentMedia {
                 ref.preview = AttachmentDerivedImage(hash: previewHash, mimeType: "image/jpeg", byteCount: preview.count)
                 previewURL = url
             }
-        } else if mimeType.hasPrefix("video/") || mimeType.hasPrefix("audio/"), let movie = try? await inspectMovie(cached) {
+        } else if mimeType.hasPrefix("video/") || mimeType.hasPrefix("audio/"),
+                  let movie = early ?? (try? await inspectMovie(cached)) {
             ref.width = movie.width
             ref.height = movie.height
             ref.durationMs = movie.durationMs
