@@ -7265,8 +7265,12 @@ a.cv-sha:focus-visible {
     animation: cv-recap-bead var(--agent-motion-move, 180ms) var(--agent-ease-out, ease-out) 0s both;
     transform-origin: 50% 0;
   }
+  /* Backwards, not both: every message row has one, so with `both` every prompt and reply ever drawn
+     kept a finished opacity animation in effect (114 in one composer-typing L1 run), each resolved
+     again on every style pass while a reply streams, which held WebKit's typed key behind the stream.
+     The fade ends at opacity 1, the row's own rest, so nothing on screen changes. */
   .acpmux-row__message-presentation {
-    animation: cv-message-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) both;
+    animation: cv-message-enter var(--agent-motion-arrive, 80ms) var(--agent-ease-out, ease-out) backwards;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -7274,7 +7278,7 @@ a.cv-sha:focus-visible {
   .acpmux-row--enter,
   /* An arriving prompt or reply (acpmux-row--message-enter) fades too, with no reveal or rise. */
   .acpmux-row--message-enter .acpmux-row__message-presentation {
-    animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) both;
+    animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) backwards;
   }
   /* A sent prompt, its pictures and the thinking row that came with it are in place at once, never
      the ordinary fade (Leo 2026-11-11: "that slow settle animation is just so bad. Like, just do
@@ -7356,11 +7360,11 @@ a.cv-sha:focus-visible {
      being sent takes the send's clock; a picture drawn again in an older prompt fades on the
      ordinary one. */
   .cv-user .cv-enter {
-    animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) both;
+    animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) backwards;
   }
   .acpmux-user.acpmux-row--message-enter .cv-user .cv-enter {
     animation: cv-enter-fade var(--agent-motion-send-fade, var(--agent-motion-send, 180ms)) var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1))
-      both;
+      backwards;
   }
   /* Backwards fill only: the clip is the entrance's, and once it ends the bubble draws unclipped. */
   .acpmux-user.acpmux-row--message-enter .cv-user__bubble {
@@ -7370,7 +7374,7 @@ a.cv-sha:focus-visible {
   /* The text comes in a beat behind the bubble's edge, so no letter shows cut at the edge. */
   .acpmux-user.acpmux-row--message-enter .cv-user__bubble > * {
     animation: cv-message-enter calc(var(--agent-motion-send-fade, var(--agent-motion-send, 180ms)) * 0.7)
-      var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--agent-motion-send, 180ms) * 0.3) both;
+      var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--agent-motion-send, 180ms) * 0.3) backwards;
   }
   [data-send-entrance="grow"] .acpmux-user.acpmux-row--message-enter .cv-user__bubble {
     transform-origin: right bottom;
@@ -7541,7 +7545,7 @@ a.cv-sha:focus-visible {
 }
 /* Opacity only, so it runs under Reduce Motion too (desktop.css exempts it). */
 .cv-code-handoff.is-fading .cv-code-handoff__real {
-  animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) both;
+  animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) backwards;
 }
 
 /* R104: the newest revealed characters fade in (RevealedMarkdown); opacity only, on the
