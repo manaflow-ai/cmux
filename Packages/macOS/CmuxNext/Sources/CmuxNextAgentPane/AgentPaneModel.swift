@@ -375,6 +375,10 @@ public final class AgentPaneModel {
     /// A `#turn-<turnId>` link's turn the page has not been handed yet; the
     /// next handshake carries it (`revealTurn`) and clears it.
     @ObservationIgnored public var pendingRevealTurn: String?
+    /// The subagent this tab's page shows, with its chat (``AgentPaneShownSubagent``): every fresh page
+    /// of the tab gets it (`subagentPane`), so a page built again while it shows (a crash, a reload)
+    /// never comes back as the chat. ``pendingRevealTurn`` is one page's.
+    @ObservationIgnored public var shownSubagent: AgentPaneShownSubagent?
     /// What this chat's last page held when it let go (hibernation); the next handshake
     /// carries it (`wake`) and clears it.
     @ObservationIgnored public var pendingWake: AgentPaneWakeState?
