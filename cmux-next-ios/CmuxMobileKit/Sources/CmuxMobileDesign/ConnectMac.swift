@@ -50,7 +50,7 @@ public struct ConnectMacSteps: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .buttonStyle(.cmuxPressFill)
+                .buttonStyle(.borderless)
                 .font(theme.type.rowSubtitle.weight(.semibold))
                 .foregroundStyle(theme.colors.accent.color)
                 .accessibilityIdentifier("connect-mac.account")
