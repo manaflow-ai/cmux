@@ -1,5 +1,4 @@
 import CmuxMobileArtifacts
-import CmuxMobileDesign
 import CmuxMobileTransport
 import Foundation
 
@@ -56,16 +55,13 @@ public enum TerminalSessionChoice {
         mockDataEnabled: Bool,
         reviewDemo: Bool = false,
         macName: String?,
-        programName: String,
-        defaults: UserDefaults = .standard
+        programName: String
     ) -> any TerminalSession {
         if let live {
             #if os(iOS)
-            // Both phone re-wrap and a Mac resize require an explicit setting.
-            let projects = TerminalProjectingSession.isEnabled(for: live.programName, defaults: defaults)
-            let fits = TerminalFitToPhoneMemory(defaults: defaults).fitToPhone(for: live.programName)
-            live.setPreservesHostGrid(!fits && !projects)
-            if projects { return TerminalProjectingSession(inner: live) }
+            // The phone re-wraps the Mac's terminal at its own width; the Mac
+            // keeps its size (Fit to Phone, per program or in Settings → Terminal, resizes it).
+            if TerminalProjectingSession.isEnabled(for: live.programName) { return TerminalProjectingSession(inner: live) }
             #endif
             return live
         }
@@ -81,11 +77,6 @@ public enum TerminalSessionChoice {
             // grid zoom bench's live cards, with CMUX_MOBILE_MOCK_TABS).
             if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_TERMINAL_STREAM"] == "1" {
                 return FakeCodexSession(prefill: 2_000, endless: true)
-            }
-            // `-CmuxMobileColdFrameDemo`: a tab that never attaches, over its cached frame
-            // (`TerminalColdFrameDemo`, PaneLayersUITests).
-            if ProcessInfo.processInfo.arguments.contains("-CmuxMobileColdFrameDemo") {
-                return PendingTerminalSession(macName: macName, programName: programName)
             }
             // `-cmux-mobile-term-no-intro`: the prompt at once, no scripted commands (LaunchTTIUITests types into it).
             let intro = !ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-no-intro")

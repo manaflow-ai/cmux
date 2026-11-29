@@ -203,8 +203,11 @@ final class FocusEffectApplier: FocusEffectApplying {
             // Another Chromium page took the keys, or a click returned them to this window while
             // the selected page stayed recorded: ask again so typing reaches the selected page.
             // Its own child window taking the keys ends the ask; hidden pages keep it for later.
+            // Only a click (CMUX-655): this window being key for another reason (activation, an
+            // accessibility raise, the palette) is no ask, or every re-apply takes the keys away.
             if pageFocus.page === page {
-                if anotherPageWindowIsKey(than: page, in: window) || controller.services.keyWindowSource() === window { pageFocus.refocus(page) }
+                if anotherPageWindowIsKey(than: page, in: window) { pageFocus.refocus(page, afterClick: false) }
+                else if controller.services.keyWindowSource() === window { pageFocus.refocus(page) }
                 return
             }
             // One key change (#24913): the old page blurs without this window taking the keys
@@ -436,6 +439,8 @@ final class FocusEffectApplier: FocusEffectApplying {
 
     /// The CEF page this window focused, for `debug.focus`.
     var focusedChildWindowPageID: String? { (pageFocus.page as? any BrowserTab)?.id.rawValue }
+    /// Tests: a click into this window returned the keys while the page stayed focused.
+    func noteOwnerClickReturnedKeys() { pageFocus.noteClickReturnedKeys() }
 
     /// The tab whose docked DevTools this window focused, for `debug.focus`.
     var focusedDevToolsTabID: String? { (focusedDevTools as? any BrowserTab)?.id.rawValue }
