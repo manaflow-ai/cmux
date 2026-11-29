@@ -68,6 +68,11 @@ import Testing
             try? await Task.sleep(for: .milliseconds(50))
             image = try? await window.screenshotImage()
         }
+        if image == nil, let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
+            // A fleet Mac without screen-capture access: the views drawn offscreen, as the viewer gallery captures them.
+            root.cacheDisplay(in: root.bounds, to: rep)
+            image = rep.cgImage
+        }
         window.close()
         let captured = try #require(image)
         #expect(!captured.isFullyTransparent)
