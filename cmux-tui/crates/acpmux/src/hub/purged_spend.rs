@@ -8,7 +8,8 @@
 //! (a Haiku call every five minutes per rule), and none of them was ever seen.
 //!
 //! The line is counts, not content: the chat's id, name, harness, model, tags, folder, when it
-//! was made and purged, and its tokens and cache reads by model in each UTC hour of its last day
+//! was made and purged, and its tokens (cache reads included) and cache reads by model in each
+//! UTC hour of its last day
 //! (`usage_stats::Tracker::hours`), read to the transcript's end first. `knownSince` says from
 //! when those counts are whole: an hour that starts before it is lower than the truth, and `hours`
 //! is null when nothing could be read (no transcript found, or the usage pass did not free up
