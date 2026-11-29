@@ -113,6 +113,7 @@ pub mod cwd_pin;
 pub mod daemon;
 pub(crate) mod daemon_parts;
 pub(crate) mod daemon_pause;
+pub(crate) mod pause_quiet;
 pub mod daemon_priority;
 pub mod daemon_skew;
 mod dead_temps;
