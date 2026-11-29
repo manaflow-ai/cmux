@@ -27,7 +27,6 @@
 {"file":"agent-session/acpmux/chips/LinkChips.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/chips/LinkChips.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/chips/LinkHoverCard.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/chips/PullRequestCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/chips/ReplyImage.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/chips/ReplyImage.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/chips/ReplyMedia.tsx","kind":"raw-button","count":7}
@@ -112,8 +111,8 @@
 {"file":"agent-session/acpmux/conversation/InboxNoticeCard.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/conversation/IncomingMessageCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/IncomingMessageCard.tsx","kind":"title-attribute","count":2}
-{"file":"agent-session/acpmux/conversation/inlineMarkdown.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/InlineImage.tsx","kind":"title-attribute","count":1}
+{"file":"agent-session/acpmux/conversation/inlineMarkdown.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/InlinePreview.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/InlinePreview.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/conversation/InlinePromptContent.tsx","kind":"raw-button","count":1}

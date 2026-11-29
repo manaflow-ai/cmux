@@ -50,7 +50,7 @@ await requireBrowserLane("agent-pane-scroll-render-count.test.ts", async () => {
   });
 
   /// Two frames and a task after them: whatever the event scheduled has committed.
-  const settle = (page: Page) =>
+  const settle = (page: Page, ms = 0) =>
     page.evaluate(
       (ms) =>
         new Promise<void>((resolve) =>
@@ -66,6 +66,7 @@ await requireBrowserLane("agent-pane-scroll-render-count.test.ts", async () => {
             ms,
           ),
         ),
+      ms,
     );
   /// Settles until the scroller's offset holds still across a settle: the scroll and what it caused are done.
   const settleScroll = async (page: Page) => {
@@ -93,15 +94,10 @@ await requireBrowserLane("agent-pane-scroll-render-count.test.ts", async () => {
     )) as Record<string, unknown>;
     expect(seeded.error).toBeUndefined();
     await page.locator(PROMPT).first().waitFor({ timeout: 20_000 });
-    // The open's read-ahead and fonts land first, as the bench does.
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
-    // fixed-wait: the read-ahead has no event to wait on; the bench waits the same 1.5 s before it measures.
-    await page.waitForTimeout(1500);
-    await settle(page);
+    await settle(page, 1500); // fixed-wait: the open's read-ahead and fonts land first, as the bench does.
 
     await page.locator(".acpmux-scroll").hover();
     // One step first, outside the window: the first scroll up leaves the followed end, a state change of its own.
-    const start = await page.evaluate(() => document.querySelector(".acpmux-scroll")!.scrollTop);
     await page.mouse.wheel(0, -40);
     await settleScroll(page);
     const before = await page.evaluate(() => document.querySelector(".acpmux-scroll")!.scrollTop);
