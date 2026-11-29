@@ -6740,7 +6740,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         });
     // The client-session mint needs only the machine's id: start it now so it runs beside the wait for running, not
     // inside the agent's start (run 46146598393: start 4275 ms, 875 of it on the guest, the rest the exec route).
-    const direct = cmux ? null : directExec(api, created.id, J);
+    // Made with --cmux too: the timed path (the agent's start and the first-text observer) takes it, below. Before,
+    // --cmux left it null, so every prod exec spawned the CLI, which mints a fresh client session per call
+    // (cloud_client_session.rs): run 46183157104's start took 4549 ms with 281 of it on the guest.
+    const direct = directExec(api, created.id, J);
     // Not awaited: a first exec that comes before it ends shares this same mint (directExec's minting promise).
     void direct?.premint().then((ms) => {
       if (ms !== null) J.firstText.route("premint_client_session", ms);
@@ -6750,7 +6753,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       J.firstText.mark("running");
       return { value: m, detail: `host ${m.host}, daemon ${m.image?.daemon_version ?? "?"}` };
     });
-    const exec = namesUnavailableFirstExec(cmux ? cliExec(cmux, api, created.id) : direct!);
+    const exec = namesUnavailableFirstExec(cmux ? cliExec(cmux, api, created.id) : direct);
+    // The agent's start and the first-text observer: one session minted beside the wait for running and kept, not a
+    // CLI process and a mint per call. No person's first send pays the exec route, so the window that times it
+    // carries as little of it as the journey can. Every other exec still drives the real CLI.
+    const firstTextExec = cmux ? namesUnavailableFirstExec(direct) : exec;
     machineExec = exec;
     if (wakeEchoN > 0) {
       const row = async (timeoutMs = 30_000) => (await api.read("cloud.machine.get", { machine: created.id }, timeoutMs).catch(() => null)) as Record<string, any> | null;
@@ -7613,7 +7620,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         J.skip("reply", "reserved home start did not produce a session");
         await recordReservedMarker();
       } else {
-        firstTextObserver = observeFirstText(exec, session, chatBudget, J.firstText, (s) => J.record(s));
+        firstTextObserver = observeFirstText(firstTextExec, session, chatBudget, J.firstText, (s) => J.record(s));
         try {
           // The stub's turn reads a file in the chat's own folder (journeyReadTurnScript): the chat runs under policy
           // `ask`, where a shell call waits for the person.
@@ -7704,13 +7711,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // is still recorded, with its guest ms; a record that is not owner yet falls back to ownerKindStep's wait.
       const kindNeeded = Boolean(provider && !team && !gatewayAny);
       const startExec = (command: string) => kindNeeded
-        ? startAfterOwnerKind(exec, command, 120_000, ownerKindStep, (ms) => J.record({ step: "machine kind owner", status: "pass", ms: ms ?? 0, detail: `/etc/cmux/vm-kind reads owner (read in the start's exec${ms === null ? "" : `, ${ms} ms on the guest`})` }))
-        : exec(guestTimed(command), 120_000);
+        ? startAfterOwnerKind(firstTextExec, command, 120_000, ownerKindStep, (ms) => J.record({ step: "machine kind owner", status: "pass", ms: ms ?? 0, detail: `/etc/cmux/vm-kind reads owner (read in the start's exec${ms === null ? "" : `, ${ms} ms on the guest`})` }))
+        : firstTextExec(guestTimed(command), 120_000);
       J.firstText.mark("session_start");
       // The observer follows the session by its name from before the start, as the app subscribes before it sends:
       // started after the start's exec returned, its own trip to the machine fell after the text it waited for (run
       // 46118391947: the guest saw text 6,139 ms into the turn, the runner 8,575 ms after sent).
-      firstTextObserver = observeFirstText(exec, session, chatBudget, J.firstText, (s) => J.record(s));
+      firstTextObserver = observeFirstText(firstTextExec, session, chatBudget, J.firstText, (s) => J.record(s));
       let promptedWithStart = false;
       // A start that failed leaves no session to follow: the run ends without waiting out the observer's budget (the
       // observer catches its own errors, and the observer gives up on a session that never appears).

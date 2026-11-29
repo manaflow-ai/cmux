@@ -234,6 +234,7 @@ import { type OlderReserve, olderReserve } from "./conversation/olderReserve";
 import { floorEnd, type HeldRoom, roomUnder } from "./conversation/roomUnder";
 import { type ChatOpen, type ChatRows, drawnKey, happenedAfterOpen, openChat } from "./conversation/openBreakpoint";
 import { hasPromptTops, keepPromptTops, knownPromptTop } from "./conversation/transcriptHeights";
+import { pageDrawn } from "../../pages/shared/drawnAway";
 import { holdWebSwap } from "../../pages/shared/webSwap";
 import { playChatSwitch, type ChatSwitchPlay } from "./chatSwitch";
 import { chatSwitchMotion } from "./chatSwitch.experiment";
@@ -2351,6 +2352,10 @@ function TranscriptView({
   // the rows mount at the same offset in the `visibilitychange` that shows the page, inside
   // `flushSync`, so the placement pass and the rows' measures run before its first frame paints: the
   // view comes back where the reader left it (`anchorNow` still reads that place throughout).
+  // Only a page the engine stopped drawing lets go: one the host keeps drawn out of sight (a chat tab
+  // the pane stopped showing, AgentPageDrawnParking.swift) reads "hidden" too, and letting go there drew
+  // an empty transcript under the composer that the switch back showed before the rows came back
+  // (https://github.com/manaflow-ai/cmux/issues/66573).
   // The release waits one task: the page's own hide work (the chat copy written on hide,
   // chatSnapshot/live.ts) reads the rows first. A row the reader focused, or text selected in the
   // transcript, keeps the rows mounted: letting go of them would lose that focus or selection.
@@ -2377,14 +2382,16 @@ function TranscriptView({
     const changed = () => {
       clearTimeout(timer);
       timer = undefined;
-      if (doc.visibilityState !== "hidden") {
+      // Hidden to the reader but still drawn (a chat tab parked drawn, ../../pages/shared/drawnAway.ts):
+      // the rows stay, since the pane shows what the page last drew the moment it takes the tab back.
+      if (pageDrawn(doc)) {
         if (rowsReleasedRef.current) set(false);
         return;
       }
       timer = setTimeout(() => {
         timer = undefined;
         const scroller = ref.current;
-        if (doc.visibilityState !== "hidden" || !scroller || rowsReleasedRef.current) return;
+        if (pageDrawn(doc) || !scroller || rowsReleasedRef.current) return;
         const active = doc.activeElement;
         if (active && active !== scroller && scroller.contains(active)) return;
         const selection = doc.getSelection();
