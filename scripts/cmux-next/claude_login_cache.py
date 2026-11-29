@@ -78,14 +78,34 @@ def remove(cli: str, env: dict, entry: str, timeout: int = 30) -> tuple[int, str
         return 124, f"timed out after {timeout}s"
 
 
-def connect(cli: str, env: dict, token: str, label: str, timeout: int = 60) -> tuple[int, str, dict | None]:
+# A just-launched app answers `cloud list-machines` before its acpmux daemon listens, and a connect verb never
+# starts that daemon: the published NIGHTLY's first connect found no daemon at ~/.acpmux/acpmux.sock (tagged run
+# 46214019386, proof-prod, 11-29). Ask again while the answer is that one refusal, up to this long.
+DAEMON_WAIT_S = 90
+NO_DAEMON = "cloud_connect.no_daemon"
+
+
+def connect(cli: str, env: dict, token: str, label: str, timeout: int = 60,
+            daemon_wait: float = DAEMON_WAIT_S, sleep=time.sleep, clock=time.monotonic) -> tuple[int, str, dict | None]:
     """`cmux cloud connect claude --token-stdin --json`: (exit code, stderr, {"id", "account"} to remove later
-    or None). The answer names only the Keychain reference, never the token."""
-    try:
-        done = subprocess.run([cli, "cloud", "connect", "claude", "--token-stdin", "--label", label, "--json"],
-                              env=env, input=token, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout}s", None
+    or None). The answer names only the Keychain reference, never the token. A `cloud_connect.no_daemon`
+    refusal is asked again every 3 s for `daemon_wait` seconds (the app's daemon still starting); its
+    stderr then says how long it waited."""
+    deadline = clock() + daemon_wait
+    waited = 0
+    while True:
+        try:
+            done = subprocess.run([cli, "cloud", "connect", "claude", "--token-stdin", "--label", label, "--json"],
+                                  env=env, input=token, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return 124, f"timed out after {timeout}s", None
+        if done.returncode == 0 or NO_DAEMON not in (done.stderr or "") or clock() >= deadline:
+            break
+        waited += 1
+        sleep(3)
+    if done.returncode != 0 and waited:
+        done = subprocess.CompletedProcess(done.args, done.returncode, done.stdout,
+                                           f"{done.stderr.rstrip()} (asked {waited + 1} times over {daemon_wait:.0f}s)")
     added = None
     if done.returncode == 0:
         try:

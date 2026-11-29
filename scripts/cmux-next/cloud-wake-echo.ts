@@ -71,6 +71,13 @@ export type WakeCycle = {
   start_attempts?: StartAttempt[];
 };
 
+/**
+ * The runner's clock: epoch ms that only move forward (performance.timeOrigin + performance.now()), so an NTP step or
+ * slew on the runner during a cycle cannot shift wake_at against the answer, the first exec or the offset samples.
+ * Date.now() is the wall clock, which can step backwards: every runner-side mark in a cycle comes from here instead.
+ */
+export const runnerNow = (): number => performance.timeOrigin + performance.now();
+
 /** Phases from marks already on the runner clock, as ms after wake_at (null: not marked). */
 export function phasesOf(m: WakeCycle["marks_ms"]): { phases: Partial<Record<Phase, number>>; warnings: string[] } {
   const phases: Partial<Record<Phase, number>> = {};
@@ -366,9 +373,9 @@ export function wakeEchoMarkdown(cycles: WakeCycle[], meta: Record<string, unkno
 export async function clockOffset(exec: Exec, n = 4): Promise<{ offset: number; rtt: number } | null> {
   let best: { offset: number; rtt: number } | null = null;
   for (let k = 0; k < n; k++) {
-    const t0 = Date.now();
+    const t0 = runnerNow();
     const r = await exec("date +%s%3N", 30_000).catch(() => null);
-    const t1 = Date.now();
+    const t1 = runnerNow();
     const g = r && /^\d{13}$/m.exec(r.stdout)?.[0];
     if (!g) continue;
     const s = { offset: Number(g) - (t0 + t1) / 2, rtt: t1 - t0 };
@@ -410,7 +417,7 @@ export async function pauseWithReconciliation(
   status: () => Promise<string>,
   startedAt: number,
   deadlineMs: number,
-  now: () => number = Date.now,
+  now: () => number = runnerNow,
   wait: (ms: number) => Promise<void> = sleepMs,
 ): Promise<{ pausedMs: number; warnings?: string[] }> {
   const answer = await request();
@@ -469,7 +476,7 @@ export async function startWithRetry(
   status: () => Promise<string>,
   deadlineMs: number,
   sleep: (ms: number) => Promise<void>,
-  now: () => number = Date.now,
+  now: () => number = runnerNow,
 ): Promise<string[]> {
   const notes: string[] = [];
   const t0 = now();
@@ -496,19 +503,19 @@ export async function startWithRetry(
 
 /** Runs an exec until it answers (the guest can be unreachable for a moment after the machine reads running). */
 async function execAnswered(d: WakeEchoDeps, command: string, deadlineMs: number, sleep: (ms: number) => Promise<void>) {
-  const end = Date.now() + deadlineMs;
+  const end = runnerNow() + deadlineMs;
   for (;;) {
     try {
       return await d.exec(command, 60_000);
     } catch (e) {
-      if (Date.now() >= end) throw e;
+      if (runnerNow() >= end) throw e;
       await sleep(1_000);
     }
   }
 }
 
 /** Polls the machine's status until it reads running or paused (out of pausing, starting, ...), by a deadline. */
-export async function settle(status: (timeoutMs?: number) => Promise<string>, deadlineMs: number, sleep: (ms: number) => Promise<void>, now: () => number = Date.now): Promise<string> {
+export async function settle(status: (timeoutMs?: number) => Promise<string>, deadlineMs: number, sleep: (ms: number) => Promise<void>, now: () => number = runnerNow): Promise<string> {
   const end = now() + deadlineMs;
   let last = "unread";
   for (;;) {
@@ -557,9 +564,9 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
         c.warnings.push(...(pause.warnings ?? []));
       }
       await sleep(d.holdMs);
-      const wakeAt = Date.now();
+      const wakeAt = runnerNow();
       const retries = await d.wake((attempt) => (c.start_attempts ??= []).push(attempt));
-      c.answered_ms = Date.now() - wakeAt;
+      c.answered_ms = Math.round(runnerNow() - wakeAt);
       if (retries && retries.length) { c.start_retries = retries; c.warnings.push(`start retried: ${retries.join("; ")}`); }
       // Read the result back: exec polls (the guest may not answer yet) until the probe's file is there.
       const end = wakeAt + 150_000;
@@ -567,19 +574,19 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
       let heldChecked = false;
       for (;;) {
         const r = await d.exec(`cat ${WAKE_DIR}/result.${i}.json 2>/dev/null; echo; echo "@@done"`, 20_000).catch(() => null);
-        if (r && c.first_exec_ms === null) c.first_exec_ms = Date.now() - wakeAt;
-        if (r && r.stdout.includes("{")) { out = r.stdout; c.read_ms = Date.now() - wakeAt; break; }
+        if (r && c.first_exec_ms === null) c.first_exec_ms = Math.round(runnerNow() - wakeAt);
+        if (r && r.stdout.includes("{")) { out = r.stdout; c.read_ms = Math.round(runnerNow() - wakeAt); break; }
         // The guest answers but no result yet: once it has run 15 s (a 50 ms tick logs any gap at once), a log with
         // no held gap since the arm means the guest never stopped, and waiting out the 150 s finds nothing more.
-        if (r && !heldChecked && c.first_exec_ms !== null && Date.now() - wakeAt > c.first_exec_ms + 15_000) {
+        if (r && !heldChecked && c.first_exec_ms !== null && runnerNow() - wakeAt > c.first_exec_ms + 15_000) {
           heldChecked = true;
           const gl = await d.exec(`${d.guest}tail -n 50 ${WAKE_DIR}/gaps.log 2>/dev/null; echo "@@gaps"`, 20_000).catch(() => null);
           const again = await d.exec(`cat ${WAKE_DIR}/result.${i}.json 2>/dev/null; echo`, 20_000).catch(() => null);
-          if (again && again.stdout.includes("{")) { out = again.stdout; c.read_ms = Date.now() - wakeAt; break; }
+          if (again && again.stdout.includes("{")) { out = again.stdout; c.read_ms = Math.round(runnerNow() - wakeAt); break; }
           const held = gl && gl.stdout.includes("@@gaps") ? pauseHeld(gl.stdout, armedAt, minGap, c.offset_pre_ms === null ? undefined : { offset: c.offset_pre_ms, wakeAt }) : "";
           if (held) throw new Error(`${held} (machine read paused in ${c.paused_ms ?? "?"} ms, start answered in ${c.answered_ms} ms)`);
         }
-        if (Date.now() > end) break;
+        if (runnerNow() > end) break;
         await sleep(1000);
       }
       if (!out) {
