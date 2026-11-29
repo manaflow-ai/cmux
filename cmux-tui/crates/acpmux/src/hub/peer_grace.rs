@@ -186,10 +186,18 @@ impl Hub {
             let Work::Notice(peer, ..) = &work else { continue };
             let Some(shard) = shards.get(notice_shard(peer)) else { continue };
             // A full shard holds only the notices behind it here; the other shards keep going.
+            let work = match shard.try_send(work) {
+                Ok(()) => continue,
+                Err(mpsc::error::TrySendError::Closed(_)) => break,
+                Err(mpsc::error::TrySendError::Full(work)) => work,
+            };
+            // The loop waits on this one shard: `stages.dispatchBlocked` times it.
+            let blocked = Instant::now();
             tokio::select! {
                 sent = shard.send(work) => if sent.is_err() { break },
                 _ = stop.changed() => break,
             }
+            crate::gauges::peer_notices().stages.dispatch_blocked.record(blocked.elapsed());
         }
         // The workers stop on the same signal (or on their closed queue); the last cache save
         // waits for them, so no notice lands after it.
