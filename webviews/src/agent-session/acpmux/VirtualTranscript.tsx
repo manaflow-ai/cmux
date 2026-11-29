@@ -233,7 +233,7 @@ import { editableTarget, wheelScrollsDown } from "./conversation/wheelChain";
 import { heightLeftAbove, type NewerReserve, newerReserve, rowsReplaced } from "./conversation/newerReserve";
 import { OlderAhead } from "./conversation/olderAhead";
 import { type OlderReserve, olderReserve } from "./conversation/olderReserve";
-import { floorEnd, type HeldRoom, roomUnder } from "./conversation/roomUnder";
+import { floorEnd, type HeldRoom, roomUnder, type TailBase } from "./conversation/roomUnder";
 import { type ChatOpen, type ChatRows, drawnKey, happenedAfterOpen, openChat } from "./conversation/openBreakpoint";
 import { hasPromptTops, keepPromptTops, knownPromptTop } from "./conversation/transcriptHeights";
 import { pageDrawn } from "../../pages/shared/drawnAway";
@@ -1806,6 +1806,9 @@ function TranscriptView({
   /// own height as of the last pass, which tells a pass whose rows grew.
   const foldBase = useRef(0);
   const rowsSeen = useRef(0);
+  /// The running turn's tail as the last pass drew it, and the room held for what it gave back
+  /// (conversation/roomUnder.ts `tailHoldFor`).
+  const tailBase = useRef<TailBase | undefined>(undefined);
   /// A queued prompt left the bottom stack this frame: a sent one is about to come in as the latest
   /// row; a withdrawn one (deleted from the queue) never does.
   const queueLeft = useRef(false);
@@ -4444,8 +4447,10 @@ function TranscriptView({
   // change since the room last took it). The room takes it once the rows move anyway: the next pass
   // whose rows grow (a reply streaming on, a send) gives it all (what opened) or as far as they grew
   // (what folded, whose room the rows fill), and Jump to latest or the reader's wheel past the end
-  // gives it at once (`takeRoom`, `giveTrayRoom`). A line that joins or leaves the tray, and the
-  // tray coming or going, make room as before; scrolled up the room is held anyway.
+  // gives it at once (`takeRoom`, `giveTrayRoom`). A line that joins the tray, and the tray coming,
+  // make room as before; a line that leaves on its own, and the tray going, keep their room under the
+  // last row until the rows move anyway, so a background command that ends and the next that runs move
+  // no row (issue 66758); scrolled up the room is held anyway.
   // The rows' own growth: room taken or given above them for older history is none.
   // Never over the running turn's live line, though: while it is the last row, what the reader opens
   // lies over at most half the line's rest gap, and the rows make room for the rest at once, so the
@@ -4554,6 +4559,8 @@ function TranscriptView({
       cardRest: cardRest.current,
       notice: noticeBase,
     },
+    running: working === true,
+    tailBase: tailBase.current,
   });
   const { room, lifted, lifting, lift, rowsHeight, rowsEnd, kept: readerKept } = under;
   rowsEndRef.current = rowsEnd;
@@ -6040,6 +6047,7 @@ function TranscriptView({
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs after every commit on purpose (it stores what this pass gave the room); its one setState call is guarded by the compare with noticeBase.
   useLayoutEffect(() => {
     const next = under.next.bases;
+    tailBase.current = under.next.tail;
     foldBase.current = next.tray;
     cardBase.current = next.card;
     if (following || dockSpace <= 0) {
