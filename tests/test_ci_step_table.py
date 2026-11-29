@@ -377,6 +377,10 @@ class NightlyGateTest(unittest.TestCase):
                 (["Packages/macOS/CmuxNext/Sources/A.swift"], ["next-ffi-caller-ratchet", "next-state-roots"]),
                 (["cmux-tui/crates/x/src/lib.rs"], ["next-state-roots"]),
                 (["webviews/src/a.tsx"], ["next-state-roots"]),
+                # 11-29: #57226's merge left duplicate rows in the Classic ids baseline (read by check-state-roots.sh)
+                # and no landing head ran the check, since the baseline was not an input.
+                (["scripts/cmux-next/classic-ids-baseline.tsv"], ["next-state-roots"]),
+                (["scripts/cmux-next/state-roots-baseline.tsv"], ["next-state-roots"]),
                 (["cmux-tui/crates/x/include/x.h"], ["next-ffi-caller-ratchet"]),
                 ([".github/workflows/x.yml"], ["next-base-red-classifier"]),
                 (["webviews/src/a.test.tsx"], []),
