@@ -44,7 +44,6 @@ REMAINING: dict[str, int] = {
     "ci-queue-janitor.yml": 1,
     "cla-policy-guard.yml": 1,  # CI_TRUSTED_RUNNER, pinned by scripts/ci/validate-cla-policy.rb
     "cla.yml": 1,
-    "nightly.yml": 4,  # CI_NIGHTLY_NEXT_BUILD_RUNNER, CI_CLASSIC_NIGHTLY_MINI with RUNNER_POOLS
 }
 
 
