@@ -150,6 +150,25 @@ export const MENU_WEB_TINT = { light: 0.8, dark: 0.72 };
  * glass (--ds-glass-ink-secondary, design/glass-system.md rule 5). */
 const MENU_WEB_SECONDARY_INK = 0.68;
 
+/** GlassMenuMaterial.webSecondaryInk(for:), WebTheme's `--cmux-glass-ink-secondary`: the share of the text the glass
+ * secondary ink takes. It starts at the shared 68% and goes up in 0.02 steps, at most to the full text, until that ink
+ * reads 4.5:1 plus the headroom on the theme's surface (or what the text itself reads there, less 0.05). Default
+ * themes keep 68%; a soft-text theme such as Rose Pine Dawn, whose text is ~7:1, reads 3.3:1 at 68% and rises. */
+export function glassSecondaryInk(tokens: ThemeTokens): number {
+  const surface = withAlpha(tokens.surfaceBackground, 1);
+  const primary = withAlpha(tokens.textPrimary, 1);
+  const wants = Math.min(4.5 + MENU_CONTRAST_HEADROOM, contrast(primary, surface) - 0.05);
+  let share = MENU_WEB_SECONDARY_INK;
+  while (share < 1 && contrast(composited(withAlpha(primary, share), surface), surface) < wants)
+    share = Math.min(1, share + 0.02);
+  return Math.round(share * 100) / 100;
+}
+
+/** `--cmux-glass-ink-secondary` as glass.css reads it: a color-mix percentage. */
+export function glassSecondaryInkCss(tokens: ThemeTokens): string {
+  return `${Math.round(glassSecondaryInk(tokens) * 100)}%`;
+}
+
 /** GlassMenuMaterial.webClear(for:), WebTheme's `--cmux-menu-clear`: the share of what a web menu's own glass lets
  * through, beside its level tint, that the theme keeps. It starts at the native veil's, (1 − veil) / (1 − 40%), and
  * goes down in 0.02 steps, at most to the cap's 1/6, until the page's own inks read on that glass over a white and a
