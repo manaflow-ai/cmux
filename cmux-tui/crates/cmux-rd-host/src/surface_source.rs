@@ -20,7 +20,7 @@
 //! eval's phone app sends its samples there.
 
 use crate::args::Opts;
-use crate::desktop::{Desktop, FrameSource};
+use crate::desktop::FrameSource;
 use crate::fdwait::wait_readable;
 use crate::stream::SessionCfg;
 use crate::Res;

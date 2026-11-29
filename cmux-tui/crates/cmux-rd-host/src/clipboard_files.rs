@@ -107,7 +107,9 @@ fn file_name(path: &Path) -> Option<String> {
     cmux_rd_proto::clipboard::safe_file_name(name)
 }
 
-/// `file://` URLs of `paths` (percent-encoded), for `text/uri-list` and file URL strings.
+/// `file://` URLs of `paths` (percent-encoded), for `text/uri-list` (X11; the Mac writes
+/// NSURLs).
+#[cfg(any(target_os = "linux", test))]
 pub fn file_url(path: &Path) -> String {
     let mut out = String::from("file://");
     for b in path.to_string_lossy().bytes() {
