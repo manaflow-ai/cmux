@@ -208,6 +208,7 @@ pub(super) async fn create(
     let worktree = super::super::new_worktree::ensure(conn.origin, meta, &mut cwd).await?;
     let workspace_id = crate::session_env::workspace_id(meta, &env)?;
     // Who creates it (`hub/created_by.rs`), from what this connection proved.
+    let launch = if adopting { Default::default() } else { creator_launch(conn).await };
     let created_by = (!adopting).then(|| {
         hub.creator_of(crate::hub::created_by::Creator {
             person: person_asks(conn),
@@ -215,6 +216,7 @@ pub(super) async fn create(
             control: super::super::remote_guard::proven_control(conn.origin, conn.auth),
             meta,
             workspace: workspace_id.clone(),
+            launch,
         })
     });
     // The owner's own daemon starts this machine's own chat, not a remote chain

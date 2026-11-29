@@ -17,6 +17,8 @@ mod initialize;
 pub(super) use initialize::note_initialize;
 pub(crate) mod last;
 #[path = "requests/mailbox.rs"]
+mod created_by;
+use created_by::{created_by_stamp, creator_launch};
 mod mailbox;
 pub(super) mod person_stop;
 mod prompt_sender;
@@ -568,7 +570,7 @@ async fn dispatch_brief(
         }));
         super::remote_guard::mark_forwarded(conn.origin, conn.auth, &original, &mut params);
         // Its session there is this caller's (a workflow's remote activity: its owning agent).
-        crate::hub::merge_mux_meta(&mut params, created_by_stamp(hub, conn, &original));
+        crate::hub::merge_mux_meta(&mut params, created_by_stamp(hub, conn, &original).await);
         // Its chat there follows this Mac's answer to cmux's tools (`cmux_tools_answer.rs`).
         let answer = crate::hub::cmux_tools_answer::here_for(
             crate::user_settings::text().as_deref(),
@@ -965,7 +967,7 @@ async fn new_on_peer(
     // `vmBoundary`, or a dedicated agent VM of this caller's own fleet registry
     // (`hub/agent_vm.rs`).
     super::lane_parent::mark_forwarded_boundary(hub, conn, params, &peer, &mut p);
-    crate::hub::merge_mux_meta(&mut p, created_by_stamp(hub, conn, params));
+    crate::hub::merge_mux_meta(&mut p, created_by_stamp(hub, conn, params).await);
     if let Some((name, digest)) = &unattended {
         hub.unattended_preset_holds(name, digest).await?;
     }
@@ -1016,21 +1018,6 @@ pub(super) fn person_start(conn: &Conn, params: &Value) -> bool {
     matches!(conn.auth, ConnAuth::LocalSocket | ConnAuth::LocalApp)
         && super::remote_guard::control_of(conn.origin, conn.auth, params)
             == crate::hub::Control::Local
-}
-
-/// `_meta.acpmux` for a start this daemon forwards to a peer: who creates it, as this daemon
-/// decides it (`hub/created_by.rs`); the peer takes it from this link only.
-fn created_by_stamp(hub: &Hub, conn: &Conn, params: &Value) -> Value {
-    let by = hub.creator_of(crate::hub::created_by::Creator {
-        person: person_asks(conn),
-        caller: conn.caller(),
-        control: super::remote_guard::proven_control(conn.origin, conn.auth),
-        meta: mux_meta(params),
-        workspace: crate::session_env::workspace_id(mux_meta(params), &Default::default())
-            .ok()
-            .flatten(),
-    });
-    json!({crate::hub::created_by::FIELD: serde_json::to_value(by).unwrap_or_default()})
 }
 
 pub(super) async fn handle_request(

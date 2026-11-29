@@ -20,7 +20,7 @@ fn test_hub() -> Arc<Hub> {
 async fn cloud_chat(hub: &Arc<Hub>, priority: Option<&str>) -> Arc<Session> {
     hub.new_session(NewRequest {
         cwd: Some(std::env::temp_dir()),
-        created_by: Some(CreatedBy { kind: CreatorKind::Script, workspace: None, session: None }),
+        created_by: Some(CreatedBy { kind: CreatorKind::Script, ..Default::default() }),
         priority: priority.map(str::to_owned),
         ..NewRequest::default()
     })

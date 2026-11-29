@@ -1,0 +1,37 @@
+//! Who creates a session, as this daemon decides it from what a connection proved
+//! (`hub/created_by.rs`): the stamp a forwarded start carries to its peer, and the launcher a
+//! local create that no session proved came from (RFD 0220 B6).
+
+use super::*;
+
+/// `_meta.acpmux` for a start this daemon forwards to a peer: who creates it, as this daemon
+/// decides it (`hub/created_by.rs`); the peer takes it from this link only.
+pub(super) async fn created_by_stamp(hub: &Hub, conn: &Conn, params: &Value) -> Value {
+    let launch = creator_launch(conn).await;
+    let by = hub.creator_of(crate::hub::created_by::Creator {
+        person: person_asks(conn),
+        caller: conn.caller(),
+        control: super::super::remote_guard::proven_control(conn.origin, conn.auth),
+        meta: mux_meta(params),
+        workspace: crate::session_env::workspace_id(mux_meta(params), &Default::default())
+            .ok()
+            .flatten(),
+        launch,
+    });
+    json!({crate::hub::created_by::FIELD: serde_json::to_value(by).unwrap_or_default()})
+}
+
+/// Who launched a create on `conn` no session proved (`sender_program::launch`): read from its
+/// unix socket peer's process chain only for a local connection that proved no caller and is not
+/// the person; nothing for any other (`hub/created_by.rs`).
+pub(super) async fn creator_launch(conn: &Conn) -> crate::sender_program::Launch {
+    let pid = match conn.socket_peer {
+        crate::sender_harness::SocketPeer::Pid(pid)
+            if conn.origin == Origin::Local && conn.caller().is_none() && !person_asks(conn) =>
+        {
+            Some(pid)
+        }
+        _ => None,
+    };
+    crate::sender_program::launch_of(pid).await
+}

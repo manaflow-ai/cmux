@@ -688,7 +688,7 @@ pub struct StartLevel {
 
 /// Who created a session (`hub/created_by.rs`), the shape cmux-tui's
 /// `workspace.create {created_by}` takes.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct CreatedBy {
     pub kind: CreatorKind,
     /// The cmux workspace it was created from (lowercase UUID): the agent session's
@@ -698,9 +698,24 @@ pub struct CreatedBy {
     /// The acpmux session whose agent created it; only for `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// For `script`: `ssh` when the create's process chain came in over ssh (an `sshd` above
+    /// it), else absent (`sender_program::launcher`). The router's workaround ledger (RFD 0220
+    /// B6) counts bypasses per launcher by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    /// For `script`: the program that ran the create, as this machine's kernel shows it
+    /// (`sender_program::launcher`: a script's file, a plain executable, or the boundary it
+    /// started under such as `cron` or `claude`). Provenance only, never a proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launcher: Option<String>,
+    /// The machine that decided it (its short host name): this daemon's for a create here, the
+    /// forwarding daemon's for one a peer stamped, so a hub listing names where a remote row's
+    /// launcher ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum CreatorKind {
     /// This host's app, or a connection that proved it is the person.
@@ -709,6 +724,7 @@ pub enum CreatorKind {
     /// `start_session` tool.
     Agent,
     /// Any other client: a script or the CLI outside a chat.
+    #[default]
     Script,
 }
 
