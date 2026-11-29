@@ -59,6 +59,8 @@ on:
       - "web/services/upstreamError.ts"
       - "Resources/markdown-viewer/viewer-navigation.js"
       - "clients/ts/cloud/src/generated.ts"
+      # The upstream-error vocabulary the failure card reads (failureCopy.ts, #62023).
+      - "web/services/upstreamError.ts"
       - "config/vite-plus/**"
       - "schemas/sync-motion/**"
       - "schemas/agent-pane/**"
@@ -165,6 +167,7 @@ jobs:
           sparse-checkout: |
             /*
             !/*/
+            /.github/actions/cache-restore/
             /webviews/
             /scripts/
             /schemas/
@@ -545,13 +548,19 @@ jobs:
             /workers/cmux-vm/cli/
             /first-party-apps/cloud/server/
             /scripts/cmux-next/
+            # The cas-publish build sources cargo-mem-env.sh, which runs the other two.
+            /scripts/ci/cargo-mem-env.sh
+            /scripts/ci/cargo-mem-jobs.sh
+            /scripts/ci/cargo-giant-lock.sh
             /.gitmodules
 
       - uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Build cas-publish
         working-directory: cmux-tui
-        run: cargo build --locked --release -p cmux-cas --bin cas-publish
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --locked --release -p cmux-cas --bin cas-publish
 
       - name: Download the archive
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
