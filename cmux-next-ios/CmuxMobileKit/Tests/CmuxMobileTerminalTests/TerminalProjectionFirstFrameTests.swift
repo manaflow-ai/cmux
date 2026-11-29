@@ -99,7 +99,7 @@ import Testing
         session.start { page.take($0) }
         #expect(!page.grids.contains("118x69"))
         for _ in 0..<300 where !page.grids.contains("118x69") {
-            try await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(page.grids.last == "118x69")
         #expect(page.text.contains("TUI at 118x69"))
@@ -164,7 +164,7 @@ import Testing
         session.start { page.take($0) }
         #expect(!page.grids.contains("118x69"))
         for _ in 0..<300 where !page.grids.contains("118x69") {
-            try await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(page.grids.last == "118x69")
         #expect(page.text.contains("TUI at 118x69"))
