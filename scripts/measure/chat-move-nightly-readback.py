@@ -101,20 +101,27 @@ def payload(answer: dict) -> dict:
 
 
 def start_chat(cli: str, env: dict, folder: str, out: Path) -> str:
-    words = ["chat", "--on", "here", "--cwd", folder, "--name", "chat-move-readback", "--json",
-             "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
-    deadline = time.monotonic() + 180
-    last = ""
+    """Start the chat the moves read, retrying while the copy's daemon comes up.
+
+    Each try names its chat afresh: a try that timed out on our side may still have made its chat, and
+    reusing one name made every later try fail "session name is taken" (run 46226033042), so the step
+    read as a product failure. Every try's answer is kept in start.json."""
+    deadline = time.monotonic() + 300
+    tries = []
     while time.monotonic() < deadline:
-        code, answer, text = call(cli, env, words, timeout=120)
-        (out / "start.json").write_text(text + "\n")
+        name = f"chat-move-readback-{os.getpid()}-{len(tries) + 1}"
+        words = ["chat", "--on", "here", "--cwd", folder, "--name", name, "--json",
+                 "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
+        left = max(30.0, deadline - time.monotonic())
+        code, answer, text = call(cli, env, words, timeout=min(240.0, left))
+        tries.append({"name": name, "exit": code, "answer": text[-600:]})
+        (out / "start.json").write_text(json.dumps(tries, indent=1) + "\n")
         body = payload(answer)
         sid = body.get("session_id") or body.get("sessionId") or body.get("id")
         if code == 0 and sid:
             return str(sid)
-        last = text
         time.sleep(3)  # the copy's daemon may still be starting
-    raise NoChat(last[-600:])
+    raise NoChat("; ".join(f"{t['name']}: {t['answer'][-200:]}" for t in tries)[-600:])
 
 
 def read_place(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict]:
