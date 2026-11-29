@@ -550,9 +550,12 @@ class NightlyGateTest(unittest.TestCase):
         # Keep it out of their shared pool, as the other integration suites already are.
         self.assertTrue(hooks.alone)
         self.assertFalse(types.alone)
-        for step in (hooks, types):
+        # The typecheck's bound fits two whole-tree passes (the merge, then the base worktree when the merge is red)
+        # under load: at 360 s that second pass ran out with no verdict and the rerun went green (jobs 141123081239,
+        # 141217465638, 141297814681).
+        for step, bound in ((hooks, 360), (types, 900)):
             self.assertTrue(step.blocks)
-            self.assertEqual((step.job, step.tier, step.timeout), ("linux", "push", 360))
+            self.assertEqual((step.job, step.tier, step.timeout), ("linux", "push", bound))
             self.assertEqual(step.needs, ("bun", "node"))
         # The hook tests run on throwaway repositories and read only the hook's own files of the real tree, so a
         # webviews source change routes the typecheck alone (Leo, 2026-11-23: "de facto, im asking for 99% fewer
