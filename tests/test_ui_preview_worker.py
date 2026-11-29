@@ -82,8 +82,39 @@ class PlanTests(unittest.TestCase):
         for target in w.HEAVY_HOST_SOURCES:
             self.assertTrue((ROOT / w.SHELL_PACKAGE / "Sources" / target).is_dir(), target)
 
+    def test_the_view_modules_shoot_their_own_hosts_scenes(self):
+        # Goal auto-ui-preview-under-60s: the biggest needs-an-app-build misses since 13Z, each its own host.
+        src = "Packages/macOS/CmuxNext/Sources/"
+        for path, scene in [
+            (src + "CmuxNextAgentPane/AgentPaneModel.swift", "agentpane-native"),
+            (src + "CmuxNextAgentPane/AgentPaneActAsMeCard.swift", "agentpane-native"),
+            (src + "CmuxNextMacScreen/MacScreenHub.swift", "mac-screen-home"),
+            (src + "CmuxNextBrowser/CEF/CEFTab.swift", "browser-chrome"),
+            (src + "CmuxNextLayout/Geometry/LayoutGeometry.swift", "layout-columns"),
+            ("Prototypes/UiLayerHost/Sources/UiScreenHost/UiScreenHostMain.swift", "mac-screen-home"),
+        ]:
+            p = w.plan([path])
+            self.assertEqual((p["swift"], p["needs_build"]), ([scene], []), path)
+        both = w.plan([src + "CmuxNextLayout/A.swift", src + "CmuxNextBrowser/B.swift"])
+        self.assertEqual(both["swift"], ["browser-chrome", "layout-columns"])
+        self.assertEqual({w.HEAVY_SCENES[s] for s in both["swift"]}, {"cmux-ui-browser", "cmux-ui-layout"})
+
+    def test_a_module_that_draws_a_bundled_page_shows_that_page(self):
+        # AgentActivityHostView is a WKWebView over webviews/src/agent-activity: its Swift gets the page's entries.
+        f = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivitySocketSource.swift"
+        p = w.plan([f])
+        self.assertEqual((p["web"], p["needs_build"], p["swift"]), (True, [], []))
+        self.assertEqual(p["web_pages"], list(w.SWIFT_WEB_PAGES["CmuxNextAgentActivity"]))
+        self.assertEqual(p["web_page_of"], ["CmuxNextAgentActivity"])
+        self.assertEqual(w.screen_map([f]), {f: "web"})
+        self.assertNotIn("web_pages", w.plan(["webviews/src/App.tsx"]))
+        for pages in w.SWIFT_WEB_PAGES.values():
+            for page in pages:
+                self.assertTrue((ROOT / page).is_file(), page)
+                self.assertTrue(page.startswith(w.WEB_PREFIXES), page)
+
     def test_swift_outside_the_shell_needs_a_build(self):
-        f = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneActAsMeCard.swift"
+        f = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift"
         self.assertEqual(w.plan([f])["needs_build"], [f])
         self.assertEqual(w.plan(["Packages/macOS/CmuxNext/Package.swift"])["needs_build"],
                          ["Packages/macOS/CmuxNext/Package.swift"])
@@ -262,7 +293,7 @@ class LookTests(unittest.TestCase):
     def test_a_needs_build_change_says_so_and_builds_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = FakeWorker(Path(tmp))
-            receipt = worker.look(request(ui_files=["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/A.swift"]))
+            receipt = worker.look(request(ui_files=["Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/A.swift"]))
             self.assertIn("needs an app build", receipt["error"])
             self.assertEqual(worker.shot, [])
 
@@ -304,6 +335,13 @@ class SettledShotCacheTests(unittest.TestCase):
             self.assertEqual(worker.shot_dir("web", BASE), Path(tmp) / "shots" / w.WEB_SHOTS / BASE)
             self.assertEqual(worker.shot_dir("swift", BASE), Path(tmp) / "shots" / "swift" / BASE)
             self.assertNotIn(w.WEB_SHOTS, w.OLD_WEB_SHOTS)
+
+    def test_a_before_a_cold_vite_drew_first_is_never_reused(self):
+        """The preshoot's agent-pane.access-offer before, its vite's first frame, read 7.91% changed against every
+        warm after (#65743, 11-28): the folder and the content keys from before Gallery.warm_up are retired."""
+        self.assertEqual(w.WEB_SHOTS, "web-warmed")
+        self.assertIn("web-settled", w.OLD_WEB_SHOTS)
+        self.assertEqual(w.CONTENT_SCHEMA, "ui-preview-content/3")
 
     def test_a_before_cached_the_old_way_is_shot_again_and_dropped(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -860,7 +898,7 @@ class SpeedTests(unittest.TestCase):
             worker = FakeWorker(Path(tmp))
             jobs = w.queue.Queue()
             web = dict(request(ui_files=["webviews/src/a.tsx"]), seq=42)
-            app = dict(request(head_sha="d" * 40, ui_files=["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/A.swift"]),
+            app = dict(request(head_sha="d" * 40, ui_files=["Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/A.swift"]),
                        seq=43)
             tests_only = dict(request(head_sha="e" * 40, ui_files=["Packages/macOS/CmuxNext/Tests/T.swift"]), seq=44)
             _, call = FollowTests().broker({"seq": 44, "requests": [web, app, tests_only]})
@@ -878,7 +916,7 @@ class SpeedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             worker = FakeWorker(Path(tmp))
             receipt = worker.look(request(ui_files=["webviews/src/a.tsx",
-                                                    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/A.swift"]))
+                                                    "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/A.swift"]))
             self.assertIsNotNone(receipt["posted_at"], receipt.get("error"))
             self.assertEqual([s["scene"] for s in receipt["scenes"]], ["entry.a"])
             self.assertIn("needs an app build", receipt["error"])

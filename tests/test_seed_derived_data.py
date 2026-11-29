@@ -762,6 +762,18 @@ def evaluate(expression, context):
     an array's elements (or an object's values), as in `labels.*.name`.
     """
     text = expression.strip()
+    # A template (`a-${{ x }}${{ y }}`, #62221's ready_for_review group) is its literal text with each
+    # expression's value in place, the way Actions renders one.
+    parts = re.split(r"\$\{\{(.*?)\}\}", text, flags=re.S)
+    if len(parts) > 3 or (len(parts) == 3 and (parts[0] or parts[2])):
+        out = []
+        for i, part in enumerate(parts):
+            if i % 2 == 0:
+                out.append(part)
+                continue
+            value = evaluate(part, context)
+            out.append("" if value is None else ("true" if value is True else "false" if value is False else str(value)))
+        return "".join(out)
     if text.startswith("${{") and text.endswith("}}"):
         text = text[3:-2]
     tokens, at = [], 0

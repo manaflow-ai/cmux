@@ -126,6 +126,7 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_COMPUTER_USE_MACHINES,
     method::MUX_COMPUTER_USE_STATE,
     method::MUX_MACHINE_FILES_CALL,
+    method::MUX_MACHINE_PORTS_CALL,
     method::MUX_KEYS_MINT,
     // Names a peer machine, never a session (`vm_host.rs`).
     "_acpmux/vm_host",
@@ -136,8 +137,6 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     "_acpmux/host_health",
     // A peer admits this daemon's WireGuard key itself (`peer_wg_learn.rs`).
     crate::peer::wg_learn::ADMIT,
-    // This machine's own load and swap, for its app's warning (`host_overload.rs`).
-    "_acpmux/host_overload",
     "_acpmux/place",
     method::MUX_PLACE_CHAT,
     "_acpmux/move_targets",
@@ -178,6 +177,7 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_COMPUTER_USE_MACHINES,
     method::MUX_COMPUTER_USE_STATE,
     method::MUX_MACHINE_FILES_CALL,
+    method::MUX_MACHINE_PORTS_CALL,
 ];
 
 /// The requests a chat that moved to a peer still takes here, forwarded to its copy there
@@ -749,7 +749,11 @@ async fn forward_inner(
             super::fork_through::name_to_meta(&mut p);
         }
         if let Some(obj) = p.as_object_mut() {
-            obj.remove(ROW_WILL_DO);
+            // An info read keeps the flag: the owner answers it with the chat's row, not the
+            // whole detail (`requests/info.rs`); an owner on an older build reads past it.
+            if m != method::MUX_INFO {
+                obj.remove(ROW_WILL_DO);
+            }
             obj.remove("session");
             obj.remove("name");
             obj.insert("sessionId".into(), Value::String(id.clone()));
@@ -1391,3 +1395,7 @@ mod peer_read_tests;
 #[cfg(test)]
 #[path = "prompt_link_wait_tests.rs"]
 mod prompt_link_wait_tests;
+
+#[cfg(test)]
+#[path = "prompt_held_tests.rs"]
+mod prompt_held_tests;

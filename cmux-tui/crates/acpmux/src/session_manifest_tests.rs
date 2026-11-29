@@ -414,6 +414,24 @@ fn a_move_or_fork_start_names_the_env_it_lacks() {
     assert!(other.manifest.is_none());
 }
 
+#[test]
+fn a_move_asks_only_the_names_the_chat_does_not_carry_or_each_start_sets() {
+    let mut m = meta("/w/app");
+    m.manifest = Some(SessionManifest {
+        folder: "/w/app".into(),
+        env: vec!["CLAUDE_CONFIG_DIR".into(), "GITHUB_TOKEN".into(), "MY_FLAG".into()],
+        ..Default::default()
+    });
+    let carried = env(&["MY_FLAG"]);
+    assert_eq!(env_to_ask_with(true, m.manifest.as_ref(), &m.cwd, &carried), ["GITHUB_TOKEN"]);
+    assert!(env_to_ask_with(false, m.manifest.as_ref(), &m.cwd, &carried).is_empty());
+    assert!(env_to_ask_with(true, m.manifest.as_ref(), Path::new("/w/other"), &carried).is_empty());
+
+    let asked: Vec<String> = vec!["B".into(), "A".into(), "C".into(), "CODEX_HOME".into()];
+    assert_eq!(env_lacking(&asked, &env(&["C"])), ["A", "B"]);
+    assert!(env_lacking(&asked, &env(&["A", "B", "C"])).is_empty());
+}
+
 /// A preview's port is kept once, in order, while the manifest holds for the folder and has room;
 /// off, or for another folder, nothing is kept.
 #[test]
@@ -478,4 +496,33 @@ fn the_loopback_probe_sees_a_held_port() {
     assert!(loopback_taken(port));
     drop(held);
     assert!(!loopback_taken(port));
+}
+
+#[test]
+fn tools_shown_names_the_tool_settings_and_no_env_or_entry_command() {
+    let m = SessionManifest {
+        folder: PathBuf::from("/w/p"),
+        all_tools: true,
+        servers: vec!["cmux".into(), "other".into()],
+        codex: Some(CodexRecord {
+            key: "k".into(),
+            entry: RecordedEntry::Stdio {
+                command: "/bin/secret-cmd".into(),
+                args: vec!["--x".into()],
+            },
+        }),
+        env: vec!["OPENAI_API_KEY".into()],
+        ports: vec![3000],
+    };
+    let shown = tools_shown_with(true, Some(&m)).unwrap();
+    assert_eq!(
+        shown,
+        json!({"folder": "/w/p", "allTools": true, "servers": ["cmux", "other"], "codex": "stdio"})
+    );
+    let text = shown.to_string();
+    assert!(
+        !text.contains("OPENAI_API_KEY") && !text.contains("secret-cmd") && !text.contains("3000")
+    );
+    assert_eq!(tools_shown_with(false, Some(&m)), None, "off: nothing shown");
+    assert_eq!(tools_shown_with(true, None), None);
 }

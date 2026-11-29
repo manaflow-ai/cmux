@@ -107,8 +107,10 @@ pub enum Inbound {
     /// The reader of this generation's host link stopped: an entry could not be logged, or the
     /// link closed (the host died, or another owner took it), so what the host reports from there
     /// is not heard until a reattach. The hub's full-access bound treats such an agent as unheard
-    /// (#23322).
-    LinkBroken { agent: u64 },
+    /// (#23322). `lost_lines`: the link's writer panicked, so the host may never have got some
+    /// requests; those wait on no replay and are answered at once. Otherwise the host holds every
+    /// request written to it, and the reattach's replay brings their real answers.
+    LinkBroken { agent: u64, lost_lines: bool },
 }
 
 #[cfg(all(test, unix))]
@@ -1180,13 +1182,39 @@ impl ChildAgent {
         // it can drive its own session and siblings through the CLI.
         session: Option<(&str, &str)>,
     ) -> Result<Arc<Self>> {
+        Self::spawn_with_codex(
+            name,
+            profile,
+            cwd,
+            inbound,
+            tap,
+            command_line,
+            translator,
+            session,
+            false,
+        )
+        .await
+    }
+
+    /// Spawn with the person/agent choice for a direct Codex bridge.
+    pub async fn spawn_with_codex(
+        name: &str,
+        profile: &HarnessProfile,
+        cwd: &std::path::Path,
+        inbound: mpsc::Sender<Inbound>,
+        tap: Tap,
+        command_line: Option<(String, Vec<String>)>,
+        translator: Option<Arc<crate::claude_stdio::Translator>>,
+        session: Option<(&str, &str)>,
+        codex_for_person: bool,
+    ) -> Result<Arc<Self>> {
         // The build-session kill switch: no agent process at all (cx-9ettq).
         crate::launch_policy::refuse_if_disabled()?;
         let codex = (translator.is_none()
             && command_line.is_none()
             && crate::codex_app_server::is_profile_launch(&profile.argv))
         .then(|| CodexLink {
-            tr: crate::codex_app_server::translator(),
+            tr: crate::codex_app_server::translator_for_person(codex_for_person),
             inbound: inbound.clone(),
             order: Mutex::new(()),
         });
@@ -1778,7 +1806,18 @@ impl ChildAgent {
         let after = *h.logged.borrow();
         let link: Arc<crate::agent_host::link::Link> = match connect(record, after).await? {
             Connect::Ready(link, _) => Arc::from(link),
-            Connect::Incompatible { .. } => return Err(anyhow!("agent host refused this build")),
+            Connect::Incompatible { min, max, host_build } => {
+                let (message, data) = crate::protocol::range::agent_host_incompatible(
+                    (crate::agent_host::PROTOCOL_MIN, crate::agent_host::PROTOCOL_MAX),
+                    (min, max),
+                    &host_build,
+                );
+                let recovery = data.get("recovery").and_then(Value::as_str).unwrap_or_default();
+                return Err(anyhow!(
+                    "{message} ({}): {recovery}",
+                    crate::recovery::kind::VERSION_INCOMPATIBLE
+                ));
+            }
         };
         {
             // Under the requests' lock: `fail_pending_if_unheard` sees the link whole or not, and
@@ -1976,7 +2015,7 @@ impl ChildAgent {
                             tokio::time::sleep(std::time::Duration::from_millis(ms.min(10_000))).await;
                         }
                         let _ =
-                            hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation }).await;
+                            hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation, lost_lines: false }).await;
                         return;
                     }
                     if fresh {
@@ -2026,7 +2065,7 @@ impl ChildAgent {
                     if reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
                         let _ = hosted
                             .inbound
-                            .send(Inbound::LinkBroken { agent: reader.generation })
+                            .send(Inbound::LinkBroken { agent: reader.generation, lost_lines: true })
                             .await;
                     }
                     return;
@@ -2066,7 +2105,7 @@ impl ChildAgent {
                     // that lock can not be watched, and does nothing once a reattach replaced `link`.
                     tokio::spawn(async move { agent.fail_pending_once_host_ends(&link).await });
                 }
-                let _ = hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation }).await;
+                let _ = hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation, lost_lines: false }).await;
             })
             .catch_unwind()
             .await;
@@ -2078,8 +2117,10 @@ impl ChildAgent {
             if read.is_err() {
                 tracing::error!(agent = %reader.name, "agent host reader panicked; its link stops");
                 if reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
-                    let _ =
-                        hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation }).await;
+                    let _ = hosted
+                        .inbound
+                        .send(Inbound::LinkBroken { agent: reader.generation, lost_lines: false })
+                        .await;
                 }
             }
         });

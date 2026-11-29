@@ -529,6 +529,28 @@ export default pinKindsHead(
           { isWorking: true },
         ),
       },
+      // cmux#65887: many rows read "0s" for subagents that ran for minutes. A start no record said
+      // (a resumed Codex thread's replayed history, one first met mid-run) shows no time; one known
+      // ticks as always.
+      "unknown-start": {
+        experiments: CARD_HEAD,
+        note: "Subagents whose start no record said (replayed history, met mid-run) show no time, never 0s; the one whose start is known shows its time.",
+        play: openTray,
+        snapshot: chat(
+          [
+            user("Fan the review out", 30),
+            group(
+              [
+                agent("Review impact", 0, "running", { startedAt: GALLERY_NOW - 300, startUnknown: true }),
+                agent("Review tests", 0, "running", { startedAt: GALLERY_NOW - 600, startUnknown: true }),
+                agent("Check the docs", 6, "running", { action: "Read docs/updates.md" }),
+              ],
+              30,
+            ),
+          ],
+          { isWorking: true },
+        ),
+      },
       // Leo, 2026-11-05, on background subagents each reading "Bash": "these are all bash? How are they
       // all bash? Aren't they sub-agents?". Claude's progress names their last tool and nothing more.
       "bare-tool-said": {
