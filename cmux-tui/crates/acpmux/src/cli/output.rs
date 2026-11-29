@@ -1695,7 +1695,7 @@ mod prompt_tests {
         assert!(!got.reply.contains("tick"), "the turn before's words: {:?}", got.reply);
         assert_eq!(got.reply, "", "its own turn said nothing");
         let session = hub.resolve(&id).unwrap();
-        assert_eq!(session.meta().turn_count, 2);
+        assert_eq!(session.read_meta(|m| m.turn_count), 2);
         drop(dir);
     }
 
@@ -1736,7 +1736,7 @@ mod prompt_tests {
         })
         .await
         .unwrap();
-        assert_eq!(after.last().unwrap()["seq"], session.meta().last_seq);
+        assert_eq!(after.last().unwrap()["seq"], session.read_meta(|m| m.last_seq));
         assert!(after.len() > 13, "{} events", after.len());
         drop(dir);
     }

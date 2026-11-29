@@ -39,6 +39,25 @@ Subcommands: fetch-state, plan, fleet-check, run-part, part-cleanup, run-linux-p
 replay-results (see each --help). Tests: scripts/cmux-next/tests/test_perf_cron.py (decisions) and test_perf_cron_io.py (GitHub, git, the
 fleet client and multi-tick runs, faked) (run them yourself; no CI job runs them).
 """
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 import argparse, collections, concurrent.futures, copy, datetime, hashlib, importlib.util, io, json, os, random, re, shutil, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request, zipfile
 
@@ -193,9 +212,9 @@ PARTS = [
     {"name": "stress", "args": [*MEASURE, "--suite=pane-perf", "--layouts=stress", "--rounds=1", "--actions=split,close,column,zoom"],
      "artifact": "artifacts/split-spring/report.json", "kind": "panes", "needs": "stress", "run_seconds": 1500},
     {"name": "motion", "args": [*MEASURE, "--suite=budgets", "--only=panes,new_surfaces"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets"},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "tabs-keep-speed"},
     {"name": "switch", "args": [*MEASURE, "--suite=budgets", "--only=tab_switch,palette"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets"},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "tabs-keep-speed"},
     {"name": "perf-gate", "args": [*MEASURE, "--suite=perf-gate", "--frames=auto"],
      "artifact": "artifacts/split-spring/perf-gate.json", "kind": "perf_gate", "needs": "perf-gate"},
     {"name": "launch", "args": [*MEASURE, "--suite=launch", "--profile", "empty", "--mode", "warm", "--runs", "5", "--timeout", "20"],
@@ -240,7 +259,8 @@ PARTS = [
     # to encode and warn sometimes if those get slow"): tab switch at 2 and 30 tabs, 20 quick Cmd-W on terminal and chat
     # tabs, Cmd-T and Ctrl-` at 10 and 30 workspaces. Not timed yet: 25 minutes, as the other multi-bench parts.
     {"name": "tabs", "args": [*MEASURE, "--suite=budgets", "--only=tab_scale,tab_close,surfaces_scale"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "tabs", "run_seconds": 1500},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "tabs", "run_seconds": 1500,
+     "goal": "tabs-keep-speed"},
     # The app's idle memory, empty and with 10 idle agent chats open (memory-agents-cron.py, bench_memory.py on the
     # acpmux test agent): the rows behind goals ram-baseline and memory-per-chat in cmuxterm-hq's NOW (CMUX-571). Its
     # settled samples (150 s after the launch and after the last open, memory.app_agents.settled.) add about 5 minutes.
@@ -395,7 +415,7 @@ PARTS = [
     # Infinite items (scripts/measure/infinite-items.py, CMUX-571): a release acpmux and headless cmux-tui with 10, 100
     # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
     # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
-    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items"},
+    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat"},
     # A 1,000,000-event chat (webviews/bench/million-event-chat.bench.ts, CMUX-571, cmux#37713): the pane client's open,
     # one older page and its heap, for long turns and for 4-record turns. Its own part (about 2 minutes).
     {"name": "web-ui-million", "where": "linux", "kind": "webui", "needs": "web-ui-million"},
@@ -403,7 +423,7 @@ PARTS = [
     # goal memory-per-chat in cmuxterm-hq's NOW): renderer PSS empty and at 10, MB per chat and the ratio to empty
     # (chat_pages_memory.n10.ratio_vs_empty), a Linux reading that does not wait for the one Mac measure host. Its own
     # part: the suite's default benches already fill its 30-minute cap (about 1 minute).
-    {"name": "web-ui-memory", "where": "linux", "kind": "webui", "needs": "web-ui-memory"},
+    {"name": "web-ui-memory", "where": "linux", "kind": "webui", "needs": "web-ui-memory", "feeds_goal": "memory-per-chat"},
     # A chat at any length (webviews/bench/chat-100k-flat.bench.ts, goal chats-flat-at-any-length in cmuxterm-hq's NOW):
     # a 100k-row chat opened and grown live, one and 20 at once, against empty chats: renderer idle CPU, streaming CPU
     # and PSS, and the worst of those ratios (chat_100k_flat.ratio_max). Its own part, under a 45-minute run cap.
@@ -421,20 +441,22 @@ PARTS = [
     # The god chat's length curve (webviews/bench/god-length-curve.bench.ts, goal god-chat-ratios): the god session
     # opened at 1k, 10k and 100k turns and one turn streamed live; per-token, per-thought ms and heap at each and the
     # 100k / 1k ratio (god_length_curve.ratio_max, target 1.2: it has to stay flat). Its own part.
-    {"name": "web-ui-god-curve", "where": "linux", "kind": "webui", "needs": "web-ui-god-curve", "run_seconds": 2700},
+    {"name": "web-ui-god-curve", "where": "linux", "kind": "webui", "needs": "web-ui-god-curve", "run_seconds": 2700,
+     "feeds_goal": "god-chat-ratios"},
     # Its 20 chats grown live to 100k rows each, about 28 minutes on its own (chat_100k_flat.grown_many.*): a 55-minute
     # run cap (run_seconds), not the 30 minutes it timed out against on 2026-11-17 (bench cap 1770 s).
     {"name": "web-ui-flat-grown", "where": "linux", "kind": "webui", "needs": "web-ui-flat", "run_seconds": 3300,
      "feeds_goal": "chats-flat-at-any-length"},
     # The sim's stress ladder (webviews/bench/sim-ladder.bench.ts, goal sim-fidelity-flat-ladder in cmuxterm-hq's NOW):
     # chats and browser tabs at 1, 10 and 100, the cost per added item at 100 over at 10 on renderer CPU, script ms/s,
-    # PSS and the focused chat's frame p95 (sim_ladder.ratio_max). Its own part, under the 30-minute run cap.
+    # PSS and the focused chat's frame p95 (sim_ladder.ratio_max). Its own part, under a 45-minute run cap (the bench's
+    # 2,400 s in web-ui-suite.ts: a noisy tabs rung reads up to 180 s of windows, sim-ladder.bench.ts CPU_WINDOWS_MAX).
     # goal: both parts feed NOW's sim_ladder_marginal_ratio_max and sim_fidelity_divergence_max, so once due they go
     # right after the build (part_order). Without it a part that failed in the newest tip went behind every stale
     # part: both failed at b4a3f5019f7f (2026-11-25, "reads visible ..., not hidden", before cmux#57063), stored no
     # row, and at tip c2b1760e0a63 sat 4th and 5th of 23 Linux parts behind one controller request a tick, so the
     # two rows read the same values from 2026-11-25 02:20Z on.
-    {"name": "web-ui-ladder", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
+    {"name": "web-ui-ladder", "where": "linux", "kind": "webui", "needs": "web-ui-ladder", "run_seconds": 2700,
      "goal": "sim-fidelity-flat-ladder"},
     {"name": "web-ui-fidelity", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
      "goal": "sim-fidelity-flat-ladder"},
@@ -449,7 +471,8 @@ PARTS = [
     # One orchestrator chat with 16 sub-sessions, local and Cloud, all streaming (webviews/bench/orchestrator-16.bench.ts,
     # RFD 0167 row 12): every frame's time with the frame limit off; webui.orchestrator.c16.frame_ms_p99 is NOW's
     # competitive.orchestrator.p99_frame_ms_16_children. Its own part.
-    {"name": "web-ui-orchestrator", "where": "linux", "kind": "webui", "needs": "web-ui-orchestrator"},
+    {"name": "web-ui-orchestrator", "where": "linux", "kind": "webui", "needs": "web-ui-orchestrator",
+     "feeds_goal": "competitive-orchestrator-16"},
     # The power-user input stress harness's long seed (webviews/bench/power-user-bursts.bench.ts, Leo 2026-11-22: "we
     # need to test like power users more often"): 150 seeded waves of overlapping input bursts in Chromium and WebKit;
     # frame p95/p99, input to paint, caret lag, dropped keys, stray layout shift and blank frames per input class
@@ -459,7 +482,8 @@ PARTS = [
     # Leo 2026-11-21: "reach a settled page (zero layout shift after first paint, streaming included) within 2x of a
     # derived bound"): webui.settled_page.score_max is NOW's settled_page_score_max. The suite marks it ownPart, so the
     # web-ui part never ran it and the row read unknown. Its own part, about 3 minutes.
-    {"name": "web-ui-settled", "where": "linux", "kind": "webui", "needs": "web-ui-settled"},
+    {"name": "web-ui-settled", "where": "linux", "kind": "webui", "needs": "web-ui-settled",
+     "feeds_goal": "settled-page-ceiling"},
     # One live chat's disk growth (scripts/measure/chat-disk-growth.py, the same goal): a release acpmux streams one
     # chat to 100k rows on simulated time against an empty chat; bytes per simulated hour and their ratio
     # (chat_disk.growth_ratio). About 30 s after the build, which runs first under its own cap.
@@ -2674,26 +2698,43 @@ def read_tokens():
 
 
 def with_read_tokens(what, read):
-    """READ(token) with each read token in turn while GitHub refuses for the rate limit. The last refusal raises
-    RateLimited (its wait the soonest reset seen); any other error raises at once."""
+    """READ(token) with each read token in turn while GitHub refuses for the rate limit or refuses the token itself
+    (401). The last refusal raises RateLimited (its wait the soonest reset seen) when any token was refused for the
+    limit, else the 401; any other error raises at once."""
     tokens = read_tokens()
     if not tokens:
         # Every token was spent earlier in this process: KeyError without GH_TOKEN, as before.
         if not os.environ.get("GH_TOKEN"):
             raise KeyError("GH_TOKEN")
         raise RateLimited(f"{what}: every token spent")
-    waits = []
+    waits, limited = [], None
     for i, token in enumerate(tokens):
+        last = i == len(tokens) - 1
         try:
             return read(token)
         except urllib.error.HTTPError as error:
+            if error.code == 401:
+                # A token GitHub no longer accepts (2026-11-29: the job token's hour was spent, the first pool token
+                # answered 401 and the walk stopped there with the second pool token untried, so the report never
+                # checked the issue body, run 46213130334). It is no answer about the read:
+                # the next token goes on, and the token is not tried again in this process.
+                SPENT_TOKENS.add(token)
+                if not last:
+                    print(f"perf-cron: {what} refused token {i + 1} of {len(tokens)} itself (HTTP 401); trying the "
+                          "next", flush=True)
+                    continue
+                if limited is None:
+                    raise
+                limited.wait = min(waits) if waits else None
+                limited.args = (f"{what}: refused by each of {len(tokens)} tokens (the rate limit, HTTP 401)",)
+                raise limited from error
             if not rate_limited(error):
                 raise
             SPENT_TOKENS.add(token)
-            refused = refused_for_the_limit(what, error)
+            refused = limited = refused_for_the_limit(what, error)
             if refused.wait is not None:
                 waits.append(refused.wait)
-            if i == len(tokens) - 1:
+            if last:
                 refused.wait = min(waits) if waits else None
                 if len(tokens) > 1:
                     refused.args = (f"{what}: HTTP {error.code} with each of {len(tokens)} tokens",)
@@ -2701,6 +2742,11 @@ def with_read_tokens(what, read):
             print(f"perf-cron: {what} refused for the rate limit with token {i + 1} of {len(tokens)}; trying the next",
                   flush=True)
     raise AssertionError("unreachable")
+
+
+# GitHub answers these when it, not the request, failed; a GET reads again after each pause.
+GH_TRANSIENT = (500, 502, 503, 504)
+GH_RETRY_PAUSES = (2, 5, 10)
 
 
 def gh_request(path, method="GET", body=None, raw=False, timeout=30):
@@ -2713,9 +2759,20 @@ def gh_request(path, method="GET", body=None, raw=False, timeout=30):
         req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-perf-cron"})
-        GH_CALLS[what] += 1
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read()
+        for attempt, pause in enumerate(GH_RETRY_PAUSES + (None,)):
+            GH_CALLS[what] += 1
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    return r.read()
+            except urllib.error.HTTPError as error:
+                # GitHub's own hiccup (500/502/503/504) answers nothing about the read: a GET tries again after a
+                # pause. 2026-11-29 run 46267584195: one 502 on a jobs read in github_busy failed the whole plan
+                # tick (base-red `check:cmux-next perf budgets / perf cron plan`). Writes are not retried.
+                if method != "GET" or error.code not in GH_TRANSIENT or pause is None:
+                    raise
+                print(f"perf-cron: {what} answered HTTP {error.code}; trying again in {pause}s "
+                      f"({attempt + 1} of {len(GH_RETRY_PAUSES)})", flush=True)
+                job_deadline.sleep(pause, what)
 
     if method == "GET":
         payload = with_read_tokens(what, call)
@@ -4311,7 +4368,7 @@ def cmd_fetch_state(o):
                 raise
             print(f"perf-cron: GitHub rate limit ({error}); waiting {error.wait} s for its reset to keep this run's result",
                   flush=True)
-            time.sleep(error.wait + LIMIT_WAIT_SLACK_S)  # sleep-ok: GitHub's named rate-limit reset time
+            job_deadline.sleep(error.wait + LIMIT_WAIT_SLACK_S, "GitHub read (rate limit)")  # sleep-ok: GitHub's named rate-limit reset time
             SPENT_TOKENS.clear()  # the soonest reset has passed: each token may answer again
             fetch_state(o.repo, o.dir)
     except RateLimited as error:
@@ -5930,6 +5987,13 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
         # Oldest rows first; a part that stored none (it may read no row at all) after those. On a tie the shortest
         # job first (linux_job_minutes: its run_seconds, or the default cap): one Linux pass stores every part's rows
         # at once, and in PARTS order web-ui-god's 145-minute job went ahead of the 40-55 minute goal parts.
+        # A part's last side ask counts as its age too, so an ask that stored nothing (yielded: no idle Linux worker,
+        # or failed) goes behind the other goal parts. 2026-11-29 11:12Z-12:00Z: infinite-items was asked at every new
+        # tip (tries start again per tip), yielded each time and kept its old rows, so it stayed oldest and
+        # web-ui-orchestrator (rows from 03:33Z, at a tip before its fix) was never asked.
+        last = parse_started(ask.get("asked_at"))
+        if last and (not at or last > at):
+            at = last
         key = (0, iso(at), linux_job_minutes(name)) if at else (1, "", linux_job_minutes(name))
         if best is None or key < best[0]:
             best = (key, name)

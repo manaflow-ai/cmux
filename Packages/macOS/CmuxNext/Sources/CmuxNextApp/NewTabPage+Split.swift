@@ -94,21 +94,12 @@ extension NewTabPage {
         return started
     }
 
-    /// The workspace's tabs as the Open Tabs list shows them, but New Tab pages.
+    /// The workspace's tabs as the Open Tabs list shows them (NewTabPlaces.openTabs).
     static func openTabs(_ services: AppServices, in pane: PaneModel) -> [AgentPaneOmnibar.Tab] {
         let workspace = services.daemon(for: pane).store.workspace(containing: pane.handle)
-        return (workspace?.screens ?? []).flatMap(\.panes).flatMap(\.tabs).compactMap { tab in
-            let agent = services.agentTabs.isAgentTab(tab.id)
-            if agent, services.agentTabs.isNewTabPage(tab.id) { return nil }
-            let kind: AgentPaneTabKind = agent ? .agent : tab.kind == .browser ? .browser : .terminal
-            // An untitled shell is named by its folder, a page by its address, as the bar names them.
-            let title = NewTabPlaces(home: NSHomeDirectory()).place(tab)?.title ?? tab.displayTitle
-            return AgentPaneOmnibar.Tab(
-                id: tab.id, kind: kind, title: title,
-                detail: kind == .browser ? tab.url.map(NewTabPlaces.displayURL) : tab.cwd.map(NewTabPlaces(home: NSHomeDirectory()).abbreviated),
-                icon: kind == .browser ? AppServices.dataURL(services.tabFavicon(tab)) : nil
-            )
-        }
+        return NewTabPlaces(home: NSHomeDirectory()).openTabs((workspace?.screens ?? []).flatMap(\.panes).flatMap(\.tabs),
+            isAgent: { services.agentTabs.isAgentTab($0) }, isNewTabPage: { services.agentTabs.isNewTabPage($0) },
+            icon: { AppServices.dataURL(services.tabFavicon($0)) })
     }
 
     /// The pane showing tab `key` now.
