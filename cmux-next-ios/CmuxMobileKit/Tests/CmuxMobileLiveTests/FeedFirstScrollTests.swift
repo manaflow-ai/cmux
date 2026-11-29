@@ -103,6 +103,15 @@ import UIKit
         // out when they come near).
         store.replaceAll(FeedStore.stressItems(count: 120, now: Date()))
         let queued = controller.warmQueueCount
+        // UIKit prefetches as the list scrolls, never after a load at rest, so with no scroll the
+        // warm-up saw only the shapes of the few rows on screen (3 items on steps 1413be9b and
+        // 2192cf41, too few to split over frames). The test sends the prefetch a scroll would, for
+        // the rows below the screen: their layouts come back on the main queue and join the queue.
+        for _ in 0..<100 where controller.hasPendingWork { await pause(0.02) }
+        let below = (1..<max(1, feed.numberOfSections)).flatMap { section in
+            (0..<min(80, feed.numberOfRows(inSection: section))).map { IndexPath(row: $0, section: section) }
+        }
+        feed.prefetchDataSource?.tableView(feed, prefetchRowsAt: below)
         let deadline = Date().addingTimeInterval(8)
         // Until the warm-up has been idle a while: nothing queued, no snapshot, layout batch or
         // prefetch on its way (a prefetch's rows join the queue when their layouts come back).
