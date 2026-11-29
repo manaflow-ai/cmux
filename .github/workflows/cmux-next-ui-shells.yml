@@ -19,14 +19,23 @@ on:
   workflow_dispatch:
   # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not
   # answer 404 (tests/test_ci_workflows_registered.py); that run builds the merged tip.
+  # A push of the shell itself (its hosts or its shoot script) builds the merged tip too: the base verdict on
+  # feat-cmux-next is this workflow's newest push run, and with only this file as a push path a fix to the shell
+  # never ran here, so a fixed red stood. 2026-11-29: #68100 fixed run 46275212249's UiShellShootKit.swift error
+  # at 17:50Z, and the base red (NOW base-red-cause workflow:ui shells build) stayed on that 14:52Z run, since the
+  # lane-gh broker does not dispatch this workflow. Packages/macOS/CmuxNext/Sources is left to the PR router: a
+  # fleet Mac build on every CmuxNext push is load the shell's own paths do not need.
   push:
     branches: [feat-cmux-next]
-    paths: [.github/workflows/cmux-next-ui-shells.yml]
+    paths:
+      - .github/workflows/cmux-next-ui-shells.yml
+      - Prototypes/UiLayerHost/**
+      - scripts/ci/ui-shell-shoot.sh
 
 permissions: {}
 
 concurrency:
-  group: cmux-next-ui-shells-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: cmux-next-ui-shells-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -37,11 +46,18 @@ jobs:
       contents: read
     timeout-minutes: 10
     steps:
+      # A cmux-linux pool runner keeps one clone for every job of the repository. A sparse checkout over that clone
+      # stopped at "Path '...' not uptodate; will not remove from working tree" for every file another job had left
+      # (run 46255188073, the first run on feat-cmux-next), so these files get a clone of their own, emptied first.
+      # Both scripts find the tree from their own path (parents[1], parents[2]), so they run from that clone.
+      - name: Start a clean clone of the shell and its tables
+        run: rm -rf "$GITHUB_WORKSPACE/.ui-shells-scenes"
       - name: Checkout the shell and its tables
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: .ui-shells-scenes
           persist-credentials: false
           submodules: false
           fetch-depth: 1
@@ -54,6 +70,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Check every scene has a host and every host is built
+        working-directory: .ui-shells-scenes
         run: |
           python3 scripts/cmux-next/check-ui-shell-scenes.py
           python3 tests/test_check_ui_shell_scenes.py
@@ -78,8 +95,10 @@ jobs:
           persist-credentials: false
           submodules: false
           fetch-depth: 1
+          # The action runs scripts/ci/fleet_client_fetch.py (tests/test_ci_fleet_client_fetch.py).
           sparse-checkout: |
             .github/actions/fleet-client
+            /scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
