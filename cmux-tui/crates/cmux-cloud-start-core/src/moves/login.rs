@@ -51,6 +51,11 @@ impl Login {
     pub fn is_bound(&self) -> bool {
         self.connection.is_some()
     }
+
+    /// The login's variable names (never its values).
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.env.keys().map(String::as_str)
+    }
 }
 
 /// Why a move with a login stops before the chat freezes. Its texts never hold the value.
@@ -62,6 +67,9 @@ pub enum Refusal {
     NotOwner,
     /// The target's cmux-tui is too old to take a login with the move.
     Outdated,
+    /// AutoCloud is on and the login is a subscription login: it is made on the machine by the
+    /// provider's own sign-in, never sent from this computer.
+    SignInOnMachine,
 }
 
 impl Refusal {
@@ -70,6 +78,7 @@ impl Refusal {
             Self::Unreadable => "agent_session.login_unreadable",
             Self::NotOwner => "agent_session.owner_only",
             Self::Outdated => "machine_outdated",
+            Self::SignInOnMachine => "agent_session.sign_in_on_machine",
         }
     }
 
@@ -83,6 +92,9 @@ impl Refusal {
             }
             Self::Outdated => {
                 "sending the agent login with the move: the target daemon runs an older cmux-tui"
+            }
+            Self::SignInOnMachine => {
+                "sending the agent login with the move: AutoCloud keeps plan logins on the machine; sign the agent in there"
             }
         }
     }
@@ -115,6 +127,15 @@ pub fn gate(vm_kind: Option<&str>, served: Option<&[&str]>) -> Result<(), Refusa
     }
     if !served.is_some_and(|served| served.contains(&CAPABILITY)) {
         return Err(Refusal::Outdated);
+    }
+    Ok(())
+}
+
+/// Refuses a login that holds a variable `refused` names (AutoCloud's plan logins, which are made
+/// on the machine itself): the move then goes without it and the machine asks for its sign-in.
+pub fn keep_on_machine(login: &Login, refused: impl Fn(&str) -> bool) -> Result<(), Refusal> {
+    if login.names().any(refused) {
+        return Err(Refusal::SignInOnMachine);
     }
     Ok(())
 }
