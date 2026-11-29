@@ -1491,6 +1491,10 @@ export class AcpmuxDirectClient {
   /// back as a revisit gets `leftRows`, so the pane's turns shaped ahead from them are reused
   /// (settled-page bench, chat_switch: the first switch to a chat did all a revisit skips).
   private readonly warmedRows = new Map<string, ReadonlyMap<string, AcpmuxRow>>();
+  /// The kept tail each chat was last folded ahead from (`warmRows`), kept or not, so `nextToWarm`
+  /// folds a tail once: 12 recent chats over 4 kept had it fold the evicted ones again in every idle
+  /// slot, forever (composer-typing bench, 2000-char draft: warmRows 2.4 ms of each key's 6.5).
+  private readonly warmedTails = new Map<string, KeptTail>();
   /// Each `warmRows` result, for the pane to shape ahead (`onWarmed`).
   private readonly warmListeners = new Set<(warmed: WarmedChat) => void>();
   private warmIdle?: () => void;
@@ -2589,12 +2593,15 @@ export class AcpmuxDirectClient {
       .filter((session) => session.sessionId && session.sessionId !== this.selectedSessionId)
       .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0))
       .slice(0, READ_AHEAD_RECENT);
+    // Only the WARMED_ROWS_KEPT newest it could fold: a fold past them evicts a newer chat's rows.
+    let folds = 0;
     for (const session of recent) {
       const sessionId = session.sessionId;
-      if (this.leftRows.has(sessionId) || this.warmedRows.has(sessionId)) continue;
-      if (session.coldArchive || this.chatRows.holds(sessionId)) continue;
+      if (this.leftRows.has(sessionId) || session.coldArchive || this.chatRows.holds(sessionId)) continue;
       const tail = keptTail(sessionId);
-      if (tail && !olderThanShown(sessionId, tail)) return sessionId;
+      if (!tail || olderThanShown(sessionId, tail)) continue;
+      if (++folds > WARMED_ROWS_KEPT) return undefined;
+      if (!this.warmedRows.has(sessionId) && tail !== this.warmedTails.get(sessionId)) return sessionId;
     }
     return undefined;
   }
@@ -2607,6 +2614,11 @@ export class AcpmuxDirectClient {
     if (this.closed || this.fedMode || sessionId === this.selectedSessionId) return undefined;
     const tail = keptTail(sessionId);
     if (!tail || olderThanShown(sessionId, tail) || this.chatRows.holds(sessionId)) return undefined;
+    // Folded from this tail, with rows or none: the next fold of it waits for a new tail.
+    this.warmedTails.delete(sessionId);
+    this.warmedTails.set(sessionId, tail);
+    // ends: each pass deletes the oldest key, so the map shrinks to READ_AHEAD_RECENT
+    while (this.warmedTails.size > READ_AHEAD_RECENT) this.warmedTails.delete(this.warmedTails.keys().next().value!);
     const client = AcpmuxDirectClient.fed(sessionId, () => undefined);
     // The open reads the listed entry with the tail (`drawKeptTail`): so does this fold.
     client.sessions = this.sessions;
@@ -18910,6 +18922,7 @@ export class AcpmuxDirectClient {
     this.warmIdle?.();
     this.warmIdle = undefined;
     this.warmedRows.clear();
+    this.warmedTails.clear();
     this.hoverReads.stop();
     this.shareOnRead.clear();
     clearTimeout(this.sessionReread);
