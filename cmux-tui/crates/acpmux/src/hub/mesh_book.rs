@@ -43,6 +43,11 @@ pub(crate) struct MeshBook {
     /// list means "not read yet", not "the hub lists none" (`mesh_book_machines_once_read`).
     #[cfg(feature = "hub-carrier")]
     machines_read: bool,
+    /// Why the hub's last heartbeat or book read failed with a failure that passes (a 503
+    /// `mesh.unavailable`, no answer); None once a read succeeds. While set, `machines` is the
+    /// last list read, not the hub's current one: a name it lacks is "not known", not "not listed".
+    #[cfg(feature = "hub-carrier")]
+    hub_failure: Option<String>,
     /// Woken by each read of `machines` (`apply_mesh_book`).
     #[cfg(feature = "hub-carrier")]
     machines_changed: Arc<tokio::sync::Notify>,
@@ -96,6 +101,8 @@ struct Fields<'a> {
     agent_session_id: Option<&'a str>,
     host_build: Option<&'a str>,
     handle: Option<&'a str>,
+    /// Its tags as its heartbeat lists them (`SessionRow::tags`).
+    tags: Option<&'a std::collections::BTreeMap<String, String>>,
     /// When the session last changed on its machine, as its heartbeat says (`updatedAt`).
     updated_at: Option<u64>,
 }
@@ -117,6 +124,7 @@ impl<'a> Fields<'a> {
             // Only a given handle: a derived one is every reader's to derive, and an invalid one
             // is no handle at all (`session_handle::valid`).
             handle: s.handle.as_deref().filter(|h| crate::session_handle::valid(h)),
+            tags: s.tags.as_ref().filter(|t| !t.is_empty()),
             updated_at: s.updated_at.filter(|&at| at > 0),
         }
     }
@@ -139,6 +147,7 @@ struct Bare {
     agent_session_id: Option<String>,
     host_build: Option<String>,
     handle: Option<String>,
+    tags: Option<std::collections::BTreeMap<String, String>>,
     updated_at: Option<u64>,
     read: u64,
     /// The `updatedAt` its row lists.
@@ -161,6 +170,7 @@ impl Bare {
             agent_session_id: own(fields.agent_session_id),
             host_build: own(fields.host_build),
             handle: own(fields.handle),
+            tags: fields.tags.cloned(),
             updated_at: fields.updated_at,
             read,
             stamped,
@@ -181,6 +191,7 @@ impl Bare {
             agent_session_id: self.agent_session_id.as_deref(),
             host_build: self.host_build.as_deref(),
             handle: self.handle.as_deref(),
+            tags: self.tags.as_ref(),
             updated_at: self.updated_at,
         }
     }
@@ -248,7 +259,7 @@ pub(crate) fn pushed_health(
 /// null when the hub does not say, so no reader drops or misfiles a chat for a missing key (Leo,
 /// 2026-11-22: "my gui chats are not showing yet").
 #[cfg(test)]
-pub(crate) const ROW_KEYS: [&str; 11] = [
+pub(crate) const ROW_KEYS: [&str; 12] = [
     "name",
     "nameGiven",
     "title",
@@ -259,6 +270,7 @@ pub(crate) const ROW_KEYS: [&str; 11] = [
     "agentSessionId",
     "hostBuild",
     "handle",
+    "tags",
     "status",
 ];
 
@@ -279,6 +291,7 @@ fn row_of(session_id: &str, fields: &Fields<'_>) -> Value {
         agent_session_id,
         host_build,
         handle,
+        tags,
         // `set_mesh_book` sets `updatedAt` itself, from this or its own reading.
         updated_at: _,
     } = *fields;
@@ -300,6 +313,8 @@ fn row_of(session_id: &str, fields: &Fields<'_>) -> Value {
         // from the id (`session_handle::display`, `session_handle::matches`).
         "handle": handle,
         "displayName": handle,
+        // Its tags, as a local row lists them (`session::live_tags`): null when the hub says none.
+        "tags": tags,
         // Keep the daemon's lifecycle status usable by existing summary views. The synthetic
         // failed heartbeat state is carried by the last turn they already know how to render.
         "status": if failed { "idle" } else { state },
@@ -343,6 +358,7 @@ impl Hub {
             self.set_mesh_book_machines(mine_by_key(&book, own_user, own_daemon, &|_| false));
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             book.machines_read = true;
+            book.hub_failure = None;
             book.machines_changed.notify_waiters();
         }
         let pushed = pushed_health(&book, own_user, own_daemon, &skip);
@@ -354,7 +370,29 @@ impl Hub {
     /// stops.
     #[cfg(feature = "hub-carrier")]
     pub fn set_mesh_book_machines(&self, machines: BTreeMap<String, String>) {
-        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).machines = machines;
+        let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        book.machines = machines;
+        // A set book is a read one: a move that resolves a name must not wait for a heartbeat.
+        book.machines_read = true;
+        book.machines_changed.notify_waiters();
+    }
+
+    /// Record that the hub's last call failed in a way that passes (`why`), or, with None, that a
+    /// read succeeded. See `MeshBook::hub_failure`.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) fn set_mesh_hub_failure(&self, why: Option<String>) {
+        let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = book.hub_failure != why;
+        book.hub_failure = why;
+        if changed {
+            book.machines_changed.notify_waiters();
+        }
+    }
+
+    /// Why the hub's last call failed, while it is failing ([`Self::set_mesh_hub_failure`]).
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) fn mesh_hub_failure(&self) -> Option<String> {
+        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).hub_failure.clone()
     }
 
     /// The host of the machine whose hub `daemonId` is `key`, when the book lists it as one of

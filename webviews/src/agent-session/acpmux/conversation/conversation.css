@@ -25,8 +25,10 @@
   /* Progress rows, times, command meta: text, so the theme's secondary ink, which holds 4.5:1 on every fill.
      The tertiary ink (--agent-soft) is a mark ink held at 3:1: on a card it read 3.52:1 light, 3.94:1 dark. */
   --cv-text-dim: var(--agent-muted);
-  /* Background activity follows Claude Code's secondary reading level. */
-  --cv-activity-text: color-mix(in srgb, var(--cv-fg) var(--instrument-ink-tool-row, 58%), transparent);
+  /* Background activity follows Claude Code's secondary reading level, never below text contrast: the
+     theme's floor (ThemeTokens.toolRowInkFloor, the least share of the text that reads 4.5:1 on the
+     window) wins where the level falls short, as on Sakura's and Frutiger Aero 2027's light paper. */
+  --cv-activity-text: color-mix(in srgb, var(--cv-fg) max(var(--instrument-ink-tool-row, 58%), var(--agent-tool-row-floor, 0%)), transparent);
   --cv-fg: var(--agent-text);
   --cv-rule: color-mix(in srgb, var(--cv-fg) 8%, transparent); /* #383934 */
   --cv-bubble: color-mix(in srgb, var(--cv-fg) 5%, transparent); /* #31322d */
@@ -124,7 +126,10 @@
   /* A name chip on a row (AgentTag.css): a quieter wash than the inset surface, and the theme's secondary ink, so the
      chips stop reading as a second row of buttons (same ask; gallery agent-pane.row-air, `data-chip-look`). */
   --cv-chip-bg: color-mix(in srgb, var(--cv-text) 7%, transparent);
-  --cv-chip-ink: color-mix(in srgb, var(--cv-text) 82%, transparent);
+  /* Between the text and the secondary ink, never under the secondary: 53% text over the secondary is the old 82% of
+     the text where the secondary is its plain 62% mix, and darker where the theme fits its secondary up to 4.5:1, as on
+     Rose Pine Dawn, whose 82% read 4.04:1 on the chip (control-contrast cv-agent-tag). */
+  --cv-chip-ink: color-mix(in srgb, var(--cv-text) 53%, var(--cv-text-muted));
   --cv-thought-pitch: var(--instrument-thinking-line-height, 20px); /* an opened thought's line pitch (.cv-thought__text line-height) */
   --cv-glyph-slot: var(--grid-transcript-icon-box);
   --cv-glyph-line: var(--grid-transcript-icon-box);
@@ -472,6 +477,15 @@
   max-width: calc(70% + 8px);
   margin-inline-end: -4px;
   margin-bottom: calc(var(--cv-user-attachment-gap) - var(--grid-half-step));
+}
+/* The inline view draws an unplaced prompt's attachments at the end of its bubble, under its text
+   (UserBubble.tsx `legacyInBubble`): the bubble's width, from its start, the band's gap above. */
+.cv-user__images.cv-user__images--in-bubble,
+.cv-user__files.cv-user__files--in-bubble {
+  justify-content: flex-start;
+  max-width: 100%;
+  margin-top: var(--cv-user-attachment-gap);
+  margin-bottom: 0;
 }
 /* A tile in the strip lays its thumbnail out as a flex box, not on a text line: a line adds the
    font's descent (3px) under the thumbnail, so the gap to the bubble would be 9px, not the 6px
@@ -1618,6 +1632,11 @@ img.cv-user__image {
   border-radius: var(--cv-code-radius, 5px);
   background: var(--cv-code-bg);
 }
+/* A hyphenated piece of inline code is one run: no line ends at its hyphens (softBreaksModel.tsx
+   `codeBreaks`, cmux#65928: `cloud-` above, `chats-7` below). */
+.cv-code .cv-nobr {
+  white-space: nowrap;
+}
 /* An agent link written as code (conversation/SessionRef.tsx): the code's look in the link's
    colour, underlined as every link is. A `HOST/NAME` that names a session is the session chip's
    wash (.acpmux-started-chip) on the code itself, so it keeps its place when it turns into one. */
@@ -2021,6 +2040,12 @@ img.cv-user__image {
 }
 .cv-iconbtn.cv-codeblock__action[aria-pressed="true"] {
   color: var(--cv-text);
+}
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): Copy's glyph read 1.7:1 on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-iconbtn.cv-codeblock__action {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
 }
 .cv-codeblock__body {
   display: block;
@@ -2538,10 +2563,23 @@ pre.cv-math-source {
   --cmux-scroller-fade-in: var(--agent-motion-in, 120ms);
   --cmux-scroller-fade-out: var(--agent-motion-move, 180ms);
   /* Transcript arrivals follow Claude Code's softer standard step. Reuse the host-scaled move token
-     so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. */
-  --agent-motion-arrive: var(--agent-motion-move, var(--cmux-motion-standard, 180ms));
-  /* Its width is what a row's 100cqw reads. */
-  container-type: inline-size;
+     so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. A look
+     may give arrivals their own step (--cmux-motion-arrive, 0 to 600 ms; 0 lands rows in place);
+     off or reduced motion drops it (below), so the host's clock rules again. */
+  --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms)));
+  /* Never a size container (nor .acpmux-stage above it): WebKit re-resolves a size container's whole
+     subtree on every width change, so a pane drag restyled every mounted row each step (23 ms a step at
+     2000 turns, 2 ms without; Leo, 2026-11-29: "we don't fucking adjust fast like Claude Code does when
+     the, you know, the pane is resized"). #60500 removed the last 100cqw read here; a block that needs
+     its width declares its own container (cv-fit, MessageGroupHead). test/css-invalidation-scope.test.ts. */
+}
+/* Off or reduced motion keeps cmux's arrival clock, whatever a look sets (the guaranteed-invalid
+   value, so the read above falls back to the host's move token). */
+:root[data-agent-motion="off"],
+:root[data-agent-motion="reduced"],
+:root[data-cmux-motion="off"],
+:root[data-cmux-motion="reduced"] {
+  --cmux-motion-arrive: initial;
 }
 /* Where Session Info lies over the chat, the transcript leaves its box out (session-info/chatCut.ts):
    nothing scrolls behind its glass, so it never flickers under a scroll (Leo, 2026-11-03). Only the
@@ -3134,6 +3172,12 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--cv-text-muted);
+}
+/* The subagents' live count in the line (summary/LiveCount.tsx, #61696) leads with its 12 px mark: the
+   mark centres in the 16 px glyph slot on the icon column, as every transcript row's glyph does, so
+   its box's left edge is the column, not 2 px left of it (gallery icon-column, invariants.ts leadEdge). */
+.cv-thinking > .acpmux-live-count > svg {
+  margin-inline-start: calc((var(--cv-glyph-slot) - 12px) / 2);
 }
 /* The running turn's line as its last row (`below`): its words stand 16px under a reply (the reply
    keeps the footer's 4px meta gap) and 20px under a tool row, as the Codex and Claude desktop apps
@@ -3971,6 +4015,28 @@ body {
   :root[data-thinking-band] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band > .cv-row-shimmer__lit {
     animation-name: cmux-continuous-shimmer-lit-wide;
   }
+  /* A look's stepped pass (agentPane.display.thinking.shimmerSteps, off by default): the band crosses at
+     an even pace in --cv-shimmer-steps jumps, as the codex reference (steps(48), 2 s) and the
+     thread-workspace reference (live-tool-shine 2.2s steps(30)) draw it, so it runs the cadenced sweep's
+     linear keyframes under a steps() clock instead of the sampled ease. */
+  :root[data-thinking-shimmer-steps] .cv-shimmer__band.is-shimmer-continuous,
+  :root[data-thinking-shimmer-steps] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band {
+    animation-name: cmux-cadenced-shimmer-band;
+    animation-timing-function: steps(var(--cv-shimmer-steps, 48), end);
+  }
+  :root[data-thinking-shimmer-steps] .cv-shimmer__band.is-shimmer-continuous > .cv-shimmer__lit,
+  :root[data-thinking-shimmer-steps] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band > .cv-row-shimmer__lit {
+    animation-name: cmux-cadenced-shimmer-lit;
+    animation-timing-function: steps(var(--cv-shimmer-steps, 48), end);
+  }
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-shimmer__band.is-shimmer-continuous,
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band {
+    animation-name: cmux-cadenced-shimmer-band-wide;
+  }
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-shimmer__band.is-shimmer-continuous > .cv-shimmer__lit,
+  :root[data-thinking-shimmer-steps][data-thinking-band] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band > .cv-row-shimmer__lit {
+    animation-name: cmux-cadenced-shimmer-lit-wide;
+  }
 }
 /* A look's band width (agentPane.display.thinking.shimmerBand, px; 0 keeps the band half the line): the
    lit window is that wide on any line, short or long, as Claude's two or three words are. The band layer
@@ -4249,6 +4315,16 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A notice (rows/NoticeRow.tsx) wraps a long text, such as an error's reason, on the row's 20px lines,
+   with the row's air above and below; one line keeps the row's height. model.ts `noticeHeight` counts
+   the lines. */
+.cv-notice {
+  padding-block: calc(var(--cv-row-air) / 2);
+}
+.cv-notice > .cv-tool__text {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* Tool row type, set by a transcript look (transcriptLook.ts toolTypeVariables; Leo, 2026-11-18:
    "you guys need to be tuning font sizes for tool calls and such too"). Each rule applies only while
@@ -6966,7 +7042,7 @@ a.cv-sha:focus-visible {
   width: 8px;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: var(--acpmux-needs-you-mark);
+  background: var(--acpmux-attention-mark);
 }
 .cv-settings-ask-chip__label {
   min-width: 0;
@@ -7525,7 +7601,8 @@ a.cv-sha:focus-visible {
  * read as lag (Leo, 2026-11-09: "thinking, tool calls, etc... cannot lag nor can they take long").
  * A zero token (motion off, the minimal motion under load) makes it zero. */
 .cv-fresh {
-  animation: cv-enter-fade var(--agent-motion-in, 120ms) var(--agent-ease-out, ease-out) both;
+  animation: cv-enter-fade var(--cmux-motion-stream, var(--agent-motion-in, 120ms)) /* motion-allow: the look sets the word fade (cmux.agentPane.style/1, #62388); unset, the micro step */
+    var(--cmux-ease-stream, var(--agent-ease-out, ease-out)) both;
 }
 
 /* Footnotes (Markdown.tsx): a superscript number that scrolls to its note, and the notes
@@ -8841,114 +8918,19 @@ article.acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
 }
 /* The running turn's line while the chat waits on the person (waitingOn.ts) has no colour of its
    own: no white, the line's own tone and the live spot's one shimmer, as "Thinking" (Leo,
-   2026-11-22: "this is still white. stop having white things"). It holds still: no clock.
-   The Thinking line's form of it (Thinking.tsx), as Claude desktop's "Needs your input" (Leo,
-   2026-11-05): a ringed dot in the attention mark's colour, then the words on a pill tinted with it,
-   under the live spot's one shimmer like every status there (Leo, 2026-11-22). The mark is the one needs-input colour (styles.css --acpmux-needs-you-mark). */
+   2026-11-22: "this is still white. stop having white things"). It holds still: no clock. No
+   coloured dot and no tinted pill either: the words alone, as the fold's "Waiting for you" line
+   (WorkingFor.tsx) and the question card's muted "Needs your input" header draw it. */
 .cv-thinking.cv-waiting {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
-}
-.cv-waiting__pill {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  height: var(--ds-control-icon);
-  padding: 0 var(--ds-space-2);
-  box-sizing: border-box;
-  /* Small-radius rects, not capsules (agent-pane-no-capsules.test.ts). */
-  border-radius: var(--ds-radius-control);
-  background: color-mix(in srgb, var(--acpmux-needs-you-mark) var(--instrument-ink-pill, 16%), transparent);
-  /* The words in the needs-you ink (the mark toward the text), not the raw mark on its own tint: the
-     raw mark was 2.64:1 in light; the dot keeps the mark's hue. */
-  color: var(--acpmux-needs-you-ink);
-  line-height: var(--ds-control-icon);
-}
-/* The ringed dot on the 12px glyph step: an 8px dot in the mark's colour inside a 2px ring of it. */
-.cv-needs-input-glyph {
-  flex: none;
-  width: var(--grid-glyph);
-  height: var(--grid-glyph);
-  border-radius: 50%;
-  background: radial-gradient(
-    circle closest-side,
-    var(--acpmux-needs-you-mark) 66%,
-    color-mix(in srgb, var(--acpmux-needs-you-mark) 30%, transparent) 67%
-  );
-}
-/* Once answered the dot stays a moment before the Thinking words and shrinks into them, its room
-   closing with it, so the words slide back to the line's start (Leo, 2026-11-05: "it, like, shrinks
-   the thing, the circle into the Thinking... portion afterwards which is cute"). The motion's
-   standard step; with motion off or reduced it is not drawn at all. */
-.cv-needs-input-glyph.is-answered {
-  align-self: center;
-  margin-inline-end: var(--ds-space-2);
-  animation: cv-needs-input-answered var(--agent-motion-arrive, 80ms) var(--cmux-ease-out) both;
-}
-@keyframes cv-needs-input-answered {
-  from {
-    transform: scale(1);
-  }
-  to {
-    width: 0;
-    margin-inline: 0;
-    transform: scale(0);
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-needs-input-glyph.is-answered {
-    display: none;
-  }
-}
-:root:is([data-agent-motion="off"], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .cv-needs-input-glyph.is-answered {
-  display: none;
-}
-/* An ask that opens under a line already drawn: the dot grows in from nothing, its room opening with
-   it (the 8px gap too), so the pill's words slide over in the same motion rather than jump (Leo,
-   2026-11-08: "I mostly just meant the yellow circle thing"). The house settle curve and step
-   (180 ms); with motion off or reduced the dot is simply there. */
-.cv-needs-input-glyph.is-asked {
-  animation: cv-needs-input-asked var(--cmux-motion-settle, 180ms) var(--cmux-ease-settle) both;
-}
-@keyframes cv-needs-input-asked {
-  from {
-    width: 0;
-    margin-inline-end: -8px;
-    transform: scale(0);
-    opacity: 0;
-  }
-  to {
-    transform: scale(1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-needs-input-glyph.is-asked {
-    animation: none;
-  }
-}
-:root:is([data-agent-motion="off"], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .cv-needs-input-glyph.is-asked {
-  animation: none;
 }
 
-/* The live line while the harness retries a failed model request (Thinking.tsx `retryParts`): the
-   cause under the live spot's one shimmer, as "Thinking" (Leo, 2026-11-22: "all in the "thinking"
-   spot should glimmer like that"), the count and error muted, the error the part that gives way. */
+/* The live line while the harness retries a failed model request (Thinking.tsx `retryParts`): one
+   short line under the live spot's one shimmer, as "Thinking" (Leo, 2026-11-22: "all in the
+   "thinking" spot should glimmer like that"); the count and the error are its tooltip. */
 .cv-retrying {
-  flex: 0 0 auto;
-}
-.cv-retrying__error {
   flex: 0 1 auto;
   min-width: 0;
-}
-.cv-retrying__words {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* Interleaved sent attachments stay in the prompt's reading order, as macOS Messages does. */
@@ -9219,12 +9201,12 @@ article.acpmux-row--before-indicator .cv-user:is(:not(:has(.cv-user__pending)), 
 .cv-reaction-mark:last-child {
   margin-right: 0;
 }
-/* A failed call draws no failure mark (Lucas, 2026-11-06): no "Failed" / "Exit 1" word, no
-   "(N failed)" count, no cause line and no tint. The words stay for screen readers (Find already
-   skips them), and an opened Shell block still says the exit code. */
-/* Out of the row's flow and clipped away whole, still read aloud; a failed glyph (it holds an svg)
-   is not a word. The cause line and the inline cause go the same way. */
-.cv-tool :is(.cv-tool__failed, .cv-command__failed):not(:has(svg)),
+/* A failed call says so in a word on its row ("Exit 1", a step's "failed") and its run's line counts
+   it ("(2 failed)"), in the failure tone (Leo, 2026-11-29, on folds with failed commands: "the folding
+   states when there are errored/failed commands is weird"). Hidden, a fold that the Worked for line or
+   an MCP row called failed opened to rows that all looked passed. The cause line under a row stays
+   unseen (Lucas, 2026-11-06, Codex parity): out of the row's flow and clipped away whole, still read
+   aloud; an opened Shell block says the exit code and the output. */
 :is(.cv-tool-error, .cv-tool-error__inline) {
   position: absolute;
   overflow: hidden;
@@ -9257,6 +9239,12 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   min-width: 0;
   height: 100%;
   cursor: default;
+}
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): "Working for" read 4.39:1. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-worked__toggle {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
 }
 /* The label and its chevron, hugging (#55615), and an unseen copy of them at the widest time in the
    same cell: the cell is as wide as the wider, so the slack while the seconds tick sits after the
@@ -9526,7 +9514,6 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 .acpmux-agent-line__time,
 .acpmux-done-mark__time,
 .acpmux-bg__time,
-.acpmux-bg-card__time,
 .acpmux-agents-list__time,
 .acpmux-queued-video-time {
   white-space: nowrap;

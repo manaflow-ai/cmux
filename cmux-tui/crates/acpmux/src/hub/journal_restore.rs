@@ -222,7 +222,7 @@ impl Hub {
         let _closing = session.close_lock.lock().await;
         if session.purged.load(Ordering::SeqCst)
             || !self.is_current_session(&session)
-            || session.meta().created_at != created_at
+            || session.read_meta(|m| m.created_at) != created_at
         {
             return Err(refused("generation", "another generation of this session", &session));
         }
@@ -331,7 +331,7 @@ impl Hub {
         let old = self.at_ff3d();
         let (at, failed, flush_failed) = {
             let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.catch_up_locked(session);
+            self.catch_up_locked(session, false);
             let mut at = session.seq.load(Ordering::SeqCst);
             // Where the recovery it takes back begins, once it is decided.
             let mut take_back = None;
@@ -1011,7 +1011,12 @@ fn count_restored(meta: &mut SessionMeta, record: &EventRecord) {
             meta.harness_failures.observe(&record.msg, record.seq, record.at);
             if record.msg.get("trigger") != Some(&Value::Bool(true)) {
                 meta.last_turn = Some(super::turns::last_turn_of(&record.msg, record.at));
+            } else if record.msg.get("status").and_then(Value::as_str) == Some("completed") {
+                super::background_turn::recover_last_turn(&mut meta.last_turn, record.at);
             }
+        }
+        super::background_turn::RECORD_KIND if super::background_turn::recovers(&record.msg) => {
+            super::background_turn::recover_last_turn(&mut meta.last_turn, record.at);
         }
         _ => {}
     }

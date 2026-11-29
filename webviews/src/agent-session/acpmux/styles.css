@@ -10,7 +10,7 @@
 
 /* The counts a tenth toward the text: they hold 4.5:1 on a card's fill too (the raw ink was 4.43:1). */
 .acpmux-diff-add{color:color-mix(in srgb,var(--acpmux-add) 90%,var(--agent-text))}.acpmux-diff-del{color:color-mix(in srgb,var(--acpmux-del) 90%,var(--agent-text))}.acpmux-diff-main{flex:1;display:flex;min-height:0}.acpmux-diff-body{flex:1;min-width:0;overflow-y:auto;overflow-x:hidden}.acpmux-diff-file{border-bottom:1px solid var(--agent-border)}.acpmux-fh-spacer{flex:1}
-.acpmux-diff-empty-edit{padding:8px 16px;color:var(--agent-muted);font-size:12px}.acpmux-main{position:relative;flex:1;min-width:0;display:flex;flex-direction:column}.acpmux-header>div{display:flex;align-items:center;min-width:0}.acpmux-session-mark{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--agent-muted)}.acpmux-session-mark-input{color:var(--acpmux-needs-you-mark)}.acpmux-session-mark-unread::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--agent-accent)}.acpmux-session-mark-running{color:var(--agent-accent)}
+.acpmux-diff-empty-edit{padding:8px 16px;color:var(--agent-muted);font-size:12px}.acpmux-main{position:relative;flex:1;min-width:0;display:flex;flex-direction:column}.acpmux-header>div{display:flex;align-items:center;min-width:0}.acpmux-session-mark{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--agent-muted)}.acpmux-session-mark-input{color:var(--acpmux-attention-mark)}.acpmux-session-mark-unread::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--agent-accent)}.acpmux-session-mark-running{color:var(--agent-accent)}
 /* Composer (Composer.tsx, ComposerPickers.tsx), with metrics and font from the
    reference prototype (src/shell Composer): the prompt over a bar with +,
    the mode and model chips, and a round Send. Every color derives from the theme bridge: each surface is the page
@@ -397,7 +397,8 @@
 /* One line across the whole row until the row is opened (.ui-reveal-text, ui/motion/motion.css): the actions lie over its end only while they show, and its end fades as they come in, in the same motion (Leo, 2026-11-24). The cut sits on the button's text, as WebKit lays a button out as its own box. Opened, its lines wrap clear of the actions. */
 /* A queued prompt's actions and the text's cover arrive on the scale's micro step and leave on the quick one (Leo, 2026-11-27, ask-0b971a8f69: "this animation for this coming out is a bit slow"; the dwell ramp's 400 ms in made Steer, trash and the menu crawl in). Gallery ui.motion-hover-dwell, arms queued-90/120/150. */
 .acpmux-queued{--acpmux-queued-reveal-in:var(--cmux-motion-micro,120ms);--acpmux-queued-reveal-out:var(--cmux-motion-quick,80ms);--acpmux-queued-reveal-ease:var(--cmux-ease-out,cubic-bezier(0,0,0.58,1))}
-.acpmux-queued-clamp{--ui-reveal-ms:var(--acpmux-queued-reveal-out);--ui-reveal-ease:var(--acpmux-queued-reveal-ease)}
+/* Scoped under the row so it outranks .ui-reveal-text (motion.css loads later at one class): unscoped, the text's cover kept the shared 180 ms leave while the actions left in 80 ms (router-review F1 on #62344). */
+.acpmux-queued .acpmux-queued-clamp{--ui-reveal-ms:var(--acpmux-queued-reveal-out);--ui-reveal-ease:var(--acpmux-queued-reveal-ease)}
 :root:is([data-agent-motion="off"],[data-agent-motion="reduced"],[data-cmux-motion="off"],[data-cmux-motion="reduced"]) .acpmux-queued{--acpmux-queued-reveal-in:0s;--acpmux-queued-reveal-out:0s}
 @media (prefers-reduced-motion:reduce){.acpmux-queued{--acpmux-queued-reveal-in:0s;--acpmux-queued-reveal-out:0s}}
 .acpmux-queued-clamp{display:block}.acpmux-queued-text[data-open] .acpmux-queued-clamp{white-space:pre-wrap;overflow-wrap:anywhere;-webkit-mask-image:none;mask-image:none;padding-inline-end:var(--ui-reveal-controls-w,0px)}
@@ -591,8 +592,14 @@
 .acpmux-project-inline .acpmux-project-button svg{flex:none;color:var(--acpmux-composer-placeholder)}
 .acpmux-empty-choose .acpmux-project-button{font-size:var(--text-body);line-height:var(--text-body--line-height);color:var(--agent-muted);letter-spacing:var(--text-body--letter-spacing)}
 .acpmux-empty-choose .acpmux-project-button>span{text-decoration:none}
-.acpmux-project-host{display:inline-flex;align-items:center;gap:3px;flex:none;max-width:110px;color:var(--acpmux-composer-dim);font-size:var(--text-caption);letter-spacing:var(--text-caption--letter-spacing)}
-.acpmux-project-host>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Each machine heads its own folders once (Leo 2026-10-20: "we can have them be delineated rather than
+   just this is a computer symbol. This is a computer symbol"): its symbol in its own color and its name,
+   a quiet caption in the first folder's top margin; a second machine's opens with a hairline. */
+.acpmux-project-menu .acpmux-menu-item:has(> .acpmux-project-machine){position:relative;margin-top:24px}
+.acpmux-project-menu .acpmux-menu-item:has(> .acpmux-project-machine[data-divider]){margin-top:32px}
+.acpmux-project-menu .acpmux-menu-item:has(> .acpmux-project-machine[data-divider])::before{content:"";position:absolute;inset-inline:0;top:-24px;border-top:var(--cmux-hairline,0.5px) solid color-mix(in srgb,var(--agent-text) 14%,transparent);pointer-events:none}
+.acpmux-project-machine{position:absolute;bottom:100%;margin-bottom:4px;left:var(--acpmux-project-menu-edge);right:var(--acpmux-project-menu-edge);display:flex;align-items:center;gap:4px;color:var(--agent-muted);font-size:var(--text-caption);font-weight:600;letter-spacing:var(--text-caption--letter-spacing);pointer-events:none}
+.acpmux-project-machine>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* One leading column for every row of the project menu (Leo, ":( alignemnt"): Do not work in a
    project, New project, a typed path and each project put their mark in one 16px box with no tile,
    as the environment, model and mode pickers do, so every title starts on one text inset
@@ -644,7 +651,7 @@
 .acpmux-home-row:hover{background:var(--acpmux-menu-hover)}
 .acpmux-home-row:focus-visible{background:var(--acpmux-menu-hover);outline:1.5px solid var(--agent-text);outline-offset:-1.5px}
 .acpmux-home-row>.acpmux-icon{flex:none;color:var(--agent-muted)}
-.acpmux-home-dot{flex:none;width:8px;height:8px;margin:0 var(--ds-space-1);border-radius:50%;background:var(--acpmux-needs-you-mark)}
+.acpmux-home-dot{flex:none;width:8px;height:8px;margin:0 var(--ds-space-1);border-radius:50%;background:var(--acpmux-attention-mark)}
 .acpmux-home-title{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .acpmux-home-detail{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--agent-muted)}
 .acpmux-home-meta{flex:none;color:var(--agent-muted);font-size:var(--text-body);letter-spacing:var(--text-body--letter-spacing);font-variant-numeric:tabular-nums}
@@ -670,7 +677,7 @@
 .acpmux-home-inbox-detail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--agent-muted);font-size:var(--text-caption);line-height:var(--text-caption--line-height);letter-spacing:var(--text-caption--letter-spacing)}
 .acpmux-home-inbox-detail[data-code]{font-family:var(--font-mono)}
 .acpmux-home-inbox-where{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--agent-muted);font-size:var(--text-caption);line-height:var(--text-caption--line-height);letter-spacing:var(--text-caption--letter-spacing)}
-.acpmux-home-inbox-kind{color:var(--acpmux-needs-you-mark)}
+.acpmux-home-inbox-kind{color:var(--acpmux-attention-mark)}
 .acpmux-home-inbox-answers{display:flex;flex-wrap:wrap;gap:var(--ds-space-2);min-width:0;margin:0;padding:0 var(--ds-space-2) 0 var(--ds-space-6);border:0}
 .acpmux-home-inbox-answers button{display:inline-flex;align-items:baseline;min-height:var(--ds-control-compact);padding:var(--ds-space-1) var(--ds-space-3);border:0;border-radius:var(--ds-radius-control);background:var(--ds-surface-inset);color:var(--agent-text);font:inherit;font-size:var(--text-control);line-height:1.25;white-space:nowrap;cursor:default;letter-spacing:var(--text-control--letter-spacing)}
 .acpmux-home-inbox-answers button[data-tone=allow]{background:var(--agent-accent);color:var(--agent-on-accent,var(--acpmux-base));font-weight:var(--weight-emphasis)}
@@ -772,9 +779,9 @@
 .acpmux-permission-panel .acpmux-permission-card{display:flex;flex-direction:column;min-height:0}.acpmux-permission-panel .acpmux-permission-card>*{flex-shrink:0}.acpmux-permission-panel .acpmux-permission-card>button{align-self:flex-start}.acpmux-permission-panel .acpmux-permission-card>.acpmux-permission-items{flex-shrink:1;min-height:48px;overflow:auto}
 .acpmux-permission-panel .acpmux-permission-buttons{gap:var(--acp-row-gap,7px)}
 .acpmux-permission-panel .acpmux-permission-buttons button{border-radius:var(--ds-radius-control);padding:var(--acp-row-pad-y,7px) 10px;font:inherit}
-.acpmux-permission-panel .acpmux-permission-coverage,.acpmux-permission-panel .acpmux-permission-scope,.acpmux-permission-panel .acpmux-permission-item-kind,.acpmux-permission-panel .acpmux-permission-allowance,.acpmux-permission-panel .acpmux-permission-error,.acpmux-permission-panel .acpmux-permission-receipt{font-size:var(--acp-font-size-small,11px)}
+.acpmux-permission-panel .acpmux-permission-coverage,.acpmux-permission-panel .acpmux-permission-scope,.acpmux-permission-panel .acpmux-permission-item-kind,.acpmux-permission-panel .acpmux-permission-allowance,.acpmux-permission-panel .acpmux-permission-error{font-size:var(--acp-font-size-small,11px)}
 .acpmux-permission-panel .acpmux-permission-items details{padding:var(--acp-row-pad-y,5px) 0}
-.acpmux-permission-panel .acpmux-permission-items pre{font-size:var(--acp-font-size-small,11px);line-height:var(--acp-line-height,1.5)}.acpmux-permission-coverage{color:var(--agent-muted);font-size:var(--text-caption)}.acpmux-permission-scope{font-size:11px;color:var(--agent-muted);line-height:1.5;margin:6px 0}.acpmux-permission-items{margin-top:8px}.acpmux-permission-items details{padding:5px 0;border-top:1px solid var(--agent-border)}.acpmux-permission-items summary{cursor:default;overflow-wrap:anywhere}.acpmux-permission-items summary span{margin-right:8px}.acpmux-permission-item-kind{font-size:11px;color:var(--agent-muted)}.acpmux-permission-items pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--agent-input-bg);padding:8px;border-radius:6px;font:11px var(--font-mono)}.acpmux-permission-panel .acpmux-permission-buttons{flex-wrap:wrap}.acpmux-permission-buttons button:disabled{opacity:.5;cursor:default}.acpmux-permission-panel .acpmux-permission-buttons .acpmux-permission-deny{background:var(--agent-input-bg);color:var(--agent-text);border:1px solid var(--agent-border)}.acpmux-permission-allowance,.acpmux-permission-error{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;line-height:1.5}.acpmux-permission-allowance button,.acpmux-permission-error button{flex-shrink:0;border:1px solid var(--agent-border);border-radius:var(--ds-radius-control);background:var(--agent-input-bg);color:var(--agent-text);padding:4px 8px}.acpmux-permission-receipt{font-size:11px;color:var(--agent-muted)}.acpmux-permission-receipt>summary{cursor:default}.acpmux-permission-error{color:var(--agent-text)}
+.acpmux-permission-panel .acpmux-permission-items pre{font-size:var(--acp-font-size-small,11px);line-height:var(--acp-line-height,1.5)}.acpmux-permission-coverage{color:var(--agent-muted);font-size:var(--text-caption)}.acpmux-permission-scope{font-size:11px;color:var(--agent-muted);line-height:1.5;margin:6px 0}.acpmux-permission-items{margin-top:8px}.acpmux-permission-items details{padding:5px 0;border-top:1px solid var(--agent-border)}.acpmux-permission-items summary{cursor:default;overflow-wrap:anywhere}.acpmux-permission-items summary span{margin-right:8px}.acpmux-permission-item-kind{font-size:11px;color:var(--agent-muted)}.acpmux-permission-items pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--agent-input-bg);padding:8px;border-radius:6px;font:11px var(--font-mono)}.acpmux-permission-panel .acpmux-permission-buttons{flex-wrap:wrap}.acpmux-permission-buttons button:disabled{opacity:.5;cursor:default}.acpmux-permission-panel .acpmux-permission-buttons .acpmux-permission-deny{background:var(--agent-input-bg);color:var(--agent-text);border:1px solid var(--agent-border)}.acpmux-permission-allowance,.acpmux-permission-error{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;line-height:1.5}.acpmux-permission-allowance button,.acpmux-permission-error button{flex-shrink:0;border:1px solid var(--agent-border);border-radius:var(--ds-radius-control);background:var(--agent-input-bg);color:var(--agent-text);padding:4px 8px}.acpmux-permission-error{color:var(--agent-text)}
 /* Quick Composer (QuickSurface.tsx): the composer fills the panel, its transcript scrolls above once there is one, and the key hints sit under it. Compact: the panel is small. */
 .acpmux-quick{position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:flex-end}
 .acpmux-quick-thread{flex:1 1 0;min-height:0;display:flex;flex-direction:column;border-bottom:0.5px solid var(--agent-border)}
@@ -794,7 +801,7 @@
 .acpmux-floating-status{flex:none;width:6px;height:6px;margin-inline-end:6px;border-radius:50%;background:var(--agent-muted)}
 /* A working chat is a still accent dot: status dots never breathe or blink (Leo 2026-10-21; no-breathing-dots.test.ts). */
 .acpmux-floating-status[data-status=streaming]{background:var(--agent-accent)}
-.acpmux-floating-status[data-status=attention]{background:var(--acpmux-needs-you-mark)}
+.acpmux-floating-status[data-status=attention]{background:var(--acpmux-attention-mark)}
 .acpmux-quick[data-floating=compact]{justify-content:stretch}
 .acpmux-quick-compact-bar{flex:1;min-height:0;display:flex;align-items:center}
 /* Static status indicators (cx-sya4n): a shape per state, not color alone: a solid dot while it works,
@@ -878,7 +885,7 @@
 .acpmux-chief-card-queue{flex:none;min-width:17px;height:17px;padding:0 4px;border-radius:6px;background:color-mix(in srgb,var(--agent-accent) 18%,transparent);color:var(--agent-text);font-size:var(--text-caption);line-height:17px;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:var(--text-caption--letter-spacing)}
 .acpmux-chief-dock-status{flex:none;display:inline-flex;align-items:center;justify-content:center;width:21px;height:21px;color:var(--agent-muted)}
 .acpmux-chief-dock-status[data-status=streaming]{color:var(--agent-accent)}
-.acpmux-chief-dock-status[data-status=attention]{color:var(--acpmux-needs-you-mark)}
+.acpmux-chief-dock-status[data-status=attention]{color:var(--acpmux-attention-mark)}
 .acpmux-chief-dock-status[data-status=error]{color:var(--agent-status-failure)}
 .acpmux-chief-dock-status[data-status=complete]{color:var(--agent-status-success)}
 .acpmux-chief-dock-status[data-status=unread]{color:var(--agent-accent)}
@@ -928,9 +935,8 @@
    above and below, so the line never grows and the chevron stays centered on Details. */
 .acpmux-start-failure-details .acpmux-chip-disclosure{margin-block:calc((12px - var(--acpmux-composer-chevron,calc(12px * var(--acpmux-density,1)))) / 2);flex:none;width:var(--acpmux-composer-chevron,calc(12px * var(--acpmux-density,1)));height:var(--acpmux-composer-chevron,calc(12px * var(--acpmux-density,1)))}
 /* Agent question card (question/QuestionCard.tsx): the base rows, marks, preview and buttons. The card itself (one look for every ask: header, numbered rows, last row, folded pill) is question/questionCard.css. appearance.borders none drops the edge (--acpmux-question-edge). */
-/* Needs your input: one mark for a chat that waits on the user, on every surface but the question card (its icon and words are grey; question/questionCard.css): the Needs you dot, badge and pill, the sidebar and Chief dock marks, the status lines. It is the theme's attention colour, which the app sends as --agent-warning (AgentPaneTheme.swift, tokens.attention), the same Palette.attention the native sidebar, tabs and priority rows draw; never the accent, which a grey-accent theme turns into the idle grey. test/needs-input-mark-color.test.ts reads every surface. */
-/* The needs-you mark holds 3:1 (a mark's tier); words in it lean 45% toward the text ink, the strongest ink on every ground, so they read as text (test/control-contrast-N.test.ts: the pill's words read 2.7:1; at 35% a yellow attention colour, Kerf's and Paper's, read 4.3:1 on its tint: golden-look-contrast-N.test.ts). */
-:root,.acpmux-shell,.ui-positioner{--acpmux-needs-you-mark:var(--agent-warning,var(--agent-accent,var(--agent-text)));--acpmux-needs-you-ink:color-mix(in srgb,var(--acpmux-needs-you-mark) 55%,var(--agent-text))}
+/* Needs your input: one mark for a chat that waits on the user, on every surface: the question card's own look, its `status.question` icon and its words in the muted ink (needsYou/NeedsYouMark.tsx, question/questionCard.css), never a coloured dot or tint. The Needs you badge and pill, the composer hat and the status lines read it. Surfaces not moved yet keep the theme's attention colour (--acpmux-attention-mark, --agent-warning): the Chief dock, the All chats list, a started task, the floating chat, the Home list, the steer queue, the status island, the running tray's waiting line and the sidebar's mark. test/needs-input-mark-color.test.ts reads every surface. */
+:root,.acpmux-shell,.ui-positioner{--acpmux-needs-you-mark:var(--agent-muted,var(--agent-text));--acpmux-attention-mark:var(--agent-warning,var(--agent-accent,var(--agent-text)))}
 .acpmux-shell,.ui-positioner{--acpmux-question-bg:color-mix(in srgb,var(--agent-text) 5%,var(--agent-page-bg,var(--acpmux-base)));--acpmux-question-strip:color-mix(in srgb,var(--agent-text) 8%,var(--agent-page-bg,var(--acpmux-base)));--acpmux-question-edge:color-mix(in srgb,var(--agent-text) 12%,transparent);--acpmux-question-hover:color-mix(in srgb,var(--agent-text) 5%,transparent);--acpmux-question-highlight:color-mix(in srgb,var(--agent-text) 8%,transparent);--acpmux-question-input:var(--acpmux-needs-you-mark)}
 :root[data-borders=none] .acpmux-shell{--acpmux-question-edge:transparent}
 .acpmux-question-ask{display:flex;flex-direction:column;align-items:flex-start;gap:var(--ds-space-2);min-width:0}
@@ -979,6 +985,12 @@ fieldset.acpmux-question[hidden]{display:none}
 .acpmux-question-error{margin:0;padding:var(--ds-space-2) var(--ds-space-3) 0;color:var(--agent-status-failure);font-size:var(--text-detail);line-height:var(--text-detail--line-height);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;letter-spacing:var(--text-detail--letter-spacing)}
 .acpmux-question-error-reason{color:var(--agent-muted)}
 .acpmux-question-skip{min-height:var(--ds-control-row);padding:0 var(--ds-space-1) 0 var(--ds-space-3);border:0;border-radius:var(--ds-radius-popup);background:var(--ds-surface-inset);color:var(--agent-text);font:inherit;font-size:var(--text-body);letter-spacing:var(--text-detail--letter-spacing)}
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): Skip read 2.5:1 on the busy picture's green. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-question-skip {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing-strong);
+}
 .acpmux-question-skip:hover:not(:disabled){background:color-mix(in srgb,var(--agent-text) 13%,transparent)}
 .acpmux-question-submit{display:inline-flex;align-items:center;gap:var(--ds-space-2);min-height:var(--ds-control-row);padding:0 var(--ds-space-1) 0 var(--ds-space-3);border:0;border-radius:var(--ds-radius-control);background:var(--agent-text);color:var(--acpmux-base,var(--agent-accent-text,Canvas));font:inherit;font-size:var(--text-body);font-weight:var(--weight-regular);letter-spacing:var(--text-detail--letter-spacing)}
 .acpmux-question-submit:hover:not(:disabled){background:color-mix(in srgb,var(--agent-text) 88%,var(--acpmux-base,Canvas))}
@@ -1093,6 +1105,9 @@ fieldset.acpmux-question[hidden]{display:none}
 /* A card key (Esc, ⌘↩) after the label: the one key hint (ui/KeyHint) in the Surface.Keys slot. The slot keeps the
    button's ink (golden-look-contrast-N.test.ts): its own 62% under the hint's fade read too faint. */
 .acpmux-permission-ask .ui-surface-keys.acpmux-permission-keys{color:inherit}
+/* The hint inside the slot keeps that ink too: ui/KeyHint fades its glyphs to --instrument-ink-shortcut (62%) since
+   #57918, which on an accent button (Sumi's seal red) read 3.18:1 and on a quiet one 4.4:1. */
+.acpmux-permission-ask .acpmux-permission-keys .ui-key-hint{color:inherit}
 /* The answer's letter, then its other keys: a faint slash between them reads as "or", never as a chord. */
 .acpmux-permission-ask .acpmux-permission-keys-or{color:color-mix(in srgb,currentColor 75%,transparent);font:var(--text-caption)/1 var(--font-ui)}
 /* A button's shortcut with no card key (ui/KeyHint) a fixed step after the label. */

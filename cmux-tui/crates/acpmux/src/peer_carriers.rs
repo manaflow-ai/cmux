@@ -72,7 +72,7 @@ pub(super) enum OpenedWs {
 }
 
 /// An ssh path probe's own `ssh -W` process (spawned `kill_on_drop`) and its stderr reader.
-type ProbeTunnel = (tokio::process::Child, ssh_errors::Capture);
+type ProbeTunnel = (Option<super::wanted::Tunnel>, ssh_errors::Capture);
 
 /// The WebSocket the cold connect opened (its path comes back beside it from `race`).
 pub(super) struct Opened {
@@ -411,6 +411,25 @@ impl Peer {
         self.after_switch(switch);
     }
 
+    /// The ssh path's standby (`peer_paths.rs`: ssh is the path of last resort): stand it by
+    /// once another path has carried well, wake it when none is alive. True while it stands by,
+    /// so the ssh probe holds no connection. `ACPMUX_SSH_STANDBY=0` keeps ssh always open.
+    pub(super) fn ssh_standing_by(&self) -> bool {
+        static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            std::env::var("ACPMUX_SSH_STANDBY").map_or(true, |v| v.trim() != "0")
+        });
+        if !*ON {
+            return false;
+        }
+        let now = crate::store::now_ms();
+        let switch = self.with_paths(|paths| paths.ssh_standby(now));
+        if switch.is_some() {
+            tracing::info!(peer = %self.name, "another path carries well; the ssh path stands by");
+        }
+        self.after_switch(switch);
+        self.with_paths(|paths| paths.standing_by(Via::Ssh))
+    }
+
     /// The clock moved (a ping tick): paths whose trust ran out are dead.
     pub(super) fn paths_tick(&self) {
         let switch = self.with_paths(|paths| paths.tick(crate::store::now_ms()));
@@ -727,7 +746,7 @@ impl Peer {
                     None => heard.wrap(tcp),
                 },
                 Some(crate::server::ws_config()),
-                None,
+                crate::happy_dial::tls_connector(),
             )
             .await
             .map_err(|e| {
@@ -849,7 +868,6 @@ impl Peer {
                     Some(&token),
                     peer_token.as_deref(),
                 )?;
-                let stream: BoxDuplex = Box::new(stream);
                 // A peer forwards the pane's prompts and their images: the listener's limits.
                 let upgrade = tokio::time::timeout(
                     self.timings.connect,
@@ -893,7 +911,7 @@ impl Peer {
             // A client asked mid-connect (the network was down): one new attempt, same tokens, now.
             if restart && !self.stop.load(Ordering::SeqCst) {
                 tracing::info!(peer = %self.name, "a client asked while the connect was pending; connecting again");
-                self.with_silence(crate::peer_link::SilenceBudget::dial_struggled);
+                self.with_silence(|b| b.dial_struggled(crate::peer_link::frames_heard()));
                 restarted = true;
                 ssh_tokens = Some(((token, peer_token), kept));
                 continue;
@@ -967,7 +985,8 @@ impl Peer {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let hello = serde_json::json!({"protocolVersion": 1, "clientCapabilities": {},
             "clientInfo": {"name": super::CLIENT_NAME, "version": crate::hub::VERSION},
-            "_meta": {"acpmux": {"observer": true}}});
+            "_meta": {"acpmux": {"observer": true,
+                crate::caller_stats::PEER_MACHINE_FIELD: crate::pairing::machine_name()}}});
         let line =
             crate::rpc::Message::request(id, crate::rpc::method::INITIALIZE, hello).to_line();
         (id, line.trim_end_matches('\n').to_owned())
@@ -996,6 +1015,12 @@ impl Peer {
             }
             if !self.with_paths(|paths| paths.has(via)) {
                 return; // taken out of the live set (a tailnet path no longer offered)
+            }
+            if via == Via::Ssh && self.ssh_standing_by() {
+                tokio::select! {
+                    () = tokio::time::sleep(PROBE_EVERY) => continue,
+                    _ = stopped.changed() => return,
+                }
             }
             let now = crate::store::now_ms();
             let serving = self.serving() == Some(via);
@@ -1065,6 +1090,10 @@ impl Peer {
                 _ = ping.tick() => {
                     // The link took this path: its own pings measure it now.
                     if self.serving() == Some(via) && shadow.is_none() {
+                        break;
+                    }
+                    // ssh stands by: its socket and its `-W` process close.
+                    if via == Via::Ssh && shadow.is_none() && self.ssh_standing_by() {
                         break;
                     }
                     self.paths_tick();
@@ -1169,13 +1198,12 @@ impl Peer {
                 let (token, peer_token) = self
                     .direct_credentials(None)
                     .ok_or_else(|| "no token for the peer yet".to_owned())?;
-                let (child, stream, remote_port, errors) = self.spawn_tunnel().await?;
+                let (carrier, stream, remote_port, errors) = self.spawn_tunnel().await?;
                 let req = self.ws_request(
                     &format!("ws://127.0.0.1:{remote_port}"),
                     Some(&token),
                     peer_token.as_deref(),
                 )?;
-                let stream: BoxDuplex = Box::new(stream);
                 let (ws, _) = tokio_tungstenite::client_async_with_config(
                     req,
                     Heard::default().wrap(stream),
@@ -1184,7 +1212,7 @@ impl Peer {
                 .await
                 .map_err(|e| e.to_string())?;
                 self.note_token_path(via, false);
-                Ok((OpenedWs::Boxed(Box::new(ws)), Some((child, errors))))
+                Ok((OpenedWs::Boxed(Box::new(ws)), Some((carrier, errors))))
             }
             Via::Hub => Err("the hub relay carries no live link yet".to_owned()),
         }
