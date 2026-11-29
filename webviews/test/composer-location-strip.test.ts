@@ -683,11 +683,12 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
     ["strip-where-machine-cloud", 430, "Cloud", null],
     ["strip-where-machine-cloud", 244, "Cloud", null],
     ["strip-where-machine-cloud", 243, false, null],
-    ["strip-where-machine-machine-picked", 430, "Other devices", "gpu-box"],
-    ["strip-where-machine-machine-picked", 402, "Other devices", "gpu-box"],
-    ["strip-where-machine-machine-picked", 401, "Other devices", false],
-    ["strip-where-machine-machine-picked", 346, "Other devices", false],
-    ["strip-where-machine-machine-picked", 345, false, false],
+    // A machine picked from Other devices is Where's pick, and Where's face names it: no third
+    // Machine chip in the `where-machine` layout (#51769; "the strip is three pickers, folder,
+    // (local, cloud or autocloud or machine), environment", ComposerContext.tsx).
+    ["strip-where-machine-machine-picked", 430, "gpu-box", null],
+    ["strip-where-machine-machine-picked", 244, "gpu-box", null],
+    ["strip-where-machine-machine-picked", 243, false, null],
     ["strip-combined", 244, "This Mac", null],
     ["strip-combined", 243, false, null],
   ] as const)
@@ -759,9 +760,12 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
   });
 
   // Focus draws no ring (Leo 2026-10-19): a focused strip control keeps the strip's geometry, and its
-  // edge takes the composer's focused tone, as the card's does (#21241; #23745: a step brighter), when
-  // a key moved the focus; code focus leaves the edge at rest (FOCUS-RING, src/ui/focusModality.ts).
-  test("focusing a strip control steps the strip's edge tone and keeps its geometry", async () => {
+  // edge takes the composer's focused tone, as the card's does (#21241), when a key moved the focus;
+  // code focus leaves the edge at rest (FOCUS-RING, src/ui/focusModality.ts). The chat composer is
+  // borderless at default contrast (#60450, Lucas 2026-11-26: "remove the border from the agent chat,
+  // and make it have a shadow instead"): the strip's rim and the focus tone are both transparent
+  // there, so keyboard focus takes a tone equal to the resting one (composerStates.css).
+  test("focusing a strip control takes the composer's focused tone and keeps its geometry", async () => {
     const page = await open("agent-pane.composer-strip", "project", 420);
     await installPaintedFrames(page);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -801,7 +805,9 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
     );
     await page.close();
     expect(after.edge.replace(/\s+/g, "")).toBe(focusEdge.replace(/\s+/g, ""));
-    expect(after.edge).not.toBe(before.edge);
+    // Borderless: no rim at rest and none on focus.
+    expect(before.edge.trim()).toBe("transparent");
+    expect(after.edge.trim()).toBe("transparent");
     expect(after.rect).toEqual(before.rect);
   });
   test("long environment menu scrolls to its last machine", async () => {
