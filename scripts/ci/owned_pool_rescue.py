@@ -370,6 +370,7 @@ UNRESCUED_WORKFLOW_PATHS = {
     ".github/workflows/cmux-next-web-bundles.yml": _POOL_READ_WHY,
     ".github/workflows/cmux-tui-sdks.yml": _POOL_READ_WHY,
     ".github/workflows/cmux-tui-spec.yml": _POOL_READ_WHY,
+    ".github/workflows/fleet-test-compile.yml": _POOL_READ_WHY,
     ".github/workflows/gallery-health.yml": _POOL_READ_WHY,
     ".github/workflows/indexnow.yml": _POOL_READ_WHY,
     ".github/workflows/ios-e2e.yml": _POOL_READ_WHY,
@@ -1432,7 +1433,7 @@ def pull_moved(api: GitHub, target: Target, sleep: Callable[[float], None],
 
 _DELIVERY_CONTROL_JOBS = frozenset({
     "changes", "decide", "runner", "pick-nightly-app-runner", "pick-nightly-build-runner",
-    "pick-nightly-sign-runner", "find-nightly-next-recovery", "resolve-nightly-cmux-tui-client",
+    "find-nightly-next-recovery", "resolve-nightly-cmux-tui-client",
     "route-visual-gate-nightly",
 })
 

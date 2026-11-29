@@ -163,6 +163,16 @@ def main(out_dir: str | None = None) -> int:
     expect(len(tr.tool_calls) == 1 and tr.tool_calls[0]["name"] == "cua-driver.click" and tr.input_tokens == 300
            and tr.final_text == "DONE", "Codex --json parse: calls, tokens, final text")
 
+    # Prewarm: every app a reset opens and that is not running yet, once, Finder never (it always runs).
+    from . import platform_env as penv
+    from . import tasks as tasksmod
+    pids = penv._pids
+    try:
+        penv._pids = lambda proc: {1} if proc == "TextEdit" else set()
+        warm = tasksmod.warm_apps(tasksmod.load_tasks(None, "dev", "macos"))
+    finally:
+        penv._pids = pids
+    expect(warm == ["calculator", "browser"], f"prewarm opens the cold apps once, not a running one: {warm}")
     # Waterfall: startup to init, think, look and act latency less settle, final; and the fail causes.
     from .waterfall import fail_cause, waterfall
     timed = list(CLAUDE_SAMPLE)
@@ -191,7 +201,14 @@ def main(out_dir: str | None = None) -> int:
                                                               "foreground_calls": ["activate"]}}, None, alert_call, False,
               "background_unsafe"),
              ({**bad, "background_safe": False, "background": {"focus_lost": 1, "foreground_calls": []}}, None, [],
-              False, "background_unsafe")]
+              False, "background_unsafe"),
+             # background-person-typing t0 on NIGHTLY 6c189111: an alert came and went mid-trial, seen only by the
+             # in-trial sampler (no moved_to in a result, none up at reset or check).
+             ({**bad, "background_safe": False, "background": {"focus_lost": 2, "keys_leaked": 0, "pointer_drift": 0.0,
+                                                              "foreground_calls": []},
+               "system_alerts": {"during": [{"app_id": "com.apple.UserNotificationCenter", "window_id": "7",
+                                             "title": "", "first_s": 4.0, "last_s": 6.0}]}}, None, [], False,
+              "system_alert")]
     got = [fail_cause({}, v, e, c, h) for v, e, c, h, _ in cases]
     expect(got == [want for *_, want in cases], f"fail causes: {got}")
 
