@@ -20,11 +20,19 @@ fn model() -> Health {
 }
 
 /// Ticks at each `nextTickMs` up to `until`: `(at, action, attempt)` of
-/// every action.
+/// every repair. The parts here are hung: the host reports each
+/// `probePage` unanswered at once, so the ladder's first step follows at
+/// the same tick (`page.rs` tests the probe's own timing and answers).
 fn run(health: &mut Health, until: u64) -> Vec<(u64, RepairAction, u32)> {
     let mut out = Vec::new();
     while let Some(at) = health.next_tick_ms().filter(|&at| at <= until) {
-        out.extend(health.tick(at).into_iter().map(|a| (at, a.action, a.attempt)));
+        for a in health.tick(at) {
+            if a.action == RepairAction::ProbePage {
+                health.repair_result(&a.id, a.action, Some(a.token), false, at);
+            } else {
+                out.push((at, a.action, a.attempt));
+            }
+        }
     }
     out
 }

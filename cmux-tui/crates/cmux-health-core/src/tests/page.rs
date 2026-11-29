@@ -333,3 +333,88 @@ fn a_resting_page_that_is_shown_again_is_timed_from_the_show() {
     assert_eq!(h.next_tick_ms(), Some(8_000));
     assert_eq!(run(&mut h, 13_000), vec![(13_000, ReloadPage, 1)]);
 }
+
+/// Leo's NIGHTLY, 2026-11-29 06:29:19Z: a visible chat Chromium throttled (1 s frames while its window's
+/// occlusion flapped) beat late, read as ignoring his typing for 10 s, and was reloaded under him. The
+/// model asks first; the page answers its probe, the answer is its beat, and nothing reloads.
+#[test]
+fn a_throttled_page_that_answers_its_probe_is_not_reloaded() {
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Agent chat", 0);
+    h.beat(ID, 0);
+    h.input(ID, 1, 0, 1_000);
+    // Throttled: no beat for 10 s. Stuck at 11 s: the probe goes out, not a reload.
+    assert!(h.tick(5_000).is_empty());
+    let probe = h.tick(11_000);
+    assert_eq!(
+        probe.iter().map(|a| (a.action, a.attempt)).collect::<Vec<_>>(),
+        vec![(RepairAction::ProbePage, 0)]
+    );
+    let asking = part(&h, ID).expect("listed");
+    assert_eq!(asking.state, State::Repairing);
+    assert!(asking.detail.ends_with("Checking whether it still answers."), "{}", asking.detail);
+    assert_eq!(h.next_tick_ms(), Some(11_000 + crate::policy::PAGE_PROBE_MS));
+
+    // The host's answer (AppHealthPageFeed.probe): the page's beat, and the input it handled.
+    h.beat(ID, 11_800);
+    h.input(ID, 1, 1, 11_800);
+    h.repair_result(ID, RepairAction::ProbePage, Some(probe[0].token), true, 11_800);
+    assert_eq!(part(&h, ID), None, "healthy: nothing to show");
+    let mut later = Vec::new();
+    for t in (12_000..=120_000).step_by(2_000) {
+        h.beat(ID, t);
+        later.extend(run(&mut h, t));
+    }
+    assert!(later.is_empty(), "no reload after an answered probe: {later:?}");
+    assert!(receipts(&h, ID).is_empty(), "a probe is a question, not a repair");
+}
+
+#[test]
+fn a_probe_with_no_answer_reloads_once_its_wait_ends() {
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Agent chat", 0);
+    h.beat(ID, 0);
+    assert!(h.tick(5_000).is_empty());
+    let probe = h.tick(10_000);
+    assert_eq!(probe.len(), 1);
+    assert_eq!(probe[0].action, RepairAction::ProbePage);
+    assert_eq!(
+        part(&h, ID).map(|p| p.detail),
+        Some("Not answering for 10 s. Checking whether it still answers.".into())
+    );
+    assert!(h.tick(11_999).is_empty(), "the probe has its 2 s");
+    let reload = h.tick(12_000);
+    assert_eq!(
+        reload.iter().map(|a| (a.action, a.attempt)).collect::<Vec<_>>(),
+        vec![(ReloadPage, 1)],
+        "the probe counts toward no attempt"
+    );
+    // A result for the probe after the reload went out changes nothing.
+    h.repair_result(ID, RepairAction::ProbePage, Some(probe[0].token), false, 12_100);
+    assert_eq!(part(&h, ID).map(|p| p.attempt), Some(1));
+    assert_eq!(receipts(&h, ID), vec![(ReloadPage, Outcome::Started)]);
+}
+
+#[test]
+fn an_unanswered_probe_reloads_at_once_and_a_click_skips_the_probe() {
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Agent chat", 0);
+    h.beat(ID, 0);
+    let probe = h.tick(10_000);
+    assert_eq!(probe[0].action, RepairAction::ProbePage);
+    // The host's probe timed out (1.5 s): the reload is due now.
+    h.repair_result(ID, RepairAction::ProbePage, Some(probe[0].token), false, 11_500);
+    assert_eq!(h.next_tick_ms(), Some(11_500));
+    assert_eq!(run(&mut h, 11_500), vec![(11_500, ReloadPage, 1)]);
+
+    // A new episode: the person's click repairs at once, with no probe first.
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Agent chat", 0);
+    h.beat(ID, 0);
+    assert_eq!(h.tick(10_000)[0].action, RepairAction::ProbePage);
+    let clicked = h.repair_now(ID, 10_500);
+    assert_eq!(
+        clicked.iter().map(|a| (a.action, a.attempt)).collect::<Vec<_>>(),
+        vec![(ReloadPage, 1)]
+    );
+}
