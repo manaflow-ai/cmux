@@ -1,4 +1,5 @@
 public import Foundation
+public import CmuxUpdater
 
 /// The feed's newest build for a ring, and when that was known (``UpdaterService/lastFeedRead``).
 public struct FeedRead: Sendable, Equatable {
