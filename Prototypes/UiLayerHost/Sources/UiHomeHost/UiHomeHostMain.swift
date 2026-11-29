@@ -12,7 +12,8 @@ import UiShellShootKit
 struct UiHomeHostMain {
     static func main() {
         UiShellShooter.runIfAsked { _ in scenes() }
-        FileHandle.standardError.write(Data("usage: cmux-ui-home --shoot DIR [--scene NAME,...]\n".utf8))
+        let usage = "usage: cmux-ui-home --shoot DIR [--scene S] [--variant V] [--appearance light,dark] | --list\n"
+        FileHandle.standardError.write(Data(usage.utf8))
         exit(64)
     }
 
