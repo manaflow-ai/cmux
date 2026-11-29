@@ -180,7 +180,7 @@ app_verdict() {
 
 # --- the kit: the changed targets' tests, or its test bundle built ------------------------------------------------
 kit() {
-  local t=$SECONDS status=0 udid bundle
+  local t=$SECONDS status=0 udid bundle test_exit=0 failed_file failed_ids rerun_only id
   udid="$(python3 -I scripts/ci/ios_sim_udid.py)" || return 1
   bundle="$tmp/ios-fast.xcresult"
   rm -rf "$bundle"
@@ -216,16 +216,20 @@ kit() {
       --timeout-seconds "${IOS_FAST_TEST_TIMEOUT_SECONDS:-2100}" --stall-seconds "${IOS_FAST_TEST_STALL_SECONDS:-300}" \
       --sample-also 'iPhoneSimulator\.platform/.*xctest|CoreSimulator/Devices/'"$udid"'/.*\.xctest' \
       --label "iOS fast verdict kit tests ($tests)" -- \
-      xcodebuild test-without-building "${test_common[@]}" "${only[@]}" -resultBundlePath "$bundle") || status=1
-    # The counts and every failure, from the result bundle.
+      xcodebuild test-without-building "${test_common[@]}" "${only[@]}" -resultBundlePath "$bundle") || test_exit=$?
+    (( test_exit )) && status=1
+    # The counts and every failure, from the result bundle; the failed cases' -only-testing ids go to $failed_file.
+    failed_file="$tmp/ios-fast-failed.txt"
+    : > "$failed_file"
     xcrun xcresulttool get test-results tests --path "$bundle" --compact 2>/dev/null | python3 -I -c '
 import json, sys
-counts = {}
+counts, failed = {}, []
 def walk(node, path):
     if node.get("nodeType") == "Test Case":
         counts[node.get("result")] = counts.get(node.get("result"), 0) + 1
         if node.get("result") == "Failed":
             print("FAILED:", " / ".join(path))
+            failed.append("/".join(path[1:]))
     for child in node.get("children", []):
         if child.get("nodeType") == "Failure Message":
             print("   ", child.get("name"))
@@ -234,8 +238,36 @@ def walk(node, path):
 for root in json.load(sys.stdin).get("testNodes", []):
     walk(root, [root.get("name", "")])
 print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
-' | tee -a "$summary" || echo "::warning::could not read the result bundle"
+if counts.get("Passed"):
+    open(sys.argv[1], "w").write("".join(f"{t}\n" for t in failed))
+' "$failed_file" | tee -a "$summary" || echo "::warning::could not read the result bundle"
     phase "kit tests ($tests)" $((SECONDS - t))
+    # FLAKE_RERUN_ALONE: a timing test that failed among a full suite (a deadline, a wait, a snapshot taken before
+    # the page drew) is run again by itself, once. Three different ones each failed one run that its rerun passed
+    # (jobs 141377553514 TabCardPreviewTests, 141345074330 WorkspaceSyncKnownTests, 141321463145 a latency test,
+    # 2026-11-29; NOW's false reds). Only a test failure: a hang or a timeout (the watchdog's 124, a signal's 128+)
+    # stays red, and so do more than IOS_FAST_FLAKE_RERUN_MAX failed cases. A pass prints a warning naming each one,
+    # so a flaky test stays visible; a second failure is the verdict.
+    mapfile -t failed_ids < "$failed_file"
+    if (( test_exit > 0 && test_exit < 124 )) && (( ${#failed_ids[@]} >= 1 &&
+      ${#failed_ids[@]} <= ${IOS_FAST_FLAKE_RERUN_MAX:-3} )); then
+      rerun_only=()
+      for id in "${failed_ids[@]}"; do rerun_only+=("-only-testing:$id"); done
+      echo "iOS fast verdict: rerunning ${#failed_ids[@]} failed case(s) alone: ${failed_ids[*]}"
+      rm -rf "$tmp/ios-fast-rerun.xcresult"
+      t=$SECONDS
+      if (cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$width" python3 -I "$GITHUB_WORKSPACE_ROOT/scripts/ci/hung_test_watchdog.py" \
+        --timeout-seconds 600 --stall-seconds "${IOS_FAST_TEST_STALL_SECONDS:-300}" \
+        --label "iOS fast verdict kit rerun (${failed_ids[*]})" -- \
+        xcodebuild test-without-building "${test_common[@]}" "${rerun_only[@]}" -resultBundlePath "$tmp/ios-fast-rerun.xcresult"); then
+        for id in "${failed_ids[@]}"; do
+          echo "::warning title=iOS fast verdict::$id failed beside the suite, then passed run alone: a flaky test (timing); fix it"
+        done
+        echo "Flaky (passed alone on rerun): ${failed_ids[*]}" >> "$summary"
+        status=0
+      fi
+      phase "kit rerun of the failed cases" $((SECONDS - t))
+    fi
   else
     (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing "${common[@]}") || status=1
     phase "kit build for testing" $((SECONDS - t))
