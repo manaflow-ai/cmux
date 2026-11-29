@@ -62,8 +62,10 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
     func prepareDevices(for kind: BrowserPermissionKind, pending prompts: @escaping @MainActor () -> [BrowserPrompt],
                         notify: @escaping Notify, proceed: @escaping @MainActor () -> Void) {
         let captures = BrowserSystemCapture.needed(by: kind).filter { $0 != .screenRecording }
-        guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
+        // The local copy comes before the guard: reading self.access in the guard's closure and then
+        // shadowing it crashed Swift 6.3.3's SendNonSendable pass (map::at, signal 6).
         let access = access
+        guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
         // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
         Task {
             for capture in captures {
