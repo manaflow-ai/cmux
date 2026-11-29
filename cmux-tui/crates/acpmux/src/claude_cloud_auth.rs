@@ -573,13 +573,45 @@ pub(crate) const TEAM_MARKER: &str = "ACPMUX_CLAUDE_TEAM_PLANE";
 /// `x-cmux-surface-id`; `agent-config.sh` sets them in every cmux terminal), never a person's own.
 pub(crate) const HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
 
-/// The `x-cmux-*` lines of a `ANTHROPIC_CUSTOM_HEADERS` value, one per line.
+/// The `x-cmux-*` lines of a `ANTHROPIC_CUSTOM_HEADERS` value, one per line, and the
+/// `X-Subrouter-Priority` line [`team_headers`] put there.
 pub(crate) fn cmux_headers(value: &str) -> String {
     value
         .lines()
-        .filter(|l| l.trim_start().to_ascii_lowercase().starts_with("x-cmux-"))
+        .filter(|l| {
+            let lower = l.trim_start().to_ascii_lowercase();
+            lower.starts_with("x-cmux-") || is_priority_line(&lower)
+        })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn is_priority_line(lower: &str) -> bool {
+    lower.split(':').next().is_some_and(|name| name.trim() == "x-subrouter-priority")
+}
+
+/// The headers a team-mode launch sends: the inherited value's `x-cmux-*` lines, never a
+/// person's own priority line, and acpmux's own `X-Subrouter-Priority` for this session
+/// (`subrouter_priority.rs`), since the team's gateway reads it (cmux-platform GatewayQueue.ts:
+/// a call with none waits as background, and sr2 behind it keeps its reserve from it). The
+/// `--settings` env outranks the line `agent/command.rs` adds to the process env, so it goes
+/// here or nowhere.
+pub(crate) fn team_headers(
+    env: &BTreeMap<String, String>,
+    inherited: &str,
+    origin: &str,
+) -> String {
+    let kept: String = inherited
+        .lines()
+        .filter(|l| l.trim_start().to_ascii_lowercase().starts_with("x-cmux-"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let get = |k: &str| match k {
+        HEADERS => Some(kept.clone()),
+        "ANTHROPIC_BASE_URL" => Some(origin.to_owned()),
+        _ => env.get(k).cloned(),
+    };
+    crate::subrouter_priority::custom_headers(get, false).unwrap_or(kept)
 }
 
 /// The team pair of a profile env [`apply_team`] marked, or None.
@@ -740,7 +772,8 @@ pub(crate) fn apply_team(
     remote: bool,
 ) {
     env.insert(TEAM_MARKER.to_owned(), "1".to_owned());
-    let kept = cmux_headers(headers);
+    let origin = pair.iter().find(|(k, _)| k == "ANTHROPIC_BASE_URL").map_or("", |(_, v)| v);
+    let kept = team_headers(env, headers, origin);
     if !remote && let Some((program, args)) = argv.split_first() {
         let mut rest = settings_args(args).0;
         let at = rest.iter().position(|arg| arg == "--").unwrap_or(rest.len());

@@ -426,3 +426,35 @@ fn own_launch_drops_a_plane_host_base_url_in_another_form() {
     drop_plane_pair(&mut env, &effective, &plane_pair());
     assert_eq!(unset_of(&env), ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
 }
+
+#[test]
+fn team_mode_sends_the_sessions_priority() {
+    // A person's chat (interactive) on the team's gateway keeps its class in the settings env,
+    // which outranks the process env's line; a person's own priority line never passes.
+    let mut env = BTreeMap::from([(
+        crate::subrouter_priority::ENV.to_owned(),
+        crate::subrouter_priority::INTERACTIVE.to_owned(),
+    )]);
+    let mut argv = vec!["claude".to_owned()];
+    apply_team(
+        &mut env,
+        &mut argv,
+        None,
+        team_pair_value(),
+        "X-Subrouter-Priority: background\nx-cmux-workspace-id: ws-1",
+        false,
+    );
+    let want = "x-cmux-workspace-id: ws-1\nX-Subrouter-Priority: interactive";
+    assert_eq!(env[HEADERS], want);
+    let settings: Value = serde_json::from_str(argv.last().unwrap()).unwrap();
+    assert_eq!(settings["env"][HEADERS], want);
+    // The remote chain's settings, built from the profile env apply_team left, keep it too.
+    let pair = marked_pair(&env).unwrap();
+    let remote: Value = serde_json::from_str(&team_settings(None, &pair, &env[HEADERS])).unwrap();
+    assert_eq!(remote["env"][HEADERS], want);
+    // No class of its own: only the usage lines, as before.
+    let mut env = BTreeMap::new();
+    let mut argv = vec!["claude".to_owned()];
+    apply_team(&mut env, &mut argv, None, team_pair_value(), "X-Subrouter-Priority: interactive", false);
+    assert!(!env.contains_key(HEADERS));
+}
