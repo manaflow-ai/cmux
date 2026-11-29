@@ -55,6 +55,7 @@ mod terminal_fit;
 mod terminal_prediction;
 mod terminal_projection;
 mod terminal_sizing_view;
+mod terminal_stream;
 mod vault;
 mod vnc;
 mod window_layout;
@@ -121,6 +122,7 @@ pub use terminal_fit::{
 };
 pub use terminal_prediction::{PredictedGlyph, PredictionLayout, TerminalPrediction};
 pub use terminal_projection::{ProjectionSegment, ProjectionStats, TerminalProjection};
+pub use terminal_stream::{TerminalStreamFacts, TerminalStreamPlan, terminal_stream_plan};
 pub use vnc::{VncJsonError, vnc_json};
 pub use window_layout::{WindowLayout, overview_columns, window_layout};
 pub use workspace_arrangement::{
