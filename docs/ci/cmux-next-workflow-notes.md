@@ -1278,6 +1278,8 @@ It starts at once: the Mac jobs wait for the pull request quiet period through m
 
 Above `path_route: timeout-minutes` in `.github/workflows/cmux-next.yml`.
 
+12 minutes, not 8: three checkout tries of at most 3 minutes each, below.
+
 Above the probe steps' own limits, so a slow probe fails open (below)
 instead of cancelling the job and skipping every compile and test job.
 
