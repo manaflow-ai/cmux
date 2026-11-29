@@ -163,6 +163,7 @@ public struct CloudStartSessionStrings {
         } else if let tick = before.lastIndex(of: "`") {
             kept = message[..<tick].trimmingCharacters(in: .whitespaces)
         } else { return nil }
+        // retry-prompt-ok: a new chat makes a new Cloud machine (a cost the person chooses)
         return kept + " " + String(format: String(localized: "cloud.startSession.newMachineDeleted", defaultValue: "Its new machine `%1$@` was deleted. Start a new chat to try again on a new machine.", table: "CloudSessions", bundle: .localizedModule), name)
     }
 
@@ -190,6 +191,7 @@ public struct CloudStartSessionStrings {
 
     /// A team launch would expose a credential from the machine's Claude settings file.
     package static var claudeSettingsSecret: String {
+        // retry-prompt-ok: the person edits their own settings file first; a start before that is refused the same way
         String(localized: "cloud.startSession.claudeSettingsSecret", defaultValue: "Claude couldn't start on the team route: its settings file holds a credential the launch would copy. Remove it from the file and try again.", table: "CloudSessions", bundle: .localizedModule)
     }
 

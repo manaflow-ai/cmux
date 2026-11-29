@@ -42,6 +42,7 @@ extension HomeEngineStrings {
         String(localized: "home.engine.computer.provisioning", defaultValue: "Setting up \(chief)’s computer. This takes a few minutes.", table: "Home", bundle: .localizedModule)
     }
     static func computerProvisionFailed(_ chief: String) -> String {
+        // retry-prompt-ok: trying again makes a new cmux Cloud machine (a cost the person chooses)
         String(localized: "home.engine.computer.provision.failed", defaultValue: "\(chief)’s computer couldn’t be set up. Try again.", table: "Home", bundle: .localizedModule)
     }
     static func computerNotSetUp(_ chief: String) -> String {

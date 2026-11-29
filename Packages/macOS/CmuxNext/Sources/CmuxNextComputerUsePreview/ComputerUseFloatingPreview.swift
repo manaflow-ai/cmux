@@ -266,6 +266,15 @@ final class ComputerUseFloatingPreviewView: NSView {
     private var decoding: String?
     private var aspect: CGFloat = 0
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyThemeColors()
+    }
+
+    private func applyThemeColors() {
+        performWithTheme { pointerLayer.borderColor = Palette.separator.cgColor }
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -276,8 +285,9 @@ final class ComputerUseFloatingPreviewView: NSView {
         pointerLayer.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
         pointerLayer.cornerRadius = 6 // radius-allow: the agent pointer is a 12 pt round dot, not a button
         pointerLayer.backgroundColor = NSColor.systemBlue.cgColor
-        pointerLayer.borderColor = NSColor.white.cgColor
+        // The dot's ring is the theme's stroke (`applyThemeColors`), drawn again on a theme change.
         pointerLayer.borderWidth = 2
+        applyThemeColors()
         pointerLayer.isHidden = true
         frameLayer.addSublayer(pointerLayer)
         closeButton.target = self

@@ -133,7 +133,7 @@ pub(super) fn call(
             id,
             refused(
                 "host_call.no_app",
-                "no cmux app shows this chat now, so it cannot act there; open the chat in cmux and try again",
+                "no cmux app shows this chat now, so it cannot act there; it can once the chat is open in cmux",
             ),
         );
     };
