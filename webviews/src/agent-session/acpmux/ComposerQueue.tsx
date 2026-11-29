@@ -68,6 +68,7 @@ import { acpmuxPerf } from "./perf";
 import { rovingTabStopProps } from "../../ui/listRowKeyboard";
 import { revealControls } from "../../ui/revealCover";
 import { focusRoute } from "../../ui/focusRoute";
+import { intl } from "../../ui/intl";
 import { noteUnpopOrigin } from "./conversation/unpopMorph";
 /** A queue of more queued prompts than this folds; folded, it shows `FOLD_SHOWS` of them. */
 const FOLD_AT = 3;
@@ -1365,4 +1366,4 @@ function QueuedEdit({
 /// The reset's clock time in the person's own time zone and language ("3:40 PM"): the note says
 /// when the held messages go in, not a countdown that drifts.
 const heldClock = (at: number, lang: string) =>
-  new Intl.DateTimeFormat(lang, { hour: "numeric", minute: "2-digit" }).format(new Date(at));
+  intl.DateTimeFormat(lang, { hour: "numeric", minute: "2-digit" }).format(new Date(at));
