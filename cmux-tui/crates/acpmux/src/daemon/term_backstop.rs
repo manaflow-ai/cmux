@@ -49,7 +49,8 @@ fn backstop() -> Option<Duration> {
     Some(BACKSTOP)
 }
 
-/// Starts the thread and registers the action for SIGTERM and SIGINT. Call it only after tokio's
+/// A stop signal ends the process even when no task ever reads it, every worker held: starts the
+/// thread and registers the action for SIGTERM and SIGINT. Call it only after tokio's
 /// own streams are registered: an action of ours alone would replace the default action. Once
 /// per process; a later call does nothing.
 pub(super) fn arm() {
