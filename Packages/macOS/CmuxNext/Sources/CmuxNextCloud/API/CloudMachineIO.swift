@@ -95,16 +95,11 @@ public struct CloudMachineIO: Sendable {
                     try? await Task.sleep(for: timeout)
                     return Int32.min
                 }
-                // The request goes in after launch, on its own thread (threading-model.md): the child reads it
-                // while it is written, and the write blocks only that thread. It ends when the child has read it all
-                // or closed its stdin (EPIPE, never SIGPIPE), which a kill at the deadline or a cancel also does.
-                let feeder = Thread {
-                    // concurrency-allow: on its own feeder thread after launch; a kill at the deadline or a cancel ends it (EPIPE)
-                    try? writer.write(contentsOf: stdin)
-                    try? writer.close()
-                }
-                feeder.name = "cmux.cloud.machine-io.stdin"
-                feeder.start()
+                // The request goes in after launch through ``RequestFeed`` (threading-model.md): the child reads it
+                // while it is written, and no thread blocks on the write or is made for it (one thread per call was
+                // the app's thread churn at a few calls a second). It ends when the child has read it all or closed
+                // its stdin (EPIPE, never SIGPIPE), which a kill at the deadline or a cancel also does.
+                RequestFeed.write(stdin, to: writer)
                 defer { group.cancelAll() }
                 let first = await group.next() ?? nil
                 if first == Int32.min { child.kill() }
@@ -162,6 +157,32 @@ private final class Child: Sendable {
             guard state.launched, state.process.isRunning else { return }
             let pid = state.process.processIdentifier
             if pid > 0 { _ = Darwin.kill(pid, SIGKILL) }
+        }
+    }
+}
+
+/// A child's request, written into its stdin pipe by DispatchIO on one shared queue: the kernel says when the pipe
+/// has room, so a request larger than the pipe buffer is fed as the child reads it with no thread waiting on it.
+/// The write end is a close-on-exec, no-SIGPIPE copy that the channel owns and closes when the write ends (all
+/// written, or the child closed its stdin or died: EPIPE), which is the child's end of input.
+enum RequestFeed {
+    static let queue = DispatchQueue(label: "cmux.cloud.machine-io.stdin", qos: .userInitiated)
+
+    /// Writes `data` to `writer`'s pipe and closes it; `writer` itself is closed at once. Never blocks.
+    static func write(_ data: Data, to writer: FileHandle) {
+        // F_DUPFD_CLOEXEC: no child another thread starts meanwhile inherits the copy.
+        let fd = fcntl(writer.fileDescriptor, F_DUPFD_CLOEXEC, 0)
+        try? writer.close()
+        guard fd >= 0 else { return }
+        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+        guard !data.isEmpty else {
+            close(fd)
+            return
+        }
+        let channel = DispatchIO(type: .stream, fileDescriptor: fd, queue: queue) { _ in close(fd) }
+        let payload = data.withUnsafeBytes { DispatchData(bytes: $0) }
+        channel.write(offset: 0, data: payload, queue: queue) { done, _, error in
+            if done || error != 0 { channel.close(flags: .stop) }
         }
     }
 }

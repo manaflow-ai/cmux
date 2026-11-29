@@ -64,9 +64,9 @@ package struct OpenDescriptors: Sendable, Equatable {
     #endif
 
     /// Logs a fault when `count` (``current()`` by default) passes a budget. Returns whether it is
-    /// over. Never refuses anything: the count is what a leak hunt needs. No state of its own (no
-    /// process-wide lock or flag): a leaking app logs one fault per child launch, which is the trail
-    /// a leak hunt reads.
+    /// over. Never refuses anything: the count is what a leak hunt needs. No state of its own:
+    /// ``noteBudgetSoon()`` paces the child-launch calls to at most one a second, which still leaves
+    /// a leak hunt its trail.
     @discardableResult
     package static func noteBudget(_ count: OpenDescriptors? = current()) -> Bool {
         guard let count else { return false }
@@ -81,9 +81,42 @@ package struct OpenDescriptors: Sendable, Equatable {
         return isOver
     }
 
-    /// ``noteBudget(_:)`` on the shared utility queue, never the caller's thread: each child launch
-    /// calls this, so a leak shows up in the log the moment it passes the bound.
-    package static func noteBudgetSoon() {
-        DispatchQueue.global(qos: .utility).async { noteBudget() }
+    /// The shortest time between two ``noteBudgetSoon()`` scans: 1 s.
+    package static let soonInterval: UInt64 = 1_000_000_000
+
+    private struct Soon {
+        var pending = false
+        var lastScan: UInt64?
+        var scans = 0
     }
+
+    private static let soon = Mutex(Soon())
+
+    /// ``noteBudget(_:)`` on the shared utility queue, never the caller's thread: each child launch
+    /// calls this, so a leak shows up in the log within a second of passing the bound. One scan at a
+    /// time and at most one per ``soonInterval``: a scan is one `fstat` per open descriptor (about
+    /// 2,000 in a busy NIGHTLY) and a fault each time it is over, and an app launching a few children
+    /// a second paid both on every launch. A launch inside the interval is covered by the next one.
+    package static func noteBudgetSoon() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let start = soon.withLock { state -> Bool in
+            if state.pending { return false }
+            if let last = state.lastScan, now &- last < soonInterval { return false }
+            state.pending = true
+            return true
+        }
+        guard start else { return }
+        DispatchQueue.global(qos: .utility).async {
+            noteBudget()
+            let done = DispatchTime.now().uptimeNanoseconds
+            soon.withLock { state in
+                state.pending = false
+                state.lastScan = done
+                state.scans += 1
+            }
+        }
+    }
+
+    /// How many scans ``noteBudgetSoon()`` has run in this process (a test's count).
+    package static var soonScans: Int { soon.withLock { $0.scans } }
 }
