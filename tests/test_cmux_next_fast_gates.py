@@ -136,9 +136,9 @@ class WorkflowShape(unittest.TestCase):
     def test_name_job_and_runner(self):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
-        self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "compile-swift", "compile-rust",
-                                           "panic-ratchet", "post", "fast-gates-fail-fast",
-                                           "compile-swift-fail-fast", "compile-rust-fail-fast",
+        self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "compile-swift", "compile-ios",
+                                           "compile-rust", "panic-ratchet", "post", "fast-gates-fail-fast",
+                                           "compile-swift-fail-fast", "compile-rust-fail-fast", "compile-ios-fail-fast",
                                            "lane-receipt-audit"])
         self.assertEqual(job(doc)["name"], "fast gates")
         # Linux CI is one persistent pool (hq decisions/junctions.md 2026-11-20): every job names cmux-linux past the
@@ -181,7 +181,9 @@ class WorkflowShape(unittest.TestCase):
                 # job's own budget (--budget-seconds) ends a stalled gate with its reason well inside its 25.
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
-                limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-rust": 30}.get(key, 15)
+                # compile-ios waits on the build fleet's iPhone Release compile (ios_release_compile_guard.sh, 1500 s).
+                limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-rust": 30,
+                         "compile-ios": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")

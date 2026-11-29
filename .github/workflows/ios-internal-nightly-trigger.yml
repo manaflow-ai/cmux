@@ -68,7 +68,9 @@ jobs:
           ref: refs/heads/feat-cmux-next
           # Blobless and sparse: plan reads trees for the diff and two small
           # files; ios_internal_builder.py fetches the last uploaded commit.
-          fetch-depth: 1
+          # 40 first parents: the plan builds the newest one that passed the iPhone Release compile guard
+          # (ios_internal_builder.py guarded_head, GUARD_DEPTH; cmux-next-ios-release-compile.yml).
+          fetch-depth: 40
           filter: blob:none
           sparse-checkout: |
             scripts/ci
@@ -98,6 +100,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}
           SUBMITTABLE: ${{ inputs.submittable == true }}
+          IOS_INTERNAL_GUARD: ${{ vars.IOS_INTERNAL_GUARD || '1' }}
         run: |
           set -euo pipefail
           head="$(git rev-parse HEAD)"
