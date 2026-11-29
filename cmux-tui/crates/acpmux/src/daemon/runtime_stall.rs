@@ -11,7 +11,8 @@
 //! bugged and we need to fix this bug". Nothing recorded what the workers were blocked on, and
 //! the waiter that now replaces a silent holder (`hung_holder.rs`, 15 s) ends the evidence too.
 //!
-//! This is the recorder. A task on the runtime stores a beat every [`BEAT_EVERY`]; a plain OS
+//! This is the recorder. A task on the runtime stores a beat every [`BEAT_EVERY`] (once the
+//! daemon serves, its serve loop's tick does, [`serving`]); a plain OS
 //! thread, off the runtime, checks it every [`CHECK_EVERY`]. A beat older than [`STALL`] (well
 //! under `hung_holder::SERVING_STALL`) is a stalled runtime: one WARN line with how long and the
 //! runtime's counts, and the stacks of every thread written to `$ACPMUX_HOME/stalls/` (macOS:
@@ -43,8 +44,9 @@ use std::time::{Duration, Instant};
 
 /// How often the runtime's task beats.
 pub(crate) const BEAT_EVERY: Duration = Duration::from_millis(500);
-/// How often the OS thread looks at the beat.
-pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(1);
+/// How often the OS thread looks at the beat: each check is a wakeup of an idle daemon, and a
+/// stall is still seen within [`STALL`] plus one check, well under the waiter's replace.
+pub(crate) const CHECK_EVERY: Duration = Duration::from_millis(2500);
 /// A beat this old is a stalled runtime. At load 60 a runnable worker waits tens to hundreds of
 /// milliseconds for a core (`hung_holder.rs`), so 5 s is a runtime that runs nothing, and it
 /// is a third of the 15 s after which a waiter replaces the daemon: the stacks come first.
@@ -147,6 +149,87 @@ fn stamp() {
     BEAT_MS.store(ms, Ordering::Relaxed);
 }
 
+/// Whether a serve loop beats for the runtime ([`serving`]), and the own beat's rest.
+pub(crate) struct Gate {
+    /// Serve loops that beat for the runtime now.
+    serving: std::sync::atomic::AtomicUsize,
+    /// Wakes the own beat when the last serve loop ends.
+    resume: tokio::sync::Notify,
+    /// Beats the own task stored (a test reads that it rests while a serve loop beats).
+    own_beats: AtomicU64,
+}
+
+impl Gate {
+    pub(crate) const fn new() -> Self {
+        Self {
+            serving: std::sync::atomic::AtomicUsize::new(0),
+            resume: tokio::sync::Notify::const_new(),
+            own_beats: AtomicU64::new(0),
+        }
+    }
+
+    /// A serve loop beats for the runtime while the guard is held.
+    pub(crate) fn serving(&'static self) -> Serving {
+        stamp();
+        self.serving.fetch_add(1, Ordering::Relaxed);
+        Serving(self)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn own_beats(&self) -> u64 {
+        self.own_beats.load(Ordering::Relaxed)
+    }
+
+    /// The runtime's own beat: each [`BEAT_EVERY`] while no serve loop beats, on no timer while
+    /// one does.
+    pub(crate) async fn own_beat(&'static self) {
+        let mut every = tokio::time::interval(BEAT_EVERY);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            every.tick().await;
+            // Made before the check, so a serve loop that ends in between still wakes it.
+            let resumed = self.resume.notified();
+            if self.serving.load(Ordering::Relaxed) > 0 {
+                resumed.await;
+                every.reset();
+                continue;
+            }
+            self.own_beats.fetch_add(1, Ordering::Relaxed);
+            stamp();
+        }
+    }
+}
+
+/// The daemon's gate.
+static GATE: Gate = Gate::new();
+
+/// The serve loop beats for the runtime while this is held, so the runtime's own beat rests on
+/// no timer: two timers on an idle daemon were two wakeups where one shows the runtime runs.
+#[must_use]
+pub(crate) struct Serving(&'static Gate);
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        // The last serve loop ended (shutdown): the runtime beats on its own again, so a stall
+        // in what follows is still recorded.
+        if self.0.serving.fetch_sub(1, Ordering::Relaxed) == 1 {
+            stamp();
+            self.0.resume.notify_waiters();
+        }
+    }
+}
+
+/// The serve loop's tick ([`serve_beat`], each `hung_holder::BEAT_EVERY`) stands for the own
+/// beat from now on.
+pub(crate) fn serving() -> Serving {
+    GATE.serving()
+}
+
+/// The serve loop's tick: the runtime ran a task.
+pub(crate) fn serve_beat() {
+    stamp();
+}
+
 /// Starts the beat on the current runtime and the watch thread. Called once from the daemon's
 /// start, inside its runtime.
 pub(crate) fn start() {
@@ -154,14 +237,7 @@ pub(crate) fn start() {
         return;
     };
     stamp();
-    runtime.spawn(async {
-        let mut every = tokio::time::interval(BEAT_EVERY);
-        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            every.tick().await;
-            stamp();
-        }
-    });
+    runtime.spawn(GATE.own_beat());
     let dir = crate::config::home().join("stalls");
     let spawned = std::thread::Builder::new()
         .name("acpmux-stall-watch".into())

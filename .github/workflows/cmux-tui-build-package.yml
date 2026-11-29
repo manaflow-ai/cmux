@@ -218,7 +218,11 @@ jobs:
           # the acpmux lib's rustc alone still lost to the 14 GiB cap at CARGO_BUILD_JOBS=1, nothing else running
           # (cmux-machine-channel-cargo-seed run 46176740958, aarch64 job 141077770866, OOM rerun 19:03-19:19Z),
           # so neither the giant lock (#65281) nor a lone rerun fits it in a slot.
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || '' }}
+          # The thin legs take cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
+          # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
+          # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
+          # Cloud machine channel fell 64 min behind (goal fix-running-cloud-channel, bound 60).
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' && 'cmux-gcp-nightly-jit-x64' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && 'cmux-gcp-build-jit-x64') || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
@@ -387,12 +391,16 @@ jobs:
     # one pending), so a build whose runner died (outside shutdown signal, job still 'in_progress') holds the
     # channel's only build slot until this timeout. 2026-11-29: run 46213756130 (window 02:00Z) sat in its three
     # build jobs (141193163998, 141193164034, 141196300186) past 100 min while that branch's builds end in 5-10
-    # min; the cli channel stayed on b18fd87 (deploy_lag cli 108 min over 60). The first attempt gets 75 min;
+    # min; the cli channel stayed on b18fd87 (deploy_lag cli 108 min over 60). The first attempt gets 90 min;
     # a re-run (attempt > 1, retry runners) and every other ref keep 120.
-    # Not 40: healthy feat-cmux-next Linux legs on a cold R2 cache run 40-47 min (run 46218316524: x86_64
-    # 03:02-03:42, aarch64 03:03-03:50), and run 46222825383 had both musl legs (141221334699, 141221334566)
-    # cancelled at exactly 40 min mid-cargo, so no cmux-tui tree published and nightly-next stayed on dddad3eb.
-    timeout-minutes: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1) && 75 || 120 }}
+    # 90, not 40: a fat-LTO musl leg on an 8-core runner builds heavy cargo groups 1 and 5 one at a time (29 GiB
+    # holds one 16 GiB group), 15-25 min each, with a warm workspace delta. 2026-11-29 windows: 02:00Z x86
+    # 141193163998 60 min, aarch64 141193164034 82 min; 03:00Z x86 141207511991 40m02s, aarch64 141207511954
+    # 47 min; 04:00Z both legs (141221334699, 141221334566) killed at 40 min mid group 5, no tui tree published,
+    # and the nightly tick refused the window. 90 covers the slowest measured leg and still frees a hung slot
+    # before 120 (tests/test_ci_tui_build_first_attempt_cap.py). #66725's 75 read only 40-47 min legs (run 46218316524);
+    # the 82-min 02:00Z aarch64 leg would still be killed at 75.
+    timeout-minutes: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1) && 90 || 120 }}
     permissions:
       contents: read
     strategy:
@@ -1010,11 +1018,14 @@ jobs:
           profile=""
           if [[ "$LTO" == thin ]]; then
             export CARGO_PROFILE_RELEASE_LTO=off
-            # Incremental is off and acpmux gets 8 codegen units, no debuginfo: under a 14 GiB pool
-            # slot's memory.max the acpmux lib's rustc was SIGKILLed even alone (cmux#65149, run
-            # 46164056465 job 141037923342); incremental's dep-graph and 16 live LLVM modules are its
-            # peak. Costs the incremental reuse measured above on a warm target.
-            export CARGO_PROFILE_RELEASE_INCREMENTAL=false CARGO_PROFILE_RELEASE_DEBUG=0
+            # acpmux gets 8 codegen units and no debuginfo, and incremental is on only where the leg has
+            # 24 GiB (scripts/ci/thin-incremental.sh): under a 14 GiB pool slot's memory.max the acpmux
+            # lib's rustc was SIGKILLed even alone (cmux#65149, run 46164056465 job 141037923342);
+            # incremental's dep-graph and 16 live LLVM modules are its peak. Off everywhere (#65225), a
+            # merge on an uncapped 31 GiB nj leg took 21m10s in cargo group 1 with the workspace delta
+            # hit (run 46223423911 job 141227249227): the reuse measured above, lost.
+            CARGO_PROFILE_RELEASE_INCREMENTAL="$(../scripts/ci/thin-incremental.sh || echo false)"
+            export CARGO_PROFILE_RELEASE_INCREMENTAL CARGO_PROFILE_RELEASE_DEBUG=0
             for pkg in cmux-tui cmux-tui-core; do
               profile+=" --config profile.release.package.$pkg.codegen-units=16"
             done

@@ -90,8 +90,8 @@ pub(super) async fn ask(
     }
 }
 
-/// The preflight answer's `envLacking` names.
-fn lacking(answer: &Value) -> Vec<String> {
+/// The preflight answer's `envLacking` names (and a hub move's `moved` answer's).
+pub(super) fn lacking(answer: &Value) -> Vec<String> {
     answer
         .get("envLacking")
         .and_then(Value::as_array)
