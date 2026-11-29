@@ -62,13 +62,11 @@ pub(crate) fn agent(id: &str, m: &SessionMeta) -> CreatedBy {
 pub(crate) fn owner(hub: &Hub, id: &str) -> CreatedBy {
     match hub.session_meta_by_id(id) {
         Some(m) => agent(id, &m),
-        None => {
-            CreatedBy {
-                kind: CreatorKind::Agent,
-                session: Some(id.to_owned()),
-                ..Default::default()
-            }
-        }
+        None => CreatedBy {
+            kind: CreatorKind::Agent,
+            session: Some(id.to_owned()),
+            ..Default::default()
+        },
     }
 }
 
@@ -151,11 +149,14 @@ mod tests {
         assert_eq!((by.via, by.launcher, by.host), (None, None, None));
         // An older peer's stamp reads as before.
         let by = stamped(Some(&json!({FIELD: {"kind": "agent", "session": "s1"}}))).unwrap();
-        assert_eq!(by, CreatedBy {
-            kind: CreatorKind::Agent,
-            session: Some("s1".into()),
-            ..Default::default()
-        });
+        assert_eq!(
+            by,
+            CreatedBy {
+                kind: CreatorKind::Agent,
+                session: Some("s1".into()),
+                ..Default::default()
+            }
+        );
     }
 
     #[test]
