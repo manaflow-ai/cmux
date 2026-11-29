@@ -4269,6 +4269,16 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A notice (rows/NoticeRow.tsx) wraps a long text, such as an error's reason, on the row's 20px lines,
+   with the row's air above and below; one line keeps the row's height. model.ts `noticeHeight` counts
+   the lines. */
+.cv-notice {
+  padding-block: calc(var(--cv-row-air) / 2);
+}
+.cv-notice > .cv-tool__text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* Tool row type, set by a transcript look (transcriptLook.ts toolTypeVariables; Leo, 2026-11-18:
    "you guys need to be tuning font sizes for tool calls and such too"). Each rule applies only while
    its token is set (`data-transcript-tool-*` on the root, transcriptLookAttributes), so the cmux look
@@ -9459,7 +9469,6 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 .acpmux-agent-line__time,
 .acpmux-done-mark__time,
 .acpmux-bg__time,
-.acpmux-bg-card__time,
 .acpmux-agents-list__time,
 .acpmux-queued-video-time {
   white-space: nowrap;
