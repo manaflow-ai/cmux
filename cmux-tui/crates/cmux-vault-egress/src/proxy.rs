@@ -479,7 +479,7 @@ async fn forward(
         config.hold.as_ref().filter(|h| h.wants(req.method(), req.uri().path(), &host, port));
     let mut used = match fill(req.headers_mut(), &(config.policy)(), &host, port) {
         Ok(used) => used,
-        Err(answer) => return Ok(answer),
+        Err(answer) => return Ok(*answer),
     };
     // A held model request toward the hub whose machine credential this daemon could not read
     // just now (a heartbeat rewriting it, a fingerprint read that failed once) would go out with
@@ -501,7 +501,7 @@ async fn forward(
                         }
                     }
                 }
-                Err(answer) => return Ok(answer),
+                Err(answer) => return Ok(*answer),
             }
         }
         if unfilled(req.headers()) {
@@ -555,7 +555,7 @@ fn fill(
     policy: &Policy,
     host: &str,
     port: u16,
-) -> Result<Vec<String>, Response<Body>> {
+) -> Result<Vec<String>, Box<Response<Body>>> {
     let mut used: Vec<String> = Vec::new();
     let mut rewritten = Vec::new();
     for (name, value) in headers.iter() {
@@ -565,10 +565,10 @@ fn fill(
         let Ok(text) = value.to_str() else { continue };
         if let Some((new, names)) = policy.substitute_header(text, host, port) {
             let Ok(mut new) = HeaderValue::from_str(&new) else {
-                return Err(status(
+                return Err(Box::new(status(
                     StatusCode::BAD_GATEWAY,
                     "a vault value is not a valid header value\n",
-                ));
+                )));
             };
             new.set_sensitive(true);
             rewritten.push((name.clone(), value.clone(), new));
