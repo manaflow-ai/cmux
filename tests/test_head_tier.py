@@ -1063,6 +1063,27 @@ class GreenPreviousTests(unittest.TestCase):
         self.assertFalse(head_tier.green_previous(list(reversed([self.run_(1, "ci.yml", "success"),
                                                                  self.run_(5, "ci.yml", "failure")]))))
 
+    def test_a_later_skipped_run_does_not_hide_an_earlier_failure(self) -> None:
+        # cmux#66206 at 24e25b3f4a: pr-router.yml failed (ios fast verdict hung), then a body edit started a
+        # skipped run of it; the base merge after read "every run green" and carried land-tier and ios-fast.
+        runs = [self.run_(46224822372, "pr-router.yml", "failure"), self.run_(46228835848, "pr-router.yml", "skipped"),
+                self.run_(1, "ci.yml", "success")]
+        self.assertFalse(head_tier.green_previous(runs))
+        self.assertEqual(head_tier.newest_runs(runs)["pr-router.yml"]["id"], 46224822372)
+        self.assertFalse(head_tier.passed_there(list(reversed(runs)), "pr-router.yml"))
+        ok = [self.run_(5, "pr-router.yml", "success"), self.run_(9, "pr-router.yml", "skipped")]
+        self.assertTrue(head_tier.passed_there(ok, "pr-router.yml"))
+        self.assertTrue(head_tier.green_previous(ok))
+
+    def test_only_skipped_runs_stay_green(self) -> None:
+        runs = [self.run_(3, "x.yml", "skipped"), self.run_(7, "x.yml", "skipped")]
+        self.assertTrue(head_tier.green_previous(runs))
+        self.assertEqual(head_tier.newest_runs(runs)["x.yml"]["id"], 7)
+
+    def test_a_running_run_after_a_skipped_one_is_not_green(self) -> None:
+        runs = [self.run_(9, "ci.yml", "skipped"), self.run_(4, "ci.yml", None, "in_progress")]
+        self.assertFalse(head_tier.green_previous(runs))
+
     def test_red_running_cancelled_or_empty_is_not_green(self) -> None:
         self.assertFalse(head_tier.green_previous([]))
         self.assertFalse(head_tier.green_previous(None))
@@ -2178,10 +2199,11 @@ class PostMergeTierTests(unittest.TestCase):
                                                    "CI_RED_BASE_MERGE_RERUN": "0"}):
             self.assertNotEqual(head_tier.decide("pull_request", ev)[0], "none")
 
-    def test_both_workflows_pass_the_switch_default_on(self) -> None:
-        for workflow in ("cmux-tui-spec.yml", "rust-workspaces.yml"):
+    def test_both_workflows_pass_the_switch(self) -> None:
+        # rust-workspaces keeps the rule on; cmux-tui-spec went back to tier 2 (RFD 0200's rollback rule): default off.
+        for workflow, default in (("cmux-tui-spec.yml", "0"), ("rust-workspaces.yml", "1")):
             text = (ROOT / ".github" / "workflows" / workflow).read_text()
-            self.assertIn("CI_POST_MERGE_TIER_PR: ${{ vars.CI_POST_MERGE_TIER_PR || '1' }}", text, workflow)
+            self.assertIn("CI_POST_MERGE_TIER_PR: ${{ vars.CI_POST_MERGE_TIER_PR || '%s' }}" % default, text, workflow)
 
     def test_a_sparse_tier_job_checks_out_the_post_merge_config(self) -> None:
         # head_tier.py's post-merge rule reads these two files; a job that runs `head_tier.py tier` from a sparse

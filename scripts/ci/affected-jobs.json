@@ -75,6 +75,7 @@
         "remote-web-wasm": {
           "name": "cmux remote web wasm",
           "compile_only": true,
+          "binaries_only": true,
           "crates": ["cmux-tui/crates/cmux-remote-web"],
           "inputs": ["scripts/ci/apt-ensure.sh"]
         }
@@ -197,7 +198,7 @@
     ],
     "workflows": {
       ".github/workflows/cmux-next-guards.yml": {
-        "static-checks": "45 runs on 52 merged pull requests, 0 with a red, 0 of them the pull request's own; 95 job-minutes",
+        "static-checks": "45 runs on 52 merged pull requests, 0 with a red, 0 of them the pull request's own; 95 job-minutes; the miss is #65567 (2026-11-29): it moved the ghostty-next pin without its vt-link-graph.json and every nightly-next after it failed; workflow-start-lint now runs that step on a pull request whose diff moves the pin",
         "rust-notices-tree": "47 runs on 52 merged pull requests, 0 with a red, 0 of them the pull request's own; 79 job-minutes",
         "ci-guard-group": "33 runs on 52 merged pull requests, 12 with a red, 1 of them the pull request's own (#46253): Tier B, fixed forward on the push; 814 job-minutes",
         "fast-check-route": "80 runs on 40 merged pull requests (11-25 timing feed), 11 red and 3 cancelled, 0 of them read by a job: it feeds only ci-guard-group and own-change-checks, both skipped on a pull request into feat-cmux-next without full-ci, so it skips with them; 1,115 runs in 5.1 h of 11-25 (timing feed 19:00Z..00:08Z, about 1,974 runner-min), each a runner start that decided nothing a job read",

@@ -69,7 +69,7 @@ export interface HarnessOptions {
   /** Live snapshots per tenant. */
   readonly maxSnapshots?: number;
   /** Requests per minute per tenant for each limit class. */
-  readonly ratePerMinute?: Partial<Record<"read" | "write" | "exec" | "files", number>>;
+  readonly ratePerMinute?: Partial<Record<"read" | "write" | "create" | "exec" | "files" | "mesh", number>>;
   /** Largest file upload accepted, in bytes. */
   readonly maxUploadBytes?: number;
   /** Mesh experiment (cx-0op): flag, allowlisted tenants (default team_alpha and team_bravo) and budgets. */
@@ -474,6 +474,17 @@ export async function makeHarness(options: HarnessOptions = {}) {
       const found = keys[index];
       if (found === undefined) throw new Error("expireKey: no such key");
       keys[index] = { ...found, expiresAt: new Date(Date.now() - 1000) };
+    },
+    /** Moves an API key's expiry and revoke `ms` further into the past, as time passing would. */
+    ageKey(id: string, ms: number) {
+      const index = keys.findIndex((key) => key.id === id);
+      const found = keys[index];
+      if (found === undefined) throw new Error("ageKey: no such key");
+      keys[index] = {
+        ...found,
+        expiresAt: found.expiresAt === null ? null : new Date(found.expiresAt.getTime() - ms),
+        ...(found.revokedAt === undefined ? {} : { revokedAt: new Date(found.revokedAt.getTime() - ms) }),
+      };
     },
     /** Whether the ownership row for `cmuxId` is marked deleted. */
     isDeleted: (cmuxId: string) => deleted.has(cmuxId),
