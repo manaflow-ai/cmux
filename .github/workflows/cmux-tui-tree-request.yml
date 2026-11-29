@@ -205,7 +205,7 @@ jobs:
               # one comes through origin with the same filter (no shallow file,
               # no full blob download).
               git cat-file -e "$candidate^{commit}" 2>/dev/null \
-                || git fetch -q --no-tags --filter=blob:none origin "$candidate" 2>/dev/null || continue
+                || git fetch --no-recurse-submodules -q --no-tags --filter=blob:none origin "$candidate" 2>/dev/null || continue
               prefetch_key_inputs "$candidate"
               [[ "$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$candidate" 2>/dev/null)" == "$key" ]] || continue
             fi
@@ -273,6 +273,10 @@ jobs:
       actions: write
       pull-requests: read
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
+
       - name: Dispatch cmux-tui artifacts on the pull request's branch
         env:
           GH_TOKEN: ${{ github.token }}
@@ -298,6 +302,12 @@ jobs:
               if grep -qi secondary "$err" || (( wait < 1 )); then wait=60; fi
               (( wait <= deadline - $(date +%s) )) || wait=$(( deadline - $(date +%s) + 1 ))
               echo "$(head -c 200 "$err"); waiting ${wait}s for the installation's API limit to reset" >&2
+              # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+              if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+                until_z="$(date -u -d "@$(($(date +%s) + wait))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait))" +%H:%MZ)"
+                echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+                exit 1
+              fi
               sleep "$wait"
             done
             cat "$out"

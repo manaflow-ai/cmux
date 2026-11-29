@@ -32,6 +32,7 @@ pub fn call(op: &str, request: &Value) -> OpResult {
         return Err(OpError::Unknown);
     };
     match area {
+        "app" => crate::app::call(name, request),
         "core" => core(name, request),
         "dialog" => crate::dialog::call(name, request),
         "hover" => crate::hover::call(name, request),
