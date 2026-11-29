@@ -15,6 +15,7 @@
 //! DELETE /v1/snapshots/{id}
 //! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
 //! GET    /v1/host                     capacity for placement: memory budget, machines by state, slots, disk
+//! GET    /v1/abuse                    mining/spam flags (reported only; nothing is stopped)
 //! GET    /healthz                     (no token)
 //! /v1/vms..., /v1/templates...        cmux-platform's own-host contract (ownhost.rs)
 //! ```
@@ -52,6 +53,7 @@ pub fn router(host: Arc<Host>, own: Arc<OwnHost>, token: String) -> Router {
         .route("/v1/machines", post(create).get(list))
         .route("/v1/machines/{id}", get(get_one).delete(remove))
         .route("/v1/host", get(host_capacity))
+        .route("/v1/abuse", get(abuse))
         .route("/v1/machines/{id}/pause", post(pause))
         .route("/v1/machines/{id}/resume", post(resume))
         .route("/v1/machines/{id}/snapshot", post(snapshot))
@@ -141,6 +143,10 @@ async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult
 
 async fn host_capacity(State(st): State<AppState>) -> ApiResult {
     Ok(Json(json!({"host": st.host.capacity()})).into_response())
+}
+
+async fn abuse(State(st): State<AppState>) -> ApiResult {
+    Ok(Json(json!({"flags": st.host.abuse_flags()})).into_response())
 }
 
 #[derive(Deserialize)]

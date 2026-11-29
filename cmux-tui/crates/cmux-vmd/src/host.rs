@@ -102,6 +102,9 @@ pub struct Config {
     /// Only a caller that drives the guest through this API should opt in: work the guest starts
     /// on its own (a background build, a model stream it holds) does not count as activity.
     pub idle_pause_seconds: u64,
+    /// Per-VM abuse limits in every slot's nft chain: mail ports blocked, connection and packet
+    /// caps, hourly egress ceiling ([`net::Limits`]; only the mail block is on by default).
+    pub limits: net::Limits,
 }
 
 impl Default for Config {
@@ -120,6 +123,7 @@ impl Default for Config {
             pause_to_disk: false,
             evict_paused: true,
             idle_pause_seconds: 0,
+            limits: net::Limits::default(),
         }
     }
 }
@@ -379,6 +383,8 @@ pub struct Host {
     scope: cmux_scope::Scope,
     /// Wakes the warm-slot filler after a slot is taken.
     warm_wanted: Arc<tokio::sync::Notify>,
+    /// The mining and spam detector ([`crate::abuse`]); it reports, never acts.
+    abuse: Mutex<crate::abuse::Detector>,
 }
 
 fn now_ms() -> u64 {
@@ -467,14 +473,40 @@ impl Host {
         for d in ["images", "machines", "snapshots"] {
             tokio::fs::create_dir_all(cfg.root.join(d)).await?;
         }
-        net::init_host(cfg.ipv6).await?;
+        net::init_host(cfg.ipv6, &cfg.limits).await?;
         let host = Arc::new(Self {
             cfg,
             state: Mutex::new(State::default()),
             scope: cmux_scope::Scope::new("cmux-vmd host"),
             warm_wanted: Arc::new(tokio::sync::Notify::new()),
+            abuse: Mutex::new(crate::abuse::Detector::default()),
         });
         host.reattach().await?;
+        if host.cfg.limits.egress_gb_hour > 0 {
+            host.scope.spawn_until_cancelled("egress-quota-reset", async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(3600));
+                tick.tick().await;
+                loop {
+                    tick.tick().await;
+                    if let Err(e) = net::reset_quotas().await {
+                        eprintln!("cmux-vmd: hourly egress quota reset failed: {e:#}");
+                    }
+                }
+            });
+        }
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("abuse-detector", async move {
+            let mut tick = tokio::time::interval(crate::abuse::SAMPLE);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut last = Instant::now();
+            loop {
+                tick.tick().await;
+                let Some(host) = weak.upgrade() else { return };
+                let elapsed = last.elapsed();
+                last = Instant::now();
+                host.sample_abuse(elapsed).await;
+            }
+        });
         let mut sigchld = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child())?;
         let weak = Arc::downgrade(&host);
         host.scope.spawn_until_cancelled("reap-firecracker", async move {
@@ -519,6 +551,59 @@ impl Host {
             }
             self.lock_state().warm.push(n);
         }
+    }
+
+    /// One detector sample: CPU of every running machine plus its slot's abuse counters. New
+    /// flags are logged; all flags that hold are written to `<root>/abuse.json`.
+    async fn sample_abuse(&self, elapsed: Duration) {
+        let counters = match net::read_counters().await {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("cmux-vmd: abuse counters unreadable: {e:#}");
+                return;
+            }
+        };
+        let readings: HashMap<String, crate::abuse::Reading> = self
+            .list()
+            .into_iter()
+            .filter(|m| m.state == RunState::Running && m.pid != 0)
+            .filter_map(|m| {
+                let cpu_ticks = crate::abuse::proc_cpu_ticks(m.pid)?;
+                Some((
+                    m.id,
+                    crate::abuse::Reading {
+                        slot: m.slot,
+                        vcpus: m.vcpus,
+                        cpu_ticks,
+                        counters: counters.get(&m.slot).copied().unwrap_or_default(),
+                    },
+                ))
+            })
+            .collect();
+        let (new, flags) = {
+            let mut d = self.abuse.lock().unwrap_or_else(|p| p.into_inner());
+            let new = d.sample(&readings, crate::abuse::TICKS_PER_SEC, elapsed, now_ms());
+            (new, d.flags())
+        };
+        for f in &new {
+            eprintln!("cmux-vmd: abuse flag {:?} on {}: {}", f.kind, f.machine, f.detail);
+        }
+        let body = json!({"updated_unix_ms": now_ms(), "flags": flags});
+        let path = self.cfg.root.join("abuse.json");
+        let tmp = self.cfg.root.join("abuse.json.tmp");
+        let write = async {
+            tokio::fs::write(&tmp, serde_json::to_vec_pretty(&body)?).await?;
+            tokio::fs::rename(&tmp, &path).await?;
+            anyhow::Ok(())
+        };
+        if let Err(e) = write.await {
+            eprintln!("cmux-vmd: writing {} failed: {e:#}", path.display());
+        }
+    }
+
+    /// Abuse flags that hold now ([`crate::abuse`]); reported only, nothing is stopped.
+    pub fn abuse_flags(&self) -> Vec<crate::abuse::Flag> {
+        self.abuse.lock().unwrap_or_else(|p| p.into_inner()).flags()
     }
 
     pub fn config(&self) -> &Config {
@@ -1753,6 +1838,7 @@ mod tests {
             state: Mutex::new(State::default()),
             scope: cmux_scope::Scope::new("cmux-vmd idle test"),
             warm_wanted: Arc::new(tokio::sync::Notify::new()),
+            abuse: Mutex::new(crate::abuse::Detector::default()),
         });
         let meta = MachineMeta {
             id: id.clone(),

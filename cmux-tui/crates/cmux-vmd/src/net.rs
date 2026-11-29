@@ -10,6 +10,11 @@
 //! Policy lives in the host's nftables table `cmux_vmd`: a forward-chain verdict map sends each
 //! slot's veth to its own chain; a slot with no chain, and every new connection from a guest to the
 //! host itself, is dropped. Inbound connections to guests are dropped (only replies pass).
+//!
+//! Before that verdict, and before established traffic is let through, a second map (`limits`)
+//! sends each slot's veth to its abuse-limit chain ([`Limits`]): outbound mail ports are blocked,
+//! new connections and packets are rate-capped, an hourly egress byte ceiling can apply, and
+//! named counters record mail and mining-pool connection attempts for the host's abuse report.
 
 use std::net::IpAddr;
 
@@ -26,6 +31,39 @@ pub const GATEWAY_IP: &str = "172.16.0.1";
 pub const GUEST_IP6: &str = "fd00:cafe::2";
 pub const GATEWAY_IP6: &str = "fd00:cafe::1";
 const TABLE: &str = "cmux_vmd";
+
+/// Outbound mail submission and relay ports.
+pub const SMTP_PORTS: &str = "25, 465, 587";
+/// Ports public mining pools commonly serve stratum on. Only counted, never dropped here: the
+/// abuse report reads the counter beside the machine's CPU.
+pub const POOL_PORTS: &str =
+    "3333, 3334, 4444, 5555, 6666, 7777, 8888, 9999, 14433, 14444, 45560, 45700";
+
+/// Per-VM abuse limits, the same for every slot on a host. Zero turns a cap off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+    /// Drop new outbound connections to the mail ports ([`SMTP_PORTS`]).
+    pub block_smtp: bool,
+    /// New outbound connections per second (burst the same); 0 is off.
+    pub new_conns_per_sec: u32,
+    /// Outbound packets per second (burst the same); 0 is off.
+    pub pps: u32,
+    /// Outbound bytes per VM per hour, in GB; past it the VM's egress drops until the hourly
+    /// reset. 0 is off (the default, matching `CLOUD_EGRESS_LIMIT_GB_HOUR` being unset).
+    pub egress_gb_hour: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { block_smtp: true, new_conns_per_sec: 0, pps: 0, egress_gb_hour: 0 }
+    }
+}
+
+static LIMITS: std::sync::RwLock<Option<Limits>> = std::sync::RwLock::new(None);
+
+fn limits() -> Limits {
+    LIMITS.read().ok().and_then(|l| l.clone()).unwrap_or_default()
+}
 
 /// What a guest may reach. The default reaches nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,7 +185,10 @@ async fn nft(script: &str, netns: Option<&str>) -> Result<()> {
 
 /// (Re)create the host table and turn on forwarding. Drops every slot chain; call
 /// [`apply_egress`] again for slots that survive a daemon restart.
-pub async fn init_host(ipv6: bool) -> Result<()> {
+pub async fn init_host(ipv6: bool, limits: &Limits) -> Result<()> {
+    if let Ok(mut l) = LIMITS.write() {
+        *l = Some(limits.clone());
+    }
     run(&["sysctl", "-qw", "net.ipv4.ip_forward=1"]).await?;
     if ipv6 {
         // Forwarding turns off router-advertisement intake unless accept_ra is 2.
@@ -203,8 +244,10 @@ fn host_table() -> String {
 delete table inet {TABLE}
 table inet {TABLE} {{
   map egress {{ type ifname : verdict; }}
+  map limits {{ type ifname : verdict; }}
   chain forward {{
     type filter hook forward priority 0; policy accept;
+    iifname "vmdh*" iifname vmap @limits
     ct state established,related accept
     iifname "vmdh*" iifname vmap @egress
     iifname "vmdh*" drop
@@ -258,20 +301,103 @@ fn egress_rules(egress: &Egress) -> Result<String> {
     })
 }
 
-/// Point `slot`'s veth at a chain holding `egress`'s rules (replacing any earlier policy).
+/// The nft script that (re)builds `slot`'s abuse-limit chain `l<slot>`, its counters
+/// (`smtp<slot>`, `pool<slot>`) and quota (`q<slot>`), and points the `limits` map at it.
+/// Rebuilding resets the counters and the quota. The chain ends without a verdict, so the
+/// forward chain carries on to the established accept and the slot's egress verdict.
+fn limits_script(slot: &Slot, l: &Limits) -> String {
+    let n = slot.n;
+    let (chain, ifname) = (format!("l{n}"), slot.host_if());
+    let mut s = format!(
+        "add chain inet {TABLE} {chain}\nflush chain inet {TABLE} {chain}\n\
+         add counter inet {TABLE} smtp{n}\ndelete counter inet {TABLE} smtp{n}\n\
+         add counter inet {TABLE} smtp{n}\n\
+         add counter inet {TABLE} pool{n}\ndelete counter inet {TABLE} pool{n}\n\
+         add counter inet {TABLE} pool{n}\n\
+         add quota inet {TABLE} q{n} {{ over 1 bytes }}\ndelete quota inet {TABLE} q{n}\n"
+    );
+    let rule = |r: &str| format!("add rule inet {TABLE} {chain} {r}\n");
+    if l.pps > 0 {
+        s += &rule(&format!("limit rate over {0}/second burst {0} packets drop", l.pps));
+    }
+    if l.egress_gb_hour > 0 {
+        // nft has no unit past mbytes (MiB); the limit is decimal GB, as the cloud's meter counts.
+        let bytes = u64::from(l.egress_gb_hour) * 1_000_000_000;
+        s += &format!("add quota inet {TABLE} q{n} {{ over {bytes} bytes }}\n");
+        s += &rule(&format!("quota name \"q{n}\" drop"));
+    }
+    s += &rule(&format!("tcp dport {{ {POOL_PORTS} }} ct state new counter name \"pool{n}\""));
+    s += &rule(&format!("tcp dport {{ {SMTP_PORTS} }} ct state new counter name \"smtp{n}\""));
+    if l.block_smtp {
+        s += &rule(&format!("tcp dport {{ {SMTP_PORTS} }} drop"));
+    }
+    if l.new_conns_per_sec > 0 {
+        s += &rule(&format!(
+            "ct state new limit rate over {0}/second burst {0} packets drop",
+            l.new_conns_per_sec
+        ));
+    }
+    s + &format!("add element inet {TABLE} limits {{ \"{ifname}\" : jump {chain} }}\n")
+}
+
+/// Start the hour over for every slot's egress quota.
+pub async fn reset_quotas() -> Result<()> {
+    nft(&format!("reset quotas table inet {TABLE}\n"), None).await
+}
+
+/// Connection attempts a slot's guest made since its limits were last applied.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbuseCounters {
+    /// New connections to the mail ports (dropped or not).
+    pub smtp: u64,
+    /// New connections to common mining-pool ports.
+    pub pool: u64,
+}
+
+/// Read every slot's abuse counters from the host table.
+pub async fn read_counters() -> Result<std::collections::BTreeMap<u16, AbuseCounters>> {
+    let mut c = Command::new("nft");
+    c.args(["-j", "list", "counters", "table", "inet", TABLE]);
+    let out = cmd::output(c, None).await.context("spawn nft")?;
+    if !out.status.success() {
+        bail!("nft list counters failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    parse_counters(&out.stdout)
+}
+
+fn parse_counters(json: &[u8]) -> Result<std::collections::BTreeMap<u16, AbuseCounters>> {
+    let v: serde_json::Value = serde_json::from_slice(json).context("nft -j output")?;
+    let mut by_slot = std::collections::BTreeMap::<u16, AbuseCounters>::new();
+    for item in v.get("nftables").and_then(|a| a.as_array()).into_iter().flatten() {
+        let Some(c) = item.get("counter") else { continue };
+        let name = c.get("name").and_then(|n| n.as_str()).unwrap_or_default();
+        let packets = c.get("packets").and_then(|p| p.as_u64()).unwrap_or(0);
+        let (field, rest) = if let Some(rest) = name.strip_prefix("smtp") {
+            (0, rest)
+        } else if let Some(rest) = name.strip_prefix("pool") {
+            (1, rest)
+        } else {
+            continue;
+        };
+        let Ok(n) = rest.parse::<u16>() else { continue };
+        let e = by_slot.entry(n).or_default();
+        if field == 0 { e.smtp = packets } else { e.pool = packets }
+    }
+    Ok(by_slot)
+}
+
+/// Point `slot`'s veth at a chain holding `egress`'s rules (replacing any earlier policy), and
+/// (re)build its abuse limits from the host's [`Limits`].
 pub async fn apply_egress(slot: &Slot, egress: &Egress) -> Result<()> {
     let (chain, ifname) = (slot.chain(), slot.host_if());
     let rules = egress_rules(egress)?;
-    nft(
-        &format!(
-            "add chain inet {TABLE} {chain}\nflush chain inet {TABLE} {chain}\n\
-             add rule inet {TABLE} {chain} {rules}\n\
-             add element inet {TABLE} egress {{ \"{ifname}\" : jump {chain} }}\n"
-        )
-        .replace("\n    ", &format!("\nadd rule inet {TABLE} {chain} ")),
-        None,
+    let script = format!(
+        "add chain inet {TABLE} {chain}\nflush chain inet {TABLE} {chain}\n\
+         add rule inet {TABLE} {chain} {rules}\n\
+         add element inet {TABLE} egress {{ \"{ifname}\" : jump {chain} }}\n"
     )
-    .await
+    .replace("\n    ", &format!("\nadd rule inet {TABLE} {chain} "));
+    nft(&(limits_script(slot, &limits()) + &script), None).await
 }
 
 /// Run `script` (one `ip` command per line) in a single `ip -batch` process, inside `netns`
@@ -355,6 +481,16 @@ pub async fn teardown(slot: &Slot) -> Result<()> {
     // Two scripts: nft rolls a whole script back on its first error.
     let _ = nft(&format!("delete element inet {TABLE} egress {{ \"{ifname}\" }}\n"), None).await;
     let _ = nft(&format!("delete chain inet {TABLE} {chain}\n"), None).await;
+    let n = slot.n;
+    let _ = nft(&format!("delete element inet {TABLE} limits {{ \"{ifname}\" }}\n"), None).await;
+    let _ = nft(&format!("delete chain inet {TABLE} l{n}\n"), None).await;
+    for obj in [
+        format!("counter inet {TABLE} smtp{n}"),
+        format!("counter inet {TABLE} pool{n}"),
+        format!("quota inet {TABLE} q{n}"),
+    ] {
+        let _ = nft(&format!("delete {obj}\n"), None).await;
+    }
     let _ = ip_batch(&format!("netns del {}\nlink del {ifname}\n", slot.netns()), None, true).await;
     Ok(())
 }
@@ -408,6 +544,60 @@ mod tests {
         }
         assert!(v6.trim_end().ends_with("drop"), "{v6}");
         assert!(rules.ends_with("accept"), "{rules}");
+    }
+
+    #[test]
+    fn default_limits_block_smtp_and_leave_caps_off() {
+        let l = Limits::default();
+        assert!(l.block_smtp);
+        assert_eq!((l.new_conns_per_sec, l.pps, l.egress_gb_hour), (0, 0, 0));
+        let s = limits_script(&Slot { n: 7 }, &l);
+        assert!(s.contains("add rule inet cmux_vmd l7 tcp dport { 25, 465, 587 } drop"), "{s}");
+        assert!(s.contains("counter name \"smtp7\""), "{s}");
+        assert!(s.contains("counter name \"pool7\""), "{s}");
+        assert!(!s.contains("limit rate"), "{s}");
+        assert!(!s.contains("quota name"), "{s}");
+        assert!(s.ends_with("add element inet cmux_vmd limits { \"vmdh7\" : jump l7 }\n"), "{s}");
+        // Every rule line targets the slot's own chain.
+        for line in s.lines().filter(|l| l.starts_with("add rule")) {
+            assert!(line.starts_with("add rule inet cmux_vmd l7 "), "{line}");
+        }
+    }
+
+    #[test]
+    fn limits_caps_render_in_order() {
+        let l = Limits { block_smtp: false, new_conns_per_sec: 50, pps: 20000, egress_gb_hour: 10 };
+        let s = limits_script(&Slot { n: 3 }, &l);
+        assert!(!s.contains("587 } drop"), "{s}");
+        // SMTP attempts still count when not blocked, for the abuse report.
+        assert!(s.contains("counter name \"smtp3\""), "{s}");
+        let pps = s.find("limit rate over 20000/second burst 20000 packets drop").expect("pps");
+        let quota = s.find("quota name \"q3\" drop").expect("quota");
+        let conns =
+            s.find("ct state new limit rate over 50/second burst 50 packets drop").expect("conns");
+        assert!(pps < quota && quota < conns, "{s}");
+        assert!(s.contains("add quota inet cmux_vmd q3 { over 10000000000 bytes }"), "{s}");
+    }
+
+    #[test]
+    fn limits_map_runs_before_established_accept() {
+        let t = host_table();
+        let lim = t.find("vmap @limits").unwrap();
+        let est = t.find("ct state established,related accept").unwrap();
+        assert!(lim < est, "{t}");
+    }
+
+    #[test]
+    fn counters_parse_by_slot() {
+        let json = br#"{"nftables":[{"metainfo":{}},
+          {"counter":{"family":"inet","name":"smtp4","table":"cmux_vmd","packets":12,"bytes":720}},
+          {"counter":{"family":"inet","name":"pool4","table":"cmux_vmd","packets":3,"bytes":180}},
+          {"counter":{"family":"inet","name":"pool9","table":"cmux_vmd","packets":1,"bytes":60}},
+          {"counter":{"family":"inet","name":"other","table":"cmux_vmd","packets":5,"bytes":1}}]}"#;
+        let m = parse_counters(json).unwrap();
+        assert_eq!(m[&4], AbuseCounters { smtp: 12, pool: 3 });
+        assert_eq!(m[&9], AbuseCounters { smtp: 0, pool: 1 });
+        assert_eq!(m.len(), 2);
     }
 
     #[test]

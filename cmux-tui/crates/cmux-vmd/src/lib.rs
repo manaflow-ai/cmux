@@ -7,6 +7,7 @@
 //! nested-virt VM, OCI bare metal or a Hetzner dedicated server. [`provider::VmdProvider`] puts a
 //! host behind the AutoCloud `MachineProvider` trait.
 
+pub mod abuse;
 pub mod cmd;
 pub mod fc;
 pub mod host;

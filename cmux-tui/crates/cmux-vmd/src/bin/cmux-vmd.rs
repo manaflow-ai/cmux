@@ -4,7 +4,11 @@
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
 //!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
+//!          [--allow-smtp] [--new-conns-per-sec N] [--pps N] [--egress-limit-gb-hour N]
 //! ```
+//!
+//! `--egress-limit-gb-hour` falls back to `CLOUD_EGRESS_LIMIT_GB_HOUR` (the cloud's team-level
+//! switch, unset by default), so one setting arms both; 0 or unset is off.
 
 use std::path::PathBuf;
 
@@ -16,6 +20,13 @@ async fn main() -> Result<()> {
     let mut cfg = Config::default();
     let mut listen = "127.0.0.1:7070".to_owned();
     let mut token_file: Option<PathBuf> = None;
+    if let Ok(v) = std::env::var("CLOUD_EGRESS_LIMIT_GB_HOUR") {
+        let v = v.trim();
+        if !v.is_empty() {
+            cfg.limits.egress_gb_hour =
+                v.parse().with_context(|| format!("CLOUD_EGRESS_LIMIT_GB_HOUR={v:?}"))?;
+        }
+    }
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--no-ipv6" {
@@ -32,9 +43,14 @@ async fn main() -> Result<()> {
             cfg.evict_paused = false;
             continue;
         }
+        // Guests may open outbound mail connections (blocked by default).
+        if flag == "--allow-smtp" {
+            cfg.limits.block_smtp = false;
+            continue;
+        }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--allow-smtp] [--new-conns-per-sec N] [--pps N] [--egress-limit-gb-hour N]"
             );
             return Ok(());
         }
@@ -50,6 +66,9 @@ async fn main() -> Result<()> {
             "--warm-slots" => cfg.warm_slots = value.parse()?,
             "--max-mem-mib" => cfg.max_mem_mib = value.parse()?,
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
+            "--new-conns-per-sec" => cfg.limits.new_conns_per_sec = value.parse()?,
+            "--pps" => cfg.limits.pps = value.parse()?,
+            "--egress-limit-gb-hour" => cfg.limits.egress_gb_hour = value.parse()?,
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
