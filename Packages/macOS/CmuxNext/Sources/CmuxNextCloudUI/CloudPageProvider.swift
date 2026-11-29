@@ -196,6 +196,7 @@ private func daemonJSON(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.J
     }
 }
 
+@MainActor // the strings and codes it reads are the module's main-actor ones; every start that throws them runs there
 extension CloudMoveFailure {
     /// The refusal of a send whose account changed since it began (`asked`), or whose machine list is not the
     /// server's answer for the account signed in now (`listCurrent`); nil when it may go on. The rule is
