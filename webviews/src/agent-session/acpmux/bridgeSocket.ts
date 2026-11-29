@@ -139,9 +139,19 @@ function recoverClosedQuestionKeyRefusal(event: TransportEvent): void {
   }
 }
 
+type EaHold = { connection?: number; sent: string[]; pushes: TransportEvent[]; sink?: (e: TransportEvent) => void; adopted?: boolean };
+function eaHold(): EaHold | undefined {
+  return (self as unknown as { __eaHold?: EaHold }).__eaHold;
+}
 function install(): void {
   if (typeof window === "undefined") return;
   const w = window as { cmuxAcpmuxTransport?: { receive(event: TransportEvent): void } };
+  const hold = eaHold();
+  if (hold && !hold.sink)
+    hold.sink = (event) => {
+      if (!hold.adopted && event?.connection === hold.connection) hold.pushes.push(event);
+      else receiveTransportEvent(event);
+    };
   if (w.cmuxAcpmuxTransport) return;
   w.cmuxAcpmuxTransport = { receive: receiveTransportEvent };
 }
@@ -230,6 +240,7 @@ export class BridgeSocket {
   /// merge frames instead of queueing pushes, and while a key is pending the next push is small.
   receive(event: TransportEvent): void {
     for (const data of event.frames ?? []) {
+      ((self as any).__rtcdbg ??= []).push(`recv ${performance.now().toFixed(0)} ${data.slice(0, 60)}`);
       if (this.readyState !== OPEN) return;
       this.onmessage?.({ data });
     }
@@ -250,10 +261,23 @@ export class BridgeSocket {
   /// unanswered for five minutes).
   private flush(): void {
     this.flushQueued = false;
-    const frames = this.outbox;
+    let frames = this.outbox;
     this.outbox = [];
     const connection = this.connection;
     if (!frames.length || connection === undefined || this.readyState !== OPEN) return;
+    const hold = eaHold();
+    if (hold && !hold.adopted && hold.connection === connection) {
+      hold.adopted = true;
+      const same = hold.sent.every((frame, at) => frames[at] === frame);
+      ((self as any).__rtcdbg ??= []).push(`ea-adopt ${performance.now().toFixed(0)} same=${same} held=${hold.pushes.length}`);
+      if (same) {
+        frames = frames.slice(hold.sent.length);
+        const held = hold.pushes.splice(0);
+        queueMicrotask(() => {
+          for (const event of held) this.receive(event);
+        });
+      }
+    }
     const calls: string[][] = [];
     let call: string[] = [];
     let size = 0;
@@ -276,6 +300,7 @@ export class BridgeSocket {
       size += bytes + 1;
     }
     if (call.length) calls.push(call);
+    for (const sent of calls) ((self as any).__rtcdbg ??= []).push(`send ${performance.now().toFixed(0)} ${sent.map((f) => (f.includes("\"id\":1,") || f.includes("\"id\":2,") || f.includes("\"id\":3,") ? f : f.slice(0, 50))).join(" | ")}`);
     for (const sent of calls)
       void this.post("transport.send", { connection, frames: sent }).catch((error: { code?: string }) => {
         // A frame the host refused is answered on the socket (a JSON-RPC error for a request); only

@@ -3070,6 +3070,7 @@ export class AcpmuxDirectClient {
         : { capabilities: this.chatRows.hostSaidOn() ? GUESSED_HELD : GUESSED_SETTLED, local: this.guessLocalOrigin() };
       if (guess) early = this.askEarly(guess);
       const initialized = await initializing;
+      ((self as any).__rtcdbg ??= []).push(`initialized-await ${performance.now().toFixed(0)}`);
       // The action trace's status question and spans go on this socket once it is initialized: a
       // connection's first frame is its initialize, which the relay carries the LocalApp token in
       // and refuses anything else as (actionTrace.ts, cmux-agent-pane-policy check.rs).

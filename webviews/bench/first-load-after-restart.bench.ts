@@ -1886,6 +1886,7 @@ try {
     ends = false,
   ) => {
     await installPaintedFrames(page);
+    if (process.env.EA_OFF === "1") await page.addInitScript(() => { (self as unknown as { __eaOff: boolean }).__eaOff = true; });
     if (BRIDGE) await serveBridge(page);
     await page.addInitScript(installHost, {
       tail,
@@ -2306,6 +2307,8 @@ try {
           .join(", ");
         console.log(`wire page marks (ms from the round's start): ${marks}`);
       }
+      if (process.env.RES_TRACE === "1")
+        console.log("DBG\n  " + (await page.evaluate(() => ((self as any).__rtcdbg ?? []).join("\n  "))));
       if (process.env.RES_TRACE === "1")
         console.log(
           "RES " +

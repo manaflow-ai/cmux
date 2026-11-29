@@ -87,6 +87,23 @@ export function askEarlyOpen(now: () => number = () => performance.now()): void 
     );
     early.open = open;
     early.openAt = now();
+    // HACK upper bound: initialize + attach + draft_get on the early connection, replies held.
+    const sessionId = (reply.ok ? (reply.value as { sessionId?: unknown } | null)?.sessionId : undefined);
+    const hold = (globals as { __eaHold?: { connection?: number; sent: string[]; pushes: unknown[]; sink?: (e: unknown) => void } });
+    void open.then((connection) => {
+      if (connection === undefined || typeof sessionId !== "string" || !sessionId || (globals as { __eaOff?: boolean }).__eaOff) return;
+      const state = { connection, sent: [] as string[], pushes: [] as unknown[], sink: undefined as ((e: unknown) => void) | undefined };
+      hold.__eaHold = state;
+      const w = self as unknown as { cmuxAcpmuxTransport?: { receive(e: unknown): void } };
+      if (!w.cmuxAcpmuxTransport) w.cmuxAcpmuxTransport = { receive: (e) => (state.sink ? state.sink(e) : state.pushes.push(e)) };
+      state.sent = [
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientInfo: { name: "cmux-react-agent-pane", version: "1" }, clientCapabilities: {}, _meta: { acpmux: { peerRowBatches: true, chunkDeltas: true, sessionChangedDelta: true } } } }),
+        JSON.stringify({ jsonrpc: "2.0", id: 2, method: "_acpmux/attach", params: { sessionId, waitLogs: false, settled: true, limit: 64, maxBytes: 16384, kinds: ["transcript","available_commands_update","usage_update","config_option_update","bookmarks","secret_request","secret_decision","subsession","queue_order","queue_updated","prompt_refused","elevation_request","elevation_decision","preset_approval_request","preset_approval_decision"], eventStream: true, visible: true, attending: true, quietHidden: true } }),
+        JSON.stringify({ jsonrpc: "2.0", id: 3, method: "_acpmux/draft_get", params: { sessionId } }),
+      ];
+      ((self as any).__rtcdbg ??= []).push(`early-send ${now().toFixed(0)}`);
+      void call("transport.send", { connection, frames: state.sent }, EARLY_CALL_ID + 3).catch(() => undefined);
+    });
     // An open the bundle never took is closed once it can no longer take it: the host's connection
     // never runs on with no page to read it.
     void open.then((connection) => {
