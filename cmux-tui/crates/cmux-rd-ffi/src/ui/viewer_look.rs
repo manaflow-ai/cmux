@@ -123,12 +123,7 @@ pub(crate) fn style(look: &str) -> Style {
             card_corner_radius: Some("surfaceCornerRadius"),
             ..base
         },
-        "b" => Style {
-            toolbar_placement: "topBar",
-            status_strip: true,
-            backdrop: "page",
-            ..base
-        },
+        "b" => Style { toolbar_placement: "topBar", status_strip: true, backdrop: "page", ..base },
         // Floating pill, full-pane states.
         "c" => Style {
             toolbar_placement: "floating",
@@ -184,9 +179,7 @@ pub(crate) fn is_quiet_outage(s: &StateArgs) -> bool {
     style(&s.look).quiet_outage
         && s.is_live
         && s.has_frame
-        && s.card
-            .as_ref()
-            .is_some_and(|c| c.kind == "connecting" && c.reconnecting)
+        && s.card.as_ref().is_some_and(|c| c.kind == "connecting" && c.reconnecting)
 }
 
 /// Look A's toolbar stays shown when it does not auto-hide, off a live session, over a card (not an
@@ -204,11 +197,7 @@ pub(crate) fn picture_mark(s: &StateArgs) -> &'static str {
         return "none";
     }
     if s.outage {
-        return if s.outage_mark_due {
-            "reconnecting"
-        } else {
-            "none"
-        };
+        return if s.outage_mark_due { "reconnecting" } else { "none" };
     }
     if s.has_card() {
         "none"
@@ -243,19 +232,11 @@ pub(crate) struct Mark {
 }
 
 fn loading() -> Mark {
-    Mark {
-        loading: true,
-        glyph: None,
-        ink: None,
-    }
+    Mark { loading: true, glyph: None, ink: None }
 }
 
 fn glyph(name: &'static str, ink: &'static str) -> Mark {
-    Mark {
-        loading: false,
-        glyph: Some(name),
-        ink: Some(ink),
-    }
+    Mark { loading: false, glyph: Some(name), ink: Some(ink) }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -278,14 +259,7 @@ fn strip_state(
     caption: Option<Text>,
     actions: Vec<Button>,
 ) -> Strip {
-    Strip {
-        title,
-        ink,
-        mark,
-        caption,
-        actions,
-        sign_in: false,
-    }
+    Strip { title, ink, mark, caption, actions, sign_in: false }
 }
 
 /// The strip's state for a card, in the card's words.
@@ -314,13 +288,9 @@ pub(crate) fn strip(s: &StripArgs) -> Strip {
             None,
             vec![cancel],
         ),
-        "waitingForPicture" => strip_state(
-            key("macScreen.card.waiting"),
-            "secondary",
-            loading(),
-            None,
-            vec![cancel],
-        ),
+        "waitingForPicture" => {
+            strip_state(key("macScreen.card.waiting"), "secondary", loading(), None, vec![cancel])
+        }
         "failed" => strip_state(
             key("macScreen.card.failedTitle"),
             "danger",
@@ -381,11 +351,7 @@ pub(crate) fn strip(s: &StripArgs) -> Strip {
                 },
                 ink,
                 glyph(if removed { "lock" } else { "display" }, ink),
-                Some(token(if s.has_failed_detail {
-                    "$failedDetail"
-                } else {
-                    "$endText"
-                })),
+                Some(token(if s.has_failed_detail { "$failedDetail" } else { "$endText" })),
                 actions,
             )
         }
@@ -423,10 +389,8 @@ fn strip_refused(s: &StripArgs, close: Button) -> Strip {
             let signed_out = refusal == "notSignedIn";
             if signed_out || refusal != "notFound" {
                 // Not signed in: Try Again stays plain, the body offers the shared Sign In button.
-                actions.push(retry_request(
-                    card.requested.as_deref().unwrap_or("view"),
-                    !signed_out,
-                ));
+                actions
+                    .push(retry_request(card.requested.as_deref().unwrap_or("view"), !signed_out));
             }
             Strip {
                 title: refused_title(refusal),
@@ -510,18 +474,10 @@ fn session_steps() -> Vec<Text> {
 pub(crate) fn full_pane(f: &FullPaneArgs) -> FullPane {
     let card = &f.card;
     // A laptop or a desktop for a Mac, a display for anything else.
-    let symbol = if f.platform.as_deref() == Some("linux") {
-        "display"
-    } else {
-        "desktopcomputer"
-    };
+    let symbol = if f.platform.as_deref() == Some("linux") { "display" } else { "desktopcomputer" };
     let scope = card.scope.as_deref().unwrap_or("view");
     let hub_cancel = super::card::cancel("cancelRequest", Some("macScreen.hub.cancel"));
-    let base = FullPane {
-        symbol,
-        ink: "secondary",
-        ..FullPane::default()
-    };
+    let base = FullPane { symbol, ink: "secondary", ..FullPane::default() };
     let connecting = keyed("macScreen.full.connectingTitle", &["$name"]);
     match card.kind.as_str() {
         "unsupported" => FullPane {
@@ -599,11 +555,7 @@ pub(crate) fn full_pane(f: &FullPaneArgs) -> FullPane {
         "hubRefused" => refused(f, base),
         "hubRevoked" | "hubEnded" => {
             let removed = card.end.removes_access;
-            let again = if card.kind == "hubRevoked" {
-                connect_again()
-            } else {
-                reconnect()
-            };
+            let again = if card.kind == "hubRevoked" { connect_again() } else { reconnect() };
             FullPane {
                 symbol: if removed { "lock" } else { symbol },
                 ink: if removed { "danger" } else { "secondary" },
@@ -612,11 +564,7 @@ pub(crate) fn full_pane(f: &FullPaneArgs) -> FullPane {
                 } else {
                     keyed("macScreen.full.endedTitle", &["$name"])
                 },
-                why: Some(token(if f.has_failed_detail {
-                    "$failedDetail"
-                } else {
-                    "$endText"
-                })),
+                why: Some(token(if f.has_failed_detail { "$failedDetail" } else { "$endText" })),
                 secondary: vec![close_tab(false)],
                 primary: card.end.can_reconnect.then_some(again),
                 ..base
@@ -637,17 +585,11 @@ pub(crate) fn full_pane(f: &FullPaneArgs) -> FullPane {
 
 /// A failed session, said as what happened: asleep, locked, no picture, or an error with its details.
 fn failed(f: &FullPaneArgs, base: FullPane) -> FullPane {
-    let base = FullPane {
-        secondary: vec![close_tab(false)],
-        primary: Some(retry_connect()),
-        ..base
-    };
+    let base =
+        FullPane { secondary: vec![close_tab(false)], primary: Some(retry_connect()), ..base };
     let detail = Some(token("$failedDetail"));
     // The host gives a reason as words only (no code): sleep and lock are read from them.
-    if let Some(Cause {
-        reason: Some(reason),
-        ..
-    }) = f.cause.as_ref().filter(|c| c.kind == "host")
+    if let Some(Cause { reason: Some(reason), .. }) = f.cause.as_ref().filter(|c| c.kind == "host")
     {
         let lowered = reason.to_lowercase();
         if lowered.contains("sleep") {
