@@ -364,15 +364,16 @@ impl InputTracker {
     }
 
     /// X buttons: 1 left, 2 middle, 3 right, 8 back, 9 forward (the host's numbering);
-    /// 4 to 7 are wheel clicks, one line each (dy < 0 scrolls up, dx < 0 left).
+    /// 4 to 7 are wheel clicks, one line each, sent in the wire's sign (AppKit's: dy > 0
+    /// scrolls up, dx > 0 left; `scroll_steps`), the same as the Mac viewer.
     pub fn button(&mut self, button: u8, down: bool, out: &mut Vec<InputEvent>) {
         let scroll = |dx: i32, dy: i32| InputEvent::Scroll { dx, dy, precise: false };
         match button {
             4..=7 if down => out.push(match button {
-                4 => scroll(0, -100),
-                5 => scroll(0, 100),
-                6 => scroll(-100, 0),
-                _ => scroll(100, 0),
+                4 => scroll(0, 100),
+                5 => scroll(0, -100),
+                6 => scroll(100, 0),
+                _ => scroll(-100, 0),
             }),
             4..=7 => {}
             1..=3 | 8 | 9 => {

@@ -79,6 +79,8 @@ mod hybrid;
 mod inject;
 #[cfg(target_os = "linux")]
 mod keymap;
+#[cfg(any(target_os = "linux", windows))]
+mod scroll_steps;
 #[cfg(all(feature = "link", target_os = "linux"))]
 mod linux_host;
 #[cfg(target_os = "macos")]
