@@ -183,7 +183,15 @@ jobs:
           GH_TOKEN: ${{ format('{0}', vars.CI_GUARDS_REACHED_BASE_VERDICTS) != '0' && github.token || '' }}
           # Fail-fast is a pull request's: on a push the expression is '0', the batch runs every step.
           CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && steps.tooling-tests-base-red.outputs.base_red != 'true' && '1' || '0' }}
+          # On a red job (CI_RUN_ALONE_ON_RED above) the 30 alone steps of 6 to 110 minutes ran one after another with
+          # no budget: the row took 176 min (job 141198680755) and 207+ min (141246839536, cancelled with no result),
+          # and every batch's judge waited on it. As cmux-next-base-linux.yml does, they run one turn of the order a
+          # batch until CI_ALONE_DEADLINE (scripts/ci/ci_steps.py), 120 minutes into this step; the rest are skipped
+          # with a notice, not called red, and the next batch's turn starts with them. A green job runs every one.
+          CI_ALONE_TURN: ${{ github.run_number }}
+          CI_ALONE_BUDGET_MINUTES: ${{ vars.CI_PR_PIPELINE_LINUX_BATCH_ALONE_MINUTES || '120' }}
         run: |
+          [ "${CI_ALONE_BUDGET_MINUTES:-0}" -gt 0 ] && export CI_ALONE_DEADLINE=$(( $(date +%s) + CI_ALONE_BUDGET_MINUTES * 60 ))
           scope=()
           [ "${CI_PR_PIPELINE_LINUX_PR_SCOPE:-0}" = 1 ] && scope=(--pr-scope)
           # The routed linux steps less tooling-tests-N; a route that cannot be read runs every step (fails open).
