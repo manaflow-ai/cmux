@@ -408,6 +408,8 @@
         "Clean this job's workdir on an owned Mac": {"pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"},
         "Wipe this job's credentials and files from the owned Mac": {"pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"}},
       "publish-nightly-next-github": {
+        "Unpack this run's scripts/ci": {"plumbing": true},
+        "Read scripts/ci from the host's git mirror": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Mint the release App token for this job's gh calls": {"nightly_only": "mints release GitHub App token"},
         "Send this job's gh calls as the release App, github.token as the fallback": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly publish jobs send gh calls as the release App first"},
@@ -438,6 +440,8 @@
         "Restore and verify the public signed pair": {"nightly_only": "restores archived release notes and verifies the published signed pair with release credentials; a pull request has no publication"},
         "Release the nightly-next publish lease": {"nightly_only": "releases the publish lease the restore took; a pull request takes none"}},
       "keep-published-dsyms": {
+        "Unpack this run's scripts/ci": {"plumbing": true},
+        "Read scripts/ci from the host's git mirror": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Download the published build's dSYMs from the run that compiled it (parallel)": {"plumbing": true, "note": "a ranged, digest-checked download (download-run-artifact.py, tests/test_download_run_artifact_modes.py); download-artifact stays the fallback"},
         "Clean this job's workdir on an owned Mac": {"pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"},
@@ -791,6 +795,8 @@
         "Wipe this job's credentials and temp files": {"plumbing": true},
         "Mint the release App token for the warm checkout": {"nightly_only": "mints the release App token from CMUX_RELEASE_APP_KEY for the self-hosted warm checkout; a pull request holds no release App secret"}},
       "published-build": {
+        "Unpack this run's scripts/ci": {"plumbing": true},
+        "Read scripts/ci from the host's git mirror": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Name the run that published": {"nightly_only": "reads the post-publication dispatch input (tests/test_nightly_next_tail_off_push_group.py)"},
         "Wait through GitHub API rate limits in this job's gh calls": {"pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"},
