@@ -466,6 +466,8 @@ fn forget_on(gateway: Option<&Gateway>, home: &Path, session: &str) {
     let _ = crate::home_fs::remove_file(launch_path(home, session));
     // Its Computer Use session ends on the worker, as the stdio bridge's ended with its pipe.
     crate::computer_use::served::end(session);
+    #[cfg(unix)]
+    crate::mcp_pool::hub::forget(session);
     if let Some(gateway) = gateway {
         gateway.forget_chat(session);
     }
@@ -797,6 +799,13 @@ impl Gateway {
     pub fn server_endpoint(&self, session: &str, name: &str) -> Endpoint {
         let Endpoint { url, authorization } = self.tools_endpoint(session);
         Endpoint { url: format!("{url}/{name}"), authorization }
+    }
+
+    /// Where a harness reaches the pool's shared server `key` through the tool hub
+    /// (`mcp_pool::hub`): the chat's endpoint and token, at `/pool/<key>`.
+    pub fn pool_endpoint(&self, session: &str, key: &str) -> Endpoint {
+        let Endpoint { url, authorization } = self.endpoint(session);
+        Endpoint { url: format!("{url}/pool/{key}"), authorization }
     }
 
     /// [`register`] on this gateway.
@@ -1152,9 +1161,10 @@ impl Chat {
                 chat.forget_list();
             }
         });
-        let server = Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(|| {
-            format!("starting {} for {}", kept.launch.command.display(), self.id)
-        })?);
+        let server =
+            Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(
+                || format!("starting {} for {}", kept.launch.command.display(), self.id),
+            )?);
         if !for_initialize {
             let params = kept.initialize.unwrap_or_else(|| {
                 json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}})
@@ -1412,6 +1422,12 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     }
     let path = request.path.split_once('?').map_or(request.path.as_str(), |(p, _)| p);
     let rest = path.strip_prefix("/mcp/").unwrap_or_default();
+    // `/mcp/<session>/pool/<key>`: a shared server of the person's, through the tool hub.
+    #[cfg(unix)]
+    if let Some((session, key)) = rest.split_once("/pool/") {
+        pool_route::serve(&gateway, session, key, &request, &mut stream).await;
+        return;
+    }
     // `/mcp/<session>/tools/<server>`: one of acpmux's own servers, named by the path, for a
     // harness that has it as its own entry (no `cmux` server to name it in `_meta`).
     let (session, tools, server) = match rest.split_once("/tools/") {
@@ -1818,6 +1834,10 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
         })
         .flatten()
 }
+
+#[cfg(unix)]
+#[path = "mcp_gateway_pool_route.rs"]
+mod pool_route;
 
 #[cfg(test)]
 #[path = "mcp_gateway_tests.rs"]
