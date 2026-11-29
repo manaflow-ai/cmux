@@ -136,7 +136,10 @@ test("Subagents tab: fresh snapshots draw no row; one rename draws one", async (
 test("Subagents section: fresh snapshots draw no row; one rename draws one", async () => {
   const { SubagentStatusList } = await import("../src/agent-session/acpmux/summary/SubagentStatusList");
   const list = await mount(fleet(), (agents) => <SubagentStatusList agents={agents} waiting={WAITING} onOpen={open} />);
-  expect(list.host.querySelectorAll(".acpmux-summary-list > li").length).toBe(N);
+  // The section draws only the rows in and near view (WindowedRows), never all N.
+  const drawn = list.host.querySelectorAll(".acpmux-summary-list > li").length;
+  expect(drawn).toBeGreaterThan(0);
+  expect(drawn).toBeLessThan(N);
   const counts = await count("SubagentStatusRow", list);
   console.log(`FRESH section ${JSON.stringify(counts)} (rows: ${N}, 3 fresh snapshots)`);
   expect(counts.fresh).toBe(0);
