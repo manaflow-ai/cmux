@@ -29,6 +29,8 @@ extension AppServices {
         if CEFChatRendererRecycle.isEnabledHere {
             hibernation.agentPages?.startRendererRecycle(services: self)
         }
+        // The focused chat's own renderer only while a chat streams (memory-per-chat).
+        cache.cef.followChatStreaming { AgentTurnStateStore.shared.hasWorkingSession }
         hibernation.follow(settings)
         hibernation.start()
     }
