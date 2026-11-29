@@ -15,10 +15,8 @@ use tokio::time::{Duration, sleep};
 async fn the_watch_loop_runs_again_after_a_panic() {
     let mut config = Config::default();
     config.store.mode = StoreMode::Memory;
-    let hub = Hub::new(
-        config.clone(),
-        store::open(&config.store, Path::new("/nonexistent")).unwrap(),
-    );
+    let hub =
+        Hub::new(config.clone(), store::open(&config.store, Path::new("/nonexistent")).unwrap());
     Watches::start(&hub);
     let passes = |hub: &Hub| hub.watches.passes.load(Ordering::SeqCst);
     let reaches = |hub: Arc<Hub>, n: usize| async move {
@@ -134,10 +132,8 @@ fn a_capped_match_resets_its_cursors_so_the_old_tail_never_wakes() {
 async fn a_wake_failed_past_its_day_is_never_queued_again() {
     let mut config = Config::default();
     config.store.mode = StoreMode::Memory;
-    let hub = Hub::new(
-        config.clone(),
-        store::open(&config.store, Path::new("/nonexistent")).unwrap(),
-    );
+    let hub =
+        Hub::new(config.clone(), store::open(&config.store, Path::new("/nonexistent")).unwrap());
     let watch = Watch {
         id: "w".into(),
         to: "gone-session".into(),
@@ -252,8 +248,7 @@ async fn reconcile_uses_a_real_eight_worker_pool_and_dirty_requeues_once() {
     tokio::time::timeout(Duration::from_secs(5), started.notified()).await.unwrap();
     hub.watches.jobs.lock().unwrap().enqueue("peer/session-0".into());
     for _ in 0..5000 {
-        if hub.watches.jobs.lock().unwrap().pending.is_empty()
-            && active.load(Ordering::SeqCst) == 0
+        if hub.watches.jobs.lock().unwrap().pending.is_empty() && active.load(Ordering::SeqCst) == 0
         {
             break;
         }
