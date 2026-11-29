@@ -4,7 +4,8 @@ import Foundation
 /// `cmux_layout_reducer_json`, cmux-layout-reducer pane_intents.rs, with its tests). The pane
 /// gathers the facts and runs the commands, focus sends and view changes the answer names.
 /// A nil answer (an app FFI from before the ops) takes the quiet answer each rule names.
-public nonisolated enum PaneIntentRules {
+public nonisolated struct PaneIntentRules {
+    public nonisolated init() {}
     public struct StripChrome: Decodable, Sendable {
         public var homeChief = false, hidesStrip = false, verticalTabsRefused = false, keepsFirstTab = false, takesNewTabs = true
     }
