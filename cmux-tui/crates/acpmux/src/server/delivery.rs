@@ -373,12 +373,12 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             && (conn.omit_time_breakdown.load(Ordering::SeqCst)
                 || (attached && omits_time_breakdown(conn, &ev.session_id)));
         let [list_row, full_row, lean_row] = &ev.row.cells;
-        let row = if lean {
-            lean_row
+        let (row, cell) = if lean {
+            (lean_row, 2)
         } else if full {
-            full_row
+            (full_row, 1)
         } else {
-            list_row
+            (list_row, 0)
         };
         let summary = row.get_or_build_for(ev.row.fanout.owed(), || {
             let s = hub.resolve(&ev.session_id).ok()?;
@@ -398,8 +398,8 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             if !session_patch::send_row(conn, &ev.session_id, full, &summary, notice) {
                 let row =
                     if attached { outbound::Row::None } else { outbound::Row::Latest(row_key()) };
-                conn.send_row(
-                    &Message::notification(
+                let notice = || {
+                    Message::notification(
                         method::MUX_SESSION_CHANGED,
                         held_rows::row_notice(
                             &ev.session_id,
@@ -409,9 +409,20 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                             rec.seq,
                             ev.list_seq,
                         ),
-                    ),
-                    row,
-                );
+                    )
+                };
+                // Serialized once per record and cell, for every connection that sends it as
+                // it is (`EventRow::lines`); None: too large for one frame, which `send_row`
+                // leaves out and reports.
+                let shared = conn.reads_raw(method::MUX_SESSION_CHANGED).then(|| {
+                    ev.row.lines[cell].get_or_build_for(ev.row.fanout.owed(), || {
+                        notice().bounded_line_replying(None).ok()
+                    })
+                });
+                match shared.flatten() {
+                    Some(line) => conn.send_row_line(method::MUX_SESSION_CHANGED, &line, row),
+                    None => conn.send_row(&notice(), row),
+                }
             }
         }
         ask_pending();

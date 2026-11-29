@@ -823,12 +823,18 @@ pub struct HubEvent {
 
 /// A [`HubEvent`]'s cells its receivers share: its row without its tools, with them, and with
 /// them but no time breakdown (a client that draws none: its `initialize`'s `omitTimeBreakdown`,
-/// or an attach's, `SubOpts::omit_time_breakdown`), a peer's row parsed (`peers`, indexed by
-/// [`EventRow::peer_cell`]), and the clock of its fan-out to the connections
+/// or an attach's, `SubOpts::omit_time_breakdown`), each row's `session_changed` line as a
+/// connection that reads it raw is sent it (`lines`, same order), a peer's row parsed (`peers`,
+/// indexed by [`EventRow::peer_cell`]), and the clock of its fan-out to the connections
 /// (`gauges::FanoutClock`).
 #[derive(Debug, Default)]
 pub struct EventRow {
     pub cells: [SharedRow; 3],
+    /// The `_acpmux/session_changed` line of each of `cells`, serialized once per record and
+    /// shared by every connection that sends it as it is (`server::deliver`): each connection had
+    /// cloned the row into its notice and serialized it again, 4.5 s of 37 s of daemon CPU at 25
+    /// live sessions (`delivery::deliver`, `rpc::Line` serialize, `Capped` write; job 22d7cf0c).
+    pub lines: [SharedLine; 3],
     /// A peer's row as `session_changed` carries it, parsed once per record: without and with
     /// tools, each with and without its time breakdown.
     pub peers: [SharedRow; 4],
@@ -848,10 +854,13 @@ impl EventRow {
         }
     }
 
-    /// The last receiver took the event: every row held for the others goes now.
+    /// The last receiver took the event: every row and line held for the others goes now.
     pub fn release(&self) {
         for cell in self.cells.iter().chain(&self.peers) {
             cell.release();
+        }
+        for line in &self.lines {
+            line.release();
         }
     }
 }
@@ -863,9 +872,41 @@ pub(crate) const MAX_HELD_ROWS: usize = 256;
 
 static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
 
+/// How many serialized rows ([`SharedLine`]), over every event, are held, bounded as rows are.
+pub(crate) const MAX_HELD_LINES: usize = 256;
+
+static HELD_LINES: AtomicUsize = AtomicUsize::new(0);
+
 /// Rows held now, over every event (a gauge for the tests).
 pub(crate) fn held_rows() -> usize {
     HELD_ROWS.load(Ordering::Acquire)
+}
+
+/// Serialized rows held now, over every event (a gauge for the tests).
+#[cfg(test)]
+pub(crate) fn held_lines() -> usize {
+    HELD_LINES.load(Ordering::Acquire)
+}
+
+/// What a [`SharedCell`] holds, and the global count and bound of the ones held for later
+/// receivers.
+pub trait HeldKind {
+    fn held() -> &'static AtomicUsize;
+    const MAX: usize;
+}
+
+impl HeldKind for Value {
+    fn held() -> &'static AtomicUsize {
+        &HELD_ROWS
+    }
+    const MAX: usize = MAX_HELD_ROWS;
+}
+
+impl HeldKind for String {
+    fn held() -> &'static AtomicUsize {
+        &HELD_LINES
+    }
+    const MAX: usize = MAX_HELD_LINES;
 }
 
 /// One record's row, shared by the connections sending it. It is held until the event's last
@@ -878,63 +919,81 @@ pub(crate) fn held_rows() -> usize {
 /// event still owed to two or more connections, at most [`MAX_HELD_ROWS`] rows over every event,
 /// and dropped when the last receiver takes it or the event itself is dropped. A receiver that
 /// never takes it (a lag, a closed connection) keeps a slot only until the ring lets the event go.
-#[derive(Debug, Default)]
-pub struct SharedRow(std::sync::Mutex<Slot>);
+pub type SharedRow = SharedCell<Value>;
 
-#[derive(Debug, Default)]
-struct Slot {
-    /// The row while a receiver still holds it, held or not.
-    seen: std::sync::Weak<Value>,
-    /// The row kept for the receivers to come (counted in [`HELD_ROWS`]).
-    held: Option<Arc<Value>>,
+/// One record's `session_changed` line, serialized once and shared as [`SharedRow`] shares the
+/// row, held under the same three bounds ([`MAX_HELD_LINES`]).
+pub type SharedLine = SharedCell<String>;
+
+/// [`SharedRow`] and [`SharedLine`]: a value built once per record and shared by its receivers.
+pub struct SharedCell<T: HeldKind>(std::sync::Mutex<Slot<T>>);
+
+impl<T: HeldKind> Default for SharedCell<T> {
+    fn default() -> Self {
+        Self(std::sync::Mutex::new(Slot { seen: std::sync::Weak::new(), held: None }))
+    }
 }
 
-impl Slot {
+impl<T: HeldKind> std::fmt::Debug for SharedCell<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let held = self.0.lock().map(|slot| slot.held.is_some()).unwrap_or(false);
+        f.debug_struct("SharedCell").field("held", &held).finish()
+    }
+}
+
+struct Slot<T: HeldKind> {
+    /// The value while a receiver still holds it, held or not.
+    seen: std::sync::Weak<T>,
+    /// The value kept for the receivers to come (counted in [`HeldKind::held`]).
+    held: Option<Arc<T>>,
+}
+
+impl<T: HeldKind> Slot<T> {
     fn release(&mut self) {
         if self.held.take().is_some() {
-            HELD_ROWS.fetch_sub(1, Ordering::AcqRel);
+            T::held().fetch_sub(1, Ordering::AcqRel);
         }
     }
 }
 
-impl Drop for SharedRow {
+impl<T: HeldKind> Drop for SharedCell<T> {
     fn drop(&mut self) {
         self.0.get_mut().unwrap_or_else(|e| e.into_inner()).release();
     }
 }
 
-impl SharedRow {
-    /// The row a watcher is still sending, else `build`'s, which the next one shares. Kept no
+impl<T: HeldKind> SharedCell<T> {
+    /// The value a receiver is still sending, else `build`'s, which the next one shares. Kept no
     /// longer than a receiver sends it.
-    pub(crate) fn get_or_build(&self, build: impl FnOnce() -> Option<Value>) -> Option<Arc<Value>> {
+    pub(crate) fn get_or_build(&self, build: impl FnOnce() -> Option<T>) -> Option<Arc<T>> {
         self.get_or_build_for(0, build)
     }
 
-    /// As [`SharedRow::get_or_build`], and the row is kept for the `owed` connections yet to take
-    /// the event (`FanoutClock::owed`) when two or more do and the global bound allows.
+    /// As [`SharedCell::get_or_build`], and the value is kept for the `owed` connections yet to
+    /// take the event (`FanoutClock::owed`) when two or more do and the global bound allows.
     pub(crate) fn get_or_build_for(
         &self,
         owed: usize,
-        build: impl FnOnce() -> Option<Value>,
-    ) -> Option<Arc<Value>> {
+        build: impl FnOnce() -> Option<T>,
+    ) -> Option<Arc<T>> {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(row) = slot.seen.upgrade() {
-            return Some(row);
+        if let Some(value) = slot.seen.upgrade() {
+            return Some(value);
         }
-        let row = Arc::new(build()?);
-        slot.seen = Arc::downgrade(&row);
+        let value = Arc::new(build()?);
+        slot.seen = Arc::downgrade(&value);
         // `seen` upgraded to nothing, so nothing is held: a new hold takes a slot or none.
         if owed > 1 {
-            if HELD_ROWS.fetch_add(1, Ordering::AcqRel) < MAX_HELD_ROWS {
-                slot.held = Some(row.clone());
+            if T::held().fetch_add(1, Ordering::AcqRel) < T::MAX {
+                slot.held = Some(value.clone());
             } else {
-                HELD_ROWS.fetch_sub(1, Ordering::AcqRel);
+                T::held().fetch_sub(1, Ordering::AcqRel);
             }
         }
-        Some(row)
+        Some(value)
     }
 
-    /// Lets go of the row kept for later receivers.
+    /// Lets go of the value kept for later receivers.
     pub(crate) fn release(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).release();
     }
