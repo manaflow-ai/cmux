@@ -51,10 +51,10 @@ pub struct Claims {
 /// `team` (an empty one stays empty, unlike `lease::team`).
 pub fn claims(token: &str) -> Claims {
     let parts: Vec<&str> = token.split('.').filter(|part| !part.is_empty()).collect();
-    if parts.len() != 3 {
+    let [_, payload, _] = parts.as_slice() else {
         return Claims::default();
-    }
-    let Some(map) = lease::claims(&format!("x.{}.x", parts[1])) else {
+    };
+    let Some(map) = lease::claims(&format!("x.{payload}.x")) else {
         return Claims::default();
     };
     let string = |key: &str| map.get(key).and_then(Value::as_str).map(str::to_string);
@@ -91,7 +91,8 @@ pub fn renew_wait_secs(expires_at_ms: u64, now_ms: f64) -> f64 {
 
 /// The wait after `failures` failures in a row.
 pub fn retry_delay_secs(failures: usize) -> u64 {
-    RETRY_DELAYS_SECS[failures.min(RETRY_DELAYS_SECS.len() - 1)]
+    let last = RETRY_DELAYS_SECS.len() - 1;
+    RETRY_DELAYS_SECS.get(failures.min(last)).copied().unwrap_or(300)
 }
 
 /// The seq an account change starts from: past the last one and at least now.
