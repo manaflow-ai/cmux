@@ -144,7 +144,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     /// Asks the host to end the session; the host answers ended and closes. `reason` names the caller in the log.
     public func stop(reason: String = "unnamed") {
         queue.async { [self] in
-            Self.logger.notice("rd transport stop: \(reason, privacy: .public) (session \(startKey, privacy: .public), ended \(engine.handshake.isEnded))")
+            Self.logger.notice("rd transport stop: \(reason, privacy: .public) (session \(self.startKey, privacy: .public), ended \(self.engine.handshake.isEnded))")
             guard !engine.handshake.isEnded else { return }
             // Revoke upstream media first: nothing goes out after the user's stop.
             for stream in engine.upstream?.endSession() ?? [] {
@@ -423,7 +423,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     /// Only the close that ends a live session records its reason: a later one, or one after the
     /// host ended the session, says nothing new.
     private func closed(reason: String) {
-        Self.logger.notice("rd transport closed: \(reason, privacy: .public) (session \(startKey, privacy: .public), ended \(engine.handshake.isEnded))")
+        Self.logger.notice("rd transport closed: \(reason, privacy: .public) (session \(self.startKey, privacy: .public), ended \(self.engine.handshake.isEnded))")
         if !engine.handshake.isEnded { engine.endReason = reason }
         engine.handshake.connectionClosed()
         publishStatus()
