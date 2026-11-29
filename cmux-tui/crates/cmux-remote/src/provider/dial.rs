@@ -315,6 +315,15 @@ impl Dialer for SocksDialer {
             .await
             {
                 Ok(Ok(())) => return Ok(Box::new(stream)),
+                Ok(Err(socks::SocksError::Reply(code))) => {
+                    last_error = Some(match socks::hub_reply_reason(code) {
+                        Some(reason) => format!(
+                            "{}: {reason} (CONNECT to {address})",
+                            socks::SocksError::Reply(code)
+                        ),
+                        None => socks::SocksError::Reply(code).to_string(),
+                    });
+                }
                 Ok(Err(error)) => last_error = Some(error.to_string()),
                 Err(_) => {
                     last_error = Some(format!(

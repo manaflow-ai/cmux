@@ -206,6 +206,7 @@ export {
   networkSlugForUser,
   networkSlugForTeam,
   readVmTunnel,
+  reapIdleVmNetworks,
   reapStaleVmTunnels,
   renameVmAccessGrant,
   resolveOwnerNetwork,

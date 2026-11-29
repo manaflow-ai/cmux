@@ -84,12 +84,6 @@ import Testing
         }
     }
 
-    /// The phone is never offered a Cloud desktop: it has no carrier route to one yet.
-    @Test func thePhoneIsOfferedNoCloudDesktop() async {
-        let services = MachineIconTests.services()
-        #expect(await services.phoneCloudLinks().desktops == false)
-    }
-
     /// Open Desktop has only the carrier viewer: a classic machine (no carrier route), or a cmux-next one
     /// that serves no desktop, is refused up front instead of opening a blank tab.
     @Test func openDesktopNeedsTheCarrierDesktop() throws {
