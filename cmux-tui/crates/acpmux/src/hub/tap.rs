@@ -382,6 +382,8 @@ impl Hub {
                         if let Some(retry) = retry {
                             // A sign-in the model API refuses ends the turn at its second retry.
                             tap_hub.end_sign_in_refused(&tap_session, &retry);
+                            // A route that never answered ends it at its fifth.
+                            tap_hub.end_route_unanswered(&tap_session, &retry);
                             tap_hub.turn_retrying(&tap_session, retry);
                         }
                         return logged;

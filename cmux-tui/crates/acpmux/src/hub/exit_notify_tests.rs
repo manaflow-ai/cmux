@@ -172,7 +172,16 @@ async fn an_escalation_tells_the_parent_why() {
         crate::supervisor::Decision::Escalate { to: None, why: "3 restarts in 360 min".into() }
             .parent_note();
     hub.exit_record_deliver(&record, &parent.id, note.as_deref()).await;
-    let h = heard(&hub, &parent);
-    let up = h.iter().find(|p| p.get("supervisor").is_some()).expect("escalation heard");
+    // Delivered means accepted: a prompt that queues behind the parent's turn is logged as its
+    // message when that turn ends and it starts, not when it is accepted.
+    let mut up = None;
+    for _ in 0..200 {
+        up = heard(&hub, &parent).into_iter().find(|p| p.get("supervisor").is_some());
+        if up.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let up = up.expect("escalation heard");
     assert!(up["supervisor"].as_str().unwrap().starts_with("acpmux stopped restarting it"));
 }
