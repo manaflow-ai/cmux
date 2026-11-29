@@ -35,3 +35,24 @@ async fn an_unknown_agent_runs_nothing() {
     assert!(install("aider", |_, _, _| steps += 1).await.is_err());
     assert_eq!(steps, 0);
 }
+
+/// Every host an install dials passes the egress gate (2026-11-29: the production Nightly's
+/// onboarding walk failed `agents/claude-install` because `claude.ai/install.sh` redirects to
+/// `downloads.claude.ai`, which docs/privacy.md did not list). `fetch` follows redirects.
+#[test]
+fn every_host_an_install_dials_is_listed_in_the_privacy_doc() {
+    use cmux_egress::{Verdict, verdict};
+    for host in [
+        CLAUDE_INSTALLER,
+        // where `https://claude.ai/install.sh` answers 302 (measured 2026-11-29)
+        "https://downloads.claude.ai/claude-code-releases/bootstrap.sh",
+        // managed Codex's pinned archives
+        "https://registry.npmjs.org/@openai/codex/-/codex-0.156.1-linux-x64.tgz",
+    ] {
+        assert_eq!(
+            verdict(host),
+            Verdict::Listed,
+            "{host} is not in docs/privacy.md's connects table"
+        );
+    }
+}

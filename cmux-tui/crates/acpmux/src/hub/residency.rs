@@ -17,7 +17,10 @@
 //!   [`SPARSE`]: it is rarely prompted soon, so [`SHORT`];
 //! - else its prompts come close together: it stays up [`LONG`], and its next prompt finds the
 //!   harness up (a wake costs 409 ms p50 on lane-8 and 2 s of CPU);
-//! - with no gap seen yet (a new chat, a daemon restart), the static period.
+//! - with no gap seen yet (a new chat), the static period. A chat's gaps are kept in its meta, so
+//!   a daemon restart keeps its rhythm.
+//!
+//! A rate-limit hold is weighed against the same period (`rate_hold.rs` `sleeps_through_hold`).
 //!
 //! Replayed offline over 408 chats' turns on 7 lane hosts (`scripts/measure/idle-replay.py`), it
 //! saves 253 GB-hours more than the best static period (3 min) when a wake a person waits on
@@ -26,8 +29,37 @@
 
 use crate::hub::*;
 use acpmux_book::index::residency::{IdlePolicy as WirePolicy, RESIDENCY_V, Residency};
-use std::collections::VecDeque;
-use std::time::Duration;
+use std::collections::{HashSet, VecDeque};
+use std::time::{Duration, Instant};
+
+/// All row reads share one host scan per second; totals use one immutable snapshot throughout.
+/// A failed read retains the last evidence instead of making surviving detached hosts disappear.
+#[derive(Default)]
+pub(super) struct HostSnapshot {
+    read_at: Option<Instant>,
+    live: Arc<HashSet<String>>,
+}
+
+impl HostSnapshot {
+    pub(super) fn seed(&mut self, live: HashSet<String>) {
+        self.live = Arc::new(live);
+        self.read_at = Some(Instant::now());
+    }
+
+    fn read(
+        &mut self,
+        now: Instant,
+        read: impl FnOnce() -> Option<HashSet<String>>,
+    ) -> Arc<HashSet<String>> {
+        if self.read_at.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
+            if let Some(live) = read() {
+                self.live = Arc::new(live);
+            }
+            self.read_at = Some(now);
+        }
+        self.live.clone()
+    }
+}
 
 /// How many of a chat's last gaps between turns its rhythm keeps.
 pub(super) const RHYTHM_GAPS: usize = 20;
@@ -68,17 +100,35 @@ impl IdlePolicyKind {
 }
 
 /// A chat's recent gaps between one turn's end and the next one's start, on the hub clock.
+/// Its gaps are kept in the chat's meta (`idle_gaps_ms`) at each turn's end, so a daemon restart
+/// keeps them ([`Rhythm::restored`]).
 #[derive(Debug, Default)]
 pub(super) struct Rhythm {
     /// When its last turn ended (hub clock ns), 0 while one runs or before the first.
     ended_at: u64,
+    /// Time of the gap under way that passed before `ended_at` (ms): a restored chat's, from its
+    /// last turn's end (unix time) to the restart.
+    carried_ms: u64,
     /// Its last gaps, in ms, oldest first.
     gaps: VecDeque<u64>,
 }
 
 impl Rhythm {
+    /// A chat's rhythm after a daemon restart at hub clock `now`: its saved gaps (the last
+    /// [`RHYTHM_GAPS`]), and, when its last turn ended `ended_ago_ms` before the restart, the gap
+    /// under way, so its next turn's start adds the whole gap.
+    pub(super) fn restored(gaps: &[u64], ended_ago_ms: Option<u64>, now: u64) -> Self {
+        let keep = gaps.len().saturating_sub(RHYTHM_GAPS);
+        Self {
+            ended_at: if ended_ago_ms.is_some() { now.max(1) } else { 0 },
+            carried_ms: ended_ago_ms.unwrap_or(0),
+            gaps: gaps.iter().skip(keep).copied().collect(),
+        }
+    }
+
     pub(super) fn ended(&mut self, now: u64) {
         self.ended_at = now.max(1);
+        self.carried_ms = 0;
     }
 
     pub(super) fn began(&mut self, now: u64) {
@@ -86,9 +136,15 @@ impl Rhythm {
             if self.gaps.len() == RHYTHM_GAPS {
                 self.gaps.pop_front();
             }
-            self.gaps.push_back((now - self.ended_at) / 1_000_000);
+            self.gaps.push_back((now - self.ended_at) / 1_000_000 + self.carried_ms);
         }
         self.ended_at = 0;
+        self.carried_ms = 0;
+    }
+
+    /// Its gaps, oldest first, as the chat's meta keeps them.
+    pub(super) fn gaps(&self) -> Vec<u64> {
+        self.gaps.iter().copied().collect()
     }
 
     /// The median of its gaps (the lower middle one of an even count), None before any.
@@ -117,20 +173,14 @@ pub(super) fn adaptive_period(
 
 /// A harness runs for the chat: its status says one is up, it holds one, or its agent host runs.
 /// Never a closed chat's.
-fn resident(session: &Session, status: SessionStatus, hosted: bool) -> bool {
+pub(super) fn costs_for_cap(session: &Session, status: SessionStatus, hosted: bool) -> bool {
     status != SessionStatus::Closed
+        && !super::app_exit::gone(&session.id)
         && (matches!(
             status,
             SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting
         ) || hosted
             || session.child.try_lock().map(|c| c.is_some()).unwrap_or(true))
-}
-
-/// What a cap counts: a chat not closed whose harness is resident.
-/// `hosted`: its agent host runs (`admission.rs` passes the hosts it read). A hibernated chat
-/// costs nothing and is not counted.
-pub(super) fn costs_for_cap(session: &Session, hosted: bool) -> bool {
-    resident(session, session.status(), hosted)
 }
 
 impl Hub {
@@ -158,23 +208,60 @@ impl Hub {
         session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner()).began(now);
     }
 
-    /// A turn of `session` ended: its next gap starts.
+    /// A turn of `session` ended: its next gap starts, and its gaps go to its meta, saved with
+    /// the turn's end (`record_last_turn`), so a restart keeps them.
     pub(super) fn rhythm_turn_ended(&self, session: &Session) {
         let now = self.clock_now();
-        session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner()).ended(now);
+        let gaps = {
+            let mut rhythm = session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner());
+            rhythm.ended(now);
+            rhythm.gaps()
+        };
+        session.meta.lock().unwrap_or_else(|e| e.into_inner()).idle_gaps_ms = gaps;
+    }
+
+    /// The rhythm `make_session` gives a chat loaded from `meta`: its saved gaps, and the gap
+    /// since its last turn's end (`lastTurn.endedAt`).
+    pub(super) fn restored_rhythm(&self, meta: &crate::store::SessionMeta) -> Rhythm {
+        let ended = meta
+            .last_turn
+            .as_ref()
+            .and_then(|t| t.get("endedAt"))
+            .and_then(Value::as_u64)
+            .filter(|ms| *ms != 0);
+        let ago = ended.map(|ms| crate::store::now_ms().saturating_sub(ms));
+        Rhythm::restored(&meta.idle_gaps_ms, ago, self.clock_now())
     }
 
     /// `session`'s `residency` record (module docs).
     pub(super) fn residency_of(&self, session: &Session, status: SessionStatus) -> Residency {
-        let resident = resident(session, status, false);
+        let hosts = self.residency_hosts();
+        self.residency_with_host(session, status, hosts.contains(&session.id))
+    }
+
+    fn residency_hosts(&self) -> Arc<HashSet<String>> {
+        self.store_load
+            .residency_hosts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .read(Instant::now(), Self::read_live_host_sessions)
+    }
+
+    fn residency_with_host(
+        &self,
+        session: &Session,
+        status: SessionStatus,
+        hosted: bool,
+    ) -> Residency {
+        let resident = costs_for_cap(session, status, hosted);
         let hibernated = session.hibernated_at.load(Ordering::Relaxed) != 0;
         let idle = *self.idle_child.lock().unwrap_or_else(|e| e.into_inner());
         Residency {
             v: RESIDENCY_V,
             resident,
-            busy: matches!(status, SessionStatus::Running | SessionStatus::Waiting),
+            busy: resident && matches!(status, SessionStatus::Running | SessionStatus::Waiting),
             hibernated_at: (hibernated && !resident)
-                .then(|| session.meta().hibernated_ms)
+                .then(|| session.read_meta(|m| m.hibernated_ms))
                 .filter(|ms| *ms != 0),
             policy: Some(WirePolicy {
                 name: self.idle_policy().name().to_owned(),
@@ -189,15 +276,16 @@ impl Hub {
     /// by a cap, and hibernated.
     pub(super) fn residency_status(&self, sessions: &[Arc<Session>]) -> Value {
         let (mut resident, mut busy, mut counted, mut hibernated) = (0, 0, 0, 0);
+        let hosts = self.residency_hosts();
         for s in sessions {
             let status = s.status();
             if status == SessionStatus::Closed {
                 continue;
             }
-            let r = self.residency_of(s, status);
+            let r = self.residency_with_host(s, status, hosts.contains(&s.id));
             resident += usize::from(r.resident);
             busy += usize::from(r.resident && r.busy);
-            counted += usize::from(costs_for_cap(s, false));
+            counted += usize::from(r.counts_for_cap());
             hibernated += usize::from(r.hibernated_at.is_some());
         }
         let idle = *self.idle_child.lock().unwrap_or_else(|e| e.into_inner());

@@ -222,9 +222,6 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
-          # Full commit history without blobs, for the merge base below.
-          fetch-depth: 0
-          filter: blob:none
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
           sparse-checkout: |
             /*
@@ -241,6 +238,11 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         shell: bash
         run: |
+          # The merge base needs this commit's and the default branch's history: fetch just
+          # those two, without blobs or tags. fetch-depth: 0 fetched every branch and tag
+          # (44,922 refs), 210 s of a 4-minute job (job 141028508422).
+          git -c protocol.version=2 fetch --quiet --no-tags --no-recurse-submodules --filter=blob:none --unshallow \
+            origin "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH" "$(git rev-parse HEAD)"
           base="$(git merge-base HEAD "origin/$DEFAULT_BRANCH")"
           changed="$(git diff --name-only "$base" HEAD -- \
             cmux-tui/bindings/go-pane \
@@ -587,11 +589,11 @@ jobs:
           # Cargo target selectors keep this startup shard from compiling the
           # unrelated workspace test harnesses. The selected targets map to
           # the cmux_tui-* and terminal-* binaries checked below. The startup
-          # tests live in the cmux_tui library (src/main.rs); the cmux-tui
+          # tests live in the cmux_tui library (cmux-tui-lib, src/main.rs); the cmux-tui
           # bin's test binary has the same cmux_tui-<hash> name and none of
           # them, so it is not built here.
           cargo test \
-            -p cmux-tui --lib \
+            -p cmux-tui-lib --lib \
             -p ghostty-vt --test terminal \
             --locked --no-run --message-format=json \
             > target/cargo-test-binaries.jsonl
@@ -1339,7 +1341,7 @@ jobs:
             remote_cli::tests::iroh_route_candidates_keep_query_hints_isolated \
             remote_runtime::tests::route_auth_capability_is_derived_from_the_local_provider_registry
           do
-            cargo test --locked -p cmux-tui --lib --features iroh-transport \
+            cargo test --locked -p cmux-tui-lib --lib --features iroh-transport \
               "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/iroh-feature-test.log"
             grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/iroh-feature-test.log"
           done
@@ -1369,6 +1371,8 @@ jobs:
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
         working-directory: cmux-tui
         run: |
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui
           python3 scripts/smoke-tui.py
 
@@ -1842,21 +1846,25 @@ jobs:
       # whose CLI intentionally reports the workspace version instead.
       version: 0.0.1-nightly.19700101.0
       pypi_version: 0.0.1.dev197001010
-      package_npm: ${{ inputs.mode == 'full' }}
-      package_pypi: ${{ inputs.mode == 'full' }}
+      # npm and PyPI packaging need every target, Intel Mac included, so they
+      # run only in the release workflows. This gate builds no Intel Mac slice:
+      # arm64 only on PR, merge, nightly and dogfood paths.
+      package_npm: false
+      package_pypi: false
       include_windows: ${{ inputs.mode == 'full' }}
-      target_set: ${{ inputs.mode == 'full' && 'all' || 'macos-arm64' }}
+      target_set: ${{ inputs.mode == 'full' && 'linux-macos-arm64' || 'macos-arm64' }}
       # Focused runs build the macOS target on a Linux runner
       # (scripts/ci/macos-cross.sh, the same path cmux-tui-artifacts
       # publishes from), so they never wait in the macOS runner queue: the
       # Mac leg queued 23-84 min and ran 17-20 min on 2026-10-20, and was the
-      # critical path. Full runs keep the Mac build, which also packages npm
-      # and PyPI. The Linux path stages the reference plugin inside the
+      # critical path. Full runs keep the arm64 Mac build. The Linux path stages the reference plugin inside the
       # cmux-tui-<target> artifact (cmux-tui-agent-screen-detection-<target>,
       # optional: left out with a warning when it does not build), so only
       # full runs build it as a separate artifact.
       # scripts/verify-cmux-tui-hosted.sh reads it from there in focused mode.
-      darwin_builder: ${{ inputs.mode == 'full' && 'mac' || 'linux' }}
+      # Full runs build x86_64-apple-darwin on Linux too (mac-arm64): its cold hosted-Mac compile
+      # was ~184 Intel-Mac min/day, every full run a new tree (cmux-tui-build-package.yml planner).
+      darwin_builder: ${{ inputs.mode == 'full' && 'mac-arm64' || 'linux' }}
       build_agent_plugin: ${{ inputs.mode == 'full' }}
       verify_linux_arm64: ${{ inputs.mode == 'full' }}
       # The macOS builds go straight to Blacksmith macOS 15 on every attempt.

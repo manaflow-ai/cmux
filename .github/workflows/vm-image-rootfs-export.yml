@@ -1,0 +1,149 @@
+name: VM image rootfs export
+run-name: VM image rootfs export ${{ inputs.tag || 'registration' }}
+
+# Exports one recorded dev cmux VM image snapshot as rootfs.tar.zst plus a qcow2 (scripts/ci/vm-image-qcow2-publish.sh,
+# the same script as cloud-vm-image-roll.yml's qcow2 job) into objects the dispatcher staged: the dispatcher holds a
+# fleet identity, asks the fleet controller's artifact store for presigned URLs (cmuxterm-hq POST /v1/captures/stage,
+# one PUT and one GET per object) and passes them in `urls`. This job holds no store key and mints none; the URLs
+# are masked and dropped from the event file before any other step runs. A cmux-vmd host then fetches the rootfs with
+# its GET and checks the sha256 this job prints (scripts/cmux-vmd/host-artifacts.sh rootfs).
+
+on:
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: The dev image snapshot to export (sh-...), one recorded in images/cmux-vm/channels/dev.json
+        required: true
+      tag:
+        description: Its revision, ci-<run>-<attempt>
+        required: true
+      urls:
+        description: >-
+          JSON object of presigned URLs by "NAME METHOD", exactly the keys vm-image-qcow2-publish.sh asks for:
+          "probe PUT", "rootfs.tar.zst PUT", "rootfs.tar.zst GET", "cmux-vm-TAG.qcow2 PUT", "cmux-vm-TAG.qcow2.sha256 PUT".
+          Masked and removed from the event file before the export runs
+        required: true
+  # Only so GitHub registers the workflow (a dispatch-only workflow off the default branch never shows up for
+  # dispatch); the job runs only on a dispatch.
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/vm-image-rootfs-export.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-image-rootfs-export-${{ inputs.tag || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  export:
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}
+    timeout-minutes: 75
+    # The dev Freestyle account, as cloud-vm-image-roll.yml's qcow2 job: the recorded dev snapshots live there.
+    environment: cmux-next-vm-image-dev
+    defaults:
+      run:
+        working-directory: web
+    env:
+      OUT_DIR: ${{ github.workspace }}/cmux-vm-image-out
+    steps:
+      - name: Mask the staged URLs and drop them from the event file
+        working-directory: ${{ github.workspace }}
+        shell: python3 {0}
+        run: |
+          import json, os, pathlib, re
+          path = pathlib.Path(os.environ['GITHUB_EVENT_PATH'])
+          event = json.loads(path.read_text())
+          inputs = event.get('inputs') or {}
+          urls = json.loads(str(inputs.pop('urls', '') or '{}'))
+          path.write_text(json.dumps(event))
+          for value in urls.values():
+              print('::add-mask::' + str(value).replace('%', '%25'), flush=True)
+          tag = str(inputs.get('tag', ''))
+          snapshot = str(inputs.get('snapshot', ''))
+          assert re.fullmatch(r'ci-[0-9]+-[0-9]+', tag), 'tag wants ci-<run>-<attempt>'
+          assert re.fullmatch(r'sh-[0-9a-f]+', snapshot), 'snapshot wants sh-<hex>'
+          want = {'probe PUT', 'rootfs.tar.zst PUT', 'rootfs.tar.zst GET',
+                  f'cmux-vm-{tag}.qcow2 PUT', f'cmux-vm-{tag}.qcow2.sha256 PUT'}
+          assert set(urls) == want, f'urls wants exactly {sorted(want)}'
+          assert all(str(v).startswith('https://') for v in urls.values()), 'every URL must be https'
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 'staged-urls.json'
+          out.write_text(json.dumps(urls))
+          out.chmod(0o600)
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f'TAG={tag}\nSNAPSHOT={snapshot}\n')
+
+      # A persistent pool VM keeps the last job's checkout as a git cache; one left sparse or broken makes checkout
+      # leave files out (as cloud-vm-image-roll.yml).
+      - name: Remove a reused workspace left sparse or broken (self-hosted Linux)
+        working-directory: ${{ github.workspace }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ -e "$GITHUB_WORKSPACE/.git" ] || exit 0
+          cd "$GITHUB_WORKSPACE"
+          why=""
+          if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
+            why="sparse"
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
+            why="skip-worktree entries"
+          elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
+            why="HEAD does not resolve"
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
+            why="a ref names a missing object"
+          else
+            exit 0
+          fi
+          echo "reused workspace on ${RUNNER_NAME:-this runner}: $why; removing it so checkout starts clean"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Export the rootfs and qcow2
+        env:
+          FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
+          R2_BUCKET: cmux-fleet-artifacts
+        run: |
+          set -euo pipefail
+          R2_PRESIGNED_URLS="$(cat "$RUNNER_TEMP/staged-urls.json")"
+          export R2_PRESIGNED_URLS
+          bash ../scripts/ci/vm-image-qcow2-publish.sh
+
+      - name: Delete the export VM
+        if: always()
+        env:
+          FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
+        run: |
+          rm -f "$RUNNER_TEMP/staged-urls.json"
+          if [ -f "$OUT_DIR/resources.tsv" ]; then
+            bun ../images/cmux-vm/cleanup.ts --ledger "$OUT_DIR/resources.tsv"
+          else
+            echo "no ledger; nothing was created"
+          fi
+
+      - name: Upload the export record
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: vm-image-rootfs-export-${{ inputs.tag }}
+          path: |
+            cmux-vm-image-out/qcow2.json
+            cmux-vm-image-out/*.qcow2.sha256
+            cmux-vm-image-out/qcow2-export*
+          if-no-files-found: ignore
+          retention-days: 3

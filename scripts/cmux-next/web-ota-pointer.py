@@ -130,6 +130,12 @@ def make_payload(args):
     }
     if args.cas:
         payload["cas"] = cas_field(args.cas)
+    # RFD 0224's staged rollout: the share of apps that take this pointer, bucketed by the Mac and
+    # the commit (cmux-rollout). Left out, the payload names no `rollout` and every app takes it.
+    if args.rollout_pct is not None:
+        if not 0 <= args.rollout_pct <= 100:
+            fail(f"--rollout-pct {args.rollout_pct} is not 0..100")
+        payload["rollout"] = {"pct": args.rollout_pct}
     with open(args.out, "wb") as out:
         out.write(compact(payload))
 
@@ -282,6 +288,44 @@ def without_packages(value):
                                  for target, files in targets.items()}}
 
 
+def rollout_pct(value):
+    """The payload's staged rollout share (`rollout.pct`, cmuxterm-hq RFD 0224): a missing field is every host."""
+    rollout = value.get("rollout")
+    pct = rollout.get("pct") if isinstance(rollout, dict) else None
+    return pct if is_int(pct) and 0 <= pct <= 100 else 100
+
+
+def internal_pct(value):
+    """The internal ring's share (`rollout.rings.internal.pct`, RFD 0224's internal-first ring), never below the
+    customer share; a file with one ring is the customer share for both."""
+    rollout = value.get("rollout")
+    rings = rollout.get("rings") if isinstance(rollout, dict) else None
+    internal = rings.get("internal") if isinstance(rings, dict) else None
+    pct = internal.get("pct") if isinstance(internal, dict) else None
+    customer = rollout_pct(value)
+    return max(pct, customer) if is_int(pct) and 0 <= pct <= 100 else customer
+
+
+def ring_shares(value):
+    return rollout_pct(value), internal_pct(value)
+
+
+def widens(new, current):
+    """True when NEW is CURRENT's Cloud machine build (same commit, key and bytes for every target) with a larger
+    `rollout.pct`: the ring gate's next step (cmux-machine-channel.py step). A machine already on the build has
+    nothing to download; a machine outside the old share takes it once the new share covers its bucket."""
+    if new.get("purpose") != MACHINE_UPDATE or current.get("purpose") != MACHINE_UPDATE:
+        return False
+    if (new.get("commit"), new.get("key"), new.get("committed_at")) != \
+            (current.get("commit"), current.get("key"), current.get("committed_at")):
+        return False
+    if new.get("targets") != current.get("targets"):
+        return False
+    # Either ring wider, neither narrower: the ring gate steps the internal ring first, then the customer one.
+    pairs = list(zip(ring_shares(new), ring_shares(current)))
+    return all(n >= c for n, c in pairs) and any(n > c for n, c in pairs)
+
+
 def completes(new, current):
     """True when NEW is CURRENT's commit with more targets and the same bytes (sha256) for every
     binary of every target CURRENT names: a Cloud machine file that adds the aarch64 build to the
@@ -300,6 +344,9 @@ def completes(new, current):
         if not isinstance(entry, dict):
             return None
         return {name: binary.get("sha256") if isinstance(binary, dict) else None for name, binary in entry.items()}
+    # The ring gate may have widened the x86_64 file already: a completion never narrows it back.
+    if any(n < c for n, c in zip(ring_shares(new), ring_shares(current))):
+        return False
     return all(shas(current_targets[target]) is not None and shas(new_targets[target]) == shas(current_targets[target])
                for target in current_targets)
 
@@ -383,6 +430,7 @@ def main(argv):
     for name in ("--manifest", "--abi-file", "--channel", "--commit", "--committed-at", "--out"):
         p.add_argument(name, required=True)
     p.add_argument("--cas", help="cas.json from cas-publish: add the cas/1 manifest and pack (RFD 0166)")
+    p.add_argument("--rollout-pct", type=int, help="staged rollout: the share of apps, 0..100, that take it (RFD 0224)")
     s = sub.add_parser("sign")
     for name in ("--payload", "--key", "--keys", "--out"):
         s.add_argument(name, required=True)
@@ -452,6 +500,12 @@ def run(args):
         if completes(new, current):
             print(f"the published pointer ({current['commit'][:12]}) names {sorted(current['targets'])}; "
                   f"this file adds {sorted(set(new['targets']) - set(current['targets']))}", file=sys.stderr)
+            return 0
+        # The ring gate's next step of the published build: the same build at a larger `rollout.pct`.
+        if widens(new, current):
+            print(f"the published pointer ({current['commit'][:12]}) is at rollout {rollout_pct(current)}% "
+                  f"(internal {internal_pct(current)}%); this file widens it to {rollout_pct(new)}% "
+                  f"(internal {internal_pct(new)}%)", file=sys.stderr)
             return 0
         # Same key: nothing to move. An older commit never replaces a newer one (two runs that
         # finish out of order).

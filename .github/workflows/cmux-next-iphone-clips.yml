@@ -163,7 +163,7 @@ jobs:
             record_one "$id" "$roles" "$before" &
           done < <(python3 scripts/cmux-next/media/whats-new-clips.py iphone-runs --plan "$RUNNER_TEMP/clips-plan.json")
           wait
-          for id in "${ids[@]}"; do
+          for id in ${ids[@]+"${ids[@]}"}; do
             log="$RUNNER_TEMP/iphone-$id.log"
             echo "::group::iPhone clip $id"; cat "$log"; echo "::endgroup::"
             step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
