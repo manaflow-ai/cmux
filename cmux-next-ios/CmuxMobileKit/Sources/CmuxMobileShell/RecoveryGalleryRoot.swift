@@ -284,62 +284,6 @@ public struct RecoveryGalleryRoot: View {
         .background(CmuxMobileTheme.standard.colors.bg.color)
     }
 
-    private var listChips: some View {
-        let rows = ["cmux · Fix the login redirect", "api · Bump the parser to 2.4", "web · Why is CI slow on arm64?",
-                    "cmux · Land the chip", "infra · Rotate runners"]
-        func list<Chip: View>(_ alignment: Alignment, @ViewBuilder chip: () -> Chip) -> some View {
-            List {
-                // visible-only: a fixed gallery of five rows.
-                ForEach(rows, id: \.self) { Text($0) }
-            }
-            .listStyle(.insetGrouped)
-            .scrollDisabled(true)
-            .frame(height: 280)
-            .overlay(alignment: alignment) { chip().padding(.top, 8).padding(.horizontal, 20) }
-        }
-        let states: [ConnectionBannerState] = [.reconnecting(to: "Mac Studio"), .macOffline("Mac Studio"), .offline]
-        return ScrollView {
-            VStack(spacing: 12) {
-                if showsVariant("a") {
-                // visible-only: three fixed link states.
-                ForEach(states, id: \.self) { state in
-                    galleryLabel("A · top center · \(state.chip?.word ?? state.text)")
-                    List {
-                        // visible-only: a fixed gallery of five rows.
-                        ForEach(rows, id: \.self) { Text($0) }
-                    }
-                    .listStyle(.insetGrouped)
-                    .scrollDisabled(true)
-                    .frame(height: 280)
-                    .cmuxMobileBanner(state, retry: {})
-                }
-                galleryLabel("A · signed out: the banner, also over the rows")
-                List {
-                    // visible-only: a fixed gallery of five rows.
-                    ForEach(rows, id: \.self) { Text($0) }
-                }
-                .listStyle(.insetGrouped)
-                .scrollDisabled(true)
-                .frame(height: 280)
-                .cmuxMobileBanner(.signedOut, retry: {})
-                }
-                if showsVariant("b") {
-                    galleryLabel("B · top leading")
-                    list(.topLeading) { ConnectionChip(ConnectionBannerState.reconnecting(to: "Mac Studio").chip!, downSince: nil) }
-                }
-                if showsVariant("c") {
-                    galleryLabel("C · symbol only, top trailing · Mac offline")
-                    list(.topTrailing) { ConnectionChip.SymbolOnly(ConnectionBannerState.macOffline("Mac Studio").chip!, downSince: nil) }
-                }
-            }
-            .padding(.vertical, 60)
-        }
-        .accessibilityIdentifier("recoveryGallery.chiplist.variants")
-        .background(CmuxMobileTheme.standard.colors.bg.color)
-    }
-
-    private func showsVariant(_ name: String) -> Bool { variant == nil || variant == name }
-
     private func galleryLabel(_ text: String) -> some View {
         Text(text).font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
