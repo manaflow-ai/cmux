@@ -76,7 +76,12 @@ pub fn run(cmd: CareCmd, json_out: bool) -> Result<()> {
         CareCmd::PausedClean { root, caches, apply, ended_worktrees } => {
             crate::cli::care_paused::run(root, caches, apply, ended_worktrees, json_out)
         }
-        CareCmd::Tick { force } => match care_machine::tick(force).map_err(|e| anyhow!(e))? {
+        CareCmd::Tick { force } => match {
+            care_machine::arm_tick_deadline();
+            care_machine::tick(force)
+        }
+        .map_err(|e| anyhow!(e))?
+        {
             Tick::Off => {
                 emit(json_out, json!({"ran": false, "reason": "auto cleanup is off"}), || {
                     println!("care: auto cleanup is off (worktrees.autoCleanup)");

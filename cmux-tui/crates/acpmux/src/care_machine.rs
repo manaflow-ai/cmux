@@ -16,6 +16,36 @@ use cmux_worktree_care::schedule::Refused;
 /// How often the timer (and the daemon's care worker) looks at the disk.
 pub const TICK_SECS: u64 = 300;
 
+/// The longest one timer tick may run before it ends itself. launchd starts no
+/// tick while one runs and has no run limit of its own, so a tick that never
+/// returns stops care on that machine for good: a CI Mac, 2026-11-28/29, kept
+/// one `care tick` from its first load for over 27 h while its disk filled at
+/// 11 GiB/h ("last pass 1649 min ago", spacing 360 min). The pass lock is a
+/// flock, so the exit frees it and the next tick runs. A real pass takes
+/// seconds to minutes; this is well past that.
+pub const TICK_DEADLINE_SECS: u64 = 30 * 60;
+
+/// Ends this process after [`TICK_DEADLINE_SECS`] (exit 124, as `timeout` does), saying so.
+/// Only `care tick` arms it: the daemon's worker runs passes on its own thread.
+pub fn arm_tick_deadline() {
+    // crash-allow: a watchdog for the headless tick: exiting frees the pass flock so the next tick runs; 124 as timeout(1).
+    arm_deadline(std::time::Duration::from_secs(TICK_DEADLINE_SECS), || std::process::exit(124));
+}
+
+fn arm_deadline(after: std::time::Duration, end: impl FnOnce() + Send + 'static) {
+    let spawned = std::thread::Builder::new().name("care-tick-deadline".into()).spawn(move || {
+        std::thread::sleep(after);
+        eprintln!(
+            "acpmux: care tick still running after {} s; ending it so the next tick can run",
+            after.as_secs()
+        );
+        end();
+    });
+    if let Err(error) = spawned {
+        eprintln!("acpmux: could not arm the care tick deadline: {error}");
+    }
+}
+
 pub const SETTING_CLEAN_BUILD_CACHES: &str = "worktrees.cleanBuildCaches";
 pub const SETTING_AUTO_CLEANUP: &str = "worktrees.autoCleanup";
 pub const FAMILY_SETTING_PREFIX: &str = "care.families.";
@@ -184,8 +214,9 @@ pub const LABEL: &str = "com.cmux.care";
 
 pub fn systemd_service(exe: &Path) -> String {
     format!(
-        "[Unit]\nDescription=cmux care: keep this machine's disk under budget\n\n[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nExecStart={} care tick\n",
-        systemd_quote(&exe.to_string_lossy())
+        "[Unit]\nDescription=cmux care: keep this machine's disk under budget\n\n[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec={t}s\nExecStart={} care tick\n",
+        systemd_quote(&exe.to_string_lossy()),
+        t = TICK_DEADLINE_SECS + 60
     )
 }
 
