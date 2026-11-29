@@ -88,6 +88,11 @@ public final class CloudAgentCredentials {
             guard case .refused(let reason) = self else { return false }
             return [".reauth_required", ".signed_out"].contains { reason.hasSuffix($0) }
         }
+
+        /// This Mac's acpmux keeps a subscription login (a Claude setup token, a ChatGPT plan) off the
+        /// machine session (`cmux_cloud_start_core::sign_in_on_vm`, flag `CMUX_CLOUD_SIGN_IN_ON_VM`): the
+        /// chat starts or moves with no credential and signs in on the machine's own card.
+        public var signsInOnMachine: Bool { self == .refused(reason: "connections.sign_in_on_machine") }
     }
 
     /// One `_acpmux/connections/credential {id}` on this Mac's acpmux, as the person: its result.
@@ -530,9 +535,20 @@ public final class CloudAgentCredentials {
         }
         let connection = await setup?.launchConnection(picked)
         if connection?.endpointCredentials == true || connection?.kind == CloudAgentCredential.chatGPTPlan {
-            return try await credential(forConnection: picked, model: model, harness: harness)
+            return try await credentialOrSignInOnMachine(picked, model: model, harness: harness)
         }
         return try? await credential(forConnection: picked, model: model, harness: harness)
+    }
+
+    /// ``credential(forConnection:model:harness:)``, or nil when acpmux answers that the connection signs in
+    /// on the machine itself (``Failure/signsInOnMachine``): the start goes with no token, nothing is tracked.
+    private func credentialOrSignInOnMachine(_ id: String, model: String?, harness: String?) async throws -> CloudAgentCredential? {
+        do {
+            return try await credential(forConnection: id, model: model, harness: harness)
+        } catch let failure as Failure where failure.signsInOnMachine {
+            Self.logger.notice("cloud credential: \(id, privacy: .public) signs in on the machine")
+            return nil
+        }
     }
 
     /// The credential for a connection Cloud first use picked (``CloudSetup/launchReadiness(harness:model:account:readyClaude:)``),
@@ -576,7 +592,7 @@ public final class CloudAgentCredentials {
     /// Reads the launch credential for a choice already made, including when prewarming the agent.
     package func launchCredential(for choice: CloudSetup.Choice, harness: String?, model: String?) async throws -> CloudAgentCredential? {
         guard case .connection(let id, _, let instance) = choice else { return nil }
-        let credential = try await credential(forConnection: id, model: model, harness: harness)
+        guard let credential = try await credentialOrSignInOnMachine(id, model: model, harness: harness) else { return nil }
         if choice.requiresCredentialInstance {
             guard let expected = instance.flatMap(UUID.init(uuidString:)),
                   credential.instance.flatMap(UUID.init(uuidString:)) == expected else {

@@ -62,6 +62,9 @@ pub enum Refusal {
     NotOwner,
     /// The target's cmux-tui is too old to take a login with the move.
     Outdated,
+    /// A subscription login (a Claude setup token, a ChatGPT or other plan token) under
+    /// [`crate::sign_in_on_vm::ENV`]: it signs in on the machine, never through this Mac.
+    SignInOnMachine,
 }
 
 impl Refusal {
@@ -70,6 +73,7 @@ impl Refusal {
             Self::Unreadable => "agent_session.login_unreadable",
             Self::NotOwner => "agent_session.owner_only",
             Self::Outdated => "machine_outdated",
+            Self::SignInOnMachine => "agent_session.sign_in_on_machine",
         }
     }
 
@@ -84,6 +88,9 @@ impl Refusal {
             Self::Outdated => {
                 "sending the agent login with the move: the target daemon runs an older cmux-tui"
             }
+            Self::SignInOnMachine => {
+                "sending the agent login with the move: a subscription signs in on the machine itself, never through this Mac"
+            }
         }
     }
 
@@ -93,8 +100,15 @@ impl Refusal {
     }
 }
 
-/// The login on stdin, bounded by [`MAX_STDIN_BYTES`].
+/// The login on stdin, bounded by [`MAX_STDIN_BYTES`]; a subscription login is refused under
+/// [`crate::sign_in_on_vm::ENV`] ([`read_with`]).
 pub fn read(stdin: &[u8]) -> Result<Login, Refusal> {
+    read_with(stdin, crate::sign_in_on_vm::enabled())
+}
+
+/// [`read`] with the sign-in-on-machine rule given: `on_machine` refuses any variable that
+/// carries a subscription login ([`crate::sign_in_on_vm::is_subscription_env`]).
+pub fn read_with(stdin: &[u8], on_machine: bool) -> Result<Login, Refusal> {
     if stdin.len() > MAX_STDIN_BYTES {
         return Err(Refusal::Unreadable);
     }
@@ -103,6 +117,14 @@ pub fn read(stdin: &[u8]) -> Result<Login, Refusal> {
         || login.env.iter().any(|(name, value)| name.is_empty() || value.is_empty())
     {
         return Err(Refusal::Unreadable);
+    }
+    if on_machine
+        && login
+            .env
+            .iter()
+            .any(|(name, value)| crate::sign_in_on_vm::is_subscription_env(name, value))
+    {
+        return Err(Refusal::SignInOnMachine);
     }
     Ok(login)
 }

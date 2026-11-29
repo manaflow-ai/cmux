@@ -16,7 +16,9 @@ fn a_logins_debug_and_every_refusal_never_hold_the_value() {
     let shown = format!("{login:?}");
     assert!(shown.contains("CLAUDE_CODE_OAUTH_TOKEN"), "{shown}");
     assert!(!shown.contains(TOKEN), "{shown}");
-    for refusal in [Refusal::Unreadable, Refusal::NotOwner, Refusal::Outdated] {
+    for refusal in
+        [Refusal::Unreadable, Refusal::NotOwner, Refusal::Outdated, Refusal::SignInOnMachine]
+    {
         assert!(!refusal.message().contains(TOKEN));
         assert!(!refusal.code().contains(TOKEN));
     }
@@ -63,4 +65,28 @@ fn only_the_owners_machine_with_the_capability_takes_the_login() {
 #[test]
 fn the_capability_is_the_daemons() {
     assert_eq!(CAPABILITY, "agent-transfer-credentials-v1");
+}
+
+/// Kosher checklist row 3 (Leo, 2026-11-29: "user signs in their stuff to one little vm or
+/// something to authenticate"): under `CMUX_CLOUD_SIGN_IN_ON_VM` a move carries no subscription
+/// login on stdin, whatever the variable is called; API keys still go.
+#[test]
+fn under_the_sign_in_on_machine_flag_a_move_carries_no_subscription_login() {
+    for stdin in [
+        format!(r#"{{"env":{{"CLAUDE_CODE_OAUTH_TOKEN":"{TOKEN}"}}}}"#),
+        format!(r#"{{"env":{{"ANTHROPIC_AUTH_TOKEN":"{TOKEN}"}}}}"#),
+        r#"{"env":{"CMUX_CHATGPT_ACCESS_TOKEN":"eyJ-plan-token"}}"#.to_owned(),
+    ] {
+        assert_eq!(read_with(stdin.as_bytes(), true), Err(Refusal::SignInOnMachine), "{stdin}");
+        assert!(read_with(stdin.as_bytes(), false).is_ok(), "flag off keeps the move as before");
+    }
+    for key in [
+        r#"{"env":{"ANTHROPIC_API_KEY":"sk-ant-api03-k"}}"#,
+        r#"{"env":{"OPENAI_API_KEY":"sk-proj-k"}}"#,
+        r#"{"env":{"ANTHROPIC_AUTH_TOKEN":"endpoint-key"}}"#,
+    ] {
+        assert!(read_with(key.as_bytes(), true).is_ok(), "{key}");
+    }
+    let refusal = Refusal::SignInOnMachine;
+    assert!(!refusal.message().contains(TOKEN) && !refusal.code().contains(TOKEN));
 }

@@ -71,6 +71,7 @@ impl Hub {
             // `acpmux config --set remote_daemon=...` did nothing until a restart (cmux#43305
             // review, P1-F1). A binding named here and not copied is an unused variable.
             let crate::config::Config {
+                cloud_sign_in_on_vm,
                 harnesses,
                 default_harness,
                 defaults,
@@ -157,6 +158,8 @@ impl Hub {
                 now.allowed_origins = next.allowed_origins;
                 now.allowed_hosts = next.allowed_hosts;
             }
+            // Read at each Cloud credential ask (`server/connections.rs`): follows the file at once.
+            current.cloud_sign_in_on_vm = cloud_sign_in_on_vm;
             current.harnesses = harnesses;
             // A profile that is new or changed back is served its disk list, if any.
             self.serve_acp_cache(&current.harnesses);

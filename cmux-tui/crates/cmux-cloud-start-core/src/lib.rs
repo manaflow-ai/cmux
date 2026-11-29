@@ -29,6 +29,7 @@ pub mod moves;
 pub mod one_pane;
 pub mod recover;
 pub mod sequence;
+pub mod sign_in_on_vm;
 pub mod spare_shapes;
 pub mod spending_write;
 pub mod start;

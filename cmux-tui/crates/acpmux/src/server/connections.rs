@@ -983,6 +983,29 @@ fn model_key_account(account: String) -> Result<String, RpcError> {
     }
 }
 
+/// Kosher checklist row 3 (`cmux_cloud_start_core::sign_in_on_vm`; Leo, 2026-11-29: "user signs
+/// in their stuff to one little vm or something to authenticate"): with the rule `on`, a
+/// subscription connection, or any value that is a Claude subscription token, is never handed to
+/// a Cloud start or move. The refusal names no value; the app starts the chat on the machine's
+/// own sign-in instead.
+fn sign_in_on_machine(
+    on: bool,
+    id: &str,
+    kind: &str,
+    var: &str,
+    value: Option<&str>,
+) -> Result<(), RpcError> {
+    use cmux_cloud_start_core::sign_in_on_vm as rule;
+    if !on
+        || !(rule::is_subscription_kind(kind)
+            || rule::is_subscription_env(var, value.unwrap_or_default()))
+    {
+        return Ok(());
+    }
+    Err(RpcError::invalid_params(format!("{id} signs in on the Cloud machine itself"))
+        .with_data(json!({"reason": rule::REASON, "id": id, "kind": kind})))
+}
+
 fn not_cloud(id: &str) -> RpcError {
     RpcError::invalid_params(format!("{id} does not serve Cloud chats"))
         .with_data(json!({"reason": "connections.not_cloud", "id": id}))
@@ -1647,6 +1670,8 @@ pub(super) async fn handle(
             let (d, h, i) = (dir.clone(), home.clone(), id.clone());
             let (family, kind, var, reference, instance) =
                 blocking(move || credential_plan(d.as_deref(), &h, &i, &sources)).await??;
+            let on_machine = hub.config.read().await.cloud_sign_in_on_vm();
+            sign_in_on_machine(on_machine, &id, kind, var, None)?;
             let (value, expires_at) = match reference {
                 None => {
                     let (token, expires_at) = hub
@@ -1675,6 +1700,7 @@ pub(super) async fn handle(
                     (blocking(move || resolve_delivered(kind, &id, &reference)).await??, None)
                 }
             };
+            sign_in_on_machine(on_machine, &id, kind, var, Some(&value))?;
             let wire = json!({"env": {var: value}});
             AgentCredential::parse(&wire)?;
             Ok(

@@ -509,3 +509,85 @@ async fn subscription_device_methods_require_person_proof() {
         assert!(reply["error"].is_object());
     }
 }
+
+/// Kosher checklist row 3 (cmuxterm-hq `docs/findings/2026-11-29-autocloud-subscription-login-terms.md`;
+/// Leo, 2026-11-29: "user signs in their stuff to one little vm or something to authenticate"):
+/// with `cloudSignInOnVm` on, the one read a Cloud start, a prewarm, a refresh and a move make of
+/// a connection (`_acpmux/connections/credential`) hands no subscription login to the machine
+/// session: a Claude setup token, a ChatGPT plan, or a setup token saved as an Anthropic key. The
+/// reply names no value and says `connections.sign_in_on_machine`, which the app turns into the
+/// machine's own sign-in card. An API key is delivered as before. With the rule off, the same
+/// setup token is delivered: this test fails when the cut is reverted.
+#[tokio::test]
+async fn under_the_sign_in_on_machine_rule_no_subscription_login_crosses_the_machine_session() {
+    const SETUP_TOKEN: &str = "sk-ant-oat01-stub-subscription-token";
+    const API_KEY: &str = "sk-ant-api03-stub-api-key";
+    let home = tempfile::tempdir().unwrap();
+    let write = |name: &str, value: &str| {
+        let path = home.path().join(name);
+        std::fs::write(&path, value).unwrap();
+        crate::private_file::owner_only(&path);
+        format!("file:{}", path.display())
+    };
+    let (token_ref, key_ref, pasted_ref) = (
+        write("setup-token", SETUP_TOKEN),
+        write("api-key", API_KEY),
+        write("pasted", SETUP_TOKEN),
+    );
+    let mut config = Config::default();
+    config.path = Some(home.path().join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(home.path().join("cmux.json"));
+    let (dir, acpmux_home) = crate::routes::places(&config);
+    let token = crate::routes::add_claude_token(dir.as_deref(), &token_ref, None).unwrap();
+    let add_key = |provider: &str, reference: &str| {
+        super::connections::add_key(
+            dir.as_deref(),
+            &acpmux_home,
+            provider,
+            reference,
+            None,
+            &config.profile_sources,
+            Some(true),
+        )
+        .unwrap()
+        .0
+    };
+    let key = add_key("anthropic", &key_ref);
+    let pasted = add_key("openai", &pasted_ref);
+    let plan = crate::routes::file_from_json(&json!({
+        "kind": "chatgpt-plan", "provider": "openai", "families": ["codex"], "cloud_enabled": true,
+    }))
+    .unwrap();
+    crate::routes::add(dir.as_deref(), "chatgpt", &plan, false).unwrap();
+
+    let leaks = |reply: &Value| {
+        let text = reply.to_string();
+        ["sk-ant-oat", "CLAUDE_CODE_OAUTH_TOKEN", "CMUX_CHATGPT_ACCESS_TOKEN", SETUP_TOKEN]
+            .into_iter()
+            .filter(|needle| text.contains(needle))
+            .collect::<Vec<_>>()
+    };
+
+    let mut on = config.clone();
+    on.cloud_sign_in_on_vm = true;
+    let hub = hub_with_config(on);
+    let mut rpc = Rpc::connect(&hub, &Who::Person).await;
+    for id in [token.id.as_str(), "chatgpt", pasted.as_str()] {
+        let reply = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": id})).await;
+        assert_eq!(
+            reply["error"]["data"]["reason"],
+            cmux_cloud_start_core::sign_in_on_vm::REASON,
+            "{id}: {reply}"
+        );
+        assert!(reply.get("result").is_none(), "{id}: {reply}");
+        assert_eq!(leaks(&reply), Vec::<&str>::new(), "{id}");
+    }
+    let delivered = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": key})).await;
+    assert_eq!(delivered["result"]["env"], json!({"ANTHROPIC_API_KEY": API_KEY}), "{delivered}");
+
+    let hub = hub_with_config(config);
+    let mut rpc = Rpc::connect(&hub, &Who::Person).await;
+    let before = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": token.id})).await;
+    assert_eq!(before["result"]["env"], json!({"ANTHROPIC_AUTH_TOKEN": SETUP_TOKEN}), "{before}");
+}
