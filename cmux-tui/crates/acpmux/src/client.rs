@@ -243,17 +243,29 @@ impl Client {
         // revision it speaks (`protocol/range.rs`), a daemon that shares none with it refuses the
         // hello typed, and one from before the check ignores the keys.
         crate::abi_hello::stamp(&mut meta);
-        meta.insert(
-            crate::protocol::range::ABI_MIN_FIELD.to_owned(),
-            json!(crate::protocol::range::ABI_MIN),
-        );
         hello.set("_meta", json!({"acpmux": meta}));
-        // Every command waits here first: a daemon that stopped answering says so (`slow_notice.rs`).
-        let init = crate::slow_notice::noted(
-            "the connection's hello",
-            self.request(method::INITIALIZE, hello),
+        // Every command waits here first: a daemon that stopped answering says so (`slow_notice.rs`),
+        // and past the client bound the call ends with that error (`client_deadline.rs`): one that
+        // accepts and never answers held 515 `ls` clients on cmux16.
+        let bound = crate::client_deadline::bound();
+        let init = match tokio::time::timeout(
+            bound,
+            crate::slow_notice::noted(
+                "the connection's hello",
+                self.request(method::INITIALIZE, hello),
+            ),
         )
-        .await?;
+        .await
+        {
+            Ok(init) => init?,
+            Err(_) => {
+                return Err(crate::client_deadline::not_answering(
+                    &format!("the hello at {}", self.socket.display()),
+                    bound,
+                    crate::client_deadline::holder_pid(),
+                ));
+            }
+        };
         if let Some(session) = init.pointer("/_meta/acpmux/callerSessionId").and_then(Value::as_str)
         {
             let _ = self.proven_caller_session.set(session.to_owned());
@@ -500,7 +512,24 @@ impl Client {
         if self.out.send(Message::request(id, m, params).to_line()).await.is_err() {
             return Err(self.closed(&context));
         }
-        match rx.await {
+        // A one-shot read (`acpmux ls`) bounds each reply (`client_deadline.rs`).
+        let reply = match crate::client_deadline::armed() {
+            Some(crate::client_deadline::Kind::Read) => {
+                let bound = crate::client_deadline::bound();
+                match tokio::time::timeout(bound, rx).await {
+                    Ok(reply) => reply,
+                    Err(_) => {
+                        return Err(crate::client_deadline::not_answering(
+                            m,
+                            bound,
+                            crate::client_deadline::holder_pid(),
+                        ));
+                    }
+                }
+            }
+            _ => rx.await,
+        };
+        match reply {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => Err(DaemonError(e).into()),
             Err(_) => Err(self.closed(&format!("waiting for the reply to {m}"))),

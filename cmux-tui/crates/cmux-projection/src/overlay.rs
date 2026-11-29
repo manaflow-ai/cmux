@@ -12,10 +12,9 @@
 //!
 //! The state folder holds:
 //! - `upper/`: every file or folder the agent made or changed, at its relative path;
-//! - `whiteouts`: lower paths the agent deleted or renamed away, each ended by a NUL (a name may
-//!   hold a newline; an older file of newline-ended lines still reads). A new one is appended; the
-//!   file is rewritten only when one goes away, so deleting a big lower tree is linear in its
-//!   size, not quadratic, and a path without its end (a crash inside an append) is no whiteout;
+//! - `whiteouts`: the log of lower paths the agent deleted or renamed away ([`crate::whiteouts`]):
+//!   every change is one append (a whiteout, or a tombstone when one goes away), so deleting a big
+//!   lower tree and making it again is linear in its size, not quadratic. A torn last entry is none;
 //! - `cache/`: lower bytes fetched from the Mac, whole files as `cache/<entry>` and the chunks of a
 //!   big file as `cache/<entry>.<chunk>`, with `cache/manifest-id` naming the manifest they belong
 //!   to (a new manifest starts a fresh cache). The cache holds only clean copies of the Mac's
@@ -36,13 +35,14 @@ use std::io::Write as _;
 use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::lower::Lower;
 use crate::manifest::{Entry, Kind, Manifest, ROOT};
 use crate::upper::{RENAME_EXCHANGE, RENAME_NOREPLACE, SetTime, Stat, Upper, fmt};
+use crate::whiteouts::{parse_whiteouts, whiteouts_due};
 use crate::wire::Restat;
 use crate::{Fetch, FetchError, Fetched};
 
@@ -56,6 +56,8 @@ const RESTATED_FILE: &str = "restated";
 
 #[path = "overlay_room.rs"]
 mod room;
+#[path = "overlay_whiteouts.rs"]
+mod whiteouts_log;
 
 /// The size of a chunk of a big file, and the largest file fetched whole.
 pub const CHUNK: u64 = 4 * 1024 * 1024;
@@ -75,6 +77,7 @@ fn is_git_pack(path: &str) -> bool {
 }
 
 /// The most files one readahead batch asks for, by default ([`crate::tune::readahead_files`]).
+#[cfg(test)]
 const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 /// The most entries one readahead pick looks at, skipped ones included, so a fault never walks a
 /// big folder for nothing.
@@ -539,6 +542,8 @@ pub struct Overlay {
     /// The whiteouts file may end in a torn entry (an append and both its repairs failed): the
     /// next change writes the whole file, not one more entry.
     whiteouts_stale: AtomicBool,
+    /// Whole entries in the whiteouts log (whiteouts and tombstones), against its compaction.
+    whiteouts_logged: AtomicUsize,
     inner: Mutex<Inner>,
     handles: Mutex<HashMap<u64, Handle>>,
     next_handle: AtomicU64,
@@ -583,6 +588,8 @@ pub struct Overlay {
     checked_empty: Mutex<HashSet<u32>>,
     /// Inodes re-listed since the mount last asked, for it to tell the kernel.
     to_invalidate: Mutex<Vec<u64>>,
+    /// What the sync status ([`sync`]) reads: warmed files, the bulk copy's progress.
+    sync: crate::sync_status::Tracker,
 }
 
 /// Keys this thread is fetching; dropping it lets others waiting on them go on.
@@ -622,38 +629,6 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-fn check(ret: libc::c_int) -> Result<(), i32> {
-    if ret < 0 {
-        Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(EIO))
-    } else {
-        Ok(())
-    }
-}
-
-fn fd_chmod(file: &fs::File, mode: u32) -> Result<(), i32> {
-    // SAFETY: the descriptor is open for the call.
-    check(unsafe { libc::fchmod(file.as_raw_fd(), crate::upper::mode_t(mode & 0o7777)) })
-}
-
-fn fd_chown(file: &fs::File, uid: u32, gid: u32) -> Result<(), i32> {
-    // SAFETY: the descriptor is open for the call.
-    check(unsafe { libc::fchown(file.as_raw_fd(), uid, gid) })
-}
-
-fn fd_utimes(file: &fs::File, atime: Option<SetTime>, mtime: Option<SetTime>) -> Result<(), i32> {
-    let spec = |time: Option<SetTime>| match time {
-        None => libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT },
-        Some(SetTime::Now) => libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_NOW },
-        Some(SetTime::At(ns)) => libc::timespec {
-            tv_sec: ns.div_euclid(1_000_000_000),
-            tv_nsec: ns.rem_euclid(1_000_000_000),
-        },
-    };
-    let times = [spec(atime), spec(mtime)];
-    // SAFETY: the descriptor is open and `times` has the two elements futimens reads.
-    check(unsafe { libc::futimens(file.as_raw_fd(), times.as_ptr()) })
-}
-
 /// Reads up to `size` bytes at `offset`, fewer at the end of the file.
 fn read_at(file: &fs::File, offset: u64, size: u32) -> Result<Vec<u8>, i32> {
     let mut bytes = vec![0u8; size as usize];
@@ -683,43 +658,6 @@ fn read_range(file: &fs::File, offset: u64, len: usize) -> Option<Vec<u8>> {
         }
     }
     Some(bytes)
-}
-
-/// The whole whiteouts of `bytes` (each ended by a NUL, or by a newline in an older file); a last
-/// one without its end is a torn append, cut off as bytes (a crash can tear a name inside a
-/// multi-byte character). Each entry is decoded alone: one that is not UTF-8 is skipped, never
-/// the file with it. Says too whether the file must be written again (a torn tail to cut, an
-/// entry skipped, or the older format, so the next append starts an entry of its own).
-fn parse_whiteouts(bytes: &[u8]) -> (BTreeSet<String>, bool) {
-    let ends = if bytes.contains(&0) { 0 } else { b'\n' };
-    let mut skipped = false;
-    let whole = bytes
-        .split_inclusive(|byte| *byte == ends)
-        .filter_map(|path| path.strip_suffix(&[ends]))
-        .filter(|path| !path.is_empty())
-        .filter_map(|path| {
-            let path = String::from_utf8(path.to_vec()).ok();
-            skipped |= path.is_none();
-            path
-        })
-        .collect();
-    (whole, !bytes.is_empty() && (ends != 0 || bytes.last() != Some(&0) || skipped))
-}
-
-/// Appends `bytes` to `file` through `write`; when that fails part way (a full disk), cuts the
-/// file back to where it was, so no unterminated entry is left for the next append to glue onto.
-fn append_entry(
-    file: &mut fs::File,
-    bytes: &[u8],
-    write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let len = file.metadata()?.len();
-    let written = write(file, bytes);
-    if written.is_err() {
-        // A cut that fails too leaves the caller's full rewrite to end the torn entry.
-        file.set_len(len)?;
-    }
-    written
 }
 
 /// Whether `folder` holds a [`MARKERS`] file (a project's folder).
@@ -840,7 +778,8 @@ impl Overlay {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             read => read.with_context(|| format!("reading {}", whiteouts_file.display()))?,
         };
-        let (whiteouts, rewrite) = parse_whiteouts(&bytes);
+        let (whiteouts, logged, rewrite) = parse_whiteouts(&bytes);
+        let rewrite = rewrite || whiteouts_due(logged, whiteouts.len());
         let next = manifest.len() as u64 + 2;
         let cache_index = Mutex::new(cache_on_disk(&cache));
         let content =
@@ -860,6 +799,7 @@ impl Overlay {
             scratch,
             whiteouts_file,
             whiteouts_stale: AtomicBool::new(false),
+            whiteouts_logged: AtomicUsize::new(logged),
             inner: Mutex::new(Inner { whiteouts, next, ..Inner::default() }),
             handles: Mutex::new(HashMap::new()),
             next_handle: AtomicU64::new(1),
@@ -897,13 +837,14 @@ impl Overlay {
             generation,
             checked_empty: Mutex::new(HashSet::new()),
             to_invalidate: Mutex::new(Vec::new()),
+            sync: crate::sync_status::Tracker::default(),
         };
         // Pins an earlier daemon recorded hold before anything is evicted (their paths are
         // resolved in this manifest; one it no longer has pins nothing).
         overlay.restore_pins(pins);
         if rewrite {
             // Cut a torn tail off now (or end an older file's entries with NULs), or the next
-            // append would glue a path onto it.
+            // append would glue a path onto it; a log grown past its live paths is compacted.
             let inner = overlay.lock();
             overlay.write_whiteouts(&inner).map_err(std::io::Error::from_raw_os_error)?;
         }
@@ -1254,21 +1195,6 @@ impl Overlay {
         Ok((parent, child))
     }
 
-    fn write_whiteouts(&self, inner: &Inner) -> Result<(), i32> {
-        let mut text = String::new();
-        for path in &inner.whiteouts {
-            text.push_str(path);
-            text.push('\0');
-        }
-        let temp = self.scratch_path();
-        let written = fs::write(&temp, text).and_then(|()| fs::rename(&temp, &self.whiteouts_file));
-        if written.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        self.whiteouts_stale.store(written.is_err(), Ordering::Relaxed);
-        written.map_err(|error| io_errno(&error))
-    }
-
     fn set_whiteout(&self, path: &str, on: bool) -> Result<(), i32> {
         let mut inner = self.lock();
         let changed =
@@ -1276,20 +1202,11 @@ impl Overlay {
         if !changed {
             return Ok(());
         }
-        if on && !self.whiteouts_stale.load(Ordering::Relaxed) {
-            // A new whiteout is one appended entry (one write: a crash leaves it whole or not
-            // there), not a rewrite of every whiteout so far.
-            let entry = format!("{path}\0");
-            let appended = fs::OpenOptions::new()
-                .append(true)
-                .create(true)
-                .open(&self.whiteouts_file)
-                .and_then(|mut file| {
-                    append_entry(&mut file, entry.as_bytes(), |file, bytes| file.write_all(bytes))
-                });
-            if appended.is_ok() {
-                return Ok(());
-            }
+        // A new whiteout, or its tombstone, is one appended entry (one write: a crash leaves it
+        // whole or not there), not a rewrite of every whiteout so far.
+        let entry = if on { format!("{path}\0") } else { format!("/{path}\0") };
+        if self.append_whiteouts(&inner, entry.as_bytes(), 1) {
+            return Ok(());
         }
         let saved = self.write_whiteouts(&inner);
         if saved.is_err() {
@@ -1312,17 +1229,34 @@ impl Overlay {
         if !inner.whiteouts.contains(path) {
             return Ok(());
         }
-        let before = inner.whiteouts.clone();
-        inner.whiteouts.remove(path);
+        // One append: the names kept hidden first, the tombstone last, so a crash inside it
+        // leaves the path still deleted, never a remade folder showing its old names.
+        let mut entries = Vec::new();
+        let mut added = Vec::new();
         if let Some(index) = self.manifest.resolve(path) {
             for (_, entry) in self.manifest.children(index) {
-                inner.whiteouts.insert(join(path, &entry.name));
+                let child = join(path, &entry.name);
+                if inner.whiteouts.insert(child.clone()) {
+                    entries.extend_from_slice(child.as_bytes());
+                    entries.push(0);
+                    added.push(child);
+                }
             }
+        }
+        inner.whiteouts.remove(path);
+        entries.push(b'/');
+        entries.extend_from_slice(path.as_bytes());
+        entries.push(0);
+        if self.append_whiteouts(&inner, &entries, added.len() + 1) {
+            return Ok(());
         }
         let written = self.write_whiteouts(&inner);
         if written.is_err() {
             // What the file on disk still says: the path stays deleted.
-            inner.whiteouts = before;
+            for child in &added {
+                inner.whiteouts.remove(child);
+            }
+            inner.whiteouts.insert(path.to_owned());
         }
         written
     }
@@ -2820,6 +2754,13 @@ pub mod bulk;
 
 #[path = "overlay_extend.rs"]
 mod extend;
+
+#[path = "overlay_fd.rs"]
+mod fd;
+use fd::{check, fd_chmod, fd_chown, fd_utimes};
+
+#[path = "overlay_sync_status.rs"]
+mod sync;
 pub use extend::Extended;
 
 #[cfg(test)]

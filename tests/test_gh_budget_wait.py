@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -138,6 +139,84 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(h.calls(), ["call release upload v1 a.dmg", "rate_limit", "call release upload v1 a.dmg"])
         self.assertEqual(h.waited(), 1)
 
+    def fake_sleep(self, h: Harness) -> None:
+        sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        sleep.chmod(0o755)
+
+    def test_install_with_job_minutes_records_the_job_deadline(self) -> None:
+        h = self.harness()
+        before = int(time.time())
+        out = subprocess.run(["bash", str(SCRIPT), "--install", "--job-minutes", "10"], env=h.env,
+                             capture_output=True, text=True, check=True)
+        self.assertIn("10-minute limit", out.stdout)
+        deadline = int((h.runner_temp / "gh-budget-wait" / "deadline").read_text())
+        self.assertTrue(before + 600 <= deadline <= int(time.time()) + 600, deadline)
+
+    def test_a_wait_stops_short_of_the_job_deadline(self) -> None:
+        # Run 46225859760's gallery comment judged its check, then the post slept through a rate limit
+        # into the job's 10-minute kill: a cancelled job instead of a failed call.
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600", GH_BUDGET_WAIT_LEAVE_SECONDS="0")
+        self.fake_sleep(h)
+        h.env["JOB_END_EPOCH"] = str(int(time.time()) + 20)
+        result = h.gh("api", "x")
+        self.assertEqual(result.returncode, 0, result)
+        slept = int((h.state / "slept").read_text())
+        self.assertTrue(0 < slept <= 20, slept)
+
+    def test_no_wait_runs_when_the_job_deadline_is_too_close(self) -> None:
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600")
+        self.fake_sleep(h)
+        (h.runner_temp / "gh-budget-wait" / "deadline").write_text(str(int(time.time()) + 30))
+        result = h.gh("api", "x")
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertFalse((h.state / "slept").exists())
+        self.assertIn("::error title=GitHub rate limit::", result.stderr)
+        self.assertIn("rate-limited until", result.stderr)
+        self.assertEqual(h.waited(), 0)
+
+    def test_gh_http_deadline_bounds_the_wait_too(self) -> None:
+        # One job deadline: gh_http.py's GH_HTTP_DEADLINE_AT counts the same as JOB_END_EPOCH.
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600")
+        self.fake_sleep(h)
+        h.env["GH_HTTP_DEADLINE_AT"] = str(int(time.time()) + 30)
+        result = h.gh("api", "x")
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertFalse((h.state / "slept").exists())
+
+    def test_install_with_job_minutes_shares_job_end_epoch(self) -> None:
+        h = self.harness()
+        github_env = h.runner_temp / "github_env"
+        h.env["GITHUB_ENV"] = str(github_env)
+        subprocess.run(["bash", str(SCRIPT), "--install", "--job-minutes", "10"], env=h.env,
+                       capture_output=True, text=True, check=True)
+        line = [l for l in github_env.read_text().splitlines() if l.startswith("JOB_END_EPOCH=")]
+        self.assertEqual(len(line), 1, github_env.read_text())
+        self.assertEqual(line[0].split("=", 1)[1], (h.runner_temp / "gh-budget-wait" / "deadline").read_text().strip())
+
+    def test_every_workflow_install_names_its_job_time_limit(self) -> None:
+        # A wait with no idea of the job's timeout-minutes runs into it. nightly.yml's installs are shared
+        # anchored steps across jobs of 75 minutes and more, so they keep the job total alone.
+        import yaml
+        install = re.compile(r'gh_budget_wait\.sh"? --install\b(?P<rest>[^;\n]*)')
+        seen = 0
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            if path.name == "nightly.yml":
+                continue
+            jobs = yaml.safe_load(path.read_text())["jobs"]
+            for name, job in jobs.items():
+                for step in job.get("steps", []):
+                    for match in install.finditer(step.get("run", "") or ""):
+                        seen += 1
+                        limit = job.get("timeout-minutes", 360)
+                        where = f"{path.name} {name}"
+                        if isinstance(limit, int):
+                            self.assertIn(f"--job-minutes {limit}", match.group("rest"), where)
+                        else:
+                            self.assertIn('--job-minutes "$JOB_MINUTES"', match.group("rest"), where)
+                            self.assertEqual(step.get("env", {}).get("JOB_MINUTES"), limit, where)
+        self.assertGreaterEqual(seen, 14)
+
     def test_a_wait_prints_one_structured_marker_on_stderr_only(self) -> None:
         # ci-trace classifies waits by `CMUX-WAIT {json}` anywhere in a log line.
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1")
@@ -220,10 +299,19 @@ class WrapperTests(unittest.TestCase):
         # nightly-next's path whose gh calls ran on github.token alone carries the CI pools' own hours.
         import yaml
         jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly.yml").read_text())["jobs"]
-        for name in ("resolve-nightly-cmux-tui-client", "nightly-next-one", "published-build"):
+        for name in ("resolve-nightly-cmux-tui-client", "published-build"):
             spares = jobs[name].get("env", {}).get("GH_TOKEN_SPARES", "")
             self.assertIn("secrets.CI_POOL_TOKEN_1", spares, name)
             self.assertIn("secrets.CI_POOL_TOKEN_2", spares, name)
+        # nightly-next-one signs, so no secret sits in its job env (the keychain guard): each step whose gh
+        # runs on github.token before its App token (the leave step) carries the spares itself.
+        token_steps = [step for step in jobs["nightly-next-one"]["steps"]
+                       if step.get("name") == "Leave the push slot to a newer nightly-next push"]
+        self.assertEqual(len(token_steps), 1)
+        for step in token_steps:
+            spares = step["env"].get("GH_TOKEN_SPARES", "")
+            self.assertIn("secrets.CI_POOL_TOKEN_1", spares, step.get("name"))
+            self.assertIn("secrets.CI_POOL_TOKEN_2", spares, step.get("name"))
 
     def test_a_denied_call_on_its_own_token_still_fails_at_once(self) -> None:
         h = self.harness(refusals=0, GH_TOKEN="workflow", FAKE_FAIL="gh: Not Found (HTTP 404)")

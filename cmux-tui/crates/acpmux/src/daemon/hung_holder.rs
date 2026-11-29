@@ -151,9 +151,12 @@ pub(crate) fn arm(home: &Path) {
 }
 
 /// One startup step between the lock and the accept loop is done: a starting beat and a log line,
-/// so a holder is never silent while it starts.
-pub(crate) fn step(name: &str) {
+/// so a holder is never silent while it starts. Also a startup mark (`gauges.rs`): a restart that
+/// spent 1 s between "socket ready" and "requests ready" said nothing of which step held it
+/// (lab daemon-x0.02-idle, 2026-11-29).
+pub(crate) fn step(name: &'static str) {
     beat(Phase::Starting);
+    crate::gauges::global().mark(name);
     tracing::debug!("daemon start: {name} done");
 }
 
@@ -165,16 +168,69 @@ pub(crate) fn beat(phase: Phase) {
     if std::env::var_os("ACPMUX_TEST_NO_BEAT").is_some() {
         return;
     }
-    let line = json!({"pid": std::process::id(), "phase": phase.name(), "atMs": now_ms()});
-    if let Err(e) = crate::config::write_atomic_unsynced(path, line.to_string().as_bytes()) {
+    if let Err(e) = write_beat(path, phase) {
         tracing::debug!("daemon beat: {e}");
     }
+}
+
+/// The serve loop's tick: the runtime ran it (`runtime_stall.rs`), and the beat is written when
+/// the loop accepts (`accepting`: no window of failed accepts with none that worked).
+pub(crate) fn serve_tick(accepting: bool) {
+    crate::daemon::runtime_stall::serve_beat();
+    if accepting {
+        beat(Phase::Serving);
+    }
+}
+
+/// The width every beat is padded to, so each write covers the whole of the one before.
+const BEAT_WIDTH: usize = 127;
+
+/// Writes one beat to `path`, in place: one fixed-width write over the file's bytes, no
+/// temporary file and no rename. A rename changes the home folder's entries, and the home watch
+/// (`agent_host/record_watch.rs`) wakes on each change of that folder: an idle daemon woke for
+/// its own beat about once a second (cmux20-bench, 2026-11-28). A reader sees a whole beat
+/// ([`beat_of`] reads until two reads agree).
+pub(crate) fn write_beat(path: &Path, phase: Phase) -> anyhow::Result<()> {
+    let line = json!({"pid": std::process::id(), "phase": phase.name(), "atMs": now_ms()});
+    let line = format!("{:<BEAT_WIDTH$}\n", line.to_string());
+    #[cfg(unix)]
+    {
+        use anyhow::Context as _;
+        use std::os::unix::fs::FileExt as _;
+        crate::config::refuse_lost_home(path)?;
+        // Owner-only from creation, through the folder this daemon holds (`home_fs`).
+        let file = crate::home_fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .with_context(|| format!("open {}", path.display()))?;
+        file.write_all_at(line.as_bytes(), 0)
+            .with_context(|| format!("write {}", path.display()))?;
+        // A longer beat of an older build (a renamed file of its own width) ends where this one does.
+        if file.metadata().map(|m| m.len() != line.len() as u64).unwrap_or(false) {
+            file.set_len(line.len() as u64)?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    crate::config::write_atomic_unsynced(path, line.as_bytes())
 }
 
 /// The beat in `home` when `pid` wrote it, with its age: a beat of another pid is a previous
 /// daemon's, no beat of this one. A beat from the future (a clock set back) is fresh.
 pub(crate) fn beat_of(home: &Path, pid: u32) -> Option<(Phase, Duration)> {
-    let text = std::fs::read_to_string(beat_path(home)).ok()?;
+    // The beat is rewritten in place ([`write_beat`]): a read across a write is not taken.
+    let path = beat_path(home);
+    let mut text = std::fs::read_to_string(&path).ok()?;
+    for _ in 0..3 {
+        let again = std::fs::read_to_string(&path).ok()?;
+        if again == text {
+            break;
+        }
+        text = again;
+    }
     let v: Value = serde_json::from_str(text.trim()).ok()?;
     if v.get("pid").and_then(Value::as_u64) != Some(u64::from(pid)) {
         return None;
@@ -283,10 +339,20 @@ pub(crate) fn check_identity(pid: u32, home: &Path) -> Result<u32, Refusal> {
 }
 
 fn is_acpmux_exe(exe: &Path) -> bool {
+    let me = std::env::current_exe().ok();
+    let canonical = me.as_deref().and_then(|me| std::fs::canonicalize(me).ok());
+    is_acpmux_exe_of(exe, [me.as_deref(), canonical.as_deref()].into_iter().flatten())
+}
+
+/// Whether `exe` (the kernel's path of the holder, symlinks resolved) is acpmux: named `acpmux*`,
+/// or named as this binary is, by the path it was started as or by that path resolved. The app
+/// bundle's `bin/acpmux` is a symlink to its multicall `bin/cmux`: the kernel names a bundle
+/// daemon `cmux` while this start's own path says `acpmux`, so without the resolved name no
+/// bundle daemon was ever replaced (a NIGHTLY daemon wedged 14 h, 2026-11-28, every chat stuck).
+fn is_acpmux_exe_of<'a>(exe: &Path, me: impl IntoIterator<Item = &'a Path>) -> bool {
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
     let Some(file) = name(exe) else { return false };
-    file.starts_with("acpmux")
-        || std::env::current_exe().ok().as_deref().and_then(name).is_some_and(|me| me == file)
+    file.starts_with("acpmux") || me.into_iter().filter_map(name).any(|me| me == file)
 }
 
 fn signal(pid: u32, sig: libc::c_int) -> bool {

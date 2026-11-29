@@ -42,8 +42,8 @@ const FIRST_START_BYTES: f64 = 128.0 * 1024.0 * 1024.0;
 const GOD: &str = "god";
 /// Attached connections while the chat streams; the first never reads its output.
 const WATCHERS: usize = 32;
-/// Deltas streamed per run: more than a connection's queue ([`OUTPUT`]) and the hub's event ring
-/// ([`EVENT_RING`]) behind it hold together, so a reader that stops must miss some.
+/// Deltas streamed per run: more than a connection's queue ([`OUTPUT`]) holds, so a reader that
+/// stops leans on its outbound queue ([`OUTBOUND_BYTES`]) or is told it lagged.
 const DELTAS: u64 = 20_000;
 
 /// The god chat's log size: `ACPMUX_STRESS_GOD_MB` (default 48) MB.
@@ -190,8 +190,9 @@ fn fill(bytes: u64) -> (tempfile::TempDir, u64, u64) {
 
 /// A connection's queues as a daemon's WebSocket has them (`server/mod.rs`): 256 in, 4096 out.
 const OUTPUT: usize = 4096;
-/// The hub's event ring every connection reads from (`list_guard::Events::new` in `Hub::build`).
-const EVENT_RING: usize = 8192;
+/// A connection's outbound queue holds up to this many bytes for a reader that stopped
+/// (`server/outbound.rs` `OUTBOUND_BYTE_BOUND`); past it the reader is told it lagged.
+const OUTBOUND_BYTES: usize = 64 << 20;
 
 async fn connect(
     hub: &Arc<Hub>,
@@ -254,6 +255,10 @@ struct Costs {
     restart_read: f64,
     restart_ms: f64,
     restart_after_read: f64,
+    /// The next start over the same home, once the first wrote its restore point: what every
+    /// start after the first reads. NaN when the store did not open again.
+    again_read: f64,
+    again_after_read: f64,
     open_read: f64,
     open_reply: f64,
     open_ms: f64,
@@ -268,7 +273,11 @@ struct Costs {
     /// Readers (all but the stalled watcher) that missed a delta, and the fewest one got.
     short_readers: usize,
     least_seen: u64,
+    /// The stalled watcher's lines and bytes once drained, the deltas among them, and whether
+    /// it was told it lagged.
     stalled_held: usize,
+    stalled_bytes: usize,
+    stalled_seen: u64,
     stalled_told: bool,
 }
 
@@ -278,7 +287,7 @@ fn costs(bytes: u64) -> Costs {
     let log_mb = log_bytes as f64 / (1 << 20) as f64;
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let costs = runtime.block_on(async {
+    let mut costs = runtime.block_on(async {
         // Restart: the store opened again and the daemon's hub over it, its restore included.
         let (anon_before, file_before) = rss_split();
         let (read, wall) = (process_read(), Instant::now());
@@ -295,7 +304,7 @@ fn costs(bytes: u64) -> Costs {
         );
         let session =
             hub.sessions().into_iter().find(|s| s.id == GOD).expect("the god chat is listed");
-        assert_eq!(session.meta().last_seq, last_seq, "the restart sees the whole log");
+        assert_eq!(session.read_meta(|m| m.last_seq), last_seq, "the restart sees the whole log");
 
         // Open: the first connection attaches as the app does.
         let mut watchers = Vec::new();
@@ -382,19 +391,36 @@ fn costs(bytes: u64) -> Costs {
             short_readers += usize::from(seen < DELTAS);
             least_seen = least_seen.min(seen);
         }
-        // The stalled watcher holds at most its queue and the ring behind it (draining the queue
-        // lets its forwarder refill it from the ring), and is told it lagged so it reads again.
-        let (mut stalled_held, mut stalled_told) = (0, false);
-        while let Ok(line) = stalled_rx.try_recv() {
+        // The stalled watcher's connection holds what it owes in its outbound queue, bounded in
+        // bytes (`OUTBOUND_BYTES`), not in the ring's lines: under the bound it gets every delta
+        // once it reads again; past it, it is told it lagged. Read until the notice, or 2 s of
+        // nothing: the queue refills as it drains, so an empty queue is not the end (a `try_recv`
+        // drain stopped at 4096 lines, run 46198219887; at x0.02 all 20,062 lines, 12 MB, are
+        // under the bound and no notice is owed, run 46218907714).
+        let (mut stalled_held, mut stalled_bytes, mut stalled_told) = (0, 0, false);
+        let mut stalled_seen = std::collections::HashSet::new();
+        while !stalled_told {
+            let next = tokio::time::timeout(Duration::from_secs(2), stalled_rx.recv()).await;
+            let Ok(Some(line)) = next else { break };
             stalled_held += 1;
-            stalled_told |= line.contains("_acpmux/lagged");
+            stalled_bytes += line.len();
+            stalled_told = line.contains("_acpmux/lagged");
+            for part in line.split("god-stream-delta ").skip(1) {
+                let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+                if let Ok(i) = digits.parse::<u64>() {
+                    stalled_seen.insert(i);
+                }
+            }
         }
+        let stalled_seen = stalled_seen.len() as u64;
         drop((stalled_tx, stalled_rx));
         drop(session);
         drop(hub);
         Costs {
             log_mb,
             restart_read,
+            again_read: f64::NAN,
+            again_after_read: f64::NAN,
             restart_ms,
             restart_after_read,
             open_read,
@@ -409,6 +435,8 @@ fn costs(bytes: u64) -> Costs {
             short_readers,
             least_seen,
             stalled_held,
+            stalled_bytes,
+            stalled_seen,
             stalled_told,
         }
     });
@@ -425,10 +453,12 @@ fn costs(bytes: u64) -> Costs {
             Ok(store) => {
                 let wall = Instant::now();
                 let again = Hub::new(cfg.clone(), store);
+                costs.again_read = (process_read() - read) as f64;
+                let ms = wall.elapsed().as_secs_f64() * 1e3;
+                costs.again_after_read = settle().await as f64;
                 eprintln!(
-                    "STRESS god chat second restart: read={:.0} B in {:.1} ms",
-                    (process_read() - read) as f64,
-                    wall.elapsed().as_secs_f64() * 1e3
+                    "STRESS god chat second restart: read={:.0} B in {ms:.1} ms, then {:.0} B in the background",
+                    costs.again_read, costs.again_after_read
                 );
                 drop(again);
             }
@@ -446,7 +476,7 @@ fn print(size: &str, c: &Costs) {
         "STRESS god chat {size}: log={:.1} MB; restart read={:.0} B in {:.1} ms, then {:.0} B \
          in the background; open read={:.0} B reply={:.0} B in {:.1} ms; loaded rss anon={:.0} B file={:.0} B; per delta to \
          {WATCHERS} watchers (1 stalled) read={:.0} B written={:.0} B in {:.1} us, rss {:.0} B; \
-         {} readers short (fewest {} of {DELTAS}); the stalled one held {} lines, told it lagged: {}",
+         {} readers short (fewest {} of {DELTAS}); the stalled one held {} lines ({} B, {} deltas), told it lagged: {}",
         c.log_mb,
         c.restart_read,
         c.restart_ms,
@@ -463,6 +493,8 @@ fn print(size: &str, c: &Costs) {
         c.short_readers,
         c.least_seen,
         c.stalled_held,
+        c.stalled_bytes,
+        c.stalled_seen,
         c.stalled_told,
     );
 }
@@ -489,11 +521,19 @@ fn god_chat_alone() {
     let flat = |what: &str, small: f64, god: f64, floor: f64| {
         assert_flat_with_size(&format!("god chat {what}"), small, god, floor)
     };
-    flat("restart bytes read", small.restart_read, god.restart_read, 1024.0 * 1024.0);
+    // The first start below is the one a restore point is written by, so it reads a share of the
+    // history (FIRST_START_BYTES); flat is judged on the start after it, the daemon's every restart.
+    // Judged on the first start, this failed every lab run since #51055 (god 11.9 MB over small
+    // 4.4 MB at a 20 MB log, ratio 2.71): the bound and the doc above already said why.
+    assert!(
+        !god.again_read.is_nan() && !small.again_read.is_nan(),
+        "the store opened for the second restart"
+    );
+    flat("restart bytes read", small.again_read, god.again_read, 1024.0 * 1024.0);
     flat(
         "restart background bytes read",
-        small.restart_after_read,
-        god.restart_after_read,
+        small.again_after_read,
+        god.again_after_read,
         1024.0 * 1024.0,
     );
     // A first start (no restore point yet, no scan ever made a copy) reads each filled segment's
@@ -517,15 +557,20 @@ fn god_chat_alone() {
             WATCHERS - 1,
             c.least_seen
         );
+        // Memory: a stalled reader holds its queue's lines and its connection's byte bound.
+        let line_max = c.stalled_bytes.div_ceil(c.stalled_held.max(1));
         assert!(
-            c.stalled_held <= OUTPUT + EVENT_RING,
-            "{size}: a stalled watcher held {} lines, past its queue of {OUTPUT} and the ring of \
-             {EVENT_RING}",
+            c.stalled_bytes <= OUTBOUND_BYTES + OUTPUT * line_max,
+            "{size}: a stalled watcher held {} B in {} lines, past its {OUTBOUND_BYTES} B bound and \
+             its queue of {OUTPUT}",
+            c.stalled_bytes,
             c.stalled_held
         );
+        // No silent loss: it gets every delta, or is told it lagged so it reads again.
         assert!(
-            c.stalled_told,
-            "{size}: a stalled watcher that missed deltas was not told it lagged"
+            c.stalled_seen == DELTAS || c.stalled_told,
+            "{size}: a stalled watcher got {} of {DELTAS} deltas and was not told it lagged",
+            c.stalled_seen
         );
     }
 }
