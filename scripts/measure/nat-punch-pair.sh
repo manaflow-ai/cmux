@@ -83,7 +83,11 @@ natrule() { # NS OUTSIDE INSIDE
   S ip netns exec "$1" iptables -A FORWARD -i "$2" -o "$3" -j DROP
 }
 natrule "$rtr" "${p}a1" "${p}b1"; natrule "$rtr2" "${p}c1" "${p}d1"
-S ip netns exec "$rtr2" tc qdisc add dev "${p}c1" root netem delay 20ms
+# 20 ms on the second NAT's public link where the kernel has netem; a runner without it measures with no delay and
+# the table says so.
+delay="20 ms on the second NAT"
+S modprobe sch_netem 2>/dev/null || true
+S ip netns exec "$rtr2" tc qdisc add dev "${p}c1" root netem delay 20ms 2>/dev/null || delay="no added delay (this kernel has no netem)"
 
 # pair CLASS DIAL_NS DIAL_PEERS ANSWER_NS ANSWER_PEERS BASE MODE: one side per namespace, n punches.
 pair() {
@@ -124,4 +128,5 @@ for c in dict.fromkeys(k[0] for k in t):
     cell = lambda m: "%d/%d" % tuple(t[(c, m)]) if (c, m) in t else "-"
     print("| %s | %s | %s |" % (c, cell("legacy"), cell("claim")))
 PY
+echo "Links: $delay; n=$n punches per cell, a cell counts the punches where both sides met." >>"$out/table.md"
 cat "$out/table.md"
