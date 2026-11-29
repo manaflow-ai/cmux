@@ -54,7 +54,7 @@ pub fn set_enabled(on: Option<bool>) {
 
 /// What an always-on device advertises to its owner's other devices: that
 /// it relays, where, and when it last said so.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PeerRelayOffer {
     /// The relaying device.

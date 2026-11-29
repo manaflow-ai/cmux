@@ -8,6 +8,7 @@ fn offer(device: &str, user: &str, at_ms: u64) -> PeerRelayOffer {
         user_id: user.into(),
         url: format!("https://{device}.example/v1/relay"),
         at_ms,
+        ..Default::default()
     }
 }
 
