@@ -61,6 +61,7 @@ enum EgressHosts {
         "commons.wikimedia.org",
         "compute.googleapis.com",
         "docs.google.com",
+        "downloads.claude.ai",
         "drive.google.com",
         "drive.usercontent.google.com",
         "files-next.cmux.com",
