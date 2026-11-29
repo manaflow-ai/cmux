@@ -158,6 +158,8 @@ mod notification_banners;
 #[cfg(unix)]
 mod vault;
 mod vm_usage;
+#[cfg(unix)]
+pub(crate) use chat_start::cloud_token::take_from_args as take_chat_cloud_token;
 pub(crate) use completion::refuse_in_help_reader;
 #[cfg(unix)]
 mod autocloud;

@@ -56,6 +56,7 @@ use super::{GlobalArgs, OutputMode, UsageError};
 use cmux_cloud_start_core::machine_repo::Repo;
 
 mod brief;
+pub(super) mod cloud_token;
 mod fallback;
 mod local_repo;
 pub(super) mod topic;
@@ -219,7 +220,12 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         return None;
     }
     let rest = start_words(rest)?;
-    let words = cloud_start_chat::lift_output_of(rest, &mut global.output, TAKES_VALUE);
+    // `--cloud-token-file` / `--cloud-token-stdin`: read first in `run_main` (cloud_token.rs).
+    let rest = match cloud_token::strip(rest) {
+        Ok(rest) => rest,
+        Err(error) => return Some(usage_failure(&error, global.output)),
+    };
+    let words = cloud_start_chat::lift_output_of(&rest, &mut global.output, TAKES_VALUE);
     // `--fallback` / `--place-timeout`: each target tried in a child, bounded (fallback.rs).
     let (words, ladder) = match fallback::take(&words, TAKES_VALUE) {
         Ok(taken) => taken,
