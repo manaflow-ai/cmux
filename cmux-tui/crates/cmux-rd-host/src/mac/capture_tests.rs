@@ -74,6 +74,10 @@ fn refresh_rates_round_and_zero_means_unknown() {
     assert_eq!(hz_to_fps(0.0), None);
     assert_eq!(hz_to_fps(f64::NAN), None);
     assert_eq!(hz_to_fps(500.0), Some(MAX_REFRESH_FPS));
+        assert!(!raise_refresh_asked(false, None), "off by default");
+        assert!(!raise_refresh_asked(false, Some(std::ffi::OsStr::new("0"))));
+        assert!(raise_refresh_asked(false, Some(std::ffi::OsStr::new("1"))));
+        assert!(raise_refresh_asked(true, None), "the setup line's opt-in");
 }
 
 #[test]
