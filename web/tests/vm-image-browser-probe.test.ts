@@ -12,7 +12,7 @@ describe("browser role probe (cloud-automation.md 31)", () => {
     const [fetch, install] = phases;
     for (const pin of aptPins(manifest.firstUse[BROWSER_ROLE])) {
       const deb = manifest.debs[pin]!;
-      expect(fetch.command).toContain(`${deb.sha256} ${deb.size} 'http://archive.ubuntu.com/ubuntu/${deb.path}' '${manifest.aptSnapshot}${deb.path}'`);
+      expect(fetch.command).toContain(`${deb.sha256} ${deb.size} ${aptDebMaxTime(deb.size)} 'http://archive.ubuntu.com/ubuntu/${deb.path}' '${manifest.aptSnapshot}${deb.path}'`);
       expect(install.command).toContain(`'/var/lib/cmux/apt-snapshot/debs/${deb.path.split("/").pop()}'`);
     }
     const cmd = phases.map((p) => p.command).join("\n");
