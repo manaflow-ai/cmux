@@ -204,9 +204,6 @@ if (tailLook) document.documentElement.setAttribute("data-tail-glide", tailLook)
 // `?liveSwap=`: how the live line hands its words over to a call (conversation.css `data-live-swap`).
 const liveSwap = query.get("liveSwap");
 if (liveSwap) document.body.setAttribute("data-live-swap", liveSwap);
-// `?liveEdge=`: where the live line clips its rolling words under its soft edge (conversation.css `data-live-edge`).
-const liveEdge = query.get("liveEdge");
-if (liveEdge) document.body.setAttribute("data-live-edge", liveEdge);
 // `?foldLook=`: how a reader's toggle folds (fold.ts FoldLook), for the looks' numbers.
 const foldLookParam = query.get("foldLook");
 if (foldLookParam) document.documentElement.setAttribute("data-fold-look", foldLookParam);
