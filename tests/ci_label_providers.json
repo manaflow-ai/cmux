@@ -10,6 +10,11 @@
     "`blacksmith_exempt` says why one provider still runs there and what removes it. The test fails once the provider's runs_on no longer reaches Blacksmith, so the exemption cannot outlive the move."
   ],
   "providers": {
+    "blacksmith": {
+      "kind": "vendor",
+      "serves": ["blacksmith-*"],
+      "what": "Blacksmith's hosted Linux, macOS and Windows runners, under the org's vCPU cap."
+    },
     "github-hosted": {
       "kind": "vendor",
       "serves": ["ubuntu-*", "macos-*", "windows-*"],
