@@ -157,6 +157,7 @@ mod mac_screen_view;
 mod notification_banners;
 #[cfg(unix)]
 mod vault;
+#[cfg(unix)]
 mod vm_usage;
 pub(crate) use completion::refuse_in_help_reader;
 #[cfg(unix)]
