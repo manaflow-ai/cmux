@@ -323,6 +323,7 @@ struct CloudUnknownMachineConfirmTests {
             // an own machine named without `--names` hears that, as it did before the confirm.
             #expect((message == CloudStrings.secretNamesRequired) == ownMachine, "status \(status): \(String(describing: message))")
             #expect(message != CloudStrings.unknownMachine("vm-keys"))
+            #expect(failure?.details["confirmed_by"] == nil, "status \(status): names required is about the argument, not a gone machine")
             services.machines.session("vm-keys")?.disconnect()
         }
     }
