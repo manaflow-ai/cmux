@@ -1439,6 +1439,10 @@ path = "tests/test_ci_warm_sources.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_web_bundles_compiler_cache.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_web_test_failure_census.py"
 lane = "linux-guard"
 
