@@ -386,7 +386,7 @@ ZSH_PRIVATE_CHECK_FUNCTIONS = (
 class ZshPrivateDirectoryCheckForksNothing(unittest.TestCase):
     """zsh's private-directory check runs at startup and must start no process.
 
-    ultra1, 2026-11-29: a login -zsh whose parent died and whose tty was revoked
+    A build Mac, 2026-11-29: a login -zsh whose parent died and whose tty was revoked
     spun at 99% CPU for 6 days (PPID 1) in hasprocs under getoutput: the
     `$(realpath ...)` in _cmux_private_path_chain had left its child a zombie.
     The check forked about 20 `find`/`realpath` processes per directory; with
