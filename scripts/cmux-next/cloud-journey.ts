@@ -7249,15 +7249,35 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             if (!forkRetryable(forked.status, forked.body) || Date.now() > until) break;
             await sleep(3_000);
           }
-          // A fork still pending when the retries end may yet have made a machine (staging run 4 answered 503 for
-          // 255 s): the team's list names it, so it is read and deleted, never leaked.
+          // A fork still pending when the retries end may yet have made machines (staging runs 4 and 5 answered 503 for
+          // 240 s, and run 5's team then listed two machines beside the agent VM). A --fresh-account team is this run's
+          // alone, so each one is named, read where it answers, and deleted, never leaked.
           let fork = forked.status === 200 && typeof forked.body?.id === "string" ? forked.body.id as string : null;
-          let pendingNote = "";
           if (!fork && forkRetryable(forked.status, forked.body)) {
             const rows = await listAllMachines((params) => api.read("cloud.machine.list", params), 20, { partial: true }).catch(() => [] as any[]);
-            const others = rows.map((m: any) => String(m?.id ?? "")).filter((id: string) => id && id !== created.id);
-            if (others.length === 1) { fork = others[0]; pendingNote = ` (the fork POST still answered ${forked.status} mutation.indeterminate; the machine was found in the team's list)`; }
-            else throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)} for 240 s; the team lists ${others.length ? others.join(",") : "no machine"} beside ${created.id}`);
+            const others = rows.filter((m: any) => m?.id && m.id !== created.id && m.status !== "deleted" && m.status !== "deleting");
+            const named = others.map((m: any) => `${m.id} "${String(m.name ?? "").slice(0, 60)}" ${m.status}`).join("; ") || "no machine";
+            if (!freshAccount || !others.length) throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)} for 240 s; the team lists ${named} beside ${created.id}`);
+            const readings: string[] = [];
+            let problem: string | null = null;
+            for (const m of others) {
+              try {
+                const x = directExec(api, m.id, J);
+                const t0 = Date.now();
+                let ok = false;
+                while (!ok && Date.now() - t0 < 90_000) { ok = await x("true", 15_000).then((r) => r.code === 0, () => false); if (!ok) await sleep(2_000); }
+                if (!ok) { readings.push(`${m.id}: no exec in 90 s`); continue; }
+                const r = authReading((await x(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
+                problem ??= forkProblem(r) ? `${m.id}: ${forkProblem(r)}` : null;
+                readings.push(`${m.id}: ${authDetail(r)}`);
+              } finally {
+                await api.deleteMachine(m.id, `${tag}-first-run-fork-delete-${m.id}`).catch((e) => console.log(`first-run fork ${m.id} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+              }
+            }
+            const detail = `the fork POST answered ${forked.status} mutation.indeterminate for 240 s; the team listed ${named}; ${readings.join("; ")} (each deleted)`;
+            if (problem) throw new Error(problem);
+            if (!readings.some((r) => r.includes("holds a credential"))) throw new Error(detail);
+            return { value: null, detail };
           }
           if (!fork) throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)}`);
           try {
@@ -7272,7 +7292,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             const reading = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
             const problem = forkProblem(reading);
             if (problem) throw new Error(`${fork}: ${problem}`);
-            return { value: null, detail: `fork ${fork} of ${created.id}: ${authDetail(reading)}${pendingNote}` };
+            return { value: null, detail: `fork ${fork} of ${created.id}: ${authDetail(reading)}` };
           } finally {
             await api.deleteMachine(fork, `${tag}-first-run-fork-delete`).catch((e) => console.log(`first-run fork ${fork} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
           }
