@@ -3,9 +3,12 @@
 // another name: both fork the chat into a side chat beside it (`chat.side`), a working chat as it is
 // now and an idle one through its latest finished turn, in every harness and place.
 import { afterEach, expect, test } from "bun:test";
-import { handleCmuxCommand, type CmuxCommandDeps } from "../src/agent-session/acpmux/pane/cmuxCommands";
-import { CMUX_COMMANDS } from "../src/agent-session/acpmux/cmuxCommands";
+import type { CmuxCommandDeps } from "../src/agent-session/acpmux/pane/cmuxCommands";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import { importWithDom } from "./support/importWithDom";
+
+const { handleCmuxCommand } = await importWithDom(() => import("../src/agent-session/acpmux/pane/cmuxCommands"));
+const { CMUX_COMMANDS } = await importWithDom(() => import("../src/agent-session/acpmux/cmuxCommands"));
 
 const named = (name: string) => {
   const command = CMUX_COMMANDS.find((candidate) => candidate.name === name);
