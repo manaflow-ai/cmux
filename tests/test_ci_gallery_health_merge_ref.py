@@ -55,6 +55,20 @@ def plan_step(name: str) -> dict:
     return found[0]
 
 
+# The bundler's resolution of an extension-less specifier (scripts/cmux-next/web-bundle-key.py FILE_SUFFIXES and
+# INDEX_FILES): `from "../../../../web/services/upstreamError"` is web/services/upstreamError.ts. Matched as written,
+# it named no file, so the first test below skipped it and the second asked for a path no checkout lists, while
+# every gallery:build failed with "Could not resolve" (base red, 2026-11-29, cmux#62023).
+IMPORT_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", "/index.ts", "/index.tsx", "/index.js")
+
+
+def resolve_import(target: str) -> str:
+    for suffix in IMPORT_SUFFIXES:
+        if (ROOT / (target + suffix)).is_file():
+            return target + suffix
+    return target
+
+
 class GalleryHealthMergeRef(unittest.TestCase):
     def test_a_pull_request_renders_its_merge_with_base(self) -> None:
         checkout = step("Checkout")
@@ -576,8 +590,10 @@ class GalleryHealthPathRouting(unittest.TestCase):
             if not triggered(name, paths):
                 continue
             text = (ROOT / name).read_text(encoding="utf-8", errors="replace")
+            # `import type`/`export type` is erased by the bundler: no render reads it.
+            text = re.sub(r"""^\s*(?:import|export)\s+type\b[^;"']*?\bfrom\s+["'][^"']+["']""", "", text, flags=re.MULTILINE)
             for match in pattern.finditer(text):
-                target = os.path.normpath(os.path.join(os.path.dirname(name), match.group(1)))
+                target = resolve_import(os.path.normpath(os.path.join(os.path.dirname(name), match.group(1))))
                 # Inside webviews/, only a test helper a gallery stage imports (test/latency/mock-host.ts) sits
                 # outside the routed folders.
                 if target.startswith("webviews/") and not target.startswith("webviews/test/"):
@@ -708,7 +724,7 @@ class GalleryHealthTime(unittest.TestCase):
                             re.MULTILINE)
         dynamic = re.compile(r"""(?:\bimport\s*\(\s*|import\.meta\.glob(?:<[^>]*>)?\(\s*)["'](\.\.?/[^"']+)["']""")
         missing: set[str] = set()
-        example_imports: set[str] = set()
+        outside_imports: set[str] = set()
         for source in tracked("webviews/src"):
             if not source.endswith((".ts", ".tsx")) or source.endswith((".test.ts", ".test.tsx")):
                 continue
@@ -721,21 +737,23 @@ class GalleryHealthTime(unittest.TestCase):
                 if "*" in resolved:
                     files = [p for p in tracked(resolved.split("*")[0]) if unplaced_tool.glob_regex(resolved).match(p)]
                 else:
-                    files = [resolved]
+                    files = [resolve_import(resolved)]
                 missing.update(f"{source} -> {path}" for path in files if not in_sparse(path, patterns))
-                example_imports.update(path for path in files if path.startswith("examples/"))
+                outside_imports.update(files)
         self.assertEqual(sorted(missing), [], "add these to the Checkout step's sparse-checkout")
         self.assertFalse(in_sparse("Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift", patterns))
 
-        # The advisory builds both sides of a PR with its own sparse list. The base gallery
-        # and first-user journey also bundle these imports in independent sparse checkouts.
+        # The advisory builds both sides of a PR with its own sparse list. The base gallery, the plan
+        # (it builds the gallery to count the cases) and first-user journey also bundle these imports in
+        # independent sparse checkouts: each needs every one (base red 2026-11-29: the plan lacked
+        # web/services/upstreamError.ts and no shard rendered).
         for name, job in (("gallery-advisory.yml", "capture"), ("gallery-health.yml", "base-gallery"),
-                          ("first-user-journey-web.yml", "journey")):
+                          ("gallery-health.yml", "plan"), ("first-user-journey-web.yml", "journey")):
             with self.subTest(workflow=name, job=job):
                 workflow = yaml.safe_load((WORKFLOW.parent / name).read_text(encoding="utf-8"))
                 checkout = next(s for s in workflow["jobs"][job]["steps"] if s.get("uses", "").startswith("actions/checkout@"))
                 included = checkout["with"]["sparse-checkout"].splitlines()
-                self.assertEqual(sorted(p for p in example_imports if not in_sparse(p, included)), [])
+                self.assertEqual(sorted(p for p in outside_imports if not in_sparse(p, included)), [])
 
     def test_a_shard_past_its_case_budget_fails_naming_the_shard_count(self) -> None:
         cap = step("Hold each shard within its time budget")

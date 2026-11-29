@@ -45,6 +45,40 @@ impl Hub {
         true
     }
 
+    /// A hibernating chat's held credential, kept in the kernel's user keyring while it sleeps
+    /// (`kept_credential.rs`): a daemon that ends without a handoff no longer takes it along.
+    /// None for a withdrawn credential or the machine's Claude login. Names only are logged.
+    pub(crate) fn keep_hibernated_credential(&self, session: &Session) {
+        if session.read_meta(|meta| meta.credential_withdrawn || uses_claude_machine_login(meta)) {
+            return;
+        }
+        let held = session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(credential) = held {
+            crate::kept_credential::keep(&session.id, &credential);
+        }
+    }
+
+    /// A chat loaded hibernated after a daemon restart: the credential its last daemon kept for
+    /// it while it slept (`keep_hibernated_credential`), held again for its wake. One held
+    /// already stays; a withdrawn one or the machine's Claude login takes none. Whether one was.
+    pub(crate) fn restore_kept_credential(&self, session: &Session, hibernated_at: u64) -> bool {
+        if hibernated_at == 0
+            || session
+                .read_meta(|meta| meta.credential_withdrawn || uses_claude_machine_login(meta))
+        {
+            return false;
+        }
+        let mut held = session.credential.lock().unwrap_or_else(|e| e.into_inner());
+        if held.is_some() {
+            return false;
+        }
+        let Some(credential) = crate::kept_credential::read(&session.id) else { return false };
+        let names: Vec<&str> = credential.names().collect();
+        tracing::info!(session = %session.id, ?names, "a hibernated chat's kept launch credential is held again");
+        *held = Some(credential);
+        true
+    }
+
     /// Refuses `credential` for a chat of `harness` when its variable serves another family.
     pub(crate) async fn credential_serves(
         &self,
@@ -112,7 +146,8 @@ impl Hub {
         let launch = session.launch_env.lock().unwrap_or_else(|e| e.into_inner());
         let Some(env) = launch.as_ref() else { return false };
         let pairs: Vec<_> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        crate::agent_credentials::recovered_from_launch(&pairs).as_ref() == Some(credential)
+        crate::agent_credentials::recovered_from_launch(&pairs)
+            .is_some_and(|launched| credential.launches_as(&launched))
     }
 
     /// A hibernated agent, or an old live agent waiting for quiet, does not carry the newest
@@ -309,7 +344,7 @@ impl Hub {
         legacy_refresh: bool,
     ) -> Result<Value, RpcError> {
         let session = self.credential_session(id)?;
-        self.credential_serves(&session.meta().harness, &credential).await?;
+        self.credential_serves(&session.read_meta(|m| m.harness.clone()), &credential).await?;
         let stops = session.stops.load(std::sync::atomic::Ordering::SeqCst);
         {
             let _spawn = session.spawn_lock.lock().await;
@@ -348,6 +383,10 @@ impl Hub {
             }
             *held = Some(credential.clone());
         };
+        if !session.read_meta(|m| m.owner_credential) {
+            session.meta.lock().unwrap_or_else(|e| e.into_inner()).owner_credential = true;
+            self.save_meta(&session);
+        }
         if self.credential_carried(&session, &credential) {
             return Ok(json!({"sessionId": session.id, "restart": "none"}));
         }
@@ -364,7 +403,9 @@ impl Hub {
         }
         // A hibernated agent carries nothing either. Start on the held credential before
         // acknowledging delivery, with the ordinary Stop fence and spawn failure handling.
-        if session.status() == SessionStatus::Closed || session.meta().watching.is_some() {
+        if session.status() == SessionStatus::Closed
+            || session.read_meta(|m| m.watching.clone()).is_some()
+        {
             return Err(pending());
         }
         self.child_for_since(&session, stops).await?;
@@ -392,6 +433,9 @@ impl Hub {
         bindings: &std::collections::BTreeSet<&str>,
     ) -> Result<Value, RpcError> {
         self.wait_startup().await;
+        // Agents warmed for these bindings (a Cloud chat's prewarm) end first: none is served to
+        // a start after the withdrawal.
+        self.pool_withdraw_bindings(bindings);
         let matching = self.session_handles().into_iter().filter_map(|session| {
             let binding = session.read_meta(|meta| {
                 meta.credential_connection
@@ -419,7 +463,7 @@ impl Hub {
         binding: Option<&str>,
     ) -> Result<Value, RpcError> {
         #[cfg(unix)]
-        let family = self.credential_family(&session.meta().harness).await;
+        let family = self.credential_family(&session.read_meta(|m| m.harness.clone())).await;
         let _spawn = session.spawn_lock.lock().await;
         let meta = session.meta();
         if binding.is_some() && meta.credential_connection.as_deref() != binding {
@@ -441,6 +485,7 @@ impl Hub {
         // and live-child reuse read this under the same spawn lock. Try the other leases without
         // waiting because their holders may be waiting for the spawn lock.
         self.set_credential_withdrawn(&session, meta.credential_withdrawn, true)?;
+        crate::kept_credential::forget(&session.id);
         let _turn = session.turn_lock.try_lock().map_err(|_| withdrawal_pending())?;
         let _using = session.harness_use.try_write().map_err(|_| withdrawal_pending())?;
         if unverified_host {
@@ -556,7 +601,7 @@ pub(super) fn claude_login_needs_restart(meta: &SessionMeta) -> bool {
 
 pub(super) fn claude_login_busy() -> RpcError {
     RpcError::invalid_params(
-        "This chat is moving to this machine's Claude sign-in. Send again when its background work ends.",
+        "Switching to this machine's Claude sign-in. Resend after background work ends.",
     )
     .with_data(json!({"reason": "credentials.claude_login_busy"}))
 }

@@ -93,6 +93,11 @@
 #               ui-video-shifts.md and ui-video.mp4.shifts.json: the jumps
 #               (layout shifts), blinks and staggered settles in the video
 #               (scripts/cmux-next/recording-shifts-report.py, report only)
+#             slim    leave the app zips (*.app.zip), any .mov and, when ui-video-small.mp4 exists,
+#               the full ui-video.mp4 out of evidence.zip, and list what was left out (with sizes)
+#               in slim.txt: ios_verify.py reads only the screenshots and the small video, and a
+#               whole 500+ MB zip over a lane VM's proxy route took past 19 minutes (2026-11-29).
+#               Rerun without slim for the app or the full video.
 #             profile record a CPU stack-sampling profile of the UI test run:
 #               `xctrace record --instrument 'Time Profiler' --all-processes`
 #               on the host (a simulator app is a host process, so every launch
@@ -190,6 +195,11 @@
 #           reconnect-drops=10,60 (FlowSuite's reconnect-after-drop: the Mac app and
 #           its hostd freeze for each drop; the phone must reattach within 30 s
 #           with no tap; reconnect-after-drop.mp4 records the phone).
+#           webpane (in place of the theme, upload, attach and restart legs): the
+#           Mac's React agent pane on the paired phone (AgentPaneWebView, DEBUG
+#           -cmux-mobile-web-pane) against the rig Mac's acpmux; passes when the
+#           page loads, acpmux answers its connection and the pane draws its
+#           composer (screens/web-pane.png, the times in SUMMARY.md).
 #   open-live [runs=N]   (also `pair-e2e open-live=N`, `shots open-live=N`)
 #           pair-e2e, then one Claude chat on the paired Mac and N (5-20, default 5)
 #           launches of the phone into it (CMUX_MOBILE_OPEN_URL=cmux://tab/ID): launch
@@ -359,8 +369,9 @@ fi
 # handoff through the fleet controller's shots form: the controller's MODE list (hq
 # build-fleet/cmd/controller/ios_next_sim_step.go iosNextSimModes) does not name handoff yet, and
 # shots takes name=WORDS scenes, so `shots handoff=TAG` (exactly that one scene) is handoff tag=TAG.
-if [[ "$mode" == shots && $# -eq 2 && "${2:-}" == handoff=* ]]; then
-  set -- handoff "tag=${2#handoff=}"
+# `shots handoff=TAG nightly=BUILD` is handoff tag=TAG nightly=BUILD (the NIGHTLY attach, below).
+if [[ "$mode" == shots && ( $# -eq 2 || ( $# -eq 3 && "${3:-}" == nightly=* ) ) && "${2:-}" == handoff=* ]]; then
+  set -- handoff "tag=${2#handoff=}" ${3:+"$3"}
   mode=handoff
 fi
 # theme-relaunch through the shots form too (shots theme-relaunch=N), until the controller lists it.
@@ -420,10 +431,19 @@ if [[ "$mode" == theme-relaunch ]]; then
     { echo "cmux-next-ios-sim.sh: theme-relaunch wants a count of 1-20, got '$theme_relaunches'" >&2; exit 2; }
 fi
 # handoff's one argument: the task tag (already a slug: lowercase letters, digits, dashes).
-handoff_tag=""
+# With nightly=BUILD (latest or a NIGHTLY build number) it is the NIGHTLY attach instead: the untagged cmux
+# Dev app (dev.cmux.mobile.dev, the default build space a published NIGHTLY Mac is in, as try mode's) on the
+# simulator, signed in from the step's session, attached to a side copy of that NIGHTLY's terminal on this
+# Mac, both screens recorded (scripts/ci/cmux_next_nightly_attach.py). Leo, 2026-11-28 (ask-ef11d55db3):
+# "can't connect to cosmic-gray (NIGHTLY) on my connected iphone". Send it with
+#   cmux-ci run --class simulator --label gui-session-v1 --sign-in agent --script scripts/ci/cmux-next-ios-sim.sh \
+#     --arg=shots --arg=handoff=TAG --arg=nightly=latest
+handoff_tag="" handoff_nightly=""
 if [[ "$mode" == handoff ]]; then
-  [[ $# -eq 2 && "${2:-}" == tag=* ]] || { echo "cmux-next-ios-sim.sh: handoff takes one argument, tag=TAG" >&2; exit 2; }
+  [[ ( $# -eq 2 || ( $# -eq 3 && "${3:-}" =~ ^nightly=(latest|[0-9]{1,16})$ ) ) && "${2:-}" == tag=* ]] ||
+    { echo "cmux-next-ios-sim.sh: handoff takes tag=TAG and optionally nightly=latest|BUILD" >&2; exit 2; }
   handoff_tag="${2#tag=}"
+  [[ $# -eq 3 ]] && handoff_nightly="${3#nightly=}"
   # The one tag rule of every build entry point (reload.sh, review.sh): a canonical tag (its own slug, so
   # no two spellings share the space dev:<tag>), and none of the reserved ones: default, dev (the cmux Dev
   # app, try mode, which shows the person's real data), demo and prod (demo-build.sh's installs).
@@ -449,13 +469,14 @@ if [[ "$mode" == pair-e2e && $# -gt 1 ]]; then
         [[ "$n" =~ ^[1-9][0-9]{1,3}$ && "$n" -ge 60 && "$n" -le 3600 ]] || { echo "cmux-next-ios-sim.sh: upload-wait= wants 60-3600, got '$n'" >&2; exit 2; }
         pair_upload+=(--upload-wait "$n") ;;
       upload-random) pair_upload+=(--upload-random) ;;
+      webpane|webpane=1) pair_upload+=(--web-pane) ;;
       upload-relay) pair_upload+=(--upload-relay-only) ;;
       upload-block-udp) pair_upload+=(--upload-block-udp) ;;
       reconnect-drops=*)
         n="${word#reconnect-drops=}"
         [[ "$n" =~ ^[1-9][0-9]{0,2}(,[1-9][0-9]{0,2}){0,3}$ ]] || { echo "cmux-next-ios-sim.sh: reconnect-drops= wants up to 4 comma-separated seconds (1-999), got '$n'" >&2; exit 2; }
         pair_upload+=(--reconnect-drops "$n") ;;
-      *) echo "cmux-next-ios-sim.sh: pair-e2e takes upload-mb=N, upload-wait=S, upload-random, upload-relay, upload-block-udp and reconnect-drops=S,S, got '$word'" >&2; exit 2 ;;
+      *) echo "cmux-next-ios-sim.sh: pair-e2e takes upload-mb=N, upload-wait=S, upload-random, upload-relay, upload-block-udp, reconnect-drops=S,S and webpane, got '$word'" >&2; exit 2 ;;
     esac
   done
 fi
@@ -467,6 +488,7 @@ ui_suites=()
 ui_cold=()
 ui_video=0
 ui_profile=0
+ui_slim=0
 ui_config=""
 duress_specs=()
 net_profiles=()
@@ -529,8 +551,9 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
         [[ "$ui_products_job" =~ ^[0-9a-f]{24}$ ]] ||
           { echo "cmux-next-ios-sim.sh: products= wants a ui-build step's job id (24 hex), got '$ui_products_job'" >&2; exit 2; } ;;
       video) ui_video=1 ;;
+      slim) ui_slim=1 ;;
       profile) ui_profile=1 ;;
-      *) echo "cmux-next-ios-sim.sh: test takes only=LIST, ui=LIST, duress=SPEC, coldruns=N, net=PROFILE, config=debug|demo, products=JOB, video and profile, got '$sel'" >&2; exit 2 ;;
+      *) echo "cmux-next-ios-sim.sh: test takes only=LIST, ui=LIST, duress=SPEC, coldruns=N, net=PROFILE, config=debug|demo, products=JOB, video, slim and profile, got '$sel'" >&2; exit 2 ;;
     esac
   done
   if [[ -n "$ui_products_job" ]]; then
@@ -702,6 +725,18 @@ if [[ "$mode" == clips ]]; then
 fi
 out="$root/artifacts/ios-sim"
 work="$root/.build/ios-sim"
+# DerivedData lives beside $work, not in it, and is not wiped: on a fleet worker's warm step slot (a
+# fixed checkout path; its .build survives the slot's git clean) the next step builds incrementally
+# instead of from nothing. Each build first drops outputs whose binary-target headers changed
+# (ios_sim_dd_guard). A fresh checkout starts it empty, as before.
+#
+# cmux-ci-warm-contract: swiftpm-v1
+#
+# The worker's warm-slot contract (hq build-fleet/internal/warmscripts): the script guards each kept
+# DerivedData (xcode_binary_module_guard) before it builds, runs no `swift build` of a shared package,
+# and writes the commit to .build/.cmux-ci-built-ref once the app is built (ios_sim_built), so a step
+# whose tests fail keeps the build and one whose build failed or stopped leaves a cold slot.
+kept_dd="$root/.build/ios-sim-dd"
 rm -rf "$out" "$work"
 mkdir -p "$out/screens" "$out/bench" "$work"
 summary="$out/SUMMARY.md"
@@ -991,7 +1026,7 @@ note "- xcodegen: $xcodegen_version (pinned, sha256 verified)"
 ui_xctestrun=""
 if [[ -n "$ui_products_job" ]]; then
   t0=$SECONDS
-  dd_root="${CMUX_DERIVED_DATA_SLOT:-$work}"
+  dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
   mkdir -p "$work/ui-products"
   unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-products.tar.gz ui-build.json -d "$work/ui-products" ||
     { echo "error: the ui-products input is not a ui-build evidence.zip (no ui-products.tar.gz)" >&2; exit 3; }
@@ -1090,8 +1125,24 @@ note "- FFI: $((SECONDS - t0)) s ($ffi_how)"
 (cd cmux-next-ios && "$xcodegen" generate -q) >"$work/xcodegen.log" 2>&1 || {
   cat "$work/xcodegen.log"; echo "error: xcodegen failed" >&2; exit 1; }
 # A runner with the glaeda disk registry exports CMUX_DERIVED_DATA_SLOT: its per-stream DerivedData root.
-dd_root="${CMUX_DERIVED_DATA_SLOT:-$work}"
+dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
 dd="$dd_root/dd"
+# shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/swiftpm-binary-module-guard.sh"
+# ios_sim_dd_guard DIR: a kept DerivedData builds cold when a binary target's headers changed since its
+# last build (xcode_binary_module_guard, as check-release-compile.sh does). A fetch that failed on every
+# try is infrastructure: exit 75, no verdict.
+ios_sim_dd_guard() {
+  local rc=0
+  xcode_binary_module_guard "$root" "$1" -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp || rc=$?
+  [[ $rc -ne 75 ]] || { note "- SwiftPM packages did not resolve on any try: no build ran (exit 75, rerun the step)"; exit 75; }
+  [[ -d "$1/Build" ]] && note "- DerivedData: kept in $1 (incremental)" || note "- DerivedData: empty in $1 (cold)"
+}
+# ios_sim_built: the app built at this commit; the worker keeps this step's .build (see the contract above).
+ios_sim_built() { git rev-parse HEAD >"$root/.build/.cmux-ci-built-ref" 2>/dev/null || true; }
+if [[ -f "$root/.build/.cmux-ci-built-ref" ]]; then
+  note "- DerivedData last built at $(cut -c1-12 "$root/.build/.cmux-ci-built-ref")"
+fi
 if [[ "$mode" == ui-build ]]; then
   # The same build-for-testing as test ui='s prebuild below, alone, and its products as the artifact.
   ui_build_args=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
@@ -1100,6 +1151,7 @@ if [[ "$mode" == ui-build ]]; then
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -quiet)
   [[ "$ui_config" != Demo ]] || ui_build_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
   ffi_s=$((SECONDS - t0))
+  ios_sim_dd_guard "$dd_root/dd-ui"
   ui_t0=$SECONDS
   set +e
   xcodebuild build-for-testing "${ui_build_args[@]}" >"$work/ui-build.log" 2>&1
@@ -1107,6 +1159,7 @@ if [[ "$mode" == ui-build ]]; then
   set -e
   cp "$work/ui-build.log" "$out/ui-build.log" 2>/dev/null || true
   [[ $status -eq 0 ]] || { tail -40 "$work/ui-build.log"; note "- UI test build: exit $status"; exit 1; }
+  ios_sim_built
   xcodebuild_s=$((SECONDS - ui_t0))
   products="$dd_root/dd-ui/Build/Products"
   ls "$products"/*iphonesimulator*.xctestrun >/dev/null 2>&1 || { echo "error: build-for-testing left no .xctestrun in $products" >&2; exit 1; }
@@ -1132,7 +1185,10 @@ if [[ "$mode" == release-build ]]; then
   build_settings=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
 fi
 build_settings+=(${family_settings[@]+"${family_settings[@]}"})
-if [[ "$mode" == handoff ]]; then
+if [[ "$mode" == handoff && -n "$handoff_nightly" ]]; then
+  # The NIGHTLY attach: the cmux Dev app (try mode's settings), no dev tag, so no build space.
+  build_settings+=("CMUX_MOBILE_TAG=.dev" "CMUX_MOBILE_DISPLAY_NAME=cmux Dev" "CMUX_MOBILE_SOURCE_COMMIT=$(git rev-parse HEAD)")
+elif [[ "$mode" == handoff ]]; then
   # The task's own install beside every other build: its bundle id, home-screen name and commit, and
   # its tag's cloud data space (Info.plist CmuxMobileDevTag, `X-Cmux-Build-Space: dev:<tag>`), the space
   # its same-tag Mac app's hostd registers in. project.yml sets CMUX_MOBILE_DEV_TAG only for Debug: a
@@ -1191,12 +1247,13 @@ if [[ "$mode" == release-build ]]; then
   note "- configuration: Release; destination: generic/platform=iOS Simulator; signing: disabled"
   note "- compilation conditions: Release defaults; no injected DEBUG or CMUX_MOBILE_DEMO"
 fi
-# The UI tests' own build (test ui=SUITE, $ui_config in dd-ui), started beside the Demo build: the two
-# share no DerivedData, so the step no longer waits for one compile and then the other. Only for plain
-# UI suites (no cold suites, duress, net or profile, which build on their own below). The UI section
-# waits for it and runs test-without-building; a failed prebuild leaves that section's `test` (it
-# builds and reports the error as before). Every app still comes from the same sources and settings.
-ui_prebuild_pid="" ui_prebuild_t0=0
+# The UI tests' own build (test ui=SUITE, $ui_config in dd-ui). Only for plain UI suites (no cold suites,
+# duress, net or profile, which build on their own below). The UI section runs test-without-building on it.
+# With kit tests too (only=), it starts beside the Demo build, which they need; a failed prebuild leaves
+# that section's `test` (it builds and reports the error as before). With no kit tests (run_kit=0) it is the
+# step's one build: the launch check takes its app, so a 4-core worker no longer compiles the app twice side
+# by side (Demo and $ui_config) for a launch check and the UI tests.
+ui_prebuild_pid="" ui_prebuild_t0=0 ui_one_build=0
 ui_prebuild_args=()
 if [[ "$mode" == test && ${#ui_suites[@]} -gt 0 && ${#ui_cold[@]} -eq 0 && ${#duress_specs[@]} -eq 0 &&
   ${#net_profiles[@]} -eq 0 && $ui_profile -eq 0 ]]; then
@@ -1206,26 +1263,64 @@ if [[ "$mode" == test && ${#ui_suites[@]} -gt 0 && ${#ui_cold[@]} -eq 0 && ${#du
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -quiet)
   [[ "$ui_config" != Demo ]] || ui_prebuild_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
   ui_prebuild_args+=(${family_settings[@]+"${family_settings[@]}"})
-  # Resolve the Swift packages once first: both builds share SwiftPM's artifact cache
-  # (~/Library/Caches/org.swift.swiftpm), and on a cold cache (a hosted runner) the two raced to
-  # download the same binary targets, one failing "already exists in file system" (exit 74), so the
-  # UI suite ran no test. Warm, this takes a few seconds; a failure leaves the builds to report it.
-  xcodebuild -resolvePackageDependencies -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp \
-    -derivedDataPath "$dd_root/dd-ui" >"$work/spm-resolve.log" 2>&1 ||
-    note "- SwiftPM resolve before the parallel builds: failed ($(tail -n 1 "$work/spm-resolve.log"))"
-  ui_prebuild_t0=$SECONDS
-  xcodebuild build-for-testing "${ui_prebuild_args[@]}" >"$work/ui-build.log" 2>&1 &
-  ui_prebuild_pid=$!
+  [[ $run_kit -eq 1 ]] || ui_one_build=1
+  if [[ $ui_one_build -eq 0 ]]; then
+    # Resolve the Swift packages once first: both builds share SwiftPM's artifact cache
+    # (~/Library/Caches/org.swift.swiftpm), and on a cold cache (a hosted runner) the two raced to
+    # download the same binary targets, one failing "already exists in file system" (exit 74), so the
+    # UI suite ran no test. Warm, this takes a few seconds; a failure leaves the builds to report it.
+    xcodebuild -resolvePackageDependencies -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp \
+      -derivedDataPath "$dd_root/dd-ui" >"$work/spm-resolve.log" 2>&1 ||
+      note "- SwiftPM resolve before the parallel builds: failed ($(tail -n 1 "$work/spm-resolve.log"))"
+  fi
+  ios_sim_dd_guard "$dd_root/dd-ui"
+  if [[ $ui_one_build -eq 0 ]]; then
+    ui_prebuild_t0=$SECONDS
+    xcodebuild build-for-testing "${ui_prebuild_args[@]}" >"$work/ui-build.log" 2>&1 &
+    ui_prebuild_pid=$!
+  fi
 fi
+if [[ $ui_one_build -eq 1 ]]; then
+  set +e
+  xcodebuild build-for-testing "${ui_prebuild_args[@]}" >"$work/ui-build.log" 2>&1
+  status=$?
+  if [[ $status -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/ui-build.log"; then
+    note "- stale precompiled modules in $dd_root/dd-ui: cleared, built again"
+    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-ui"
+    xcodebuild build-for-testing "${ui_prebuild_args[@]}" >"$work/ui-build.log" 2>&1
+    status=$?
+  fi
+  set -e
+  grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/ui-build.log" | sort -u | head -40 || true
+  [[ $status -eq 0 ]] || {
+    cp "$work/ui-build.log" "$out/ui-build.log" 2>/dev/null || true
+    note "- UI test build (build-for-testing, the step's one build): exit $status"
+    tail -40 "$work/ui-build.log"; exit 1; }
+  ios_sim_built
+  ui_prebuild_status=0
+  configuration="$ui_config"
+  app="$dd_root/dd-ui/Build/Products/$ui_config-iphonesimulator/CmuxMobileApp.app"
+  note "- one build: the UI tests' build-for-testing ($ui_config, dd-ui) gives the launch check its app; no Demo build beside it"
+else
+ios_sim_dd_guard "$dd"
 set +e
 "${build_command[@]}" >"$work/build.log" 2>&1
 status=$?
+if [[ $status -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/build.log"; then
+  # A kept DerivedData's precompiled modules went stale (headers moved under them): clear and build once more.
+  note "- stale precompiled modules in $dd: cleared, built again"
+  bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd"
+  "${build_command[@]}" >"$work/build.log" 2>&1
+  status=$?
+fi
 set -e
 grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/build.log" | sort -u | head -40 || true
 [[ $status -eq 0 ]] || {
   [[ -z "$ui_prebuild_pid" ]] || kill "$ui_prebuild_pid" 2>/dev/null || true
   tail -40 "$work/build.log"; exit 1; }
+ios_sim_built
 app="$dd/Build/Products/$configuration-iphonesimulator/CmuxMobileApp.app"
+fi
 if [[ "$mode" == release-build ]]; then
   [[ -d "$app" ]] || { echo "error: Release app missing at $app" >&2; exit 1; }
   note "- build: $((SECONDS - t0)) s (FFI + xcodegen + Release simulator app)"
@@ -1234,11 +1329,14 @@ if [[ "$mode" == release-build ]]; then
   exit 0
 fi
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
-note "- build: $((SECONDS - t0)) s (FFI + xcodegen + Demo simulator app), bundle $bundle_id"
+note "- build: $((SECONDS - t0)) s (FFI + xcodegen + $configuration simulator app), bundle $bundle_id"
 
 # --- handoff: the device app ------------------------------------------------
 device_app=""
-if [[ "$mode" == handoff ]]; then
+if [[ "$mode" == handoff && -n "$handoff_nightly" ]]; then
+  [[ "$bundle_id" == dev.cmux.mobile.dev ]] ||
+    { echo "error: the simulator app is $bundle_id, not dev.cmux.mobile.dev" >&2; exit 1; }
+elif [[ "$mode" == handoff ]]; then
   [[ "$bundle_id" == "dev.cmux.mobile.$handoff_tag" ]] ||
     { echo "error: the simulator app is $bundle_id, not dev.cmux.mobile.$handoff_tag" >&2; exit 1; }
   t0=$SECONDS
@@ -1321,7 +1419,8 @@ fi
 
 # --- Simulator --------------------------------------------------------------
 # The UI tests' build (started beside the Demo build above) ends before anything is timed on a simulator.
-ui_prebuild_status=""
+# As the step's one build (ui_one_build) it already ended above with status 0: keep it.
+[[ $ui_one_build -eq 1 ]] || ui_prebuild_status=""
 if [[ -n "$ui_prebuild_pid" ]]; then
   ui_prebuild_status=0
   wait "$ui_prebuild_pid" || ui_prebuild_status=$?
@@ -1399,6 +1498,19 @@ fi  # the build and the app's launch (skipped with products=JOB)
 # first signed in from the injected account (auto_login), then relaunched with no credentials
 # and signed in from its own Keychain (restored). A check that fails is recorded, not fatal.
 handoff_sim_status="" handoff_sim_reason=""
+if [[ "$mode" == handoff && -n "$handoff_nightly" ]]; then
+  t0=$SECONDS
+  set +e
+  python3 -I scripts/ci/cmux_next_nightly_attach.py --udid "$udid" --sims "$sims" --bundle-id "$bundle_id" \
+    --ios-app "$app" --out "$out" --build "$handoff_nightly" 2>&1 | tee "$work/nightly-attach.log"
+  status=${PIPESTATUS[0]}
+  set -e
+  grep '^NIA ' "$work/nightly-attach.log" | sed 's/^NIA /- nightly attach: /' >>"$summary" || true
+  note "- nightly attach: exit $status in $((SECONDS - t0)) s (nightly-attach.mp4, nightly-attach/, nightly-attach.json)"
+  (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip)
+  cat "$summary"
+  exit "$status"
+fi
 if [[ "$mode" == handoff ]]; then
   t0=$SECONDS
   handoff_check() {
@@ -1518,6 +1630,10 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # iPhone there, deleted by its UDID afterwards (never another step's device).
   test_udid="$(sim_create "cmux-next-ios-sim-test-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$test_udid" "kit test"
+  # Swift Testing starts every test at once in one runner; on a shared Mac the wall-clock tests (time limits,
+  # deadlines) then starve and fail a different set each run. The width is the cores, as package-test-lane.sh caps
+  # it; TEST_RUNNER_ carries it to the simulator's test process. Guard: tests/test_ci_kit_test_width.py.
+  kit_env+=("TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}")
   set +e
   (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test -scheme CmuxMobileKit-Package \
     -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-test" \
@@ -2071,7 +2187,7 @@ if [[ "$mode" == chief-live-perf || "$mode" == chief-live-perf-baseline ]]; then
     # controller env allowlist change is needed: the mode owns the setting.
     # Keep one simulator and DerivedData for all runs; only the result path varies.
     set +e
-    (cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_CMUX_CHIEF_LIVE_PERF=1 xcodebuild test \
+    (cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_CMUX_CHIEF_LIVE_PERF=1 TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 xcodebuild test \
       -scheme CmuxMobileKit-Package -destination "id=$perf_udid,arch=arm64" \
       -enableCodeCoverage NO -parallel-testing-enabled NO \
       -only-testing:CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests \
@@ -2594,6 +2710,12 @@ if [[ "$mode" == pair-e2e ]]; then
   fleet_zig=/Users/Shared/cmux-build-fleet/tools/bin/zig
   vt_zig="${ZIG:-}"
   [[ -z "$vt_zig" && -x "$fleet_zig" ]] && vt_zig="$fleet_zig"
+  # The Mac app compiles Metal shaders, and Xcode can ship without its separately
+  # downloaded Metal Toolchain: reload.sh then fails late with "cannot execute tool
+  # 'metal' due to missing Metal Toolchain" (step 476a7cbe, 2026-11-29). The script
+  # is a no-op when the toolchain is there and downloads it for this Xcode otherwise.
+  ./scripts/ensure-metal-toolchain.sh >"$work/metal-toolchain.log" 2>&1 ||
+    { tail -20 "$work/metal-toolchain.log"; echo "error: the Metal Toolchain is missing and could not be downloaded" >&2; exit 1; }
   # A fleet build (CMUX_FLEET_BUILD_TAG) builds acpmux, optchat-chief and
   # cmux-mobile-host on a cache miss and requires them in the bundle.
   set +e
@@ -2638,7 +2760,7 @@ else
     python3 -I scripts/ci/cmux_next_pair_e2e.py --redact > "$out/app-log.txt" || true
   cp "$work/build.log" "$out/build.log" 2>/dev/null || true
   # The app (so the same build runs on another Mac's simulator) and the recordings.
-  [[ -n "$ui_products_job" ]] || ditto -c -k --keepParent "$app" "$out/CmuxMobileApp-Demo-simulator.app.zip"
+  [[ -n "$ui_products_job" ]] || ditto -c -k --keepParent "$app" "$out/CmuxMobileApp-$configuration-simulator.app.zip"
   if [[ "$mode" == handoff ]]; then
     ditto -c -k --keepParent "$device_app" "$out/CmuxMobileApp-Demo-device-unsigned.app.zip"
     python3 -I cmux-next-ios/scripts/handoff_receipt.py manifest "$out/handoff.json" --tag "$handoff_tag" \
@@ -2649,7 +2771,15 @@ else
     mkdir -p "$out/corpus"
     cp "$work/corpus/"*.typescript "$work/corpus/"*.rate "$out/corpus/" 2>/dev/null || true
   fi
-  (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip)
+  slim_out=(-x evidence.zip)
+  if [[ "$ui_slim" == 1 ]]; then
+    slim_out+=('*.app.zip' '*.mov')
+    [[ -s "$out/ui-video-small.mp4" ]] && slim_out+=(ui-video.mp4)
+    (cd "$out" && for pat in "${slim_out[@]:1}"; do
+      find . -type f -name "$pat" -exec du -k {} + 2>/dev/null
+    done | sort -rn | awk '{ printf "%d KB %s\n", $1, $2 }' > slim.txt)
+  fi
+  (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . "${slim_out[@]}")
 fi
 if [[ -z "${CMUX_IOS_CLOUD_PROOF_FILE:-}" && "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" != 1 ]]; then
   cat "$summary"
