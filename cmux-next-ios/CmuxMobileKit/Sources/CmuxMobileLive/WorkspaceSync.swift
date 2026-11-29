@@ -970,29 +970,35 @@ extension WorkspaceSync {
     /// for its own read, so its tree reads as this line's does.
     nonisolated static let clientCapabilities = ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"]
 
-    /// Where a `catch-up` starts: the held tree's `known` and the line position its answer will
-    /// cover (taken before the channel opens, as ``refresh()`` takes it before its list). Nil
-    /// while the line sets up or lists, or on a daemon that does not take `known`: today's
-    /// list answers then.
-    func catchUpStart() async -> (known: WorkspaceProjection.KnownTree?, coveredThrough: UInt64)? {
+    /// Where a `catch-up` starts: the held tree's `known`, the line position its answer will
+    /// cover (taken before the channel opens, as ``refresh()`` takes it before its list), and
+    /// the line it starts on (`line`), whose answer it is. Nil while the line sets up or lists,
+    /// or on a daemon that does not take `known`: today's list answers then.
+    func catchUpStart() async -> (known: WorkspaceProjection.KnownTree?, coveredThrough: UInt64, line: Int)? {
         guard let client, !initializing, refreshTask == nil, listsKnown else { return nil }
+        let line = connectionSerial
         let known = await projection.known
-        return (known, await client.receivedPosition)
+        return (known, await client.receivedPosition, line)
     }
 
     /// Applies a `catch-up` reply's tree (`data`, the daemon's `list-workspaces` answer) as
     /// ``refresh()`` applies its own list's: `unchanged` keeps the tree and orders it again, a
-    /// whole tree replaces it. False when it was not applied (a list ran meanwhile, the line
-    /// changed): the caller lists as today.
+    /// whole tree replaces it. Only on the line the catch-up started on (`line`, from
+    /// ``catchUpStart()``): on a newer line (a redial while it read, which the foreground return
+    /// both catches up and does) its tree is older than that line's own list, and its
+    /// `coveredThrough` counts the old line's wire, so on the new line's count it would drop
+    /// the events below it. Each step after an await checks the same rule (`owns`). False when it
+    /// was not applied (a list ran meanwhile, the line changed): the caller lists as today, on the
+    /// line that holds the rows.
     @discardableResult
-    func applyCatchUp(_ data: Data, unchanged: Bool, coveredThrough: UInt64) async -> Bool {
-        guard let client, !initializing, refreshTask == nil else { return false }
+    func applyCatchUp(_ data: Data, unchanged: Bool, coveredThrough: UInt64, line: Int) async -> Bool {
+        guard owns(line), client != nil, !initializing, refreshTask == nil else { return false }
         let projection = projection
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
             await updateTask?.value
             defer {
-                if self.client === client {
+                if owns(line) {
                     refreshTask = nil
                     // A refresh() asked while this applied lists after it, as its own loop would.
                     if dirty {
@@ -1003,12 +1009,12 @@ extension WorkspaceSync {
                     }
                 }
             }
-            guard self.client === client, !Task.isCancelled else { return false }
+            guard owns(line), !Task.isCancelled else { return false }
             // As in `refresh()`: the tree this applies replaces what the frame gathered, which
             // the next frame would otherwise publish over it.
             if unchanged {
                 let next = await projection.rearrange(arrangement)
-                guard self.client === client, !Task.isCancelled else { return false }
+                guard owns(line), !Task.isCancelled else { return false }
                 snapshotSequence = max(snapshotSequence, coveredThrough)
                 discardBeforeSnapshot()
                 lastError = nil
@@ -1025,7 +1031,7 @@ extension WorkspaceSync {
                 let next = try await projection.reset(snapshot: data, macID: macID,
                                                       previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [],
                                                       agents: agents, activity: activity, arrangement: arrangement)
-                guard self.client === client, !Task.isCancelled else { return false }
+                guard owns(line), !Task.isCancelled else { return false }
                 snapshotSequence = max(snapshotSequence, coveredThrough)
                 discardBeforeSnapshot()
                 dropPendingPublication()
