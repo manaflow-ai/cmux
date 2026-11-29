@@ -140,6 +140,17 @@ on:
         required: false
         default: false
         type: boolean
+      # cmux-tui.yml focused runs only: the macOS-on-Linux leg builds with LTO off and 16 codegen units (the
+      # Windows test binary's and the thin legs' settings), not the release profile's one unit. A focused run's
+      # artifact is a lane's own dogfood download (scripts/verify-cmux-tui-hosted.sh), never shipped: a lane
+      # branch has no warm target, so its cold release-profile build took 60m08s of a 61 min step (job
+      # 141282724003, 2026-11-29: acpmux 961 s, acpmux-standalone 665 s plus 591 s waiting on it). Leo,
+      # 2026-11-29: "de facto, im asking for 99% fewer minutes of ci time, period."
+      dev_profile:
+        description: "macOS-on-Linux leg: LTO off and 16 codegen units (cmux-tui.yml focused dogfood only; never a shipped artifact)"
+        required: false
+        default: false
+        type: boolean
       # MACOS-CROSS-COMPILE-ON-LINUX. `mac` builds the two macOS targets on
       # macOS runners. `linux` builds them on a Linux runner without an Apple
       # SDK (scripts/ci/macos-cross.sh: Zig's darwin headers and libSystem stub,
@@ -284,7 +295,7 @@ jobs:
           # Intel leg was a cold ~37 min compile on a hosted Mac on every full run (13 runs, 13 distinct
           # cmux-tui trees on 2026-11-28, so no cache would hit): ~184 of 200 Intel-Mac min/day. The
           # Linux leg stamps CMUX_TUI_NPM_BOOTSTRAP_VERSION and builds the detector itself
-          # (scripts/ci/macos-cross.sh all). The release workflow keeps darwin_builder mac.
+          # (the cross script's one-command build). The release workflow keeps darwin_builder mac.
           for target in targets:
               target["darwin_on_linux"] = target["target"].endswith("-apple-darwin") and (
                   darwin_builder == "linux"
@@ -1233,11 +1244,17 @@ jobs:
           # An exact R2 hit (its key holds the toolchain stamp) seeds a new pool tree as built.
           MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
           MACOS_STUBS_REF: ${{ inputs.macos_stubs_ref }}
+          DEV_PROFILE: ${{ inputs.dev_profile }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           unset CMUX_GHOSTTY_SRC
+          # dev_profile (focused dogfood only, see the input): every group compiles its crates in parallel.
+          if [[ "$DEV_PROFILE" == "true" ]]; then
+            export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            echo "dev_profile: LTO off, 16 codegen units (a lane's dogfood artifact, never shipped)"
+          fi
           sha="$(git rev-parse HEAD)"
           ghostty="$(git -C ghostty-next rev-parse HEAD)"
           # The same npm bootstrap stamp the Mac legs set (darwin_builder mac-arm64 packages npm);
