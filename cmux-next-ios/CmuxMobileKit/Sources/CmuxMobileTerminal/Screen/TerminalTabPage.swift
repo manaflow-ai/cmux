@@ -103,10 +103,6 @@ public struct TerminalTabPage: View {
     let chromeTop: CGFloat?
     /// The page is settled full screen (no zoom, swipe or open menu).
     let isInteractive: Bool
-    /// The page is full screen, not zoomed out to the tab grid; true through
-    /// an open menu, a swipe or an edit. The page turns sideways by this, so
-    /// opening the page menu in landscape does not snap the app to portrait.
-    let isOnPage: Bool
     /// This page's own identity for the host's size-claim ownership.
     @State private var pageID = UUID()
     /// When the connecting cover went up (nil: no cover), for ``TerminalLoadWatch``.
@@ -114,13 +110,11 @@ public struct TerminalTabPage: View {
     /// The cover has been up past ``TerminalLoadWatch/bound``.
     @State private var coverOverdue = false
 
-    public init(host: TerminalTabHost, insets: EdgeInsets, chromeTop: CGFloat? = nil, isInteractive: Bool,
-                isOnPage: Bool? = nil) {
+    public init(host: TerminalTabHost, insets: EdgeInsets, chromeTop: CGFloat? = nil, isInteractive: Bool) {
         self.host = host
         self.insets = insets
         self.chromeTop = chromeTop
         self.isInteractive = isInteractive
-        self.isOnPage = isOnPage ?? isInteractive
     }
 
     /// How far above the page's bottom inset its rows end now: the dock at rest (key row
@@ -145,15 +139,12 @@ public struct TerminalTabPage: View {
             // workspace release it (PROTOCOL.md, "Terminal size claims").
             .onAppear {
                 host.pageAppeared(pageID, interactive: isInteractive)
-                TerminalPageOrientation.shared.page(pageID, shows: isOnPage)
+                TerminalPageOrientation.shared.page(pageID, shows: isInteractive)
             }
             .onChange(of: isInteractive) { _, interactive in
                 host.pageSettled(pageID, interactive: interactive)
-            }
-            .onChange(of: isOnPage) { _, onPage in
-                // On the page, it turns with the phone (a menu, swipe or edit
-                // keeps it turned); zoomed out, the grid is portrait.
-                TerminalPageOrientation.shared.page(pageID, shows: onPage)
+                // Settled, the page turns with the phone; zoomed out, the grid is portrait.
+                TerminalPageOrientation.shared.page(pageID, shows: interactive)
             }
             .onDisappear {
                 host.pageDisappeared(pageID)

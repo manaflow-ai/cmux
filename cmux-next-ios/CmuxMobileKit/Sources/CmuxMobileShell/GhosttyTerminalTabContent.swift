@@ -462,7 +462,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // Cmd-click); a public page opens on this iPhone (TerminalLinkRoute).
         host.model.linkOpener = context.openLink
         return AnyView(TerminalTabSlotPage(slot: slot, insets: context.safeAreaInsets, chromeTop: context.chromeTop,
-                                           isInteractive: context.isInteractive, isOnPage: context.isOnPage))
+                                           isInteractive: context.isInteractive))
     }
 
     /// Releases a tab that fell out of the warm set: its Mac attach and its
@@ -1014,11 +1014,9 @@ struct TerminalTabSlotPage: View {
     let insets: EdgeInsets
     var chromeTop: CGFloat?
     let isInteractive: Bool
-    let isOnPage: Bool
 
     var body: some View {
-        TerminalTabPage(host: slot.host, insets: insets, chromeTop: chromeTop, isInteractive: isInteractive,
-                        isOnPage: isOnPage)
+        TerminalTabPage(host: slot.host, insets: insets, chromeTop: chromeTop, isInteractive: isInteractive)
             .id(ObjectIdentifier(slot.host))
     }
 }
