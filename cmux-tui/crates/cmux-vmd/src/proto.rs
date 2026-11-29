@@ -14,6 +14,13 @@ pub const GUEST_AGENT_PORT: u32 = 52;
 /// Largest frame either side accepts (files and exec output ride in frames).
 pub const MAX_FRAME: usize = 256 * 1024 * 1024;
 
+/// Largest reply the host reads to a request that carries no data back (ping, clock, write).
+pub const MAX_CONTROL_REPLY: usize = 64 * 1024;
+
+/// Largest reply the host reads to an exec or a file read: the guest is not trusted, so a
+/// reply is bounded well below [`MAX_FRAME`] and its buffer grows only as bytes arrive.
+pub const MAX_DATA_REPLY: usize = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum GuestRequest {
@@ -51,6 +58,18 @@ pub enum GuestRequest {
         /// Host `CLOCK_REALTIME` in nanoseconds since the Unix epoch, read just before sending.
         unix_ns: u64,
     },
+}
+
+impl GuestRequest {
+    /// The largest reply the host reads to this request.
+    pub fn reply_limit(&self) -> usize {
+        match self {
+            GuestRequest::Exec { .. } | GuestRequest::ReadFile { .. } => MAX_DATA_REPLY,
+            GuestRequest::Ping | GuestRequest::WriteFile { .. } | GuestRequest::SetClock { .. } => {
+                MAX_CONTROL_REPLY
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,15 +120,39 @@ pub fn write_frame<W: Write, T: Serialize>(w: &mut W, value: &T) -> io::Result<(
 }
 
 pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(r: &mut R) -> io::Result<T> {
+    read_frame_max(r, MAX_FRAME)
+}
+
+/// [`read_frame`] refusing a frame over `max` bytes. The buffer grows as bytes arrive, so a
+/// length prefix alone allocates nothing.
+pub fn read_frame_max<R: Read, T: for<'de> Deserialize<'de>>(
+    r: &mut R,
+    max: usize,
+) -> io::Result<T> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len)?;
-    let len = u32::from_be_bytes(len) as usize;
-    if len > MAX_FRAME {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+    let len = frame_len(len, max)?;
+    let mut body = Vec::with_capacity(len.min(FRAME_PREALLOC));
+    r.take(len as u64).read_to_end(&mut body)?;
+    if body.len() != len {
+        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "frame cut short"));
     }
-    let mut body = vec![0u8; len];
-    r.read_exact(&mut body)?;
     serde_json::from_slice(&body).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// The most a frame read reserves before its bytes arrive.
+pub const FRAME_PREALLOC: usize = 64 * 1024;
+
+/// A frame's length prefix, refused when over `max`.
+pub fn frame_len(prefix: [u8; 4], max: usize) -> io::Result<usize> {
+    let len = u32::from_be_bytes(prefix) as usize;
+    if len > max {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("frame of {len} bytes is over the {max}-byte limit"),
+        ));
+    }
+    Ok(len)
 }
 
 #[cfg(test)]

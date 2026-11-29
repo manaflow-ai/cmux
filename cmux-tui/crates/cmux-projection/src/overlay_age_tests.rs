@@ -205,16 +205,16 @@ fn hold_harness() {
         }
     }
     let before = content.age(now, &Aging { max_cold: 0, ..Aging::default() }, &HashSet::new());
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let first = content.age(now, &Aging::default(), &pinned);
     let first_ms = started.elapsed().as_millis();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let second = content.age(now, &Aging::default(), &pinned);
     let second_ms = started.elapsed().as_millis();
     println!(
         "hold_harness files={} before_held={} before_hot={} after_held={} after_hot={} \
-             after_cold_stored={} went_cold={} went_cold_saved={} deleted={} deleted_stored={} \
-             aged_out={} kept_pinned={} pass1_ms={first_ms} pass2_ms={second_ms}",
+         after_cold_stored={} went_cold={} went_cold_saved={} deleted={} deleted_stored={} \
+         aged_out={} kept_pinned={} pass1_ms={first_ms} pass2_ms={second_ms}",
         files.len(),
         before.held_bytes(),
         before.hot_bytes,
@@ -245,7 +245,7 @@ fn hold_duress() {
         content.put(key.clone(), &bytes).unwrap();
         content.set_read_at(&key, now - 20 * DAY);
     }
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let report = content.age(now, &Aging::default(), &HashSet::new());
     println!(
         "hold_duress blobs=100000 pass_ms={} went_cold={} deferred={}",
