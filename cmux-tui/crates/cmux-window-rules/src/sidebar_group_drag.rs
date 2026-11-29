@@ -140,7 +140,8 @@ fn raw_slot(y: f64, blocks: &[Block]) -> usize {
     let (mut low, mut high) = (0, blocks.len());
     while low < high {
         let mid = (low + high) / 2;
-        if blocks[mid].range.mid() < y {
+        let Some(block) = blocks.get(mid) else { break };
+        if block.range.mid() < y {
             low = mid + 1;
         } else {
             high = mid;
@@ -156,7 +157,7 @@ pub fn external_drop(y: f64, blocks: &[Block]) -> Option<Drop> {
         return None;
     }
     let slot = raw_slot(y, blocks);
-    let block = &blocks[slot.saturating_sub(1)];
+    let block = blocks.get(slot.saturating_sub(1))?;
     let index = match block.head.kind {
         RowKind::Section | RowKind::EmptySection => 0,
         _ if slot == 0 => block.head.sibling_index,
@@ -171,10 +172,10 @@ pub fn external_drop(y: f64, blocks: &[Block]) -> Option<Drop> {
 /// empty rows do not count.
 pub fn card_height(rows: &[Range], top: f64, full: f64, max_rows: usize) -> f64 {
     let shown: Vec<&Range> = rows.iter().filter(|r| r.upper > r.lower).collect();
-    if shown.len() <= max_rows + 1 {
-        return full;
+    match shown.get(max_rows) {
+        Some(cut) if shown.len() > max_rows + 1 => full.min(cut.upper - top),
+        _ => full,
     }
-    full.min(shown[max_rows].upper - top)
 }
 
 /// A dragged group's whole drag as pure geometry.
@@ -214,7 +215,9 @@ impl Plan {
         if accepts.len() != n {
             accepts = vec![false; n];
         }
-        accepts[origin] = true;
+        if let Some(origin_slot) = accepts.get_mut(origin) {
+            *origin_slot = true;
+        }
         Self { blocks, card, trail, lead, group_top, origin, allowed: accepts }
     }
 
@@ -223,19 +226,23 @@ impl Plan {
         self.card + self.trail
     }
 
+    fn accepts(&self, slot: usize) -> bool {
+        self.allowed.get(slot).copied().unwrap_or(false)
+    }
+
     /// The slot a card whose centre is at `centre` takes. A slot the drop
     /// cannot take gives the nearest one that can (the upper on a tie).
     pub fn slot(&self, centre: f64) -> usize {
         let raw = raw_slot(centre - self.card / 2.0, &self.blocks);
-        if self.allowed[raw] {
+        if self.accepts(raw) {
             return raw;
         }
         let count = self.blocks.len();
         for distance in 1..=count.max(1) {
-            if raw >= distance && self.allowed[raw - distance] {
+            if raw >= distance && self.accepts(raw - distance) {
                 return raw - distance;
             }
-            if raw + distance <= count && self.allowed[raw + distance] {
+            if raw + distance <= count && self.accepts(raw + distance) {
                 return raw + distance;
             }
         }
