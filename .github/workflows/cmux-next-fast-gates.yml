@@ -918,7 +918,7 @@ jobs:
           esac
 
   # The iPhone app's Release compile at the pull request's head, on the build fleet (scripts/ci/ios_release_compile_guard.sh:
-  # cmux-next-ios-sim.sh release-build, the compile the INTERNAL TestFlight archive does). Measured 11-22..11-29: 29 of
+  # cmux-next-ios-sim.sh release-build, the compile the INTERNAL TestFlight archive does). Measured 11-22..11-29: 28 of
   # the 64 failed INTERNAL runs died on a merged commit that did not compile for the archive, 25-30 min each (runs
   # 46102799288, 46234731244). A `fail` is red here, so such a head cannot land; no verdict (no client, controller
   # down, the step did not end in time) is a warning. The same step, keyed by commit, runs on every feat-cmux-next push

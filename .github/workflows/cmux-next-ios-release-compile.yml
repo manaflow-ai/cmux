@@ -10,7 +10,7 @@ name: iPhone Release compile (feat-cmux-next)
 # The INTERNAL builder trigger (ios-internal-nightly-trigger.yml, scripts/ci/ios_internal_builder.py guarded_head)
 # builds the newest commit whose check passed, never a newer one that failed or has no verdict yet.
 # Leo, 2026-11-29: "you guys absolutely need to be rushing to fix compile breaks man and compile breaking logic needs
-# to be part of fast-guards absolutely". 11-22..11-29: 29 of 64 failed INTERNAL runs were commits that did not
+# to be part of fast-guards absolutely". 11-22..11-29: 28 of 64 failed INTERNAL runs were commits that did not
 # compile for the archive, 25-30 min each.
 on:
   push:

@@ -95,7 +95,7 @@ STATIC_PREFIXES = (
 # feat-cmux-next commit that changes GUARD_PATHS (its push paths, the same list) and the controller posts
 # GUARD_CHECK on it. The builder builds the newest first-parent commit whose iPhone sources passed it, never a newer
 # head that failed or has no verdict yet. Leo, 2026-11-29: "you guys absolutely need to be rushing to fix compile
-# breaks man and compile breaking logic needs to be part of fast-guards absolutely". 11-22..11-29: 29 of the 64
+# breaks man and compile breaking logic needs to be part of fast-guards absolutely". 11-22..11-29: 28 of the 64
 # failed INTERNAL runs archived a commit that did not compile (runs 46102799288, 46234731244), 25-30 min each.
 # vars.IOS_INTERNAL_GUARD=0 builds the pushed head as before.
 GUARD_CHECK = "iPhone Release compile"
