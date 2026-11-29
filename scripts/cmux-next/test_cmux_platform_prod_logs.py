@@ -1434,6 +1434,30 @@ class CountTests(unittest.TestCase):
         for secret in (TEAM, VM, "vm_other", "Acme"):
             self.assertNotIn(secret, text)
 
+    def test_count_splits_carrier_and_reaper_deletes_by_owner_kind_with_no_ids(self):
+        # Leo, 2026-11-29: "damn we cant be having machines vanish esp from users..."; reapOne's machine.reaped and the
+        # carrier's delete lines carry owner_kind too (cmux-platform lane/reap-carrier-owner-kind).
+        def line(msg, kind, machine, site=None):
+            return event({"msg": msg, "team": TEAM, "machine": machine, "expiresAt": 1,
+                          **({"site": site} if site else {}), **({"owner_kind": kind} if kind is not None else {})},
+                         status=200)
+        reaped = [line("machine.reaped", "user", VM), line("machine.reaped", "ours", "vm_other"),
+                  line("machine.reaped", "Acme Corp", VM), line("machine.reaped", None, VM)]
+        deletes = [line("cloud.carrier.delete", "ours", VM, "destroy"),
+                   line("cloud.carrier.delete", "ours", "vm_other", "destroy"),
+                   line("cloud.carrier.delete", "user", VM, "size_mismatch"),
+                   line("cloud.carrier.delete", None, VM, "destroy")]
+        _, rows = logs.count_totals({"machine.reaped": (reaped, 1, 0), "cloud.carrier.delete": (deletes, 1, 0)}, 1)
+        got = {(r["needle"], r.get("site"), r.get("owner_kind")): r["n"] for r in rows}
+        self.assertEqual(got, {("machine.reaped", None, "user"): 1, ("machine.reaped", None, "ours"): 1,
+                               ("machine.reaped", None, "other"): 1, ("machine.reaped", None, None): 1,
+                               ("cloud.carrier.delete", "destroy", "ours"): 2,
+                               ("cloud.carrier.delete", "size_mismatch", "user"): 1,
+                               ("cloud.carrier.delete", "destroy", None): 1})
+        text = json.dumps(rows)
+        for secret in (TEAM, VM, "vm_other", "Acme"):
+            self.assertNotIn(secret, text)
+
     def test_count_refuses_free_text_needles_and_more_than_seven_days(self):
         for inputs, want in (({"needles": "hunter2 words"}, "msg literals"),
                              ({"needles": "machine.reaped", "days": "8"}, "days: 1-7"),
