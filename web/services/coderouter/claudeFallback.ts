@@ -564,19 +564,31 @@ export async function decideClaudeFallback<Row extends { readonly id: string; re
     if (todayCents === null) return { kind: "unavailable" };
     if (todayCents >= GLOBAL_DAILY_BUDGET_CENTS) return { kind: "refused", reason: "included_daily_budget_reached" };
   }
-  const row = await dependencies.loadAccount(config.accountId, signal);
-  if (!row || row.id.toLowerCase() !== config.accountId) return { kind: "none" };
-  // API keys and Bedrock only, outside staging (fail closed): the team gets
-  // today's answer, its own sign-in step, as if the route were off.
-  if (!houseAccountKindAllowed(row.kind, config)) {
-    logRefusedHouseAccountKind(config.accountId, row.kind);
-    return { kind: "none" };
-  }
+  const row = await loadHouseAccount(dependencies, config, signal);
+  if (!row) return { kind: "none" };
   if (!reserveCents) return { kind: "row", row, spentCents, capCents };
   // After the last read: the check and the hold run in one tick.
   const admission = admitFallback(dependencies.spend, reserveCents, { teamId: caller.teamId, accountId: config.accountId, capCents, spentCents, todayCents });
   if (admission.kind !== "held") return admission;
   return { kind: "row", row, spentCents, capCents, reservation: admission.reservation };
+}
+
+/**
+ * The configured house row, or null when it is missing, not the configured id,
+ * or a kind this deployment may not serve. API keys and Bedrock only, outside
+ * staging (fail closed): the team gets today's answer, its own sign-in step, as
+ * if the route were off.
+ */
+async function loadHouseAccount<Row extends { readonly id: string; readonly kind: string }>(
+  dependencies: ClaudeFallbackDependencies<Row>,
+  config: Extract<ClaudeFallbackConfig, { kind: "on" }>,
+  signal?: AbortSignal,
+): Promise<Row | null> {
+  const row = await dependencies.loadAccount(config.accountId, signal);
+  if (!row || row.id.toLowerCase() !== config.accountId) return null;
+  if (houseAccountKindAllowed(row.kind, config)) return row;
+  logRefusedHouseAccountKind(config.accountId, row.kind);
+  return null;
 }
 
 /** A bound that cannot be computed, or is not a positive number, refuses (fail closed). */
