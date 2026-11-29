@@ -79,6 +79,9 @@
       "migrations": [{ "tag": "v1-tenant-limits", "new_sqlite_classes": ["TenantLimitsObject"] }, { "tag": "v2-paused-replicas", "new_sqlite_classes": ["PausedReplicaObject"] }],
       "vars": {
         "ENVIRONMENT": "staging",
+        // A5 (lane cloud-control-plane-users): manaflow tenants' creates and starts queue as background, so the provider
+        // create queue's last slot stays a customer's. Staging first; production stays off until read back here.
+        "INTERNAL_CREATES_BACKGROUND": "1",
         "STACK_API_URL": "https://api.stack-auth.com",
         "UPSTREAM_API_URL": "https://api.freestyle.sh",
         // Immutable development images approved for the Cloud backend services (cloud-native: the root Native receiver, bake run 41315172830;
