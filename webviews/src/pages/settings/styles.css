@@ -3523,23 +3523,6 @@ button.menu-disclosure {
   visibility: hidden;
 }
 
-.models-dialog-backdrop {
-  -webkit-backdrop-filter: var(--ds-glass-lens-blur);
-  backdrop-filter: var(--ds-glass-lens-blur);
-}
-
-:root[data-reduce-transparency] .models-dialog-backdrop {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .models-dialog-backdrop {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
 .models-dialog-content,
 .models-form {
   display: grid;
@@ -4149,6 +4132,12 @@ button.menu-disclosure {
   text-align: left;
 }
 
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a tile's name read 3.9:1 on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .font-tile {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
+
 .font-tile[data-on] {
   border-color: var(--text);
 }
@@ -4273,6 +4262,13 @@ button.menu-disclosure {
   flex-direction: column;
   gap: var(--ds-space-3);
   width: 100%;
+  min-width: 0;
+}
+
+/* The editor's menu host is the control's flex item: sized to its content it ended the editor short
+   of the card's control edge (the json row's rule above), so it fills the control's width. */
+.row-layout-menu {
+  flex: 1 1 100%;
   min-width: 0;
 }
 
@@ -4591,6 +4587,13 @@ button.menu-disclosure {
   border-color: var(--border);
   background: var(--accent-soft);
   color: var(--text);
+}
+
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a picked slot read #fff on #868686; it lays the field's underlay under its fill. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .ui-button.row-layout-slot[aria-pressed="true"] {
+  background:
+    linear-gradient(var(--accent-soft), var(--accent-soft)),
+    var(--ui-input-glass-underlay);
 }
 
 .row-layout-slot-check {

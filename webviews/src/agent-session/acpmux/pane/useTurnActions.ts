@@ -14,11 +14,12 @@ import { PICKER_LABELS } from "../composerPickerModel";
 import type { MessageBranch } from "../conversation/branches";
 import { chatAfterRewind, type ChatMarks } from "../conversation/cloudTurnCheckpoints";
 import { projectInboxRows } from "../conversation/laneNoticeBatches";
-import { detailRows } from "../chatDetail";
+import { detailRows, showsThoughts } from "../chatDetail";
+import { chatDetailOf } from "../conversation/chatDetailChoice";
 import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerModel";
 import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
 import type { RetryModel } from "../conversation/retryModelSections";
-import { withoutQuietThoughts } from "../conversation/thoughts";
+import { shapeThoughts } from "../conversation/thoughts";
 import { oneRecap } from "../conversation/oneRecap";
 import { splitSilentTurnsFull } from "../conversation/silentTurns";
 import { commandSaid } from "../conversation/commandActions";
@@ -41,7 +42,7 @@ import {
   withoutHeldRows,
 } from "../conversation/turnEndHold";
 import { retryFailedPrompt, sendUntilTaken } from "../conversation/turnRetry";
-import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, type TurnView } from "../conversation/turns";
+import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, warmLiveTurn, type TurnView } from "../conversation/turns";
 import type { Folds } from "../conversation/viewFolds";
 import type { AcpmuxDirectClient, WarmedChat } from "../direct";
 import { currentTranslator, translate } from "../i18n";
@@ -78,6 +79,8 @@ export function letGoHeldWorked<T extends Held & { letGo?: ReadonlySet<string> }
 /// What `turnRowsShownFrom` reads of AcpmuxPane: the values its `turnRowsShown` memo closes over.
 export interface TurnRowsShownDeps {
   chatPresentation: Presentation;
+  /// The shown chat's level draws the model's thoughts (chatDetail.ts `showsThoughts`).
+  chatThoughts: boolean;
   childRows: AcpmuxRow[] | undefined;
   sourceRows: AcpmuxRow[];
   panelAsks: Set<string>;
@@ -194,7 +197,8 @@ export function shapeAhead(
 ): void {
   if (pastTurns.has(warmed.sessionId)) return;
   // App.tsx `allSourceRows` and `sourceRows` of a chat that is not working.
-  const all = withoutQuietThoughts(oneRecap([...warmed.rows]), false);
+  // Its thoughts as its own level draws them (chatDetail.ts `showsThoughts`).
+  const all = shapeThoughts(oneRecap([...warmed.rows]), false, showsThoughts(chatDetailOf(warmed.sessionId)));
   // The full split: `splitSilentTurns` keeps its last split for the shown chat's next snapshot, and
   // a split of this chat would put it out.
   const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
@@ -209,6 +213,9 @@ export function shapeAhead(
   const subagents = subagentRowsFrom(projectInboxRows(turns.rows, undefined, turns.reusedRows), expanded);
   pastTurns.set(warmed.sessionId, { sessionId: warmed.sessionId, turns, subagents });
   readRunningCommands(warmed.rows);
+  // Its last turn as a running one is shaped (turns.ts `warmLiveTurn`): a switch to a chat that streams
+  // shapes its live turn first, and that first run on a page is cold.
+  warmLiveTurn(warmed.rows);
   // ends: each pass deletes the oldest key, so the map shrinks to PAST_TURNS_KEPT
   while (pastTurns.size > PAST_TURNS_KEPT) pastTurns.delete(pastTurns.keys().next().value!);
 }
@@ -237,6 +244,7 @@ const PAST_TURNS_KEPT = 8;
 export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   const {
     chatPresentation,
+    chatThoughts,
     childRows,
     sourceRows,
     panelAsks,
@@ -263,7 +271,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   } = deps;
   if (chatPresentation === "messages") return detailRows(childRows ?? sourceRows, "messages");
   if (childRows) {
-    return withoutAskedCalls(withoutQuietThoughts(childRows), panelAsks);
+    return withoutAskedCalls(shapeThoughts(childRows, false, chatThoughts), panelAsks);
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
