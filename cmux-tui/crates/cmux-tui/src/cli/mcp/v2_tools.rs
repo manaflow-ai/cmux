@@ -649,6 +649,20 @@ impl V2Tool {
                 }),
             );
         }
+        // A new tab right after a given tab, in that tab's pane (placement.rs `create_after`).
+        if matches!(self.wire, "tab.create_terminal" | "tab.create_browser") {
+            properties.insert(
+                "after".into(),
+                json!({
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Open the tab right after this tab, in its pane, and focus \
+                        it. `current` is this chat's own tab: the new tab sits next to the \
+                        chat, where the person is looking. Leave out workspace, screen and \
+                        pane. Default: the column right of this chat.",
+                }),
+            );
+        }
         // The app's Cloud machines' workspaces join the list (cli/cloud_workspaces.rs).
         if self.wire == "workspace.list" {
             properties.insert(

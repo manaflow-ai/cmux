@@ -31,11 +31,11 @@ mod cloud_repo_tools;
 mod cloud_tools;
 mod code_mode;
 mod config;
-mod exec_listing;
 mod customize_kit_tools;
 mod customize_library_tool;
 mod customize_tools;
 mod device_tools;
+mod exec_listing;
 mod keybinding_tools;
 mod keys_tools;
 mod live_code_tools;
@@ -1657,6 +1657,12 @@ impl<B: Backend> Server<B> {
                     ));
                 }
             }
+        }
+        // `after`: the new tab goes right after that tab, in its pane (placement.rs).
+        if matches!(tool.wire, "tab.create_terminal" | "tab.create_browser")
+            && arguments.contains_key("after")
+        {
+            return self.create_after(tool, &arguments);
         }
         // A Cloud chat's own workspace or tab is the app's that shows the chat (cmux#66086).
         if super::cloud_host_call::FORWARDED.contains(&tool.wire)

@@ -106,6 +106,83 @@ impl<B: Backend> Server<B> {
         Ok(Cow::Owned(with_place))
     }
 
+    /// A tab created `after` a tab: in that tab's pane, right after it, and
+    /// focused. `after: "current"` is the chat's own tab, so a tab the person
+    /// must act in (a password prompt, a command to run) opens next to the
+    /// chat they are reading (Leo 2026-11-28: "it'd be nice if you could
+    /// literally open the tab right after your existing tab"). A tab put in
+    /// the column on the chat's right went unseen (on a phone, or a column
+    /// off screen). The daemon's create takes no slot, so the tab is made
+    /// last in the pane and then moved; the answer is the creation's.
+    pub(super) fn create_after(
+        &self,
+        tool: &v2_tools::V2Tool,
+        arguments: &Map<String, Value>,
+    ) -> Value {
+        let refuse =
+            |message: &str| tool_error(envelope(v2_tools::invalid(message), "not_run", None));
+        let Some(after) = arguments.get("after").and_then(Value::as_str) else {
+            return refuse("after must be a tab: its id, or `current` for this chat's own tab");
+        };
+        if ["workspace", "screen", "pane"].iter().any(|key| arguments.contains_key(*key)) {
+            return refuse(
+                "after names the place: leave out workspace, screen and pane (the tab goes in \
+                 the pane of the `after` tab)",
+            );
+        }
+        let scoped = |mut map: Map<String, Value>| {
+            if let Some(session) = arguments.get("session") {
+                map.insert("session".into(), session.clone());
+            }
+            map
+        };
+        let mut lookup = Map::new();
+        lookup.insert("tab".into(), json!(after));
+        let anchor = match self.read(v2_tools::find("tab_get"), &scoped(lookup)) {
+            Ok(anchor) => anchor,
+            Err(answer) => return answer,
+        };
+        let (Some(pane), Some(index)) = (
+            anchor.get("pane_id").and_then(Value::as_str).map(str::to_owned),
+            anchor.get("index").and_then(Value::as_u64),
+        ) else {
+            return refuse("after: that tab's pane and place were not found");
+        };
+        let mut create = arguments.clone();
+        create.remove("after");
+        create.insert("pane".into(), json!(pane));
+        let created = self.call_v2(tool, &create);
+        if created.get("isError").and_then(Value::as_bool) == Some(true) {
+            return created;
+        }
+        let record = created.get("structuredContent").cloned().unwrap_or(Value::Null);
+        let tab = record
+            .pointer("/value/tab_id")
+            .or_else(|| record.get("tab_id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let Some(tab) = tab else { return created };
+        let mut moved = Map::new();
+        moved.insert("tab".into(), json!(tab));
+        moved.insert("destination_pane".into(), json!(pane));
+        moved.insert("index".into(), json!(index + 1));
+        if let Some(tool) = v2_tools::find("tab_move") {
+            let answer = self.call_v2(tool, &scoped(moved));
+            if answer.get("isError").and_then(Value::as_bool) == Some(true) {
+                return answer;
+            }
+        }
+        let mut focus = Map::new();
+        focus.insert("tab".into(), json!(tab));
+        if let Some(tool) = v2_tools::find("tab_focus") {
+            let answer = self.call_v2(tool, &scoped(focus));
+            if answer.get("isError").and_then(Value::as_bool) == Some(true) {
+                return answer;
+            }
+        }
+        created
+    }
+
     /// A link an agent opens with no workspace: the app's `browser.open_split`
     /// (the path `cmux open URL` takes), whose `beside_caller` rule puts the
     /// page in the column right of the chat, or a new column there. The

@@ -164,7 +164,10 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              The split makes the new pane's terminal (value.terminal_id): write into it, do not \
              add a tab. \"Next to my logs\", \"beside X\" or \"on the right\" means a \
              new tab in that pane: tab_create_terminal {{pane}}, or no pane for the column \
-             right of this chat (pane: \"current\" is this chat's own pane, not the right).\n\
+             right of this chat (pane: \"current\" is this chat's own pane, not the right). A tab \
+             the person must see or act in now (a password prompt, a command to run, a page to \
+             read): tab_create_terminal or tab_create_browser {{after: \"current\"}} opens it \
+             right after this chat's own tab, focused.\n\
              - terminal_input_write {{terminal, text: \"cmd\\n\"}}; terminal_wait {{terminal, \
              pattern, timeout_ms}} waits for a regex on the screen (never sleep or poll). The \
              typed command is on the screen too, so match the output line: pattern \
