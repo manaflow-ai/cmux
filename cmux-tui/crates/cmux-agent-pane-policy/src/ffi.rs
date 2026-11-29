@@ -212,6 +212,11 @@ impl Pane {
 ///   stripped|null, "initialize_keys": [..], "dropped": [..], "params":
 ///   cause|null, "answers": cause|null}` ([`frame_rules`]), the params and
 ///   answers rules for a host that keeps its own pane state.
+/// - `pull_request_view` (gh's `pr view --json` object itself): `{"pullRequest":
+///   fields|null}`, what Swift `AgentPanePullRequest(ghView:)` reads from it
+///   ([`crate::pull_request::view`]).
+/// - `pull_request` `{kind, rollup, failingOnBase?}`: a check rollup counted
+///   the way `AgentPanePullRequest` counts it ([`crate::pull_request::call`]).
 pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
     let text = |key: &str| request.get(key).and_then(Value::as_str);
     match op {
@@ -294,6 +299,8 @@ pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
         }
         "session_routing" => crate::session_routing::call(request).ok_or(ERR_INVALID),
         "frame_rules" => frame_rules(request).ok_or(ERR_INVALID),
+        "pull_request_view" => crate::pull_request::call_view(request).ok_or(ERR_INVALID),
+        "pull_request" => crate::pull_request::call(request).ok_or(ERR_INVALID),
         // A pane's own op without a pane.
         op if PANE_OPS.contains(&op) => Err(ERR_NULL),
         _ => Err(ERR_UNKNOWN_OP),
