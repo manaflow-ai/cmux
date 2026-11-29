@@ -17,9 +17,10 @@ import {
 } from "react";
 import { AppSceneMount } from "../../../apps/scene/appSceneMount";
 import { appPanelsDevClient } from "../../../apps/scene/panelsClient";
-import { SceneHostContext, SceneRenderer } from "../../../apps/scene/SceneRenderer";
+import { SceneRenderer } from "../../../apps/scene/SceneRenderer";
+import { SceneHostContext } from "../../../apps/scene/sceneHost";
 import type { PageClient } from "../../../pages/shared/pageClient";
-import type { SceneOpenTarget } from "../../../apps/scene/SceneRenderer";
+import type { SceneOpenTarget } from "../../../apps/scene/sceneHost";
 import { pageHostClient } from "../pageHostClient";
 import "./appSlot.css";
 

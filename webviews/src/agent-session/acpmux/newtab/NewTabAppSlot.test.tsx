@@ -10,7 +10,7 @@ import { JSDOM } from "jsdom";
 import type { PageClient, PageHandler } from "../../../pages/shared/pageClient";
 import type { SceneEvent } from "../../../apps/scene/panelsClient";
 import { teardownDom } from "../../../../test/support/domTeardown";
-import type { SceneOpenTarget } from "../../../apps/scene/SceneRenderer";
+import type { SceneOpenTarget } from "../../../apps/scene/sceneHost";
 import { until } from "../../../../test/support/until";
 
 /// One turn of the event loop inside act, so the deadline's timer can fire and React flushes what it did.
