@@ -61,7 +61,17 @@ impl Hub {
         provenance.set("processId", json!(end.id));
         let harness = crate::web_modes::family_of(&session.meta());
         let prompt_id = format!("{PROMPT_PREFIX}{harness}-{}", end.task);
-        let task = TaskEnd { prompt_id, text, provenance, ok: end.ok, orphan: false };
+        // A harness's own process: no daemon task of the chat joins it, and it wakes the chat as the
+        // harness run in a terminal would.
+        let task = TaskEnd {
+            prompt_id,
+            text,
+            provenance,
+            ok: end.ok,
+            orphan: false,
+            company: false,
+            polling: false,
+        };
         self.deliver_task_end(session, task, || {}).await;
     }
 }
