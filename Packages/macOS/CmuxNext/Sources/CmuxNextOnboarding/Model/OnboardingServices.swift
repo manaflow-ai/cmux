@@ -19,7 +19,7 @@ public protocol OnboardingServices: AnyObject {
     func authorizePasswordRead(reason: String) async -> Bool
     /// Opens a URL with the system (System Settings panes).
     func openExternal(_ url: URL)
-    /// Import from Another Browser… (cx-d0d.65): the browser's export steps,
+    /// Import from Another Browser…: the browser's export steps,
     /// then the files it exported, into `profile` (nil: the default profile).
     /// Reads no browser's own data, so it works where detection finds nothing.
     func importFromFiles(into profile: String?)

@@ -14,7 +14,7 @@ nonisolated struct SidebarColumns: Hashable, Sendable {
     /// The least icon column width: a glyph box that grows with a larger text size widens the column.
     var minIconBox: CGFloat = 0
     /// The least distance from the row's end to the first trailing center: the trailing slot's half plus its
-    /// clearance from the sidebar resize band (#27954). The grid's line already clears it at the default text
+    /// clearance from the sidebar resize band. The grid's line already clears it at the default text
     /// size; a larger control slot moves the column in rather than over the resize edge.
     var minTrailingCenterInset: CGFloat = 0
     /// The icon column's width when the Sidebar Row Tuner sets it (`sidebarRows.iconColumn`), over the rule below.

@@ -4,7 +4,7 @@ import os
 
 /// The process groups a staged build's pre-warm started (``StagedUpdatePrewarm``, one group per run). A stop before
 /// Sparkle moves or removes the staged copy (``UpdaterService/stopPrewarm(_:)``) kills every group and returns only
-/// once each group's leader has exited, so no pre-warm process still loads from the folder (cmux#63767). A run's SIGTERM and
+/// once each group's leader has exited, so no pre-warm process still loads from the folder. A run's SIGTERM and
 /// its 2 s grace before SIGKILL let a process that shuts down slowly on SIGTERM (Chromium's browser process) run on
 /// while the installer removed its files; a pre-warm has nothing to save, so the stop does not wait for a grace.
 nonisolated final class PrewarmProcessGroups: Sendable {

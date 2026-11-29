@@ -1,6 +1,6 @@
 import Foundation
 
-/// Browser device emulation (browser-devices-v1, cx-ocbf3): the daemon owns
+/// Browser device emulation (browser-devices-v1): the daemon owns
 /// the device list and each tab's emulation; the app reads the list for its
 /// menu and asks the daemon to emulate. The resolved values reach the page
 /// through the tab record (`extra.emulation`).

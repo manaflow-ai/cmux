@@ -22,7 +22,7 @@ import Foundation
 /// build's own `debug-tunables.json`, one launch per arm, not the live `debug.tunables` RPC.
 nonisolated enum CEFFramePacing {
     /// Debug Settings > Browser Page Loading. Off by default: it trades frames nobody sees for
-    /// latency, and no number yet says that trade is right (hq#15723).
+    /// latency, and no number yet says that trade is right.
     static let noFrameRateLimit = Tunable<Bool>.toggle(
         "browserPage.noFrameRateLimit", BrowserPageTunables.section, "Draw pages without waiting for the display",
         help: "Chromium presents a browser page's frame as soon as it has drawn it, instead of waiting for the next display refresh (up to 16.7 ms at 60 Hz). Cuts typing and scrolling latency on a page, and lets an animating page draw more frames than the display shows, which costs GPU and CPU. Takes effect at the next launch.",

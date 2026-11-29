@@ -80,7 +80,7 @@ public nonisolated struct SidebarMachine: Hashable, Sendable {
         /// The machine cannot connect until the person acts (sign-in,
         /// network, install or update). In one list its workspaces' rows say
         /// the status to VoiceOver and an expanded row's meta line names it
-        /// (cx-mdo0); no header or status row shows.
+        ///; no header or status row shows.
         public var needsAttention: Bool {
             switch self {
             case .authFailed, .unreachable, .installRequired, .updateRequired, .failed, .disconnected: true

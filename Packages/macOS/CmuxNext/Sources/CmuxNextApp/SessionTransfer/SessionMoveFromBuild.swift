@@ -3,7 +3,7 @@ import CmuxNextActions
 import CmuxNextDesign
 import CmuxNextSessionTransfer
 
-/// Move Sessions from Another cmux Build… (cx-yxmkh): finds the sibling
+/// Move Sessions from Another cmux Build…: finds the sibling
 /// builds with sessions, asks which to move in a cmux dialog (and again,
 /// with no Return default, before ending a terminal there), pulls them
 /// here through `SessionTransferService` and says what happened in a toast.

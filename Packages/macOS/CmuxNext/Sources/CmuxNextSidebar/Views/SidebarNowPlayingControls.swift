@@ -6,7 +6,7 @@ import QuartzCore
 /// Three thin bars at the end of the controls that rise and fall while the
 /// track plays, the mark music apps put on what plays. Decorative: Now Playing
 /// reports no audio levels. Each bar grows from the view's vertical center, so
-/// at any height the bars stay on the controls' one center line (#52939). Each
+/// at any height the bars stay on the controls' one center line. Each
 /// bar loops on its own period as one Core Animation, so the render server
 /// runs it and the app takes no wakeups. Paused, under Reduce Motion or with
 /// animations off, they rest still at low heights, also when Reduce Motion

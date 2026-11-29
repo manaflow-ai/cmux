@@ -136,7 +136,7 @@ public final class SidebarView: NSView {
     /// Menus opened from the hover-revealed titlebar controls that are open now: the chrome
     /// stays revealed until they close (``chromeMenuOpenChanged(_:)``).
     var chromeMenuHolds = 0
-    /// The pointer over the sidebar now (cx-3wu5).
+    /// The pointer over the sidebar now.
     private(set) var chromeHover: PointerHover?
     /// Bands minimal mode hides right now (the fade's target, R54).
     var minimalHiddenBands: (top: Bool, bottom: Bool) = (false, false)
@@ -159,7 +159,7 @@ public final class SidebarView: NSView {
     public var spacesPosition: SpacesPosition = .bottom {
         didSet { if spacesPosition != oldValue { needsLayout = true } }
     }
-    /// `sidebar.spacesVisibility` (cx-5k3r): Always keeps the strip shown with controls on hover too
+    /// `sidebar.spacesVisibility`: Always keeps the strip shown with controls on hover too
     /// (``SidebarChromeReveal``); On Hover lets it fade with the other controls.
     public var spacesVisibility: SpacesVisibilityMode = .hover {
         didSet { if spacesVisibility != oldValue { setChromeRevealed(isChromeRevealed) } }
@@ -201,12 +201,12 @@ public final class SidebarView: NSView {
         list.reload(animated: false)
         observe()
         startLaunchFilmIfAsked()
-        // The chrome reveal follows the pointer and the sidebar's frame (cx-3wu5).
+        // The chrome reveal follows the pointer and the sidebar's frame.
         chromeHover = PointerHover(self) { [weak self] hovering in self?.setChromeRevealed(hovering) }
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -270,7 +270,7 @@ public final class SidebarView: NSView {
     }
     let listSwap = SidebarListSwap()
 
-    /// The React update surfaces (cx-urd.61.2): the staged card's highlights
+    /// The React update surfaces: the staged card's highlights
     /// popover and the "cmux Updated!" card. Set by the App; without them the
     /// popover does not open and the Updated card does not show.
     public var updateSurfaces: (any SidebarUpdateSurfaces)? {
@@ -444,7 +444,7 @@ public final class SidebarView: NSView {
         let button = SidebarStyle.toolbarButtonSize
         let rowMidY = window.flatMap(Self.titlebarRowMidY(in:)).map { convert(CGPoint(x: 0, y: $0), from: nil).y } ?? titlebarHeight / 2
         let x = titlebarLeadingX
-        // On the device pixel grid, not whole points: the top row's line can sit on a half point (#38054).
+        // On the device pixel grid, not whole points: the top row's line can sit on a half point.
         let pixels = max(window?.backingScaleFactor ?? 2, 1)
         let buttonY = ((rowMidY - button / 2) * pixels).rounded() / pixels
         let trailing = b.width - Metrics.space3
@@ -485,7 +485,7 @@ public final class SidebarView: NSView {
             accessories[slot].flatMap { view in view.isHidden ? nil : (slot, view) }
         }
         // The strip shows from the second space on (`ProfileBarLogic.isVisible`), at the bottom or the top.
-        // `sidebar.showSpaces` off (cx-wab7m) shows no strip, wherever it would sit.
+        // `sidebar.showSpaces` off shows no strip, wherever it would sit.
         // `sidebar.noFade` (Lawrence 2026-10-26) hides the bottom profile and search bar and every edge fade.
         let noFade = design.sidebarSections.noFade
         let showsProfiles = ProfileBarLogic.isVisible(profileCount: model.profiles.count)
@@ -554,7 +554,7 @@ public final class SidebarView: NSView {
         applyRestReveal()
         scrollView.tile()
         syncListSize()
-        // Everything above may have moved under a still pointer (cx-3wu5).
+        // Everything above may have moved under a still pointer.
         PointerHover.refresh(in: window)
     }
 
@@ -565,7 +565,7 @@ public final class SidebarView: NSView {
 
     override public func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// A bottom-band right-click no piece took opens the band's menu: Show for its hidden pieces (cx-wab7m).
+    /// A bottom-band right-click no piece took opens the band's menu: Show for its hidden pieces.
     override public func menu(for event: NSEvent) -> NSMenu? {
         convert(event.locationInWindow, from: nil).y >= footer.frame.minY ? contextMenuProvider?(.footer) : super.menu(for: event)
     }

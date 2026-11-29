@@ -65,7 +65,7 @@ nonisolated final class MacScreenRdProcess: Sendable {
         /// A spawned helper's stdout and stderr pipes, kept for this object's life. A `Process`
         /// keeps its own pipes; a spawned helper has nothing else holding them, and a released
         /// `Pipe` closes its read end under its readabilityHandler: the helper's lines then went
-        /// nowhere and no end of file came, so the session never sent its answer (cmuxterm-hq#13721).
+        /// nowhere and no end of file came, so the session never sent its answer.
         var pipes: [Pipe] = []
         var stderrTail = Data()
     }

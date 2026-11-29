@@ -34,7 +34,7 @@ public nonisolated struct SidebarNestedFixture: Sendable {
         /// The session tree's needs-you tray (`SidebarNeedsYou`): sessions started by other sessions,
         /// some blocked on you (a question, a permission, a sign-in), one failed, two finished unread.
         case needsYou
-        /// Lineage nesting in a group (#28103): a parent with two children, one of them a parent itself, folded
+        /// Lineage nesting in a group: a parent with two children, one of them a parent itself, folded
         /// behind its count (a parent below the top level starts folded).
         case lineageGroup
         /// Groups of one workspace named as the group (what `acpmux new --group X` makes), top level and nested,

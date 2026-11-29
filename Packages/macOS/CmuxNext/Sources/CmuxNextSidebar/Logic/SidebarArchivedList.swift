@@ -1,4 +1,4 @@
-/// One row of Settings > Sidebar > Archived Workspaces (cmux#51635): an archived workspace (archived itself, or a
+/// One row of Settings > Sidebar > Archived Workspaces: an archived workspace (archived itself, or a
 /// member of an archived group) or an archived link, tab or app row. The sidebar draws none of them
 /// (`SidebarLayout+ArchiveSection`); this list is where a person opens, restores or deletes them, as ChatGPT's
 /// Settings > Data controls > Archived chats.

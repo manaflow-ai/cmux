@@ -70,7 +70,7 @@ public struct WindowActivation {
     /// Told after ``show(_:_:)`` ordered `window` in: true in front of the app's windows, false
     /// behind them. The app's one record of its window order (the window registry's recency,
     /// saved as each window's restore order) follows it, together with key-window changes, so no
-    /// path asks the window server for the order (cx-8w027.25).
+    /// path asks the window server for the order.
     public static var didOrder: ((NSWindow, _ inFront: Bool) -> Void)?
 
     /// Orders `window` in for `intent` by the rule.

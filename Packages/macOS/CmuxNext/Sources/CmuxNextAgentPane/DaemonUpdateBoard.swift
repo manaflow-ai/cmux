@@ -193,7 +193,7 @@ public final class DaemonUpdateBoard {
     }
 
     /// The line of a machine that refused the build and kept its own: that it kept it, and why.
-    /// Never "updated" (a host keeping a newer commit answers `current`, #43770).
+    /// Never "updated" (a host keeping a newer commit answers `current`).
     nonisolated static func keptLine(_ kept: DaemonUpdateOutcome.Kept) -> String {
         switch kept {
         case .newerInstalled:

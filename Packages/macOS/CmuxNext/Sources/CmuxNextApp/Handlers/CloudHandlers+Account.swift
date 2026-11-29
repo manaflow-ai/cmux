@@ -161,10 +161,10 @@ extension CloudHandlers {
         CloudHandlerRules().fields("cloud_handler_new_machine_fields", ["request": requestFacts(request), "machine": session.map(machineFacts) as Any].compacted)
     }
 
-    /// The New Cloud Workspace flow over this app's services (cx-lu8f).
+    /// The New Cloud Workspace flow over this app's services.
     /// `startedByPerson`: true only for an action invoked with origin user; any other create (a Retry or Dismiss
     /// button of the progress view, which carries no gesture origin) asks the person first. `capCard`: a refusal at the plan's cap
-    /// shows its card; false for a CLI's, socket's or agent's run, which hears the refusal at once (cmux#32725); with it, a person's own create goes as them.
+    /// shows its card; false for a CLI's, socket's or agent's run, which hears the refusal at once; with it, a person's own create goes as them.
     /// `reveals`: the run may change the view (a person's, or one with `--focus`): a machine made with no
     /// window showing its creation still opens its workspace in one. Without it the workspace waits,
     /// out of the sidebar, until the person opens the machine (`unopenedCloudWorkspaces`).
@@ -320,7 +320,7 @@ extension CloudHandlers {
     static func bindSignInRecovery(into registry: ActionRegistry, cloud: CloudService) { CloudSignInRecovery(pending: cloud.signedOutCreation, signIn: { await cloud.auth.signIn() }, hasCurrentList: { cloud.hasCurrentList(within: .seconds(30)) }, isSignedIn: { cloud.isSignedIn }, refresh: { await cloud.refresh() }).bind(into: registry) } // HQ #4884
 }
 
-// The Cloud toggle (#26062): with `cloud.newWorkspacesInCloud` on, a person's New Workspace runs the
+// The Cloud toggle: with `cloud.newWorkspacesInCloud` on, a person's New Workspace runs the
 // New Cloud Workspace flow on a new machine of its own, in their folder copied there (as Move to
 // Cloud copies a chat's) or in the machine's empty folder. Agent chats in it run on that machine.
 extension CloudHandlers {

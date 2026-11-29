@@ -5,7 +5,7 @@ import Foundation
 /// color) comes from (`CmuxTheme.ThemeAccent`). "neutral" (the default) is the theme's foreground
 /// without hue; "theme" is the palette's signature hue; a color name is that ANSI slot.
 public struct AccentSetting: Sendable {
-    /// Art Color (cx-t2x.5): the accent takes the hue of the art a window shows. The tokens' own
+    /// Art Color: the accent takes the hue of the art a window shows. The tokens' own
     /// accent stays neutral; `ThemeStore.accentFollowsArt` brings in the art's hue per scope.
     public static let artID = "art"
 

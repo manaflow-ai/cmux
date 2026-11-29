@@ -1,7 +1,7 @@
 import CmuxNextWakeups
 import os
 
-/// Ends the renderer of a hidden page that stays hung (hq#13463).
+/// Ends the renderer of a hidden page that stays hung.
 ///
 /// When a renderer stops answering, Chromium's hang monitor reports it (`renderUnresponsive`) and the
 /// page shows "Page unresponsive" with Wait and Exit. A shown page leaves that choice to the person.

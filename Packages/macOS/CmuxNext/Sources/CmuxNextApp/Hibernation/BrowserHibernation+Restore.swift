@@ -85,7 +85,7 @@ extension BrowserHibernation {
         // The new page starts unmuted: a tab muted when it slept wakes muted.
         if asleep.state.isAudioMuted, let muting = page as? BrowserAudioMuting { muting.setAudioMuted(true) }
         // The new page shows its own background until it paints, as Chrome shows a discarded tab it reloads: never
-        // its last snapshot over it, which drew the loading page blurry and at the wrong size (cmux#57419).
+        // its last snapshot over it, which drew the loading page blurry and at the wrong size.
         cache.swapPage(key, with: page, asleep: asleep.state)
         cache.dormantTabs.set(key, false)
         // The live page now; a later sleep takes a new picture.

@@ -1,7 +1,7 @@
 public import CmuxNextDesign
 public import CmuxNextTabs
 
-// Tab drop rules taken from bonsplit, classic cmux's split view (#22287).
+// Tab drop rules taken from bonsplit, classic cmux's split view.
 
 extension TabDragPayload {
     /// Where a drop on the body of a pane whose strip shows `tabs` (display

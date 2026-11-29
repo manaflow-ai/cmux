@@ -4,7 +4,7 @@ public import Foundation
 ///
 /// One row of the bundled `browser-export-steps.json`. The steps' text follows ``family``; a Chromium
 /// browser's row names the pages it exports from. Nothing here names a file of the browser's own: this
-/// import reads only the files the person exports, so it ships in every build (cx-f58x).
+/// import reads only the files the person exports, so it ships in every build.
 public nonisolated struct BrowserExportSource: Decodable, Equatable, Sendable {
     /// Which export steps a row shows.
     public enum Family: String, Decodable, Sendable {

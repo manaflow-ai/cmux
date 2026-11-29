@@ -27,13 +27,13 @@ public enum RemoteInstallError: Error, Hashable, Sendable {
         static let checksum: Int32 = 15
         static let unrunnable: Int32 = 16
         static let notWritable: Int32 = 17
-        /// Another install or handoff holds the machine's install lock (cx-3r9mt).
+        /// Another install or handoff holds the machine's install lock.
         static let busy: Int32 = 18
-        /// The machine's binary is no longer the build the update was decided for (cx-3r9mt).
+        /// The machine's binary is no longer the build the update was decided for.
         static let changed: Int32 = 19
     }
 
-    /// The status of a refusal because another install holds the machine (cx-3r9mt).
+    /// The status of a refusal because another install holds the machine.
     public static let busyStatus = Code.busy
 
     public static func fromScript(status: Int32, stderr: String) -> RemoteInstallError {
@@ -84,10 +84,10 @@ public struct RemoteInstallPlan: Hashable, Sendable {
     public let sha256: String
     public let url: URL
     public let remoteBinary: String
-    /// This install's hold on the machine's install lock (cx-3r9mt): one install or handoff per
+    /// This install's hold on the machine's install lock: one install or handoff per
     /// machine at a time, from any Mac; the fetch and the upload script of one install share it.
     public let lockToken: String
-    /// The `build_identity` the automatic update was decided for (cx-3r9mt): the script refuses
+    /// The `build_identity` the automatic update was decided for: the script refuses
     /// when the machine's binary changed since (another Mac installed meanwhile). Nil: no check.
     public var expectedRemoteIdentity: String?
     /// Stage instead of replace (a binary the person runs by hand, `SSHHost.staticInstallBinary`):

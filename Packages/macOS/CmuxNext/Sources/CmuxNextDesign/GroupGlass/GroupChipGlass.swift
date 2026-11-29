@@ -3,7 +3,7 @@ public import CmuxTheme
 public import CmuxNextDesignTokens
 
 /// A tab group chip's look, in the pane's tab strip, the vertical tab list and the saved groups bar: the sidebar group
-/// headers' tinted glass with a rim (#36225) on the chip. The chip follows the headers' own choices, so a group reads
+/// headers' tinted glass with a rim on the chip. The chip follows the headers' own choices, so a group reads
 /// the same in both places: `sidebar.groupGlass` sets how strongly its color tints the glass,
 /// `sidebar.groupHeader.background` (auto, glass, solid) whether it is glass at all, `sidebar.groupPalette` where the
 /// color comes from. Solid draws the chip's opaque fill as before (`GroupColor.chipFill`). A group with no color keeps

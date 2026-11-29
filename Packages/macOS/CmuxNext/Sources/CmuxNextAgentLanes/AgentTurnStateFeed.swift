@@ -16,7 +16,7 @@ import os
 public final class AgentTurnStateFeed {
     /// The app's one feed (nil until `ChatsFeed.started` makes it).
     public static var shared: AgentTurnStateFeed?
-    /// Each drain's line count and main-actor time (the App's `debug.timings`, cx-9c8m.6).
+    /// Each drain's line count and main-actor time (the App's `debug.timings`).
     public static var drained: ((Int, Duration) -> Void)?
     /// A session the app's own acpmux deleted (``deletesSession(_:)``): the app deletes what it
     /// kept for it (its chat uploads).
@@ -106,7 +106,7 @@ public final class AgentTurnStateFeed {
         if subscription == nil, directoryWatch == nil, reconnect == nil { connect() }
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {

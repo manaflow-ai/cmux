@@ -52,7 +52,7 @@ enum LinkHandlers {
                 services.refusalHUD.show(notice, in: services.windows.active?.window ?? services.keyWindowSource())
             }
         })
-        // Every selected row, one link per line, as classic's Copy Workspace Links (#27709).
+        // Every selected row, one link per line, as classic's Copy Workspace Links.
         registry.bindEffect("palette.copyWorkspaceLink", requires: nil, effect: { invocation in
             context.copy(try WindowMembershipHandlers.rowTargets(invocation, context).map { try services.link(workspace: $0) }.joined(separator: "\n"))
             return .done

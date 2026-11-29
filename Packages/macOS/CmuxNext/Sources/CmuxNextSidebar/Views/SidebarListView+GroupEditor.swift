@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 
-// The group editor (cx-rcby): the chip, its more button, a right-click on
+// The group editor: the chip, its more button, a right-click on
 // the header, Return on a focused header, the Rename action and a new group
 // all open the one editor bubble under the chip. Name and color edits go out
 // as intents; an action row goes to the App (the action registry).

@@ -1,7 +1,7 @@
 public import AppKit
 public import WebKit
 
-/// An agent page cannot take the keyboard by itself (cx-3hw0i.2). A page's own `element.focus()`
+/// An agent page cannot take the keyboard by itself. A page's own `element.focus()`
 /// (a subagent pane's composer as its page loads) makes WebKit ask the window to make its web
 /// view first responder (`WebPageProxy::makeFirstResponder`). The app's focus model takes every
 /// responder change as the user's choice, so a subagent pane that opened with `keep_focus` took

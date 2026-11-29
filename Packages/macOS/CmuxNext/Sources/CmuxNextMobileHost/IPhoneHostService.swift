@@ -312,7 +312,7 @@ public final class IPhoneHostService {
         if let appearance { followAppearance(of: appearance) }
     }
 
-    /// The app Feed's open requests for the phones (#33818), from `user`'s feed: handed to hostd,
+    /// The app Feed's open requests for the phones, from `user`'s feed: handed to hostd,
     /// which serves and pushes them (`needs_you.rs`). One hop to the supervisor; it keeps the newest
     /// set for that account's hostd only.
     public func setNeedsYou(_ requests: [MobileHostNeedsYouRequest], user: String) async {

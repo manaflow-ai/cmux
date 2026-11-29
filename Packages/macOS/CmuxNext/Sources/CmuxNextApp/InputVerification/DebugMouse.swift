@@ -131,7 +131,7 @@ enum DebugMouse {
         let posted = events.compactMap { $0 }
         guard posted.count == events.count else { return .object(["error": .string("could not synthesize events")]) }
         // The layout's hover reads the pointer, not events: the synthesized
-        // pointer ends where the last event is (cx-ww20).
+        // pointer ends where the last event is.
         let last = action == "drag" ? dragTarget(params, from: point, controller: controller, window: window) : point
         if action != "scroll" || params["hover"]?.boolValue != false {
             movePointer(baseLocation(last, in: window), controller: controller, window: window)

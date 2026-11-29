@@ -53,7 +53,7 @@ public struct TabChromeVisibility: Hashable, Sendable {
                                        closeReplacesStatus: showsClose && hasStatus)
         }
         // Narrower than an icon-only tab (Chrome's inactive minimum, 32; an opening or closing tab): nothing
-        // shows. Not the strip's crowding minimum, which keeps a title (cx-kp9b4) and in Scroll mode is 140.
+        // shows. Not the strip's crowding minimum, which keeps a title and in Scroll mode is 140.
         if width + 0.5 < min(metrics.minInactiveTabWidth, metrics.chrome.minInactiveWidth) { return .hidden }
         let contents = width - metrics.contentLeadingInset - metrics.contentTrailingInset
         let roomy = contents >= metrics.closeMinContentsWidth

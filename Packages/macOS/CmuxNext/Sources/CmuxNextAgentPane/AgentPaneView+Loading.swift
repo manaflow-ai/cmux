@@ -6,7 +6,7 @@ import os
 
 private let loadingLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.webview")
 
-/// The pane's first frame (cx-sj96): from the moment it is made until its page draws what it is
+/// The pane's first frame: from the moment it is made until its page draws what it is
 /// (`pane.painted`: the handshake's answer or the host's error), the pane shows its page
 /// background with the shared loading mark, drawn natively, and keeps the page clear. A new chat
 /// is never an empty pane while its page loads (about 0.4 s) and acpmux starts (as long as the
@@ -25,7 +25,7 @@ public final class AgentPaneLoadingView: NSView {
     /// rebuilt chat's cover stayed a blank pane for seconds, because a chat seen in the last
     /// hour opened with no mark however long its page took).
     static let markDelay: Duration = .milliseconds(600)
-    /// How often the loading state checks on a page that has not painted (cx-txnr): WebKit
+    /// How often the loading state checks on a page that has not painted: WebKit
     /// holds the animation frames of a page it thinks is not visible (a window occluded at a
     /// relaunch), and its `pane.painted` may then never come. Seen unpainted at ``silentChecks``
     /// checks in a row, the page counts as painted and shows as it is: like the pane's
@@ -56,7 +56,7 @@ public final class AgentPaneLoadingView: NSView {
     let openTimingTimer = DemandTimer(owner: "agentPane.openTiming")
     /// Whether the page's bridge is up: it answered the handshake, so it speaks for itself.
     var pageIsAlive: (@MainActor () -> Bool)?
-    /// Whether this cover may show the busy mark. Every loading chat shows it (cmux#48605); only a
+    /// Whether this cover may show the busy mark. Every loading chat shows it; only a
     /// reload cover over the chat's last picture says no, since the picture already shows the chat.
     /// Read when the delay starts and when it ends, so a cover that loses its picture meanwhile marks.
     var marksLoading: @MainActor () -> Bool = { true }
@@ -334,7 +334,7 @@ extension AgentPaneView {
 
     func themeLoadingState(_ tokens: ThemeTokens) {
         guard loadingView.superview != nil else { return }
-        // In this view's scope: over its workspace's picture the loading state stays clear (#28867), and over the chat's own
+        // In this view's scope: over its workspace's picture the loading state stays clear, and over the chat's own
         // background (`appearance.surfaces` of this scope, which ``AgentPaneGround`` paints under it) too.
         loadingView.paint(performWithTheme { AgentPaneTheme.pageColor(tokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }.nsColor)
     }

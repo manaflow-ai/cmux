@@ -1,6 +1,6 @@
 import Foundation
 
-/// One hunk of a file's `git diff` as a patch `git apply` takes (cx-ncc.74): Stage hunk names the
+/// One hunk of a file's `git diff` as a patch `git apply` takes: Stage hunk names the
 /// hunk by its lines; the patch is built only from the App's own read of the diff.
 nonisolated enum AgentPaneGitHunk {
     /// The header rows a one-file diff may have before its first hunk. Anything else (git's

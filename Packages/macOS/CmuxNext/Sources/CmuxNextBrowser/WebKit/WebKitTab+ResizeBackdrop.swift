@@ -1,7 +1,7 @@
 public import AppKit
 import WebKit
 
-/// A resize gap in the page's own color, the WebKit half of `CEFTab+ResizeBackdrop` (#36520). When a WebKit page's pane
+/// A resize gap in the page's own color, the WebKit half of `CEFTab+ResizeBackdrop`. When a WebKit page's pane
 /// changes size its web view takes the new frame in the same frame (`WebKitPageContainer+PaneMotion`) and WebKit draws the
 /// new size some frames later; until then the web view's own layer background shows beside the last frame. WebKit paints
 /// that layer white, or the dark control color in a dark appearance, so a dark page showed a light gap: the layer takes the

@@ -144,7 +144,7 @@ final class SidebarFooterBand {
     /// padding stacked on the margin): no padding under a row as tall as the button, half the
     /// difference under a shorter one, which the button overhangs.
     ///
-    /// On a screen whose pixel grid cannot hold the density's margin (a half-point margin at 1x, #44449) the line ends
+    /// On a screen whose pixel grid cannot hold the density's margin (a half-point margin at 1x) the line ends
     /// on the next whole pixel up (`bottomMargin`), and the Search button is whole pixels tall (`searchSide`), so the
     /// button's bottom and top both land on pixels and the row centers one device pixel over its middle.
     func footerBottomPadding(rowHeight: CGFloat) -> CGFloat {
@@ -155,7 +155,7 @@ final class SidebarFooterBand {
     /// The window's device pixel scale (2 before the sidebar has a window).
     private var pixelScale: CGFloat { host?.window?.backingScaleFactor ?? 2 }
 
-    /// The Search button's side in whole device pixels: `searchButtonSide` is a half point at some densities (#44449),
+    /// The Search button's side in whole device pixels: `searchButtonSide` is a half point at some densities,
     /// which a 1x screen cannot draw both edges of.
     var searchSide: CGFloat { SidebarStyle.pixelSnapped(Self.searchButtonSide, scale: pixelScale) }
 
@@ -214,7 +214,7 @@ final class SidebarFooterBand {
         }
         let scale = host.window?.backingScaleFactor ?? 2
         // Round the origin up the screen (the view is flipped), never down past the drop: a density's
-        // half-point footer height (every density is Default scaled, #44449) otherwise added half a
+        // half-point footer height (every density is Default scaled) otherwise added half a
         // pixel to the lens drop, 1.5 pt under the avatar's line at scale 1.
         button.frame = NSRect(x: (x * scale).rounded() / scale, y: ((midY - side / 2) * scale).rounded(.down) / scale,
                               width: side, height: side)

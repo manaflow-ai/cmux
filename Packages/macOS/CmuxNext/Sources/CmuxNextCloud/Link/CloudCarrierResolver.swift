@@ -55,7 +55,7 @@ public struct CloudCarrierResolver: CloudLinkResolver {
     public func park(_ key: CloudLinkKey) async { await serve?.park() }
 }
 
-/// One Cloud session's `cmux carrier serve --machine <vm_id> --socket <path>` (#37278). Its whole lifecycle
+/// One Cloud session's `cmux carrier serve --machine <vm_id> --socket <path>`. Its whole lifecycle
 /// (launch, token refresh, stop, park, the account fence) is one state machine in Rust: `cmux carrier
 /// supervise` (cmux-tui `carrier/supervise.rs`, `carrier/serve_machine.rs`), which runs the serve child. This
 /// actor is only the app's edge: it starts the supervisor at the first connect and sends it each connect, a

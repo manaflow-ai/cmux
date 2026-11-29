@@ -1,4 +1,4 @@
-/// A file tab's edits its page reported that no save has covered yet (app health's hold, #39247). A save
+/// A file tab's edits its page reported that no save has covered yet (app health's hold). A save
 /// covers them only when no report came while it ran: edit reports coalesce, so a newer edit may still
 /// wait in one, and the page's own mark (`[data-cmux-unsaved-edits]`, ``PageWebView/reportsUnsavedEdits``)
 /// holds that one until its text is on disk.

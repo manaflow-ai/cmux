@@ -53,7 +53,7 @@ public final class HoverReveal {
             owner?.endHold(generation: generation)
         }
 
-        // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+        // Not an isolated deinit: its hop traps when released inside a task-local scope.
         nonisolated deinit {
             guard Thread.isMainThread else { return } // main-proof: returns off the main thread
             MainActor.assumeIsolated {
@@ -123,7 +123,7 @@ public final class HoverReveal {
         region.addSubview(probe, positioned: .below, relativeTo: nil)
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -245,7 +245,7 @@ public final class HoverReveal {
     }
 }
 
-/// One first-responder observation per window for every reveal in it (cx-8w027.25). A change
+/// One first-responder observation per window for every reveal in it. A change
 /// walks the new responder's superviews once and tells only the reveals it enters or leaves:
 /// O(view depth) per focus change, where one observation per reveal re-read every reveal of the
 /// window (two per pane, ~5 ms per tab switch at 16 panes).
@@ -344,7 +344,7 @@ private final class HoverRevealProbe: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {

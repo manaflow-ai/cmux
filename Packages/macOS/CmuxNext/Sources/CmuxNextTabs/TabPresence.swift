@@ -1,4 +1,4 @@
-/// The agent acting in a tab right now (cx-gg84), as the strip shows it.
+/// The agent acting in a tab right now, as the strip shows it.
 public struct TabPresence: Hashable, Sendable {
     /// What an agent drives, drawn as a glyph instead of the dot: the screen (Computer Use) or a browser.
     public enum Drive: String, Hashable, Sendable {

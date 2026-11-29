@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
 
-// The model and design-token observation (split from TabStripView.swift, cx-5jqsb).
+// The model and design-token observation (split from TabStripView.swift).
 extension TabStripView {
     func startObserving() {
         guard observationTask == nil else { return }

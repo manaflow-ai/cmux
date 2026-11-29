@@ -221,7 +221,7 @@ final class SidebarUpdatedCardHost: NSView {
 
     /// Holds the first frame's height: the slot calls it once it has set ``slotWidth``, before it reads
     /// ``height``. Armed at the card's first layout whether or not the page has reported yet: a report
-    /// can land before the sidebar has laid out once (review F1 of #36248, #36267), and the first frame
+    /// can land before the sidebar has laid out once (review F1 of #36248), and the first frame
     /// is still the one this layout draws.
     func holdFirstFrame() {
         guard card != nil, island != nil, slotWidth > 0 else { return }
@@ -343,7 +343,7 @@ final class SidebarUpdatedCardHost: NSView {
         prepareNotes()
         if card == nil {
             if let island {
-                // The card went away (dismissed): its page goes too (cx-asynu).
+                // The card went away (dismissed): its page goes too.
                 island.close()
                 self.island = nil
             }

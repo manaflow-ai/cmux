@@ -63,7 +63,7 @@ public final class WindowRegistryStore {
     public func spaceEntered(_ id: String) { if !gathering { gatherSources.remove(id) } }
 
     /// Window `id`, opened for moved content on the space that content left, lists only its own workspaces until it
-    /// enters a space (its own, once they are pinned there): it is no view of the space it is leaving (#45984).
+    /// enters a space (its own, once they are pinned there): it is no view of the space it is leaving.
     public func holdOwnSpace(_ id: String) { gatherSources.insert(id) }
 
     /// Whether window `id` is one the launch brings back (the launch window, or one of the `saved` windows the

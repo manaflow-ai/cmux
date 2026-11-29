@@ -1,7 +1,7 @@
 import Foundation
 
 /// The user's keybindings.json as the daemon owns it (`keybindings-v1`,
-/// K-T6, cx-9ce.17): beside the settings file, edited in place (comments
+/// K-T6): beside the settings file, edited in place (comments
 /// stay) and published atomically. The app loads the entries into its
 /// binding table and validates them against the catalog; the daemon checks
 /// only the key syntax.

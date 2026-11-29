@@ -1,7 +1,7 @@
 public import CmuxTheme
 public import CmuxNextDesignTokens
 
-/// The address bar's fills, from the terminal theme (cx-d0d.101): the bar
+/// The address bar's fills, from the terminal theme: the bar
 /// is a tonal step of the theme's text color over the toolbar, stronger on
 /// hover. While editing, and as the top of the suggestion card, it is the
 /// opaque `card` color, as the card is: the background (light) or a 0.12

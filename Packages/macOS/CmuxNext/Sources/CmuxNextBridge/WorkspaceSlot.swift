@@ -88,7 +88,7 @@ public enum WorkspaceSlot: Hashable, Sendable {
         case needsDocument
     }
 
-    /// Move Workspace Above/Below (cmux#29907): where `moving` drops right before
+    /// Move Workspace Above/Below: where `moving` drops right before
     /// (`below` false) or after `anchor`, in the anchor's container (its group, else
     /// the loose rows), as a row drag drops it.
     public static func beside(_ anchor: String, below: Bool, moving: String, in sections: [SidebarRowSection],

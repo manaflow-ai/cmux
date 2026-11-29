@@ -177,7 +177,7 @@ public actor DaemonConnection {
 
     /// Control-plane deadline default: 30 s (architecture.md 5a), the heartbeat's window
     /// (`heartbeat` x `heartbeatMisses`). A busy daemon is not a dead one: at 2 s, requests behind a
-    /// slow journal step (5-8 s) failed while the daemon still answered them (#34628). A daemon that
+    /// slow journal step (5-8 s) failed while the daemon still answered them. A daemon that
     /// misses this long is the heartbeat's not-answering case, which offers Restart.
     public static let defaultRequestTimeout: Duration = .seconds(30)
     /// The terminal start deadline: a command that starts a terminal

@@ -3,13 +3,13 @@ import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextWakeups
 
-/// The Now Playing card in the bottom-left slot (cx-ouoxo), laid out like
+/// The Now Playing card in the bottom-left slot, laid out like
 /// macOS's own Now Playing card: the site, the title and the artist, the
 /// artwork filling the top right and fading into the card, a scrubber that
 /// seeks, then Previous, Play or Pause and Next, centered on the card, and past
 /// a divider Picture in Picture for a tab's video. Every control is the same
 /// light glyph with the sidebar's hover fill, on one center line with the level
-/// bars that sway at the end of the row while it plays (#52939). It sits
+/// bars that sway at the end of the row while it plays. It sits
 /// on the sidebar cards' glass (``CardSurfaceView``), in the sidebar's theme.
 /// The bars and the scrubber move only when motion is allowed (`Motion`), as
 /// render-server animations, so a playing card costs the app no wakeups.
@@ -161,7 +161,7 @@ final class SidebarNowPlayingCardView: NSView {
         NSMenu.withoutSystemItems(menuProvider?() ?? super.menu(for: event))
     }
 
-    /// Every card's padding and corner (``Metrics/cardPadding``, ``Metrics/cardCornerRadius``; #49579).
+    /// Every card's padding and corner (``Metrics/cardPadding``, ``Metrics/cardCornerRadius``).
     private static var padding: CGFloat { Metrics.cardPadding }
     /// The header's height at least: the artwork never shrinks below it.
     private static let headerMinimum: CGFloat = 44
@@ -176,7 +176,7 @@ final class SidebarNowPlayingCardView: NSView {
     /// A control's square hit box for `glyph`: the glyph plus the same whole-point inset on each side.
     /// An image-only button draws its glyph at a whole-point offset, so a box whose side differs from
     /// the glyph's by an odd number (a 17 pt glyph in 24 pt, the old 13 pt glyph in 32 pt) put the
-    /// glyph half a point off center, one way in one control and the other way in the next (#52939).
+    /// glyph half a point off center, one way in one control and the other way in the next.
     /// Spacing steps are half points at some densities (`space1` is 2.5 at Spacious), so the inset
     /// rounds up to a whole point too.
     static func controlSide(glyph: CGFloat) -> CGFloat {
@@ -237,7 +237,7 @@ final class SidebarNowPlayingCardView: NSView {
         // source; the divider and Picture in Picture follow Next, and the level bars close the row.
         // One center line for all of them:
         // each control is the same square on whole points, its glyph inset by whole points, and
-        // the bars are as tall as a glyph, so every glyph and the bars share the row's center (#52939).
+        // the bars are as tall as a glyph, so every glyph and the bars share the row's center.
         // Whole-point steps: `space2` and `space3` are half points at some densities (3.5 at Compact).
         let glyph = Self.glyphSide, control = Self.controlSide(glyph: glyph), gap = Metrics.space2.rounded(.up)
         let wide = Metrics.space3.rounded(.up)

@@ -187,7 +187,7 @@ final class AgentHarnessCenter {
         }.sorted()
     }
 
-    /// `_acpmux/harness/health` (cx-ny85): the daemon's last check of every harness.
+    /// `_acpmux/harness/health`: the daemon's last check of every harness.
     func health() async throws -> [JSONValue] {
         try await call(.health)["harnesses"]?.arrayValue ?? []
     }

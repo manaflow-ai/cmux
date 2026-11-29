@@ -54,7 +54,7 @@ public nonisolated struct PaletteNavigationEntry: Sendable, Hashable, Identifiab
     /// When the user last settled on it (the location trail), nil when never.
     public var lastUsed: Date?
     /// The machine whose daemon holds the pane or tab; nil for this Mac's. Forks keep
-    /// ids, so choosing the row acts on this machine's object only (cmux#30755).
+    /// ids, so choosing the row acts on this machine's object only.
     public var machineID: String?
     /// The sidebar place (0 is the top) of the row's workspace, or of a group's first workspace;
     /// nil when the sidebar does not draw it.
@@ -105,7 +105,7 @@ public nonisolated struct PaletteNavigationEntry: Sendable, Hashable, Identifiab
     public var itemID: String {
         switch kind {
         case .group: "group:\(id)"
-        // Another machine's pane is qualified by it: forks share pane ids (cmux#30755).
+        // Another machine's pane is qualified by it: forks share pane ids.
         case .pane: machineID.map { "pane:\($0):\(id)" } ?? "pane:\(id)"
         case .tab: "tab:\(id)"
         }

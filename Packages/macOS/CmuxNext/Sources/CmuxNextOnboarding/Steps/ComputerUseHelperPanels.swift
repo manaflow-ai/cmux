@@ -52,7 +52,7 @@ final class ComputerUseHelperPanels {
 
     /// Whether a drag panel may show in this launch: never in a no-activate launch (an agent's
     /// screenshot or test run of a dev build, `CMUX_NEXT_NO_ACTIVATE=1`). The panel floats over every
-    /// app on every Space, so an agent's run would put it over the person's own work (cmux#65901).
+    /// app on every Space, so an agent's run would put it over the person's own work.
     nonisolated static func showsPanel(noActivate: Bool) -> Bool { !noActivate }
 
     /// A grant landed while System Settings was in front: the window comes back.

@@ -6,7 +6,7 @@ import CmuxNextCompat
 /// The liveness of a connection. A daemon that stops answering keeps its
 /// socket open (an owner stopped with SIGSTOP or wedged in its main loop;
 /// over a bridge, a lost server the overlay keeps for 10 minutes for a
-/// closed lid), so no EOF ever ends the connection (cx-jniyz.4). Every
+/// closed lid), so no EOF ever ends the connection. Every
 /// interval the connection asks the daemon `identify`; `misses` unanswered
 /// asks in a row mark the daemon not answering (``answering``), and the next
 /// answer clears it. The ask is a plain daemon request on a `DemandTimer`: it

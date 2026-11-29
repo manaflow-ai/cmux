@@ -1,4 +1,4 @@
-/// `workspaceColors.indicatorStyle` (#25653): how a workspace's color shows on its sidebar row.
+/// `workspaceColors.indicatorStyle`: how a workspace's color shows on its sidebar row.
 /// `dot` draws the color as the row's swatch before its name, `leftRail` (the default, as in
 /// classic) as a bar down the row's leading edge, in the row's leading inset so its title keeps the
 /// one left edge, `fill` as the whole row's background, so a colored workspace

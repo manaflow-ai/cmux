@@ -80,7 +80,7 @@ enum AgentShareStrings {
         }
     }
 
-    /// The owner's consent sheet for a link a run they did not start asks for (#30263).
+    /// The owner's consent sheet for a link a run they did not start asks for.
     static func consentTitle(_ chat: String) -> String {
         String(format: String(localized: "agentShare.consent.title", defaultValue: "Share “%@” with a guest?", table: "AgentShare", bundle: .localizedModule), chat)
     }
@@ -152,7 +152,7 @@ enum AgentShareStrings {
         String(localized: "agentShare.invite.alreadyInvited", defaultValue: "They’re already invited with the other access. Remove them first, then invite them again.", table: "AgentShare", bundle: .localizedModule)
     }
 
-    /// The owner's consent sheet for an invite a run they did not start asks for (#30263).
+    /// The owner's consent sheet for an invite a run they did not start asks for.
     static func inviteConsentTitle(_ account: String, chat: String) -> String {
         String(format: String(localized: "agentShare.invite.consent.title", defaultValue: "Invite %1$@ to “%2$@”?", table: "AgentShare", bundle: .localizedModule), account, chat)
     }

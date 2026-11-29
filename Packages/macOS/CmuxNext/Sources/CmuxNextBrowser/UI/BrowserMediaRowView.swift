@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 
-/// One tab's card in the media hub menu (Edge's Now Playing, cx-6qwm.2):
+/// One tab's card in the media hub menu (Edge's Now Playing):
 /// artwork, title, artist and site, then Previous, Play or Pause, Next,
 /// Mute and, for a video, Picture in Picture. A control runs `onCommand` and keeps the menu open (the row flips
 /// its own Play/Pause and Mute at once; the page's next report confirms

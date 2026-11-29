@@ -5,7 +5,7 @@ import QuartzCore
 
 /// Unread badge: a count in a quiet small-radius rectangle as tall as the
 /// status glyph (tabular digits, no hairline), or a round dot, drawn
-/// in the Debug Settings look (`NotificationBadgeLook`, cx-epgo). Every look
+/// in the Debug Settings look (`NotificationBadgeLook`). Every look
 /// keeps the same frame, so a switch repaints without moving the row.
 final class UnreadBadgeView: NSView {
     private(set) var state: UnreadState = .none

@@ -36,7 +36,7 @@ final class ThemeCatalog: SettingsPaletteThemes {
         }
     }
 
-    /// Lists and reads the themes again (a theme file saved or imported, cx-wqn5.1); returns once
+    /// Lists and reads the themes again (a theme file saved or imported); returns once
     /// the names and colors include it.
     func reload() async {
         // Each reload runs after the one before it, so an older list never lands last.

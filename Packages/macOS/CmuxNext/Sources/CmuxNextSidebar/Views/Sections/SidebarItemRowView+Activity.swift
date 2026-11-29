@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextDesign
 
-// A workspace item's status in the shared indicator (`StatusIndicatorView`, cx-ag5.2): trailing
+// A workspace item's status in the shared indicator (`StatusIndicatorView`): trailing
 // before the badge on a row, as a workspace row draws it; on the glyph's bottom trailing corner
 // on an icon or a tile, opposite the unread dot.
 extension SidebarItemRowView {

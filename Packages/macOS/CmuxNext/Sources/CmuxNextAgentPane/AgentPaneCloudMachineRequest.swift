@@ -21,7 +21,7 @@ public import Foundation
 /// - `cloudMachine.attach {id}` -> `{}`: resume a paused chat machine without opening a workspace;
 ///   the App reads the machine again first, and one that turned live is attached, not resumed.
 /// - `cloudMachine.pause {id}` -> `{}`: Pause Machine, for a running machine only (the chat menu
-///   of a chat on that machine, cmuxterm-hq#4755).
+///   of a chat on that machine).
 /// - `cloudMachine.delete {id}` -> `{}`: Delete Machine… in the chat menu: the App's Kill Machine,
 ///   which asks the person first (its confirmation sheet) and deletes only on their answer.
 /// - `cloudMachine.prewarm {id}` -> `{}`: a passive typing hint; wakes a loaded paused machine

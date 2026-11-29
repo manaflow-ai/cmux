@@ -56,7 +56,7 @@ public struct AgentSessionShareListRequest: DaemonRequest {
 
 /// `agent-session-share-room`: the room new links go to and the cmux API whose install token it takes
 /// (cmux-tui `platform::share_owner_api`). The owner token for a create comes from that API, so a room
-/// never gets another environment's token (cmux#31372).
+/// never gets another environment's token.
 public struct AgentSessionShareRoomRequest: DaemonRequest {
     public typealias Response = AgentSessionShareRoom
     public static let command = "agent-session-share-room"

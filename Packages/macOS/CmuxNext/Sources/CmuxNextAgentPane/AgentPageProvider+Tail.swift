@@ -6,7 +6,7 @@ extension AgentPageProvider {
     static func tail(_ method: String, params: JSONValue, op: String, host: (any AgentPaneHostProviding)?, pageGeneration: UInt64? = nil) async throws -> JSONValue {
         guard case .object(let body) = params, case .string(let session)? = body["sessionId"], !session.isEmpty
         else { throw PageError.invalidParams(op) }
-        // Never through Foundation: the tail is the chat's whole last read (cmuxterm-hq#19028).
+        // Never through Foundation: the tail is the chat's whole last read.
         return try answered(await AgentPaneTailCache.answer(to: method, params: params, host: host, pageGeneration: pageGeneration))
     }
 

@@ -46,7 +46,7 @@ package struct WindowSnapshotRenderer {
     /// is only the fallback (no window server image, a host without a lit
     /// display): it leaves out WebKit's remote content, so each page's own
     /// image is painted there, and it drops Liquid Glass with the views
-    /// around it (a sidebar holding a glass card came out empty, cx-ddjj).
+    /// around it (a sidebar holding a glass card came out empty).
     /// Without the Screen Recording grant both leave out Chromium's page
     /// (its GPU process draws into the page's child window), so Chromium's
     /// own image (`Page.captureScreenshot`, `BrowserTab.snapshot`) is

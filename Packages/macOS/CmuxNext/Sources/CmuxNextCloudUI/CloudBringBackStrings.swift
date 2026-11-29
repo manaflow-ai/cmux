@@ -23,7 +23,7 @@ public struct CloudBringBackStrings {
                               defaultValue: "These files changed both here and on Cloud, so nothing came back: %@. Settle them, then Retry.",
                               table: "Cloud", bundle: .localizedModule), ListFormatter.localizedString(byJoining: paths))
     }
-    /// The machine's cmux-tui is too old to give the chat back (`machine_outdated`, cx-rppd.13).
+    /// The machine's cmux-tui is too old to give the chat back (`machine_outdated`).
     public static func outdatedMachine(_ machine: String) -> String {
         String(format: String(localized: "cloud.bringBack.outdatedMachine",
                               defaultValue: "%@ runs an older cmux that can't give this chat back yet. Update the machine to bring it back.",
@@ -60,7 +60,7 @@ public struct CloudBringBackStrings {
                table: "Cloud", bundle: .localizedModule)
     }
     /// The toast action after a policy or mode refusal: narrow the chat on Cloud to an asking policy
-    /// and mode, then bring it back (cx-rppd.10).
+    /// and mode, then bring it back.
     public static var askFirst: String {
         String(localized: "cloud.bringBack.askFirst", defaultValue: "Ask first, then bring back", table: "Cloud", bundle: .localizedModule)
     }

@@ -115,7 +115,7 @@ public final class WorkspaceModel: Identifiable {
 
     /// True for the daemon's numbered default, `workspace-N`. Never renamed (name revision 0), it is
     /// no one's choice whatever source the daemon recorded: Cmd-N sends the `workspace-N` it already
-    /// shows with its create, and daemons recorded that requested name as the user's (#26680).
+    /// shows with its create, and daemons recorded that requested name as the user's.
     /// Exact, untrimmed, like the daemon's `is_default_workspace_name`: a `workspace-N` padded with
     /// spaces is a person's text, and the daemon refuses an automatic rename over it.
     public nonisolated static func isNumberedDefaultName(_ name: String) -> Bool {
@@ -126,7 +126,7 @@ public final class WorkspaceModel: Identifiable {
 
     /// Whether the sidebar row draws an unread mark (cmux-layout-reducer `sidebar_face.rs` `unread`): an unread
     /// tab, marked unread by hand, or a tab marked unread or asking for the person. The workspace row menu and
-    /// Toggle Unread (Option-Command-U) offer Mark as Read by it, else Mark as Unread (#44931).
+    /// Toggle Unread (Option-Command-U) offer Mark as Read by it, else Mark as Unread.
     public var showsUnreadDot: Bool {
         unreadCount > 0 || markedUnread || screens.contains { $0.panes.contains { $0.tabs.contains { $0.markedUnread || $0.attention != nil } } }
     }

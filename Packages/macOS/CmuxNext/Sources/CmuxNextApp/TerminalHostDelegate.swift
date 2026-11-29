@@ -70,7 +70,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
     }
 
     /// Ghostty asks from inside its mouse-release handler with the
-    /// terminal's renderer lock held (cx-7xss), so the open runs after the
+    /// terminal's renderer lock held, so the open runs after the
     /// click returns: a browser tab or an app launch never stalls the
     /// terminal's output and drawing.
     func terminalSession(_ session: TerminalSession, open url: URL) -> Bool {
@@ -80,7 +80,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
         return true
     }
 
-    /// Cmd-click on a link Ghostty found in the output (cx-do47): a URL, or a path as printed
+    /// Cmd-click on a link Ghostty found in the output: a URL, or a path as printed
     /// (``TerminalLinkResolver``). The path check reads the disk, off the main thread, after the
     /// click returns. A Markdown file opens the Markdown page, an image or PDF the preview, other
     /// files the code editor page and a folder Finder; a path that exists nowhere opens nothing.
@@ -150,7 +150,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
         session.model.workingDirectory ?? services.flatMap { services in target(of: session, in: services).flatMap { services.cache.tabModel($0.id)?.cwd } }
     }
 
-    /// The Cmd-hover underline goes only to links that open (cx-do47.1): a URL, a web host,
+    /// The Cmd-hover underline goes only to links that open: a URL, a web host,
     /// or a path that names a file or folder (``TerminalLinkResolver``, the click's own rule).
     func terminalSessionLinkCheck(_ session: TerminalSession) -> TerminalLinkCheck? {
         let start = services.flatMap { services in target(of: session, in: services).flatMap { services.cache.tabModel($0.id)?.cwd } }
@@ -196,7 +196,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
         LinkRouter.shared.open(url, otherTarget: request.other, explicit: request.option, source: request.tab?.id)
     }
 
-    /// Every surface's links go through ``LinkRouter`` (cx-ir3z4), wired here once: a Chief
+    /// Every surface's links go through ``LinkRouter``, wired here once: a Chief
     /// subagent's link runs `link.open`; a cmux link opens a browser tab on the default engine
     /// where ``LinkOpener`` places it (the pane right of the clicked tab's pane, or a new split). With no window it waits for one, never the system, which may be cmux
     /// itself as the default browser (a loop).

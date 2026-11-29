@@ -29,7 +29,7 @@ public nonisolated struct AgentPanePullRequestAnswer: Equatable, Sendable {
 }
 
 /// The pull request of a chat folder's branch, as the chat header's chip shows it (cx-tcwj, Codex
-/// desktop's PR chip): read from `gh pr view --json` ``fields``. The chip's popover (cx-ncc.77.1)
+/// desktop's PR chip): read from `gh pr view --json` ``fields``. The chip's popover
 /// shows the title, the review decision and each check; a pull request link's hover card
 /// (`pr.inspect`) also shows its author.
 public nonisolated struct AgentPanePullRequest: Equatable, Sendable {
@@ -116,7 +116,7 @@ public nonisolated struct AgentPanePullRequest: Equatable, Sendable {
     /// Each check, failed first, then running, then passed, at most ``maximumChecks``.
     public var checkList: [Check]
     /// When it was opened, last touched and merged, as GitHub's ISO 8601 text; empty when unknown
-    /// or not merged. Agent PR cycle time runs between opened and merged (hq#1920).
+    /// or not merged. Agent PR cycle time runs between opened and merged.
     public var createdAt: String
     public var updatedAt: String
     public var mergedAt: String

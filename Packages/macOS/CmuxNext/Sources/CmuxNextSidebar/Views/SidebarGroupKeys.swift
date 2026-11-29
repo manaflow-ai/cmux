@@ -1,6 +1,6 @@
 import AppKit
 
-/// Keyboard on group headers (cx-qno.17). Up/Down walk every visible stop:
+/// Keyboard on group headers. Up/Down walk every visible stop:
 /// group headers, disclosure rows and workspace rows in drawn order (a collapsed group is its
 /// header alone). A header takes keyboard focus, never the selection
 /// (SIDEBAR-SELECTION-ONE-MODEL); a workspace stop selects and activates it.
@@ -60,7 +60,7 @@ import AppKit
                 return false
             }
             let next = index + (event.specialKey == .upArrow ? -1 : 1)
-            // Past the first or last stop, focus moves on to the items around the list (cx-qno.10).
+            // Past the first or last stop, focus moves on to the items around the list.
             if stops.indices.contains(next) {
                 focus(stops[next])
             } else if SidebarArrowWalk.leave(list, up: next < 0) {

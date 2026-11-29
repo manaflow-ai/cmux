@@ -28,7 +28,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     /// color code from its ANSI palette (syntax-theme.ts), as the agent chat and Ghostty do. Its
     /// `fontFamily` is the terminal's face, which pages that show code draw it in (appearance.ts).
     public let terminal: Terminal
-    /// `static` or `animated` (cx-sya4n): `data-status-indicators` on `<html>`, under which a
+    /// `static` or `animated`: `data-status-indicators` on `<html>`, under which a
     /// page's stylesheets stop their status loops. Static under Reduce Motion or
     /// `appearance.statusIndicator.animation: "static"` (`StatusIndicatorConfig.isStatic`).
     public let statusIndicators: String
@@ -164,7 +164,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             // Reading pages (the Markdown viewer): clear over a picture (Window Glass's included),
             // which covers what is behind the window, so they show the App Theme's one veil like the
             // terminals; else the page color made opaque, so desktop text never reads through a
-            // document (#30818).
+            // document.
             "--cmux-reading-background": Self.css(WindowBackdrop.current(tokens, reduceTransparency: reduceTransparency).hidesWhatIsBehind
                 ? tokens.surfaceBackground.withAlpha(0) : tokens.surfaceBackground.withAlpha(1)),
             "--cmux-elevated-background": Self.css(tokens.elevatedBackground),

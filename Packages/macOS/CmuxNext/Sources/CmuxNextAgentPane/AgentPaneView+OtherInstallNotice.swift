@@ -1,6 +1,6 @@
 import AppKit
 
-/// One line above the composer while it runs on another cmux install's acpmux (cx-fcaq) and the
+/// One line above the composer while it runs on another cmux install's acpmux and the
 /// chat has a request waiting for an answer: that daemon never takes this app's person key, so an
 /// allow from this pane is refused there, and the pane says where to approve instead of letting an
 /// allow do nothing. With nothing to approve (a chat that allows everything, or no request yet) the

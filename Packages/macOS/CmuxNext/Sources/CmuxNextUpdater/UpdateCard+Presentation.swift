@@ -13,7 +13,7 @@ nonisolated public struct UpdateCardPresentation: Equatable, Sendable {
     public var actions: [UpdateCardAction] = []
     /// The control on the card's right, vertically centred (a running download's cancel), or nil.
     public var trailing: UpdateCardAction?
-    /// Changelog lines under the detail (a found update; cx-lntk).
+    /// Changelog lines under the detail (a found update).
     public var lines: [String] = []
     public var dismissible = true
     /// Hides itself after this long (up to date); nil waits for the user.

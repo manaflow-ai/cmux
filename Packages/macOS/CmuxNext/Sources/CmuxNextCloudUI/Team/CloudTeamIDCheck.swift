@@ -2,7 +2,7 @@ import CmuxNextActions
 
 /// Remembers which Cloud ids TeamDO takes (`DeepLink.isCloudVM`, `isCloudSessionID`). Each check is a JSON round trip
 /// through the Rust FFI, and ``CloudTeamPublisher/inputs()`` checks every Cloud chat's ids on the main thread on each
-/// change: 2.9 s main-thread hang (cmuxterm-hq#40718). The answer is a pure function of the id, so the publisher keeps
+/// change: 2.9 s main-thread hang. The answer is a pure function of the id, so the publisher keeps
 /// it here, owned by the publisher instead of a process-wide cache. Bounded: past the limit it starts over.
 struct CloudTeamIDCheck {
     private var vms: [String: Bool] = [:]

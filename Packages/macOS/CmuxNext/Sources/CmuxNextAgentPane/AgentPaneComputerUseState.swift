@@ -17,7 +17,7 @@ public nonisolated enum AgentPaneComputerUseState: String, Sendable, Equatable {
     /// Off, missing a grant or failed: Set Up Computer Use fixes it (its page has Restart).
     case needsSetup = "needs_setup"
     /// This build has no cmux Remote, or its cmux Remote answers in another version's shape: no setup
-    /// can fix it, only another build (#48541).
+    /// can fix it, only another build.
     case unavailable
     /// The organization turned computer use off: no setup can help.
     case disabled

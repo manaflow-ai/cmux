@@ -1,5 +1,5 @@
 /// `appearance.themeFileExceptions` in cmux-next.json: the look keys the person changed in Settings
-/// while the active theme file sets them (#44894). The theme file applies over cmux-next.json except
+/// while the active theme file sets them. The theme file applies over cmux-next.json except
 /// at these keys, where the person's own value applies, so a Settings change never saves and then
 /// shows the file's value instead. Resetting such a row drops its key (the file's value returns), and
 /// choosing another theme file (or none) clears the list: a new look applies whole.

@@ -9,7 +9,7 @@ import Foundation
 /// upstream when needed; that mutation never force-pushes and reports actionable remote errors.
 /// It needs a real click or key in the pane, a chat on this
 /// Mac and `cwd` inside the pane's folders; gh never prompts, and each step has a deadline. A
-/// worktree chat's branch targets the branch it was made from (cx-lyqio.6), not the default.
+/// worktree chat's branch targets the branch it was made from, not the default.
 public nonisolated struct AgentPaneGitPullRequest: Equatable, Sendable {
     /// The chat's folder, absolute.
     public let cwd: String

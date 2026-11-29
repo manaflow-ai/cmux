@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDesign
 import QuartzCore
 
-/// The agents acting in a workspace (cx-gg84): one round dot per agent in its
+/// The agents acting in a workspace: one round dot per agent in its
 /// presence color (`AgentPresenceColor`), up to `maxDots`, then a `+n` count.
 /// The tooltip lists each agent and what it touches.
 final class PresenceDotsView: NSView {

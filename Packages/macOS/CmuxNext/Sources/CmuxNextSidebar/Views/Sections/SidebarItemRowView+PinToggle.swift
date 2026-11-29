@@ -12,7 +12,7 @@ extension SidebarItemRowView {
 
     /// The pin's square in the row's coordinates; nil without a pin (tests): Home's glyph square (`SidebarStyle.pinGlyphSide`).
     var pinSquareFrame: CGRect? { pin.isHidden || pin.image == nil ? nil : pin.frame }
-    /// The leading pin's view (tests: it and every view over it must be shown, #63247).
+    /// The leading pin's view (tests: it and every view over it must be shown).
     var pinSquareView: NSView { pin }
 
     /// A drawn pin of a workspace the row can unpin is its own Unpin: a press on it unpins, and under the pointer it

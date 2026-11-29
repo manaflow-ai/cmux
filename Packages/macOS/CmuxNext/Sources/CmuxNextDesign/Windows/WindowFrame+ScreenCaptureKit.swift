@@ -26,7 +26,7 @@ public nonisolated enum WindowFrameCapture: String, Sendable {
 /// `above` without the Screen Recording grant (a fleet step's app answers to the build worker, which has none, and
 /// macOS keeps SIP on) reads ScreenCaptureKit's current-process content (macOS 14.4+, no grant): the display showing
 /// only this app's windows, cut to `above`, every frame the window server composites. The window list there leaves
-/// the Chromium page out of every frame, so a strip over a chat measured a blank pane (cmuxterm-hq#6338). With the
+/// the Chromium page out of every frame, so a strip over a chat measured a blank pane. With the
 /// grant, with `capture: "window_list"`, or when ScreenCaptureKit fails (`capture_error`), the window list as before.
 ///
 /// ScreenCaptureKit takes a moment to give its first frame: ``waitForLead()`` waits for it as well as the `lead`, and

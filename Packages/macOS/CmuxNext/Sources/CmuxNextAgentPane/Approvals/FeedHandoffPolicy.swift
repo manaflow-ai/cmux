@@ -13,7 +13,7 @@ public import Foundation
 /// own title and body (its agent's `detail`, while the daemon keeps it and
 /// `feed.agentPermissionPrompts` is on), scrubbed of
 /// known secret shapes; title mode drops the body. An incognito window's item never leaves (leo-workspace
-/// design/spaces.md "Incognito"; #31210): handing it off is what puts it in
+/// design/spaces.md "Incognito"): handing it off is what puts it in
 /// the Feed and pushes it to the iPhone. So an item leaves only once the
 /// workspace or terminal it names is known to be a normal window's
 /// (`normalWindows`).

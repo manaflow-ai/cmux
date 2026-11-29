@@ -3,7 +3,7 @@ import AppKit
 import CmuxNextSettings
 import CmuxNextSidebar
 
-/// `debug.view_key` {view, key, modifiers?, window?} (DEBUG builds, cx-tupd):
+/// `debug.view_key` {view, key, modifiers?, window?} (DEBUG builds):
 /// makes the named view its window's first responder, then sends a real
 /// key-down and key-up for `key` (names as `debug.key`: left, down, tab,
 /// return, space, a typed character) the way a keyboard does: the key-down
@@ -29,7 +29,7 @@ enum DebugViewKey {
     /// Named key views. Another view joins with ``register(_:_:)``.
     private static var views: [String: Resolver] = [
         "sidebar.list": { $0.sidebar.container.sidebarView.debugKeyView },
-        // Whatever in the sidebar has keyboard focus now, so presses walk on from it (cx-qno.10).
+        // Whatever in the sidebar has keyboard focus now, so presses walk on from it.
         "sidebar.focus": { controller in
             let sidebar = controller.sidebar.container.sidebarView
             guard let view = controller.window?.firstResponder as? NSView, view.isDescendant(of: sidebar) else { return sidebar.debugKeyView }

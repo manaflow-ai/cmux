@@ -73,7 +73,7 @@ public nonisolated struct HostPressureTunables {
         help: "The top-row indicator's design version: a gauge (a triangle at critical; the default), a triangle at both levels, or the gauge with the load against its limit (9.6 / 12).",
         default: .gauge, code: "HostPressureTunables.style")
 
-    /// The critical banner, a new dev surface: off by default (cmux#22662), and inert while off.
+    /// The critical banner, a new dev surface: off by default, and inert while off.
     public static let banner = Tunable<Bool>.toggle(
         "hostPressure.banner", section, "Critical banner",
         help: "Off by default. With the indicator on, at critical a banner names acpmux's reasons and offers Show Details. Off: the indicator only.",

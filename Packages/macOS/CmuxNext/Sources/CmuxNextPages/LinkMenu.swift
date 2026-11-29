@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxNextSettings
 import UniformTypeIdentifiers
 
-/// One row of a link's or a path's context menu (cx-ir3z4): plain data, so the debug socket
+/// One row of a link's or a path's context menu: plain data, so the debug socket
 /// reads the same rows a right-click draws (``LinkMenu/items(_:)``).
 public struct LinkMenuRow: Sendable, Equatable {
     public enum Kind: String, Sendable {

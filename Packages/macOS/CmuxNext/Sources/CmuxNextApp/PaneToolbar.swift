@@ -35,7 +35,7 @@ final class PaneToolbar: PaneControlsRefreshing {
         /// The strip selects a tab the store no longer lists (a provisional tab the store's tab
         /// just replaced): the selection follows on the strip's next apply, so the bar keeps what
         /// it shows. Hiding the pins for that frame gave their width to the strip, which laid out
-        /// every tab again at once (10 tabs, cx-codh2).
+        /// every tab again at once (10 tabs).
         var behind = false
         var nativeOwnerID: ObjectIdentifier?
         var nativeItems: [PaneTabRowTool] = []
@@ -67,7 +67,7 @@ final class PaneToolbar: PaneControlsRefreshing {
         view.onPerform = { [weak self] id in self?.perform(ActionID(rawValue: id)) }
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // Each handle here is Sendable and stops from any thread: a release off main cleans up too.
     nonisolated deinit {
         observation?.cancel()
@@ -179,7 +179,7 @@ final class PaneToolbar: PaneControlsRefreshing {
     /// Exit Zoom button, so the pane shows one zoom mark, never two.
     func shownButtons() -> [ActionID] { zoomed ? shownPins().filter { $0 != Self.zoom } : shownPins() }
 
-    /// A pinned action's button: the New Tab page's tool symbols (cx-kk7lm), a zoomed pane's lit zoom.
+    /// A pinned action's button: the New Tab page's tool symbols, a zoomed pane's lit zoom.
     private func item(_ id: ActionID) -> PaneToolbarItem? {
         guard let registry = registry(), let descriptor = registry.descriptor(for: id) else { return nil }
         let title = descriptor.title.hasSuffix("…") ? String(descriptor.title.dropLast()) : descriptor.title

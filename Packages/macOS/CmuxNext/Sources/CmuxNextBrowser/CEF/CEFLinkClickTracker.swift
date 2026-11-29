@@ -51,7 +51,7 @@ final class CEFLinkClickTracker {
     /// Only those does a page's own health listener answer (`pageHealth.ts` counts keydown and
     /// pointerdown), so only those may App health time as input the page has to handle: a release,
     /// a menu's choice, a VoiceOver press or a key the host kept would leave a resting page silent,
-    /// and 10 s later health reloaded the page the person was using (#66860).
+    /// and 10 s later health reloaded the page the person was using.
     var onGesture: (_ browser: Int32, _ press: Bool) -> Void = { _, _ in }
     /// SECURITY: whether an input event is the person's own (the app's strict HID-system check, `PersonInputCheck`,
     /// set by the app). A click or key another process posts (a computer-use agent, a script) is not; with none set,
@@ -124,7 +124,7 @@ final class CEFLinkClickTracker {
         // reaches it (``recordKey(on:delivered:byPerson:)``, after this monitor). The key window's
         // middle is not it: in a split window the middle is another pane's page, which then got
         // the person's typing as its own input and, never seeing it, was reloaded by App health
-        // (#66860). Until the runtime tells a page, the key is outside every page.
+        //. Until the runtime tells a page, the key is outside every page.
         guard event.type != .keyDown, let window = event.window else { return recordInputOutsidePages() }
         let point = window.convertPoint(toScreen: event.locationInWindow)
         guard let browser = CEFLinkClicks.browser(clickedIn: ObjectIdentifier(window), parent: window.parent.map(ObjectIdentifier.init),

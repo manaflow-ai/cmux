@@ -1,6 +1,6 @@
 public import CmuxNextDaemon
 
-/// When a personal workspace group ends (cx-rcby), over the home session's
+/// When a personal workspace group ends, over the home session's
 /// personal `groups` and `rows`. The home daemon keeps a group until a
 /// client deletes it, so the client that moves or closes workspaces owns the rule:
 /// - an unpinned group that loses its last live member is deleted (the

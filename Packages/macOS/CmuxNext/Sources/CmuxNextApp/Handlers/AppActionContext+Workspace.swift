@@ -67,7 +67,7 @@ extension AppActionContext {
     func copy(_ text: String) { registry.copyText(text) }
 
     /// Refuses at once when no app opens `url` (a LaunchServices database lookup); the open itself
-    /// runs off the main thread (cx-050n).
+    /// runs off the main thread.
     func open(_ url: URL) throws {
         if url.scheme == "http" || url.scheme == "https" { LinkRouter.shared.open(url); return }
         guard NSWorkspace.shared.urlForApplication(toOpen: url) != nil else {

@@ -106,7 +106,7 @@ extension AgentPaneRequest {
     }
 
     /// The chat folder a header action names: an absolute path, or one written from the home
-    /// folder (`~/code/cmux`, as acpmux may record it), expanded (cx-awk8). Else none.
+    /// folder (`~/code/cmux`, as acpmux may record it), expanded. Else none.
     private static func headerFolder(_ text: String) -> String? {
         guard !text.contains("\0") else { return nil }
         let path = text == "~" || text.hasPrefix("~/") ? NSHomeDirectory() + text.dropFirst() : text
@@ -443,7 +443,7 @@ extension AgentPaneRequest {
                 pick.started = started
                 self = .rememberNewTab(pick)
             } else if let cloud = params?["cloudStarted"] as? String, AgentPaneRememberedPick.isCloudPick(cloud) {
-                // The folder or repository of a Cloud chat the person started (Cloud's own default, cmux#53226).
+                // The folder or repository of a Cloud chat the person started (Cloud's own default).
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.cloudStarted = cloud
                 self = .rememberNewTab(pick)

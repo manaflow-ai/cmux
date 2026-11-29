@@ -139,7 +139,7 @@ final class GhosttyKeybindSync {
         claimsTask = Task { [weak self] in
             let texts = await GhosttyRuntime.configTexts(files)
             // At launch the probes wait for the first agent page to paint: about 20 ms of main
-            // thread that held up its navigation (cx-z9kz0).
+            // thread that held up its navigation.
             await LaunchImageHold.shared.clear()
             guard !Task.isCancelled, let router = self?.router else { return }
             // The keys cmux has defaults on, asked of the user's Ghostty config.

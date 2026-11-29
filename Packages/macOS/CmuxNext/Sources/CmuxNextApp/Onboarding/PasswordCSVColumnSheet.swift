@@ -3,7 +3,7 @@ import CmuxNextBrowserImport
 import CmuxNextDesign
 import Foundation
 
-/// The column sheet (cx-d0d.65): a password CSV whose header names no website
+/// The column sheet: a password CSV whose header names no website
 /// or password column that cmux knows. The person matches the website,
 /// username and password columns by the header's names; the sheet shows those
 /// names and the row count only, never a value (``PasswordCSVHeader`` refuses

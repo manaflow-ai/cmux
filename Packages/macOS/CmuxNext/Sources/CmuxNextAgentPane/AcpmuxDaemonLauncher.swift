@@ -109,7 +109,7 @@ nonisolated enum AcpmuxDaemonLauncher {
                                    adoption: AcpmuxAdoptionGate = .live,
                                    onSpawn: @Sendable (pid_t) -> Void) async throws -> Launched {
         // cmux NEXT's one-time adoption of its old acpmux home ends before a daemon of a home it may
-        // still change starts (cx-is1kf.9); a home it no longer changes starts at once (``AcpmuxAdoptionGate``).
+        // still change starts; a home it no longer changes starts at once (``AcpmuxAdoptionGate``).
         if adoption.mayChange(environment.home) { await adoption.untilEnded() }
         guard AcpmuxServerPeer.executableSignedByAppTeam(environment.executable) else {
             throw Failure.untrustedExecutable(environment.executable.path)
@@ -140,7 +140,7 @@ nonisolated enum AcpmuxDaemonLauncher {
                 Darwin.close(keyPipe[1])
                 throw Failure.spawnFailed(String(cString: strerror(errno)))
             }
-            // A new key for this unsigned daemon (one key per daemon instance, cx-fcaq).
+            // A new key for this unsigned daemon (one key per daemon instance).
             let keyLine = Array((AcpmuxPersonKey.spawnKey(for: environment.socketPath) + "\n").utf8)
             let written = keyLine.withUnsafeBytes { Darwin.write(keyPipe[1], $0.baseAddress, $0.count) }
             guard written == keyLine.count else { throw Failure.spawnFailed("unable to pass the person key") }
@@ -207,7 +207,7 @@ nonisolated enum AcpmuxDaemonLauncher {
         onSpawn(processIdentifier)
         // The shell exits as soon as it has put the daemon in the background (the daemon
         // goes to launchd). Reap it on every path out, or each launch leaves a zombie child
-        // in this process (cx-xqng).
+        // in this process.
         let ready: Result<Launched, any Error>
         do {
             ready = .success(try await readReadyLine(&outputPipe, environment: environment, deadline: deadline))
@@ -257,7 +257,7 @@ nonisolated enum AcpmuxDaemonLauncher {
     /// Collects the launch shell's exit status without blocking a thread while it runs.
     /// The shell exits as soon as it has put the daemon in the background, so the wait
     /// has no bound: a shell left unreaped stays a zombie child of this process for its
-    /// whole life (cx-xqng). The earlier version leaked it two ways: a non-blocking
+    /// whole life. The earlier version leaked it two ways: a non-blocking
     /// `waitpid` right after the exit event, which the kernel can post before the
     /// status is collectable, and a 5 s bound a busy machine can pass (hosted runs
     /// 37835676794, 37845131094, 37847351675: three launches, three zombies).

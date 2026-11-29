@@ -154,7 +154,7 @@ extension BrowserTab {
 
     /// Engines without Chromium password autofill have nothing to withhold.
     /// The favicon at `url` as this tab fetches it: the app's cookieless fetch, unless the
-    /// engine can fetch through the tab's own context (a Chromium tab, cx-d0d.8).
+    /// engine can fetch through the tab's own context (a Chromium tab).
     public func fetchFavicon(_ url: URL) async -> NSImage? {
         await BrowserFaviconLoader.shared.favicon(at: url, profile: profileID)
     }

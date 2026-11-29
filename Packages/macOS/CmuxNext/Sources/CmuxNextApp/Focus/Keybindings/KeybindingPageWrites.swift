@@ -18,8 +18,8 @@ import CmuxNextSettings
 /// What cmux.json cannot hold (a `when` clause, arguments, three or four
 /// keys, one of several keys of an action that are not its cmux.json
 /// alternates, an app's entry) and every keybindings.json entry is written to keybindings.json by the
-/// home daemon (`file`, cx-9ce.17); without it such a change is unsupported.
-/// A numbered family's row (`⌃1…9`, cx-w7uu): its digit on other modifiers
+/// home daemon (`file`); without it such a change is unsupported.
+/// A numbered family's row (`⌃1…9`): its digit on other modifiers
 /// moves all nine keys (cmux.json holds the family by its `1`); any other
 /// key rebinds that digit alone, in keybindings.json with its index.
 @MainActor

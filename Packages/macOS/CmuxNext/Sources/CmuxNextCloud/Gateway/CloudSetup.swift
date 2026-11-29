@@ -139,7 +139,7 @@ public final class CloudSetup {
         /// The organization's shared key for `family`, which the platform edge serves; nothing to send.
         case organization(family: String)
         /// The inference gateway of the team the machine is made in, in gateway mode and online, serves `family` (``gateway``): the machine's
-        /// agent reaches it through the edge, so nothing is sent (hq#15762).
+        /// agent reaches it through the edge, so nothing is sent.
         case gateway(family: String)
         /// The selected owner machine has its own Claude sign-in.
         case claudeMachineLogin
@@ -245,7 +245,7 @@ public final class CloudSetup {
     /// when unread. Read only when nothing else serves the chat, so a start that has a connection pays nothing for it.
     public var gateway: (@MainActor () async -> Set<String>?)?
     /// The last read behind ``gateway``: the team it asked and the CLI's error code when it could not be read. A refusal
-    /// carries it (``Refusal/gateway``), so a refused start says which team's gateway it read and why it counted none (hq#19758).
+    /// carries it (``Refusal/gateway``), so a refused start says which team's gateway it read and why it counted none.
     public var gatewayRead: GatewayRead?
 
     /// One `cmux inference gateway status --team` read (``CloudMoveCLI/inferenceGatewayStatus(team:held:)``).
@@ -265,8 +265,8 @@ public final class CloudSetup {
         }
 
         /// The gate's reads, each team once: the install team with the install token the app holds, so the CLI mints none
-        /// (hq#19758), then the person's own team through the CLI's own mint (#51322), a read the caller started beside the
-        /// token's bind wait (cmux#55519) and this cancels when it names the install team. `install` is the read a refusal
+        ///, then the person's own team through the CLI's own mint, a read the caller started beside the
+        /// token's bind wait and this cancels when it names the install team. `install` is the read a refusal
         /// carries (``noInstallToken`` with no token); each unread answer logs why.
         public static func serves(cli: CloudMoveCLI, install: (team: String, token: String)?, personal: (team: String, read: Task<GatewayRead, Never>)?, apiOrigin: URL) async -> (serves: Set<String>?, install: GatewayRead) {
             let log = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud") // the app's cloud log, where the gate's other lines go
@@ -504,7 +504,7 @@ public final class CloudSetup {
     /// A start on the organization's shared key for `family` reached a machine with no model route: the key is served
     /// only through the Cloud service's edge, which gives machines none now (cmux-platform#1489). For the rest of this
     /// run a start no longer chooses that key, so Set up Cloud waits for a connection of the person's own
-    /// (``waitUntilServed(family:)``) instead of starting again on the same key (cmux#45773).
+    /// (``waitUntilServed(family:)``) instead of starting again on the same key.
     public func organizationUnrouted(_ family: String) {
         unroutedOrganization.insert(family)
         connectionsChanged()

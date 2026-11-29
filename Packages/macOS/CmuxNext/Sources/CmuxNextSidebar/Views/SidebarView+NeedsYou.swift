@@ -28,7 +28,7 @@ extension SidebarView {
 
     /// The workspaces whose waiting session's one pending tool permission the App can answer: their
     /// tray items get Allow and Deny, and y and n while focused, for that request (its id) only. The App
-    /// reads them (cmuxterm-hq#7794).
+    /// reads them.
     public func showAnswerable(_ workspaces: [WorkspaceID: String]) {
         needsYouTray.setAnswerable(workspaces)
     }

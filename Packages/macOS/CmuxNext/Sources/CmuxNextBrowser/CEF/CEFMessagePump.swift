@@ -196,7 +196,7 @@ let cefScheduleCallback: CEFShimLibrary.ScheduleFn = { context, delayMillisecond
     }
 }
 
-/// Tab switch timeline marks (cx-asb1): each pump pass and CEF request with
+/// Tab switch timeline marks: each pump pass and CEF request with
 /// wall-clock ms. Debug level: nothing is formatted or written unless a
 /// `log stream --level debug` reads category "tab-switch".
 private let pumpLog = Logger(subsystem: "com.cmuxterm.app.next", category: "tab-switch")

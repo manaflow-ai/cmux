@@ -3,7 +3,7 @@ import Foundation
 @preconcurrency import Sparkle
 
 /// The changelog the update cards show for a found or staged update
-/// (cx-lntk): from the Sparkle appcast item (its description and date), a
+///: from the Sparkle appcast item (its description and date), a
 /// development build's probe, or the staged build's signed notes.
 extension UpdaterService {
     /// The found update's changelog: Sparkle's offered item, else (no

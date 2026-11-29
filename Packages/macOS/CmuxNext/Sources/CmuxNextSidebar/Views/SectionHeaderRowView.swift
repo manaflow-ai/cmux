@@ -30,7 +30,7 @@ final class SectionHeaderRowView: SidebarRowView {
     enum StatusTone { case success, attention, quiet, danger, working }
     private(set) var statusTone: StatusTone?
     private var collapsed = false
-    /// No workspaces: nothing to fold, so hover shows no chevron (cx-odqn).
+    /// No workspaces: nothing to fold, so hover shows no chevron.
     private var isEmpty = false
     /// The status part of the tooltip, and a Cloud machine's cost, kept so a
     /// hover rewrites the running time and estimate as of that moment.
@@ -281,7 +281,7 @@ final class SectionHeaderRowView: SidebarRowView {
         spinner.isHidden = !working
         spinner.spin(working)
         CATransaction.commit()
-        // A click folds the section: hover shows the row's hover fill, like a workspace row (cx-qno.17).
+        // A click folds the section: hover shows the row's hover fill, like a workspace row.
         performWithTheme { paintFill(isHovered ? Palette.hoverFill : nil) }
     }
 

@@ -2,7 +2,7 @@ import CmuxEgress
 import CryptoKit
 public import Foundation
 
-/// Full images of the art that does not ship in the app (cx-t2x.7): fetched once from
+/// Full images of the art that does not ship in the app: fetched once from
 /// files.cmux.com by the SHA-256 the manifest records, kept in the backgrounds folder only when
 /// the bytes match it, and read from there afterwards.
 public actor BackdropArtDownloads {

@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDesign
 
 /// Allow and Deny for a sidebar row whose chat's one pending tool permission the App can answer (the
-/// Needs You tray, a Priority row; cmuxterm-hq#7794): Allow on a quiet resting fill, Deny quieter
+/// Needs You tray, a Priority row): Allow on a quiet resting fill, Deny quieter
 /// still, each with the key that presses it while the row has the focus (Y, N; ``SidebarAnswerKey``),
 /// as the agent pane's permission card shows its keys. The App answers; the row only asks.
 final class SidebarAnswerButtons: NSView {

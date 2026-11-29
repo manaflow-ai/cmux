@@ -1,6 +1,6 @@
 import Foundation
 
-/// The palette's user aliases, pins and search memory in cmux.json (cx-9ce.43):
+/// The palette's user aliases, pins and search memory in cmux.json:
 ///
 /// ```jsonc
 /// "palette": {

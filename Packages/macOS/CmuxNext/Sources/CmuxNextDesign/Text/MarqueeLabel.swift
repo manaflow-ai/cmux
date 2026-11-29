@@ -41,7 +41,7 @@ public final class MarqueeLabel: NSView {
     public var leadingPadding: CGFloat = 0 { didSet { if oldValue != leadingPadding { needsLayout = true } } }
     public var fadeWidth: CGFloat = Metrics.space6 { didSet { if oldValue != fadeWidth { needsLayout = true } } }
     /// Trailing points that something draws over (a sidebar row's hover
-    /// actions, cx-qno.22): the title stays where it is, fades out before
+    /// actions): the title stays where it is, fades out before
     /// them, and its marquee ends there. The frame never changes.
     public var trailingOcclusion: CGFloat = 0 { didSet { if oldValue != trailingOcclusion { needsLayout = true } } }
     /// The next layout fades the title's end to a new `trailingOcclusion`

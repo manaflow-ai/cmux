@@ -21,7 +21,7 @@ public nonisolated enum DropZoneGeometry {
             .target(inContent: point, screen: screen, previous: previous)
     }
 
-    /// bonsplit's shared edge (#22287): a terminal tab dragged out of
+    /// bonsplit's shared edge: a terminal tab dragged out of
     /// `source` onto the band of the pane beside it that faces `source`
     /// joins that pane instead of splitting it; the pane's outer edge still
     /// splits. Only left and right, as in bonsplit. `frames` are the panes

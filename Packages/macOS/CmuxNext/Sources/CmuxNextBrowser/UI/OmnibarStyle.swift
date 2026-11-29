@@ -5,7 +5,7 @@ import CmuxNextIcons
 /// Omnibar and toolbar geometry and colors. The bar, its text, the toolbar
 /// buttons and their icons follow density and `browser.omnibar.height` /
 /// `fontSize` (`OmnibarMetrics`; issue 28734): Standard keeps the 28 pt bar
-/// with 14 pt text (chief 2026-10-15, cx-d0d.102), Comfortable is Chrome's
+/// with 14 pt text (chief 2026-10-15), Comfortable is Chrome's
 /// roomier 34 pt bar. Spacing,
 /// spacing and hover shapes are Helium's (Lawrence 2026-10-20: "match Helium
 /// not Chrome"; imputnet/helium `layout-constants.patch`, `toolbar.patch`;
@@ -129,7 +129,7 @@ enum OmnibarStyle {
 
     // MARK: On the window's pixels
 
-    /// `value` on a `scale` display's pixel grid. A density's sizes are half points (Default times one factor, #44449),
+    /// `value` on a `scale` display's pixel grid. A density's sizes are half points (Default times one factor),
     /// and a 1x display cannot draw half a point: AppKit then snapped each frame on its own, so Spacious's 37.5 pt
     /// reload button drew 38 x 37 and the 2.5 pt gaps between the toolbar buttons came out 2 and 3 pt. Snapped here
     /// once, every button, gap and bar agrees: whole points at 1x, the density's own half points at 2x.

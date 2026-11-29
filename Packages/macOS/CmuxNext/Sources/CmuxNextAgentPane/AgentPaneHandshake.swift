@@ -41,7 +41,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// Set for a tab opened as the new tab page; the page shows it until
     /// the tab becomes a chat, a terminal or a browser.
     public var newTab: AgentPaneNewTab?
-    /// A new chat's working directory, sent with `session/new` (#16620).
+    /// A new chat's working directory, sent with `session/new`.
     /// Pages that predate it ignore it, so the version stays the same.
     public var cwd: String?
     /// Text a new chat's composer starts with. Shown, never sent by itself.
@@ -56,7 +56,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// ticket (`_meta.cmuxGesture`), as a prompt held for the trust answer. Nil for a prompt the
     /// CLI, MCP or a script seeded: the relay refuses it and it waits in the composer.
     public var promptTicket: PromptTicket?
-    /// True for a chat opened for its workspace (Cmd-I's chat dock, cx-ihyx2): the page adds the
+    /// True for a chat opened for its workspace (Cmd-I's chat dock): the page adds the
     /// workspace context to the chat's first prompt (`_meta.acpmux.context`), hidden from the
     /// transcript. Pages that predate it send the prompt without it.
     public var workspaceContext: Bool?
@@ -100,17 +100,17 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// AGENT-CWD-FOR-FOLDERLESS-WORKSPACE). Pages that predate it ignore it.
     public var chooseFolder: Bool?
     /// Which rule gave a new chat's folder (`cwd`): `seed`, `chosen`, `workspace` or `agent_home`,
-    /// the store's answer (`workspace.agent_start.get`, cx-9aps). The page shows it; pages that
+    /// the store's answer (`workspace.agent_start.get`). The page shows it; pages that
     /// predate it ignore it.
     public var startKind: String?
-    /// A chat that opened without its folder (cx-nn3e.1): the page explains it above the composer
+    /// A chat that opened without its folder: the page explains it above the composer
     /// and offers Choose Folder (`chat.folder.choose`). Pages that predate it ignore it.
     public var folderNeeded: FolderNeeded?
 
     public nonisolated struct FolderNeeded: Codable, Sendable, Equatable {
         public var reason: String
     }
-    /// True for a page opened by Integrate a Harness… (cx-uj5g8): it shows its Harnesses page.
+    /// True for a page opened by Integrate a Harness…: it shows its Harnesses page.
     /// Handed out once. Pages that predate it ignore it.
     public var harnesses: Bool?
     /// True for a page New Cloud Chat opened (`AgentPaneSeed.picksCloud`): it picks Cloud for its
@@ -124,7 +124,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// The Cloud start this pane's earlier page sent, still running or ended unseen (``AgentPaneCloudStartResume``): a
     /// page built again shows it, never an empty New Tab. Pages that predate it ignore it.
     public var cloudStartResume: AgentPaneCloudStartResume?
-    /// The past turns of the device-wide chat a new chat opened for (cx-khns1): the page shows
+    /// The past turns of the device-wide chat a new chat opened for: the page shows
     /// them read-only until the chat has a session. Pages that predate it ignore it.
     public var pastTurns: [AgentPanePastTurn]?
     /// Provider VM ID resolved by the native tab host, never a daemon registry UUID.
@@ -154,7 +154,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// What a hidden chat's released page held that acpmux does not (``AgentPaneWakeState``): the
     /// page built when it shows again puts it back. Handed out once. Pages that predate it ignore it.
     public var wake: AgentPaneWakeState?
-    /// This app answers `sandbox.state` (``AgentPaneSandboxRuns``, hq#3367): the page reads the tab's
+    /// This app answers `sandbox.state` (``AgentPaneSandboxRuns``): the page reads the tab's
     /// Sandboxed send only when it is set. Pages that predate it ignore it.
     public var sandboxState: Bool? = true
     /// The tab the page is (``AgentPaneModel/tabKey``): the page keeps its Session Info by it, so two

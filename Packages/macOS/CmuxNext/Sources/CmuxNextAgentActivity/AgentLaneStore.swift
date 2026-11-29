@@ -1,7 +1,7 @@
 public import Foundation
 public import Observation
 
-/// Every acpmux session's lane (cx-v9k2f): this Mac's and the acpmux peers' it mirrors, from the
+/// Every acpmux session's lane: this Mac's and the acpmux peers' it mirrors, from the
 /// same `_acpmux/watch` as the turn states (`AgentTurnStateFeed`). The sidebar's Priority view,
 /// Chief item and session tree read it.
 ///

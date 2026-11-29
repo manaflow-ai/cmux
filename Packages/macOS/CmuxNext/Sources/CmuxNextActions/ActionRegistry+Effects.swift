@@ -104,7 +104,7 @@ extension ActionRegistry {
     }
 
     /// Shows that the remote half of a change made outside an action run (a sidebar click, drag or
-    /// inline edit, #26382) failed and its local change was taken back: the notice a failed effect
+    /// inline edit) failed and its local change was taken back: the notice a failed effect
     /// shows, titled `title`, else the action's own title.
     ///
     /// - Parameters:

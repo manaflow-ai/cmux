@@ -33,7 +33,7 @@ public nonisolated enum AgentPaneTopStripStyle: String, Sendable, CaseIterable, 
     /// Today's: in a chat, a tab of the card's fill on its top edge, sharing its rim; on the New
     /// Tab, the folder and computer as plain text over the card (Cursor's home, Lucas #21133).
     case `default`
-    /// A tab a few px above the card in its own closed hairline (#20789).
+    /// A tab a few px above the card in its own closed hairline.
     case bump
     /// Plain muted text a few px above the card, no fill or rim, on the card's content edge.
     case plain
@@ -53,9 +53,9 @@ public nonisolated enum AgentPaneTopStripStyle: String, Sendable, CaseIterable, 
 /// What a folded thought's one line reads (webviews conversation/ThoughtRow.tsx):
 /// `agentPane.debug.thoughtHeader`. `duration` sets nothing on the page.
 public nonisolated enum AgentPaneThoughtHeader: String, Sendable, CaseIterable, TunableChoice {
-    /// "Thought for 12s", as Codex's reasoning trace reads once it ends (#20963).
+    /// "Thought for 12s", as Codex's reasoning trace reads once it ends.
     case duration
-    /// "Thought", then the thought's first line (#20948).
+    /// "Thought", then the thought's first line.
     case preview
 
     public var tunableTitle: String {
@@ -72,11 +72,11 @@ public nonisolated enum AgentPaneThoughtFoldThreshold: String, Sendable, CaseIte
     /// Every one, to "Thought for 12s" with none of its text inline, as Claude Desktop and Codex
     /// draw it (Leo 2026-10-20).
     case every
-    /// Only a long one (#20948); a shorter one shows in full after "Thought". A long thought
+    /// Only a long one; a shorter one shows in full after "Thought". A long thought
     /// streams in the seven-line live viewport, so this folds one taller than seven lines, as
     /// ``codex`` does.
     case viewport
-    /// Only one taller than seven 20px lines, the 140px Codex gives a reasoning trace (#20963).
+    /// Only one taller than seven 20px lines, the 140px Codex gives a reasoning trace.
     case codex
 
     public var tunableTitle: String {

@@ -3,7 +3,7 @@ public import Foundation
 #if DEBUG
 /// A remote browser host's per-launch secret, kept in a file that only this
 /// user can read (like an SSH key): the address form's secure source
-/// (cx-erey). The host gets its secret as the first line of its stdin
+///. The host gets its secret as the first line of its stdin
 /// (`--lifeline`), so a person who starts one by hand writes the same value
 /// to a private file and names the file. The tab record keeps the path,
 /// never the secret; the secret is read when the tab connects and goes only

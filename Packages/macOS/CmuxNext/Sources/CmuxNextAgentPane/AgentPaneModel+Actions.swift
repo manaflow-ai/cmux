@@ -60,7 +60,7 @@ extension AgentPaneModel {
     /// hurdles to jump through as possible"): the app's `accounts.githubConnect`, with the failed
     /// call's repository and the chat's link. It opens GitHub's page, so it needs the person's gesture.
     static let githubActions: Set<String> = ["accounts.githubConnect"]
-    /// The model picker's "Set up more for Cloud…" row with Cloud picked (webviews cloudPickerEntries.ts, cmux#51731):
+    /// The model picker's "Set up more for Cloud…" row with Cloud picked (webviews cloudPickerEntries.ts):
     /// the app's Open Settings on Settings > Cloud (`#/settings/cloud`, DeepLink.cloudRoute), where more ways to reach models on Cloud are set up. The page names no
     /// section; the app fixes it. It opens a tab, so it spends the person's gesture.
     static let settingsActions: Set<String> = ["openSettings"]
@@ -70,7 +70,7 @@ extension AgentPaneModel {
     /// `action.run` from the page. Any agent tab may open the New Tab
     /// page (a blank chat's New), the command palette's chats page ("Show all", decision K1), and the
     /// location row's SSH and cmux Cloud connect flows (Lawrence 2026-10-06: "I cannot click on cmux
-    /// Cloud SSH"). Integrate a harness is the page's own Harnesses page (cx-uj5g8).
+    /// Cloud SSH"). Integrate a harness is the page's own Harnesses page.
     /// A connect flow opens app UI, so it uses the user's fresh gesture in the pane (the grant
     /// credit, as Choose Folder…); page script cannot make one. The native creation handler owns
     /// sign-in and its continuation. An action the app did not run (turned off, or not for this tab)

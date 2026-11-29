@@ -28,7 +28,7 @@ final class SidebarBridge {
     private var widthObservation: Task<Void, Never>?
     /// Item presentation for sidebar sections (SidebarBridge+Sections): its pass and the task that follows changes.
     var sectionsPass: SidebarSectionsPass?
-    /// The window's app sections (no All chats: it is on the New Tab page, cx-n0i9).
+    /// The window's app sections (no All chats: it is on the New Tab page).
     private var appSections: SidebarAppSections?
     var cardsObservation: Task<Void, Never>?
     /// True once the sidebar shows real content: saved rows, the first
@@ -37,7 +37,7 @@ final class SidebarBridge {
     private(set) var isReadyForReveal = false
     /// The window's saved rows, shown until live data replaces them.
     private var seed = SidebarSeed()
-    /// The one writer of the rows: live rows plus pending edits (cx-odqn).
+    /// The one writer of the rows: live rows plus pending edits.
     lazy var rows = SidebarRows(model: model, document: { [weak services] in services?.sidebarDoc.store })
     lazy var selectionHold = SidebarSelectionHold(model: model)
     /// The saved space bar, shown until the local daemon reports its spaces.
@@ -46,7 +46,7 @@ final class SidebarBridge {
     private var snapshotRecorder = SidebarSnapshotRecorder()
     /// Organization intents waiting for the home session's personal state.
     let organizationQueue = SidebarOrganizationQueue()
-    /// Group name editors waiting for their group, and groups made empty (cx-rcby).
+    /// Group name editors waiting for their group, and groups made empty.
     let groupEditor = PersonalGroupEditorState()
     /// Rows of the spaces beside the current one, for swipe pages (R99).
     let spaceCache = SpaceSectionsCache()
@@ -87,7 +87,7 @@ final class SidebarBridge {
         container.sidebarView.onDragOutRemove = { [weak services] id in
             _ = services?.registry.perform("sidebar.item.removeEverywhere", invocation: ActionInvocation(target: ActionTargetRef(kind: .sidebarItem, id: id), origin: .user))
         }
-        // The row the person is likely to open next: the agent chat on screen, or the New Tab spare, reads its chat ahead (HQ#5914), this Mac's chats only.
+        // The row the person is likely to open next: the agent chat on screen, or the New Tab spare, reads its chat ahead, this Mac's chats only.
         container.sidebarView.onHoverTab = { [weak self] tab in
             guard let self, let window = self.state, let shown = self.services.windows.controller(for: window.id)?.focusedPane?.stripModel.selectedID else { return }; let tabs = self.services.agentTabs
             AgentPaneView.hoverReader(shown: tabs.existingView(shown.rawValue), spare: self.services.newTabSpares.spares.first)?.forwardHover(tab.flatMap { tabs.existingView($0.rawValue) == nil && tabs.daemonForTab($0.rawValue)?.isLocal == true ? tabs.session(of: $0.rawValue) : nil })
@@ -108,7 +108,7 @@ final class SidebarBridge {
             return timelines.entries(found.0, agents: found.1.store.agents, limit: limit)
         }
         container.sidebarView.tabPictures = { [weak services] in await services?.previews.previewImage(for: .init($0.rawValue), maxPixelSize: $1, prompts: true) }; container.sidebarView.tabPicturesRefreshInterval = PanePictures.isEnabled ? .seconds(1) : .seconds(3)  // #51768
-        // The React update surfaces: the staged card's highlights popover and the Updated card (cx-urd.61.2).
+        // The React update surfaces: the staged card's highlights popover and the Updated card.
         container.sidebarView.updateSurfaces = UpdateSurfaceIslands(services: services)
         appSections?.releaseAll()
         let sections = SidebarAppSections(client: services.apps.client, isPresented: { [weak apps = services.apps] in apps?.client.presence.isPresented($0) == true }, team: { [weak services] in services?.cloudTeam.makeSectionView() })
@@ -163,9 +163,9 @@ final class SidebarBridge {
         // The layout too: removing the Home item lists the home workspace.
         // And the New Tab pages (a chat lists as a chat) and the muted set.
         // The spaces and the current space come from the same observation
-        // as the rows (cx-5k3r): a space switch reaches the sidebar as one
+        // as the rows: a space switch reaches the sidebar as one
         // change (new space and its rows together).
-        // The band's layout comes with the rows it projects too (cx-odqn): a pinned workspace leaves the list in the turn it joins the band.
+        // The band's layout comes with the rows it projects too: a pinned workspace leaves the list in the turn it joins the band.
         sameTurn.observe(listsRows: true, showsFirstRunAtOnce: seededProfiles == nil, {
             // bridge-ok: Chief faces are lookups (ChiefMascotPicks memo, HomeStore.chiefIDs); PerChiefPetTests times 1,100 rows.
             let (listed, launching, failed) = Self.passSections(services, window: windowState, feed: feed, faces: faces, rows: feed.laneRowSource(chiefAvatar: { [weak services] in SidebarChiefAvatar(home: services?.home.chiefFace(of: $0)) }))
@@ -186,7 +186,7 @@ final class SidebarBridge {
                 AgentSessionWorkspace.join(id, group: group, sidebar: self)
             }
             services.windows.retryDeferredPlacements() // before pending stand-ins are forgotten
-            // A workspace the window lists shows its own row from here on (cx-9a7wx). No create waits: no walk of every row.
+            // A workspace the window lists shows its own row from here on. No create waits: no walk of every row.
             guard !PendingWorkspaceRows.shared.rows.isEmpty else { return }
             PendingWorkspaceRows.shared.forget(in: windowState.id, listed: SidebarRowSection.listed(PendingWorkspaceRows.shared.watchedIDs, in: sections),
                                                held: { machines.workspace(id: $0) != nil }) { id in
@@ -266,7 +266,7 @@ final class SidebarBridge {
     private func show(_ live: [SidebarRowSection], shownAt: UInt64?, layout: SidebarLayoutDocument, launching: Bool, failed: Set<MachineID>,
                       creating: [PendingWorkspaceRows.Row] = []) {
         var sections = seed.connecting.holdingConnectingLabels(seed.merge(live, launching: launching, failed: failed, unloaded: Set(services.machines.daemons.lazy.filter { !$0.store.isLoaded }.map { MachineID($0.machineID) })))
-        // After the merge, so a reconnecting machine's saved rows stand in first (cx-gaq9).
+        // After the merge, so a reconnecting machine's saved rows stand in first.
         if !model.groupsByComputer { sections = SSHConnectingRows.adding(services.machines, to: sections, window: state?.id, windows: services.windows.connectingRowWindows(making: state?.id)) }
         let hadDocDrag = model.docDrag != nil
         model.docDrag = services.sidebarDoc.drag(room: state?.profileID.rawValue) // the document's drag half, nil keeps the older resolver

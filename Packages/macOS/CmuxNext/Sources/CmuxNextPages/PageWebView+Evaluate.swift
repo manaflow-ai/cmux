@@ -29,10 +29,10 @@ extension PageWebView {
     public func callPageScript(_ body: String, arguments: [String: Any] = [:], timeout: Duration? = nil) async throws -> Any? {
         // While the Chromium page is still being made, no engine shows the page: the WebKit view is
         // hidden and never loads the document, so a call there waited on a page that never came (the
-        // chat-open bench's `layout_watch` answered ~6 s after a cold click, cmuxterm-hq#6338). Wait
+        // chat-open bench's `layout_watch` answered ~6 s after a cold click). Wait
         // for the start to attach Chromium or fall back to WebKit, then run in whichever shows it.
         // Bounded: a Chromium page that is never made (CEF never creates the browser) would hold the
-        // call for good, where it used to return at once (cmux#34154). It returns nil, as a page with
+        // call for good, where it used to return at once. It returns nil, as a page with
         // no answer does.
         if chromiumSession == nil, let start = chromiumStart, await !chromiumStartEnded(start) { return nil }
         guard let page = chromiumSession?.page else {

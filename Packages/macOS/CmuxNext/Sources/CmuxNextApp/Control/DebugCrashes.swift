@@ -65,7 +65,7 @@ enum DebugCrashes {
     /// freezes. Only the crash deadline can end it. "suspended" starts the
     /// crash path, suspends the deadline thread (as Sentry's report writer
     /// suspends every thread) and blocks the main thread: only the
-    /// out-of-process ``CrashWatcher`` can end it (#22844).
+    /// out-of-process ``CrashWatcher`` can end it.
     /// `reporting` tags the Sentry event `deliberate_crash`, so it can be filtered out.
     static func crashApp(_ params: [String: JSONValue], _ reporting: AppCrashReporting? = nil) -> Never {
         reporting?.reporter.markDeliberateCrash("debug.crash.app")
@@ -83,7 +83,7 @@ enum DebugCrashes {
 
     /// `debug.crash.exception`: raises an NSException from a run-loop
     /// callback AppKit dispatches (where AppKit catches and logs exceptions
-    /// unless NSApplicationCrashOnExceptions is on, cx-r3q). A DEV build
+    /// unless NSApplicationCrashOnExceptions is on). A DEV build
     /// then crashes at this throw, and the report names
     /// `DebugExceptionRaiser.raiseNow`.
     static func raiseException(_ reporting: AppCrashReporting? = nil) -> JSONValue {

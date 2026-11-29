@@ -63,7 +63,7 @@ public final class DiffPageRuntime {
         return DiffRepository(status: status)
     }
 
-    /// The repository `folder` is in on another machine (#25581), from that machine's session
+    /// The repository `folder` is in on another machine, from that machine's session
     /// host through `git`: nil when it is in none; throws when the machine did not answer.
     public static func repository(at folder: URL, git: any DiffGitRunning) async throws(AgentPaneGitFailure) -> DiffRepository? {
         DiffRepository(status: try await git.status(folder.path))

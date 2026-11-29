@@ -4,7 +4,7 @@ import CmuxNextSidebar
 import Foundation
 
 extension SidebarMapping {
-    /// The agents acting in `tabs` right now (cx-gg84), one per live tab with
+    /// The agents acting in `tabs` right now, one per live tab with
     /// presence, in pane order. While the presence toggle is off only the agents
     /// that drive the screen or a browser (`SidebarPresence.drive`) are listed: the
     /// row, tab and pane show those always (Lawrence 2026-11-07), and quieter

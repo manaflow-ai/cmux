@@ -5,7 +5,7 @@ import os
 
 /// What `cmux-tui acp --json daemon status` says about a machine's agent daemon (acpmux), read
 /// over ssh. The app's keyed restart, its handoff after an install and its update check read it
-/// (cx-oa6ah, cx-brq9m, cx-3r9mt). An unreadable status is nil: every caller then leaves the
+///. An unreadable status is nil: every caller then leaves the
 /// daemon as it is (fail closed).
 public struct RemoteAgentDaemonStatus: Sendable, Equatable {
     public let running: Bool
@@ -94,7 +94,7 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
     }
 }
 
-/// A daemon run's reply to `_acpmux/person_holds` (cx-0q7o): the answer only a run that holds the
+/// A daemon run's reply to `_acpmux/person_holds`: the answer only a run that holds the
 /// app's person key can give for the nonce.
 public struct RemotePersonHoldsReply: Sendable {
     public let proof: String?
@@ -271,7 +271,7 @@ public actor RemoteApprovalPreparations {
     }
 }
 
-/// `machine|bundled commit` pairs whose automatic update ran in this app run (cx-3r9mt): done for
+/// `machine|bundled commit` pairs whose automatic update ran in this app run: done for
 /// good after a success, a skip or an offer, else not tried again before `retry(_:after:)` (a
 /// build not published yet, a busy machine), so a failure is not retried on every reconnect.
 public struct RemoteAutoUpdateLedger: Sendable {

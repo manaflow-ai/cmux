@@ -44,7 +44,7 @@ extension BookmarkService {
 
     var isBarShown: Bool { showsBar }
 
-    /// A tab's bar shows while the setting is on and its profile fills one (#38046); off its window it rebuilds when attached.
+    /// A tab's bar shows while the setting is on and its profile fills one; off its window it rebuilds when attached.
     private func updateBar(_ bar: BookmarksBarView, entry: BrowserEntry) {
         let shown = showsBar && tree(profile(of: entry.tab.profileID)).fillsBookmarksBar
         if shown { bar.reload() }

@@ -9,7 +9,7 @@ extension NSApplication {
     /// For a `nonisolated` override of `reportException(_:)`: `super.reportException` is
     /// main-actor isolated in the SDK, and asserting the main actor reads the Swift runtime's
     /// executor record, which an Objective-C exception that unwound a Swift job leaves dead; that
-    /// read segfaulted (#44899).
+    /// read segfaulted.
     ///
     /// ```swift
     /// nonisolated override func reportException(_ exception: NSException) {

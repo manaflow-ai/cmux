@@ -1,6 +1,6 @@
 public import Foundation
 
-/// One pane's start folder (cx-9aps): the store's answer (`workspace.agent_start.get`) and the
+/// One pane's start folder: the store's answer (`workspace.agent_start.get`) and the
 /// rules that use it for the handshake, a folder the user picks (`workspace.useFolder`), the
 /// relay's fill and roots. Its own type, so the pane model only forwards to it.
 @MainActor
@@ -36,8 +36,8 @@ public final class AgentPaneStartFolders {
 
     /// The store's answer for `proposed`: the prefetched one when it was asked for the same folder
     /// and got an answer, else asked now. An empty prefetch (a transient failure, a cold start before
-    /// the daemon connected) is asked again rather than taken as "no store rules" (#35415). Nil
-    /// without the store's rules (compatibility only, cx-6bf9).
+    /// the daemon connected) is asked again rather than taken as "no store rules". Nil
+    /// without the store's rules (compatibility only).
     private func resolved(_ proposed: String?) async -> AgentPaneStartFolder? {
         if let task = prefetched {
             prefetched = nil
@@ -105,7 +105,7 @@ public final class AgentPaneStartFolders {
         return AgentPaneNewTabStart(chooseFolder: offers ? true : nil)
     }
 
-    /// `workspace.useFolder` (cx-nn3e): a folder the user picked for a chat, before any chat starts
+    /// `workspace.useFolder`: a folder the user picked for a chat, before any chat starts
     /// there. A project folder is used at once (`ok`), and the person's click makes a folder outside
     /// every root a root (``grantPicked(_:transport:)``). The home folder is asked about first
     /// (`confirm`, reason `home`): an agent there can read all of it, and macOS asks for Photos,
@@ -113,13 +113,13 @@ public final class AgentPaneStartFolders {
     /// folder a root, so the chat starts there at once. `/` and the folders above the home folder are refused (reason `root`).
     func use(_ path: String, confirm: Bool, transport: AgentPaneTransport) async -> [String: Any] {
         let homeFolder = transport.homeFolder
-        // The store's rules when the daemon has them (cx-9aps): it names the folder or why not.
+        // The store's rules when the daemon has them: it names the folder or why not.
         if let resolve, let answer = await resolve(path) {
             if answer.kind == .seed, let cwd = answer.cwd {
                 await Self.grantPicked(cwd, transport: transport)
                 return AgentPaneReply.success(["status": "ok", "cwd": cwd])
             }
-            // An agent-home folder picked itself (cx-djoj7): the store names it as the chat's.
+            // An agent-home folder picked itself: the store names it as the chat's.
             if answer.kind == .agentHome, answer.skipped == nil, let home = answer.agentHome {
                 return AgentPaneReply.success(["status": "ok", "cwd": home])
             }
@@ -151,7 +151,7 @@ public final class AgentPaneStartFolders {
         return await Self.answerHome(home, confirm: confirm, transport: transport)
     }
 
-    /// A new chat on another machine (cx-1bhjj): that machine's store decides its folder by the
+    /// A new chat on another machine: that machine's store decides its folder by the
     /// same rules, against its own home folder, so a home or above-home seed never starts there by
     /// itself. Its agent-home folder is this app's to make, so a chat there gets no folder yet.
     func applyRemote(to handshake: inout AgentPaneHandshake, model: AgentPaneModel) async {

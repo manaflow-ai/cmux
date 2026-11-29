@@ -86,7 +86,7 @@ extension RemoteFileClient {
     }
 }
 
-/// A file page's file on another machine (#25581): read, saved and watched through that machine's
+/// A file page's file on another machine: read, saved and watched through that machine's
 /// daemon (`fs-v1`, served by Cloud VMs over their home folder), so a tab in a Cloud workspace
 /// shows the VM's file. A save replaces the file only at the revision the page's text was read
 /// at; the watch polls the file's revision (the daemon has no file events).

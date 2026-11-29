@@ -27,7 +27,7 @@ public final class PersonalStore {
         }
     }
     /// `sessionIcons` by the key `sessionID(keyedBy:_:)` reads from each (the first record wins), built once per set
-    /// of the list: hang-watch 371c4a73e0 (cmuxterm-hq#26883) was each sidebar pass scanning every record per machine.
+    /// of the list: hang-watch 371c4a73e0 was each sidebar pass scanning every record per machine.
     @ObservationIgnored private var sessionIDsByKey: [String: String]?
     /// How many times `sessionIDsByKey` was built (tests read it).
     @ObservationIgnored public private(set) var sessionIDsByKeyBuilds = 0
@@ -71,7 +71,7 @@ public final class PersonalStore {
     /// Browser profile records (`browser-profiles-v1`), in order.
     public internal(set) var browserProfiles: [BrowserProfileSnapshot] = []
     /// Groups a client is deleting because they lost their last member
-    /// (cx-rcby). Client state, never from the daemon: the sidebar hides an
+    ///. Client state, never from the daemon: the sidebar hides an
     /// ending group that shows no member until the delete lands.
     public var endingGroups: Set<WorkspaceGroupID> = []
     /// The newest pending organization write per workspace or group field (client state): a newer write supersedes

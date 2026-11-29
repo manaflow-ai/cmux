@@ -55,7 +55,7 @@ enum AgentSessionWorkspace {
     }
 
     /// Starts the new workspace for `session` (see the type) and returns its
-    /// work. Start Agent's Return (cx-hkat) puts its started chat in the
+    /// work. Start Agent's Return puts its started chat in the
     /// sidebar this way too. `parent` is the session of the agent that asked
     /// (nil for a person), recorded once the chat tab opens. Throws when this
     /// build has no agent page or the daemon is offline.
@@ -106,7 +106,7 @@ enum AgentSessionWorkspace {
         }
         // The lineage parent before the row lists, so the row nests under its caller from its first frame, never moves under it later.
         SidebarSessionTreeFeed.shared.recordedParents.record(parent, of: AgentSessionParents.identity(host: targetHost, session: session))
-        // A caller's `name` (`agents chat new --name`) is pinned (#56422); `defaultName` stays automatic. No group: workspace and chat show now (P4) with Cmd-N's pending row at their slot, in a window whose space lists them (never drawn elsewhere first).
+        // A caller's `name` (`agents chat new --name`) is pinned; `defaultName` stays automatic. No group: workspace and chat show now (P4) with Cmd-N's pending row at their slot, in a window whose space lists them (never drawn elsewhere first).
         let nameSource: WorkspaceNameSource? = name == nil ? nil : .user, tabs = services.agentTabs, machine = MachineID(daemon.machineID), shownName = name ?? defaultName ?? SidebarMapping.nextWorkspaceName(in: daemon.store, reserved: PendingWorkspaceRows.shared.reservedNames(on: machine) { services.workspace(id: $0) != nil }), membership = WindowProfiles.membership(services.machines)
         let window = (group == nil && tabs.showsWorkspaceAtOnce(on: daemon) && AgentTabStore.hostRefusal(host, localHost: tabs.localHost, chiefHost: tabs.chiefHost, daemonIsLocal: daemon.isLocal) == nil ? destination : nil).flatMap { window in membership.flatMap { membership in daemon.store.registryID.map { membership.contains(.init(session: $0, key: key.rawValue), in: windows.controller(for: window)?.state.profileID ?? .defaultProfile) } } ?? true ? window : nil }
         let instant = window.flatMap { window in PendingWorkspaceRows.shared.add(creating: key.rawValue, window: window, machine: machine, name: shownName, opensPage: true, slot: placed.slot, byDefault: placed.rule, unpinned: true); return tabs.showWorkspace(key, name: shownName, nameSource: nameSource, index: nil, cwd: nil, token: nil, session: (session, host, true), firstTabKeyed: true, on: daemon, repair: repair) }
@@ -159,7 +159,7 @@ enum AgentSessionWorkspace {
     }
 
     /// Registers the sidebar placement of new workspace `id`: into the named `group` alone, else below the caller's
-    /// grouped row, else like Cmd-N (`workspaces.newPlacement`, cx-caoh); `top` first below Home. A named group is the
+    /// grouped row, else like Cmd-N (`workspaces.newPlacement`); `top` first below Home. A named group is the
     /// row's only place: Cmd-N's slot in the window's current group first, then a move across to `group`, showed every
     /// agent's session in the wrong group for a moment (Leo, 2026-11-01: "it looks really odd when they pop up into some
     /// existing group on the sidebar as a workspace and then go to wherever they're supposed to go to").

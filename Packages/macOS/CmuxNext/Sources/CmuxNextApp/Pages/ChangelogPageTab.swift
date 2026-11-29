@@ -39,7 +39,7 @@ final class ChangelogPageTab: InternalPageProvider {
 
     /// The page's provider, registered once. The app registers it at launch:
     /// without it a restored What's New tab had no title (the strip showed
-    /// the store tab's own, "Home") and no page (cx-warpr).
+    /// the store tab's own, "Home") and no page.
     @discardableResult
     static func register(_ services: AppServices) -> ChangelogPageTab {
         if let provider = services.pages.provider(.changelog) as? ChangelogPageTab { return provider }

@@ -50,7 +50,7 @@ struct DeepLinkNavigator {
             try reveal(pane, intent)
         case .workspace(let id):
             // Open: show it. Closed: reopen it from Recently Closed and show it
-            // (DurableWorkspaceLink; a Chief reply links the workspaces it names, cmux#25572).
+            // (DurableWorkspaceLink; a Chief reply links the workspaces it names).
             let workspace = services.machines.daemons.workspace(resourceID: id)?.0
             guard let workspace else {
                 let resolver = DurableWorkspaceLink(daemons: services.machines.daemons, reveal: { [services] key in
@@ -146,7 +146,7 @@ struct DeepLinkNavigator {
 
     /// An agent link (`agent/<harness>/<session>`, or its cmux.com form clicked in the app) opens the
     /// chat inside the app (Leo, 2026-11-03: "we need to be able to link WITHIN THE APP"): a tab that
-    /// shows the session already (the chat that adopted it, else the terminal running it, hq#2555),
+    /// shows the session already (the chat that adopted it, else the terminal running it),
     /// else the acpmux chat the link names (`_acpmux/resolve` reads the link; it lists only this
     /// Mac's and its peers' chats, the reader's own), opened as a session link opens one. A link's
     /// `message=<id>` then scrolls that message into view (schemas/deeplinks/agent-link.json).

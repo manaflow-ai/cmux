@@ -16,7 +16,7 @@ extension WorkspaceRowView {
         let sh = SidebarStyle.detailLineHeight
         let lines = Self.stackedDetailLines(expanded: isExpanded, subtitle: hasSubtitle, meta: hasMeta)
         let stackTop = (b.height - th - CGFloat(lines) * sh) / 2
-        // The title centers its capitals on its line of the stack (#27598).
+        // The title centers its capitals on its line of the stack.
         let titleCenter = stackTop + th / 2
         // A browser density places the baseline as its tab does (`SidebarStyle.capCenteredBaseline`); the marquee label
         // draws its baseline one ascender, on a whole pixel, under its top (`titlePenOrigin`).

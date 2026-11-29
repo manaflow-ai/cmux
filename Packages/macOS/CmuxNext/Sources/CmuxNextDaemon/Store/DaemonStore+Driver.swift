@@ -104,7 +104,7 @@ final class EventInbox: Sendable {
             }
             state.append(envelope)
         case .agentChanged(let status):
-            // Agent state is not in the snapshot either (cx-ag5.6.8). Each event is the whole state
+            // Agent state is not in the snapshot either. Each event is the whole state
             // of one surface, so a collapsed inbox keeps only the newest one per surface.
             state.removeAll { if case .agentChanged(let held) = $0.event { held.surface == status.surface } else { false } }
             state.append(envelope)

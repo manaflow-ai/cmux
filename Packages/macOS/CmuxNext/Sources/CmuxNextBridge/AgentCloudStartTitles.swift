@@ -5,7 +5,7 @@ public import Observation
 /// The title a Cloud chat start lends its tabs (2026-11-10: a Cloud chat's row read "workspace-6" with no cloud mark
 /// and its tab "New Tab" while the start ran). From the Send, the New Tab page that sent reads as the chat it starts:
 /// its tab and its workspace's row take the prompt's gist, as a local chat's do from its first prompt (only the tab
-/// wears the cloud; a sidebar row never does, cmux#55668). Once the chat opens on its machine the title moves
+/// wears the cloud; a sidebar row never does). Once the chat opens on its machine the title moves
 /// to that chat's tab, which keeps it until its chat has a title of its own on this Mac.
 ///
 /// Each tab is held weakly by its record's identity: a closed tab's entry never names a later tab.
@@ -23,19 +23,19 @@ public final class AgentCloudStartTitles {
     private var titles: [ObjectIdentifier: Entry] = [:]
     /// The titles handed to the chats starts opened on their machines (``hand(from:to:)``), by the chat tab's resource id
     /// (`tab_` and random hex, unique on every machine): a store that rebuilds the chat's pane makes a new record for the
-    /// same tab, which keeps its title (cmux#55540). A tab with no resource id yet is held by its record only. The latest
+    /// same tab, which keeps its title. A tab with no resource id yet is held by its record only. The latest
     /// ``handedKept`` are kept; a chat open that long has its own title.
     private var handed: [String: String] = [:]
     private var handedOrder: [String] = []
     static let handedKept = 32
-    /// New Tab pages whose Send started a Cloud chat (cmux#51000): marked from the Send, kept when the start fails (its
+    /// New Tab pages whose Send started a Cloud chat: marked from the Send, kept when the start fails (its
     /// page shows the failure and Retry), cleared once the chat shows in place (``CloudFrontedChats`` marks it then).
     private var cloudSends: [ObjectIdentifier: Mark] = [:]
     /// Mac tabs that show the chat their start opened in place (``opened(_:)``, `CloudFrontedChats`): each keeps its start's
-    /// title, which ``title(of:showing:untitled:)`` reads until the chat has a title of its own (cmux#55540). A Mac tab is
+    /// title, which ``title(of:showing:untitled:)`` reads until the chat has a title of its own. A Mac tab is
     /// this Mac's own record, so the title holds whatever the chat's machine does to its record of the chat.
     private var inPlace: Set<ObjectIdentifier> = []
-    /// New Cloud Chat's own workspaces (cmux#45947): each row reads as Cloud from the click, before a Send names its chat.
+    /// New Cloud Chat's own workspaces: each row reads as Cloud from the click, before a Send names its chat.
     private var cloudWorkspaces: Set<String> = []
 
     public init() {}
@@ -54,7 +54,7 @@ public final class AgentCloudStartTitles {
 
     /// What Mac tab `mac`, showing Cloud chat `chat` in place, reads: its start's title (``inPlaceTitle(of:)``) until the chat has a
     /// title of its own here (a name the person gave it, its turns' title, or a title its record carries other than the blank page's
-    /// or `untitled`, the chat tab's default). The chat's record read "Agent" and the tab with it (cmux#55540).
+    /// or `untitled`, the chat tab's default). The chat's record read "Agent" and the tab with it.
     public func title(of mac: TabModel, showing chat: TabModel, untitled: String, turns: AgentTurnStateStore = .shared) -> String? {
         guard let title = inPlaceTitle(of: mac), chat.name?.isEmpty ?? true, chat.agentSession.flatMap(turns.title(for:)) == nil else { return nil }
         let own = chat.displayTitle
@@ -83,16 +83,16 @@ public final class AgentCloudStartTitles {
     }
 
     /// Whether `tab`'s Send started a Cloud chat that is starting or failed (``begin(_:task:untitled:)`` until ``opened(_:)``):
-    /// its tab shows the cloud (cmux#51000). Only the tab strip reads it; no sidebar row draws a cloud.
+    /// its tab shows the cloud. Only the tab strip reads it; no sidebar row draws a cloud.
     public func sentToCloud(_ tab: TabModel) -> Bool { cloudSends[ObjectIdentifier(tab)]?.tab === tab }
 
-    /// Whether `tab`, in workspace `workspace`, wears the cloud while it is a Cloud chat not yet shown in place (cmux#51000): its Send started
+    /// Whether `tab`, in workspace `workspace`, wears the cloud while it is a Cloud chat not yet shown in place: its Send started
     /// one (``sentToCloud(_:)``), or New Cloud Chat opened its workspace for it (``startsInCloud(workspace:)``), from the click, before any Send.
     public func marksCloud(_ tab: TabModel, workspace: String?) -> Bool {
         sentToCloud(tab) || workspace.map { startsInCloud(workspace: $0) } == true
     }
 
-    /// The person pressed Send on `tab` with Cloud picked (its gesture, before the start reaches the runner, cmux#51000): its tab wears the
+    /// The person pressed Send on `tab` with Cloud picked (its gesture, before the start reaches the runner): its tab wears the
     /// cloud from now, as ``begin(_:task:untitled:)`` marks it.
     public func sending(_ tab: TabModel) {
         cloudSends = cloudSends.filter { $0.value.tab != nil }
@@ -115,7 +115,7 @@ public final class AgentCloudStartTitles {
 
     /// The chat opened as `opened` on its machine: it takes the title `origin` reads. `origin` keeps it until its start
     /// ends (``end(_:)``, after the Mac tab shows the chat in place or closes): ending it here left the Mac tab "New Tab"
-    /// and its row "workspace-NNN" while the chat's page painted (cmux#55540).
+    /// and its row "workspace-NNN" while the chat's page painted.
     public func hand(from origin: TabModel, to opened: TabModel) {
         guard let title = title(of: origin) else { return }
         titles[ObjectIdentifier(opened)] = Entry(tab: opened, title: title)

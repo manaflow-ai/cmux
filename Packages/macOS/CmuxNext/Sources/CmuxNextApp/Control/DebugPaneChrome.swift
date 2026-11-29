@@ -36,7 +36,7 @@ enum DebugPaneChrome {
                     "strip": rect(strip), "strip_empty": stripEmpty.map(rect) ?? .null, "strip_under_page": .array(view.stripView.chromiumPageCover.map { rect(topLeft($0)) }),
                     "border": rect(border), "pill": pill.map(rect) ?? .null,
                     "first_cell": firstCell.map { .array([.number(Double($0.x)), .number(Double($0.y))]) } ?? .null,
-                    // The tab bar (cx-soza): hidden now, the pane's own choice, the palette row's title.
+                    // The tab bar: hidden now, the pane's own choice, the palette row's title.
                     "strip_hidden": .bool(view.hidesStrip),
                     "tab_bar_title": .string(services.registry.action(for: PaneTabBarHandlers.toggle)?.targetTitle?(
                         ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.paneKey), origin: .script))

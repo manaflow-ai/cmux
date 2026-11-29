@@ -14,7 +14,7 @@ public final class BrowserEntry {
     /// Owns the chrome's (weak) Extensions menu handler.
     public var extensionMenuHandler: (any ExtensionMenuHandling)?
 
-    // No isolated-deinit hop inside an action's task-local scope (cx-t7hu).
+    // No isolated-deinit hop inside an action's task-local scope.
     nonisolated deinit {
         BrowserTabRetirement(tab: tab, state: state).retire()
     }

@@ -22,7 +22,7 @@ struct TerminalSelection {
     }
 }
 
-/// Services for a terminal selection (cx-k9go): plain text out, nothing
+/// Services for a terminal selection: plain text out, nothing
 /// written back. A right-click on selected text lists the text services
 /// (AppKit adds them to the context menu) and the app's Services menu
 /// offers them too.

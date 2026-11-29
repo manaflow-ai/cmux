@@ -1,6 +1,6 @@
 import Foundation
 
-/// What pending sidebar-document changes write on item records (#26382): a group's name, color or
+/// What pending sidebar-document changes write on item records: a group's name, color or
 /// icon (`group.update`), a new group (`group.create`, with its space) and an item's own fields (`item.update`: its
 /// space, label, span, icon). The mirror's rows place every pending
 /// change at once, but the rows draw names, colors and icons from the records, and the confirmed

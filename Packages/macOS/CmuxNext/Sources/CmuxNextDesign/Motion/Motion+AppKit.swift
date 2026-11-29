@@ -537,7 +537,7 @@ extension MotionGate {
 
     /// Keeps a layer hidden while a `token` move is still more than 3% from
     /// its target, then fades it in: a row another row passes over shows
-    /// again once they no longer overlap (cx-ai79). Nil when moves snap in `window`.
+    /// again once they no longer overlap. Nil when moves snap in `window`.
     public func passOverAnimation(_ token: MotionSpring, in window: NSWindow?) -> CAAnimation? {
         guard animatesMovement(in: window) else { return nil }
         let settle = spring(token).settlingTime(within: 0.03)

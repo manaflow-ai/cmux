@@ -109,7 +109,7 @@ final class DebugSettingsService: InternalPageProvider {
     /// (``ClassicFolderItemsMove/debugTunables(tag:bundleID:)``, moved once at ``start()``) for a build
     /// that keeps its app names (``BuildIdentity/keepsAppNames``), the folder of its daemon state
     /// under `cmux-next` for every other build, so no build reads another's tunables (per-build
-    /// isolation S5, cx-is1kf.6); or the `CMUX_NEXT_DEBUG_TUNABLES_FILE` override.
+    /// isolation S5); or the `CMUX_NEXT_DEBUG_TUNABLES_FILE` override.
     nonisolated static func fileURL(environment: [String: String], tag: String?, bundleID: String?,
                                     build: BuildIdentity? = nil,
                                     home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {

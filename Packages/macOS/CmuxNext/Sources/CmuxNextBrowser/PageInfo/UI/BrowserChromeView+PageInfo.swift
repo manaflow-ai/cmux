@@ -1,7 +1,7 @@
 import AppKit
 
 extension BrowserChromeView {
-    /// Page Info, made when it first opens: a new pane's first frame has no use for it (#32909).
+    /// Page Info, made when it first opens: a new pane's first frame has no use for it.
     public var pageInfo: PageInfoController {
         if let pageInfoIfMade { return pageInfoIfMade }
         let controller = makePageInfoController()

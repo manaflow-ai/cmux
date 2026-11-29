@@ -1,7 +1,7 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
 
-/// A synthetic pointer for debug and bench builds (`debug.pointer_hover`, `debug.pointer_sweep`, cx-tupd): it
+/// A synthetic pointer for debug and bench builds (`debug.pointer_hover`, `debug.pointer_sweep`): it
 /// moves to a window point (bottom-left origin) and delivers real `mouseEntered` / `mouseMoved` / `mouseExited`
 /// to every tracking area in the window whose rect contains or stops containing the point, so any hover-driven
 /// view (title bar reveal, sidebar rows, section headers) reacts as it would to the real pointer. AppKit sends
@@ -46,7 +46,7 @@ public final class SyntheticPointer {
             guard let point, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
             // A tracking area's rect is in the coordinates of the view that holds it;
             // an .inVisibleRect area (rect often .zero) follows the view's visible rect,
-            // as AppKit does (the sidebar list's hover, cx-qno.17).
+            // as AppKit does (the sidebar list's hover).
             let local = view.convert(point, from: nil)
             let rect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
             if rect.contains(local) { now[ObjectIdentifier(area)] = area }

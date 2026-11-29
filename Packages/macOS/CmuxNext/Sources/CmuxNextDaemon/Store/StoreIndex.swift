@@ -108,7 +108,7 @@ import Foundation
 
     /// Every indexed tab record per terminal public id (``TabModel/terminalResourceID``): each view of a
     /// terminal shown in several tabs, which an `agent-changed` of the terminal reaches in O(its tabs)
-    /// (cmux#49392). ``tabsByTerminalResource`` keeps one of them.
+    ///. ``tabsByTerminalResource`` keeps one of them.
     private var recordsByTerminalResource: [ResourceID: [ObjectIdentifier]] = [:]
 
     /// The indexed tab records that show terminal `terminal` (its views), in O(its tabs).

@@ -107,7 +107,7 @@ struct DividerDrag {
             guard let column = screen.layout.columns.first(where: { $0.id == id }) else { return }
             model.setColumnWidth(id, width: ColumnWidthPreset.next(after: column.width).rawValue, transaction: .make(), phase: .ended)
         case let .rowEdge(column, _):
-            // The line between two rows is a divider too: its double-click evens the column's rows (#57175).
+            // The line between two rows is a divider too: its double-click evens the column's rows.
             model.equalizeRows(column, stack: screen.baseGeometry.rowStacks[column])
         }
     }

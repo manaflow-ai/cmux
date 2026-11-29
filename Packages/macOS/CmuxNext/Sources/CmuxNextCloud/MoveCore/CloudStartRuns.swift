@@ -25,7 +25,7 @@ public final class CloudStartRuns<Answer: Sendable, Machine: Sendable> {
 
     public typealias Outcome = Result<Fields, any Error>
 
-    // A generic main-actor class: its isolated deinit crashes the Release optimizer (#23050).
+    // A generic main-actor class: its isolated deinit crashes the Release optimizer.
     nonisolated deinit {}
 
     private final class Run {

@@ -105,7 +105,7 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var gapHeight: CGFloat = 0
     /// With `sidebar.groupByComputer`, show the machine header even when
     /// only one machine is listed, titled "Projects" (the sidebar list sets
-    /// it). One list (the default) never shows it (cx-mdo0).
+    /// it). One list (the default) never shows it.
     public var showsSoleMachineHeader = false
     /// One workspace list (`sidebar.groupByComputer` off): machine sections
     /// show no header and no gap between them, and a row of a computer other
@@ -113,7 +113,7 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     /// hover card and accessibility label, and an expanded row's meta line.
     public var flattensMachines = false
     /// In one list, the status a computer's rows name after its name when it
-    /// cannot connect until the person acts ("Failed to start"; cx-mdo0).
+    /// cannot connect until the person acts ("Failed to start").
     /// Localized by the model, so the layout stays nonisolated.
     public var machineStatusLabels: [MachineID: String] = [:]
     /// The machines whose rows carry their mark (SidebarMachineMark), when more than one is
@@ -144,7 +144,7 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var showsTimestamps = false
     /// `sidebar.showColors`: off, a row draws no workspace color (`WorkspaceIcon.uncolored`).
     public var showsColors = true
-    /// `workspaceColors.indicatorStyle`: a colored row's dot, leading rail or full-row fill (#25653).
+    /// `workspaceColors.indicatorStyle`: a colored row's dot, leading rail or full-row fill.
     public var colorIndicator: WorkspaceColorIndicatorStyle = .leftRail
     /// The start of today: the last-activity element shows a time for today,
     /// else a date. A day, not the current time, so options stay equal.
@@ -182,7 +182,7 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     /// (Lawrence 18470, gallery pick V2). Off, they draw dimmed in place.
     public var foldsArchived = true
     /// Archived workspaces, links and wholly archived groups leave the sidebar for Settings > Sidebar > Archived
-    /// workspaces (`SidebarLayout+ArchiveSection`, cmux#51635); on by default. Off, ``foldsArchived`` applies.
+    /// workspaces (`SidebarLayout+ArchiveSection`); on by default. Off, ``foldsArchived`` applies.
     public var archiveSection = true
     /// The "Done (N)" and "Archived (N)" rows the person opened (by ``SidebarDoneFoldID/kind``): their workspaces list
     /// below them.

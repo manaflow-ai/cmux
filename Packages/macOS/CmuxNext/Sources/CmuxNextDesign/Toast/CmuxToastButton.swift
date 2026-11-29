@@ -97,7 +97,7 @@ public final class CmuxToastButton: ClickableButton {
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
         hover.refresh(animated: false)
-        // Hover follows the pointer and the toast's slot (cx-3wu5).
+        // Hover follows the pointer and the toast's slot.
         hover.followPointer(onChange: { [weak self] in self?.applyStyle() })
         applyStyle()
     }

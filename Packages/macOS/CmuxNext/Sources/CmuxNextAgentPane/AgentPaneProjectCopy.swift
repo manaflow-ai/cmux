@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Add Files to Project's disk writes (cx-ncc.67), off the main actor: a picked file can be large or
+/// Add Files to Project's disk writes, off the main actor: a picked file can be large or
 /// on a slow volume. An agent in the chat folder can write there while this runs, so nothing is
 /// written through a path it could swap for a link: `.cmux/context` is opened one folder at a time
 /// without following links, each copy is made exclusively inside it, and the instructions file is

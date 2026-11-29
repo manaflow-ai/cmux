@@ -3,7 +3,7 @@ public import Foundation
 import CmuxNextCompat
 
 /// DEBUG builds: one "new terminal action -> first visible prompt" timeline,
-/// stage by stage (`debug.new_terminal_trace`, cx-6so.58).
+/// stage by stage (`debug.new_terminal_trace`).
 ///
 /// Disarmed (every run but a trace run) a mark site costs one relaxed atomic
 /// load of ``isArmed`` and does nothing else. ``begin()`` arms one trace;

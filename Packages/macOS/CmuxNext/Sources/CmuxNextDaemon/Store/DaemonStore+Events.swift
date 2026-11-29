@@ -320,7 +320,7 @@ extension DaemonStore {
         case .agentChanged(let status):
             if agents.apply(status) {
                 // Every tab of the terminal, not only the one on the surface the event names: a
-                // restored or reopened terminal's tab has a surface of its own (cmux#49392).
+                // restored or reopened terminal's tab has a surface of its own.
                 tabsBySurface[status.surface]?.setAgent(status)
                 if let terminal = status.terminalID { for tab in index.tabs(terminalResource: terminal) { tab.setAgent(status) } }
             }
@@ -387,7 +387,7 @@ extension DaemonStore {
         }
     }
 
-    /// Drops every tab's agent presence (cx-gg84) when the store may have
+    /// Drops every tab's agent presence when the store may have
     /// missed its clear: a lost connection, a daemon shutdown or dropped
     /// events. The daemon sends no presence in a snapshot; each agent's next
     /// hook event brings its presence back.

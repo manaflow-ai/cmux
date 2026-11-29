@@ -6,8 +6,8 @@ import Foundation
 /// What the workspace hover card says (Leo 2026-10-08, Codex parity): a
 /// title row (the name, a kind or host icon, the relative age) and one row
 /// per meaningful fact, each with an icon: the repository and branch (or the folder), pull
-/// request, computer, the agent working there (cx-13w3), and each reported status entry with its
-/// own icon (cx-qno.11.1), then the preview line (`Preview`). CPU and memory show as one line,
+/// request, computer, the agent working there, and each reported status entry with its
+/// own icon, then the preview line (`Preview`). CPU and memory show as one line,
 /// and only when notable.
 ///
 /// Leo 2026-10-21 ("this doesn't line up nor work very well"): a home folder is no fact (its
@@ -72,7 +72,7 @@ struct WorkspaceHoverCardContent: Equatable {
     /// The workspace's merged status and its style hint (the row's indicator).
     var activity: StatusIndicatorState = .idle
     var activityStyle: StatusIndicatorStyle?
-    /// When that status began; the status row appends how long it has held, live (cx-swovq).
+    /// When that status began; the status row appends how long it has held, live.
     var activitySince: Date?
     /// The history lines the card lists, newest first (u3320), filtered by the options.
     var timeline: [SidebarTimelineEntry] = []

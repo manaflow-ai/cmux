@@ -12,7 +12,7 @@ public import CmuxNextAgentPanePlacement
 public final class AgentSidePanes {
     private var tabs: [String] = []
     /// Side sessions `/side` opened: each opens in a new split right of the chat, whatever the right
-    /// column holds (#38042), once.
+    /// column holds, once.
     private var splitsRight: Set<String> = []
     private var opening = false
     private var queue: [(session: String, chat: String, hooks: Hooks)] = []

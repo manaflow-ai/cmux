@@ -290,7 +290,7 @@ extension AgentBesidePlacement {
 extension AgentBesidePlacement {
     /// Scrolls the new column of tab `id`, moved out of `anchor`, into view once the store lists it
     /// there; focus stays in the chat. The strip follows focus only, so a column the daemon added past
-    /// the viewport (after the last column, as beside a chat docked left) stayed out of view (cx-27j7).
+    /// the viewport (after the last column, as beside a chat docked left) stayed out of view.
     @MainActor static func revealMoved(_ id: String, from anchor: PaneModel, services: AppServices) async {
         guard let content = services.paneController(for: anchor)?.workspace else { return }
         let machineID = services.daemon(for: anchor).machineID

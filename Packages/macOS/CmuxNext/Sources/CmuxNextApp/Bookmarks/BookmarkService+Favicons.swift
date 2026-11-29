@@ -4,7 +4,7 @@ import CmuxNextCompat
 import CmuxNextTabs
 import Foundation
 
-/// Bookmark favicons on the bars and in their menus (cx-d0d.37): the icon an open tab on
+/// Bookmark favicons on the bars and in their menus: the icon an open tab on
 /// the bookmark's site shows, else the site's `/favicon.ico`, fetched through the tab
 /// favicon store. A bar that drew a stand-in rebuilds when the icon lands, and the manager page
 /// asks again (``AppServices/bookmarkIconRevision``).

@@ -77,7 +77,7 @@ public final class OverlayPlane: NSView {
 
     /// Adopted, the plane sits outside the layout's clipping ancestors, so
     /// it masks itself to the nearest rounded one (the window's curved main
-    /// pane, cx-rkgu); at home that ancestor clips it already. Without this,
+    /// pane); at home that ancestor clips it already. Without this,
     /// a ring or dim at a rounded corner paints square while a Chromium
     /// page shows.
     private func syncClip() {

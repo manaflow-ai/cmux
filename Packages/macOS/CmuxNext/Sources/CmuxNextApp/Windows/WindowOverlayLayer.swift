@@ -376,7 +376,7 @@ final class WindowOverlayLayer {
         // A modal or dimming overlay blocks the whole window: no divider takes the mouse under it.
         catchers.update(catcherAreas, active: placement == .overlayWindow && WindowOverlayHost.existingHost(for: window)?.blocksWholeWindow != true)
         // The panels pass hover through to the layout, and moving them under
-        // a still pointer sends no event: the layout recomputes now (cx-ww20).
+        // a still pointer sends no event: the layout recomputes now.
         for plane in planes {
             guard let root = plane.home as? LayoutRootView else { continue }
             root.hoverPassThroughWindows = { [weak catchers] in catchers?.windowNumbers ?? [] }

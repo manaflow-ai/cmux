@@ -59,7 +59,7 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing {
     }
 
     /// This view's tree with each frame and any label text (diagnostics:
-    /// a pill drawn without its text, cx-whr7).
+    /// a pill drawn without its text).
     var layoutReport: [String] {
         var rows: [String] = []
         func visit(_ view: NSView, _ depth: Int) {

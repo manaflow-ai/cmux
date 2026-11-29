@@ -6,7 +6,7 @@ import CmuxNextDaemon
 import Foundation
 
 extension AppServices {
-    /// A pane or tab belongs to its own machine's daemon (cx-2cob): the
+    /// A pane or tab belongs to its own machine's daemon: the
     /// browser tab service resolves both through the registry. The registry
     /// does not hold the cache, so the closures make no cycle.
     /// The omnibar chip of browser tab `key` at `url`: the machine whose

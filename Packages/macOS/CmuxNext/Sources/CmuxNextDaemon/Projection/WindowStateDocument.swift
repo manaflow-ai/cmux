@@ -12,7 +12,7 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
     public var legacyAgentTabs: [String: [AgentTabRecord]]
     /// The front window's frame (and display) at the last save. `prune(liveWorkspaces:)` keeps it
     /// after the records are gone (their workspaces ended at quit, or the last window closed), so
-    /// the next launch's first window still opens there (#25568).
+    /// the next launch's first window still opens there.
     public var lastFrame: WindowFrame?
     public var lastDisplay: String?
 

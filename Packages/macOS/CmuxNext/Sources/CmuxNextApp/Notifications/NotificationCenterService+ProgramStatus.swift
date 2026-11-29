@@ -6,7 +6,7 @@ import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextWakeups
 
-/// OSC 7501 notifications (cx-kxa2): the daemon posts them; here the app
+/// OSC 7501 notifications: the daemon posts them; here the app
 /// finds the record behind one, drops a `done` the user can already see, and
 /// gives the banner a status badge image.
 extension NotificationCenterService {

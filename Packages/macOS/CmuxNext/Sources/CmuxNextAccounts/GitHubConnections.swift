@@ -21,7 +21,7 @@ public final class GitHubConnections {
     /// none is known. The live model sets it (``live(auth:ownerAPI:preview:)``); unset, Reconfigure reports a failure.
     @ObservationIgnored public var reconfigurePage: (@MainActor (Scope) async -> URL?)?
     /// The link a connect asks GitHub's redirect to come back to: this app's `<scheme>://integration/complete`, where
-    /// the app finishes the connection with its own sign-in (#46018). The live model sets it; unset, a connect asks none.
+    /// the app finishes the connection with its own sign-in. The live model sets it; unset, a connect asks none.
     @ObservationIgnored public var completionLink: String?
     /// The live model's watch of ``CloudGitHubChanges`` (a finished install re-reads the connections).
     @ObservationIgnored public var changes: Task<Void, Never>? { didSet { oldValue?.cancel() } }
@@ -76,7 +76,7 @@ public final class GitHubConnections {
 
     public var connected: Bool { currentConnections.contains { $0["status"]?.stringValue == "active" && (canDisconnect($0) || $0["sharing"]?.stringValue == "team") } }
     public var ready: Bool { scope() != nil && loadedScope == scope() && configured }
-    /// A pending connection never blocks Connect (#46018): this launch resumes its own flow (its cached URL, or the key
+    /// A pending connection never blocks Connect: this launch resumes its own flow (its cached URL, or the key
     /// of a connect whose answer was lost); one it can't resume (another launch's, or one whose return to cmux failed)
     /// can't be finished, so Connect asks for a new one and the stale one expires on its own (30 min).
     public var canConnect: Bool { ready && !busy && !connected }

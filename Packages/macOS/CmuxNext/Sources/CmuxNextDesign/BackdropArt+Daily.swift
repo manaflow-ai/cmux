@@ -1,6 +1,6 @@
 public import Foundation
 
-/// Shuffle Daily (cx-t2x.5): `appearance.background: "daily"` shows one work a local day.
+/// Shuffle Daily: `appearance.background: "daily"` shows one work a local day.
 extension BackdropArt {
     /// The work for `date`'s local day in `calendar`'s time zone, from ``dailyRotation``. Consecutive
     /// days step through it by a stride that shares no factor with its size, so every work shows once

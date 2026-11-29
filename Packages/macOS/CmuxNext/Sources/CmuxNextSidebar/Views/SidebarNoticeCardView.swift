@@ -191,7 +191,7 @@ final class SidebarNoticeCardView: NSView {
         reportShownIfOnScreen()
     }
 
-    /// Right-click (cx-2lm4): the card's buttons, then its x (Dismiss, or the x's menu), as menu items.
+    /// Right-click: the card's buttons, then its x (Dismiss, or the x's menu), as menu items.
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let notice else { return nil }
         let menu = NSMenu()

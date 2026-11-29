@@ -24,10 +24,10 @@ extension BrowserHistoryStarts {
     }
 
     /// `configuration` for restored Chromium tab `tab`, with the navigation state saved with its
-    /// history when it was saved at the page's address (cx-il4fv): Chromium restores its back list
+    /// history when it was saved at the page's address: Chromium restores its back list
     /// and page state, and loads the address itself when it cannot. Tabs that open as before, as
     /// in `page`, keep `configuration`, and so does a history with a file outside the shown local
-    /// page's folder (`BrowserHistoryWriter.keepsFileAccess(of:shown:)`, cx-5djb2).
+    /// page's folder (`BrowserHistoryWriter.keepsFileAccess(of:shown:)`).
     func chromium(_ tab: TabModel, _ configuration: BrowserTabConfiguration, cache: TabContentCache) async -> BrowserTabConfiguration {
         let service = cache.browserTabs, key = tab.id, daemon = service.daemon(for: tab)
         guard configuration.restoreState == nil, configuration.machineStore == nil, let url = configuration.initialURL,

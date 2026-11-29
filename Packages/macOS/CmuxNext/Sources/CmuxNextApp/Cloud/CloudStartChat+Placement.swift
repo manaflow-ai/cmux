@@ -1,7 +1,7 @@
 import CmuxNextBridge
 
 extension CloudStartChat {
-    /// Where a started Cloud chat's workspace goes (cmux#47677): right above the row the send began in,
+    /// Where a started Cloud chat's workspace goes: right above the row the send began in,
     /// when the sidebar lists the two together; else first among its machine's rows. A Cloud machine's
     /// workspaces list in that machine's own section, which never holds this Mac's row, so `.above`
     /// alone resolved to nothing and the workspace kept its place at the sidebar's end.

@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxNextDesignTokens
 
 /// How strong the pane attention ring (the notification highlight) draws
-/// (Debug Settings `notifications.attention.look`, cx-epgo). Lawrence on the
+/// (Debug Settings `notifications.attention.look`). Lawrence on the
 /// Leo call of 2026-10-09: the highlight must be subtler by default. Every
 /// look keeps the user's `notifications.attention.*` style, width and color;
 /// it sets only the ring's strength. Lawrence 2026-10-19 (u2414): the ring is

@@ -4,7 +4,7 @@ public import CmuxNextDaemon
 public import Observation
 
 /// Variant B of workspace auto-naming (`workspaces.autoName.variant` =
-/// `persist`, hq#1957): a capable local or remote daemon workspace whose name
+/// `persist`): a capable local or remote daemon workspace whose name
 /// came from automatic naming follows the generated title of its focused agent
 /// chat through Rename Workspace's command. The daemon remains the one writer,
 /// so the CLI, window title and search see the same title. Terminal and page

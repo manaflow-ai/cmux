@@ -84,7 +84,7 @@ extension DiffPageProvider {
     /// Answers `cmux.diff.openFile`; nil for any other op.
     func openFileCall(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue? {
         guard op == Self.openFileOp else { return nil }
-        // A remote chat's files have no tab that reads them; a Cloud workspace's do (#25581).
+        // A remote chat's files have no tab that reads them; a Cloud workspace's do.
         guard !remote || machine != nil else {
             throw PageError(code: "remoteOpenUnavailable", message: "Opening files from a remote chat is unavailable")
         }

@@ -4,7 +4,7 @@ import CmuxNextDaemon
 /// give them: the pages this run opened (``AgentTabStore/newTabPages``), and the blank chat tabs
 /// the store restored after a relaunch, which ``AgentTabStore/view(for:)`` opens as the page when
 /// they first show. Until then they are named and badged as the page they will be, not as a chat
-/// (cx-eqkt0). Read without making the page: the same rule as `view(for:)`.
+///. Read without making the page: the same rule as `view(for:)`.
 @MainActor
 enum RestoredNewTabPages {
     /// Whether `tab` shows the New Tab page. `workspace`: the workspace that holds `tab`, when the

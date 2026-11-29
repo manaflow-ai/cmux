@@ -122,7 +122,7 @@ public nonisolated enum StatusIconSet: String, Sendable, CaseIterable, TunableCh
             if self == .bars { return StatusIndicatorPlan(glyph: .bars, animation: .wave, tint: .accent) }
             if self == .signs { return StatusIndicatorPlan(glyph: .dots, animation: .wave, tint: .accent) }
             // A spinner in the muted loading color, not a pulsing mark (Lawrence 2026-10-14: "left
-            // sidebar needs to be a spinner instead of flash", cx-qtgj2): the working spinner
+            // sidebar needs to be a spinner instead of flash"): the working spinner
             // (`StatusIndicatorPlan.working`). Still under Reduce Motion, occlusion or loops off
             // (`StatusIndicatorPlan.make`).
             return StatusIndicatorPlan.working(tint: .loading)

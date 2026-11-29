@@ -58,7 +58,7 @@ extension SidebarViewComponents {
     /// The drawn space-switcher slots in sidebar coordinates, each with the Select Space digit that reaches it: 1…8
     /// are the first eight spaces and 9 the last (`targets::ordinal`, as Select Tab), so a ninth space that is not the
     /// last gets none. A dot the strip does not draw (scrolled under the "+", past the bar's edge or into its leading
-    /// inset) gets no hint (#32981).
+    /// inset) gets no hint.
     public var shortcutHintSpaceFrames: [(digit: Int, rect: CGRect)] {
         // No hints over a strip faded out (`sidebar.spacesVisibility` hover).
         guard !isHiddenOrHasHiddenAncestor, !profileBar.isHidden, profileBar.alphaValue > 0.5, bounds.width > 1 else { return [] }

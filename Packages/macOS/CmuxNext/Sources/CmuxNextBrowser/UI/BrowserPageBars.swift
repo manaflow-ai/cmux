@@ -4,7 +4,7 @@ import CmuxNextDesign
 /// The find pill and the prompt bar over a browser pane's page (`BrowserChromeView`), each made the
 /// first time it shows, as Chrome makes its find bar and infobars only when one is needed. A new
 /// pane's first frame shows neither: building both was about a third of Shift-Cmd-L's key turn
-/// (25-40 ms on an efficiency core, #32909).
+/// (25-40 ms on an efficiency core).
 ///
 /// Each bar sits at the page's edge by the toolbar (`ToolbarEdgeConstraints`): the find pill at the
 /// trailing corner, the prompt bar centered. The find pill draws above the prompt bar.

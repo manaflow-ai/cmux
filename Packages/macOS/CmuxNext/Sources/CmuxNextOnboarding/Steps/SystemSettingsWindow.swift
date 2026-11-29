@@ -51,7 +51,7 @@ nonisolated struct SystemSettingsWindow {
 
     /// `state` as the drag panel sees it: an on-screen window counts only while System Settings is the app
     /// in front (`frontmost`). The panel floats over every app, so with the person back in a terminal or in
-    /// cmux it stands aside until System Settings is in front again (cmux#65901).
+    /// cmux it stands aside until System Settings is in front again.
     static func seen(_ state: SettingsWindowState, frontmost: String?) -> SettingsWindowState {
         if case .onScreen = state, !inFront(frontmost) { return .offScreen }
         return state

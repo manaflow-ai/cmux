@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextPages
 import CmuxNextWakeups
 
-/// A page moved into another view (a parked New Tab spare adopted, cx-21zkz): WebKit shows nothing
+/// A page moved into another view (a parked New Tab spare adopted): WebKit shows nothing
 /// there until the page draws again. The page stays clear until its next frame, or
 /// ``revealMovedPage()``.
 extension AgentPaneView {

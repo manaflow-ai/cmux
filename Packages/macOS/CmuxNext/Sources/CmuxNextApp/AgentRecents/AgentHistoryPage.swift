@@ -1,9 +1,9 @@
 import CmuxNextAgentPane
 import Foundation
 
-/// Agent history (cx-zlnl; Show Agent History on the palette and Window menu, cx-qno.24): every
+/// Agent history (cx-zlnl; Show Agent History on the palette and Window menu): every
 /// coding agent chat on this device, newest first. It is the New Tab page's All chats list
-/// (cx-n0i9) on a page of its own: the same chat index (`chats.page`) and Open Chat path;
+/// on a page of its own: the same chat index (`chats.page`) and Open Chat path;
 /// Bring into Active Sessions opens each picked chat in a new workspace of the current space.
 enum AgentHistoryPage {
     /// The History page in `pane`: the one it shows already stays, else a new tab beside it.

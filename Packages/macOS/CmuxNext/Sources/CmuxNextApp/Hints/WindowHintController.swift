@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextBrowser
 
-/// Hint mode (`hints.show`, Cmd-J; cx-zjtn.1): every clickable control in
+/// Hint mode (`hints.show`, Cmd-J): every clickable control in
 /// the window gets a one or two letter label (``LinkHintSession``'s Vimium
 /// labels) and typing a whole label clicks that control, as the person's own
 /// click. The controls come from the window's accessibility tree

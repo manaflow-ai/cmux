@@ -36,7 +36,7 @@ final class ExtensionActionToolbar {
         button.onPointerEnter = { [weak self] in if self?.menuControllerIfMade == nil { self?.schedulePrepare() } }
         return button
     }()
-    /// The Extensions bubble (Chrome's `ExtensionsMenuView`), made on first use (pointer, CLI, palette, More), never in a pane's key turn (#32909).
+    /// The Extensions bubble (Chrome's `ExtensionsMenuView`), made on first use (pointer, CLI, palette, More), never in a pane's key turn.
     private(set) var menuControllerIfMade: ExtensionsMenuController?
     var menuController: ExtensionsMenuController {
         if let menuControllerIfMade { return menuControllerIfMade }

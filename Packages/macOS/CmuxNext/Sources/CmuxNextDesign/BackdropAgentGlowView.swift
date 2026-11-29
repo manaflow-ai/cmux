@@ -35,7 +35,7 @@ final class BackdropAgentGlowView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit { following?.cancel() }
 
     /// Decoration only: clicks reach the views above or the window.

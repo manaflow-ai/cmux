@@ -6,7 +6,7 @@ public import Foundation
 /// host; this keeps them working with no record rewrite.
 ///
 /// The Chief home's daemon is asked for the session itself (an exact `_acpmux/resolve`), never for
-/// a tag: it runs more than the home's own Chief's subagents (#27934). A named Chief of the home
+/// a tag: it runs more than the home's own Chief's subagents. A named Chief of the home
 /// (`<home>/c/<id>`, `OPTCHAT_ACPMUX_SHARED`) runs its subagents there tagged with its own
 /// `optchat-chief:<named id>`, a subagent's `acpmux new` chat there has no `mux.parent`, and the
 /// Chief's spawn tool opens their workspaces with no host, so the tab records this Mac's. A tag

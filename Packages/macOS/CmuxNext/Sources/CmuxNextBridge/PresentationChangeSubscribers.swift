@@ -2,7 +2,7 @@
 /// hidden or released). Each owner subscribes under its own name, so one
 /// owner can never replace another's handler: before this, the cache had a
 /// single closure property, and input verification replaced the one that
-/// refreshed the browser host's tab list (cx-x3t9). Subscribing again under
+/// refreshed the browser host's tab list. Subscribing again under
 /// the same name replaces only that owner's handler.
 @MainActor
 public final class PresentationChangeSubscribers {

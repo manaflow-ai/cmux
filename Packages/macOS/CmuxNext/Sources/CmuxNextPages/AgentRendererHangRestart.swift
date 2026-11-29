@@ -1,7 +1,7 @@
 import CmuxNextWakeups
 import os
 
-/// Restarts a hung agent-chat renderer by itself (#45888).
+/// Restarts a hung agent-chat renderer by itself.
 ///
 /// Every agent chat is the same first-party page, and the fork keeps one Chromium renderer per site
 /// for cmux's page scheme (`CEFSwitches.processPerSitePageSchemes`): all open chats share one

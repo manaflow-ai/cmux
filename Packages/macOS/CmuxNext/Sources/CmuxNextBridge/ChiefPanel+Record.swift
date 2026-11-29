@@ -3,7 +3,7 @@ public import CmuxNextLayout
 
 // The Chief panel in the window record (`WindowRecord.chiefPanel`): it reopens after a relaunch where it was.
 extension ChiefPanel {
-    /// The saved panel, always closed: a relaunch never shows the Chief until the person asks (cmux#37365). A
+    /// The saved panel, always closed: a relaunch never shows the Chief until the person asks. A
     /// floating panel at its first place when the record has none; a frame that is not four fractions in 0...1
     /// keeps the first place; an unknown placement floats.
     /// - Parameter record: The window record's panel, nil when it has none.

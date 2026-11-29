@@ -2,7 +2,7 @@ import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextDaemon
 
-/// Home's close rules in the app (S15, cx-qno.3). The store refuses every
+/// Home's close rules in the app (S15). The store refuses every
 /// close of its home workspace (`home_not_closable`); the app refuses
 /// first, with a localized reason, so menus, the palette, the sidebar and
 /// the CLI agree and no raw store error shows. A Close Workspace that names
@@ -32,7 +32,7 @@ enum HomeRules {
         return isHome(window.state.workspaceID.flatMap(services.workspace(id:))) ? RefusalStrings.homeNotClosable : nil
     }
 
-    /// The store's home workspace, or a window's own Home (cmux#27880), which closes only with its window.
+    /// The store's home workspace, or a window's own Home, which closes only with its window.
     static func isHome(_ workspace: WorkspaceModel?) -> Bool {
         workspace?.isAnyHome == true
     }

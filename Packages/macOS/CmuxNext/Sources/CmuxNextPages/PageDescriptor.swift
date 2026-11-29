@@ -193,7 +193,7 @@ public nonisolated struct PageNativeOp {
     /// Stream every page may subscribe to: `{connected}`, the page's owner link (the daemon). The
     /// current state arrives as the first event.
     public static let pageConnection = "cmux.page.connection"
-    /// Built in for every page (cx-6k6cg): a small transient surface with no room in the page shows
+    /// Built in for every page: a small transient surface with no room in the page shows
     /// its rows past the window's edge (WebPopupHost): `show`, `update` and `hide`.
     public static let popupShow = "cmux.app.popup.show"
     public static let popupUpdate = "cmux.app.popup.update"
@@ -299,7 +299,7 @@ public extension PageDescriptor {
 
     /// The App Store page (react-pages.md 3). Install, update, Remove, `set` and allowing a scope pass
     /// the host's native sheet before they reach the owner (the app's ConfirmingPageProvider); Open
-    /// runs the registry action `app.open` (a host verb, cx-hnmbt.13); the Customize cmux… card runs
+    /// runs the registry action `app.open` (a host verb); the Customize cmux… card runs
     /// `openSettings` on Settings > Customize (`setting: card.customizeChecklist`).
     /// Its icons are the host's drawings (``AppsPageNativeOps/glyphPrefix``). A click on Open is the
     /// person's own `app.open` (`gestureActions`): it opens the app as their Cmd-T would, where a page
@@ -363,7 +363,7 @@ public extension PageDescriptor {
         "home.show", "appStore.show", "newBrowserWorkspace", "space.new", "renameWorkspace", "liveWeb.start",
     ]
 
-    /// The Files tree beside a chat (cx-p4rt): one folder, read only. `cmux.files.` lists it and
+    /// The Files tree beside a chat: one folder, read only. `cmux.files.` lists it and
     /// opens a file; the only native op copies a path.
     static let files = PageDescriptor(
         id: "cmux.files", resource: "files", namespaces: ["cmux.files."], nativeOps: [PageNativeOp.clipboardWrite])

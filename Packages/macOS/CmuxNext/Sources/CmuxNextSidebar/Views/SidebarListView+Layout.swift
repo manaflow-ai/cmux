@@ -21,7 +21,7 @@ extension SidebarListViewComponents {
         // One loose row closed or moved: taken out (and put back), the caches changed for it alone.
         let removed = spliced == nil ? spliceRemoval() : nil
         // Several loose rows added and closed (a batch, a move to another list), or rows whose new content changed their
-        // height: spliced the same way, the caches changed for those rows alone (cmuxterm-hq#13493).
+        // height: spliced the same way, the caches changed for those rows alone.
         let edited = spliced == nil && removed == nil ? spliceEdits() ?? spliceHeights() : nil
         pendingHeights = nil // this reload shows every row's height as the model has it
         // A space shown again with the rows it was left with: its kept layout and row caches (`SidebarSpacePage`).
@@ -228,7 +228,7 @@ extension SidebarListViewComponents {
         // goes on to 1, and it clips until its own open ends (Lawrence 2026-10-28, sidebar-burst-motion.md: reopening
         // it in a new, empty and transparent view on every key left only empty slots until the repeat stopped). A row
         // still opening that moved by itself (shown at the daemon's slot, then placed below the current one) opens
-        // again there, in a new view: carried across the list half open, it would cross the rows (cx-ai79).
+        // again there, in a new view: carried across the list half open, it would cross the rows.
         let now = CACurrentMediaTime()
         // How the rows make room for a new workspace row (`sidebar.insertMotion`, Leo 2026-10-21: "when you create a
         // workspace at the top it's a huge cascade"). Only for a change that only adds rows, among them workspaces new
@@ -320,7 +320,7 @@ extension SidebarListViewComponents {
                 && (old.row(for: row.key) == nil || reopened.contains(row.key) || openingRows[row.key] != nil)
             if existing == nil || opens {
                 // The start state never animates: a recycled view shows no
-                // frame of its previous row (cx-bqm6).
+                // frame of its previous row.
                 view.layer?.removeAllAnimations()
                 Motion.withoutAnimation {
                     if opens {

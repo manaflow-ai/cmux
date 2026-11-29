@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 
-/// Pointer rules of the browser toolbar and its omnibar (cx-d0d.80). Every
+/// Pointer rules of the browser toolbar and its omnibar. Every
 /// view that sets a cursor or a hover in the toolbar follows them; the
 /// live check `scripts/cmux-next/omnibar-pointer-live.py` walks them.
 ///
@@ -37,7 +37,7 @@ import CmuxNextDesign
 /// address; a second click places the caret; Cmd-L focuses and selects;
 /// Escape reverts typed text, and Escape with nothing typed returns the
 /// keyboard to the page. Text fields draw no focus ring of their own: the
-/// pill's editing ring is the one focus look (cx-ncc.57).
+/// pill's editing ring is the one focus look.
 enum OmnibarPointer {
     /// Where the pointer is, as far as the cursor rules care.
     enum Region: String, Sendable {

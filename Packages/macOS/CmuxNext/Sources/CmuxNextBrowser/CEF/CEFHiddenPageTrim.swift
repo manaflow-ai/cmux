@@ -18,7 +18,7 @@ import os
 /// each notice runs them all again. One notice per
 /// hidden page made a round of N pages N process-wide purges in a row: 12 of the 17 NIGHTLY hangs in
 /// `cmux_shim_devtools_call` of 2026-11-17/18 (2.1-4.6 s each, 2-5% CPU, page-ins) came from builds with that loop
-/// (HQ #8689, #13672). So a round sends one notice, whatever the number of hidden pages.
+/// (HQ #8689). So a round sends one notice, whatever the number of hidden pages.
 @MainActor
 final class CEFHiddenPageTrim {
     /// Chromium's pressure level the notice names.

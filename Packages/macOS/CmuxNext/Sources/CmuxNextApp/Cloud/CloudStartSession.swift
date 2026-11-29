@@ -318,7 +318,7 @@ struct CloudStartSession {
             "machine_id": .string(id), "machine_name": .string(name), "target": .string("machine:\(id)"),
             "session_id": .string(started.session), "host": .string(host), "agent": .string(agent),
             "workspace_id": .string(anchor.id), "surface_id": .string(String(started.surface)), "tab_id": .string(tabKey),
-            // Where the start's time went (cmuxterm-hq#8658): `cmux cloud start-chat` lists it under its step.
+            // Where the start's time went: `cmux cloud start-chat` lists it under its step.
             "stages_ms": .array(steps.recorded.map { .object(["step": .string($0.step), "ms": .int(Int($0.ms))]) }),
         ]
     }
@@ -465,7 +465,7 @@ struct CloudStartSession {
     }
 
     /// The machine connected with its store's id: a paused one resumes, a new one comes up. Nothing
-    /// here waits on a client snapshot (hq#4381): the machine's own acpmux keeps its sessions.
+    /// here waits on a client snapshot: the machine's own acpmux keeps its sessions.
     private func connected(_ session: CloudMachineSession, _ request: Request, account: [String?], byPerson: Bool) async throws {
         try await connected(session, byPerson: byPerson, checking: {
             try Self.checked(account, now: services.cloud.account, request.asked(machine: session.machine.title))

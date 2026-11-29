@@ -24,7 +24,7 @@ extension KeyRouter {
         guard let controller, kind == .content else { return false }
         // Only a page whose context bits include ``ActionContext/bareKeyOwners`` owns bare keys (or a key mode).
         guard keyModes.isOn || focusedPage(in: controller).map({ Self.pageMayOwnBareKeys($0.descriptor.id) }) == true else { return false }
-        // Another page's window has the key (a chat beside a read-only Markdown page): it is typing there (#25666).
+        // Another page's window has the key (a chat beside a read-only Markdown page): it is typing there.
         if keyInOtherPage(window, controller: controller) { return false }
         let facts = facts(in: window, controller: controller)
         if Self.belongsToInputMethod(event, facts: facts) { return false }

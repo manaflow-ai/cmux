@@ -181,7 +181,7 @@ public final class CloudMachineChanges {
     }
 
     /// A person's change (`user`) runs as the tracked ``run(_:machineID:of:onRollback:_:)``; a script's hint (a typing
-    /// prewarm, cmux#34974) runs untracked, so no overlay holds back the person's connect and a refused hint stays retryable.
+    /// prewarm) runs untracked, so no overlay holds back the person's connect and a refused hint stays retryable.
     public func run(_ change: CloudMachine.Status, machineID: String, origin: AppsRunRequest.Origin,
                     of holder: () -> (any CloudMachineHolder)?,
                     onRollback: @escaping @MainActor (UUID) -> Void = { _ in },

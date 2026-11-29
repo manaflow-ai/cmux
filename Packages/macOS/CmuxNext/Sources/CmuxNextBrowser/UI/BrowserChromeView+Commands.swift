@@ -3,7 +3,7 @@ import AppKit
 // Chrome commands (key equivalents the chrome handles itself) and the
 // trailing toolbar buttons' share of the width-driven toolbar collapse.
 extension BrowserChromeView {
-    /// The find pill on the current tab, made on first use (#32909); `shownFindBar` while it shows.
+    /// The find pill on the current tab, made on first use; `shownFindBar` while it shows.
     var findBar: FindBarView { pageBars.findBar(on: tab) }
     var shownFindBar: FindBarView? { pageBars.findBarIfMade.flatMap { $0.isHidden ? nil : $0 } }
 

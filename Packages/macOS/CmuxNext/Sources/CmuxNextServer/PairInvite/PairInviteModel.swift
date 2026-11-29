@@ -49,7 +49,7 @@ public final class PairInviteModel {
         self.qr = qr
     }
 
-    // Not an isolated deinit (cx-t7hu): the handles are Sendable and stop from any thread.
+    // Not an isolated deinit: the handles are Sendable and stop from any thread.
     nonisolated deinit {
         socket?.cancel()
         watching?.cancel()

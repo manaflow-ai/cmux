@@ -97,7 +97,7 @@ import Observation
     public func forgetRefusal() { refusal = nil }
 }
 
-/// GitHub's install redirect handed back to this app (#46018): the connect this app started named
+/// GitHub's install redirect handed back to this app: the connect this app started named
 /// `<scheme>://integration/complete` as its return link, so the console's callback sends the person's browser straight
 /// on to it with GitHub's `code`, `installation_id` and the signed `state`, and shows no page and asks no web sign-in.
 /// The app finishes the connection with its own sign-in (``CloudOwnerAPIClient/gitHubComplete(_:)``); the API still
@@ -162,7 +162,7 @@ public struct CloudGitHubCompletion: Equatable, Sendable {
     /// The same key the console's callback sends (dashboard `integrationCompletionKey`): the state and the exact params
     /// GitHub gave. The same redirect again replays; another redirect of the same state (a code-less update redirect,
     /// then the one with a code, or a new installation id) is its own completion. Keyed on the state alone, that second
-    /// one was refused for good as `idempotency.conflict` (#55104). FNV-1a 64 of the params: the code is never in a key.
+    /// one was refused for good as `idempotency.conflict`. FNV-1a 64 of the params: the code is never in a key.
     public var idempotencyKey: String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in "\(code ?? "")\n\(installationID ?? "")\n\(setupAction ?? "")".utf8 {

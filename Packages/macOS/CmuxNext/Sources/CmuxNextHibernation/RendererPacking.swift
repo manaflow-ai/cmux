@@ -137,7 +137,7 @@ package final class RendererPackingRun<Host: RendererPackingHost> {
         self.timer = timer
     }
 
-    // A generic main-actor class's isolated deinit crashes the Release optimizer (#23050); nothing to clean up.
+    // A generic main-actor class's isolated deinit crashes the Release optimizer; nothing to clean up.
     nonisolated deinit {}
 
     /// A page was released (room may have come in an older renderer): look again after ``settle``. A rebuild in

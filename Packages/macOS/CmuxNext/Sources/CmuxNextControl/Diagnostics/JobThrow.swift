@@ -2,7 +2,7 @@ import CmuxNextActions
 import Darwin
 public import Foundation
 
-/// An Objective-C exception thrown on the main thread while a Swift job ran there (#44060, #44185).
+/// An Objective-C exception thrown on the main thread while a Swift job ran there.
 ///
 /// Such a throw that is caught outside the job (by an older system frame) unwinds the job's frame
 /// and leaves the runtime's executor record dead. `sendEvent:` finds the dead record later; the

@@ -3,7 +3,7 @@ public import CmuxNextDaemon
 import Foundation
 
 extension DaemonService {
-    /// Runs the calls a Cloud chat's agent may make on this Mac (``CloudCallerPolicy``, cmux#66086) on the workspace
+    /// Runs the calls a Cloud chat's agent may make on this Mac (``CloudCallerPolicy``) on the workspace
     /// and tab that show that chat here: tab `id` as this daemon's store lists it at each call. The policy already
     /// refused everything else; nothing here takes an id, a folder or a command from the call.
     public func cloudChatCalls(tab id: String) -> RemoteAcpmuxWire.HostCall {

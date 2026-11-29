@@ -40,7 +40,7 @@ final class TabHoverCardController: HoverCardSource {
     /// Pointer rest before a tab's card opens: `HoverCardTiming.showDelay`,
     /// or `sidebar.hoverCards.delay`; read on
     /// each hover so a Settings change applies at once. Every tab waits the
-    /// same, as a sidebar row does (no width scaling, cx-23e1f).
+    /// same, as a sidebar row does (no width scaling).
     var delay: Duration { DesignSettings.shared.hoverCardDelay }
     /// How the card's first show plays; nil reads `TabTunables.hoverCardEntrance` on each show
     /// (the tab bar playground's Hover Card page pins one per strip).
@@ -108,7 +108,7 @@ final class TabHoverCardController: HoverCardSource {
         memoryPressure = source
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -156,7 +156,7 @@ final class TabHoverCardController: HoverCardSource {
     /// there for the next tab.
     func hoverCardBridges(at screenPoint: CGPoint) -> Bool {
         guard let strip, let window = strip.window, !strip.isHiddenOrHasHiddenAncestor else { return false }
-        // Within the strip's bounds too: its visible rect can pass them (`geometryDidChange`, cx-3wu5), and a
+        // Within the strip's bounds too: its visible rect can pass them (`geometryDidChange`), and a
         // point past the strip (on its tab's card, which is not enterable) is off the strip, not between tabs.
         let point = strip.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
         return strip.bounds.intersection(strip.visibleRect).contains(point)

@@ -5,7 +5,7 @@ import ImageIO
 import os
 import UniformTypeIdentifiers
 
-/// The Make cmux Yours step's source over the app's settings owner (cmux#48416). Each pick is the
+/// The Make cmux Yours step's source over the app's settings owner. Each pick is the
 /// person's own write, made at once so the window behind shows it, as ONE publish of the settings
 /// file with its linked edits (`SettingsController.setSettings`): the window never shows a half-done look.
 /// - how they work: `tabs.newTabTemplate` `terminal` for terminal-first (a person's Cmd-T then opens a
@@ -20,7 +20,7 @@ import UniformTypeIdentifiers
 /// file is as it was at open, even over a person's own settings.
 @MainActor
 public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
-    /// The built-in backgrounds the step offers after None (cmux#49636): Shuffle Paintings, then
+    /// The built-in backgrounds the step offers after None: Shuffle Paintings, then
     /// well-known, calm works that read well behind text. Each has a bundled thumbnail; a work whose full
     /// image is not in the app downloads on its first pick. Settings > Appearance has the rest.
     nonisolated static let offered = [

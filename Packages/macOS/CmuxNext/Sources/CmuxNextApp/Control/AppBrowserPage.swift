@@ -38,7 +38,7 @@ enum AppBrowserPage {
         // The engine the record names, with url/title written back to the record.
         let entry = services.cache.existingBrowser(tabID) ?? services.cache.browser(for: tab)
         // Chromium makes a page asynchronously: an action right after
-        // `cmux browser open` waits for it, bounded (cx-qncg).
+        // `cmux browser open` waits for it, bounded.
         // A restored tab's stand-in while its page is made (`TabContentCache.restoringStandIn`) is not the page.
         var made = services.cache.isRestoring(tabID) ? nil : entry?.tab
         if made == nil { made = await awaitPage(tabID, services: services, within: actionWait) }
@@ -61,7 +61,7 @@ enum AppBrowserPage {
         if needsLiveBrowser(operation) { try await ensureBrowser(page) }
         if operation.actsOnDocument { await services.browserHost?.tabs.keepRendering(tabID: tabID, needsAScreen: operation.needsAScreen) }
         // No extension rule here: every agent may drive every tab, in any
-        // profile (#24413). Saved passwords never fill in an agent-driven tab
+        // profile. Saved passwords never fill in an agent-driven tab
         // (`markAgentDriven` above), and the per-tab lease coordinates agents.
         switch operation {
         case .navigate:

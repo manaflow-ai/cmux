@@ -477,7 +477,7 @@ public struct Typography {
     /// The system font of `design` at `size` and `weight`, made once per
     /// process and kept alive. Use it instead of a fresh `NSFont.systemFont`
     /// or `monospacedSystemFont` call in a computed property: a font made
-    /// and dropped on every draw can come back nil (`CheckedFont`, #20557).
+    /// and dropped on every draw can come back nil (`CheckedFont`).
     public static func system(_ design: Design = .default, size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
         CheckedFont.system(design, size: size, weight: weight)
     }
@@ -486,7 +486,7 @@ public struct Typography {
     public static var body: NSFont { system(.default, size: size(12, 13), weight: .regular) }
     /// Tab titles: the density's body size less two points (Helium's and Chrome's 12 pt at Default's 14 pt body, their
     /// 14 pt omnibar; Lawrence 2026-11-13, density thread), times the user's text scale. Never under Chrome's 12 pt
-    /// (Lawrence 2026-11-07, #39418), so the compact densities keep 12 pt titles (Lawrence 2026-11-13: "pls change
+    /// (Lawrence 2026-11-07), so the compact densities keep 12 pt titles (Lawrence 2026-11-13: "pls change
     /// compact density back to how it was originally").
     /// `appearance.metrics.tabFontSize` overrides that size, times the interface scale when enabled.
     public static var tabTitle: NSFont {

@@ -20,7 +20,7 @@ import os
 /// checks and again after them and before the signal: a pid the kernel gave to another process
 /// meanwhile is never signalled (``signal(_:_:process:)`` puts a kernel exit watch on the process
 /// before that check, and the signal goes by audit token, so the kernel refuses it once the pid
-/// names another process). This is the identity check of the removed AcpmuxUnresponsiveWatch (#25379).
+/// names another process). This is the identity check of the removed AcpmuxUnresponsiveWatch.
 nonisolated final class AcpmuxDaemonStop: Sendable {
     /// One process: its pid, its start time (`proc_bsdinfo`) and its audit token (`TASK_AUDIT_TOKEN`).
     /// A pid the kernel gives to another process later has another start time and another pid

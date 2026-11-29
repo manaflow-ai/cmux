@@ -27,7 +27,7 @@ extension AgentTabStore {
         watch.read()
         // The page names the chat's folder once its session summary came; until then (and for a
         // split beside another split) the chat's exact folder from here (terminalFolder), on the chat's own machine
-        // for a Cloud or SSH chat, so its Terminal and Split Down start there in its folder (cmux#55413).
+        // for a Cloud or SSH chat, so its Terminal and Split Down start there in its folder.
         model.header = AgentPaneHeaderHooks(run: { [weak self] id, cwd in
             let chat = self?.resolve(provisional, machine: scoped.machine) ?? provisional
             toggles.open(id, cwd: cwd ?? self?.terminalFolder(of: chat, machine: scoped.machine, on: self?.daemon(for: scoped)), chat: chat, store: self?.record(for: self?.resolvedKey(scoped) ?? scoped)?.store, actions: actions)
@@ -90,7 +90,7 @@ extension AgentTabStore {
     /// replace it in whichever pane it is in then. Returns whether the page was started.
     private func openNewTabColumn(beside provisional: String, machine: String? = nil, cwd: String? = nil, split: Bool = true) -> Bool {
         let chat = resolve(provisional, machine: machine ?? "")
-        // The page opens on the chat's machine: that machine's folders, never this Mac's (cx-k21v).
+        // The page opens on the chat's machine: that machine's folders, never this Mac's.
         let scoped = tabKey(chat, machine: machine)
         guard let newTab = firstPageNewTab?(cwd ?? record(for: scoped)?.store.tab(id: scoped.key)?.cwd, scoped) else { return false }
         return openBeside(provisional, machine: scoped.machine, split: split) { pane, daemon, direction in try self.open(in: pane, of: daemon, newTab: newTab, split: direction) }

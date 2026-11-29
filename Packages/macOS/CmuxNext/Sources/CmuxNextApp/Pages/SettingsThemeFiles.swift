@@ -3,7 +3,7 @@ import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 
-/// The Settings page's Save as Ghostty Theme and Import Theme File (cx-wqn5.1), through
+/// The Settings page's Save as Ghostty Theme and Import Theme File, through
 /// `GhosttyThemeFiles`: the file is written off the main thread, then the theme catalog reloads, so
 /// the page's next theme list has it. Both write the person's Ghostty themes folder, so only the
 /// person may call them (not an agent driving the page).

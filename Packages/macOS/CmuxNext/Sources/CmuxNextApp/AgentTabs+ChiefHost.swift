@@ -20,7 +20,7 @@ extension AgentTabStore {
     }
 
     /// The pane host of a Chief subagent tab whose record names `host` (`chief:<home id>`): the
-    /// app's Chief home's, or for another Chief home of this Mac (#25262) that home's acpmux when
+    /// app's Chief home's, or for another Chief home of this Mac that home's acpmux when
     /// it keeps the chat, else this Mac's.
     func chiefTabHost(_ host: String) -> (any AgentPaneHostProviding)? {
         if host == chiefHost { return chiefPaneHost }
@@ -50,7 +50,7 @@ struct ChiefHomeAcpmux {
     ///   - startHost: asks for the Chief brain host when a tab finds nothing on the Chief home's
     ///     socket (`ChiefBrainKeeper.ensureForChat()`, never after `cmux chief shutdown`);
     ///     whether one runs or is starting. A restored Chief chat connects after a relaunch
-    ///     without Home being shown (#25570).
+    ///     without Home being shown.
     ///   - ownHost: the pane host of the Chief home's own acpmux (its environment) for a Chief
     ///     on the app's acpmux: the daemon its subagents ran on before the move; nil: an ``AcpmuxHost``. `peerApprover`: the app's approver key.
     init(home: ChiefHome, local: any AgentPaneHostProviding, daemons: AcpmuxLocalDaemons, ensureHost: @escaping @Sendable () async -> Void,
@@ -60,7 +60,7 @@ struct ChiefHomeAcpmux {
         let environment = Self.environment(home: home)
         // One daemon: the Chief's new sessions are this Mac's, so their tabs attach like any chat
         // and the app's own handoff heals that daemon. A subagent started before the move
-        // (#22900) still runs, or is kept, in the Chief home's own acpmux: its tab attaches there,
+        // still runs, or is kept, in the Chief home's own acpmux: its tab attaches there,
         // starting that daemon again when it ended, never to the app's daemon, which lacks the
         // chat and would say "This chat isn't available" (Lawrence 2026-10-21).
         if home.usesAppAcpmux {
@@ -74,7 +74,7 @@ struct ChiefHomeAcpmux {
             return
         }
         // The Chief host owns this daemon (it starts it, with the Chief's env): a
-        // tab only attaches, never starts one (cx-ebm.54). A daemon that runs a
+        // tab only attaches, never starts one. A daemon that runs a
         // replaced bundle is healed through its owner (ChiefAcpmuxHeal), while the app runs.
         var healReplaced: (@Sendable () async -> Bool)?
         if let environment {

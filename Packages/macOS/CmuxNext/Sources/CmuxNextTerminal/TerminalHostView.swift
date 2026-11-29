@@ -225,7 +225,7 @@ public final class TerminalHostView: NSView {
         changed = syncRestartButton() || changed
         // No Retry button over a failed attach (Leo, 2026-11-22: "vacuous decisions like that should be just
         // done"): a visible view already re-attaches by itself at the capped backoff for as long as it shows
-        // (TerminalAttachMachine, cx-wwtam), and a click or a key re-attaches at once anyway.
+        // (TerminalAttachMachine), and a click or a key re-attaches at once anyway.
         // A new terminal's "connected" (or a label still waiting) changes nothing on screen: no layout.
         if changed { needsLayout = true }
     }
@@ -321,7 +321,7 @@ public final class TerminalHostView: NSView {
         if syncRestartButton() || changed { needsLayout = true }
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {

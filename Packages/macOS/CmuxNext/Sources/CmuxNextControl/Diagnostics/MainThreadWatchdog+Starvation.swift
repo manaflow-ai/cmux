@@ -10,7 +10,7 @@ extension MainThreadWatchdog {
     /// check, once per interval while the watchdog runs, that reads the host load and, only while it is above the core count, sends the
     /// main queue one block and times its answer. The heartbeat reads a main thread asleep in
     /// its event wait as idle, so an idle main thread the Mac gives no CPU (the Dock's
-    /// "Application Not Responding" with no hang file, cmuxterm-hq#8504) is seen only this way.
+    /// "Application Not Responding" with no hang file) is seen only this way.
     func startStarvationProbe() {
         guard let interval = configuration.starvationProbeInterval else { return }
         scheduleProbe(after: interval)

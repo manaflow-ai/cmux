@@ -106,7 +106,7 @@ final class AcpmuxPermissionFeedBridge {
     }
 
     // Not an isolated deinit: its runtime hop traps when the bridge is released inside an action's
-    // task-local scope (cx-t7hu). Both fields are Sendable, so teardown needs no main actor.
+    // task-local scope. Both fields are Sendable, so teardown needs no main actor.
     nonisolated deinit {
         reconnect?.cancel()
         connection?.cancel()
@@ -237,7 +237,7 @@ final class AcpmuxPermissionFeedBridge {
         let command = rawCommand.map { $0.secretsScrubbed.acpmuxVisible }
         let summary = input.acpmuxInputSummary
         // Anything cut, dropped or redacted: the phone shows it shortened and never allows it
-        // (cx-aocz): a redaction must never hide what the person signs.
+        //: a redaction must never hide what the person signs.
         let redacted = (rawCommand.map { $0.secretsScrubbed != $0 } ?? false)
             || rawTitle.secretsScrubbed != rawTitle
         let truncated = (command?.count ?? 0) > 8000 || title.count > 500 || kind.count > 200

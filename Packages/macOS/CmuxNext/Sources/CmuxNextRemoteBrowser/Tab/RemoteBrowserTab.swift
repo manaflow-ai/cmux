@@ -111,7 +111,7 @@ public final class RemoteBrowserTab: BrowserTab {
     public private(set) var failure: RemoteBrowserFailure?
 
     /// Shows `message` in the page area and a "Not Connected" title, so a
-    /// refused or hostless tab is never a blank tab (cx-erey).
+    /// refused or hostless tab is never a blank tab.
     public func showFailure(_ failure: RemoteBrowserFailure, message: String) {
         self.failure = failure
         var next = state

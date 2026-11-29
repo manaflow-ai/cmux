@@ -2,7 +2,7 @@ import CmuxNextDesign
 import Foundation
 
 // SettingsSection is generated from schemas/settings/source/sections.json
-// (SettingsSection.generated.swift, cx-d5b5d).
+// (SettingsSection.generated.swift).
 
 /// Localized text of the settings schema (Localizable.xcstrings in this module).
 nonisolated enum SettingsText {

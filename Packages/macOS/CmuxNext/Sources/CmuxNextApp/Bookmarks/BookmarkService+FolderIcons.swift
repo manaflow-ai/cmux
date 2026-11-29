@@ -6,7 +6,7 @@ import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextTabs
 
-/// Bookmark folder icons (`bookmark-icon-v1`, cx-qno.11.3): a folder's own
+/// Bookmark folder icons (`bookmark-icon-v1`): a folder's own
 /// icon, the shared icon string (an emoji, an SF Symbol name, or a stored image
 /// or SVG asset), drawn in place of the folder symbol on the bookmarks bar, its
 /// folder menus and the manager page. Bookmarks live in the home daemon, which

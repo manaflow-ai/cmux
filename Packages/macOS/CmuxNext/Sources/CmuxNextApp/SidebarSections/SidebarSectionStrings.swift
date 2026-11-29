@@ -78,7 +78,7 @@ enum SidebarSectionStrings {
     static var cannotHide: String {
         String(localized: "sidebarSections.cannotHide", defaultValue: "this section cannot be hidden; remove it instead", table: "SidebarSections", bundle: .module.inAppLanguage)
     }
-    // Right-click rows that name their change (cx-w1r5).
+    // Right-click rows that name their change.
     static var hideLabel: String {
         String(localized: "sidebarSections.menu.hideLabel", defaultValue: "Hide Label", table: "SidebarSections", bundle: .module.inAppLanguage)
     }

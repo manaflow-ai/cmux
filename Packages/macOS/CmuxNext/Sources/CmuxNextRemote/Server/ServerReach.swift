@@ -91,7 +91,7 @@ public struct ServerReach: Hashable, Sendable {
     /// Another of the person's Macs, joined to their account, reached through this Mac's acpmux: the route
     /// acpmux keeps for the machine whose hub `daemonId` is `daemonID` (`_acpmux/machine_routes`), a socket
     /// beside acpmux's own that carries each connection to that Mac's own session, which it admits only
-    /// while its person allows this account's other Macs (hq#11046). Its ids are a hash of `daemonID`, so
+    /// while its person allows this account's other Macs. Its ids are a hash of `daemonID`, so
     /// the same machine keeps one row across reads and launches.
     /// - Throws: ``Invalid`` when `socket` or `name` is not valid.
     public static func signedInMachine(daemonID: String, socket: String, name: String) throws(Invalid) -> ServerReach {

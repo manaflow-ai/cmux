@@ -208,7 +208,7 @@ final class OnboardingService {
         }
     }
 
-    /// A new person's first launch opens a new agent chat, composer ready, in a workspace of its own (cmux#48416): after
+    /// A new person's first launch opens a new agent chat, composer ready, in a workspace of its own: after
     /// the launch's tool window closes (Make cmux Yours), none over a top page or for terminal-first.
     @discardableResult
     func openFirstChat(isFirstRun: Bool, defaults: UserDefaults = .standard) async -> String? {

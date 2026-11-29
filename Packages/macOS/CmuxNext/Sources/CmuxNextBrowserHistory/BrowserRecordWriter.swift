@@ -115,7 +115,7 @@ public struct BrowserRecordUpdate: Equatable, Sendable {
 /// a restore, this writer's own echo) re-bases it, so a difference is always
 /// computed against what the daemon holds. A web address another client
 /// wrote is loaded in the page instead of being written back over
-/// (`workspace.open_url` reusing the tab, cx-ebm.59.6).
+/// (`workspace.open_url` reusing the tab).
 ///
 /// Whose write a record change is comes from causal order, not from matching
 /// echoes against what was sent: `send` returns only once the store
@@ -247,7 +247,7 @@ public final class BrowserRecordWriter {
     }
 
     /// Another client moved the record to the web address `text` (`workspace.open_url` reusing
-    /// this tab, cx-ebm.59.6): the page loads it, as `cmux browser navigate` does, instead of
+    /// this tab): the page loads it, as `cmux browser navigate` does, instead of
     /// writing its old address back. Other schemes, a machine's page and the address the page
     /// shows are written back over as before. True when the page loads it.
     private func loadIfForeign(_ text: String) -> Bool {

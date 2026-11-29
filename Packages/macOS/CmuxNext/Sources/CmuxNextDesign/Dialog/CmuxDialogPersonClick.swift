@@ -29,7 +29,7 @@ public final class CmuxDialogPersonClick {
     /// The person's own mouse-down that began the click going on now, with the Allow control enabled when
     /// it came, held until the click ends: AppKit may hand a button the mouse-up in its tracking loop,
     /// inside the mouse-down's dispatch, or (a displayed, non-activating panel) dispatch the mouse-up as
-    /// an event of its own (HQ#5121). A click begun while Allow was disabled holds none.
+    /// an event of its own. A click begun while Allow was disabled holds none.
     private var personDown: (event: NSEvent, allow: NSView)?
     /// The last mouse-up that answered Allow: each click answers once.
     private var spentUp: (number: Int, time: TimeInterval)?

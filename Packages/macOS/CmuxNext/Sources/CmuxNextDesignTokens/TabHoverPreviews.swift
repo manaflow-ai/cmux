@@ -1,7 +1,7 @@
 /// What a tab's hover card shows (Leo 2026-10-14): a Debug Settings tunable,
 /// `TabTunables.hoverPreviews`, until the persisted `tabs.hoverPreviews` setting
 /// lands after the settings freeze. Whether cards open at all, and after how
-/// long, is `sidebar.hoverCards.enabled` and `.delay` (cx-23e1f).
+/// long, is `sidebar.hoverCards.enabled` and `.delay`.
 public nonisolated enum TabHoverPreviews: String, Sendable, CaseIterable, Codable, TunableChoice {
     /// The title and the tab's facts (where, state, memory), no thumbnail.
     case compact

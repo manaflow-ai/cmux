@@ -5,7 +5,7 @@ import os
 
 /// What an acpmux session is doing for the working and needs-input
 /// indicators (WORKING-AND-LOADING-INDICATORS). acpmux owns the fact (the
-/// summary's `indicator`, cx-zlox); the app only mirrors it.
+/// summary's `indicator`); the app only mirrors it.
 public nonisolated enum AgentTurnState: Hashable, Sendable {
     /// A prompt turn runs (`indicator` = `working`).
     case working
@@ -18,7 +18,7 @@ public nonisolated enum AgentTurnState: Hashable, Sendable {
     /// disconnect after an answer stays done: the next prompt respawns it.
     case lost
     /// The last turn completed while no pane showed the chat, and none has
-    /// shown it since (acpmux `unread`, cx-n8ou): a pane tells acpmux whether
+    /// shown it since (acpmux `unread`): a pane tells acpmux whether
     /// its page is visible, so a chat tab in a background workspace does not
     /// count as seen.
     case done
@@ -270,7 +270,7 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
     }
 
     /// One decoded `_acpmux/session_changed` (decode it off the main actor): the session, its
-    /// new state (nil: no indicator, or purged), its last message (`lastMessage`, cx-13w3.1) and
+    /// new state (nil: no indicator, or purged), its last message (`lastMessage`) and
     /// whether its notifications are muted. Nil when the line names no session state.
     public static func change(_ params: [String: Any])
         -> (session: String, state: AgentTurnState?, lastMessage: String?, muted: Bool, title: String?, generatedTitle: String?, sessionName: String?,
@@ -389,7 +389,7 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
         return titles
     }
 
-    /// The acpmux session tag that mutes a chat's notifications (cx-sg1qz), and its value. The
+    /// The acpmux session tag that mutes a chat's notifications, and its value. The
     /// tag lives with the chat, so every window, device and the phone feed honor it; the
     /// cmux-tui daemon posts nothing for a muted chat.
     public static let muteTag = "notifications"
@@ -467,7 +467,7 @@ public final class AgentTurnStateStore {
         @ObservationIgnored var remoteWires: Set<String> = []
         /// Each acpmux peer's row of this session id (chats of other machines), by peer.
         var peers: [String: AgentPeerRow] = [:]
-        /// The last message (expanded sidebar rows, cx-13w3.1).
+        /// The last message (expanded sidebar rows).
         var lastMessage: String?
         var muted = false
         /// The chat's title (`AgentTurnStates.title`), for a chat tab the user has not named.
@@ -563,7 +563,7 @@ public final class AgentTurnStateStore {
     /// The names of chats on other machines (a Cloud machine's, an SSH machine's), keyed by host and session
     /// (``AgentTurnStateStore/remoteKey(host:session:)``): what each chat's page read of its summary over its
     /// remote wire (``noteRemote(_:host:machine:)``). No watch of this Mac reaches those machines' acpmux, so without
-    /// them a Cloud chat's tab and workspace never took its title (cmux#55668).
+    /// them a Cloud chat's tab and workspace never took its title.
     @ObservationIgnored var remoteSessions: [String: Session] = [:]
     /// The machine (this Mac's id of the remote daemon) each host's names came from: a host is only ever one machine's,
     /// and a host two machines claim is ``contestedRemoteHost`` and noted from no machine again.
@@ -595,7 +595,7 @@ public final class AgentTurnStateStore {
     /// A session's running turn ended (working to anything else; the watch closing is not an
     /// end), this Mac's or an acpmux peer's row of it (that row's working to anything else). The
     /// app rings the chat's pane until the person goes into it, as a terminal agent's
-    /// notification does: acpmux reads a turn that ends in a shown chat at once (cx-n8ou).
+    /// notification does: acpmux reads a turn that ends in a shown chat at once.
     @ObservationIgnored public var onTurnEnded: ((String) -> Void)?
     /// Also told when a session's running turn ends, with its folder (`cwd`, when known): the diff
     /// viewer precomputes that repository's diff once someone can see the chat, before anyone clicks

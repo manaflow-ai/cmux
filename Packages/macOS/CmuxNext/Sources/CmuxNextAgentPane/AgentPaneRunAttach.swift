@@ -55,7 +55,7 @@ public nonisolated struct AgentPaneRunAttach: Equatable, Sendable {
 
     /// Opens the terminal through ``AgentPaneModel/onRunAttach``. Opening a tab is the person's
     /// action, so it needs their fresh gesture in the pane, used once, like `tab.open` running a
-    /// line (cx-hnpxh): page script cannot attach a terminal on its own.
+    /// line: page script cannot attach a terminal on its own.
     @MainActor func attach(in model: AgentPaneModel) async -> [String: Any] {
         guard let onRunAttach = model.onRunAttach else { return AgentPaneModel.unsupported("run.attach") }
         guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }

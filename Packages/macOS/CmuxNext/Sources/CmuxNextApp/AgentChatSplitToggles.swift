@@ -4,7 +4,7 @@ import CmuxNextDaemon
 import CmuxNextFloating
 
 /// The chat header's Terminal and Browser splits, its Changes diff and its Preview page (acpmux
-/// header/quickActions.ts), each the panel its button owns, as in Claude Code desktop's top right (cx-00n1). Toggling (`mode:
+/// header/quickActions.ts), each the panel its button owns, as in Claude Code desktop's top right. Toggling (`mode:
 /// "toggle"`, as in T3 Chat and ChatGPT): the first click opens its split, the second closes it, and a click after
 /// the user closed it opens a new one; Terminal adds one per click (``AgentChatTerminalAdds``, on by default). Every
 /// button opens on the chat's right by ``RightColumnPlacement``, never in a third column: Terminal
@@ -22,11 +22,11 @@ import CmuxNextFloating
 final class AgentChatSplitToggles {
     /// The header actions that own a panel, sorted.
     static let panels = [changes, files, preview, "splitBrowserRight", splitDown, "splitRight"]
-    /// Split Down (cx-kk7lm): a terminal under the chat, the chat's own split, never beside another panel.
+    /// Split Down: a terminal under the chat, the chat's own split, never beside another panel.
     static let splitDown = "splitDown"
     /// Changes: the diff viewer's page.
     static let changes = "openDiffViewer"
-    /// Files: a tree of the chat's folder (cx-p4rt), off by default until styled.
+    /// Files: a tree of the chat's folder, off by default until styled.
     static let files = "files"
     /// Preview: a browser tab on the local page the chat's last turn started or mentioned.
     static let preview = AgentPaneModel.previewAction
@@ -125,10 +125,10 @@ final class AgentChatSplitToggles {
         return found
     }
 
-    /// The chat header's state (cx-00n1): the tab's pin, whether the panes beside the chat show,
+    /// The chat header's state: the tab's pin, whether the panes beside the chat show,
     /// and the splits whose button is lit, the ones a toggle click would close (each button's last
     /// split, while it is in the chat's workspace). One read, so ``AgentChatHeaderWatch`` observes
-    /// exactly what the page shows. `pullRequest` names the chat folder's pull request (cx-tcwj): nil
+    /// exactly what the page shows. `pullRequest` names the chat folder's pull request: nil
     /// for a chat whose folder is not on this Mac.
     func headerState(chat: String, store: DaemonStore?, pullRequest: AgentChatPullRequest? = nil) -> AgentPaneHeaderState {
         guard let store else { return AgentPaneHeaderState() }

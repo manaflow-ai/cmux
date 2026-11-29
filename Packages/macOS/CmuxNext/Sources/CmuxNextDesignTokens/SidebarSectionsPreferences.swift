@@ -5,7 +5,7 @@ public import CmuxNextCompat
 /// `sidebar.pinnedBandsScroll` and
 /// `sidebar.workspaceRow.*`; plans/cmux-next/sidebar-sections.md 7).
 /// `sidebar.showChats` lists every chat (All chats) on the New Tab page, where All chats moved
-/// from the sidebar (cx-n0i9); on by default (cx-xub5).
+/// from the sidebar; on by default.
 /// `sidebar.minimalMode`: which pinned bands hide until the pointer is over
 /// the sidebar (R54).
 public nonisolated enum SidebarMinimalMode: String, Hashable, Sendable, CaseIterable {
@@ -61,7 +61,7 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// no computer headers; a workspace of another computer names it on its
     /// second line.
     public var groupsByComputer = false
-    /// `workspaces.autoName` (hq#1957): a workspace the user never named
+    /// `workspaces.autoName`: a workspace the user never named
     /// takes its front tab's name (a page's, a chat's, a terminal's). On by default.
     public var autoNamesWorkspaces = true
     /// What each workspace row shows (`sidebar.workspaceRow.*`): by default
@@ -77,9 +77,9 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     public var folderlessUngrouped = false
     /// Show All Chats on New Tab: the New Tab page's Threads and Console styles list every
     /// chat on this device; off, the recent chats only (Lawrence 2026-10-09: on by default). The
-    /// key keeps its `sidebar.` name from when All chats was a sidebar section (cx-n0i9).
+    /// key keeps its `sidebar.` name from when All chats was a sidebar section.
     public var showChats = true
-    /// The bottom band's pieces (cx-wab7m): each hides from its own right-click menu and comes
+    /// The bottom band's pieces: each hides from its own right-click menu and comes
     /// back from the band's (`sidebar.showSpaces`: the spaces dots; `sidebar.showProfileControl`:
     /// the profile button).
     public var showSpaces = true
@@ -158,7 +158,7 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// and keeps every stored color (Lawrence 2026-10-22: "need to be able to remove all
     /// workspace colors"). On by default.
     public var showColors = true
-    /// `workspaceColors.indicatorStyle` (#25653): a workspace's color as its row's dot, a leading
+    /// `workspaceColors.indicatorStyle`: a workspace's color as its row's dot, a leading
     /// rail (the default, as in classic: Lawrence 2026-11-09, "red dot on left feels weird") or the
     /// whole row's fill. `showColors` off draws none of them.
     public var workspaceColorIndicator: WorkspaceColorIndicatorStyle = .leftRail

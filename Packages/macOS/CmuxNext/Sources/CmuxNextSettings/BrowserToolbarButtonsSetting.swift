@@ -1,4 +1,4 @@
-/// The buttons the browser toolbar shows next to the address bar, in cmux.json (cx-d0d.81):
+/// The buttons the browser toolbar shows next to the address bar, in cmux.json:
 ///
 /// ```jsonc
 /// "browser": { "toolbarButtons": ["media", "zoom", "downloads", "profile"] }

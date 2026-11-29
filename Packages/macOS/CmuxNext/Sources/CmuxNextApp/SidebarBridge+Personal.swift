@@ -38,11 +38,11 @@ extension SidebarBridge {
             groupFlow.edit(group, color: color, intent)
         case .toggleCollapse(.group(let group)):
             // Each click flips what the sidebar shows now; the fold holds
-            // until the store has it, so no echo undoes a click (cx-qno.17).
+            // until the store has it, so no echo undoes a click.
             guard let shown = model.group(group)?.isCollapsed else { return true }
             saveFold(group, collapsed: !shown)
         case .ungroup(let group):
-            // A pending edit until the store has the delete (#26382): the group leaves in this turn, and no
+            // A pending edit until the store has the delete: the group leaves in this turn, and no
             // live recompute before the delete lands shows it again; a failed delete brings it back and says why.
             let v2 = statePersonal
             personal("delete-personal-group", intent, edit: rows.edits.add(intent)) {
@@ -84,7 +84,7 @@ extension SidebarBridge {
             self?.rows.edits.settle(edit)
             self?.resync()
         }
-        // A save that failed says why (#26382); a skipped placement, or one an earlier failure stopped, does not.
+        // A save that failed says why; a skipped placement, or one an earlier failure stopped, does not.
         let action = SidebarIntent.reorder(ids, to: position).saveAction
         let report: @MainActor (ActionWorkFailure) -> Void = { [weak self] failure in
             self?.services.registry.reportFailure(of: ActionID(rawValue: action.id), title: action.title, failure)
@@ -134,7 +134,7 @@ extension SidebarBridge {
         }
     }
 
-    /// The group lifecycle rule and new groups (cx-rcby).
+    /// The group lifecycle rule and new groups.
     var life: PersonalGroupLife { PersonalGroupLife(machines: services.machines) }
     var groupFlow: SidebarGroupFlow { SidebarGroupFlow(bridge: self) }
 

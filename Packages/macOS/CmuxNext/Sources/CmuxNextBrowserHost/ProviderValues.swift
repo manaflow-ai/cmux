@@ -18,9 +18,9 @@ public nonisolated struct ProviderTabAnnounce: Hashable, Sendable {
     public var url: String
     public var title: String
     public var visible: Bool
-    /// View points per CSS px the tab's emulation applies (`inputScale`, cx-mogig); 1 for none.
+    /// View points per CSS px the tab's emulation applies (`inputScale`); 1 for none.
     public var inputScale: Double
-    /// The tab's emulation has touch on (`touch`, cx-3ny35).
+    /// The tab's emulation has touch on (`touch`).
     public var touch: Bool
 
     public init(targetID: String, engine: String, workspace: String, profile: String, url: String, title: String, visible: Bool,
@@ -51,7 +51,7 @@ public nonisolated struct ProviderLease: Hashable, Sendable {
     /// interprets it, and a state this app does not know is kept as it is.
     public var state: String?
     /// The holder's cmux terminal (`term_…`) when its client named one, so the
-    /// cursor takes that agent's presence color (cx-gg84). Display only.
+    /// cursor takes that agent's presence color. Display only.
     public var terminal: String?
 
     public init(session: String, actor: String, onBehalfOf: String? = nil, origin: String, label: String, sinceMs: UInt64,

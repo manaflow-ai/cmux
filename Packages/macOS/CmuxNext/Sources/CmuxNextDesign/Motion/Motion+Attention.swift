@@ -16,7 +16,7 @@ extension Motion {
         return style == .steady ? look.steadyOpacity : look.restingOpacity
     }
 
-    /// The style the ring draws: static status indicators (cx-sya4n) and Reduce Motion (a
+    /// The style the ring draws: static status indicators and Reduce Motion (a
     /// static ring, unread rings from classic, 2026-10-20) turn a blink or pulse into the steady
     /// ring, for its animation and its rest alike.
     static func attentionStyle(_ settings: AttentionSettings) -> AttentionStyle {
@@ -40,7 +40,7 @@ extension MotionGate {
     public func attentionAnimation(_ settings: AttentionSettings,
                                    look: AttentionHighlightLook = AttentionHighlightLook.tunable.value) -> CAAnimation? {
         guard animatesFades, settings.drawsRing else { return nil }
-        // Static status indicators (cx-sya4n): the steady ring, no blink or pulse.
+        // Static status indicators: the steady ring, no blink or pulse.
         var settings = settings
         settings.style = Motion.attentionStyle(settings)
         let rest = Motion.attentionRestingOpacity(settings, look: look)
@@ -110,7 +110,7 @@ extension MotionGate {
     /// classic) rises from no ring to full strength with ease-out and falls with ease-in, at even
     /// key times, ending with no ring. Classic ran two blinks in 0.9 s; the 2 Hz cap
     /// (`MotionLoop.shortestFlashCycle`) holds two blinks to one `flash` loop period (1 s or more).
-    /// Static status indicators (cx-sya4n) get one fade out; Reduce Motion, no ring style, or
+    /// Static status indicators get one fade out; Reduce Motion, no ring style, or
     /// animations off get none: the ring just goes.
     public func attentionDismissAnimation(_ settings: AttentionSettings,
                                           look: AttentionHighlightLook = AttentionHighlightLook.tunable.value) -> CAAnimation? {

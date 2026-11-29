@@ -1,4 +1,4 @@
-/// `freeModel.*` in cmux.json (cx-ds09i): `enabled` (on by default) lets this
+/// `freeModel.*` in cmux.json: `enabled` (on by default) lets this
 /// Mac use the free cmux AI model without a sign-in. The local model relay
 /// then proves the Mac to the cmux API (App Attest) at the first signed-out
 /// agent request, never at launch. An MDM profile or a team policy can force

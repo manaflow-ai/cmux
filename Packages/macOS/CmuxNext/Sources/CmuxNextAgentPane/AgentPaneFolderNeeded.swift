@@ -1,6 +1,6 @@
 public import Foundation
 
-/// A chat that opened without its folder (cx-nn3e.1): acpmux's `_acpmux/chat_open` said the
+/// A chat that opened without its folder: acpmux's `_acpmux/chat_open` said the
 /// person must pick one (the recorded folder was deleted or moved, or the chat recorded none).
 /// The chat opens in its pane; the page shows `reason` above the composer with Choose Folder.
 public nonisolated struct AgentPaneFolderNeeded: Sendable, Equatable {

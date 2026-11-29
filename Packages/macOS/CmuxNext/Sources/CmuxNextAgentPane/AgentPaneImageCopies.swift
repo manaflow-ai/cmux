@@ -3,7 +3,7 @@ import CmuxNextCompat
 import CryptoKit
 import Foundation
 
-/// The image viewer's Show in Finder and Open in Browser Pane (cx-ncc.39). The viewer holds each
+/// The image viewer's Show in Finder and Open in Browser Pane. The viewer holds each
 /// image as a `data:` URL, so the host keeps a copy as a file named for the image with its type's
 /// extension, in the app's caches (``AgentPaneReplyLinks/imageFolder``): Finder shows it, and a
 /// browser pane opens it as `file://`. The same image always maps to the same file.
@@ -119,7 +119,7 @@ extension AgentPaneImageCopies {
             let out = handedOut(file, in: model.replyLinks.imageFolder)
             if out != file, await !model.replyLinks.rebuildCopy(file, out) { return AgentPaneModel.replyFailure(.imageRefused) }
             // The rebuild ran off the main actor: a chat that turned remote meanwhile drags
-            // nothing of this Mac's (cx-k21v).
+            // nothing of this Mac's.
             guard !model.chatIsElsewhere else { return AgentPaneModel.replyFailure(.pathInvalid) }
             return model.replyLinks.startDrag(out) ? AgentPaneReply.success() : AgentPaneModel.replyFailure(.openFailed)
         case .quickLookImage(let src, let name):

@@ -1,6 +1,6 @@
 public import AppKit
 
-/// Open and close of a popup window that a control opened (cx-f6i7): the
+/// Open and close of a popup window that a control opened: the
 /// Chief pill's settings card, the group editors under a tab group chip or a
 /// sidebar group header, page info, the toolbar menus. The card opens at its
 /// final size and opacity in the same frame as the click. It closes faster

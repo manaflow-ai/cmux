@@ -193,7 +193,7 @@ extension ControlRouter {
             // The request may have answered `not_run` already: then never run.
             guard progress.begin(), scope.noting("handler") else { throw expired }
             if action.id == "tab.focus" { tabSwitchMark("run") }
-            // The queue runs this from a run-loop block, where no task is current (cx-bpcj).
+            // The queue runs this from a run-loop block, where no task is current.
             return ControlCommandScope.$current.withValueInTask(scope) { executor.performActionTracked(request) }
         }
         do {
@@ -353,7 +353,7 @@ extension ControlRouter {
     }
 }
 
-/// Tab switch timeline marks (cx-asb1): wall-clock ms, so a bench can line
+/// Tab switch timeline marks: wall-clock ms, so a bench can line
 /// them up with the page's own clock. Debug level: nothing is written unless
 /// a `log stream --level debug` reads category "tab-switch".
 private let tabSwitchLog = Logger(subsystem: "com.cmuxterm.app.next", category: "tab-switch")

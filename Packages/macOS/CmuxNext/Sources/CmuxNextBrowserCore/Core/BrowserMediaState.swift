@@ -1,6 +1,6 @@
 public import Foundation
 
-/// What a page plays now, as Edge's media hub shows it (cx-6qwm.2): the
+/// What a page plays now, as Edge's media hub shows it: the
 /// `navigator.mediaSession` metadata when the page sets it, else the page
 /// title, and the playing element's state. Both engines report it from the
 /// same page script (`BrowserMediaState+Scripts`); nil when the page plays nothing.
@@ -171,7 +171,7 @@ public nonisolated enum BrowserPictureInPicture: String, Sendable {
     case unsupported
 }
 
-/// A page whose tab can be muted (cx-d0d.24): Mute Tab keeps every sound of
+/// A page whose tab can be muted: Mute Tab keeps every sound of
 /// the page muted, across navigations, until Unmute, as Chrome's Mute site.
 /// The engine mutes the page (Chromium's `SetAudioMuted`, WebKit's page
 /// mute): media, Web Audio and every frame. The media scripts also set the

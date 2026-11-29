@@ -1,6 +1,6 @@
 public import Foundation
 
-/// A pane's Sandboxed send (hq#3367), kept here rather than only in the page: a page reload (a web
+/// A pane's Sandboxed send, kept here rather than only in the page: a page reload (a web
 /// update) loses the page's own state while the Cloud run goes on, so the reloaded page asks
 /// (`sandbox.state`) and shows the same run, and a second `sandbox.run` is refused while one is out.
 @MainActor

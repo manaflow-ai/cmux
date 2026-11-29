@@ -1,6 +1,6 @@
 import Foundation
 
-/// The page scripts behind the media hub (cx-6qwm.2), the same in both
+/// The page scripts behind the media hub, the same in both
 /// engines; no engine API reports media. `observerScript` runs in an isolated
 /// world from document start in every frame: it watches media elements
 /// (their events, in the capture phase) and `navigator.mediaSession`, and

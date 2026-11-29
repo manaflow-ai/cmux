@@ -16,10 +16,10 @@ nonisolated public struct WhatsNewLastUpdate: Codable, Equatable, Sendable {
     public var toBuild: String
     /// When the update staged.
     public var stagedAt: Date
-    /// The staged update's changelog (the update cards' type, cx-lntk).
+    /// The staged update's changelog (the update cards' type).
     public var changelog: UpdateChangelog
     /// The staged update's highlights as the popover showed them
-    /// (cx-ncc.45.5); nil in records older builds wrote.
+    ///; nil in records older builds wrote.
     public var highlights: UpdateHighlights?
 
     public init(fromVersion: String, fromBuild: String, toVersion: String, toBuild: String, stagedAt: Date,

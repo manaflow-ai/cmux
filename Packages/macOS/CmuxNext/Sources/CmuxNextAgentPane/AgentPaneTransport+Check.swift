@@ -138,7 +138,7 @@ extension AgentPaneTransport {
         let rules = AcpmuxPaneMethods.frameRules(object, steps: [.initializeOptIns, .unknownParams, .params, .answers],
                                                  modeFields: snapshot.modeFields, options: snapshot.options)
         // The handshake fails safe: an initialize's unknown `_meta.acpmux` opt-ins are removed
-        // before every rule, so they never reach the daemon and never fail the connect (cmux#46563).
+        // before every rule, so they never reach the daemon and never fail the connect.
         if !rules.initializeKeys.isEmpty {
             // Once per connection (an initialize is its first frame): the names only, each cut
             // to 64 characters and at most 8 of them, never a value.
@@ -159,7 +159,7 @@ extension AgentPaneTransport {
         // P1: the method's known params, and no daemon mode field outside set_mode and set_config_option.
         if let violation = rules.paramsViolation {
             // The rule it broke and the chat it was for, so a refusal that fails every chat's start
-            // or open (cmux#42185, #42460) names its cause in the app's log (cmux#44964).
+            // or open names its cause in the app's log.
             return .refuse(intentInvalid(.paramsRule, method: method, requestID: pageID, session: params["sessionId"] as? String,
                                          cause: violation, detail: violation), spend: carried)
         }

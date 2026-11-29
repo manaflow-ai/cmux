@@ -14,7 +14,7 @@ enum CloudGitHubHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud
         CloudHandlers.bind("cloudSetupGitHub", registry, reason: reason) { invocation in
-            // A CLI, MCP or script run names its machine (#23155); a person's may mean the one they see.
+            // A CLI, MCP or script run names its machine; a person's may mean the one they see.
             let session = try CloudHandlers.machine(invocation, context)
             guard session.allows(.exec) else { throw ActionFailure(message: CloudStrings.execUnavailable(session.machineID)) }
             // A nested perform inside a CLI run is built with the user origin: the enclosing

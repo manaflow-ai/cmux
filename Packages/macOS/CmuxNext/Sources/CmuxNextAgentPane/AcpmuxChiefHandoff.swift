@@ -13,7 +13,7 @@ import CmuxNextCompat
 /// hosts is stopped (`_acpmux/shutdown`; its agents keep running and the next
 /// daemon adopts them), and only by its own shutdown, never by a signal or a
 /// process pattern. The next start of that daemon is the Chief host's (a
-/// Chief tab never starts one, cx-ebm.54): `HomeBrainHost.start` ends the host
+/// Chief tab never starts one): `HomeBrainHost.start` ends the host
 /// that ran on it and launches one, which starts it with the right environment.
 public nonisolated struct AcpmuxChiefHandoff: Sendable {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.acpmux")

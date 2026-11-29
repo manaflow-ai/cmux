@@ -22,7 +22,7 @@ extension SidebarListViewComponents {
         case let .intoGroup(group)?: drag.flatMap { self.drag === $0 && !drawsAsOneRow(group, without: $0.payload) ? $0.lastPosition : nil }
         default: nil
         }
-        // Held over the band: the list without the dragged rows (the pin drop's outcome, cx-odqn).
+        // Held over the band: the list without the dragged rows (the pin drop's outcome).
         // A tile has no list row to move: the list opens its gap (`options`).
         guard let drag, drag.pinTarget == nil, drag.tileSource == nil, let position = shownPosition else {
             return SidebarLayout.make(sections: listSections, metrics: metrics, options: options(includeGap: true))

@@ -1,7 +1,7 @@
 public import CmuxNextDaemon
 import Foundation
 
-/// The names of chats whose acpmux runs on another machine (cmux#55668). This Mac's watch never lists a Cloud
+/// The names of chats whose acpmux runs on another machine. This Mac's watch never lists a Cloud
 /// machine's chats, so a Cloud chat's tab read its workspace's `workspace-N` and the workspace never took the
 /// chat's title. The chat's page reads its summary over its remote wire (`RemoteAcpmuxWire`, the attach and each
 /// `_acpmux/session_changed`), and the app notes it here: the same name readers (``title(for:)``,
@@ -9,7 +9,7 @@ import Foundation
 /// so the tab strip and workspace auto-naming take one path for both.
 ///
 /// Records are keyed by host and session (session ids are each daemon's own) and hold names and the chat's turn state
-/// (its summary's `indicator`, cmux#66240): the page's wire hands on every change the chat's machine pushes, so a Cloud
+/// (its summary's `indicator`): the page's wire hands on every change the chat's machine pushes, so a Cloud
 /// chat's sidebar row and tab spin exactly while its turn runs, with no poll. The state holds only while a page wire is
 /// attached (``wireKey``): the last wire to detach (``detachedKey``) clears it, so a lost link never leaves a spinner.
 ///

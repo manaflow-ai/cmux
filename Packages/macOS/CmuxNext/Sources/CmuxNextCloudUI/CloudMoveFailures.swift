@@ -29,11 +29,11 @@ extension CloudMoveFailure {
         case CloudMoveStrings.outdatedCode where answer.side != "source":
             Self(message: CloudMoveStrings.outdatedMachine(machine), retry: retry.updating)
         case "source_unreachable", "target_unreachable": Self(message: CloudMoveStrings.unreachable(machine), retry: retry)
-        // The machine was restarting and the CLI gave the chat back at its deadline (cmux#54582).
+        // The machine was restarting and the CLI gave the chat back at its deadline.
         case "agent_transfer.unavailable" where answer.side == "target": Self(message: CloudMoveStrings.restarting(machine), retry: retry)
         // The folder's last changes did not copy (kill-mid-move drills: the machine did not answer): the chat stays where it was.
         case "sync_failed": Self(message: CloudMoveStrings.lastChangesFailed, retry: retry)
-        // A machine with no acpmux up yet (cmux#31198), too busy or too slow gave the chat back: the same move may work again.
+        // A machine with no acpmux up yet, too busy or too slow gave the chat back: the same move may work again.
         default: Self(message: CloudMoveStrings.moveFailed(answer.error ?? answer.errorCode ?? ""), retry: answer.errorCode.map { ["agent_transfer.unavailable", "agent_transfer.limit", "agent_transfer.timeout"].contains($0) } == true ? retry : nil)
         }
     }

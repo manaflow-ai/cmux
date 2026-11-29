@@ -43,7 +43,7 @@ extension ScreenContentView {
         return needsFrames || hasMotion || rowsNeedFrames
     }
 
-    /// Centers the column holding `pane` once, or with `reveal` scrolls it the least into view (cx-27j7). Returns true if the spring needs frames.
+    /// Centers the column holding `pane` once, or with `reveal` scrolls it the least into view. Returns true if the spring needs frames.
     @discardableResult
     func center(_ pane: PaneID, animated: Bool, reveal: Bool = false) -> Bool {
         scrollbarFlash = true

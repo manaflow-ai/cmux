@@ -1,13 +1,13 @@
 import Foundation
 
-/// `selection-changed` (`tree-selection-deltas-v1`, #32408): the whole selection of one workspace, as the
+/// `selection-changed` (`tree-selection-deltas-v1`): the whole selection of one workspace, as the
 /// daemon has it when it writes the event. It replaces the coarse `tree-changed` the daemon sent for a
 /// selection change that rides with a tree delta (a create's focus, a new tab that becomes its pane's
 /// active tab), which made the store read the whole tree again.
 ///
 /// A screen or pane the store does not hold yet is skipped: its own add delta, still on its way, carries
 /// its selection.
-/// `workspace-presentation-changed` (`tree-selection-deltas-v1`, #32408): one workspace's entity after a
+/// `workspace-presentation-changed` (`tree-selection-deltas-v1`): one workspace's entity after a
 /// `workspace.update` of its title, color or icon, which has no workspace revision. It replaces the
 /// `tree-changed` that made the store read the whole tree for one workspace's color.
 public struct WorkspacePresentationDelta: Sendable, Hashable, Decodable {

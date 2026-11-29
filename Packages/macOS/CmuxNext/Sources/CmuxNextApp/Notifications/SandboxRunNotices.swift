@@ -6,7 +6,7 @@ import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextSettings
 
-/// The native notification of a sandboxed Run handed off from a New Tab page (hq#3367): when the Run
+/// The native notification of a sandboxed Run handed off from a New Tab page: when the Run
 /// succeeds, fails or is cancelled, a banner titled with the task's first line says how it ended,
 /// under the notification settings of agent events (`notifications.*`, the `agent` source). A Run
 /// this app cancelled tells nothing. Clicking the banner shows the Run's card: in the tab that sent
@@ -54,7 +54,7 @@ final class SandboxRunNotices {
     /// The daemon decides who may read it: while the app is on another account or team it refuses the wait
     /// (409, never 404), and the follow waits that out, so a switch back finds the Run again.
     /// `incognito` is the send's own, read as it was issued (``sendIsIncognito(_:)``): by the time the
-    /// create answers, its tab may be gone (#31040).
+    /// create answers, its tab may be gone.
     func follow(id: String, task: String, key: String, team: String?, incognito: Bool) async throws -> Data {
         guard let user = currentUser() else { throw CloudAPIError.timedOut("cloud.runs/\(id)") }
         var record = SandboxRunRecord(id: id, task: task, key: key, user: user, team: team, started: Date())
@@ -62,7 +62,7 @@ final class SandboxRunNotices {
         return try await follower.follow(record)
     }
 
-    /// Whether `view`'s tab is incognito, read as its send is issued, before the line drains (#31109). No tab: taken as one.
+    /// Whether `view`'s tab is incognito, read as its send is issued, before the line drains. No tab: taken as one.
     func sendIsIncognito(_ view: AgentPaneView) -> Bool { services?.agentTabs.views.first { $0.value === view }.map { incognito(tab: $0.key.key) } ?? true }
 
     func ended(_ end: SandboxRunEnd) {

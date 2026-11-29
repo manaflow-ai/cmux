@@ -13,7 +13,7 @@ import Foundation
 ///   draw in its own arrangement (`SidebarRowKey.block`), and its groups
 ///   leave their machine and list there as header and member rows. A kept
 ///   group no other window lists an open workspace of lists there too; one
-///   whose open workspace another window lists belongs to it (#25776).
+///   whose open workspace another window lists belongs to it.
 extension SidebarDocProjection {
     /// `sections` arranged as this document places items; `drag` names each row's item and each list section's document section.
     @MainActor public func arrange(_ sections: [SidebarSection], drag: SidebarDocDrag) -> [SidebarSection] {
@@ -106,7 +106,7 @@ extension SidebarDocProjection {
     }
 
     /// `sections` with each archived row marked (`isArchived`): it draws dimmed (archiving-DESIGN.md); and each member
-    /// pinned in its group marked (`isPinnedInGroup`): it draws its pin mark (#56146).
+    /// pinned in its group marked (`isPinnedInGroup`): it draws its pin mark.
     @MainActor private static func markingDocMarks(_ sections: [SidebarSection], _ projection: SidebarDocProjection,
                                                    drag: SidebarDocDrag) -> [SidebarSection] {
         // Every row, also with none archived: a list arranged before (a fold) may carry an old mark. One `marks` call
@@ -297,7 +297,7 @@ extension SidebarDocProjection {
         // No stored color: no color (no tint, dot, band or line), never a pick.
         made.tint = group.color.flatMap { GroupTint(wire: $0) } ?? .none
         // A group in Pinned reads as pinned, as one with members does (`SidebarDocMachines.model`): else its
-        // header offers Pin Group again, which the sidebar refuses (#22259).
+        // header offers Pin Group again, which the sidebar refuses.
         made.isPinned = group.pinned
         made.parent = group.parent.map { GroupID($0) }
         made.depth = group.depth

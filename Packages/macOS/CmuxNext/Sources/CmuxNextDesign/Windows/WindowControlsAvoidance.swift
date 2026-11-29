@@ -4,7 +4,7 @@ public import AppKit
 /// and the titlebar accessory (``TitlebarAccessoryHosting``) where they lie over it: Home's list
 /// header in a pane with no tab bar, its chat's compose button. Its place in the window changes
 /// with no resize of its own (the sidebar shows or hides, the toolbar band opens, a pane moves),
-/// so no layout of its own runs then: the window asks each one to re-check (cmux#25593).
+/// so no layout of its own runs then: the window asks each one to re-check.
 @MainActor
 public protocol WindowControlsAvoiding: AnyObject {
     /// Re-measures against the window's top row; lays out again only when the clearance changed.

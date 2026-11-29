@@ -97,7 +97,7 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
 
     /// Nonisolated so that nothing runs before this check: the `@MainActor` entry check reads the
     /// runtime's executor record, and a record left dead by an exception that unwound a Swift job
-    /// segfaulted there at random, minutes later (#44060, #44185). A dead record is cleared and
+    /// segfaulted there at random, minutes later. A dead record is cleared and
     /// logged (``SwiftExecutorFrames``), then the event goes on to the main actor.
     nonisolated override func sendEvent(_ event: NSEvent) {
         if let dead = SwiftExecutorFrames.recoverDeadRecord(in: "sendEvent") { UncaughtExceptionRecorder.reportLostExecutor(dead) }
@@ -171,7 +171,7 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     /// An exception AppKit caught on the main thread. With `NSApplicationCrashOnExceptions` AppKit traps
     /// here (no uncaught-exception handler runs), so the record is written first and the crash has begun.
     /// Nonisolated, no executor check: the exception unwound a Swift job, whose dead executor record the
-    /// main-actor entry check read and segfaulted on at 0x1e before anything was recorded (#44899).
+    /// main-actor entry check read and segfaulted on at 0x1e before anything was recorded.
     nonisolated override func reportException(_ exception: NSException) {
         SwiftExecutorFrames.recoverDeadRecord(in: "reportException")
         CrashReporter.reportException(exception, crashes: UserDefaults.standard.bool(forKey: CrashOnExceptions.key),

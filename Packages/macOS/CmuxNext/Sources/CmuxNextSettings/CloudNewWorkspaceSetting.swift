@@ -1,4 +1,4 @@
-/// The Cloud toggle (#26062) in cmux.json: where a person's new workspace runs, and what it starts with.
+/// The Cloud toggle in cmux.json: where a person's new workspace runs, and what it starts with.
 ///
 /// ```jsonc
 /// "cloud": { "newWorkspacesInCloud": true, "newWorkspaceFolder": "inherit" }

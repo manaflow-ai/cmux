@@ -14,7 +14,7 @@ public enum AgentPaneHostKind: Equatable, Sendable {
     ///
     /// - Parameters:
     ///   - listedHere: whether this Mac's own tree lists the tab. Every `chief:<home id>`
-    ///     such a tab names is a Chief home of this Mac (#25262): the record keeps the home it was
+    ///     such a tab names is a Chief home of this Mac: the record keeps the home it was
     ///     made under (NIGHTLY's per-build home before it moved to the shared one, a tagged build's
     ///     home), so it may differ from `chiefHost` and is still never another machine's.
     ///   - formerLocalHosts: this Mac's other `install:<id>` hosts (its other Cloud backends' ids,

@@ -12,7 +12,7 @@ public struct DaemonIdentity: Sendable, Hashable, Decodable {
     public var capabilities: [String] { didSet { capabilitySet = Self.lookup(capabilities) } }
     /// `capabilities` for ``supports(_:)``, as native strings: the app asks per
     /// tab per snapshot, and a linear scan of decoded (bridged) strings held
-    /// the main thread in CoreFoundation and allocator locks (cx-6so.21).
+    /// the main thread in CoreFoundation and allocator locks.
     private var capabilitySet: Set<String>
     public var session: String
     public var pid: Int32

@@ -8,7 +8,7 @@ public protocol ControlFrameSource: Sendable {
     func scheduleFrame(_ work: @escaping @MainActor @Sendable () -> Void)
     /// Runs `work` as soon as the main thread is free, without waiting for
     /// a display frame: the work queue uses it for the first request after
-    /// idle (cx-asb1). Defaults to ``scheduleFrame(_:)``.
+    /// idle. Defaults to ``scheduleFrame(_:)``.
     func scheduleSoon(_ work: @escaping @MainActor @Sendable () -> Void)
     /// Queues `work` for the next display frame from main-actor code, typically a drain that left
     /// work and re-arms itself inside the frame it runs in. The app's batcher appends it to its

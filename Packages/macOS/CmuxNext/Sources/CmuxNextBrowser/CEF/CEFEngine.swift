@@ -261,7 +261,7 @@ public final class CEFEngine: BrowserEngine {
         return CEFRuntime.shared.extensionStores.readyStore(for: profile)
     }
 
-    /// Sets `profile`'s proxy (nil: direct, #24432). A page made later uses it from its
+    /// Sets `profile`'s proxy (nil: direct). A page made later uses it from its
     /// first request; a context Chromium already made takes it now.
     public func setProxy(_ proxy: BrowserProfileProxy?, for profile: BrowserProfileID) {
         let runtime = CEFRuntime.shared

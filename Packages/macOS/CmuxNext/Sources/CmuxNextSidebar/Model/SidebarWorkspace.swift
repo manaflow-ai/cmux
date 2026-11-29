@@ -92,7 +92,7 @@ public nonisolated struct SidebarWorkspace: Identifiable, Hashable, Sendable {
     /// draws its pin there, not the tab's mark (msg 40501, "shows gh logo instead of the pin logo").
     public var iconFromShownTab = false
     /// The workspace's own color (workspace-metadata-v1 `color`), whatever icon it shows: the row's
-    /// leading rail or fill under `workspaceColors.indicatorStyle` (#25653).
+    /// leading rail or fill under `workspaceColors.indicatorStyle`.
     public var color: GroupColor?
     /// The kind of the workspace's selected tab.
     public var kind: SidebarWorkspaceKind
@@ -120,7 +120,7 @@ public nonisolated struct SidebarWorkspace: Identifiable, Hashable, Sendable {
     public var agentIcon: SidebarAgentIcon?
     /// The Chief operating this chat, resolved from acpmux ownership tags.
     public var chiefAvatar: SidebarChiefAvatar?
-    /// That agent's name ("Claude Code", "Codex"): the hover card's agent line (cx-13w3).
+    /// That agent's name ("Claude Code", "Codex"): the hover card's agent line.
     public var agentName: String?
     /// The acpmux session of the row's agent chat (``AgentSessionRef/session`` of the tab the row names as its
     /// agent); nil for a row with no agent chat, or a new chat with no session yet. `appearance.agentSignature`
@@ -130,7 +130,7 @@ public nonisolated struct SidebarWorkspace: Identifiable, Hashable, Sendable {
     /// (the newest of `formerNames`): the hover card's agent line says who it is ("Mango — fka claude-sr2").
     public var agentDisplayName: String?
     public var agentFormerName: String?
-    /// The last message of the workspace's agent chat: an expanded row's second line (cx-13w3.1).
+    /// The last message of the workspace's agent chat: an expanded row's second line.
     public var lastMessage: String?
     /// When the workspace's agent chat last changed what it does (acpmux `lane.since`: a turn started, ended,
     /// or began to wait). `lastActivity` counts only terminal agents' reports and notifications, so a chat
@@ -167,7 +167,7 @@ public nonisolated struct SidebarWorkspace: Identifiable, Hashable, Sendable {
     /// The front tab's working directory, abbreviated (`~/src/app`): the
     /// bucket Group by Folder puts the row in. Nil when no tab reports one.
     public var folder: String?
-    /// A starting Cloud machine's stage (cx-lu8f), until the machine's own
+    /// A starting Cloud machine's stage, until the machine's own
     /// workspace replaces the row: an expanded row's meta line shows it (a
     /// compact row has no second line of its own, Leo 2026-10-30). Nil for
     /// every other row.

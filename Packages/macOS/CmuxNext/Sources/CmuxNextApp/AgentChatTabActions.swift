@@ -16,7 +16,7 @@ struct AgentChatTabActions {
     var files: @MainActor (_ folder: String, _ target: String?) -> Void = { _, _ in }
     /// The empty-space menu's rows that don't apply to this chat now (Move to Cloud on a chat of another machine).
     var hidden: @MainActor () -> Set<ActionID> = { [] }
-    /// Ghostty's `split-inherit-working-directory` (NewTerminalStart, cx-zld.1).
+    /// Ghostty's `split-inherit-working-directory` (NewTerminalStart).
     var splitInherits: @MainActor () -> Bool = { NewTerminalStart.inherits(.split) }
     /// The chat's folder is on this Mac: the inherit keys apply only here (NewTerminalStart).
     var local: @MainActor () -> Bool = { true }
@@ -58,7 +58,7 @@ struct AgentChatTabActions {
         _ = registry()?.perform(ActionID(rawValue: id), invocation: invocation)
     }
 
-    /// The header's Files (cx-p4rt): the tree of `folder` beside the chat, as ``runBeside(_:arguments:on:)`` places a diff.
+    /// The header's Files: the tree of `folder` beside the chat, as ``runBeside(_:arguments:on:)`` places a diff.
     func openFiles(_ folder: String?, on target: String?) {
         if let folder, !folder.isEmpty { files(folder, target) }
     }

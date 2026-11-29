@@ -4,7 +4,7 @@ import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 
-/// The window's content host as the curved main pane (cx-rkgu): a rounded
+/// The window's content host as the curved main pane: a rounded
 /// clip around the workspace content. Corners are circular (not
 /// continuous) so the Chromium page mask, built from this layer's radius
 /// (`CEFClipShape.clips(around:)`), matches them exactly, as for

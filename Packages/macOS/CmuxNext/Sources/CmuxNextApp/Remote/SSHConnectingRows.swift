@@ -3,7 +3,7 @@ import CmuxNextDaemon
 import CmuxNextSidebar
 
 /// The one-list sidebar's "Connecting to <host>…" rows (`ConnectingRowWindows`; the list has no
-/// computer rows, cx-mdo0). The state is the link's and the daemon's (`SidebarBridge.sshStatus`).
+/// computer rows). The state is the link's and the daemon's (`SidebarBridge.sshStatus`).
 enum SSHConnectingRows {
     /// `sections` with one pending row per SSH machine installing, or connecting because a person asked, lists no row
     /// here and lists in `window` (nil: any). The row is a titled placeholder: never selected, dragged,

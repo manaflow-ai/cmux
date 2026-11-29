@@ -7,7 +7,7 @@ import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextSidebar
 
-/// The one writer of a window's sidebar rows (cx-odqn): the live rows (the
+/// The one writer of a window's sidebar rows: the live rows (the
 /// store's, with the saved seed) with the pending drag edits applied in
 /// order. An edit shows at once and leaves when its commands replied and
 /// the home store holds their result (read-your-writes), or when they
@@ -30,7 +30,7 @@ final class SidebarRows {
     /// over the edits (`PendingWorkspaceRows`), and the home workspace.
     private var creating: (rows: [PendingWorkspaceRows.Row], home: String?) = ([], nil)
     /// The band groups this window leaves out (`SidebarDocProjection.bandGroupsNotListedHere`) as last shown:
-    /// a move of a workspace to another window changes them with no row of this one (#25776), a space switch too.
+    /// a move of a workspace to another window changes them with no row of this one, a space switch too.
     private var elsewhere: Set<String>?
     /// The chats moving to another machine (``ChatMoves``): their rows go to that machine's section, over everything
     /// else here, until the move ends.
@@ -49,7 +49,7 @@ final class SidebarRows {
         self.document = document
     }
 
-    /// The layout the sidebar draws: the store's without a stored All chats section (cx-n0i9).
+    /// The layout the sidebar draws: the store's without a stored All chats section.
     static func visibleLayout(_ document: SidebarLayoutDocument) -> SidebarLayoutDocument {
         document.withoutChats
     }

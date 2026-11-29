@@ -101,7 +101,7 @@ extension TabContentCache {
     }
 
     /// A person's own Open Desktop made the remote view tab `key` for `url`: that tab, and only
-    /// that one, is theirs (#29208). A page already made for it (asking for Connect) is made
+    /// that one, is theirs. A page already made for it (asking for Connect) is made
     /// again, connected; one the tab left for another address is not touched.
     func personOpenedRemoteView(_ key: String, url: URL, scope: ActionRunScope?) {
         guard let services = pageRequests.services else { return }
@@ -139,7 +139,7 @@ extension TabContentCache {
         let key = tab.id
         let engine: BrowserEngineKind = tab.browserEngine == BrowserEngineTag.cef.rawValue ? .cef : .webkit
         let profile = browserProfile?(key) ?? .default
-        // A machine's own record (cx-2cob), before the loopback dev record of the same host.
+        // A machine's own record, before the loopback dev record of the same host.
         if let record = url.flatMap(MachineBrowserRecord.init(url:)) {
             return MachineBrowserPages(cache: self).makePage(record, key: key, engine: engine, profile: profile)
         }

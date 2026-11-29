@@ -55,7 +55,7 @@ extension SidebarListViewComponents {
         if case .block = row.key { return NSRect(x: 0, y: row.y, width: bounds.width, height: row.height) }
         let geometry = rowGeometry
         // The one indent rule (`SidebarIndent`): from the drawn tree, a top-level group's rows flush with ungrouped
-        // rows (#23975), each deeper level one gutter in, capped in a narrow list.
+        // rows, each deeper level one gutter in, capped in a narrow list.
         let gutter = indentOffset(for: row, in: geometry)
         // A group header reaches left over its members' rail (`groupRailReach`): the rail and the bar share one left edge.
         let reach = railReach(for: row, in: geometry)

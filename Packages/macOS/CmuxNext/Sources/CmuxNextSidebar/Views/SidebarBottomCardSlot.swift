@@ -6,7 +6,7 @@ import CmuxNextDesign
 /// the R114 card stack: the staged update card first, else the answer to
 /// something the person just asked for (an update check's notice,
 /// ``SidebarNoticeCard/userAsked``), else the Now Playing
-/// card (cx-ouoxo), else the "cmux Updated!" card, else the shared notice card (the update status or the
+/// card, else the "cmux Updated!" card, else the shared notice card (the update status or the
 /// "Did you know" tip; the App picks one), never two. They are
 /// the sidebar's own views, not band items, so minimal mode's band fade
 /// never hides them. Without a card the slot takes no room; the footer

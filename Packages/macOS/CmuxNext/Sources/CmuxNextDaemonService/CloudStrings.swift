@@ -18,7 +18,7 @@ public enum CloudStrings {
     /// A Cloud start's refusal as its card says it: the stable code for bridge callers, but actionable copy for a signed-out first send.
     nonisolated public static func startRefusal(_ code: String) -> String { code == "not_signed_in" ? signInFirst : code }
     nonisolated public static var signInFirst: String { String(localized: "cloud.failed.signInFirst", defaultValue: "Sign in to use Cloud machines: run Sign In from the command palette, or `cmux cloud sign-in`.", table: "Cloud", bundle: .localizedModule) }
-    /// The Cloud toggle (#26062) is on, but this New Workspace opened on this Mac; `reason` says why.
+    /// The Cloud toggle is on, but this New Workspace opened on this Mac; `reason` says why.
     public static func newWorkspaceOpenedHere(_ reason: String) -> String {
         String(format: String(localized: "cloud.newWorkspace.openedHere", defaultValue: "This workspace opened on this Mac, not in Cloud. %@", table: "Cloud", bundle: .localizedModule), reason)
     }
@@ -69,7 +69,7 @@ public enum CloudStrings {
     public static var linkFailedNoDetail: String { String(localized: "cloud.link.failedNoDetail", defaultValue: "Could not connect to the Cloud machine. Click Connect to try again.", table: "Cloud", bundle: .localizedModule) }
     public static var notConnected: String { String(localized: "cloud.failed.notConnected", defaultValue: "The Cloud machine is not connected yet. Wait for it to connect; if it is paused, run `cmux cloud resume-machine --target machine:<id>`.", table: "Cloud", bundle: .localizedModule) }
     public static var commandRequired: String { String(localized: "cloud.failed.commandRequired", defaultValue: "Pass the command to run on the Cloud machine with --command \"<command>\".", table: "Cloud", bundle: .localizedModule) }
-    /// A creation's Retry when this Mac's install now bills another team than its first send (cmuxterm-hq#4709).
+    /// A creation's Retry when this Mac's install now bills another team than its first send.
     // retry-prompt-ok: creating a Cloud machine is billed to a team
     nonisolated public static var createRetryOtherTeam: String { String(localized: "cloud.failed.createRetryOtherTeam", defaultValue: "This machine was requested in another team. Switch back to that team to retry it, or dismiss it and create a new one.", table: "Cloud", bundle: .localizedModule) }
     public static var alreadySignedIn: String { String(localized: "cloud.failed.alreadySignedIn", defaultValue: "Already signed in. To switch accounts, run `cmux cloud sign-out`, then sign in again.", table: "Cloud", bundle: .localizedModule) }
@@ -94,7 +94,7 @@ public enum CloudStrings {
     public static var deleteSnapshotTitle: String { String(localized: "cloud.prompt.deleteSnapshot", defaultValue: "Delete this Cloud snapshot?", table: "Cloud", bundle: .localizedModule) }
     public static var deleteSnapshotBody: String { String(localized: "cloud.prompt.deleteSnapshotBody", defaultValue: "The snapshot is permanently deleted. This cannot be undone.", table: "Cloud", bundle: .localizedModule) }
     public static var deleteSnapshot: String { String(localized: "cloud.button.deleteSnapshot", defaultValue: "Delete Snapshot", table: "Cloud", bundle: .localizedModule) }
-    /// The native confirmation of a Cloud machine create (cx-t2rz).
+    /// The native confirmation of a Cloud machine create.
     public static var createConfirmTitle: String { String(localized: "cloud.create.confirm.title", defaultValue: "Create a Cloud machine?", table: "Cloud", bundle: .localizedModule) }
     /// The sidebar card of an agent's or a script's create (``createConfirmTitle`` above it).
     public static var createRequestDetail: String {

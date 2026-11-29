@@ -89,13 +89,13 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// near its line (`DropZoneGeometry.zone`). Nil while nothing shows.
     var tabDropHit: DropTarget?
     /// The pane the current drag empties, as the last preview decided the
-    /// split room with it: the drop decides with the same pane (cx-ohle).
+    /// split room with it: the drop decides with the same pane.
     var tabDragRemoving: PaneID?
     /// The pane a terminal tab is dragged from: the facing edge of the pane next to it joins
     /// (`DropZoneGeometry.joiningSharedEdge`).
     var tabDragJoinsFrom: PaneID?
     /// The target the drag shows now, and the one the App refused (`hideTabDragHighlight`): a refused
-    /// target stays hidden until the target changes, instead of drawing and hiding on every move (#22287).
+    /// target stays hidden until the target changes, instead of drawing and hiding on every move.
     var tabDragShownTarget: DropTarget?
     var tabDragRefusedTarget: DropTarget?
     /// The pane edge the drag is over and since when; it splits once held for the dwell.
@@ -176,7 +176,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         var centerMode: CenterFocusedColumn
         var attention: [PaneID: AttentionMark]
         /// ``LayoutModel/holdsAttentionUntilShown``: the rings take ``LayoutModel/attentionWhileHeld`` (a ring the switch read
-        /// stays, so it blinks out when the hold ends, in a frame that shows it) but draw nothing yet (cmux#46908, cmux#56125).
+        /// stays, so it blinks out when the hold ends, in a frame that shows it) but draw nothing yet.
         var holdsAttention: Bool
         var scrollbar: StripScrollbarMode
         var rowOps: Bool
@@ -230,7 +230,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         fatalError("init(coder:) is not supported")
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -352,7 +352,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// no frames (parked, out of its window) syncs as ``syncWithModel()`` does. A screen the change did not put on a
     /// spring (Reduce Motion, pane animations off: its frames snapped) is asked to present in this turn. When the snap
     /// resizes a pane's host, that screen gives the host its size ahead in this turn and presents at the next frame
-    /// tick (``ScreenContentView/holdsSnapForContent(keyPress:)``, #37330), so `applyPresentation` here returns at once. Only a
+    /// tick (``ScreenContentView/holdsSnapForContent(keyPress:)``), so `applyPresentation` here returns at once. Only a
     /// snap that resizes no host presents in this turn.
     public func syncWithModelForNextFrame() {
         guard isLive, driver.isAttached else { return syncWithModel() }
@@ -552,7 +552,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         }
         updateVisibility()
         overlayIsStale = true
-        // A layout just shown draws its rings from the frame that shows its content, not over the one before (cmux#46908).
+        // A layout just shown draws its rings from the frame that shows its content, not over the one before.
         // Released after the chrome took its rings above: a blink starts in the same transaction that shows it.
         if snapshot.holdsAttention || previous?.holdsAttention == true {
             for host in context.hosts.values { host.chrome.holdsAttention = snapshot.holdsAttention }

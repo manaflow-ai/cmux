@@ -58,7 +58,7 @@ public struct TabItem: Identifiable, Hashable, Sendable {
     /// very subtle trailing label (plans/cmux-next/data-model.md 1.2b).
     public var machineBadge: String?
     /// Draws the machine badge as this glyph instead of its text, which then only names it to
-    /// VoiceOver (a Cloud chat: a cloud, never its lease's machine name, #45952).
+    /// VoiceOver (a Cloud chat: a cloud, never its lease's machine name).
     public var machineBadgeIcon: IconName?
     /// Explains the machine badge in the hover card and to VoiceOver (a
     /// remote-localhost browser tab: "localhost is build-box").
@@ -73,7 +73,7 @@ public struct TabItem: Identifiable, Hashable, Sendable {
     /// gives new tabs: a small dot of its color, named in the hover card and
     /// to VoiceOver (plans/cmux-next/data-model.md section 5).
     public var profileBadge: TabProfileBadge?
-    /// The agent acting in the tab right now (cx-gg84): a dot in its presence color.
+    /// The agent acting in the tab right now: a dot in its presence color.
     /// Exact device-chat key from this local terminal's agent hook, when it has readable history.
     public var terminalHistoryKey: String?
     public var presence: TabPresence?
@@ -114,7 +114,7 @@ public struct TabItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// A browser tab's sound as the strip shows it (cx-d0d.24).
+/// A browser tab's sound as the strip shows it.
 public enum TabAudio: Hashable, Sendable {
     case playing
     case muted

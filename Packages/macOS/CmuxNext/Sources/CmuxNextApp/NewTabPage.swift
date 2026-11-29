@@ -105,15 +105,15 @@ enum NewTabPage {
     /// The page a new tab shows beside `selected`: its folder inherited and
     /// the location bar's suggestions, with the field empty.
     /// `window` is where the page shows (the active one when nil; a panel counts as the window
-    /// that owns it): its dots' last pick comes first, then the saved `tabs.newTabTemplate` (cx-l1jv).
+    /// that owns it): its dots' last pick comes first, then the saved `tabs.newTabTemplate`.
     static func page(_ services: AppServices, selected: TabModel?, window: NSWindow? = nil,
                      pane: PaneController? = nil, paletteActions: Bool = true) -> AgentPaneNewTab {
         let selectedID = selected?.id
         let hotkeys = newActions.compactMapValues { services.registry.shortcutDisplay(for: $0) }
-        // An SSH or Cloud tab's page shows that machine's folder, never this Mac's home (cx-gaq9).
+        // An SSH or Cloud tab's page shows that machine's folder, never this Mac's home.
         let machine = NewTabPageMachine(services, selected: selected, pane: pane)
         var bar = omnibar(services, excluding: selectedID, paletteActions: paletteActions)
-        // A page on another machine offers that machine's folders only (cx-k21v).
+        // A page on another machine offers that machine's folders only.
         if let remote = machine.remoteFolders { (bar.folders, bar.projects) = (remote, remote) }
         return AgentPaneNewTab(
             kind: kind(selectedID: selectedID, selectedKind: selected?.kind),
@@ -143,10 +143,10 @@ enum NewTabPage {
             .startingIn(services.newTabChoices).warmedOnThisMac()
     }
 
-    /// Show All Chats on New Tab (`sidebar.showChats`; All chats left the sidebar for this page, cx-n0i9).
+    /// Show All Chats on New Tab (`sidebar.showChats`; All chats left the sidebar for this page).
     static func showsAllChats(_ services: AppServices) -> Bool { services.settings?.snapshot.sidebarSections.showChats ?? true }
 
-    /// Startup folders only without `project-list-v1`; else the page asks `project.list` (removals win, cx-m0p7).
+    /// Startup folders only without `project-list-v1`; else the page asks `project.list` (removals win).
     static func projects(_ services: AppServices) -> [String] { services.machines.local.projectStore == nil ? services.onboarding.projectFolders : [] }
 
     /// The page's handler: `open` is the pane's (it replaces the page with
@@ -260,7 +260,7 @@ extension PaneController {
             return
         }
         // `open` focuses the field of a New Tab page already showing, else opens one. In a pane
-        // of another machine it is the same page; nothing starts there before a send (cx-k21v).
+        // of another machine it is the same page; nothing starts there before a send.
         NewTabPage.open(in: self, seed: nil, reusingShown: true)
     }
 }

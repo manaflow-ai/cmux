@@ -4,7 +4,7 @@ import CmuxNextCompat
 /// The one gate for this process's environment writes (setenv, unsetenv).
 ///
 /// libghostty keeps a fixed copy of `environ` from `ghostty_init`, so a write
-/// after it left libghostty reading a freed entry (SIGSEGV, cx-9dh7). The
+/// after it left libghostty reading a freed entry (SIGSEGV). The
 /// app therefore writes the environment only in `main`, before any thread
 /// starts, and then calls ``freeze()``; `GhosttyRuntime` freezes again just
 /// before `ghostty_init`. Every call site in

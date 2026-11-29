@@ -1,6 +1,6 @@
 public import AppKit
 
-/// Where the floating chat sits on each screen (cx-b9qi): the frame it was
+/// Where the floating chat sits on each screen: the frame it was
 /// last moved or resized to there, saved in user defaults by display.
 public struct FloatingChatFrames {
     /// The defaults key of the Quick Agent Chat's floating chat.

@@ -29,7 +29,7 @@ public nonisolated final class RemoteRdLoopbackCarrier: RemoteRdByteCarrier {
             case let .waiting(error):
                 // A loopback host that refuses the connection (no listener)
                 // only makes the connection wait for a path change that never
-                // comes: end the session so the viewer says why (cx-erey).
+                // comes: end the session so the viewer says why.
                 emit(.closed(reason: "loopback host refused the connection: \(error)"))
             default:
                 break

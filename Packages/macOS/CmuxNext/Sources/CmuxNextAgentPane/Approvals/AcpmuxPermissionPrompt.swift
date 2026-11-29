@@ -1,7 +1,7 @@
 import Foundation
 import CryptoKit
 
-/// An acpmux permission prompt as the app reads and answers it for the person (cx-aocz, cx-kz6m0.2):
+/// An acpmux permission prompt as the app reads and answers it for the person:
 /// the feed bridge (an answer from the phone) and approval banners share this. Allow maps to the
 /// offered `allow_once` option, deny to the offered reject option; an option kind offered twice maps
 /// to nothing. Shown text is scrubbed of secret shapes and shows invisible characters.

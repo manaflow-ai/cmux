@@ -1,6 +1,6 @@
 import Foundation
 
-/// The replies of one sidebar change's commands, each sent on its own (#26382): `failed` at the first failure (once),
+/// The replies of one sidebar change's commands, each sent on its own: `failed` at the first failure (once),
 /// else `applied` once every command's result is held (`applied()` per command). A change that failed already took
 /// its edit back, so a later success does nothing.
 @MainActor
@@ -15,7 +15,7 @@ public final class SidebarReplies<Failure> {
         onApplied = applied
     }
 
-    // A generic main-actor class's isolated deinit crashes the Release optimizer (#23050).
+    // A generic main-actor class's isolated deinit crashes the Release optimizer.
     nonisolated deinit {}
 
     public func failed(_ failure: Failure) {

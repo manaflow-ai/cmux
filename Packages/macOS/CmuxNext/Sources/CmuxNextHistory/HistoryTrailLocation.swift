@@ -1,7 +1,7 @@
 public import Foundation
 
 /// A place of the daemon's location trail (`HistoryTrailLocation` in cmux-tui's
-/// resource-operations-v2.json, cx-hnmbt.12): the wire form of a ``HistoryLocation`` in
+/// resource-operations-v2.json): the wire form of a ``HistoryLocation`` in
 /// `history.trail.record` and in the location rows of `history.entries.list`. The daemon owns the
 /// trail; an app reports each step and rebuilds its Back/Forward steps from the rows. An incognito
 /// location never goes on the wire. Absent fields are left out when encoded.
@@ -56,7 +56,7 @@ public nonisolated struct HistoryTrailLocation: Codable, Sendable, Equatable {
 /// cmux-tui `history_ops/trail.rs`), read with `frontend_projection.get` like the hidden-history
 /// document. Back/Forward rebuild from it, not from `history.entries.list`: the list leaves out the
 /// places History does not show (a terminal titled `~`, a `cmux:` page, `about:blank`), and a step
-/// that left the list read as removed (cx-hnmbt.14).
+/// that left the list read as removed.
 public nonisolated struct HistoryTrailDocument: Decodable, Sendable {
     public static let subject = "history.locations"
     public static let schemaVersion: UInt32 = 1

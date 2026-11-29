@@ -75,7 +75,7 @@ final class PaletteKeycapsView: NSView {
 
     /// Where `text` draws in `rect` (flipped), on the pixel grid. Its ink is centered left to right. Up and
     /// down, a symbol key (⌘ ⌥ ⇧, arrows) or a named key's word ("return", "tab") centers its own ink:
-    /// centered by its line box, a glyph drew below the middle of the cap and of the text beside it (#48512).
+    /// centered by its line box, a glyph drew below the middle of the cap and of the text beside it.
     /// Single letters, digits and punctuation center the font's capitals instead, so "," "'" "." and "_"
     /// keep their height on the line.
     ///

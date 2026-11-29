@@ -1,5 +1,5 @@
 /// `app.warnBeforeClosingTab` and `app.warnBeforeClosingAgentSession`, the
-/// keys classic uses (#17430). Closing a tab or a workspace asks once while
+/// keys classic uses. Closing a tab or a workspace asks once while
 /// a terminal runs a program; an agent at work in a terminal gets its own
 /// question and its own toggle. Both are on when unset or invalid; the
 /// question's "Don't ask again" turns its toggle off.

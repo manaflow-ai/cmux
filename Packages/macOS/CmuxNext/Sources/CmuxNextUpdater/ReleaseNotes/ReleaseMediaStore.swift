@@ -1,7 +1,7 @@
 public import Foundation
 import CryptoKit
 
-/// Release media the changelog page can show (cx-urd.61.1). The page's CSP admits only `data:`
+/// Release media the changelog page can show. The page's CSP admits only `data:`
 /// and same-origin media, so the owner side inlines each checked picture or short video as a `data:` URL after checking
 /// it. Sources, most trusted first:
 /// - a highlight's media in the signed notes (`url` + `sha256`): fetched over https, kept only

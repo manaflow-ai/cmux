@@ -45,7 +45,7 @@ final class WindowState: CloseSelectionWindow {
     /// workspace. Selecting a workspace clears it (`showWorkspace(_:)`). Persisted in the record.
     var page: TopPageRoute? { didSet { latchLeftRestore() } }
     /// A New Cloud Workspace this window shows until its terminal opens
-    /// (`CloudMachineCreation.id`, cx-lu8f): its progress fills the content
+    /// (`CloudMachineCreation.id`): its progress fills the content
     /// area and its sidebar row is selected. A top page still shows over
     /// it; selecting another workspace clears it. In memory only.
     var cloudCreation: UUID?

@@ -45,7 +45,7 @@ final class CloudService {
     /// Each machine list that carries the plan (`limits.planId`) reports it: the paid-plan welcome step
     /// (AppServices+PaidPlan.swift) watches for the plan turning paid after an upgrade.
     @ObservationIgnored var planObserved: @MainActor (String?) -> Void = { _ in }
-    /// This Mac's Cloud install principal (cx-wb5.64): install tokens for the
+    /// This Mac's Cloud install principal: install tokens for the
     /// credential relay; registered at sign-in, revoked at sign-out.
     @ObservationIgnored let installIdentity: MacInstallIdentity
     @ObservationIgnored let capability: CloudPreApproval // the person's pre-approval (cmux-platform#1126)
@@ -54,7 +54,7 @@ final class CloudService {
     @ObservationIgnored let shareInstalls: ShareInstalls
     /// `phone.cloudReplica`: this Mac's workspace list for phones while it is off.
     @ObservationIgnored let hostReplica: CloudHostReplicaFollower
-    /// Chief hands: levels, the presence key and requests waiting for the owner (cx-om025).
+    /// Chief hands: levels, the presence key and requests waiting for the owner.
     @ObservationIgnored let hands: HandsService
     /// The owner's model credentials for Cloud chats and their refresh (``CloudAgentCredentials``); read wired in AgentTabs+Wiring.
     @ObservationIgnored let agentCredentials: CloudAgentCredentials
@@ -80,12 +80,12 @@ final class CloudService {
     @ObservationIgnored var signedIn: @MainActor () -> Void = {} // an account just signed in: the App warms its spare (CloudStartChat.wireSetup), called only in front (CloudSpareReadiness.warmsAtSignIn)
     @ObservationIgnored private lazy var machineWire = CloudMachineWire(apiBaseURL: configuration.ownerAPIBaseURL(), auth: auth, cli: .cli(resources: Bundle.main.resourceURL, work: work), teams: { [weak self] active in guard let self else { return nil }; return await CloudMoveCLI.wireTeams(binary: self.move.cli, identity: self.installIdentity, active: active) }, onSpareReady: { [weak self] in self?.spareReadiness.prime($0) }).onPausing { [weak self] in if let session = self?.machines.session($0), session.machine.status.isLive { session.suspend() } }.onAutoSize { [weak self] in self?.place.autoSize(frame: $0, team: $1) } // AutoSize notices go to Rust's feed (CloudPlaceFlows.autoSize); hears readiness in every team Rust's wireTeams names (the active one and the install token's); primes in the install token's team (CloudSpareReadiness.Dependencies.team); a machine the platform is about to pause parks its link before any list shows it (the list's live-to-paused edge repeats it harmlessly; a pause that never lands reconnects on the next attach)
     @ObservationIgnored private(set) lazy var spareReadiness = CloudSpareReadiness(CloudStartChat.spareReadiness(self)) // the warm spare keyed and linked ahead of its claim
-    /// The `credential` provider family on the local daemon (cx-wb5.63):
+    /// The `credential` provider family on the local daemon:
     /// app servers' Cloud API calls, sent with the install token.
     @ObservationIgnored private var credentialProvider: CloudCredentialProvider?
     @ObservationIgnored private var credentialEvents: UInt64?
     @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
-    /// Composer sends timed to their chat's first token (cmux#45953), found again by the chat's tab.
+    /// Composer sends timed to their chat's first token, found again by the chat's tab.
     @ObservationIgnored let sendTimelines = CloudSendTimelines()
     /// The last list or connection failure, for diagnostics and refusals.
     private(set) var lastError: String?
@@ -122,7 +122,7 @@ final class CloudService {
     /// The names app server creates in flight asked for, typed or default: a default picked meanwhile skips them.
     @ObservationIgnored private var machineNamesInFlight: [String] = []
     /// New Cloud Workspace runs from the click to the open terminal: each
-    /// window's progress view and sidebar row (cx-lu8f).
+    /// window's progress view and sidebar row.
     let creations = CloudCreations()
     /// The chats moving to another machine now: each window's sidebar row for the move.
     let chatMoves = ChatMoves()
@@ -261,7 +261,7 @@ final class CloudService {
         if policyDisabled { return RefusalStrings.turnedOffByOrganization }
         // RestrictToManagedTeam (P17-3): no request goes out without the managed team.
         if auth.managedTeamID != nil, auth.teamID == nil { return RefusalStrings.turnedOffByOrganization }
-        // The app server path needs no web backend (cx-t2rz).
+        // The app server path needs no web backend.
         #if DEBUG
         if debugBackendFixture { return nil } // reachable even with no selected backend (DebugCloudMachineFixture)
         #endif

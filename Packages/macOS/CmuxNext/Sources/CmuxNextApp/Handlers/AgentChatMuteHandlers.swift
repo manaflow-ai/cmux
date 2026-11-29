@@ -4,7 +4,7 @@ import CmuxNextBridge
 import CmuxNextDaemon
 import Foundation
 
-/// Mute Chat Notifications (cx-sg1qz) on an agent chat tab and its sidebar
+/// Mute Chat Notifications on an agent chat tab and its sidebar
 /// row: the chat's acpmux tag (`AgentChatMute`). The row reads Mute or
 /// Unmute for the right-clicked chat and is left out of other tabs' menus.
 enum AgentChatMuteHandlers {

@@ -90,7 +90,7 @@ public final class AgentPaneTogglePlace {
 private final class TogglePlaceAnswer<T: Sendable> {
     var continuation: CheckedContinuation<T?, Never>?
 
-    // A generic main-actor class's isolated deinit crashes the Release optimizer (#23050).
+    // A generic main-actor class's isolated deinit crashes the Release optimizer.
     nonisolated deinit {}
 
     func finish(_ value: T?) {

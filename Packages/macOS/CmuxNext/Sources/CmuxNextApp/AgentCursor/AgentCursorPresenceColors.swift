@@ -5,7 +5,7 @@ import CmuxNextDesign
 import CmuxNextSidebar
 import QuartzCore
 
-/// Browser cursors in the presence color of the agent driving them (cx-gg84):
+/// Browser cursors in the presence color of the agent driving them:
 /// a lease names its holder's terminal, and that terminal's tab presence
 /// gives the color key the sidebar dot, the tab chip and the pane tag use.
 /// With the presence toggle off, or a lease that names no terminal, the

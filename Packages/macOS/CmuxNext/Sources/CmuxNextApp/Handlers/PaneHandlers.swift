@@ -27,7 +27,7 @@ enum PaneHandlers {
     static func neighbor(of pane: LayoutPaneID, direction: LayoutDirection, in content: WorkspaceContentController) -> LayoutPaneID? {
         guard let screen = content.layoutModel.screen(containing: pane) else { return nil }
         // One logical line: docked columns before and after the strip. The frames of `pane`'s own screen,
-        // active or not: what opens beside a chat on a screen the person left reads that screen (#28044).
+        // active or not: what opens beside a chat on a screen the person left reads that screen.
         let frames = content.layoutView.navigationFrames(ofScreenContaining: pane)
         return FocusNavigation.neighbor(of: pane, direction: direction, frames: frames,
                                         recency: content.recentPanes,
@@ -81,10 +81,10 @@ enum PaneHandlers {
         let workspace = ctx.services.workspaceKey(of: pane)
         let keep = invocation["keep"]?.boolValue == true ? true : nil
         let logger = ctx.services.daemon.logger
-        // The one tool-split rule (AppServices.toolSplit, cx-yihq): never a new column; from the
+        // The one tool-split rule (AppServices.toolSplit): never a new column; from the
         // docked chat, a person's terminal opens as a tab in the strip (its cwd the explicit one,
         // else the chat's, else the daemon's resolver, NEW-TERMINAL-INHERITS-CWD).
-        // A person's split of a browser tab, the New Tab page or a chat opens the New Tab page (cx-jfo7),
+        // A person's split of a browser tab, the New Tab page or a chat opens the New Tab page,
         // unless it asked for a terminal (the chat header's Terminal).
         // A divider's Insert New ▸ (DividerInsertion) is always a plain split between its two panes.
         let page = insertion == nil && !invocation.opensTerminal && NewTabPage.splitsToPage(controller, direction: direction, byPerson: invocation.origin == .user)
@@ -142,9 +142,9 @@ enum PaneHandlers {
         // in this frame (plans/cmux-next/remote-state-ownership.md S3); otherwise after the reply.
         let provisional = command.isOptimistic(on: daemon) ? ProvisionalPane() : nil
         if let provisional { content?.focus.expect(.tab(provisional.tabID), generation: intent) } // its id is stable through the confirm; its surface is not
-        // The window's keys wait until the new pane has the keyboard (cx-wb5.76): on the old path
+        // The window's keys wait until the new pane has the keyboard: on the old path
         // focus moves only after the reply; on the optimistic path the provisional view stays (it
-        // attaches when the daemon confirms) and takes keys by terminal id at once (cx-wb5.78).
+        // attaches when the daemon confirms) and takes keys by terminal id at once.
         let window = content == nil ? nil : controller?.view.window
         let keys = ctx.services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, earlyTab: daemon.queuesCreatingInput ? provisional?.tabID : nil, tab: provisional?.tabID, machine: daemon.machineID)
         // The provisional pane is in the store now, and the window lays it out and mounts it in this

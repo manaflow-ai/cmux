@@ -1,8 +1,8 @@
 import Foundation
 
 /// The page's git writes: `git.commit` / `git.push` from the changes view, a new chat's
-/// `git.worktree.create` (cx-lyqio.2) and a worktree chat's `git.worktree.apply` (cx-lyqio.4) and
-/// `git.worktree.remove` (cx-lyqio.5).
+/// `git.worktree.create` and a worktree chat's `git.worktree.apply` and
+/// `git.worktree.remove`.
 /// Its own type, so the pane model only forwards to it.
 @MainActor
 enum AgentPaneGitWriteReply {
@@ -12,14 +12,14 @@ enum AgentPaneGitWriteReply {
         let message = AgentPaneModel.gitWriteFailedMessage
         guard let onGitWrite = model.onGitWrite else { return AgentPaneModel.gitFailure(.notConnected, message: message) }
         // New Worktree runs on the chat's machine: this Mac for a local chat, that machine for a
-        // Cloud or SSH chat, never this Mac's disk for one (cmuxterm-hq#7856).
+        // Cloud or SSH chat, never this Mac's disk for one.
         if case .worktree(let cwd, _, _) = write {
             let onChatMachine = model.remoteChat ? model.gitWritesOnChatMachine?() == true : model.gitWritesHere?() == true
             guard onChatMachine else { return AgentPaneModel.gitFailure(.noSessionFolder, message: message) }
             return await newWorktree(write, in: cwd, model: model)
         }
         if case .worktreeSetupRun(let cwd, _, _) = write { return await setupRun(write, in: cwd, model: model) }
-        // Only a chat whose repository is this Mac's writes (the same rule as Stage, cx-tcwj).
+        // Only a chat whose repository is this Mac's writes (the same rule as Stage).
         guard model.gitWritesHere?() == true else { return AgentPaneModel.gitFailure(.noSessionFolder, message: message) }
         guard let sessionId = model.sessionId else { return AgentPaneModel.gitFailure(.noSessionFolder, message: message) }
         guard write.sessionId == sessionId else { return AgentPaneModel.gitFailure(.sessionChanged, message: message) }

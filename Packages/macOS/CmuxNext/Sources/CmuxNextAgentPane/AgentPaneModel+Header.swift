@@ -92,11 +92,11 @@ public struct AgentPaneHeaderHooks {
     public var preview: @MainActor (String?, Bool) -> Void
     /// The right-click menu's quick actions, saved to `agent-pane/layout.json`; whether they were.
     public var saveQuickActions: @MainActor ([AgentPaneQuickAction]) async -> Bool
-    /// The "..." menu's Move to Floating Chat (cx-b9qi): Start Agent's panel holds session `id` and
+    /// The "..." menu's Move to Floating Chat: Start Agent's panel holds session `id` and
     /// the tab closes; false when it could not (the floating chat is off).
     public var moveToFloatingChat: (@MainActor (String) -> Bool)?
     /// Asks for the chat folder's pull request again (`pane.tabState {refresh: true}` at a turn's
-    /// end, cx-ncc.77.1); the answer is pushed with the header state.
+    /// end); the answer is pushed with the header state.
     public var refreshPullRequest: (@MainActor () -> Void)?
     /// Shows and focuses the tab that shows acpmux session `id` already, so a chat never streams in
     /// two tabs (``AgentPaneOfferOpen``); false when no tab shows it.
@@ -229,7 +229,7 @@ extension AgentPaneModel {
 
     /// `pane.action` runs a listed action on a chat (never the New Tab page); `pane.tabState`
     /// reads the header's state. Archive and Mark as Unread are the page's own acpmux requests
-    /// (`_acpmux/archive`, `_acpmux/markUnread`, cx-jlzsf); Archive then closes the tab with `pane.action`.
+    /// (`_acpmux/archive`, `_acpmux/markUnread`); Archive then closes the tab with `pane.action`.
     func respondToHeader(_ request: AgentPaneRequest) async -> [String: Any] {
         switch request {
         case .paneAction(Self.sideTabsAction, _, _):
@@ -405,7 +405,7 @@ extension AgentPaneModel {
 }
 
 /// New side chat's view part: opens `fork` in the chat's one side pane, tagged its side chat by
-/// acpmux (`_acpmux/side` or `_acpmux/btw`, cx-jlzsf). `fork` must be a session this pane made (its
+/// acpmux (`_acpmux/side` or `_acpmux/btw`). `fork` must be a session this pane made (its
 /// reply put it in the pane's scope), or, for a chat on another machine, one that chat started there
 /// (its daemon listed it, ``RemoteAgentSessionLinks``); never the chat itself. Kept off
 /// ``AgentPaneModel``, whose type is at its size limit.

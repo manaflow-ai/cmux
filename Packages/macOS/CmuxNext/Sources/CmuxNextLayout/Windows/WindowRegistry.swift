@@ -21,7 +21,7 @@ import Foundation
 /// window in the same step, the only window too; no window is registered
 /// without a workspace. Closing a window never ends terminals: it stays
 /// registered (closed, still owning its workspaces) as one closed group that
-/// Cmd-Shift-T, History, a Dock click or relaunch restores (cx-gzh.9.3). On a
+/// Cmd-Shift-T, History, a Dock click or relaunch restores. On a
 /// daemon without window records (no closed group) a non-last window's
 /// workspaces move to the most recent other open window instead.
 ///
@@ -195,7 +195,7 @@ public struct WindowRegistry: Equatable, Sendable {
     // MARK: Transitions (cmux-layout-reducer `window_registry.rs`, op `registry_apply`; schemas/window-registry/vectors.json)
 
     /// Registers a new open window owning `workspaceIDs` (taken from their current owners), most recent; one opened
-    /// `behind` the others (never key) is the least recent, so the key window stays first (cx-ppw2w). A known id moves
+    /// `behind` the others (never key) is the least recent, so the key window stays first. A known id moves
     /// them in. With no workspaces nothing is registered. Workspaces of incognito windows make it incognito; a mix of
     /// both kinds, or normal workspaces for a window marked incognito, opens nothing.
     @discardableResult
@@ -205,7 +205,7 @@ public struct WindowRegistry: Equatable, Sendable {
                    behind: .flag(behind)))
     }
 
-    /// The user closed `id`. A normal window closes like a browser window (cx-gzh.9.3): kept, closed, with its
+    /// The user closed `id`. A normal window closes like a browser window: kept, closed, with its
     /// workspaces, as one closed `window` group Cmd-Shift-T reopens whole; what another open window also lists stays
     /// there, owned by the first such window. With `keepsGroup` false (no window records) a non-last window's
     /// workspaces move to the most recent other open window. An incognito window closes for good, its workspaces
@@ -272,7 +272,7 @@ public struct WindowRegistry: Equatable, Sendable {
 
     /// Brings membership in line with the daemons: drops `dead` workspaces (known gone; one whose machine is still
     /// connecting is not dead), orders each window like `live`, and gives orphans to their `placements` window (an
-    /// open one takes it, an unregistered one opens with it, behind the others when in `behind`, cx-ppw2w); other
+    /// open one takes it, an unregistered one opens with it, behind the others when in `behind`); other
     /// orphans go to the most recent open window, else the most recent normal one, else `fallbackWindow`. `held`
     /// orphans stay unowned this time. Windows left empty close.
     @discardableResult

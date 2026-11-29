@@ -289,7 +289,7 @@ public final class DiffPageProvider: PageProvider {
         return result
     }
 
-    /// A remote read that got no answer names the machine (#25581); the session host's own
+    /// A remote read that got no answer names the machine; the session host's own
     /// refusals keep their code.
     func remoteError(_ failure: AgentPaneGitFailure) -> PageError {
         guard let machine, failure == .notConnected || failure == .timedOut else { return Self.pageError(failure) }

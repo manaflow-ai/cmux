@@ -73,7 +73,7 @@ extension ActionRegistry {
     /// the tasks the handler starts keep the run's view-change permission,
     /// inside the App's `invocationScope` (daemon routing). A gesture runs it
     /// where no task is current, so the binding is made inside a task
-    /// (`TaskLocal.withValueInTask`, cx-bpcj).
+    /// (`TaskLocal.withValueInTask`).
     func runScoped(_ action: Action, _ id: ActionID, _ invocation: ActionInvocation) {
         let run = ActionRunScope(invocation, focuses: descriptor(for: id)?.focuses ?? false).nested(in: ActionRunScope.current)
         for observer in willRunObservers { observer(id, run.origin) }

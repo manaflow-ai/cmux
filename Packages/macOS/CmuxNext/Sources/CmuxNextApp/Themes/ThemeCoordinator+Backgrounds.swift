@@ -2,7 +2,7 @@ import CmuxNextDesign
 import CmuxNextSettings
 import Foundation
 
-/// Each workspace's own background (cx-t2x.5). The window's backdrop reads its room scope, so the
+/// Each workspace's own background. The window's backdrop reads its room scope, so the
 /// room scope takes the shown workspace's pick; a workspace without one follows the app's
 /// `appearance.background`.
 extension ThemeCoordinator {

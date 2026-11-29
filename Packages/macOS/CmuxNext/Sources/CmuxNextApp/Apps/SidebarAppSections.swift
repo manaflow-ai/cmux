@@ -7,7 +7,7 @@ import CmuxNextSidebar
 /// `AppSectionProvider`. Per window, because a view has one superview; every
 /// mount streams from the app supervisor, which runs one host per app. All
 /// chats is not a sidebar section (Lawrence 2026-10-10): it lives on the New
-/// Tab page (cx-n0i9). It also draws the window's widget area (`AppWidgetSection`).
+/// Tab page. It also draws the window's widget area (`AppWidgetSection`).
 @MainActor
 final class SidebarAppSections: SidebarAppSectionProvider {
     /// The widget area's section id (never in the layout document).

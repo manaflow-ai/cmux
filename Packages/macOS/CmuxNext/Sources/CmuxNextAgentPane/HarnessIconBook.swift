@@ -62,7 +62,7 @@ public final class HarnessIconBook {
     }
 
     /// Decodes a reply on the CPU lane: image icons are inline base64, so parsing the reply on the
-    /// main actor stalled it (hang-watch 8a1dbcadaa, cmuxterm-hq#11534).
+    /// main actor stalled it (hang-watch 8a1dbcadaa).
     /// - Parameters:
     ///   - data: The reply's JSON bytes.
     ///   - decode: The decoder (tests pass one that records its thread).

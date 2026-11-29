@@ -1,7 +1,7 @@
 import Foundation
 
 /// Mark Tab as Unread (cx-ncc.78, Codex parity): acpmux keeps a pane's chat unread until it is
-/// hidden and shown again. The chat menu's row sends `_acpmux/markUnread` itself (cx-jlzsf).
+/// hidden and shown again. The chat menu's row sends `_acpmux/markUnread` itself.
 public struct AgentPaneMarkUnread {
     let model: AgentPaneModel
 

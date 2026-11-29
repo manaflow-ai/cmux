@@ -32,7 +32,7 @@ extension UpdaterService {
     }
 
     /// The card answers the person's own check, or waits on its Update (Notify Only): it takes the
-    /// sidebar slot from Now Playing (cmux#66319).
+    /// sidebar slot from Now Playing.
     public var cardWaitsOnPerson: Bool { flow.userAsked || cardPresentation?.actions.contains(.update) == true }
 
     /// The found update's release notes: its GitHub release or commit, else

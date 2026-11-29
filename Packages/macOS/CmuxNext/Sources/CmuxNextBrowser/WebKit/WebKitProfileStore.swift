@@ -42,7 +42,7 @@ public final class WebKitProfileStore {
     private let factory: any WebsiteDataStoreFactory
     private let offTheRecord: OffTheRecordProfiles
     private var stores: [BrowserProfileID: WKWebsiteDataStore] = [:]
-    /// Each proxied profile's proxy (#24432); a profile not here is direct.
+    /// Each proxied profile's proxy; a profile not here is direct.
     private var proxies: [BrowserProfileID: BrowserProfileProxy] = [:]
 
     public init(factory: any WebsiteDataStoreFactory = SystemWebsiteDataStoreFactory(),
@@ -104,7 +104,7 @@ public final class WebKitProfileStore {
         try await factory.removeStore(identifier: profile.rawValue)
     }
 
-    /// Clear Browsing Data (cx-d0d.23): removes `profile`'s cookies and site
+    /// Clear Browsing Data: removes `profile`'s cookies and site
     /// data (storage of every kind) and/or its caches changed since `since`
     /// (nil: all time).
     public func clearBrowsingData(for profile: BrowserProfileID, siteData: Bool, cache: Bool, since: Date?) async {

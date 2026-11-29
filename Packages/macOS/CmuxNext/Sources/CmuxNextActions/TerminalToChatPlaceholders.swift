@@ -2,7 +2,7 @@ import Foundation
 
 /// The terminal-to-chat catalog rows (`terminal.fixLastCommand`, `terminal.sendLastOutputToChat`,
 /// `terminal.sendSelectionToChat`) reached the pinned app FFI (#43840, re-pin #43935) before the
-/// App code that runs them (#38590). Until that lands, each of them still unbound when the App
+/// App code that runs them. Until that lands, each of them still unbound when the App
 /// has bound its handlers is a typed "unavailable" placeholder, left out of every context menu,
 /// so the App's handler coverage holds and no menu offers a row that cannot run. A real bind
 /// replaces a placeholder, and one made before this runs is kept.

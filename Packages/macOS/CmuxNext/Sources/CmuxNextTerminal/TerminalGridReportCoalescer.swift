@@ -21,7 +21,7 @@ import CmuxNextWakeups
 ///   a backstop, ``flush()``, ``reportNow(_:)``) spends the refresh (``spent``) until the next one.
 /// - So the first grid of a refresh goes even when a newer grid comes later in that refresh; the newer one goes at the
 ///   next refresh. A bounce inside one refresh (34, 35, 34 columns) now reaches the PTY as two resizes; the terminal's
-///   option 1028 (`GHOSTTY_TERMINAL_OPT_PROMPT_REDRAW_WAITS_FOR_SHELL`, #37461) keeps a shell's prompt for it.
+///   option 1028 (`GHOSTTY_TERMINAL_OPT_PROMPT_REDRAW_WAITS_FOR_SHELL`) keeps a shell's prompt for it.
 /// - A new grid in a refresh that already sent one, or with no frames running, opens a window; it is not sent at once.
 /// - Each later grid inside that window replaces the waiting one (no timer work: a compare and a store).
 /// - The window ends at the next display refresh of the view's window (its frame ticks), or when its ``DemandTimer``

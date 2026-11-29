@@ -88,7 +88,7 @@ enum RemoteHandlers {
                     id = try await context.services.windows.createWorkspace(WorkspaceSpawn(), on: session.daemon)
                 } catch {
                     // The real reason (a terminal start deadline on a slow
-                    // host, a refusal), never a bare "not connected" (cx-tzlqb).
+                    // host, a refusal), never a bare "not connected".
                     session.daemon.logger.error("remote new workspace failed: \(String(describing: error), privacy: .public)")
                     return ActionWorkFailure(RemoteStrings.newWorkspaceFailed(session.host.label, error))
                 }
@@ -119,7 +119,7 @@ enum RemoteHandlers {
             registry.track(work)
         }
         // The raw SSH or install error of a machine whose connect failed
-        // (its sidebar header shows it as the tooltip, cx-zdh8).
+        // (its sidebar header shows it as the tooltip).
         CloudHandlers.bind("remote.copyError", registry, reason: hasMachine) { invocation in
             let session = try machine(invocation, context)
             guard let error = RemoteStrings.sshError(session) else { throw ActionFailure(message: RemoteStrings.noSSHError(session.host.label)) }

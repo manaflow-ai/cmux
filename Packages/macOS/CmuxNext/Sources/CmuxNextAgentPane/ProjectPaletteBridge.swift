@@ -113,7 +113,7 @@ final class ProjectPaletteBridge {
                     let input = page.activationEvent
                     page.activationEvent = nil
                     // GitHub's page opens in the app's sign-in panel and takes the keys: the palette steps aside for it
-                    // and comes back on this page when the panel closes, with the repositories (cmux#55104).
+                    // and comes back on this page when the panel closes, with the repositories.
                     if model.page == .github, Self.opensGitHub.contains(row.id) { controller()?.stepAsideOnNextResign() }
                     view?.sendProjectPaletteEvent(event, session: session, input: input)
                 })

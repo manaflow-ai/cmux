@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextDesign
 
 /// Chrome's device menu (Emulate Device…) drawn from the daemon's device
-/// list (`browser.devices.list`, browser-devices-v1, cx-ocbf3): No Device,
+/// list (`browser.devices.list`, browser-devices-v1): No Device,
 /// the fits, the current device's orientations, the default-visible devices
 /// by the daemon's `group` (Phones, Foldables, Tablets, Laptops, Desktops &
 /// Displays, Smart Displays) newest first, the custom devices, and every

@@ -6,7 +6,7 @@ import Foundation
 import Observation
 
 /// One New Cloud Workspace (or New Cloud Machine) from the click to its open
-/// terminal (cx-lu8f). It exists before any request goes out, so the window
+/// terminal. It exists before any request goes out, so the window
 /// shows it and the sidebar lists its row at once; its stage comes from the
 /// create call, then from its machine's session (`CloudMachineStageInput`).
 @Observable
@@ -190,7 +190,7 @@ final class CloudMachineCreation: Identifiable {
         completionTask?.cancel()
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // A task handle cancels from any thread.
     nonisolated deinit {
         completionTask?.cancel()

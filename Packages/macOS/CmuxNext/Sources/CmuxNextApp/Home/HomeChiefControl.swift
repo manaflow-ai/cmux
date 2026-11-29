@@ -19,7 +19,7 @@ struct HomeChiefControl {
     /// The default Chief's mux home (this build's Chief home).
     let muxHome: URL
     /// The local Chief this conversation is with when it is not the default
-    /// (chief-brains-v1, cx-327wl): every control names it in `chief`, so the
+    /// (chief-brains-v1): every control names it in `chief`, so the
     /// panel, Stop and the avatar act on that Chief's own brain, never the
     /// default's. Nil: the default Chief (or a cloud Chief).
     var chief: String?
@@ -122,7 +122,7 @@ enum HomeStopAllStrings {
     }
     /// The toast after Stop all agents, one row (overlay-surfaces.md): what stopped (never "all"
     /// while some refused), then how many could not. Which and why, and the note about any still
-    /// starting, are only the tooltip's: as a third line it read as a contradiction (hq#6246).
+    /// starting, are only the tooltip's: as a third line it read as a contradiction.
     static func message(for answer: ChiefStopAll) -> String {
         var parts: [String] = []
         if !answer.subagents.isEmpty {

@@ -32,7 +32,7 @@ nonisolated enum FeedSecretScrubber {
 
     /// Characters of a text the feed hand-off scrubs: above the 4096 the
     /// post keeps, with room for redactions that shorten it. 13 regex passes
-    /// over unbounded program output ran on the main actor (cx-9c8m); a
+    /// over unbounded program output ran on the main actor; a
     /// secret cut at the edge is still redacted (the PEM pattern runs to the
     /// end of input).
     static let window = 16 * 1024

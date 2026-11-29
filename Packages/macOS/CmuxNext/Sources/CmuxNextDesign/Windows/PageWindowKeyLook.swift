@@ -5,7 +5,7 @@ import ObjectiveC
 /// changing tab, chief suddenly lights up?").
 ///
 /// A Chromium page (`CefNSWindow`: a browser tab, the agent chat, a page in a split) is a child window of the cmux
-/// window that takes key so the page gets the keyboard; the cmux window stays main (`ChromiumPageWindowMain`, #22998)
+/// window that takes key so the page gets the keyboard; the cmux window stays main (`ChromiumPageWindowMain`)
 /// and its backdrop and wash keep the active look (``WindowKeyFamily``, ``ActiveLookScope``). AppKit's controls do not
 /// follow main: a Liquid Glass button or pill reads the window's key appearance (`hasKeyAppearance`,
 /// `_hasKeyAppearance`, `_hasActiveControls`; measured on macOS 26.5, austins-mac-mini, 2026-11-27), which is false

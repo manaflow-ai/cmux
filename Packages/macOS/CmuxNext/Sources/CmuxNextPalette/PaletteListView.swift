@@ -180,7 +180,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     }
 
     /// The table's own selection follows the palette's, so VoiceOver reads and announces the
-    /// selected row (cx-9ce.44). Nothing draws it (`selectionHighlightStyle` is `.none`), and
+    /// selected row. Nothing draws it (`selectionHighlightStyle` is `.none`), and
     /// clicks never select (`shouldSelectRow`): the search field keeps the keyboard.
     private func syncTableSelection() {
         let rows = selectedID.flatMap { rowIndexByID[$0] }.map { IndexSet(integer: $0) } ?? IndexSet()
@@ -204,7 +204,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         table.scrollRowToVisible(row)
     }
 
-    /// Configures every row again, in the current text size (#26606).
+    /// Configures every row again, in the current text size.
     func reloadRows() {
         table.reloadData()
         heldHeights = rowHeights

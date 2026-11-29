@@ -2,7 +2,7 @@ public import CmuxNextIcons
 
 /// A Cloud chat's tab marks where it runs with a small cloud in the trailing badge slot (Austin 2026-11-22, cmux#51000:
 /// "we can show the cloud icon in the tab tho for sure (this is something we need to show)"), never the leased
-/// machine's name, which says nothing to the person ("lease-lease…", #45952), and never a glyph in or beside the
+/// machine's name, which says nothing to the person ("lease-lease…"), and never a glyph in or beside the
 /// leading slot, which is for state only (Leo 2026-11-22, #50106). The badge's text still names it to VoiceOver
 /// ("on Cloud"), and its color stays the machine's pick (`machineName`).
 extension TabItem {
@@ -14,7 +14,7 @@ extension TabItem {
         setCloudChatBadge(name: name)
     }
 
-    /// Badges a tab of this Mac that is a Cloud chat (cmux#51000): one whose Send is starting it, whose start
+    /// Badges a tab of this Mac that is a Cloud chat: one whose Send is starting it, whose start
     /// failed, or that shows the started chat in place (`CloudFrontedChats`). `name`: the Cloud machine's color
     /// pick, once it has one.
     public mutating func setCloudChatBadge(name: String?) {

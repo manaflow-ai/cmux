@@ -20,7 +20,7 @@ final class PaletteSearchSectionedProvider: PaletteProvider {
         self.replacesSections = replacesSections
     }
 
-    // Released inside an action's task-local scope or a search task, like every provider (#17590).
+    // Released inside an action's task-local scope or a search task, like every provider.
     nonisolated deinit {}
 
     var immediateItems: [PaletteItem]? { base.immediateItems.map(sectioned) }

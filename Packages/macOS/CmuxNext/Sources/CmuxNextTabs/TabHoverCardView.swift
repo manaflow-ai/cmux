@@ -46,7 +46,7 @@ final class TabHoverCardView: NSView {
     let statusRow = HoverCardRowView()
     /// An agent chat's latest words (its running prompt, else its last message), two lines in the primary ink.
     let latestRow = HoverCardRowView()
-    /// The program's own words on its status (OSC 7501, cx-6so.36.9): one line, in a quieter
+    /// The program's own words on its status (OSC 7501): one line, in a quieter
     /// color, so program text never reads as cmux's.
     let detailRow = HoverCardRowView()
     /// Memory (with CPU bars), or that the page hibernated.

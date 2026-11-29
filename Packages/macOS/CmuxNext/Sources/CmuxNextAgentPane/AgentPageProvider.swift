@@ -55,7 +55,7 @@ public nonisolated struct AgentPageOps {
             "cloud.forkFirst",
             // The pricing card's Subscribe (cloud.plan.subscribe {plan}: pro or max), which opens that plan's checkout.
             "cloud.plan.subscribe",
-            // The composer streams every upload (cloudUploads.ts); without these the page fell back to one frame, which refuses a file over 24 MiB (#28647).
+            // The composer streams every upload (cloudUploads.ts); without these the page fell back to one frame, which refuses a file over 24 MiB.
             "chat.upload.begin", "chat.upload.chunk", "chat.upload.finish", "chat.upload.cancel",
             // The model menu's Add account (App.tsx); the old bridge took it, the page host refused it unknown_op.
             "account.add",
@@ -452,7 +452,7 @@ public final class AgentPageProvider: PageProvider {
         }
         AgentPaneTailCache.keepHandOver(of: method, params: params, pageGeneration: tailGeneration)
         // A kept hand-over's tail is the store's, never the model's: it is not walked into Foundation
-        // on the main actor for a request that never reads it (cmuxterm-hq#19028).
+        // on the main actor for a request that never reads it.
         let request = AgentPaneRequest(body: ["method": method, "params": Self.withoutHandOver(params, of: method).foundationObject])
         if case .unsupported = request { throw PageError.invalidParams(op) }
         guard let model = prepare(request) else { throw PageError.closed }

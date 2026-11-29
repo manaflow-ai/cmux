@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDesign
 import QuartzCore
 
-/// The mark of the agent acting in the tab (cx-gg84), in the agent's presence color at the end of
+/// The mark of the agent acting in the tab, in the agent's presence color at the end of
 /// the title, so a background tab shows which agent is in it and that it is acting: a true circle,
 /// or, while the agent drives the screen or a browser (`TabPresence.drive`), that glyph breathing
 /// slowly (still under Reduce Motion), the same mark as its sidebar row.

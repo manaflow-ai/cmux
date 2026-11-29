@@ -23,7 +23,7 @@ extension CEFPaneHost {
     /// The first page to join the cmux pages' window takes its placeholder's browser as its own
     /// (`adoptablePlaceholder`): no `tab_add`, so no new Chromium browser is made on the page's open. That
     /// call held the main thread 2.1 s and 4.6 s in Leo's NIGHTLY at 2-4 % CPU, blocked on page-ins in
-    /// Chromium's new-browser setup (cmuxterm-hq#27488), as the spare page's did (`CEFSpareWindow.stallBudget`).
+    /// Chromium's new-browser setup, as the spare page's did (`CEFSpareWindow.stallBudget`).
     /// The browser was made with no URL when the window was (no history entry before the page's own,
     /// as a spare page), and is the window's only and active tab; it thaws, is registered as `tab`'s, and
     /// loads the tab's address as its first navigation. The placeholder tab closes without closing it.

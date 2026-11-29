@@ -4,7 +4,7 @@ import CmuxNextControl
 import Foundation
 import Observation
 
-/// An agent's page action right after `cmux browser open` (cx-qncg): the
+/// An agent's page action right after `cmux browser open`: the
 /// tab's page may not exist yet (Chromium makes pages asynchronously), and
 /// its first navigation may still load. The action waits for both, bounded,
 /// as the auto engine, Aside and ChatGPT do, instead of failing at once.

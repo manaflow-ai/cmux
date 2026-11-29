@@ -4,7 +4,7 @@ extension Motion {
     /// Whether `window` is in a live resize (the user drags its edge or corner): movement in it
     /// snaps (`MotionPolicy.liveResize`, ``MotionGate/policy(in:)``), so its pane frames, tab
     /// strips and sidebar follow the edge every frame and nothing springs toward a size the next
-    /// frame replaces (cx-sqj3h). Starts with the window's `willStartLiveResize` and ends with its
+    /// frame replaces. Starts with the window's `willStartLiveResize` and ends with its
     /// `didEndLiveResize` (or its close). Another window's motion is not held: it animates as usual.
     ///
     /// A full screen enter or exit of `window` counts too (fullscreen-lag; `NSView.inLiveResize`

@@ -28,13 +28,13 @@ extension AgentTabStore {
     func openFirstPage(workspace: WorkspaceHandle, cwd: String?, on daemon: DaemonService, chat: AgentPaneSeed? = nil,
                        source: AgentPaneSeedSource? = nil, mutationID: String = UUID().uuidString) async throws -> SurfaceID? {
         guard let connection = daemon.connection, let localHost, canHost(on: daemon) else { throw DaemonError.notConnected }
-        // A workspace of another machine: its chat runs there (cx-k21v), never in this Mac's acpmux,
+        // A workspace of another machine: its chat runs there, never in this Mac's acpmux,
         // and it gets no New Tab page (that page runs here). Callers open a terminal there instead
         // of a first page (``opensFirstPage(on:chat:)``).
         let remote = !daemon.isLocal
         guard !remote || chat != nil || source != nil else { throw DaemonError.notConnected }
         // A chat of this Mac (an outside chat it resumes, a past chat of its list) never opens in a
-        // workspace of another machine (cx-k21v).
+        // workspace of another machine.
         if remote, chat?.adopt != nil || chat?.pastChat != nil { throw AgentTabRefusal(message: RefusalStrings.agentTabMachineMismatch) }
         let record: AgentSessionRef
         if remote {
@@ -63,7 +63,7 @@ extension AgentTabStore {
         let made = firstPage(cwd: cwd, token: firstPageTokens[workspace])
         // The tree listed the tab first and its view already shows the page (with this
         // workspace's token): it keeps that page, since a new one remounts the screen and drops
-        // what was typed (cx-kql5h); only the actions take this folder.
+        // what was typed; only the actions take this folder.
         if let shown = newTabPages[scoped], let made, views[scoped]?.model.newTab != nil {
             newTabPages[scoped] = (page: shown.page, handler: made.handler)
             track(key, in: daemon.store, machine: daemon.machineID)
@@ -214,7 +214,7 @@ extension AgentTabStore {
             await MainActor.run { services?.home.brain.ensureForChat() ?? false }
         }, peerApprover: tabs.peerApprover)
         (tabs.chiefHost, tabs.chiefPaneHost) = (chief.host, chief.paneHost)
-        // A subagent tab made under another Chief home of this Mac attaches there (#25262).
+        // A subagent tab made under another Chief home of this Mac attaches there.
         // Only homes of this build's cloud space: a dev build its own, nightly never a dev build's.
         let devBuild = services.cloud.configuration.buildSpace != .nightly
         tabs.chiefHomes = ChiefHomeDirectory(parents: ChiefHomeDirectory.homeParents(of: home),
@@ -232,7 +232,7 @@ extension AgentTabStore {
         // This Mac's stable install id (the Cloud device id): only this host attaches to its acpmux.
         tabs.blankChatHandler = { [weak services, weak tabs] key in
             guard let services, let (tab, pane) = services.locateTab(key.key, onMachine: key.machine), let controller = services.paneController(for: pane) else { return nil }
-            // A chat tab has no daemon folder: its own exact folder (a shell block's Open in Terminal, cx-zld).
+            // A chat tab has no daemon folder: its own exact folder (a shell block's Open in Terminal).
             let cwd = tab.cwd ?? NewTerminalStart.folder(of: tab, services: services)
             return NewTabPage.handler(services, cwd: cwd) { [weak controller, weak tabs] key, request in
                 guard let controller else { return }
@@ -241,14 +241,14 @@ extension AgentTabStore {
         }
         tabs.firstPageNewTab = { [weak services] cwd, beside in
             guard let services else { return nil }
-            // A page beside a chat of another machine shows that machine's folders (cx-k21v).
+            // A page beside a chat of another machine shows that machine's folders.
             // (A chat of this Mac keeps the plain page, as before.)
             let tab = beside.flatMap { services.locateTab($0.key, onMachine: $0.machine)?.0 }.flatMap { services.machines.daemon(forTab: $0).isLocal ? nil : $0 }
             // Without the palette's actions: they fill in after the page shows (``NewTabPage/fillPaletteActions(_:)``).
             var page = NewTabPage.page(services, selected: tab, paletteActions: false)
             page.cwd = cwd ?? page.cwd
             NewTabPage.fillPaletteActions(services)
-            // Keys typed since Cmd-N wait for this page's field (NewTabInputCoordinator, cx-kql5h);
+            // Keys typed since Cmd-N wait for this page's field (NewTabInputCoordinator);
             // the token comes per workspace (``firstPage(cwd:token:)``).
             let input = services.keyRouter.newTabInputCoordinator
             var handler = NewTabPage.handler(services, cwd: cwd) { [weak services] key, request in
@@ -299,7 +299,7 @@ extension AgentTabStore {
         }
         tabs.openToolScoped = { [weak services] chat, kind, cwd in
             guard let services else { return false }
-            // A Cloud chat's Browser is its machine's desktop and its Terminal runs there (CloudFrontedChats.openTool, cmux#55413).
+            // A Cloud chat's Browser is its machine's desktop and its Terminal runs there (CloudFrontedChats.openTool).
             if let routed = CloudFrontedChats.openTool(kind, chat: chat, cwd: cwd, services: services) { return routed }
             guard let (_, pane) = services.locateTab(chat.key, onMachine: chat.machine), let source = services.paneController(for: pane) else { return false }
             switch ChatColumnPlacement.resolve(from: source, services: services) { case .dockChat, .besideDock: return false; case .here, .tab: if kind == .terminal, services.linkOpener.terminalSplitsAtOnce(from: source) { return false } }
@@ -382,7 +382,7 @@ extension AgentTabStore {
             _ = try await homeConnection.newRemoteTerminalTab(ref, in: pane.handle, title: RemoteStrings.terminalOn(name))
         }
         // A tab's git reads (Changes, file search) go to the machine whose acpmux runs its session
-        // (AgentPaneHostKind): a Cloud or SSH machine's session reads its folder there (cx-d0tq).
+        // (AgentPaneHostKind): a Cloud or SSH machine's session reads its folder there.
         tabs.gitLinkScoped = { [weak services, weak tabs] key in
             guard let services else { return nil }
             guard let tabs, let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession,
@@ -421,7 +421,7 @@ extension AgentTabStore {
             let socket = await services.machines.local.connection?.endpoint?.socketPath
             guard let refused = await CloudCLICall(cli: services.bundledCLI).shareChatWithMe(machine: session.machineID, signedIn: services.cloud.auth,
                                                                                              socket: socket) else {
-                // The link's teammate answer moves only on a new carrier dial (each connection is one): a round trip on a fresh one before Retry reads it (#40218).
+                // The link's teammate answer moves only on a new carrier dial (each connection is one): a round trip on a fresh one before Retry reads it.
                 if let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let daemon = try? services.machines.agentDaemon(forTab: tab), !daemon.isLocal {
                     let client = AgentSessionAttachClient(surface: tab.surface.rawValue, endpoint: AgentTabRemoteHost.endpoint(on: daemon))
                     _ = try? await client.folders(); await client.close()
@@ -469,7 +469,7 @@ extension AgentTabStore {
             host.servesSide = daemon.supports(DaemonCapability.agentSessionSide.rawValue)
             host.servesMachineLogin = daemon.supports(DaemonCapability.agentSessionLoginMachine.rawValue)
             host.cloudMachineID = services.machines.session(daemon.machineID)?.machineID; host.hostCall = host.cloudMachineID == nil ? nil : services.machines.daemon(machine: key.machine)?.cloudChatCalls(tab: key.key) // the tab's store; CloudCallerPolicy decides (cmux#66086)
-            // A composer Cloud send's new chat marks its page's steps on the send's timeline (CloudSendTimelines, cmux#45953).
+            // A composer Cloud send's new chat marks its page's steps on the send's timeline (CloudSendTimelines).
             if host.cloudMachineID != nil {
                 let timelines = services.cloud.sendTimelines, timedMachine = daemon.machineID, timedTab = key.key
                 host.cloudSendMark = { step, phases in timelines.mark(step, machine: timedMachine, tab: timedTab, phases: phases) }
@@ -518,7 +518,7 @@ extension AgentTabStore {
             }
             if session == nil {
                 // Only a new chat this app opened on that machine starts there, and only through a
-                // daemon that serves the verb; never a fallback to this Mac (cx-k21v). It starts at
+                // daemon that serves the verb; never a fallback to this Mac. It starts at
                 // the page's first send, never when the tab opens.
                 guard started else { return nil }
                 guard daemon.supports(DaemonCapability.agentSessionStart.rawValue) else { return AgentTabRefusedHost(refusal: .startUnsupported(machine: machine)) }

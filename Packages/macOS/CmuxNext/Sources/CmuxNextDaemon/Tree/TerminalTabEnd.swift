@@ -41,10 +41,10 @@ public struct TerminalTabEnd: Sendable, Hashable, Decodable {
         /// A host this daemon could not adopt ended (by itself or on close).
         case unadoptableHostEnded = "unadoptable_host_ended"
         /// The daemon restarted the terminal after host losses until its
-        /// restart budget ran out (cx-6so.49); it stays ended.
+        /// restart budget ran out; it stays ended.
         case restartExhausted = "restart_exhausted"
         /// The daemon tried to restart the terminal after a host loss and the
-        /// launch failed (cx-6so.49); it stays ended.
+        /// launch failed; it stays ended.
         case restartFailed = "restart_failed"
         case other
 
@@ -72,7 +72,7 @@ public struct TerminalTabEnd: Sendable, Hashable, Decodable {
     public var coreDumped: Bool?
     public var reason: HostLostReason?
     public var detail: String?
-    /// For a host loss, the evidence its host left (cx-0tgl): the first
+    /// For a host loss, the evidence its host left: the first
     /// signal it recorded and who sent it, and whether it had panicked.
     public var cause: Cause?
     /// For a `restart_failed` host loss, why the launch failed, when the daemon

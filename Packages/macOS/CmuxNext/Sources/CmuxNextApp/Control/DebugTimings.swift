@@ -30,7 +30,7 @@ enum DebugTimings {
     /// each turn-state drain (`AgentTurnStateFeed`): cx-9c8m.6 measures the per-change cost.
     private static var chatsFeedApplies: [(lines: Int, ms: Double)] = []
     private static var turnStateApplies: [(lines: Int, ms: Double)] = []
-    /// Main-actor time of each control snapshot publish and its tab count (cx-1ox9m).
+    /// Main-actor time of each control snapshot publish and its tab count.
     private static var controlPublishes: [(tabs: Int, ms: Double)] = []
     /// Each omnibar focusing click (`debug.omnibar_bench`): the mouse-down's age when the field
     /// took focus, and mouse-down to the committed frame that shows the editing look.

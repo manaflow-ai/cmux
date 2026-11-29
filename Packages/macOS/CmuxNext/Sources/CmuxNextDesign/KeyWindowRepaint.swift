@@ -2,8 +2,8 @@ public import AppKit
 
 /// Repaints a view when its window becomes or resigns key, so a keyboard-focus
 /// tint or ring shows only in the key window, as AppKit's focus ring did
-/// (cx-wqn5), and an app scene's progress bar fills grey in a window that is not key. Block observers on `queue: .main` (see `PointerHover`'s
-/// `KeyWindowObserver`, #18771).
+///, and an app scene's progress bar fills grey in a window that is not key. Block observers on `queue: .main` (see `PointerHover`'s
+/// `KeyWindowObserver`).
 @MainActor
 public final class KeyWindowRepaint {
     private weak var view: NSView?
@@ -38,7 +38,7 @@ public final class KeyWindowRepaint {
         }
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {

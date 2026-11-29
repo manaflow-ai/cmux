@@ -270,7 +270,7 @@ enum CloudHandlers {
         let scope = ActionRunScope.current, cache = services.cache
         WorkspaceHandlers.show(.browser(WorkspaceFirstBrowserTab(url: address, engine: .webkit, title: name), name: name) { _, created in
             // The approval goes on the exact tab the daemon made for this open, never on whichever
-            // tab first shows the same address (#29208): until then the tab asks for Connect.
+            // tab first shows the same address: until then the tab asks for Connect.
             let key = created.tabResourceID?.rawValue ?? "surface:\(created.surface.rawValue)"
             await MainActor.run { cache.personOpenedRemoteView(key, url: record.url, scope: scope) }
         }, services: services, daemon: services.machines.local)

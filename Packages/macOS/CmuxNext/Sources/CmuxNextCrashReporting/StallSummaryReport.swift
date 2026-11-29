@@ -19,7 +19,7 @@ public nonisolated struct StallSummaryReport: Sendable, Equatable {
     /// Lag spikes sent with their stack.
     public let spikesSent: Int
     /// The app's open descriptors and pipes when the window closed (nil when not counted): a leak shows as
-    /// a count that climbs window after window, long before it freezes anything (cmuxterm-hq#8747).
+    /// a count that climbs window after window, long before it freezes anything.
     public var openDescriptors: Int?
     public var openPipes: Int?
 

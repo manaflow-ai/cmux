@@ -6,7 +6,7 @@ public import Foundation
 /// The lines come from the appcast item's `<description>` (nightly-next
 /// writes "New: …" lines there) or from the build's signed release notes.
 /// Codable: What's New persists the staged changelog across the update
-/// relaunch (cx-ncc.45).
+/// relaunch.
 nonisolated public struct UpdateChangelog: Codable, Equatable, Sendable {
     /// Lines the cards show.
     public static let shownLines = 3

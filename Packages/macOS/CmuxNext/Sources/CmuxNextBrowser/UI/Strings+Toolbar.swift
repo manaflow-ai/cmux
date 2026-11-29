@@ -45,7 +45,7 @@ nonisolated extension Strings {
     static var toolbarMore: String {
         String(localized: "browser.toolbar.more", defaultValue: "More Actions", bundle: .localizedModule)
     }
-    // The More menu's Show in Toolbar submenu (cx-d0d.81).
+    // The More menu's Show in Toolbar submenu.
     static var toolbarShowInToolbar: String {
         String(localized: "browser.toolbar.showInToolbar", defaultValue: "Show in Toolbar", bundle: .localizedModule)
     }

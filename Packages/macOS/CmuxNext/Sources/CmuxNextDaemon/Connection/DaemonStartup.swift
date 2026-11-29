@@ -56,7 +56,7 @@ public struct DaemonStartup: Sendable {
     /// ensure` waits for that owner again (the daemon bounds each wait), and
     /// past the budget the loop would wait for an event only, while a restore
     /// that ends behind the same socket fires none, so a page stayed "not
-    /// connected" next to a ready daemon (cx-4bd8m).
+    /// connected" next to a ready daemon.
     public func ownerIsRestoring(_ error: DaemonError) -> Bool {
         if case .sessionRestoreTimedOut = error { return true }
         return false
@@ -96,7 +96,7 @@ public struct DaemonStartup: Sendable {
             let mark = wake.eventMark
             let connection = makeConnection()
             // The tuple is built after the do/catch: Swift -O drops tuple elements returned
-            // from an awaiting do (swiftlang/swift#92698, cx-21wc5).
+            // from an awaiting do (swiftlang/swift#92698).
             var identity: DaemonIdentity?
             do {
                 DaemonLaunchTimings.shared.mark("daemon.connect_start")

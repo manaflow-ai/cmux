@@ -2,7 +2,7 @@
 public import AppKit
 import CmuxNextWakeups
 
-/// `debug.text_weight` (DEBUG; text-weight-e2e.py, cx-8w027.12): the glyph coverage of
+/// `debug.text_weight` (DEBUG; text-weight-e2e.py): the glyph coverage of
 /// ``ChromeLabel`` and ``ChromeTextLayer`` next to a stock `NSTextField` with the same text, font
 /// and color, as the window server shows them.
 ///

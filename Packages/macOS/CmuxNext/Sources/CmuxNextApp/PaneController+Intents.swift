@@ -106,7 +106,7 @@ extension PaneController {
     /// once the tab exists (config command actions). `keep` makes the
     /// terminal outlive the tab; by default the daemon ends it after the
     /// reap grace period once its last tab closes. `fromSelectedTab` (New
-    /// Terminal Tab itself) starts it in a selected agent's cwd (#16620);
+    /// Terminal Tab itself) starts it in a selected agent's cwd;
     /// other callers (config commands, account logins) keep the pane's.
     /// `typingAhead` names a new tab page whose `!` type-ahead the shell
     /// gets after `typing`, drained until nothing new arrived (NewTabTypeAhead).
@@ -130,12 +130,12 @@ extension PaneController {
         // Nothing opens in Home's dock: without a placement of the caller's, the tab moves beside it.
         let then = then ?? HomeDockOpens.placing(pane, services: services, focus: true, then: nil)
         let handle = pane.handle
-        // From an agent tab, the agent's cwd (#16620), asked when the tab is made.
+        // From an agent tab, the agent's cwd, asked when the tab is made.
         let agent = cwd == nil && fromSelectedTab && !daemonResolvesCwd ? selectedAgentView : nil
         // A selected agent chat's exact folder at once (NewTerminalStart.folder); the page's own
         // answer above still wins when it comes.
         let cwd = daemonResolvesCwd ? cwd : cwd ?? (fromSelectedTab ? (daemon.isLocal ? nil : selectedTab.flatMap { services.agentTabs.terminalFolder(of: $0.id, on: daemon) }) ?? NewTerminalStart.inherited(besides: selectedTab, in: pane, services: services) : nil) ?? selectedTab?.cwd
-        // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine (cx-2s5t).
+        // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine.
         if fromSelectedTab, text == nil, page == nil,
            services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd) {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
@@ -147,7 +147,7 @@ extension PaneController {
             return
         }
         let intent = self.workspace?.beginFocusIntent()
-        // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation
+        // The window's keys wait until the new terminal has the keyboard; a creation
         // that types its own text first keeps the keys where they are.
         let window = self.workspace == nil || text != nil || page != nil ? nil : view.window
         // The PTY starts at the grid this pane's view will fit, so the first frame is final (NewTerminalGrid).
@@ -192,7 +192,7 @@ extension PaneController {
     private func newTerminalTabNow(_ command: NewTerminalTabCommand, agent: AgentPaneView?, intent: UInt64?, // perf-hot: 10ms new-tab (the terminal stand-in shows in the key's turn)
                                    window: NSWindow?, selectHere: Bool,
                                    homePlacement: Bool, then: (@MainActor (SurfaceID) -> Void)?) {
-        // task-owner: the selected agent's cwd, read while the stand-in shows (#16620)
+        // task-owner: the selected agent's cwd, read while the stand-in shows
         let agentCwd = agent.map { agent in
             Task { @MainActor () -> String? in
                 guard let cwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(cwd) else { return nil }

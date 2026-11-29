@@ -183,7 +183,7 @@ final class ScreenContentView: NSView {
 
     /// Only a real scale change (the window moved to a display of another scale) lays out again.
     /// AppKit also calls this inside `setBoundsSize`, which the canvas camera sets (`applyCamera`):
-    /// reconciling there set the bounds again and recursed until the stack overflowed (Crash D, #24998).
+    /// reconciling there set the bounds again and recursed until the stack overflowed (Crash D).
     /// A new screen joining its window is not one: it has no frames yet, and the root's sync lays it out next, at its
     /// size (SWITCH STALL 3: that join reconciled every new screen at viewport zero, its pane hosts made and placed at
     /// zero rects, then twice more in the same turn).

@@ -315,7 +315,7 @@ public final class TerminalLaunchFrames {
         shown.view.removeFromSuperview()
     }
 
-    /// The terminals whose saved frame a pane on screen shows ahead of their surface (#32274), or will show when the
+    /// The terminals whose saved frame a pane on screen shows ahead of their surface, or will show when the
     /// launch read ends (it asked ahead before then): no session is shown there yet, so no quit snapshot or keeper save
     /// covers them, and their saved frame is the one the pane shows. On screen as the quit and the keeper count it.
     var keysShownAhead: Set<String> {

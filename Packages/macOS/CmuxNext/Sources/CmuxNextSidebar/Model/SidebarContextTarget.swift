@@ -15,7 +15,7 @@ public nonisolated enum SidebarContextTarget: Hashable, Sendable {
     /// (`sidebarNew`), never the sidebar's view toggles. Leo 2026-11-22 (ask-890db939a2): "we want to hide?
     /// we want to do something? pick a fucking option."
     case newButton
-    /// Empty space in the bottom band (cx-wab7m): Show for each piece hidden from it.
+    /// Empty space in the bottom band: Show for each piece hidden from it.
     case footer
     /// The Now Playing card at the bottom (u2437): its hide rows and Play/Pause.
     case nowPlaying

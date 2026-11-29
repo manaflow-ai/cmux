@@ -1,6 +1,6 @@
 import AppKit
 
-/// Divider surfaces of one screen (cx-ww20), kept out of `ScreenContentView`
+/// Divider surfaces of one screen, kept out of `ScreenContentView`
 /// so the view stays one owner of frames: the hover of its handles, the hit
 /// areas and drawn lines the overlay reports, and the column a resize drag
 /// anchors the strip on.

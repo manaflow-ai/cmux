@@ -5,7 +5,7 @@ import os
 /// sits in the Feed's pinned Needs you (and whatever Home and the iPhone read from the Feed). The
 /// sheet stays the only place its real answer is given: a Feed answer can only cancel the sheet
 /// (`confirmed: false`) or bring this Mac's app forward to answer it (`confirmed: true`). First user:
-/// the share consent sheet (#30263, #30550), whose allow needs a proof this kind cannot carry.
+/// the share consent sheet, whose allow needs a proof this kind cannot carry.
 ///
 /// One instance per sheet: ``open(_:key:expiresInMs:)`` posts once, ``close()`` withdraws it once
 /// (the sheet was answered or timed out), whichever order they run in.

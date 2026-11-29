@@ -1,7 +1,7 @@
 public import CmuxNextActions
 public import CmuxNextDesign
 
-/// A group color command's or Color choice's ball: the color it picks (cx-wqn5).
+/// A group color command's or Color choice's ball: the color it picks.
 public struct PaletteBall: Hashable, Sendable {
     public var color: GroupColor
 
@@ -10,7 +10,7 @@ public struct PaletteBall: Hashable, Sendable {
     }
 }
 
-/// The ball a group color command or a Color choice draws in place of its generic dot (cx-wqn5).
+/// The ball a group color command or a Color choice draws in place of its generic dot.
 enum PaletteGroupColor {
     /// `<kind>.color.<token>` commands: tab, workspace and screen groups, screens, spaces.
     static func ball(forAction id: ActionID) -> PaletteBall? {

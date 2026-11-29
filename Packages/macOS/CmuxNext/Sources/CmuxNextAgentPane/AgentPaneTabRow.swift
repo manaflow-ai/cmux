@@ -18,7 +18,7 @@ import Foundation
     /// The row last pushed to the page, nil before the first.
     private(set) var offered: (height: CGFloat, trailingInset: CGFloat, soloTab: Bool, accessoryRoom: CGFloat?)?
     /// The most the row's accessories (none today) may take, in points (`PaneTabRowSharing.setTabRowAccessoryRoom`):
-    /// the room the pane's tabs leave at their full width (#53314); `.infinity` sets no limit.
+    /// the room the pane's tabs leave at their full width; `.infinity` sets no limit.
     var accessoryRoom: CGFloat = .infinity
     /// The pane draws its tabs at the row's leading end; false while a lone tab hides (`PaneTabRowSharing.setTabRowTabs`).
     var tabsShown = true

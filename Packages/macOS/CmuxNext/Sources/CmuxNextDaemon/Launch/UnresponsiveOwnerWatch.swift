@@ -3,7 +3,7 @@ import CmuxNextWakeups
 import Foundation
 
 /// Restarts a session owner that stays alive but never answers, without the confirm of "Restart
-/// cmux-tui" (cx-jniyz.1). The launcher's `server ensure` runs feed it (``EnsureOutcome``): once
+/// cmux-tui". The launcher's `server ensure` runs feed it (``EnsureOutcome``): once
 /// ensures in a row failed the way a stuck owner makes them fail
 /// (``DaemonLauncher/isStuckOwnerFailure(_:)``), at least ``Policy/stuckEnsures`` of them over at
 /// least ``Policy/sustained``, it runs `replace` (`server ensure --replace-unresponsive`), at most

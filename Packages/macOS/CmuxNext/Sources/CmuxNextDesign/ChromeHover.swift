@@ -105,7 +105,7 @@ public final class ChromeHover {
     }
 
     /// How a hover or pressed fill reaches `color`, as Edge draws it
-    /// (cx-f6i7): nil (at once) for a press, so a quick click always shows;
+    ///: nil (at once) for a press, so a quick click always shows;
     /// `hoverOut` as the fill clears (instant by default, so a fast sweep
     /// leaves no trail); `hover`, a fast ease, as it shows or eases back from
     /// a press.

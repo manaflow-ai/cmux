@@ -181,7 +181,7 @@ package nonisolated struct FeedApproveDecision: Sendable, Equatable {
     package var outcome: Outcome
     package var scope: Scope?
     package var reason: String?
-    /// The phone's presence-key proof (`answer.proof`, cx-aocz).
+    /// The phone's presence-key proof (`answer.proof`).
     package var proof: Proof?
 
     package init(_ outcome: Outcome, scope: Scope? = nil, reason: String? = nil, proof: Proof? = nil) {

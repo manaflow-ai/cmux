@@ -582,7 +582,7 @@ extension PageWebView {
         Self.keepRenderingWhenCovered(webView)
     }
 
-    /// The same for a web view no `PageWebView` owns (the agent pane's own, cx-zjtn.6).
+    /// The same for a web view no `PageWebView` owns (the agent pane's own).
     public static func keepRenderingWhenCovered(_ webView: WKWebView) {
         let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
         guard let method = class_getInstanceMethod(WKWebView.self, selector) else { return }

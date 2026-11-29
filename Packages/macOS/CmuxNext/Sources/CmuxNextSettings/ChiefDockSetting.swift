@@ -12,7 +12,7 @@
 ///   grows into the chat with the keys), `pill`, `card`, `panel`, `bubble`, `seeThrough` (the bubbles over the
 ///   workspace, as in Messages) or `seeThroughBar` (its message box alone, which grows into it).
 /// - `home.chiefDock.openBeside`: a workspace, tab or subagent link clicked in the Chief opens its workspace with the
-///   Chief floating over it; off when unset, so a link opens only its target (cmux#45889).
+///   Chief floating over it; off when unset, so a link opens only its target.
 public nonisolated struct ChiefDockSetting {
     public nonisolated init() {}
 

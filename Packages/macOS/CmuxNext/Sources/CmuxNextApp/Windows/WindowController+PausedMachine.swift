@@ -1,7 +1,7 @@
 import CmuxNextCloudUI
 
 extension WindowController {
-    /// A window on paused machine `machineID`'s workspace resumes it once and shows its progress until it is mirrored (#33483).
+    /// A window on paused machine `machineID`'s workspace resumes it once and shows its progress until it is mirrored.
     func showPausedMachine(_ machineID: String) -> Bool {
         guard let session = services.machines.session(machineID), !session.isPermanentlyDisconnected else { return false }
         let shown = ((root.content as? CloudProgressHost)?.source as? CloudMachineCreation)?.session === session

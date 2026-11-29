@@ -18,7 +18,7 @@ extension WindowController {
         // own (a hide sizes it once at the start): every move of the card, its last frame
         // included, has its header re-read the traffic lights (no change, no work).
         root.onMainPaneMove = { [weak self] in WindowControlsAvoiders.refresh(in: self?.window) }
-        // The host pressure indicator, then extensions' status items (cmux.status/1), join the top row after the band and badge (cmuxterm-hq#2995).
+        // The host pressure indicator, then extensions' status items (cmux.status/1), join the top row after the band and badge.
         let topRowChanged = { [weak self] in
             self?.root.needsLayout = true
             self?.root.layoutSubtreeIfNeeded()

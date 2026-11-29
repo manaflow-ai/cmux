@@ -31,7 +31,7 @@ extension WindowController {
                 registry?.makeArgumentMenuItem(for: "history.reopen", arguments: ["id": .string(id)], title: title)
             }, showAll: registry?.makeMenuItem(for: "history.show"))
         }
-        // The sidebar toggle's right-click (cx-2lm4): the menu of the sidebar's empty space.
+        // The sidebar toggle's right-click: the menu of the sidebar's empty space.
         band.sidebarToggle.longPressOpensMenu = false
         band.sidebarToggle.menuProvider = { [weak sidebar] in sidebar?.contextMenu(for: .background) }
         band.describeHistory(back: registry.descriptor(for: "focusHistoryBack")?.title ?? "",

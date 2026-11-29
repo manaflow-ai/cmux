@@ -35,9 +35,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
             services?.popups.hitItems = { [weak self] target, openerKey in self?.hitItems(for: target, tab: openerKey) ?? [] }
             // A popup window's omnibar suggests from its page's profile, as a tab's does.
             services?.popups.suggestionEngine = { [weak self] page in self?.services?.cache.suggestionEngine(forPage: page) }
-            // A reopened tab restores one history, not two (cx-d0d.11).
+            // A reopened tab restores one history, not two.
             services?.cache.browserTabs.restoredInMemory = { [weak self] tab, engine in self?.closedHistories.takeRestored(tab, engine: engine) ?? false }
-            // The Downloads list a relaunch shows keeps ended downloads (cx-d0d.72).
+            // The Downloads list a relaunch shows keeps ended downloads.
             if services != nil, downloads.history == nil {
                 downloads.history = BrowserDownloadHistory.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
                 // task-owner: one read at startup; the list holds nothing it could race with but this run's rows
@@ -63,7 +63,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     let media = BrowserMediaHub()
     /// The playing tab in macOS Now Playing and on the media keys.
     let nowPlaying = BrowserNowPlaying()
-    /// The playing tab for the sidebar's Now Playing card (cx-ouoxo).
+    /// The playing tab for the sidebar's Now Playing card.
     let sidebarNowPlaying = BrowserTabsNowPlaying()
     /// cmux's own music player (cx-imt2i, a preview feature).
     let music = MusicPlayer()
@@ -270,7 +270,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         reopenInWebKit(tab, pane: pane, url: url, background: false)
     }
 
-    /// `browser.siteEngines` for the pages a Chromium tab reaches after it opens (Spotify typed on the New Tab page, #45018).
+    /// `browser.siteEngines` for the pages a Chromium tab reaches after it opens (Spotify typed on the New Tab page).
     private(set) lazy var siteEngines = BrowserSiteEngineFollower(
         rules: { [weak self] in self?.services?.cache.browserTabs.preference.siteEngines ?? .fallback },
         tab: { [weak self] page in
@@ -475,7 +475,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         }
     }
 
-    /// Selects the live browser tab of `pane` that ``BrowserTabMatch`` picks for `url` (#17444).
+    /// Selects the live browser tab of `pane` that ``BrowserTabMatch`` picks for `url`.
     private func reuseExistingTab(_ url: URL, in pane: PaneModel, engine: String, profile: String?, background: Bool) -> Bool {
         guard let services else { return false }
         let rule = BrowserTabMatch(url: url, engine: engine, profile: profile)
@@ -491,10 +491,10 @@ final class BrowserPageRequests: BrowserTabDelegate {
     }
 
     /// The page made for daemon tab `tab` before it appeared, else a
-    /// restored WebKit page for a reopened tab with a saved history (cx-d0d.59).
+    /// restored WebKit page for a reopened tab with a saved history.
     func takeAdoption(for tab: TabModel) -> (any BrowserTab)? {
         if let page = adoptions.removeValue(forKey: tab.surface) { return page }
-        // A person's new tab (a stand-in) is never a reopen: no closed tab's history (#37384).
+        // A person's new tab (a stand-in) is never a reopen: no closed tab's history.
         guard tab.browserEngine != BrowserEngineTag.cef.rawValue, !ProvisionalTab.isProvisional(surface: tab.surface),
               let services, services.machines.daemon(forTab: tab).isLocal,
               !staysOffThisMacLocalhost(tab.id) else { return nil }

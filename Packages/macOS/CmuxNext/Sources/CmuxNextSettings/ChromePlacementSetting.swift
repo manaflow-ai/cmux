@@ -1,7 +1,7 @@
 public import CmuxNextDesign
 
 /// Where the window chrome sits (R109): `sidebar.side` and
-/// `sidebar.spacesPosition` (and `sidebar.spacesVisibility`, cx-5k3r), the
+/// `sidebar.spacesPosition` (and `sidebar.spacesVisibility`), the
 /// tab bar's `tabs.barPosition` and `tabs.barOrder`, and the browser
 /// toolbar's `browser.toolbarPosition` in cmux-next.json. A missing key is the
 /// default; a bad value is the default plus a diagnostic.

@@ -1,7 +1,7 @@
 public import AppKit
 
 /// Keeps restored windows on screen: the saved frame on today's displays
-/// (`WindowPlacement.restoredFrame`, #25568).
+/// (`WindowPlacement.restoredFrame`).
 @MainActor public struct WindowPlacementFallback {
     public init() {}
     public static func visible(_ frame: CGRect, display: String?) -> CGRect {

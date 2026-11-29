@@ -4,7 +4,7 @@ import Foundation
 /// host's trust and CSP (CmuxNextPages `PageID.firstParty`) and for the page origins the app's
 /// daemon page listener admits (CmuxNextDaemonService, which does not link CmuxNextPages):
 /// every first-party page may open its own daemon WebSocket and gets its page id from its Origin
-/// (cmux-tui spec/page-router.md; cx-hnmbt.10).
+/// (cmux-tui spec/page-router.md).
 public nonisolated struct FirstPartyPages {
     public nonisolated init() {}
 

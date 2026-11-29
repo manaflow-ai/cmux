@@ -17,7 +17,7 @@ public final class HomeChatStack<ID: Equatable, Chat: NSView> {
         self.column = column
     }
 
-    // The isolated deinit of a generic main-actor class crashes the Release optimizer (#23050).
+    // The isolated deinit of a generic main-actor class crashes the Release optimizer.
     nonisolated deinit {}
 
     /// The ids kept, most recent first.

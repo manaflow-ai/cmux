@@ -1,6 +1,6 @@
 public import AppKit
 
-/// Where a page's menu goes once it has no room in its web view (cx-6k6cg): like a Mac menu, on
+/// Where a page's menu goes once it has no room in its web view: like a Mac menu, on
 /// the screen past the window's edge. Below the anchor when it fits on the screen, else above,
 /// else on the side with more room, slid inside the available frame. Screen coordinates (y up).
 public nonisolated struct PopupPlacement {

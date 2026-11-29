@@ -58,7 +58,7 @@ enum ViewerHandlers {
                                                })
                 } catch {
                     opening?.failed(nil)
-                    // This Mac's picker cannot choose a folder of another machine (#25581): say why
+                    // This Mac's picker cannot choose a folder of another machine: say why
                     // the pane's folder did not open (no repository, the machine is offline).
                     switch WindowRules().diffFailed(local: pane.daemon.isLocal, allowsViewChange: invocation.allowsViewChange) {
                     case "reason"?: return ActionWorkFailure("open diff", ActionFailure(message: ViewerService.reason(error)))

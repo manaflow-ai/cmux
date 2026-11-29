@@ -74,7 +74,7 @@ extension NewTabPage {
             pane.services.keyRouter.newTabInputCoordinator.acknowledge(token, in: pane.view.window)
         }
         // A pane of another machine shows the same page, never a prewarmed spare: a spare is connected
-        // to this Mac's acpmux, and that pane's chat starts on its machine at the first send (cx-k21v).
+        // to this Mac's acpmux, and that pane's chat starts on its machine at the first send.
         // No spare either while an idle page waits (the untouched New Tab page that this pane leaves now, when no other window of the workspace draws that tab or has it selected, or one that no window shows): the new
         // tab takes that one when the pane shows it (`AgentTabStore.idlePage`), in this turn, so a hold of this key makes no page and uses no spare.
         let spare = seed == nil && pane.daemon.isLocal && services.agentTabs.idlePage(leaving: pane) == nil
@@ -94,7 +94,7 @@ extension NewTabPage {
         //
         // `showNow` already syncs the strip as part of presenting the adopted spare. Repeating
         // that full reconciliation on the same main-actor turn adds directly to the Cmd-T p95
-        // budget (cx-98s). A cold page still gets the strip sync now: its view is made by the
+        // budget. A cold page still gets the strip sync now: its view is made by the
         // scheduler at the next frame (`PaneController.apply`, the frame rule, decision 2026-11-16).
         let showedSpare = pane.selectedContentIsAlive && services.presentation.showNow(pane)
         if showedSpare {

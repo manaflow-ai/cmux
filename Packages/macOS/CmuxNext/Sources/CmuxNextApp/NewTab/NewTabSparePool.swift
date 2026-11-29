@@ -123,7 +123,7 @@ final class NewTabSparePool {
         // A closed page whose release never came left the window: the census closes it when no tab holds it.
         returns.onExpired = { [weak tabs = services.agentTabs] in tabs?.scheduleOrphanSweep() }
         // The first page of a new workspace (Cmd-N, an empty window's New Tab page) adopts the
-        // spare too, so a cold Cmd-N shows a page that already loaded (cx-ec99).
+        // spare too, so a cold Cmd-N shows a page that already loaded.
         services.agentTabs.takeSpare = { [weak self] refill in
             guard let self, let window = self.services.keyWindowSource().flatMap(self.mainWindow) ?? self.target else { return nil }
             let start = ContinuousClock.now
@@ -264,7 +264,7 @@ final class NewTabSparePool {
         covers.forget(view)
         view.isHidden = false
         // The launch's page took the prewarmed spare: the next one starts once that page painted,
-        // not after quiet input, so a Cmd-N right after launch finds a page loading (cx-ec99).
+        // not after quiet input, so a Cmd-N right after launch finds a page loading.
         if !warmedOnce {
             warmedOnce = true
             view.model.whenPainted { Task { @MainActor [weak self] in self?.warmNow() } }
@@ -372,7 +372,7 @@ final class NewTabSparePool {
     static let openSettle: Duration = .milliseconds(250)
 
     /// Whether this run has warmed a spare yet: the first one starts at once, before the person
-    /// types (a cold launch's first Cmd-N then finds a page that is loading or loaded, cx-ec99).
+    /// types (a cold launch's first Cmd-N then finds a page that is loading or loaded).
     private var warmedOnce = false
     let shownChats = AgentPaneShownChatsWait()
 

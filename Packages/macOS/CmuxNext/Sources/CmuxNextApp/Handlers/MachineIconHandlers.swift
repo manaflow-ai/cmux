@@ -2,7 +2,7 @@ import CmuxNextActions
 import CmuxNextDaemon
 import Foundation
 
-/// Set and remove a machine's icon (`session-icon-v1`, cx-qno.11.4): the
+/// Set and remove a machine's icon (`session-icon-v1`): the
 /// shared icon string, kept on the machine's record in the home daemon's
 /// session registry. An icon argument (CLI, MCP, scripts) sets it; without
 /// one (the palette, a machine header's menu) the shared icon picker opens

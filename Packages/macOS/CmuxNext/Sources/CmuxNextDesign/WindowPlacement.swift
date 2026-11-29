@@ -57,7 +57,7 @@ public struct WindowPlacement {
         return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
     }
 
-    /// Where a restored window opens (#25568), `screens` being (display id, visible frame), main
+    /// Where a restored window opens, `screens` being (display id, visible frame), main
     /// first. Its saved `frame` comes back exactly while its `display` is connected (or was never
     /// recorded) and its title bar can be grabbed (``canGrabTitleBar(of:on:)``). A window whose
     /// display is gone, or that hangs off every screen, is moved (and shrunk if needed) onto the
@@ -154,7 +154,7 @@ public struct WindowPlacement {
     }
 
     /// The screen a window opened from `parent` belongs on: its parent's, else the launch display
-    /// (`LaunchDisplay`, #51115), else the main screen.
+    /// (`LaunchDisplay`), else the main screen.
     public static func targetScreen(parent: NSWindow?) -> NSScreen? {
         let screens = NSScreen.screens
         let parentScreen = parent?.screen.flatMap { screen in screens.firstIndex { $0 === screen } }
@@ -166,7 +166,7 @@ public struct WindowPlacement {
 
     /// The screen index a window with no test screen belongs on: its parent's, else the launch
     /// display's (an inactive app has no main window, and `NSScreen.main` is then the person's
-    /// display, #51115), else the main screen's, else the first.
+    /// display), else the main screen's, else the first.
     public nonisolated static func ownerScreen(parent: Int?, launch: Int?, main: Int?) -> Int {
         parent ?? launch ?? main ?? 0
     }

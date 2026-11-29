@@ -82,7 +82,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var homeFeedInChief = HomeFeedRowsSetting.fallback
     /// `home.chiefDock.edge`: the window edge the Chief docks to (``ChiefDockSetting``), `left` when unset; `home.chiefDock.sidePanel`: every window keeps it docked there (Chief in Side Panel), off when unset.
     public var chiefDockEdge = ChiefDockSetting.edgeDefault, chiefDockSidePanel = ChiefDockSetting.sidePanelDefault
-    /// `home.chiefDock.openBeside`: a link clicked in the Chief opens its workspace with the Chief floating over it; off when unset (cmux#45889).
+    /// `home.chiefDock.openBeside`: a link clicked in the Chief opens its workspace with the Chief floating over it; off when unset.
     public var chiefDockOpenBeside = ChiefDockSetting.openBesideDefault
     /// `home.chiefPanel.style`: how the floating Chief looks (``ChiefDockSetting``); `composeBar` when unset.
     public var chiefPanelStyle = ChiefDockSetting.styleDefault
@@ -155,7 +155,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var workspaceGroups = WorkspaceGroupConfig()
     /// `sidebar.nowPlaying.*`: the Now Playing player shows.
     public var nowPlaying = NowPlayingSettings()
-    /// `appearance.colorTransition.*` (cx-3rf4z).
+    /// `appearance.colorTransition.*`.
     public var colorTransition = ColorTransitionSetting()
     /// `layout.splitSizing`, `layout.newColumnWidth`, docked defaults and the
     /// minimum pane size (`ColumnLayoutSettings`).
@@ -268,7 +268,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     /// `sidebar.side` and `sidebar.spacesPosition` (R109).
     public var sidebarSide: SidebarSide = .left
     public var spacesPosition: SpacesPosition = .bottom
-    /// `sidebar.spacesVisibility` (cx-5k3r); "hover" when unset or invalid.
+    /// `sidebar.spacesVisibility`; "hover" when unset or invalid.
     public var spacesVisibility: SpacesVisibilityMode = .hover
     /// `tabs.barPosition` (R109).
     public var tabBarPosition: TabBarPosition = ChromePlacementSetting.tabBarPositionDefault
@@ -355,7 +355,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var updates = UpdatesSettings()
     /// `computerUse.*`: whether cmux starts the signed Computer Use helper.
     public var computerUse = ComputerUseSettings()
-    /// `freeModel.*`: the free AI model while signed out (cx-ds09i).
+    /// `freeModel.*`: the free AI model while signed out.
     public var freeModel = FreeModelSettings()
     /// `sessions.*`: what this Mac does while agents work (keep awake).
     public var sessions = SessionSettings()

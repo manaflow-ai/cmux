@@ -56,7 +56,7 @@ extension SidebarListViewComponents {
         case .section, .emptySection, .emptyGroup, .folder, .block, .doneFold, .showMore, .status, .listHeader:
             return
         }
-        // A group lifts as one block: its header and the member rows under it (cx-bp40).
+        // A group lifts as one block: its header and the member rows under it.
         let rows = SidebarListLift.rows(self, for: key, hidden: hidden)
         let rowFrame: NSRect, content: NSView, count: Int, head: CGFloat?
         var stacked = false
@@ -189,7 +189,7 @@ extension SidebarListViewComponents {
             // The list keeps the drop's look until the move lands; the card settles into the slot it shows.
             settling = SidebarSettlingDrop(drag: drag, revision: model.sectionsRevision, blocks: blocks)
             self.drag = nil
-            // A drop is no focus change (hq-2d, cx-8quut): the reloads that show it anchor, and scroll only when the
+            // A drop is no focus change (hq-2d): the reloads that show it anchor, and scroll only when the
             // focused row moved or was pushed out of view (sidebar-focused-visible, `ListViewportChange.settle`).
             revealedActive = selectionRevealKey
             let sentBefore = doc.document?.lastIntentKey
@@ -207,7 +207,7 @@ extension SidebarListViewComponents {
         }
         guard let target = drag.target else { return cancelDrag() }
         self.drag = nil
-        // A drop moves rows, not the list: its reloads anchor on the first visible row (cx-fnfj, cx-8quut) and reveal only
+        // A drop moves rows, not the list: its reloads anchor on the first visible row and reveal only
         // a focused row the drop moved or pushed out of view (sidebar-focused-visible).
         revealedActive = selectionRevealKey
         switch (drag.payload, target) {

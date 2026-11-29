@@ -3,7 +3,7 @@ import CmuxNextBridge
 import CmuxNextDaemon
 import Foundation
 
-/// Copy Agent Identifier (cx-s7004) on an agent chat's tab, its sidebar row,
+/// Copy Agent Identifier on an agent chat's tab, its sidebar row,
 /// the chat itself, the sidebar workspace row that shows its summary and the
 /// palette: the chat's acpmux session id, the id cross-session messaging takes
 /// (`acpmux send <id>`, `cmux agent message <id>`). Left out of the menus of

@@ -1,7 +1,7 @@
 import CmuxNextAgentPane
 import Observation
 
-/// Pushes a chat header's state to its page whenever it changes (cx-00n1): a split the user closes
+/// Pushes a chat header's state to its page whenever it changes: a split the user closes
 /// from its own tab or the strip turns its header button off at once, not on the next pointer move.
 /// Observes the store reads `state` makes, re-armed after each change; nothing polls.
 @MainActor

@@ -15,7 +15,7 @@ public import Foundation
 ///
 /// A view is never closed because its stream ended or an attach failed: it
 /// is `disconnected`, keeps its last screen, and re-attaches. A visible view
-/// retries by itself (cx-wwtam), each re-attach after the capped backoff
+/// retries by itself, each re-attach after the capped backoff
 /// (`openAfterBackoff`), for as long as it stays visible, so a terminal whose
 /// daemon answers late or refused its connection for a while comes back with
 /// no user input. While hidden it re-attaches on the next event that can make
@@ -25,7 +25,7 @@ public import Foundation
 /// restored view stops saying `restoring`). One re-attach at a time. Until a view first went
 /// live its status is `restoring` (when it was created as a restore) while it
 /// attaches or retries, and its backoff stays short (``restoreBackoffCap``), so it comes
-/// back with no input soon after the daemon answers (#23029). An event that comes while an
+/// back with no input soon after the daemon answers. An event that comes while an
 /// attach is in flight is kept: if that attach fails, the next one opens at once. A terminal whose
 /// process ended is `exited` and never re-attaches on a view event; only the
 /// daemon reporting the terminal running again (`processRevived`) re-attaches
@@ -60,7 +60,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
     /// The backoff step a restored view that has not gone live yet waits at
     /// most (2 s with the App's backoff): it says "Restoring…", and only its
     /// own retry or an event (a key, focus, the connection back) wakes it, so
-    /// it must not wait 30 s for an attach that would now work (#23029).
+    /// it must not wait 30 s for an attach that would now work.
     public static var restoreBackoffCap: Int { 3 }
     /// ``quietReconnects`` for that view: about the same 90 s at its shorter backoff. Past it the
     /// view offers Retry and backs off as any other, so a daemon that never answers is not asked

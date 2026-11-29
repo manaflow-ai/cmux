@@ -48,7 +48,7 @@ public final class DaemonService {
     /// `debug.close.hold` / `debug.close.release`: this daemon's close warning reads that a test holds.
     public let closeReadHold = DebugCloseReadHold()
     #endif
-    /// Retry Now and Restart cmux-tui while the local daemon cannot be reached (cx-jniyz.1).
+    /// Retry Now and Restart cmux-tui while the local daemon cannot be reached.
     public let recovery = DaemonRecovery()
     /// The person's reads of this daemon's tabs, sent until answered (DaemonService+TabReads).
     public let reads = TabReads()
@@ -239,7 +239,7 @@ public final class DaemonService {
         recovery.attach(launcher, wake: retryWake)
         // Before the first connection the retry loop has no socket watch of its own (the connection installs one
         // after its first handshake): watch the socket the last launch used and its ready marker, so a daemon
-        // that finishes a long restore or handoff wakes a loop past its timed budget (cx-4bd8m).
+        // that finishes a long restore or handoff wakes a loop past its timed budget.
         if let socket = launcher.configuration.rememberedSocket {
             retryWake.watch(file: socket, companions: [socket + ".websocket.json"])
         }

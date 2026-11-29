@@ -265,7 +265,7 @@ public final class ControlRouter: Sendable {
             if request.method != "debug.hangs", let after = request.params["after"], !after.isNull {
                 snapshot = try await readBarrier(after, method: request.method, limit: limit)
                 // The request's own time starts once the barrier answered: a loaded daemon's
-                // late answer is not the method's time (#32724).
+                // late answer is not the method's time.
                 (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)
             }
             var call = ControlCall(request: request, snapshot: snapshot, connection: connection,

@@ -47,7 +47,7 @@ extension CloudMachine {
         (shownStatus == .provisioning || shownStatus == .unknown) && daemonConnected ? .running : shownStatus
     }
 
-    /// What a person's resume that waits to dial does with this record (`CloudMachineSession.attach`, cmux#66354):
+    /// What a person's resume that waits to dial does with this record (`CloudMachineSession.attach`):
     /// dial on the first record that reads the machine started, not on the start's answer; keep waiting while the
     /// platform still reads it paused.
     public func resumeDial(waiting: Bool) -> (dial: Bool, waiting: Bool) {

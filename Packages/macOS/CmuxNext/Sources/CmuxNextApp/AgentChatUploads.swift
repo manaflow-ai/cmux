@@ -40,7 +40,7 @@ struct AgentChatUploads {
         guard services.agentTabs.gitLink?(tab)?.isLocal == true, let root else { return nil }
         let session = services.agentTabs.session(of: tab).flatMap { ChatUploadFolders.isSessionName($0) ? $0 : nil } ?? "new"
         // An upload stays in its own tab, by its store id (a new tab's provisional id is rekeyed). One begun with no session ("new")
-        // goes on once the chat starts (the prompt was sent while it streamed, #28647); another new chat's page never feeds it.
+        // goes on once the chat starts (the prompt was sent while it streamed); another new chat's page never feeds it.
         let mine = { (made: String, by: String) in services.agentTabs.resolve(by) == tab && (made == session || made == "new") }
         return stager(root: root, session: session, tab: tab, work: services.work, mine: mine)
     }

@@ -27,7 +27,7 @@ public struct SSHProcessRunner {
         case data(Data)
         case file(URL)
         /// Writes stdin itself through the pipe's descriptor (a secret that must not be copied
-        /// into a `Data`, cx-0q7o); the pipe closes after it returns.
+        /// into a `Data`); the pipe closes after it returns.
         case writer(@Sendable (Int32) -> Void)
     }
 
