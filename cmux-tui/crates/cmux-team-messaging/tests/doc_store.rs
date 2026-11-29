@@ -269,8 +269,15 @@ fn declined_agents_and_bridges_cannot_ask() {
         let ask = s.act(f.world(), f.p(who), &id, DocAction::Request, 5);
         assert!(ask.is_err(), "{who} cannot ask");
     }
-    // The owner's agent reads with the owner's role.
-    assert_eq!(open(s.act(f.world(), f.p("bot"), &id, view(None), 5)).role, DocRole::Edit);
+    // The owner's agent holds no role until granted one, then reads with it (capped by the owner's).
+    locked(s.act(f.world(), f.p("bot"), &id, view(None), 5));
+    let grant = DocAction::Grant {
+        update_id: "u-bot".into(),
+        principal_id: "bot".into(),
+        role: DocRole::Edit,
+    };
+    open(s.act(f.world(), f.p("owner"), &id, grant, 6));
+    assert_eq!(open(s.act(f.world(), f.p("bot"), &id, view(None), 7)).role, DocRole::Edit);
 }
 
 #[test]
