@@ -1,0 +1,937 @@
+diff --git a/cmux-tui/crates/cmux-vmd/src/bin/cmux-vmd-guest.rs b/cmux-tui/crates/cmux-vmd/src/bin/cmux-vmd-guest.rs
+index 03943ce854f2..f5b4653d5d93 100644
+--- a/cmux-tui/crates/cmux-vmd/src/bin/cmux-vmd-guest.rs
++++ b/cmux-tui/crates/cmux-vmd/src/bin/cmux-vmd-guest.rs
+@@ -1,5 +1,6 @@
+ //! `cmux-vmd-guest`: the agent inside each microVM. Listens on vsock port 52 and serves ping,
+-//! exec, read-file, write-file and set-clock, one framed request per connection (see `cmux_vmd::proto`).
++//! exec, read-file, write-file and set-clock, one framed request per connection (see `cmux_vmd::proto`),
++//! file contents and exec output raw after the frame when the host asks for it.
+ //!
+ //! At start it applies the `cmux.ip6=ADDR/LEN,GW` and `cmux.dns=IP` kernel parameters the host
+ //! sets (IPv4 comes from the kernel's own `ip=`). Run it as root from the image's init.
+@@ -29,12 +30,13 @@ mod linux {
+     use std::io::{self, Read, Write};
+     use std::os::fd::FromRawFd;
+     use std::os::unix::fs::PermissionsExt;
+-    use std::time::Duration;
++    use std::sync::atomic::{AtomicBool, Ordering};
++    use std::time::{Duration, Instant};
+ 
+     use base64::Engine as _;
+     use base64::engine::general_purpose::STANDARD as B64;
+     use cmux_process::{Command, Stdio};
+-    use cmux_vmd::proto::{GUEST_AGENT_PORT, GuestRequest, GuestResponse, read_frame, write_frame};
++    use cmux_vmd::proto::{GUEST_AGENT_PORT, GuestRequest, GuestResponse, serve_one};
+ 
+     pub fn run() -> io::Result<()> {
+         apply_cmdline_network();
+@@ -87,47 +89,116 @@ mod linux {
+     }
+ 
+     fn serve(mut conn: File) {
+-        let reply = match read_frame::<_, GuestRequest>(&mut conn) {
+-            Ok(req) => handle(req),
+-            Err(e) => GuestResponse::Error { message: format!("bad request: {e}") },
+-        };
+-        let _ = write_frame(&mut conn, &reply);
++        let _ = serve_one(&mut conn, handle);
++    }
++
++    /// How long the first exec or file call waits for the guest's local mounts.
++    const LOCAL_FS_WAIT: Duration = Duration::from_secs(10);
++    static LOCAL_FS_READY: AtomicBool = AtomicBool::new(false);
++
++    /// Wait (once per boot, at most [`LOCAL_FS_WAIT`]) until systemd has mounted the guest's
++    /// local filesystems. This agent answers its ping early in boot, so a create returns and the
++    /// first exec or write can land before systemd mounts tmpfs on `/tmp`: a file written there
++    /// first is then hidden under the mount (docs/findings/2026-11-29-sandbox-same-harness-bench.md
++    /// in cmuxterm-hq). The unit's `After=local-fs.target` covers the image cmux builds, not every
++    /// image a host runs, so the agent checks for itself. Ping and set-clock do not wait: a boot's
++    /// time to agent stays what it was. No systemd (no `/run/systemd/system`): nothing to wait on.
++    fn wait_local_fs() {
++        if LOCAL_FS_READY.load(Ordering::Acquire) {
++            return;
++        }
++        if std::path::Path::new("/run/systemd/system").exists() {
++            let end = Instant::now() + LOCAL_FS_WAIT;
++            loop {
++                let state = Command::new("systemctl")
++                    .args(["show", "--property=ActiveState", "--value", "local-fs.target"])
++                    .stdout(Stdio::piped())
++                    .stderr(Stdio::null())
++                    .output();
++                let state = match state {
++                    Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_owned(),
++                    Err(_) => break, // no systemctl to ask
++                };
++                // `failed` is final too: a mount that will not come should not hold every call.
++                if state == "active" || state == "failed" {
++                    break;
++                }
++                if Instant::now() >= end {
++                    eprintln!(
++                        "cmux-vmd-guest: local-fs.target still {state:?} after {LOCAL_FS_WAIT:?}"
++                    );
++                    break;
++                }
++                std::thread::sleep(Duration::from_millis(10));
++            }
++        }
++        LOCAL_FS_READY.store(true, Ordering::Release);
+     }
+ 
+     fn err(e: impl std::fmt::Display) -> GuestResponse {
+         GuestResponse::Error { message: e.to_string() }
+     }
+ 
+-    fn handle(req: GuestRequest) -> GuestResponse {
++    fn handle(req: GuestRequest, body: Vec<u8>) -> (GuestResponse, Vec<u8>) {
++        if matches!(
++            req,
++            GuestRequest::Exec { .. }
++                | GuestRequest::ReadFile { .. }
++                | GuestRequest::WriteFile { .. }
++                | GuestRequest::WriteFileRaw { .. }
++        ) {
++            wait_local_fs();
++        }
++        let plain = |r| (r, Vec::new());
+         match req {
+-            GuestRequest::Ping => GuestResponse::Pong { uptime_ms: uptime_ms() },
+-            GuestRequest::ReadFile { path } => match std::fs::read(&path) {
+-                Ok(data) => GuestResponse::File { data: B64.encode(data) },
+-                Err(e) => err(format!("{path}: {e}")),
++            GuestRequest::Ping => plain(GuestResponse::Pong { uptime_ms: uptime_ms() }),
++            GuestRequest::ReadFile { path, raw } => match std::fs::read(&path) {
++                Ok(data) if raw => (GuestResponse::FileRaw { len: data.len() as u64 }, data),
++                Ok(data) => plain(GuestResponse::File { data: B64.encode(data) }),
++                Err(e) => plain(err(format!("{path}: {e}"))),
+             },
+-            GuestRequest::WriteFile { path, data, mode } => {
+-                let data = match B64.decode(data) {
+-                    Ok(d) => d,
+-                    Err(e) => return err(e),
+-                };
+-                if let Some(parent) = std::path::Path::new(&path).parent() {
+-                    let _ = std::fs::create_dir_all(parent);
+-                }
+-                match write_atomic(&path, &data, mode) {
+-                    Ok(()) => GuestResponse::Ok,
+-                    Err(e) => err(format!("{path}: {e}")),
++            GuestRequest::WriteFile { path, data, mode } => match B64.decode(data) {
++                Ok(data) => plain(write_file(&path, &data, mode)),
++                Err(e) => plain(err(e)),
++            },
++            GuestRequest::WriteFileRaw { path, mode, .. } => plain(write_file(&path, &body, mode)),
++            GuestRequest::Exec { program, args, env, cwd, stdin, timeout_ms, raw_output } => {
++                match exec(program, args, env, cwd, stdin, timeout_ms) {
++                    Ok((exit_code, stdout, stderr)) if raw_output => {
++                        let head = GuestResponse::ExecRaw {
++                            exit_code,
++                            stdout_len: stdout.len() as u64,
++                            stderr_len: stderr.len() as u64,
++                        };
++                        let mut out = stdout;
++                        out.extend_from_slice(&stderr);
++                        (head, out)
++                    }
++                    Ok((exit_code, stdout, stderr)) => plain(GuestResponse::Exec {
++                        exit_code,
++                        stdout: B64.encode(stdout),
++                        stderr: B64.encode(stderr),
++                    }),
++                    Err(e) => plain(e),
+                 }
+             }
+-            GuestRequest::Exec { program, args, env, cwd, stdin, timeout_ms } => {
+-                exec(program, args, env, cwd, stdin, timeout_ms)
+-            }
+             GuestRequest::SetClock { unix_ns } => match set_clock(unix_ns) {
+-                Ok(stepped_ns) => GuestResponse::Clock { stepped_ns },
+-                Err(e) => err(format!("set the clock: {e}")),
++                Ok(stepped_ns) => plain(GuestResponse::Clock { stepped_ns }),
++                Err(e) => plain(err(format!("set the clock: {e}"))),
+             },
+         }
+     }
+ 
++    fn write_file(path: &str, data: &[u8], mode: Option<u32>) -> GuestResponse {
++        if let Some(parent) = std::path::Path::new(path).parent() {
++            let _ = std::fs::create_dir_all(parent);
++        }
++        match write_atomic(path, data, mode) {
++            Ok(()) => GuestResponse::Ok,
++            Err(e) => err(format!("{path}: {e}")),
++        }
++    }
++
+     /// Steps `CLOCK_REALTIME` to `unix_ns`. A step, not a slew: the restored guest is behind by
+     /// the whole time it was saved, and the step is what fires every `TFD_TIMER_CANCEL_ON_SET`
+     /// waiter (cmux-host's clock-set wake). Returns how far the clock moved.
+@@ -185,11 +256,8 @@ mod linux {
+         cwd: Option<String>,
+         stdin: String,
+         timeout_ms: u64,
+-    ) -> GuestResponse {
+-        let stdin = match B64.decode(stdin) {
+-            Ok(s) => s,
+-            Err(e) => return err(e),
+-        };
++    ) -> Result<(i32, Vec<u8>, Vec<u8>), GuestResponse> {
++        let stdin = B64.decode(stdin).map_err(err)?;
+         let mut cmd = Command::new(&program);
+         cmd.args(&args)
+             .envs(env)
+@@ -202,7 +270,7 @@ mod linux {
+         }
+         let mut child = match cmd.spawn() {
+             Ok(c) => c,
+-            Err(e) => return err(format!("spawn {program}: {e}")),
++            Err(e) => return Err(err(format!("spawn {program}: {e}"))),
+         };
+         let pid = child.id();
+         let (stdin_pipe, stdout_pipe, stderr_pipe) =
+@@ -244,12 +312,8 @@ mod linux {
+             }
+         });
+         match status {
+-            Ok(status) => GuestResponse::Exec {
+-                exit_code: status.code().unwrap_or(-1),
+-                stdout: B64.encode(stdout),
+-                stderr: B64.encode(stderr),
+-            },
+-            Err(e) => err(e),
++            Ok(status) => Ok((status.code().unwrap_or(-1), stdout, stderr)),
++            Err(e) => Err(err(e)),
+         }
+     }
+ 
+diff --git a/cmux-tui/crates/cmux-vmd/src/bin/cmux-vmd.rs b/cmux-tui/crates/cmux-vmd/src/bin/cmux-vmd.rs
+index 4a5f250e2a32..5ef46cf87619 100644
+--- a/cmux-tui/crates/cmux-vmd/src/bin/cmux-vmd.rs
++++ b/cmux-tui/crates/cmux-vmd/src/bin/cmux-vmd.rs
+@@ -3,7 +3,7 @@
+ //! ```text
+ //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
+ //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
+-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
++//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--raw-guest-io]
+ //! ```
+ 
+ use std::path::PathBuf;
+@@ -32,9 +32,14 @@ async fn main() -> Result<()> {
+             cfg.evict_paused = false;
+             continue;
+         }
++        // Files and exec output cross the vsock as raw bytes, not base64 in JSON (Config::raw_guest_io).
++        if flag == "--raw-guest-io" {
++            cfg.raw_guest_io = true;
++            continue;
++        }
+         if flag == "-h" || flag == "--help" {
+             println!(
+-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]"
++                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--raw-guest-io]"
+             );
+             return Ok(());
+         }
+diff --git a/cmux-tui/crates/cmux-vmd/src/host.rs b/cmux-tui/crates/cmux-vmd/src/host.rs
+index c9111df6e305..643ff732b23b 100644
+--- a/cmux-tui/crates/cmux-vmd/src/host.rs
++++ b/cmux-tui/crates/cmux-vmd/src/host.rs
+@@ -102,6 +102,11 @@ pub struct Config {
+     /// Only a caller that drives the guest through this API should opt in: work the guest starts
+     /// on its own (a background build, a model stream it holds) does not count as activity.
+     pub idle_pause_seconds: u64,
++    /// File contents and exec output cross the vsock as raw bytes after the frame instead of
++    /// base64 inside JSON ([`crate::proto`], "Raw bodies"). A guest from before raw bodies still
++    /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
++    /// as base64. Off by default (`--raw-guest-io` turns it on).
++    pub raw_guest_io: bool,
+ }
+ 
+ impl Default for Config {
+@@ -120,6 +125,7 @@ impl Default for Config {
+             pause_to_disk: false,
+             evict_paused: true,
+             idle_pause_seconds: 0,
++            raw_guest_io: false,
+         }
+     }
+ }
+@@ -709,6 +715,7 @@ impl Host {
+             "disk_free_bytes": disk_free_bytes(&self.cfg.root),
+             "pause_to_disk": self.cfg.pause_to_disk,
+             "evict_paused": self.cfg.evict_paused,
++            "raw_guest_io": self.cfg.raw_guest_io,
+         })
+     }
+ 
+@@ -1301,13 +1308,28 @@ impl Host {
+         req: GuestRequest,
+         timeout: Duration,
+     ) -> Result<GuestResponse> {
+-        let _call = self.begin_guest_call(id, operation).await?;
+-        match vsock::request(&self.machine_dir(id).join("v.sock"), &req, timeout).await? {
+-            GuestResponse::Error { message } => Err(VmdError::Backend(anyhow!("guest: {message}"))),
+-            other => Ok(other),
++        match self.guest_raw(id, operation, req, &[], timeout).await? {
++            (GuestResponse::Error { message }, _) => {
++                Err(VmdError::Backend(anyhow!("guest: {message}")))
++            }
++            (other, _) => Ok(other),
+         }
+     }
+ 
++    /// [`Host::guest`] with raw bodies both ways ([`vsock::exchange`]); a guest's
++    /// [`GuestResponse::Error`] comes back as a reply, for the caller to read.
++    async fn guest_raw(
++        &self,
++        id: &str,
++        operation: &'static str,
++        req: GuestRequest,
++        body: &[u8],
++        timeout: Duration,
++    ) -> Result<(GuestResponse, Vec<u8>)> {
++        let _call = self.begin_guest_call(id, operation).await?;
++        Ok(vsock::exchange(&self.machine_dir(id).join("v.sock"), &req, body, timeout).await?)
++    }
++
+     /// Count a guest call in flight and resume the machine first if it is paused (resume on
+     /// demand: a paused machine answers its next exec instead of refusing it). Taken under the
+     /// machine lock, so an idle pause cannot land between the resume and the call.
+@@ -1402,17 +1424,16 @@ impl Host {
+     }
+ 
+     pub async fn read_file(&self, id: &str, path: &str) -> Result<Vec<u8>> {
+-        match self
+-            .guest(
+-                id,
+-                "read a file on",
+-                GuestRequest::ReadFile { path: path.to_owned() },
+-                Duration::from_secs(60),
+-            )
+-            .await?
+-        {
+-            GuestResponse::File { data } => Ok(B64.decode(data).map_err(anyhow::Error::from)?),
+-            other => Err(anyhow!("unexpected guest reply {other:?}").into()),
++        let raw = self.cfg.raw_guest_io;
++        let req = GuestRequest::ReadFile { path: path.to_owned(), raw };
++        match self.guest_raw(id, "read a file on", req, &[], Duration::from_secs(60)).await? {
++            (GuestResponse::FileRaw { .. }, data) => Ok(data),
++            // A guest from before raw bodies answers a raw ask in base64.
++            (GuestResponse::File { data }, _) => {
++                Ok(B64.decode(data).map_err(anyhow::Error::from)?)
++            }
++            (GuestResponse::Error { message }, _) => Err(anyhow!("guest: {message}").into()),
++            (other, _) => Err(anyhow!("unexpected guest reply {other:?}").into()),
+         }
+     }
+ 
+@@ -1423,8 +1444,22 @@ impl Host {
+         data: &[u8],
+         mode: Option<u32>,
+     ) -> Result<()> {
++        let wait = Duration::from_secs(60);
++        if self.cfg.raw_guest_io {
++            let req =
++                GuestRequest::WriteFileRaw { path: path.to_owned(), len: data.len() as u64, mode };
++            match self.guest_raw(id, "write a file on", req, data, wait).await? {
++                (GuestResponse::Ok, _) => return Ok(()),
++                // A guest from before raw bodies: it read the frame only, so send it as base64.
++                (GuestResponse::Error { message }, _) if older_guest_refusal(&message) => {}
++                (GuestResponse::Error { message }, _) => {
++                    return Err(anyhow!("guest: {message}").into());
++                }
++                (other, _) => return Err(anyhow!("unexpected guest reply {other:?}").into()),
++            }
++        }
+         let req = GuestRequest::WriteFile { path: path.to_owned(), data: B64.encode(data), mode };
+-        match self.guest(id, "write a file on", req, Duration::from_secs(60)).await? {
++        match self.guest(id, "write a file on", req, wait).await? {
+             GuestResponse::Ok => Ok(()),
+             other => Err(anyhow!("unexpected guest reply {other:?}").into()),
+         }
+@@ -1444,18 +1479,31 @@ impl Host {
+             cwd: req.cwd,
+             stdin: req.stdin,
+             timeout_ms: req.timeout_ms,
++            raw_output: self.cfg.raw_guest_io,
+         };
+-        match self.guest(id, "exec on", greq, wait).await? {
+-            GuestResponse::Exec { exit_code, stdout, stderr } => Ok((
++        match self.guest_raw(id, "exec on", greq, &[], wait).await? {
++            (GuestResponse::ExecRaw { exit_code, stdout_len, .. }, mut out) => {
++                let at = usize::try_from(stdout_len).unwrap_or(usize::MAX).min(out.len());
++                let err = out.split_off(at);
++                Ok((exit_code, out, err))
++            }
++            (GuestResponse::Exec { exit_code, stdout, stderr }, _) => Ok((
+                 exit_code,
+                 B64.decode(stdout).map_err(anyhow::Error::from)?,
+                 B64.decode(stderr).map_err(anyhow::Error::from)?,
+             )),
+-            other => Err(anyhow!("unexpected guest reply {other:?}").into()),
++            (GuestResponse::Error { message }, _) => Err(anyhow!("guest: {message}").into()),
++            (other, _) => Err(anyhow!("unexpected guest reply {other:?}").into()),
+         }
+     }
+ }
+ 
++/// A guest from before raw bodies refuses [`GuestRequest::WriteFileRaw`] by name: serde's
++/// "unknown variant `write_file_raw`" inside its "bad request" reply.
++fn older_guest_refusal(message: &str) -> bool {
++    message.starts_with("bad request") && message.contains("unknown variant")
++}
++
+ fn tail(path: &Path, max: usize) -> String {
+     let b = std::fs::read(path).unwrap_or_default();
+     String::from_utf8_lossy(b.get(b.len().saturating_sub(max)..).unwrap_or_default()).into_owned()
+@@ -1868,3 +1916,214 @@ mod tests {
+         assert!(valid_name(&new_id("vm")));
+     }
+ }
++
++/// Raw guest I/O against a guest agent on a Unix socket: the real [`crate::proto::serve_one`]
++/// for a current guest, and a hand-rolled older one that knows only base64.
++#[cfg(test)]
++mod raw_io_tests {
++    use std::collections::HashMap as Map;
++    use std::io::{Read, Write};
++    use std::os::unix::net::UnixListener;
++
++    use super::*;
++    use crate::proto::{read_frame, serve_one, write_frame};
++
++    type Files = Arc<Mutex<Map<String, Vec<u8>>>>;
++
++    /// A guest as of this change: answers raw when asked, base64 when not.
++    fn current_guest(req: GuestRequest, body: Vec<u8>, files: &Files) -> (GuestResponse, Vec<u8>) {
++        let mut files = files.lock().unwrap();
++        match req {
++            GuestRequest::ReadFile { path, raw } => {
++                let data = files.get(&path).cloned().unwrap_or_default();
++                if raw {
++                    (GuestResponse::FileRaw { len: data.len() as u64 }, data)
++                } else {
++                    (GuestResponse::File { data: B64.encode(data) }, Vec::new())
++                }
++            }
++            GuestRequest::WriteFileRaw { path, .. } => {
++                files.insert(path, body);
++                (GuestResponse::Ok, Vec::new())
++            }
++            GuestRequest::WriteFile { path, data, .. } => {
++                files.insert(path, B64.decode(data).unwrap());
++                (GuestResponse::Ok, Vec::new())
++            }
++            GuestRequest::Exec { args, raw_output, .. } => {
++                let out = args.join(" ").into_bytes();
++                let err = b"warn".to_vec();
++                if raw_output {
++                    let head = GuestResponse::ExecRaw {
++                        exit_code: 3,
++                        stdout_len: out.len() as u64,
++                        stderr_len: err.len() as u64,
++                    };
++                    (head, [out, err].concat())
++                } else {
++                    let head = GuestResponse::Exec {
++                        exit_code: 3,
++                        stdout: B64.encode(out),
++                        stderr: B64.encode(err),
++                    };
++                    (head, Vec::new())
++                }
++            }
++            _ => (GuestResponse::Ok, Vec::new()),
++        }
++    }
++
++    /// The guest from before raw bodies, as its request type parses: no `raw` fields, no
++    /// `write_file_raw`, every reply base64, an unparsed request refused unread.
++    #[derive(Deserialize)]
++    #[serde(tag = "op", rename_all = "snake_case")]
++    enum OldRequest {
++        ReadFile { path: String },
++        WriteFile { path: String, data: String },
++        Exec { args: Vec<String> },
++    }
++
++    fn older_guest(conn: &mut std::os::unix::net::UnixStream, files: &Files) {
++        let req = match read_frame::<_, OldRequest>(conn) {
++            Ok(r) => r,
++            Err(e) => {
++                let message = format!("bad request: {e}");
++                let _ = write_frame(conn, &GuestResponse::Error { message });
++                return;
++            }
++        };
++        let mut files = files.lock().unwrap();
++        let reply = match req {
++            OldRequest::ReadFile { path } => GuestResponse::File {
++                data: B64.encode(files.get(&path).cloned().unwrap_or_default()),
++            },
++            OldRequest::WriteFile { path, data } => {
++                files.insert(path, B64.decode(data).unwrap());
++                GuestResponse::Ok
++            }
++            OldRequest::Exec { args } => GuestResponse::Exec {
++                exit_code: 3,
++                stdout: B64.encode(args.join(" ")),
++                stderr: B64.encode("warn"),
++            },
++        };
++        let _ = write_frame(conn, &reply);
++    }
++
++    struct Rig {
++        host: Arc<Host>,
++        id: String,
++        files: Files,
++    }
++
++    fn rig(name: &str, raw: bool, older: bool) -> Rig {
++        let root =
++            std::env::temp_dir().join(format!("cmux-vmd-raw-test-{}-{name}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&root);
++        let id = format!("vm-{name}");
++        let dir = root.join("machines").join(&id);
++        std::fs::create_dir_all(&dir).unwrap();
++        let files: Files = Arc::default();
++        let listener = UnixListener::bind(dir.join("v.sock")).unwrap();
++        let guest_files = files.clone();
++        std::thread::spawn(move || {
++            for conn in listener.incoming() {
++                let Ok(mut conn) = conn else { return };
++                let files = guest_files.clone();
++                std::thread::spawn(move || {
++                    // Firecracker's vsock bridge: CONNECT <port>\n, then OK <n>\n.
++                    let mut line = Vec::new();
++                    let mut b = [0u8; 1];
++                    while conn.read_exact(&mut b).is_ok() && b[0] != b'\n' {
++                        line.push(b[0]);
++                    }
++                    conn.write_all(b"OK 1073741824\n").unwrap();
++                    if older {
++                        older_guest(&mut conn, &files);
++                    } else {
++                        let _ = serve_one(&mut conn, |r, body| current_guest(r, body, &files));
++                    }
++                });
++            }
++        });
++        let host = Arc::new(Host {
++            cfg: Config { root, raw_guest_io: raw, ..Config::default() },
++            state: Mutex::new(State::default()),
++            scope: cmux_scope::Scope::new("cmux-vmd raw io test"),
++            warm_wanted: Arc::new(tokio::sync::Notify::new()),
++        });
++        let meta = MachineMeta {
++            id: id.clone(),
++            name: id.clone(),
++            image: "default".into(),
++            vcpus: 2,
++            mem_mib: 1024,
++            labels: BTreeMap::new(),
++            egress: Egress::None,
++            slot: 0,
++            pid: 1,
++            state: RunState::Running,
++            from_snapshot: None,
++            created_unix_ms: now_ms(),
++            on_disk: false,
++            state_since_ms: now_ms(),
++        };
++        host.lock_state().machines.insert(id.clone(), meta);
++        Rig { host, id, files }
++    }
++
++    fn exec_args(args: &[&str]) -> ExecRequest {
++        ExecRequest {
++            program: "echo".into(),
++            args: args.iter().map(|a| (*a).to_owned()).collect(),
++            timeout_ms: 5000,
++            ..Default::default()
++        }
++    }
++
++    /// Every byte value, so a lost or re-encoded byte shows.
++    fn payload(n: usize) -> Vec<u8> {
++        (0..n).map(|i| (i * 7 + i / 251) as u8).collect()
++    }
++
++    /// Every combination: raw on or off, against a current guest and an older one. The bytes
++    /// that come back are the bytes that went in, every time.
++    #[tokio::test]
++    async fn files_and_exec_round_trip_raw_or_not_against_either_guest() {
++        for (raw, older) in [(true, false), (true, true), (false, false), (false, true)] {
++            let r = rig(&format!("combo-{raw}-{older}"), raw, older);
++            let data = payload(300_000);
++            r.host.write_file(&r.id, "/w/a.bin", &data, Some(0o600)).await.unwrap();
++            assert_eq!(r.files.lock().unwrap()["/w/a.bin"], data, "raw={raw} older={older}");
++            assert_eq!(r.host.read_file(&r.id, "/w/a.bin").await.unwrap(), data);
++            let empty: Vec<u8> = Vec::new();
++            r.host.write_file(&r.id, "/w/empty", &empty, None).await.unwrap();
++            assert_eq!(r.host.read_file(&r.id, "/w/empty").await.unwrap(), empty);
++            let (code, out, err) = r.host.exec(&r.id, exec_args(&["hi", "there"])).await.unwrap();
++            assert_eq!((code, out.as_slice(), err.as_slice()), (3, &b"hi there"[..], &b"warn"[..]));
++        }
++    }
++
++    /// The done-when's size: 5 MB back from the guest. Over a Unix socket here (Firecracker's
++    /// vsock is measured on a host; see the PR), raw has to stay well inside its 100 ms budget.
++    #[tokio::test]
++    async fn a_5_mb_read_comes_back_whole() {
++        let r = rig("five-mb", true, false);
++        let data = payload(5 * 1024 * 1024);
++        r.files.lock().unwrap().insert("/out/rg".into(), data.clone());
++        let t = Instant::now();
++        let got = r.host.read_file(&r.id, "/out/rg").await.unwrap();
++        let took = t.elapsed();
++        assert_eq!(got, data);
++        eprintln!("5 MiB raw read over a unix socket: {took:?}");
++    }
++
++    #[test]
++    fn only_the_older_guests_unknown_op_refusal_falls_back() {
++        assert!(older_guest_refusal(
++            "bad request: unknown variant `write_file_raw`, expected one of `ping`, `exec`"
++        ));
++        assert!(!older_guest_refusal("/w/a: Permission denied (os error 13)"));
++        assert!(!older_guest_refusal("bad request body: raw body too large"));
++    }
++}
+diff --git a/cmux-tui/crates/cmux-vmd/src/proto.rs b/cmux-tui/crates/cmux-vmd/src/proto.rs
+index e89d0a7e9b9e..283ab0ca488c 100644
+--- a/cmux-tui/crates/cmux-vmd/src/proto.rs
++++ b/cmux-tui/crates/cmux-vmd/src/proto.rs
+@@ -3,6 +3,13 @@
+ //!
+ //! The host reaches the agent through Firecracker's vsock bridge: it connects to the VM's
+ //! `v.sock` Unix socket, writes `CONNECT <GUEST_AGENT_PORT>\n`, reads `OK <n>\n`, then frames.
++//!
++//! Raw bodies: a frame may be followed by that many bytes of raw data, named by the frame itself
++//! ([`GuestRequest::body_len`], [`GuestResponse::body_len`]), so file contents and exec output
++//! cross the socket once, not as base64 inside JSON. A host asks for raw replies with `raw` and
++//! `raw_output`, which a guest from before them ignores (serde skips unknown fields) and answers
++//! in base64 as it always did; a raw write is its own op, [`GuestRequest::WriteFileRaw`], which
++//! such a guest refuses as an unknown variant, so the host falls back to [`GuestRequest::WriteFile`].
+ 
+ use std::io::{self, Read, Write};
+ 
+@@ -32,9 +39,15 @@ pub enum GuestRequest {
+         /// Kill the process after this many milliseconds; 0 = no limit.
+         #[serde(default)]
+         timeout_ms: u64,
++        /// Answer with [`GuestResponse::ExecRaw`] and the output as a raw body.
++        #[serde(default, skip_serializing_if = "is_false")]
++        raw_output: bool,
+     },
+     ReadFile {
+         path: String,
++        /// Answer with [`GuestResponse::FileRaw`] and the contents as a raw body.
++        #[serde(default, skip_serializing_if = "is_false")]
++        raw: bool,
+     },
+     WriteFile {
+         path: String,
+@@ -43,6 +56,13 @@ pub enum GuestRequest {
+         #[serde(default)]
+         mode: Option<u32>,
+     },
++    /// [`GuestRequest::WriteFile`] with the contents as a raw body of `len` bytes after the frame.
++    WriteFileRaw {
++        path: String,
++        len: u64,
++        #[serde(default)]
++        mode: Option<u32>,
++    },
+     /// Step the guest's realtime clock to the host's. The host sends it right after a snapshot
+     /// restore or a resume: kvmclock stops while the VM is paused or saved, so the guest wakes
+     /// with its wall clock in the past, and cmux-host's clock-set wake (`TFD_TIMER_CANCEL_ON_SET`)
+@@ -71,6 +91,16 @@ pub enum GuestResponse {
+         /// base64
+         data: String,
+     },
++    /// A file's contents follow as a raw body of `len` bytes.
++    FileRaw {
++        len: u64,
++    },
++    /// An exec's stdout then its stderr follow as a raw body.
++    ExecRaw {
++        exit_code: i32,
++        stdout_len: u64,
++        stderr_len: u64,
++    },
+     Ok,
+     /// The answer to [`GuestRequest::SetClock`]: how far the guest's clock moved (host time
+     /// minus the guest's old time, in nanoseconds; positive means the guest was behind).
+@@ -82,6 +112,78 @@ pub enum GuestResponse {
+     },
+ }
+ 
++#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
++fn is_false(b: &bool) -> bool {
++    !*b
++}
++
++impl GuestRequest {
++    /// Bytes of raw body that follow this request's frame.
++    pub fn body_len(&self) -> u64 {
++        match self {
++            Self::WriteFileRaw { len, .. } => *len,
++            _ => 0,
++        }
++    }
++}
++
++impl GuestResponse {
++    /// Bytes of raw body that follow this reply's frame.
++    pub fn body_len(&self) -> u64 {
++        match self {
++            Self::FileRaw { len } => *len,
++            Self::ExecRaw { stdout_len, stderr_len, .. } => stdout_len.saturating_add(*stderr_len),
++            _ => 0,
++        }
++    }
++}
++
++/// The length of a raw body as a buffer size, refused past [`MAX_FRAME`].
++pub fn body_size(len: u64) -> io::Result<usize> {
++    usize::try_from(len)
++        .ok()
++        .filter(|n| *n <= MAX_FRAME)
++        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "raw body too large"))
++}
++
++/// Read the raw body of `len` bytes that follows a frame.
++pub fn read_body<R: Read>(r: &mut R, len: u64) -> io::Result<Vec<u8>> {
++    let mut body = vec![0u8; body_size(len)?];
++    r.read_exact(&mut body)?;
++    Ok(body)
++}
++
++/// The guest's side of one connection: read a request and the raw body it names, answer with
++/// `handle`'s reply and the raw body that reply names. A request that does not parse (an op this
++/// guest lacks) is answered with a "bad request" error, and its body is left unread.
++pub fn serve_one<C: Read + Write>(
++    conn: &mut C,
++    handle: impl FnOnce(GuestRequest, Vec<u8>) -> (GuestResponse, Vec<u8>),
++) -> io::Result<()> {
++    let (reply, body) = match read_frame::<_, GuestRequest>(conn) {
++        Ok(req) => match read_body(conn, req.body_len()) {
++            Ok(body) => handle(req, body),
++            Err(e) => {
++                (GuestResponse::Error { message: format!("bad request body: {e}") }, Vec::new())
++            }
++        },
++        Err(e) => (GuestResponse::Error { message: format!("bad request: {e}") }, Vec::new()),
++    };
++    if reply.body_len() != body.len() as u64 {
++        let message = format!("reply names {} body bytes, has {}", reply.body_len(), body.len());
++        return write_frame(conn, &GuestResponse::Error { message });
++    }
++    let frame = serde_json::to_vec(&reply).map_err(io::Error::other)?;
++    let len = u32::try_from(frame.len()).map_err(io::Error::other)?;
++    // One buffer for the frame and its body: one write on the socket, not three.
++    let mut out = Vec::with_capacity(4 + frame.len() + body.len());
++    out.extend_from_slice(&len.to_be_bytes());
++    out.extend_from_slice(&frame);
++    out.extend_from_slice(&body);
++    conn.write_all(&out)?;
++    conn.flush()
++}
++
+ /// How far a [`GuestRequest::SetClock`] to `host_ns` moves a guest clock that reads `guest_ns`
+ /// (both nanoseconds since the Unix epoch), clamped to `i64`.
+ pub fn clock_step_ns(guest_ns: u64, host_ns: u64) -> i64 {
+@@ -125,6 +227,7 @@ mod tests {
+             cwd: None,
+             stdin: String::new(),
+             timeout_ms: 0,
++            raw_output: false,
+         };
+         let mut buf = Vec::new();
+         write_frame(&mut buf, &req).unwrap();
+@@ -156,6 +259,71 @@ mod tests {
+         assert_eq!(clock_step_ns(u64::MAX, 0), i64::MIN);
+     }
+ 
++    /// With the raw fields off the wire is what it was, so a host without the flag sends
++    /// exactly the bytes an older guest expects.
++    #[test]
++    fn raw_fields_off_leave_the_old_wire() {
++        let read = GuestRequest::ReadFile { path: "/x".into(), raw: false };
++        assert_eq!(serde_json::to_string(&read).unwrap(), r#"{"op":"read_file","path":"/x"}"#);
++        let raw = GuestRequest::ReadFile { path: "/x".into(), raw: true };
++        assert_eq!(
++            serde_json::to_string(&raw).unwrap(),
++            r#"{"op":"read_file","path":"/x","raw":true}"#
++        );
++    }
++
++    /// An older guest's request type has no `raw`: it must still read the new request (and
++    /// answer in base64), which is what lets the host ask without knowing the guest's version.
++    #[test]
++    fn an_older_guest_reads_a_raw_request_as_a_plain_one() {
++        #[derive(Deserialize, Debug, PartialEq)]
++        #[serde(tag = "op", rename_all = "snake_case")]
++        enum OldRequest {
++            ReadFile { path: String },
++            Exec { program: String },
++        }
++        let new =
++            serde_json::to_vec(&GuestRequest::ReadFile { path: "/x".into(), raw: true }).unwrap();
++        assert_eq!(
++            serde_json::from_slice::<OldRequest>(&new).unwrap(),
++            OldRequest::ReadFile { path: "/x".into() }
++        );
++        let exec = GuestRequest::Exec {
++            program: "true".into(),
++            args: vec![],
++            env: vec![],
++            cwd: None,
++            stdin: String::new(),
++            timeout_ms: 0,
++            raw_output: true,
++        };
++        let new = serde_json::to_vec(&exec).unwrap();
++        assert_eq!(
++            serde_json::from_slice::<OldRequest>(&new).unwrap(),
++            OldRequest::Exec { program: "true".into() }
++        );
++        // A raw write is a new op: the older guest refuses it by name, which the host keys on.
++        let write = GuestRequest::WriteFileRaw { path: "/x".into(), len: 3, mode: None };
++        let e =
++            serde_json::from_slice::<OldRequest>(&serde_json::to_vec(&write).unwrap()).unwrap_err();
++        assert!(e.to_string().contains("unknown variant"), "{e}");
++    }
++
++    #[test]
++    fn body_lengths_come_from_the_frame() {
++        assert_eq!(
++            GuestRequest::WriteFileRaw { path: "/x".into(), len: 9, mode: None }.body_len(),
++            9
++        );
++        assert_eq!(GuestRequest::Ping.body_len(), 0);
++        assert_eq!(GuestResponse::FileRaw { len: 5 }.body_len(), 5);
++        let exec = GuestResponse::ExecRaw { exit_code: 0, stdout_len: 3, stderr_len: 4 };
++        assert_eq!(exec.body_len(), 7);
++        assert_eq!(GuestResponse::Ok.body_len(), 0);
++        assert!(body_size(MAX_FRAME as u64 + 1).is_err());
++        assert_eq!(read_body(&mut b"abcdef".as_slice(), 4).unwrap(), b"abcd");
++    }
++
+     #[test]
+     fn oversize_length_is_refused() {
+         let mut buf = (u32::MAX).to_be_bytes().to_vec();
+diff --git a/cmux-tui/crates/cmux-vmd/src/vsock.rs b/cmux-tui/crates/cmux-vmd/src/vsock.rs
+index e8b473d75fa3..be93fa2cb595 100644
+--- a/cmux-tui/crates/cmux-vmd/src/vsock.rs
++++ b/cmux-tui/crates/cmux-vmd/src/vsock.rs
+@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
+ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+ use tokio::net::UnixStream;
+ 
+-use crate::proto::{GUEST_AGENT_PORT, GuestRequest, GuestResponse, MAX_FRAME};
++use crate::proto::{GUEST_AGENT_PORT, GuestRequest, GuestResponse, MAX_FRAME, body_size};
+ 
+ /// Send `req` to the guest agent behind `vsock_uds` and wait up to `timeout` for its reply.
+ pub async fn request(
+@@ -16,35 +16,77 @@ pub async fn request(
+     req: &GuestRequest,
+     timeout: Duration,
+ ) -> Result<GuestResponse> {
+-    tokio::time::timeout(timeout, request_inner(vsock_uds, req))
++    Ok(exchange(vsock_uds, req, &[], timeout).await?.0)
++}
++
++/// Send `req` and the raw `body` it names ([`GuestRequest::body_len`]), and wait up to
++/// `timeout` for the reply and the raw body that reply names ([`GuestResponse::body_len`]).
++///
++/// The body is written while the reply is read: a guest that refuses the request after its
++/// frame (one from before [`GuestRequest::WriteFileRaw`]) answers and closes without reading
++/// the body, and that answer is what comes back, not the broken pipe of the unread rest.
++pub async fn exchange(
++    vsock_uds: &Path,
++    req: &GuestRequest,
++    body: &[u8],
++    timeout: Duration,
++) -> Result<(GuestResponse, Vec<u8>)> {
++    tokio::time::timeout(timeout, exchange_inner(vsock_uds, req, body))
+         .await
+         .context("guest agent did not answer in time")?
+ }
+ 
+-async fn request_inner(vsock_uds: &Path, req: &GuestRequest) -> Result<GuestResponse> {
++async fn exchange_inner(
++    vsock_uds: &Path,
++    req: &GuestRequest,
++    body: &[u8],
++) -> Result<(GuestResponse, Vec<u8>)> {
++    if req.body_len() != body.len() as u64 {
++        bail!("request names {} body bytes, {} given", req.body_len(), body.len());
++    }
+     let stream = UnixStream::connect(vsock_uds)
+         .await
+         .with_context(|| format!("connect {}", vsock_uds.display()))?;
+-    let mut stream = BufReader::new(stream);
+-    stream.get_mut().write_all(format!("CONNECT {GUEST_AGENT_PORT}\n").as_bytes()).await?;
++    let (rd, mut wr) = stream.into_split();
++    let mut rd = BufReader::new(rd);
++    wr.write_all(format!("CONNECT {GUEST_AGENT_PORT}\n").as_bytes()).await?;
+     let mut line = String::new();
+-    stream.read_line(&mut line).await?;
++    rd.read_line(&mut line).await?;
+     if !line.starts_with("OK ") {
+         bail!("vsock bridge refused: {:?}", line.trim());
+     }
+-    let body = serde_json::to_vec(req)?;
+-    let len = u32::try_from(body.len()).context("request too large")?;
+-    stream.get_mut().write_all(&len.to_be_bytes()).await?;
+-    stream.get_mut().write_all(&body).await?;
+-    let mut len = [0u8; 4];
+-    stream.read_exact(&mut len).await?;
+-    let len = u32::from_be_bytes(len) as usize;
+-    if len > MAX_FRAME {
+-        bail!("guest reply of {len} bytes is over the frame limit");
++    let frame = serde_json::to_vec(req)?;
++    let len = u32::try_from(frame.len()).context("request too large")?;
++    let mut head = Vec::with_capacity(4 + frame.len());
++    head.extend_from_slice(&len.to_be_bytes());
++    head.extend_from_slice(&frame);
++    let send = async {
++        wr.write_all(&head).await?;
++        if !body.is_empty() {
++            wr.write_all(body).await?;
++        }
++        wr.flush().await
++    };
++    let recv = async {
++        let mut len = [0u8; 4];
++        rd.read_exact(&mut len).await?;
++        let len = u32::from_be_bytes(len) as usize;
++        if len > MAX_FRAME {
++            bail!("guest reply of {len} bytes is over the frame limit");
++        }
++        let mut frame = vec![0u8; len];
++        rd.read_exact(&mut frame).await?;
++        let reply: GuestResponse = serde_json::from_slice(&frame)?;
++        let mut raw = vec![0u8; body_size(reply.body_len())?];
++        rd.read_exact(&mut raw).await.context("read the reply's raw body")?;
++        Ok((reply, raw))
++    };
++    let (sent, got) = tokio::join!(send, recv);
++    match (sent, got) {
++        (_, Ok(reply)) => Ok(reply),
++        (Err(w), Err(r)) => Err(r.context(format!("send failed too: {w}"))),
++        (Ok(()), Err(r)) => Err(r),
+     }
+-    let mut body = vec![0u8; len];
+-    stream.read_exact(&mut body).await?;
+-    Ok(serde_json::from_slice(&body)?)
+ }
+ 
+ /// Step the guest's realtime clock to the host's ([`GuestRequest::SetClock`]); returns how far
