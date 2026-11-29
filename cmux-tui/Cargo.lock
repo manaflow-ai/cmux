@@ -3187,6 +3187,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-phone-workspace"
+version = "0.0.0"
+
+[[package]]
 name = "cmux-pool-pod"
 version = "0.1.0"
 dependencies = [
