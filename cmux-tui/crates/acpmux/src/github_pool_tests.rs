@@ -98,6 +98,71 @@ fn the_ledger_counts_each_pool_by_caller_for_the_hour() {
 }
 
 #[test]
+fn writes_are_held_to_githubs_secondary_limits_with_a_merge_reserve() {
+    let mut b = Budget::default();
+    let plain_minute = WRITES_PER_MINUTE - MERGE_WRITE_RESERVE_MINUTE;
+    for _ in 0..plain_minute {
+        b.admit_write("lane/a", Class::Reader, NOW).unwrap();
+    }
+    let e = b.admit_write("lane/b", Class::Reader, NOW).unwrap_err();
+    assert_eq!(e.code, -32044);
+    assert_eq!(e.data.as_ref().unwrap()["reason"], "github.budget.write_pace");
+    // A merge still runs, up to the full minute.
+    for _ in 0..MERGE_WRITE_RESERVE_MINUTE {
+        b.admit_write("lane/land", Class::MergeCritical, NOW).unwrap();
+    }
+    let e = b.admit_write("lane/land", Class::MergeCritical, NOW).unwrap_err();
+    assert_eq!(e.data.as_ref().unwrap()["reason"], "github.budget.write_pace");
+    let retry = e.data.as_ref().unwrap()["retryAfterMs"].as_u64().unwrap();
+    assert!(retry >= MINUTE_MS && retry < MINUTE_MS + RETRY_SPREAD_MS);
+    // A minute on, the minute's slots are back.
+    b.admit_write("lane/b", Class::Reader, NOW + MINUTE_MS).unwrap();
+
+    // The hour: spread writes so the minute never binds.
+    let mut b = Budget::default();
+    let plain_hour = WRITES_PER_HOUR - MERGE_WRITE_RESERVE_HOUR;
+    for i in 0..plain_hour as u64 {
+        b.admit_write("lane/loop", Class::Reader, NOW + i * 1000).unwrap();
+    }
+    let t = NOW + plain_hour as u64 * 1000;
+    let e = b.admit_write("lane/other", Class::Reader, t).unwrap_err();
+    let data = e.data.as_ref().unwrap();
+    assert_eq!(data["reason"], "github.budget.write_hour");
+    assert_eq!(data["topSpender"]["caller"], "lane/loop");
+    b.admit_write("lane/land", Class::MergeCritical, t).unwrap();
+    // Writes never count toward a caller's reads.
+    b.set_pool_reading(Pool::Core, reading(4000));
+    assert!(b.callers.get("lane/loop").is_none());
+    let rows = b.ledger(t);
+    let write = rows.iter().find(|r| r.pool == Pool::Write).unwrap();
+    assert_eq!(write.spent, plain_hour + 1);
+    assert_eq!(write.limit, Some(WRITES_PER_HOUR as u64));
+    assert_eq!(write.top(), Some(("lane/loop", plain_hour)));
+    assert_eq!(write.to_json()["pool"], "write");
+    // An hour after the first, it frees again.
+    b.admit_write("lane/other", Class::Reader, NOW + HOUR_MS).unwrap();
+}
+
+#[test]
+fn merges_are_the_merge_critical_writes() {
+    let cases: &[(&[&str], Class)] = &[
+        (&["pr", "merge", "12", "--squash"], Class::MergeCritical),
+        (&["api", "-X", "PUT", "repos/o/r/pulls/12/merge"], Class::MergeCritical),
+        (
+            &["api", "--method=put", "/repos/o/r/pulls/12/merge", "-f", "merge_method=squash"],
+            Class::MergeCritical,
+        ),
+        (&["api", "repos/o/r/pulls/12/merge"], Class::Reader),
+        (&["api", "-X", "POST", "repos/o/r/issues/12/comments", "-f", "body=x"], Class::Reader),
+        (&["pr", "comment", "12", "--body", "x"], Class::Reader),
+        (&["pr", "create", "--title", "t"], Class::Reader),
+    ];
+    for (args, want) in cases {
+        assert_eq!(write_class_of(args), *want, "{args:?}");
+    }
+}
+
+#[test]
 fn a_single_pr_view_is_merge_critical() {
     let cases: &[(&[&str], Class)] = &[
         (&["pr", "view", "12", "--json=number,title", "--repo=o/r"], Class::MergeCritical),

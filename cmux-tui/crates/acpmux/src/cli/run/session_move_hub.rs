@@ -151,6 +151,7 @@ pub(crate) async fn move_out(
         from_snapshot: false,
         // A move asked for through the hub keeps the chat's harness.
         as_harness: None,
+        send_env: Vec::new(),
     };
     let result = async {
         // Resolve here before the CLI sees the key. A remote name must not expand against
@@ -252,8 +253,15 @@ async fn steps(
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let home_text = home.to_string_lossy().into_owned();
     let leave_dirty = args.leave_dirty;
-    let checkout = checkout_unless_named(&cwd, args, &Source::Here).await?;
-    let checkout_ms = prep.ms();
+    // The history's pre-copy to the target (a hub round trip and the log's pages) runs while
+    // this machine reads the folder's checkout, not after it: neither needs the other.
+    let read = async {
+        let checkout = checkout_unless_named(&cwd, args, &Source::Here).await;
+        (checkout, prep.ms())
+    };
+    let ((checkout, checkout_ms), staged) =
+        read_while_staging(read, precopy(src, &id, daemon), args.dry_run).await;
+    let checkout = checkout?;
     // Planned with this machine's home standing for the target's: a plain folder goes as its
     // path under the home folder, which the target joins to its own.
     let planned = plan::plan_folder(
@@ -279,9 +287,9 @@ async fn steps(
         });
         return Ok(());
     }
-    // Pre-copied when the target takes a stage over the hub: the freeze then carries only the
-    // log's tail. A target that lost the stage refuses the move as unstaged: made again in full.
-    let staged = precopy(src, &id, daemon).await;
+    // Pre-copied (above) when the target takes a stage over the hub: the freeze then carries
+    // only the log's tail. A target that lost the stage refuses the move as unstaged: made
+    // again in full.
     let precopy_ms = prep.ms();
     let lane = super::lane_of(&o.name);
     let lane = lane.as_deref();
@@ -294,6 +302,7 @@ async fn steps(
         home: &home,
         home_text: &home_text,
         cwd: &cwd,
+        checkout: checkout.as_ref(),
         env_ask: env_ask.as_ref(),
     };
     let (sent, answer, timing) = match moving.run(daemon, host, staged.as_ref()).await {
@@ -361,6 +370,9 @@ struct Moving<'a> {
     home: &'a Path,
     home_text: &'a str,
     cwd: &'a Path,
+    /// The folder's checkout as read before the freeze; the freeze reads again only what can
+    /// change in those seconds ([`frozen_checkout`]).
+    checkout: Option<&'a Checkout>,
     /// The env names the target is asked about ([`env_ask`]).
     env_ask: Option<&'a Value>,
 }
@@ -488,7 +500,7 @@ impl Moving<'_> {
         host: &str,
         staged: Option<&Staged>,
     ) -> Result<(Value, Value, Timing)> {
-        let Moving { src, id, lane, args, home, home_text, cwd, env_ask } = *self;
+        let Moving { src, id, lane, args, home, home_text, cwd, checkout: before, env_ask } = *self;
         let (id, leave_dirty) = (id.to_owned(), args.leave_dirty);
         let started = std::time::Instant::now();
         let started_at = crate::store::now_ms();
@@ -508,8 +520,9 @@ impl Moving<'_> {
         let carried = begun.begin.get("continues").is_some_and(|c| !c.is_null());
         let begun_ms = elapsed_ms(started);
         let made = async {
-            // Read again now that the chat is frozen: it may have changed before the freeze.
-            let checkout = checkout_unless_named(cwd, args, &Source::Here).await?;
+            // Read again now that the chat is frozen: its branch and changes may have moved
+            // before the freeze (two git calls, not the whole read).
+            let checkout = frozen_checkout(before).await?;
             let mut folder = plan::plan_folder(
                 cwd,
                 home,
@@ -618,6 +631,27 @@ impl Moving<'_> {
             }
         }
     }
+}
+
+/// `read` and `stage` run together, both answers kept; a dry run stages nothing (`stage` is
+/// never polled, so it sends nothing).
+async fn read_while_staging<R, S>(
+    read: impl std::future::Future<Output = R>,
+    stage: impl std::future::Future<Output = Option<S>>,
+    dry_run: bool,
+) -> (R, Option<S>) {
+    if dry_run { (read.await, None) } else { tokio::join!(read, stage) }
+}
+
+/// The checkout `before` (read before the freeze) read again inside it: only its branch and
+/// whether it has uncommitted changes ([`checkout_refreshed`]); its top folder, origin and
+/// default branch stay as read. A folder that was no checkout (or a named `--cwd`) is not read
+/// again.
+async fn frozen_checkout(before: Option<&Checkout>) -> Result<Option<Checkout>> {
+    let Some(before) = before.cloned() else {
+        return Ok(None);
+    };
+    Ok(Some(tokio::task::spawn_blocking(move || checkout_refreshed(before)).await??))
 }
 
 /// Whether a hub move takes a running turn along: always for a real move (the begin stops it

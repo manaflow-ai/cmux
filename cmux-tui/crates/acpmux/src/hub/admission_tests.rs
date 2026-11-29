@@ -117,6 +117,29 @@ fn an_unreadable_registry_keeps_the_last_good_copy() {
     assert!(why.contains("cannot be read") && why.contains("first-read-truncated.json"), "{why}");
 }
 
+/// `acpmux machine ls` asks `_acpmux/peers`, which reads the registry each call: an
+/// unchanged file is parsed once, not once per call, and a rewrite is parsed again.
+#[test]
+fn an_unchanged_registry_is_parsed_once() {
+    let dir = std::env::temp_dir().join(format!("acpmux-reg-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("machines.json");
+    std::fs::write(&path, br#"{"machines":{"m":{"max_lanes":1}}}"#).unwrap();
+    let mut last = None;
+    let before = PARSES.with(|n| n.get());
+    let first = read_registry_in(&mut last, &path, true).0.unwrap();
+    for _ in 0..99 {
+        let again = read_registry_in(&mut last, &path, true).0.unwrap();
+        assert!(Arc::ptr_eq(&first, &again), "an unchanged registry shares its one parse");
+    }
+    assert_eq!(PARSES.with(|n| n.get()) - before, 1, "100 reads, 1 parse (was 100)");
+    std::fs::write(&path, br#"{"machines":{"m":{"max_lanes":2},"n":{}}}"#).unwrap();
+    let rewritten = read_registry_in(&mut last, &path, true).0.unwrap();
+    assert_eq!(rewritten["machines"]["m"]["max_lanes"], 2);
+    assert_eq!(PARSES.with(|n| n.get()) - before, 2, "a rewrite is read again");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_create_whose_session_runs_counts_once() {
     let (starting, made, gone) =
