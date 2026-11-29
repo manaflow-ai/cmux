@@ -88,7 +88,6 @@ mod cold_archive;
 mod cold_segments;
 mod live_rows;
 mod mcp_swap;
-// A wake onto a cold, large chat: one batch on an interval, compacted first.
 pub(crate) mod cold_wake;
 mod complete;
 pub mod composers;
@@ -1568,8 +1567,6 @@ pub struct Hub {
     pub(super) stopping: AtomicBool,
     /// Held by one idle reaper pass; shutdown waits for it after `stopping`.
     pub(super) idle_pass: Mutex<()>,
-    /// What each live chat's last MCP swap look found (`mcp_swap.rs`).
-    pub(super) mcp_swap_seen: StdMutex<HashMap<String, mcp_swap::SwapSeen>>,
     /// Hidden pre-created sessions for instant harness switches (`pool/`).
     pub(super) pool: Arc<pool::PoolState>,
     /// The merged asking-mode table for Web connections (`web_control.rs`).
@@ -2110,7 +2107,6 @@ impl Hub {
             paused_fs,
             stopping: AtomicBool::new(false),
             idle_pass: Mutex::new(()),
-            mcp_swap_seen: StdMutex::new(HashMap::new()),
             pool: Arc::new(pool::PoolState::new()),
             web_modes: StdMutex::new(Default::default()),
             trust_gate: StdMutex::new(None),
