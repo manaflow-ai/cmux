@@ -60,7 +60,7 @@ final class TabHoverCardView: NSView {
     private static var placeholderIconSize: CGFloat { 24 }
     /// The tab's status in the shared indicator, trailing the title's first line.
     /// Follows its panel's occlusion: the panel orders front after the card moves into it.
-    private let activity: StatusIndicatorView = { let view = StatusIndicatorView(); view.tracksWindowOcclusion = true; return view }()
+    let activity: StatusIndicatorView = { let view = StatusIndicatorView(); view.tracksWindowOcclusion = true; return view }()
     private var titleTrailing: NSLayoutConstraint?
     private var titleLeading: NSLayoutConstraint?
     private var rowsTop: NSLayoutConstraint?
