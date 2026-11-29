@@ -119,6 +119,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `api.freestyle.sh` | connects | only `cmux vm pool` (the CI runner pool tool, run by cmux's own CI with its own Freestyle key): lists, starts and pauses the pool's VMs; never run by the app | the CI pool's own requests with cmux CI's credential | only `cmux vm pool`, run by cmux's own CI | the app never runs it |
 | `api.github.com` | connects | the GitHub API, through the GitHub CLI or the app, for repos and PRs you open | your GitHub token and the repo, PR and file requests you or an agent make | when you or an agent use git, gh or the app's GitHub views | sign out of GitHub (`gh auth logout`) |
 | `api.githubcopilot.com` | connects | GitHub's hosted MCP server, for the GitHub tools an agent on a Cloud machine calls | the agent's GitHub tool calls with your GitHub token | when an agent on a Cloud machine calls a GitHub tool | don't connect GitHub to Cloud machines |
+| `api.kimi.ai` | connects | the Kimi Code API, when you connect a Kimi Code subscription | your Kimi token, to read the account it signed in | when you connect Kimi Code | disconnect Kimi Code in Settings > Models |
+| `api.kimi.com` | connects | the Kimi Code API in China, when you connect a Kimi Code subscription there | your Kimi token, to read the account it signed in | when you connect Kimi Code in China | disconnect Kimi Code in Settings > Models |
 | `api.open-meteo.com` | connects | the clock and weather widget's forecast, only when you install it (a customize template) | your city's coordinates | when the clock and weather widget refreshes | remove the widget (a customize template you installed) |
 | `api.openai.com` | connects | the OpenAI API: voice calls on iPhone, and when you use an OpenAI key | your prompts and agent output with your OpenAI key; on iPhone, voice call audio | when an agent uses your OpenAI key, or you start a voice call on iPhone | remove the OpenAI key; don't start voice calls |
 | `api.stack-auth.com` | connects | the sign-in service | your sign-in credentials and session token | when you sign in or the app refreshes your session | stay signed out |
@@ -126,6 +128,10 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `api.x.ai` | connects | the xAI API, when you give an agent an xAI API key | your prompts, the files and output the agent sends, and your xAI key | when an agent uses your xAI key or sign-in | remove the xAI key or sign-in |
 | `app.notion.com` | connects | the Notion integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `app.slack.com` | connects | the Slack integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
+| `auth.kimi.ai` | connects | Kimi's sign-in service, when you connect a Kimi Code subscription | the sign-in's device code for your Kimi tokens, and the refresh token when one expires | when you connect Kimi Code, and when its token is renewed | disconnect Kimi Code in Settings > Models |
+| `auth.kimi.com` | connects | Kimi's sign-in service in China, when you connect a Kimi Code subscription there | the sign-in's device code for your Kimi tokens, and the refresh token when one expires | when you connect Kimi Code in China, and when its token is renewed | disconnect Kimi Code in Settings > Models |
+| `auth.openai.com` | connects | OpenAI's sign-in service, when you sign in with ChatGPT (Codex in Cloud, Settings > Models); its sign-in page also opens in your browser when you sign Codex in | the sign-in's one-time code for your ChatGPT tokens, and the refresh token when one expires | when you sign in with ChatGPT, and when that sign-in's token is renewed | sign out of ChatGPT in Settings > Models |
+| `auth.x.ai` | connects | xAI's sign-in service, when you connect a SuperGrok subscription; its sign-in page also opens in your browser when you sign an agent in | the sign-in's device code for your SuperGrok tokens, and the refresh token when one expires | when you connect SuperGrok, and when its token is renewed | disconnect SuperGrok in Settings > Models |
 | `avatars.githubusercontent.com` | connects | images in GitHub pages and agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
 | `calendar.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `camo.githubusercontent.com` | connects | images in GitHub pages and agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
@@ -184,6 +190,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `openaccess-api.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `openaccess-cdn.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `opencode.ai` | connects | OpenCode's config schema and installer, when you install OpenCode | a download request for the schema and installer | when you install OpenCode | don't install OpenCode |
+| `openrouter.ai` | connects | OpenRouter's sign-in service, when you connect an OpenRouter account; Settings also opens its API key page in your browser | the sign-in's one-time code for your OpenRouter key | when you connect OpenRouter | disconnect OpenRouter in Settings > Models |
 | `presence.cmux.dev` | connects | update channel push: tells the app a new build is out | an update-channel subscription, no account data | while the app runs, to learn a new build is out | no setting yet |
 | `preview.chatmux.dev` | connects | preview pages of a chatmux session | a page request for the session's preview | when you open a chatmux session's preview | don't open previews |
 | `private-user-images.githubusercontent.com` | connects | images in GitHub pages and agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
@@ -220,10 +227,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 |---|---|---|
 | `lmstudio.ai` | opens | a provider's download page, opened from Settings |
 | `console.mistral.ai` | opens | a page to get an API key, opened from Settings |
-| `openrouter.ai` | opens | a page to get an API key, opened from Settings |
 | `console.x.ai` | opens | a page to get an API key, opened from Settings |
 | `accounts.x.ai` | opens | a provider's sign-in page, opened when you sign that agent in |
-| `auth.x.ai` | opens | a provider's sign-in page, opened when you sign that agent in |
 | `airbnb.com` | opens | a site the address bar suggests before it is in your history |
 | `amazon.com` | opens | a site the address bar suggests before it is in your history |
 | `console.aws.amazon.com` | opens | a page to get an API key, opened from Settings |
@@ -272,7 +277,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `nytimes.com` | opens | a site the address bar suggests before it is in your history |
 | `ollama.com` | opens | a provider's download page, opened from Settings |
 | `openai.com` | opens | a site the address bar suggests before it is in your history |
-| `auth.openai.com` | opens | OpenAI sign-in, opened when you sign Codex in |
 | `developers.openai.com` | opens | setup docs for an agent, opened from onboarding |
 | `platform.openai.com` | opens | a page to get an API key, opened from Settings |
 | `www.qwant.com` | opens | a search engine, when you search with it |
@@ -310,6 +314,11 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `live.com` | identifier | an email sender domain that verification-code AutoFill counts as Microsoft's; never fetched |
 | `microsoftonline.com` | identifier | an email sender domain that verification-code AutoFill counts as Microsoft's; never fetched |
 | `outlook.com` | identifier | an email sender domain that verification-code AutoFill counts as Microsoft's; never fetched |
+| `api.slack.com` | opens | the Slack app page in your browser when you choose to create a Slack token; nothing is sent from the app |
+| `cmux-lawrences-mac-mini.tail137216.ts.net` | identifier | a team Subrouter address on the team's own tailnet, listed in the chief policy as one of the URLs a teammate's cmux may reach; the same service as the other team Subrouter addresses |
+| `console.cmux.dev` | identifier | the cmux console host whose `/integrations/callback` the GitHub App sends you back to; the app only checks that the callback is on it |
+| `console-staging.cmux.dev` | identifier | the staging console host, checked the same way as `console.cmux.dev` |
+| `share.io` | identifier | the error code a share listing prints when it cannot be encoded, not a host |
 | `office.com` | identifier | an email sender domain that verification-code AutoFill counts as Microsoft's; never fetched |
 | `xbox.com` | identifier | an email sender domain that verification-code AutoFill counts as Microsoft's; never fetched |
 | `skype.com` | identifier | an email sender domain that verification-code AutoFill counts as Microsoft's; never fetched |
@@ -394,6 +403,20 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `netlify.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
 | `portal.azure.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
 | `sentry.io` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
+| `openai.azure.com` | identifier | an Azure OpenAI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `cognitiveservices.azure.com` | identifier | an Azure AI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `services.ai.azure.com` | identifier | an Azure AI Foundry host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.llama.com` | identifier | Meta's Llama API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.minimax.io` | identifier | MiniMax's API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.minimaxi.com` | identifier | MiniMax's China API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `gateway.ai.cloudflare.com` | identifier | Cloudflare AI Gateway's host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.deepseek.com` | identifier | DeepSeek's API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.moonshot.ai` | identifier | Moonshot's API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.moonshot.cn` | identifier | Moonshot's China API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `ai-gateway.vercel.sh` | identifier | Vercel AI Gateway's host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.morphllm.com` | identifier | Morph's API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.z.ai` | identifier | Z.ai's API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `open.bigmodel.cn` | identifier | Zhipu BigModel's API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 
 ### Samples and placeholders
 
