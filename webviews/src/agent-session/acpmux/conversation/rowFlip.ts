@@ -69,6 +69,8 @@ export function playRowFlip(flip: RowFlip, now: number): boolean {
     state.target = target;
     const delta = drawn - target;
     if (Math.abs(delta) < 0.5) continue;
+    // motion: allow gated upstream: a flip exists only when its caller read foldMs(anchor) > 0 (VirtualTranscript's
+    // capture), which is 0 under Reduce Motion or the agent motion-off setting.
     state.move = row.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], {
       duration: left,
       easing: flip.easing,

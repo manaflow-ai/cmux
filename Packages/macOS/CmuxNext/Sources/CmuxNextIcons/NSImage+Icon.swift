@@ -14,6 +14,12 @@ extension NSImage {
         return icon(name ?? IconName(symbol), size: size, style: style, symbol: name == nil ? symbol : nil)
     }
 
+    /// Whether this macOS has SF Symbol `symbol`: for a symbol name another machine supplies (a device kind's glyph),
+    /// probed here so the probe is not counted as a raw symbol draw (scripts/icons/check_native_symbols.py).
+    public nonisolated static func systemSymbolExists(_ symbol: String) -> Bool {
+        NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil
+    }
+
     /// The glyph's bitmaps come from ``IconRasters``: drawn once per drawing, side and scale, and shared by every
     /// image of them (REOPEN-F7: a drawing-handler image per call rasterized the glyph once per view).
     private nonisolated static func icon(_ name: IconName, size: CGFloat, style: IconStyle, symbol: String?) -> NSImage {

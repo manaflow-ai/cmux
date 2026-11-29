@@ -1,12 +1,13 @@
 import AppKit
 import CmuxNextDevices
+import CmuxNextIcons
 
 /// Your Devices row parts. Each device draws its platform's glyph here and in the palette: a Linux desktop or a Windows PC draws its
 /// own glyph, not another Mac's (Leo 2026-11-16: "i dont see windows nor linux").
 extension MacScreenHomeSnapshot.Device {
     /// The SF Symbol its row draws (a record from before platforms is a Mac, or a phone when `isPhone`).
     var glyph: String {
-        if let symbol, NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil { return symbol }
+        if let symbol, NSImage.systemSymbolExists(symbol) { return symbol }
         return MacScreenHomeView.glyph(platform ?? (isPhone ? .ios : .macos))
     }
 
