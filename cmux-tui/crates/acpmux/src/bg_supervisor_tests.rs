@@ -37,14 +37,42 @@ fn output(dir: &Path, id: &str) -> String {
     String::from_utf8_lossy(&out.data).into_owned()
 }
 
+/// The thread [`many_tasks_run_and_end_on_one_thread`] drives its loop on. A thread spawned
+/// unnamed takes its creator's name on Linux, so this name and [`RUNTIME_THREAD`] count every
+/// thread the supervisor makes, and none another test running beside it makes (the count of the
+/// whole process grew with them: "threads 19 -> 36" in CI run 46297576926, "7 -> 25" on rbx).
+const MANY_THREAD: &str = "bgsup-many";
+
 #[test]
 fn many_tasks_run_and_end_on_one_thread() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_path_buf();
-    let threads_before = thread_count();
     let d = dir.clone();
+    let threads = std::thread::Builder::new()
+        .name(MANY_THREAD.to_owned())
+        .spawn(move || many_tasks_on_one_loop(d))
+        .unwrap()
+        .join()
+        .unwrap();
+    for i in 0..20 {
+        let r = bg_run::read_record(&dir, &format!("t{i}")).unwrap();
+        assert_eq!(r.exit_code, Some(i % 3), "task {i}");
+        assert!(r.ended_at.is_some());
+        assert!(!bg_run::ctl_path(&dir, &format!("t{i}")).exists());
+    }
+    // No thread per task: the loop's own and at most the runtime's small blocking pool.
+    if let Some((before, peak)) = threads {
+        assert!(peak <= before + 2, "threads {before} -> {peak}");
+    }
+}
+
+/// Runs 20 tasks on one supervisor loop on this thread: the supervisor's threads before, and once
+/// every task ended while the runtime still runs (Linux only, else `None`).
+fn many_tasks_on_one_loop(dir: PathBuf) -> Option<(usize, usize)> {
+    let before = own_threads();
+    let mut peak = None;
+    let (dir, at_end) = (&dir, &mut peak);
     on_loop(|wakes| async move {
-        let dir = d;
         let mut joins = Vec::new();
         for i in 0..20 {
             let mut started = start(
@@ -58,17 +86,9 @@ fn many_tasks_run_and_end_on_one_thread() {
         for j in joins {
             j.await.unwrap();
         }
+        *at_end = own_threads();
     });
-    for i in 0..20 {
-        let r = bg_run::read_record(&dir, &format!("t{i}")).unwrap();
-        assert_eq!(r.exit_code, Some(i % 3), "task {i}");
-        assert!(r.ended_at.is_some());
-        assert!(!bg_run::ctl_path(&dir, &format!("t{i}")).exists());
-    }
-    // No thread per task: at most the runtime's own and its small blocking pool.
-    if let (Some(a), Some(b)) = (threads_before, thread_count()) {
-        assert!(b <= a + 3, "threads {a} -> {b}");
-    }
+    before.zip(peak)
 }
 
 #[test]
@@ -153,6 +173,14 @@ fn each_build_has_its_own_socket() {
     assert_eq!(socket_for(&a), Some(sa));
 }
 
-fn thread_count() -> Option<usize> {
-    std::fs::read_dir("/proc/self/task").ok().map(|d| d.count())
+/// The threads named [`MANY_THREAD`] or [`RUNTIME_THREAD`] (Linux: `/proc/self/task/*/comm`).
+fn own_threads() -> Option<usize> {
+    let tasks = std::fs::read_dir("/proc/self/task").ok()?;
+    let named = |task: std::fs::DirEntry| std::fs::read_to_string(task.path().join("comm")).ok();
+    Some(
+        tasks
+            .filter_map(|t| t.ok().and_then(named))
+            .filter(|comm| [MANY_THREAD, RUNTIME_THREAD].contains(&comm.trim_end()))
+            .count(),
+    )
 }
