@@ -11,7 +11,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 GIT=$(command -v git)
 mkdir -p "$TMP/bin" "$TMP/repo/scripts/measure" "$TMP/repo/cmux-tui"
-cp "$ROOT/scripts/measure/acpmux-overhead.sh" "$TMP/repo/scripts/measure/"
+cp "$ROOT/scripts/measure/acpmux-overhead.sh" "$ROOT/scripts/measure/remove-scratch.sh" "$TMP/repo/scripts/measure/"
 echo '[workspace]' > "$TMP/repo/cmux-tui/Cargo.toml"  # the before worktree needs the directory
 for tool in scutil sw_vers; do printf '#!/bin/bash\necho stub\n' > "$TMP/bin/$tool"; done
 printf '#!/bin/bash\ncase "$2" in hw.ncpu) echo 8 ;; *) echo stub ;; esac\n' > "$TMP/bin/sysctl"
