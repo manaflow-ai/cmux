@@ -593,8 +593,8 @@ fn is_priority_line(lower: &str) -> bool {
 
 /// The headers a team-mode launch sends: the inherited value's `x-cmux-*` lines, never a
 /// person's own priority line, and acpmux's own priority line for this session, since the
-/// team's gateway reads it (cmux-platform GatewayQueue.ts:
-/// a call with none waits as background, and sr2 behind it keeps its reserve from it). The
+/// team's gateway reads it (cmux-platform GatewayQueue.ts: a call with none waits as
+/// background, outside the share kept for interactive chats). The
 /// `--settings` env outranks the line `agent/command.rs` adds to the process env, so it goes
 /// here or nowhere.
 pub(crate) fn team_headers(
