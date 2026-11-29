@@ -4,7 +4,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 /// tokens the turn has written so far after its time. The count is direct.ts `turnTokens`, added up
 /// from acpmux's per-call usage (claude_stdio/prompt_cache.rs `outputTokens`), so it moves once per
 /// model call. Off is the default line, which has left tokens out since cmux#42247. One count is the
-/// reference desktop app's "3m 2s · 47.4K tokens"; Out and in is "↓ 47.4K out ↑ 2.7M in" with the
+/// reference desktop app's "3m 2s · 47.4K out" (output only, the app's own words for it); Out and in is "↓ 47.4K out ↑ 2.7M in" with the
 /// split's hover (TurnTokens.tsx). Leo, 2026-11-27: "and likewise i hope y'all looked at allll the
 /// featuresets and animations and whatnot of those apps to go..."
 export type LiveLineTokens = "off" | "total" | "split";

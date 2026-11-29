@@ -1847,7 +1847,7 @@
         {
           "key": "agentPane.display.liveLineTokens",
           "name": "liveLineTokens",
-          "note": "The running turn's tokens after the live line's time (conversation/Thinking.tsx, conversation/liveLineTokens.ts). The count is direct.ts `turnTokens`, the output acpmux's per-call usage reports (claude_stdio/prompt_cache.rs). Off is the default line, which left tokens out since cmux#42247; One count is \"47.4K tokens\", the reference desktop app's live line (parity: hq docs/findings/2026-11-27-look-app-parity.md C2); Out and in is \"↓ 47.4K out ↑ 2.7M in\". Leo, 2026-11-27: \"and likewise i hope y'all looked at allll the featuresets and animations and whatnot of those apps to go...\"",
+          "note": "The running turn's tokens after the live line's time (conversation/Thinking.tsx, conversation/liveLineTokens.ts). The count is direct.ts `turnTokens`, the output acpmux's per-call usage reports (claude_stdio/prompt_cache.rs). Off is the default line, which left tokens out since cmux#42247; One count is \"47.4K out\", the reference desktop app's live line (parity: hq docs/findings/2026-11-27-look-app-parity.md C2); Out and in is \"↓ 47.4K out ↑ 2.7M in\". Leo, 2026-11-27: \"and likewise i hope y'all looked at allll the featuresets and animations and whatnot of those apps to go...\"",
           "title": {
             "key": "settings.agentPane.display.liveLineTokens",
             "text": "Tokens on the Working Line"
