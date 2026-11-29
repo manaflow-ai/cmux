@@ -434,6 +434,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_kit_sim_fleet.py
 
+      - name: Validate the iOS sim public client names itself (Cloudflare 1010)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_sim_public_user_agent.py
+
       - name: Validate post-merge batch gallery states
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_post_merge_batch_gallery_states.py
