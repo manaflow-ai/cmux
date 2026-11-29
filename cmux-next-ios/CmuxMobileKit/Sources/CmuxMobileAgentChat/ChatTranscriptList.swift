@@ -642,6 +642,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private(set) var snapshotApplies = 0
     /// Native layouts made on the main thread (tests: none for a streaming row off screen).
     var layoutsMadeNow: Int { lookup.layouts.madeNow }
+    /// Native layouts made off the main thread, wanted or not when they landed (tests, the resize bench).
+    var layoutsLaidOffMain: Int { lookup.layouts.laidOffMain }
+    /// Native layouts on their way (tests: the list has settled when none is).
+    var layoutsPending: Int { lookup.layouts.pending }
 
     init(store: AgentChatStore, surface: AgentChatSurface) {
         self.store = store

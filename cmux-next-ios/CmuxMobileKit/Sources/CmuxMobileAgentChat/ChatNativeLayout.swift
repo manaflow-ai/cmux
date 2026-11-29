@@ -498,6 +498,11 @@ final class ChatNativeLayouts {
     /// Rows laid out on the main thread / off it (tests and the rig's log).
     private(set) var madeNow = 0
     private(set) var madeOffMain = 0
+    /// Rows laid out off the main thread whether or not their layout was still wanted when it
+    /// landed (a newer environment or revision drops it): the work a resize spends.
+    private(set) var laidOffMain = 0
+    /// Rows with a layout on its way.
+    var pending: Int { queued.count }
 
     func reset() {
         entries = [:]
@@ -547,6 +552,7 @@ final class ChatNativeLayouts {
                 fresh.map { ($0, ChatNativeLayout.make($0.kind, id: $0.id, expanded: $0.expanded, environment: environment)) }
             }.value
             guard let self else { return }
+            self.laidOffMain += made.count
             for job in fresh where self.queued[job.id] == Queued(generation: generation, revision: job.revision, expanded: job.expanded) {
                 self.queued[job.id] = nil
             }
