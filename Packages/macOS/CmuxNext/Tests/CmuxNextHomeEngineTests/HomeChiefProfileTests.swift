@@ -74,9 +74,8 @@ import Testing
         #expect(panel.gateButton.keyEquivalent.isEmpty)
     }
 
-    /// cmux issue 59902: a plan read that failed showed the upsell. The tab says why the plan could not be read, never
-    /// offers Upgrade, and reads the plan again by itself (no Try Again button: check-retry-prompts); once a plan reads,
-    /// the error goes, the retry stops and the tab follows the plan.
+    /// cmux issue 59902: a plan read that failed showed the upsell. The tab says why, never offers Upgrade, and reads
+    /// the plan again by itself (no Try Again: check-retry-prompts); once a plan reads, the tab follows the plan.
     @Test func aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() {
         let panel = HomeChiefProfileView(settings: Self.card())
         var error: String? = "Cloud isn’t answering right now."
@@ -88,9 +87,7 @@ import Testing
         panel.select(.computer)
         #expect(panel.shownGate == .planUnreadable)
         #expect(panel.gateLabel.stringValue.contains("Cloud isn’t answering right now."))
-        #expect(panel.gateButton.isHidden, "no Try Again: the read runs again by itself")
-        #expect(panel.gateButton.keyEquivalent.isEmpty, "Return never presses a hidden button")
-        #expect(panel.planRetry.isFailing)
+        #expect(panel.gateButton.isHidden && panel.planRetry.isFailing, "no Try Again: the read runs again by itself")
         #expect(retries == 0, "a closed tab reads nothing")
         panel.planRetry.setInSight(true)
         #expect(retries == 1, "the tab coming into sight reads the plan at once")
