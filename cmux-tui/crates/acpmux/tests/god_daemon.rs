@@ -231,7 +231,8 @@ fn startup_axes(gauges: &Value) -> (Value, Value) {
     let (mut phases, mut marks) = (serde_json::Map::new(), serde_json::Map::new());
     for p in gauges["startup"].as_array().into_iter().flatten() {
         let Some(name) = p["name"].as_str() else { continue };
-        if MARKS.contains(&name) {
+        // A mark (a 0 ms phase, each startup step's end among them) says when, not how long.
+        if MARKS.contains(&name) || p["ms"].as_u64() == Some(0) {
             marks.insert(name.to_owned(), p["atMs"].clone());
             continue;
         }
