@@ -53,18 +53,8 @@ from test_seed_derived_data import evaluate, github_context as seed_github_conte
 
 def github_context(event_name, ref="refs/heads/main", **variables):
     """test_seed_derived_data.github_context with Blacksmith macOS on (vars.CI_BLACKSMITH_MACOS): these tests
-    model the Blacksmith routes; BlacksmithMacosOffSwitch reads the switch off.
-
-    The large pool is pinned to the 12 vCPU label the cascade's large slot counts: #65114 left only 6 vCPU in
-    runners.json's macos_26_large (12 vCPU stranded its jobs), and read from there a job on the large slot and one
-    on the small slot both evaluate to 6 vCPU, so these wiring tests could no longer tell which slot a job read.
-    The pool's members are runners.json's to choose (tests/test_ci_runner_pools_copy.py holds them)."""
-    context = seed_github_context(event_name, ref, **{"CI_BLACKSMITH_MACOS": "on", **variables})
-    if "RUNNER_POOLS" not in variables:
-        pools = json.loads(context["vars"]["RUNNER_POOLS"])
-        pools["macos_26_large"] = LARGE
-        context["vars"]["RUNNER_POOLS"] = json.dumps(pools)
-    return context
+    model the Blacksmith routes; BlacksmithMacosOffSwitch reads the switch off."""
+    return seed_github_context(event_name, ref, **{"CI_BLACKSMITH_MACOS": "on", **variables})
 import workflow_jobs  # noqa: E402
 
 
