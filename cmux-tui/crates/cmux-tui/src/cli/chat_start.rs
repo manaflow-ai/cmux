@@ -16,7 +16,9 @@
 //! - `--on cloud`: cmux Cloud decides where it runs (Leo, 2026-11-07: "in the future, the cloud
 //!   kind of namespace will be a bit reserved"), and never asks which VM: today my most recently
 //!   used running chat VM, else a new one (`cloud_vm`); the answer's `placement` (`vm:ID`) names
-//!   what it chose, so nothing depends on `cloud` meaning a VM;
+//!   what it chose, so nothing depends on `cloud` meaning a VM. With AutoCloud on
+//!   (`cloud.autoCloud`), it and Auto's Cloud tier start a person's chat on their agent VM
+//!   (`agent_vm`, paused too: the one VM holding their sign-in), a new VM only when they have none;
 //! - `--on vm:new`: a new Cloud VM; `--on vm:ID|NAME`: the app's existing Cloud VM with that id,
 //!   or the one VM with that title, never one made for it. Both are the run `cmux cloud
 //!   start-chat` does (cloud_start_chat.rs), which stays as that run's old name;
@@ -613,7 +615,9 @@ where
             return Err(refused(&refusal));
         }
         let listed = (reads.cloud_machines)()?;
-        return if on == "cloud" { cloud_vm(&listed) } else { my_vm(&listed) }.map(Route::Cloud);
+        let auto_cloud = acpmux::placement::auto_cloud_on();
+        return if on == "cloud" { cloud_vm(&listed, auto_cloud) } else { my_vm(&listed) }
+            .map(Route::Cloud);
     }
     if let Some(vm) = on.strip_prefix("vm:") {
         if vm == "new" {
@@ -859,8 +863,12 @@ fn made_for_other_than_chat(title: &str) -> bool {
 /// most recently used running chat VM: running, not made for something else
 /// ([`made_for_other_than_chat`]), made by the signed-in person when the list names them
 /// (`account.user`), latest `last_active_at` (else `created_at`) first, the machine id breaking a
-/// tie, so the same list always picks the same VM. None of those: a new VM.
-fn cloud_vm(listed: &Value) -> Result<Machine, Value> {
+/// tie, so the same list always picks the same VM. None of those: a new VM. With AutoCloud on
+/// (`cloud.autoCloud`), the person's agent VM instead ([`agent_vm`]): paused too, never a second.
+fn cloud_vm(listed: &Value, auto_cloud: bool) -> Result<Machine, Value> {
+    if auto_cloud {
+        return agent_vm(listed);
+    }
     let me = listed.pointer("/account/user").and_then(Value::as_str);
     let chosen = usable_vms(listed)?
         .into_iter()
@@ -872,6 +880,45 @@ fn cloud_vm(listed: &Value) -> Result<Machine, Value> {
             left_at.cmp(right_at).then_with(|| right.cmp(left))
         });
     Ok(chosen.map_or(Machine::New, |(_, id)| Machine::Target(id.to_owned())))
+}
+
+/// AutoCloud's agent VM (`cloud.autoCloud` on): the one VM of the person's that holds their
+/// provider sign-in, so every new chat they start uses it ("then you have your claude or chatgpt
+/// or gemini go on there. and then new chats the user starts would use that existing login"),
+/// never a new VM per chat. Their chat VM ([`cloud_vm`]'s rules: not made for something else,
+/// theirs when the list names them) in any state that is not going away, a paused one too (the
+/// start resumes it): running first, then the latest used, the machine id breaking a tie. None
+/// listed while the app is still making one: refused (retry), never a second. None at all: a
+/// new VM, which becomes it. Work VMs for heavy commands are a separate pick (`work_place`).
+pub(super) fn agent_vm(listed: &Value) -> Result<Machine, Value> {
+    let me = listed.pointer("/account/user").and_then(Value::as_str);
+    let chosen = usable_vms(listed)?
+        .into_iter()
+        .filter(|row| !made_for_other_than_chat(row.get_str("title").unwrap_or("")))
+        .filter(|row| me.is_none_or(|me| row.get_str("created_by") == Some(me)))
+        .filter_map(|row| {
+            let running = row.get_str("status") == Some("running");
+            row.get_str("machine_id").map(|id| ((running, last_used(row)), id))
+        })
+        .max_by(|(left_at, left), (right_at, right)| {
+            left_at.cmp(right_at).then_with(|| right.cmp(left))
+        });
+    if let Some((_, id)) = chosen {
+        return Ok(Machine::Target(id.to_owned()));
+    }
+    let making = listed
+        .get("creating")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.iter().any(|row| row.get_str("status") != Some("failed")));
+    if making {
+        return Err(retryable(refusal(
+            "chat_target.vm_starting",
+            "your Cloud VM is still being made".to_owned(),
+            "run this command again once `cmux vm ls` lists it",
+            json!({}),
+        )));
+    }
+    Ok(Machine::New)
 }
 
 /// When VM `row` was last used: its `last_active_at`, else its `created_at`. The list's times are

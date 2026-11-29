@@ -8,9 +8,10 @@ use super::joined::{self, Carrier, JoinedMachine, Settled, Sources};
 use std::time::Duration;
 
 use super::{
-    Parsed, Reads, Route, Start, TAKES_VALUE, USAGE, cloud_words, global_words, here_preflight,
-    here_wait, here_words, in_environment, names_cloud, new_args, parse, parse_with, peer_words,
-    pick_target, read_setting, route, route_or_joined, route_start, setting_stream, start_words,
+    Parsed, Reads, Route, Start, TAKES_VALUE, USAGE, agent_vm, cloud_vm, cloud_words, global_words,
+    here_preflight, here_wait, here_words, in_environment, names_cloud, new_args, parse,
+    parse_with, peer_words, pick_target, read_setting, route, route_or_joined, route_start,
+    setting_stream, start_words,
 };
 
 fn words(list: &[&str]) -> Vec<String> {
@@ -402,6 +403,53 @@ fn on_cloud(listed: Value) -> Result<Route, Value> {
             peers: unread_peers,
         },
     )
+}
+
+/// AutoCloud on (G2, p3's staging receipt: a second chat got "a new machine", not the agent VM):
+/// "new chats the user starts would use that existing login". The agent VM is the person's chat
+/// VM in any live state, paused too (the start resumes it); running first, then the latest used.
+/// Never a teammate's, a lease, or a second VM while one is being made. Off: as before.
+#[test]
+fn autocloud_starts_every_new_chat_on_the_persons_agent_vm() {
+    let vm = |id: &str, title: &str, status: &str, by: &str, active: &str| {
+        json!({"machine_id": id, "title": title, "status": status, "created_by": by,
+               "created_at": "2026-11-01T00:00:00Z", "last_active_at": active})
+    };
+    let list = |rows: Vec<Value>| json!({"account": {"signed_in": true, "user": "user_a"}, "loaded": true, "machines": rows});
+    let target = |id: &str| Ok(Machine::Target(id.into()));
+    // The only agent VM is paused: AutoCloud resumes it; off, `--on cloud` makes a new one.
+    let paused = list(vec![vm("vm_agent", "cmux", "paused", "user_a", "2026-11-28T00:00:00Z")]);
+    assert_eq!(agent_vm(&paused), target("vm_agent"));
+    assert_eq!(cloud_vm(&paused, true), target("vm_agent"));
+    assert_eq!(cloud_vm(&paused, false), Ok(Machine::New));
+    // Running beats a later-used paused one; among the same state, the latest used.
+    let two = list(vec![
+        vm("vm_nap", "chat-a", "paused", "user_a", "2026-11-29T00:00:00Z"),
+        vm("vm_up", "chat-b", "running", "user_a", "2026-11-20T00:00:00Z"),
+    ]);
+    assert_eq!(agent_vm(&two), target("vm_up"));
+    let naps = list(vec![
+        vm("vm_n1", "chat-a", "paused", "user_a", "2026-11-20T00:00:00Z"),
+        vm("vm_n2", "chat-b", "stopped", "user_a", "2026-11-29T00:00:00Z"),
+    ]);
+    assert_eq!(agent_vm(&naps), target("vm_n2"));
+    // A teammate's VM, a lease, a failing VM: none is the agent VM, so a new one.
+    let others = list(vec![
+        vm("vm_t", "chat-t", "running", "user_b", "2026-11-29T00:00:00Z"),
+        vm("vm_l", "lease-lease_1", "running", "user_a", "2026-11-29T00:00:00Z"),
+        vm("vm_f", "chat-f", "failed", "user_a", "2026-11-29T00:00:00Z"),
+    ]);
+    assert_eq!(agent_vm(&others), Ok(Machine::New));
+    // One still being made: retry, never a second VM.
+    let making = json!({"account": {"signed_in": true, "user": "user_a"}, "loaded": true,
+        "machines": [], "creating": [{"status": "creating"}]});
+    assert_eq!(agent_vm(&making).unwrap_err()["code"].as_str(), Some("chat_target.vm_starting"));
+    let failed = json!({"account": {"signed_in": true}, "machines": [],
+        "creating": [{"status": "failed"}]});
+    assert_eq!(agent_vm(&failed), Ok(Machine::New));
+    // Signed out: refused, never a new VM.
+    let out = json!({"account": {"signed_in": false}, "machines": []});
+    assert!(agent_vm(&out).is_err());
 }
 
 /// Leo's NIGHTLY, 2026-11-11: `cmux chat --on cloud` with seven VMs refused `which_vm`, though its

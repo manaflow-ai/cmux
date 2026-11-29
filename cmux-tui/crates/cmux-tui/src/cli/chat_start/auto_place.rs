@@ -60,6 +60,24 @@ pub(super) fn pick(
     }
 }
 
+/// With AutoCloud on, a person's chat that Auto sends to a new Cloud VM goes to their agent VM
+/// instead (`agent_vm`: the one holding their sign-in), a new VM only when they have none. A
+/// lane start (`--brief`) keeps its own machine (one VM per agent, RFD 0063), so `person` is
+/// false for it; an unread list keeps the new VM.
+fn agent_vm_for(
+    route: Route,
+    person: bool,
+    listed: impl FnOnce() -> Result<Value, Value>,
+) -> Route {
+    if !person || route != Route::Cloud(Machine::New) {
+        return route;
+    }
+    match listed().and_then(|listed| super::agent_vm(&listed)) {
+        Ok(machine) => Route::Cloud(machine),
+        Err(_) => route,
+    }
+}
+
 /// The route Auto gives `start`, or `Route::Here`. A Cloud route says why on stderr.
 pub(super) fn route(global: &GlobalArgs, start: &Start) -> Route {
     if !applies(start) {
@@ -69,7 +87,13 @@ pub(super) fn route(global: &GlobalArgs, start: &Start) -> Route {
     // hybrid start's own read, so none here.
     let account = || hybrid_start::account_now(global);
     let verdict = super::super::agents::chat::chat_place_verdict(global);
-    let (route, why) = pick(verdict, account, acpmux::placement::auto_cloud_on());
+    let auto_cloud = acpmux::placement::auto_cloud_on();
+    let (route, why) = pick(verdict, account, auto_cloud);
+    let route = route.map(|route| {
+        agent_vm_for(route, auto_cloud && start.brief.is_none(), || {
+            super::super::cloud_start_chat::app_machines(global)
+        })
+    });
     match route {
         Some(route) => {
             if global.output == OutputMode::Human {
@@ -146,6 +170,24 @@ mod tests {
         // An older acpmux's verdict (no autoCloud on any row): as before.
         let (route, _) = pick(Ok(verdict(true)), signed_in, true);
         assert_eq!(route, Some(Route::Cloud(Machine::New)));
+    }
+
+    /// AutoCloud on: Auto's new Cloud VM becomes the person's agent VM, paused or not; a lane
+    /// start (`--brief`), a peer, or an unread list keep their route.
+    #[test]
+    fn auto_with_autocloud_on_reuses_the_agent_vm_for_a_persons_chat() {
+        let listed = || {
+            Ok(json!({"account": {"signed_in": true, "user": "u1"}, "loaded": true,
+                "machines": [{"machine_id": "vm_agent", "status": "paused",
+                    "created_by": "u1", "title": "cmux"}]}))
+        };
+        let new = Route::Cloud(Machine::New);
+        let agent = Route::Cloud(Machine::Target("vm_agent".into()));
+        assert_eq!(agent_vm_for(new.clone(), true, listed), agent);
+        assert_eq!(agent_vm_for(new.clone(), false, || panic!("lane read the list")), new);
+        let peer = Route::Peer("studio".into());
+        assert_eq!(agent_vm_for(peer.clone(), true, || panic!("peer read the list")), peer);
+        assert_eq!(agent_vm_for(new.clone(), true, || Err(json!({}))), new);
     }
 
     /// Auto weighs only a start a Cloud VM runs the same: no target named, nothing of this
