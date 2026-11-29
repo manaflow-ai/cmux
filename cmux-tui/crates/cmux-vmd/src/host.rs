@@ -14,7 +14,7 @@
 //! Firecracker is its own process group and its pid sits in `meta.json`, so a restarted daemon
 //! reattaches to running VMs.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -27,7 +27,7 @@ use serde_json::json;
 
 use crate::net::{self, Egress, Slot};
 use crate::proto::{GuestRequest, GuestResponse};
-use crate::{cmd, fc, vsock};
+use crate::{cmd, diskstate, fc, vsock};
 
 #[derive(Debug)]
 pub enum VmdError {
@@ -102,6 +102,15 @@ pub struct Config {
     /// When a create or fork finds the memory budget spent, write the longest-paused in-memory
     /// machines to disk until it fits, instead of refusing with host_full.
     pub evict_paused: bool,
+    /// A machine resumed from disk keeps KVM's dirty-page log, so its next write-out is a diff
+    /// snapshot (only the pages it wrote since) merged onto the memory file it was loaded from,
+    /// instead of all of its memory again. Off: every write-out is full.
+    pub diff_pause: bool,
+    /// Snapshots no template names and no machine maps are deleted once unused this long.
+    pub snapshot_ttl: Option<Duration>,
+    /// When snapshots plus machine files pass this many bytes on disk, unheld snapshots are
+    /// deleted least recently used first (0: no bound). Machines are never deleted for space.
+    pub disk_budget_bytes: u64,
 }
 
 impl Default for Config {
@@ -120,6 +129,9 @@ impl Default for Config {
             idle_pause_seconds: 0,
             pause_to_disk: false,
             evict_paused: true,
+            diff_pause: true,
+            snapshot_ttl: None,
+            disk_budget_bytes: 0,
         }
     }
 }
@@ -157,6 +169,14 @@ pub struct MachineMeta {
     /// `meta.json` from before the field. The longest-paused machines are written out first.
     #[serde(default)]
     pub state_since_ms: u64,
+    /// Its running Firecracker was loaded from `pause/` with dirty pages tracked and has made no
+    /// snapshot since, so `pause/mem` plus a diff is its memory: the next write-out is a diff.
+    #[serde(default)]
+    pub dirty_base: bool,
+    /// It has been written out at least once, so its memory is its own `pause/mem`, not the
+    /// snapshot it was forked from: that snapshot no longer holds it up.
+    #[serde(default)]
+    pub own_mem: bool,
 }
 
 /// Memory the budget counts for `machines`: every machine but those paused on disk.
@@ -254,6 +274,10 @@ pub struct SnapshotMeta {
     #[serde(default)]
     pub egress: Egress,
     pub created_unix_ms: u64,
+    /// When a fork last read it, ms since the Unix epoch (0: never; the collector then counts
+    /// from `created_unix_ms`).
+    #[serde(default)]
+    pub last_used_unix_ms: u64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -329,7 +353,32 @@ impl Drop for InFlight<'_> {
         }
         st.last_active.insert(self.id.clone(), Instant::now());
     }
+    /// Forks reading each snapshot right now; the collector leaves those alone.
+    snap_readers: HashMap<String, usize>,
+    /// What the last collection did, for `GET /v1/host`.
+    gc_last: serde_json::Value,
 }
+
+/// A fork reading snapshot `sid`; the collector skips it until this drops.
+struct SnapReader<'a> {
+    host: &'a Host,
+    sid: &'a str,
+}
+
+impl Drop for SnapReader<'_> {
+    fn drop(&mut self) {
+        let mut st = self.host.lock_state();
+        if let Some(n) = st.snap_readers.get_mut(self.sid) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                st.snap_readers.remove(self.sid);
+            }
+        }
+    }
+}
+
+/// How often the snapshot collector looks, when a TTL or disk budget is set.
+const GC_EVERY: Duration = Duration::from_secs(60);
 
 /// Memory a create or fork holds against the budget until it returns.
 struct Reservation<'a> {
@@ -503,6 +552,17 @@ impl Host {
                 host.pause_idle(Instant::now()).await;
             }
         });
+        if host.cfg.snapshot_ttl.is_some() || host.cfg.disk_budget_bytes > 0 {
+            let weak = Arc::downgrade(&host);
+            host.scope.spawn_until_cancelled("snapshot-gc", async move {
+                loop {
+                    let Some(host) = weak.upgrade() else { return };
+                    host.gc().await;
+                    drop(host);
+                    tokio::time::sleep(GC_EVERY).await;
+                }
+            });
+        }
         Ok(host)
     }
 
@@ -550,6 +610,9 @@ impl Host {
             };
             match (meta, found) {
                 (Some(meta), Some(Found::Running)) => {
+                    // A write-out the last daemon finished but never took: the VM went on
+                    // running, so those files are stale.
+                    let _ = tokio::fs::remove_dir_all(e.path().join(PAUSE_NEXT_DIR)).await;
                     net::apply_egress(&Slot { n: meta.slot }, &meta.egress).await?;
                     let mut st = self.lock_state();
                     st.slots.insert(meta.slot);
@@ -564,6 +627,40 @@ impl Host {
                     } else {
                         net::setup(&slot, &meta.egress).await?;
                     }
+                    let mut st = self.lock_state();
+                    st.slots.insert(meta.slot);
+                    st.machines.insert(meta.id.clone(), meta);
+                }
+                (Some(mut meta), Some(Found::Dead))
+                    if e.path().join(PAUSE_NEXT_DIR).join(diskstate::COMPLETE).is_file() =>
+                {
+                    // The last daemon wrote this machine out, stopped its Firecracker and went
+                    // away before recording it: finish the write-out and keep it, paused on disk.
+                    let dir = e.path();
+                    let finished = tokio::task::spawn_blocking(move || {
+                        diskstate::finish_write_out(&dir.join(PAUSE_NEXT_DIR), &dir.join(PAUSE_DIR))
+                    })
+                    .await?;
+                    if let Err(err) = finished {
+                        eprintln!(
+                            "cmux-vmd: machine {}: finishing its write-out failed ({err}); removing it",
+                            meta.id
+                        );
+                        let _ = net::teardown(&Slot { n: meta.slot }).await;
+                        let _ = tokio::fs::remove_dir_all(e.path()).await;
+                        continue;
+                    }
+                    meta.state = RunState::Paused;
+                    meta.on_disk = true;
+                    meta.own_mem = true;
+                    meta.dirty_base = false;
+                    meta.pid = 0;
+                    meta.state_since_ms = now_ms();
+                    write_json(&e.path().join("meta.json"), &meta)
+                        .await
+                        .map_err(|e| anyhow!("{e}"))?;
+                    net::setup(&Slot { n: meta.slot }, &meta.egress).await?;
+                    eprintln!("cmux-vmd: machine {}: finished an interrupted write-out", meta.id);
                     let mut st = self.lock_state();
                     st.slots.insert(meta.slot);
                     st.machines.insert(meta.id.clone(), meta);
@@ -709,6 +806,12 @@ impl Host {
             "disk_free_bytes": disk_free_bytes(&self.cfg.root),
             "pause_to_disk": self.cfg.pause_to_disk,
             "evict_paused": self.cfg.evict_paused,
+            "diff_pause": self.cfg.diff_pause,
+            "gc": {
+                "snapshot_ttl_secs": self.cfg.snapshot_ttl.map(|d| d.as_secs()),
+                "disk_budget_bytes": self.cfg.disk_budget_bytes,
+                "last": st.gc_last,
+            },
         })
     }
 
@@ -725,6 +828,93 @@ impl Host {
             self.cfg.default_mem_mib,
             u64::from(net::MAX_SLOT) + 1,
         )
+    }
+
+    /// Snapshot ids a template file under `<root>/ownhost/templates` names.
+    fn template_snapshots(&self) -> HashSet<String> {
+        std::fs::read_dir(self.cfg.root.join("ownhost").join("templates"))
+            .map(|it| {
+                it.flatten()
+                    .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+                    .map(|s| s.trim().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Delete the snapshots [`diskstate::plan_gc`] picks under `snapshot_ttl` and
+    /// `disk_budget_bytes`. Held: one a template names, one a machine still maps (forked from it
+    /// and never written out), one a fork is reading. Machines are never deleted for space.
+    pub async fn gc(&self) -> serde_json::Value {
+        let pinned = self.template_snapshots();
+        let root = self.cfg.root.clone();
+        let (snaps, ids) = {
+            let st = self.lock_state();
+            let mapped: HashSet<&str> = st
+                .machines
+                .values()
+                .filter(|m| !m.on_disk && !m.own_mem)
+                .filter_map(|m| m.from_snapshot.as_deref())
+                .collect();
+            let snaps: Vec<(String, u64, bool)> = st
+                .snapshots
+                .values()
+                .map(|s| {
+                    let held = pinned.contains(&s.id)
+                        || mapped.contains(s.id.as_str())
+                        || st.snap_readers.contains_key(&s.id);
+                    (s.id.clone(), s.last_used_unix_ms.max(s.created_unix_ms), held)
+                })
+                .collect();
+            let ids: Vec<String> = st.machines.keys().cloned().collect();
+            (snaps, ids)
+        };
+        let sizes = tokio::task::spawn_blocking(move || {
+            let snaps: Vec<diskstate::SnapUse> = snaps
+                .into_iter()
+                .map(|(id, used, held)| diskstate::SnapUse {
+                    bytes: diskstate::allocated_bytes(&root.join("snapshots").join(&id)),
+                    id,
+                    last_used_ms: used,
+                    held,
+                })
+                .collect();
+            let machines: u64 = ids
+                .iter()
+                .map(|id| diskstate::allocated_bytes(&root.join("machines").join(id)))
+                .sum();
+            (snaps, machines)
+        })
+        .await;
+        let Ok((snaps, machine_bytes)) = sizes else { return serde_json::Value::Null };
+        let ttl_ms =
+            self.cfg.snapshot_ttl.map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let doomed =
+            diskstate::plan_gc(&snaps, now_ms(), ttl_ms, self.cfg.disk_budget_bytes, machine_bytes);
+        let mut deleted = Vec::new();
+        for sid in doomed {
+            // Re-check under the lock: a fork may have started reading it since.
+            let gone = {
+                let mut st = self.lock_state();
+                if st.snap_readers.contains_key(&sid) { None } else { st.snapshots.remove(&sid) }
+            };
+            if gone.is_some() {
+                match tokio::fs::remove_dir_all(self.snapshot_dir(&sid)).await {
+                    Ok(()) => deleted.push(sid),
+                    Err(e) => eprintln!("cmux-vmd: gc: removing snapshot {sid}: {e}"),
+                }
+            }
+        }
+        if !deleted.is_empty() {
+            eprintln!("cmux-vmd: gc deleted snapshots {}", deleted.join(", "));
+        }
+        let total: u64 = machine_bytes + snaps.iter().map(|s| s.bytes).sum::<u64>();
+        let report = json!({
+            "at_unix_ms": now_ms(), "deleted": deleted, "disk_bytes_before": total,
+            "held": snaps.iter().filter(|s| s.held).count(),
+        });
+        self.lock_state().gc_last = report.clone();
+        report
     }
 
     pub fn snapshots(&self) -> Vec<SnapshotMeta> {
@@ -894,6 +1084,8 @@ impl Host {
             created_unix_ms: now_ms(),
             on_disk: false,
             state_since_ms: now_ms(),
+            dirty_base: false,
+            own_mem: false,
         };
         write_json(&dir.join("meta.json"), &meta).await?;
         self.lock_state().machines.insert(id, meta.clone());
@@ -950,7 +1142,9 @@ impl Host {
 
     /// Write machine `id` to `<dir>/pause` and stop its Firecracker. The caller holds its lock.
     /// The new snapshot lands in `pause.next` first and replaces `pause` only once complete, and
-    /// Firecracker is stopped only after that, so a failure leaves the machine as it was.
+    /// Firecracker is stopped only after that, so a failure leaves the machine as it was. A
+    /// machine loaded from `pause/` with dirty pages tracked (`dirty_base`) writes a diff, which
+    /// is merged onto `pause/mem` once Firecracker is gone; a refused diff falls back to full.
     async fn write_out(&self, id: &str, m: &MachineMeta) -> Result<serde_json::Value> {
         let dir = self.machine_dir(id);
         let api = dir.join("api.sock");
@@ -962,15 +1156,41 @@ impl Host {
         }
         let pause_ms = ms(t);
         let t = Instant::now();
+        let pause = dir.join(PAUSE_DIR);
+        let diff_ok = self.cfg.diff_pause && m.dirty_base && pause.join("mem").is_file();
         let written = async {
             let _ = tokio::fs::remove_dir_all(&next).await;
             tokio::fs::create_dir_all(&next).await?;
-            fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
-                "snapshot_type": "Full", "snapshot_path": next.join("vmstate"), "mem_file_path": next.join("mem"),
-            }))).await?;
-            Ok::<_, VmdError>(())
+            let mut kind = "full";
+            if diff_ok {
+                let diff = fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
+                    "snapshot_type": "Diff", "snapshot_path": next.join("vmstate"),
+                    "mem_file_path": next.join(diskstate::MEM_DIFF),
+                }))).await;
+                match diff {
+                    Ok(_) => kind = "diff",
+                    Err(e) => {
+                        eprintln!("cmux-vmd: machine {id}: diff write-out refused ({e:#}); writing it in full");
+                        let _ = tokio::fs::remove_file(next.join(diskstate::MEM_DIFF)).await;
+                    }
+                }
+            }
+            if kind == "full" {
+                fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
+                    "snapshot_type": "Full", "snapshot_path": next.join("vmstate"), "mem_file_path": next.join("mem"),
+                }))).await?;
+            }
+            tokio::fs::write(next.join(diskstate::COMPLETE), b"").await?;
+            Ok::<_, VmdError>(kind)
         }
         .await;
+        let kind = *written.as_ref().unwrap_or(&"full");
+        let written = written.map(|_| ());
+        let written_bytes = diskstate::allocated_bytes(&next.join(if kind == "diff" {
+            diskstate::MEM_DIFF
+        } else {
+            "mem"
+        }));
         if let Err(e) = written {
             let _ = tokio::fs::remove_dir_all(&next).await;
             if was_running {
@@ -988,9 +1208,13 @@ impl Host {
             return Err(anyhow!("firecracker for {id} would not stop; left it in memory").into());
         }
         self.lock_state().children.remove(&m.pid);
-        let pause = dir.join(PAUSE_DIR);
-        let _ = tokio::fs::remove_dir_all(&pause).await;
-        tokio::fs::rename(&next, &pause).await?;
+        let t = Instant::now();
+        let (n2, p2) = (next.clone(), pause.clone());
+        tokio::task::spawn_blocking(move || diskstate::finish_write_out(&n2, &p2))
+            .await
+            .map_err(anyhow::Error::from)?
+            .map_err(anyhow::Error::from)?;
+        let merge_ms = ms(t);
         for s in ["api.sock", "v.sock"] {
             let _ = tokio::fs::remove_file(dir.join(s)).await;
         }
@@ -1000,14 +1224,17 @@ impl Host {
             let mm = st.machines.get_mut(id).ok_or(VmdError::MachineNotFound)?;
             mm.state = RunState::Paused;
             mm.on_disk = true;
+            mm.own_mem = true;
+            mm.dirty_base = false;
             mm.pid = 0;
             mm.state_since_ms = now_ms();
             mm.clone()
         };
         write_json(&dir.join("meta.json"), &meta).await?;
-        Ok(
-            json!({"pause_ms": pause_ms, "write_ms": write_ms, "mem_bytes": mem_bytes, "on_disk": true}),
-        )
+        Ok(json!({
+            "pause_ms": pause_ms, "write_ms": write_ms, "merge_ms": merge_ms, "mem_bytes": mem_bytes,
+            "snapshot_type": kind, "written_bytes": written_bytes, "on_disk": true,
+        }))
     }
 
     pub async fn resume(&self, id: &str) -> Result<serde_json::Value> {
@@ -1061,6 +1288,7 @@ impl Host {
                 Some(&json!({
                     "snapshot_path": pause.join("vmstate"),
                     "mem_backend": {"backend_type": "File", "backend_path": pause.join("mem")},
+                    "track_dirty_pages": self.cfg.diff_pause,
                     "resume_vm": false,
                 })),
             )
@@ -1092,6 +1320,7 @@ impl Host {
             let mm = st.machines.get_mut(id).ok_or(VmdError::MachineNotFound)?;
             mm.state = RunState::Running;
             mm.on_disk = false;
+            mm.dirty_base = self.cfg.diff_pause;
             mm.pid = pid;
             mm.state_since_ms = now_ms();
             mm.clone()
@@ -1133,6 +1362,13 @@ impl Host {
                     "snapshot_type": "Full", "snapshot_path": sdir.join("vmstate"), "mem_file_path": sdir.join("mem"),
                 }))).await?;
             }
+            if !m.on_disk {
+                // Firecracker restarts its dirty-page log at every snapshot, so a diff from here
+                // would miss what the guest wrote before this one: the next write-out is full.
+                if let Some(mm) = self.lock_state().machines.get_mut(id) {
+                    mm.dirty_base = false;
+                }
+            }
             let snapshot_ms = ms(t);
             let t = Instant::now();
             copy_disk(&mdir.join("rootfs.ext4"), &sdir.join("rootfs.ext4")).await?;
@@ -1161,6 +1397,7 @@ impl Host {
             mem_mib: m.mem_mib,
             egress: m.egress,
             created_unix_ms: now_ms(),
+            last_used_unix_ms: 0,
         };
         write_json(&sdir.join("meta.json"), &meta).await?;
         self.lock_state().snapshots.insert(sid, meta.clone());
@@ -1178,8 +1415,16 @@ impl Host {
         sid: &str,
         req: CreateRequest,
     ) -> Result<(MachineMeta, serde_json::Value)> {
-        let snap =
-            self.lock_state().snapshots.get(sid).cloned().ok_or(VmdError::SnapshotNotFound)?;
+        let snap = {
+            let mut st = self.lock_state();
+            let snap = st.snapshots.get_mut(sid).ok_or(VmdError::SnapshotNotFound)?;
+            snap.last_used_unix_ms = now_ms();
+            let snap = snap.clone();
+            *st.snap_readers.entry(sid.to_owned()).or_default() += 1;
+            snap
+        };
+        let _reading = SnapReader { host: self, sid };
+        let _ = write_json(&self.snapshot_dir(sid).join("meta.json"), &snap).await;
         let egress = req.egress.clone().unwrap_or_else(|| snap.egress.clone());
         egress.validate().map_err(|e| VmdError::InvalidInput(format!("{e:#}")))?;
         let _held = self.reserve_evicting(snap.mem_mib).await?;
@@ -1257,6 +1502,8 @@ impl Host {
             created_unix_ms: now_ms(),
             on_disk: false,
             state_since_ms: now_ms(),
+            dirty_base: false,
+            own_mem: false,
         };
         write_json(&dir.join("meta.json"), &meta).await?;
         self.lock_state().machines.insert(id, meta.clone());
@@ -1466,6 +1713,8 @@ mod tests {
             created_unix_ms: created,
             on_disk,
             state_since_ms: since,
+            dirty_base: false,
+            own_mem: false,
         }
     }
 
@@ -1526,6 +1775,23 @@ mod tests {
         assert!(!m.on_disk);
         assert_eq!(m.state_since_ms, 0);
         assert_eq!(eviction_candidate([&m]).as_deref(), Some("vm-1"));
+    }
+
+    #[test]
+    fn meta_from_before_diff_pause_writes_its_next_pause_in_full() {
+        let old = json!({
+            "id": "vm-1", "name": "vm-1", "image": "default", "vcpus": 2, "mem_mib": 4096,
+            "slot": 3, "pid": 99, "state": "running", "created_unix_ms": 5, "from_snapshot": "s-1",
+        });
+        let m: MachineMeta = serde_json::from_value(old).unwrap();
+        assert!(!m.dirty_base, "no dirty log to diff against: full");
+        assert!(!m.own_mem, "still maps its snapshot: the collector holds s-1");
+        let snap = json!({
+            "id": "s-1", "source_machine": "vm-0", "image": "default", "vcpus": 2, "mem_mib": 4096,
+            "created_unix_ms": 7,
+        });
+        let s: SnapshotMeta = serde_json::from_value(snap).unwrap();
+        assert_eq!(s.last_used_unix_ms, 0);
     }
 
     #[test]

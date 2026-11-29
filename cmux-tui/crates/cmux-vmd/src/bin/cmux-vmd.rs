@@ -3,7 +3,7 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N]
 //! ```
 
 use std::path::PathBuf;
@@ -32,9 +32,14 @@ async fn main() -> Result<()> {
             cfg.evict_paused = false;
             continue;
         }
+        // A second pause to disk writes the whole memory, not only the pages dirtied since the first.
+        if flag == "--no-diff-pause" {
+            cfg.diff_pause = false;
+            continue;
+        }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N]"
             );
             return Ok(());
         }
@@ -50,6 +55,12 @@ async fn main() -> Result<()> {
             "--warm-slots" => cfg.warm_slots = value.parse()?,
             "--max-mem-mib" => cfg.max_mem_mib = value.parse()?,
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
+            // Snapshots no fork read for this long are deleted (unless a template names one).
+            "--snapshot-ttl-secs" => {
+                cfg.snapshot_ttl = Some(std::time::Duration::from_secs(value.parse()?))
+            }
+            // Past this much on disk, unheld snapshots go least recently used first.
+            "--disk-budget-gib" => cfg.disk_budget_bytes = value.parse::<u64>()? << 30,
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
