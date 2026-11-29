@@ -1004,7 +1004,7 @@ class PlanTest(unittest.TestCase):
         kept_web = []
 
         def apply_overlay(rules, planned, src_tree, side, scratch, settle=True, kept=None):
-            # kept: the web a reused copy already took (its state's web_applied), so the run can skip it (#66882).
+            # kept: the web a reused copy already took (its state's web_applied), so the run can skip it (#66022).
             kept_web.append(kept)
             self.assertIsInstance(scratch, Path)
             self.assertTrue(scratch.is_dir())
@@ -1585,7 +1585,8 @@ class GoldenCopyTest(unittest.TestCase):
             popen.return_value.pid = 4242
             done = hv.apply_web(self.fx.repo, {"head": self.c2}, tree, side, self.root, settle=False)
         self.assertEqual(done, {"how": "published bundles", "key": key, "dev_server_starter_pid": 4242})
-        self.assertEqual(ran, ["web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
+        # git: the head's tree id (kept_web, #66022), which the apply records so a repeat try can keep the bundles.
+        self.assertEqual(ran, ["git", "web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
         self.assertEqual(slept, [])
         self.assertEqual(popen.call_args.args[0][1:4], ["server", "--local", "--worktree"])
         side.remember.assert_any_call(dev_server=True)
