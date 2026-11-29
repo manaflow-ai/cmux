@@ -243,8 +243,7 @@ struct PageFactory {
         provider.environments = environments
         CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true },
                            get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) }).register(in: &provider.parts)
-        CloudSpendingPage(signedIn: { [weak cloud] in cloud?.auth.isSignedIn == true },
-                          save: { [weak cloud] usd, key in await cloud?.spendingSave(overageUsd: usd, key: key) ?? Data() }).register(in: &provider.parts)
+        CloudSpendingPage(signedIn: { [weak cloud] in cloud?.auth.isSignedIn == true }, save: { [weak cloud] in await cloud?.spendingSave(overageUsd: $0, key: $1) ?? Data() }).register(in: &provider.parts)
         let devices = services.deviceHub.settingsModel
         devices.openScreen = { [weak services] id in services?.openMacScreen(for: id, in: nil) }
         devices.shareThisMac = { [weak services] in _ = services?.registry.perform("macScreen.shareThisMac", invocation: ActionInvocation(origin: .page)) }
