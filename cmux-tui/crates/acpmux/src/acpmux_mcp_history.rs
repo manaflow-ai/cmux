@@ -17,7 +17,7 @@ pub(super) const STEER: &str = "After a compaction, call chat_history with a ran
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "This chat's earlier history from its pack, as after a compaction (10-50 ms; seconds first on a large chat). No range or seq: the OUTLINE, a line a turn (range id <session>@<first>-<last>, start ms, records, the first 160 bytes asked), newest first, at most 200 turns. range: that turn's DIGEST, at most 32 KiB: asks, replies, each tool call's input and its result's first 600 bytes (a cut one names its seq). seq: ONE RECORD as JSON, 64 KiB a call (nextOffset as offset for more). Read only; the newest records may not be packed (packedThroughSeq; fresh=true packs them, slow).",
+        "description": "This chat's earlier history from its pack, e.g. after a compaction (10 to 50 ms; seconds first on a large chat). No range or seq: the OUTLINE, a line a turn (range id <session>@<first>-<last>, start ms, records, the first 160 bytes asked), newest first, at most 200 turns. range: that turn's DIGEST, at most 32 KiB: asks, replies, each tool call's input and its result's first 600 bytes (a cut one names its seq). seq: ONE RECORD as JSON, 64 KiB a call (nextOffset as offset for more). Read-only; the newest records may not be packed (packedThroughSeq; fresh=true packs them, slow).",
         "inputSchema": {
             "type": "object",
             "properties": {
