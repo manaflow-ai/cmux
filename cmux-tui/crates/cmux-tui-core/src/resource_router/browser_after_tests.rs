@@ -26,13 +26,32 @@ fn request(operation: &str, fields: Value, idempotency_key: Option<&str>) -> Par
     parse_resource_request(&serde_json::to_string(&envelope).unwrap()).unwrap()
 }
 
+/// An answer's rows, bare or under `value`.
+fn rows(answer: &Value) -> Vec<Value> {
+    answer
+        .get("value")
+        .unwrap_or(answer)
+        .as_array()
+        .unwrap_or_else(|| panic!("a list: {answer}"))
+        .clone()
+}
+
+/// The public id of the tab a create made, bare or under `value`.
+fn created_tab(answer: &Value) -> String {
+    let value = answer.get("value").unwrap_or(answer);
+    ["tab_id", "id"]
+        .iter()
+        .find_map(|key| value.get(*key).and_then(Value::as_str))
+        .or_else(|| value.pointer("/tab/id").and_then(Value::as_str))
+        .unwrap_or_else(|| panic!("a created tab id: {answer}"))
+        .to_owned()
+}
+
 /// The public ids of `pane`'s tabs, in strip order.
 fn strip(mux: &Arc<Mux>, pane: &str) -> Vec<String> {
     let listed =
         dispatch_resource_request(mux, request("tab.list", json!({"pane":pane}), None)).unwrap();
-    let mut tabs: Vec<(u64, String)> = listed["value"]
-        .as_array()
-        .unwrap_or_else(|| panic!("tab.list answers an array: {listed}"))
+    let mut tabs: Vec<(u64, String)> = rows(&listed)
         .iter()
         .map(|tab| (tab["index"].as_u64().unwrap(), tab["id"].as_str().unwrap().to_owned()))
         .collect();
@@ -49,7 +68,7 @@ fn pane_of_three(label: &str) -> (Arc<Mux>, String) {
     mux.new_tab(Some(pane), None, None).unwrap();
     mux.new_tab(Some(pane), None, None).unwrap();
     let panes = dispatch_resource_request(&mux, request("pane.list", json!({}), None)).unwrap();
-    let public = panes["value"][0]["id"].as_str().unwrap().to_owned();
+    let public = rows(&panes)[0]["id"].as_str().unwrap().to_owned();
     (mux, public)
 }
 
@@ -70,7 +89,7 @@ fn a_browser_with_after_lands_right_after_that_tab() {
     let (mux, pane) = pane_of_three("lands");
     let before = strip(&mux, &pane);
     let created = create_after(&mux, json!({"pane":pane,"after":before[0]}), "after-1").unwrap();
-    let tab = created["value"]["tab_id"].as_str().unwrap_or_else(|| panic!("{created}")).to_owned();
+    let tab = created_tab(&created);
     let after = strip(&mux, &pane);
     assert_eq!(after, vec![before[0].clone(), tab, before[1].clone(), before[2].clone()]);
     kill_surfaces(&mux);
@@ -81,7 +100,7 @@ fn a_browser_without_after_still_lands_at_the_strip_end() {
     let (mux, pane) = pane_of_three("end");
     let before = strip(&mux, &pane);
     let created = create_after(&mux, json!({"pane":pane}), "end-1").unwrap();
-    let tab = created["value"]["tab_id"].as_str().unwrap().to_owned();
+    let tab = created_tab(&created);
     assert_eq!(strip(&mux, &pane).last(), Some(&tab), "no after keeps the strip's end");
     assert_eq!(strip(&mux, &pane).len(), before.len() + 1);
     kill_surfaces(&mux);
@@ -93,9 +112,7 @@ fn after_naming_a_tab_of_another_pane_is_refused() {
     mux.new_workspace(None, None).unwrap();
     let before = mux.surface_count();
     let panes = dispatch_resource_request(&mux, request("pane.list", json!({}), None)).unwrap();
-    let foreign_pane = panes["value"]
-        .as_array()
-        .unwrap()
+    let foreign_pane = rows(&panes)
         .iter()
         .map(|pane| pane["id"].as_str().unwrap().to_owned())
         .find(|id| *id != pane)
