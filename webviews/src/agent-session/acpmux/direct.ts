@@ -291,7 +291,7 @@ import {
 import { promptCoachDismissed, rememberPromptCoachDismissed } from "./conversation/promptCoachDismissed";
 import { promptCoachEnabled } from "./chatDisplay";
 import { afterNextPaint } from "./afterNextPaint";
-import { PromptHeads, type PromptHead } from "./promptHeads";
+import { PromptHeads, REPLY_HEAD_CHARS, type PromptHead } from "./promptHeads";
 import { ADMISSION_WAITING_METHOD, PLACE_CHAT_METHOD } from "./autoWhereModel";
 import { noteDeviceKinds } from "../../ui/deviceKinds";
 import {
@@ -8718,16 +8718,24 @@ export class AcpmuxDirectClient {
   /// its records leave (promptHeads.ts): its seq, time, the start of its text and its promptId.
   private promptsHeldIn(from: number, before: number): PromptHead[] {
     const prompts: PromptHead[] = [];
+    // The last prompt kept, until its turn's first assistant text: its reply head (minimapTurns reads the same row).
+    let open: PromptHead | undefined;
     for (const row of this.rows.rowsFrom(from)) {
       if (this.rows.orderOf(row.id) >= before) continue;
+      if (open && row.kind === "assistant" && row.text) {
+        open.reply = String(row.text).slice(0, REPLY_HEAD_CHARS);
+        open = undefined;
+        continue;
+      }
       if (row.kind !== "user" || !/^user-\d+$/.test(row.id)) continue;
-      prompts.push({
+      open = {
         seq: Number(row.id.slice("user-".length)),
         at: row.at,
         text: String(row.text ?? "").slice(0, 240),
         ...(row.promptId ? { promptId: row.promptId } : {}),
         ...(sentByPerson(row) ? {} : { others: true as const }),
-      });
+      };
+      prompts.push(open);
     }
     return prompts;
   }
@@ -11029,6 +11037,8 @@ export class AcpmuxDirectClient {
         // turn's end paused (that end came for this prompt) is held the same way: the rest of its
         // message goes on in its row above the prompt (Leo, 2026-11-22 08:25Z: "ok, well. this
         // happened again. you need to help decide what goes on in this case and perfect it.").
+        // A steer that came while the agent's reply streamed: that reply is held open over it.
+        const overReply = msg.steer === true && this.streamingAssistant !== undefined;
         if (msg.steer === true || this.streamingAssistantMessageId || this.pausedReply) this.holdAssistantSegment();
         else this.endAssistantSegment();
         // A call id names a call within its prompt: an adapter that numbers calls per process
@@ -11183,6 +11193,7 @@ export class AcpmuxDirectClient {
             ...(steer ? { steer } : {}),
             ...(continues ? { continues } : {}),
             ...(steer === "waiting" && promptId ? { steerPromptId: promptId } : {}),
+            ...(steer === "waiting" && overReply ? { steerOverReply: true as const } : {}),
             ...(promptId ? { promptId } : {}),
             ...(typeof msg.turnId === "string" ? { turnId: msg.turnId } : {}),
             // Each image keeps the bytes and size the pane's own row drew it with, so the echo lands
@@ -11305,7 +11316,7 @@ export class AcpmuxDirectClient {
         // acpmux would refuse. Its next words, which said so before, can come a minute later or
         // never (a reply that is only a tool call); meanwhile an X said "Read after this step" of
         // a message already read (Leo, 2026-11-06: "I can't ... cancel and edit these messages").
-        if (typeof msg.promptId === "string") this.landSteer(msg.promptId);
+        if (typeof msg.promptId === "string") this.landSteer(msg.promptId, true);
         // What the agent writes once it read the steer answers it, below the steer: a reply held
         // open past it (`holdAssistantSegment`) ends here, even when its chunks carry no message id
         // or the same one, which would run the answer on in the row above the steer (Leo,
@@ -12181,13 +12192,22 @@ export class AcpmuxDirectClient {
   }
 
   /// The waiting steers (or the one `promptId` names) were read: their rows say so.
-  private landSteer(promptId?: string): void {
+  /// `readHere`: acpmux's `steer_read` said the agent read it now, not a guess from what came next.
+  private landSteer(promptId?: string, readHere = false): void {
     const read = this.waitingSteers.filter((waiting) => promptId === undefined || waiting.promptId === promptId);
     if (!read.length) return;
     this.waitingSteers = this.waitingSteers.filter((waiting) => !read.includes(waiting));
     for (const waiting of read) {
       const row = this.rows.get(waiting.rowId);
-      if (row?.steer === "waiting") this.rows.set(row.id, { ...row, version: row.version + 1, steer: "landed" });
+      if (row?.steer !== "waiting") continue;
+      // Read where acpmux said: the words over it were written before the read, so they stay there.
+      const { steerOverReply, ...rest } = row;
+      this.rows.set(row.id, {
+        ...rest,
+        version: row.version + 1,
+        steer: "landed",
+        ...(steerOverReply && !readHere ? { steerOverReply } : {}),
+      });
     }
   }
 
@@ -17554,11 +17574,6 @@ export class AcpmuxDirectClient {
     if (transport !== "acpmux-websocket" || !endpoint || browserDevice) return undefined;
     return { endpoint, protocols: token ? tokenProtocols(token) : undefined };
   }
-  /// This machine's load and swap verdict (`_acpmux/host_overload`, host_overload.rs): acpmux reads
-  /// the host and applies the thresholds; the pane only draws it (OverloadNotice.tsx).
-  hostOverload(): Promise<unknown> {
-    return this.request("_acpmux/host_overload", {});
-  }
   /// Another machine's agents: acpmux forwards `_acpmux/harnesses` to the peer `_meta.acpmux.peer`
   /// names (requests.rs, 5 s limit) and answers with that machine's reply plus `peer`. The composer
   /// checks the agent a new chat there will start with (machineHarnesses.ts); a refusal or a timeout
@@ -17807,6 +17822,10 @@ export class AcpmuxDirectClient {
                 ...(promptId ? { promptId } : {}),
                 // acpmux marks a prompt the person did not type (hub/paging.rs `prompt_index_msg`).
                 ...(event.msg?.others === true ? { others: true as const } : {}),
+                // The turn's reply head, from a daemon that sends it (hub/paging.rs `prompt_index`, RFD 0199 §1).
+                ...(typeof event.msg?.reply === "string" && event.msg.reply
+                  ? { reply: event.msg.reply.slice(0, REPLY_HEAD_CHARS) }
+                  : {}),
               });
             }
             if (page.length > 0) pages.push(page);
