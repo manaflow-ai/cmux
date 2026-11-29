@@ -81,7 +81,8 @@ impl Group {
     pub(crate) fn id(&self, classes: &[Class]) -> usize {
         let items = self.items();
         // A group always holds an entry; an index past `classes` counts as no call.
-        let call = items.iter().copied().find(|&at| classes.get(at).is_some_and(|c| *c != Class::Thought));
+        let call =
+            items.iter().copied().find(|&at| classes.get(at).is_some_and(|c| *c != Class::Thought));
         call.or_else(|| items.first().copied()).unwrap_or_default()
     }
 }
@@ -150,7 +151,8 @@ pub(crate) fn display_groups(classes: &[Class]) -> Vec<Group> {
     for (at, class) in classes.iter().enumerate() {
         match class {
             Class::Thought => {
-                if at.checked_sub(1).and_then(|before| classes.get(before)) == Some(&Class::Thought) {
+                if at.checked_sub(1).and_then(|before| classes.get(before)) == Some(&Class::Thought)
+                {
                     continue;
                 }
                 match &g.run {
