@@ -796,6 +796,11 @@ try {
             emit(id, "mux", "turn_result", { status: "completed" });
             batch += 4;
           }
+          if (process.env.MB_PROBE === "1" && turn === Math.floor(grow / 2)) {
+            await probeAllocators(`${name} mid grow`);
+            for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
+            await probeAllocators(`${name} mid grow gc`);
+          }
           if (batch >= GROW_BATCH) {
             batch = 0;
             // fixed-wait: one frame between batches, so the pages apply them as they would a fast stream; and while a
@@ -811,7 +816,11 @@ try {
               timeout: GROW_WAIT_MS,
               polling: 1000,
             });
-          if (process.env.MB_PROBE === "1") await probeAllocators(`${name} grow end`);
+          if (process.env.MB_PROBE === "1") {
+            await probeAllocators(`${name} grow end`);
+            for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
+            await probeAllocators(`${name} grow end gc`);
+          }
           if (process.env.MB_PROBE === "1")
             console.log(
               `MB_PROBE ${name}: at grow end pss ${renderers(root)
