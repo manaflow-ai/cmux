@@ -54,42 +54,43 @@ import Testing
             workspace: "workspace-1", sourceMachine: "vm_parent", session: "parent-session",
             harness: "claude-sr2", throughSeq: 4, clientKey: "try-parent-session-4",
             parentLabel: "Try another approach · workspace-1")
-        var steps: [String] = []
+        @MainActor final class Steps { var all: [String] = [] }
+        let steps = Steps()
         _ = try await CloudTryAnotherApproach(
             prepare: { _, _ in plan },
             forkMachine: { plan in
-                steps.append("copy")
+                steps.all.append("copy")
                 return .init(id: "snap_1", harness: plan.harness, state: "ready", machineId: "vm_child", error: nil)
             },
             forkTranscript: { _, _ in
-                steps.append("fork")
+                steps.all.append("fork")
                 return "child-session"
             },
             openChild: { _, _, session in
-                steps.append("open \(session)")
+                steps.all.append("open \(session)")
                 return "child-tab"
             },
             rerun: { _, childMachine, session, prompt in
-                steps.append("rerun \(childMachine) \(session)")
+                steps.all.append("rerun \(childMachine) \(session)")
                 #expect(prompt == CloudTryAnotherApproach.rerunPrompt)
             }).run(chat: "parent-chat", throughSeq: 4)
         // The rerun goes to the child only once it is open, never to the parent chat.
-        #expect(steps == ["copy", "fork", "open child-session", "rerun vm_child child-session"])
+        #expect(steps.all == ["copy", "fork", "open child-session", "rerun vm_child child-session"])
     }
 
-    /// A rerun that does not go says so: the button shows the fork failed instead of a quiet copy.
-    @Test func aRerunThatFailsFailsTheTry() async throws {
+    /// A rerun the child did not take leaves the open child as the answer, says so, and is not a failed click: a second
+    /// click would copy the machine again.
+    @Test func aRerunThatFailsStillAnswersTheOpenChild() async throws {
         let plan = CloudTryAnotherApproach.Plan(
             workspace: "w", sourceMachine: "vm_parent", session: "s", harness: "codex", throughSeq: 2,
             clientKey: "k", parentLabel: "Try another approach · w")
-        do {
-            _ = try await CloudTryAnotherApproach(
-                prepare: { _, _ in plan },
-                forkMachine: { plan in .init(id: "snap", harness: plan.harness, state: "ready", machineId: "vm_child", error: nil) },
-                forkTranscript: { _, _ in "child" },
-                openChild: { _, _, _ in "tab" },
-                rerun: { _, _, _, _ in throw CancellationError() }).run(chat: "c", throughSeq: 2)
-            Issue.record("a failed rerun reported success")
-        } catch {}
+        let result = try await CloudTryAnotherApproach(
+            prepare: { _, _ in plan },
+            forkMachine: { plan in .init(id: "snap", harness: plan.harness, state: "ready", machineId: "vm_child", error: nil) },
+            forkTranscript: { _, _ in "child" },
+            openChild: { _, _, _ in "tab" },
+            rerun: { _, _, _, _ in throw CancellationError() }).run(chat: "c", throughSeq: 2)
+        #expect(result.childTab == "tab")
+        #expect(result.rerunSent == false)
     }
 }

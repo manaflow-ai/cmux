@@ -1939,6 +1939,7 @@ export function paneSnapshotEffect({
       const forkOnMachineDeps = (): ForkOnMachineDeps => ({
         fork: (boundary) => client.sideChatOnMachine(boundary),
         open: (sessionId) => postNative("chat.sideChat", { sessionId }),
+        takeBack: (sessionId) => client.takeBackSide(sessionId),
         failed: () => notices.failed(translate("notice.forkFailed")),
       });
       const runInterruptedResume = interruptedResumeRunner({

@@ -112,5 +112,5 @@ func cloudTryAnotherApproach(chat key: String, session expected: String, through
         })
     let result = try await fork.run(chat: key, throughSeq: throughSeq)
     return ["childMachine": result.childMachine, "childSession": result.childSession, "childTab": result.childTab,
-            "parentLabel": result.parentLabel, "throughSeq": result.throughSeq]
+            "parentLabel": result.parentLabel, "throughSeq": result.throughSeq, "rerunSent": result.rerunSent]
 }

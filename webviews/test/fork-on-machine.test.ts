@@ -48,6 +48,7 @@ test("Fork on such a chat forks on its machine through the turn and opens the fo
       return { sessionId: "fork-1" };
     },
     open: async (sessionId: string) => void calls.push(["open", sessionId]),
+    takeBack: (sessionId: string) => void calls.push(["takeBack", sessionId]),
     failed: () => void failed.push("failed"),
   };
   expect(await forkOnMachine(4, deps)).toBe("fork-1");
@@ -64,7 +65,11 @@ test("Fork on such a chat forks on its machine through the turn and opens the fo
 test("a refused or empty fork on the machine opens nothing and says the fork failed", async () => {
   const opened: string[] = [];
   const failed: string[] = [];
-  const base = { open: async (id: string) => void opened.push(id), failed: () => void failed.push("failed") };
+  const base = {
+    open: async (id: string) => void opened.push(id),
+    takeBack: () => undefined,
+    failed: () => void failed.push("failed"),
+  };
   expect(await forkOnMachine(4, { ...base, fork: async () => undefined })).toBeUndefined();
   expect(
     await forkOnMachine(4, {
@@ -85,4 +90,20 @@ test("a refused or empty fork on the machine opens nothing and says the fork fai
   expect(asked).toBe(false);
   expect(opened).toEqual([]);
   expect(failed).toEqual(["failed", "failed", "failed", "failed"]);
+});
+
+test("a fork the app could not open beside the chat is taken back, and the fork reads failed", async () => {
+  const takenBack: string[] = [];
+  const failed: string[] = [];
+  const answer = await forkOnMachine(4, {
+    fork: async () => ({ sessionId: "fork-2" }),
+    open: async () => {
+      throw new Error("no split");
+    },
+    takeBack: (id) => void takenBack.push(id),
+    failed: () => void failed.push("failed"),
+  });
+  expect(answer).toBeUndefined();
+  expect(takenBack).toEqual(["fork-2"]);
+  expect(failed).toEqual(["failed"]);
 });

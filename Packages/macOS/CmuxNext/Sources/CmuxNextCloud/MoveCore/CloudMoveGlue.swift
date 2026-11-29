@@ -128,6 +128,9 @@ public struct CloudTryAnotherApproach: Sendable {
         public let childTab: String
         public let parentLabel: String
         public let throughSeq: Int
+        /// Whether the child took the rerun prompt. A child that did not is still open with the copy: the person
+        /// asks there, and a second click never makes another billed machine for it.
+        public let rerunSent: Bool
     }
 
     public typealias Prepare = @MainActor @Sendable (_ chat: String, _ throughSeq: Int) throws -> Plan
@@ -197,8 +200,14 @@ public struct CloudTryAnotherApproach: Sendable {
         }
         let childSession = try await forkTranscript(plan, childMachine)
         let childTab = try await openChild(plan, childMachine, childSession)
-        try await rerun(plan, childMachine, childSession, Self.rerunPrompt)
+        let rerunSent: Bool
+        do {
+            try await rerun(plan, childMachine, childSession, Self.rerunPrompt)
+            rerunSent = true
+        } catch {
+            rerunSent = false
+        }
         return Result(childMachine: childMachine, childSession: childSession, childTab: childTab,
-                      parentLabel: plan.parentLabel, throughSeq: throughSeq)
+                      parentLabel: plan.parentLabel, throughSeq: throughSeq, rerunSent: rerunSent)
     }
 }

@@ -1,4 +1,4 @@
-import CmuxNextDaemon
+public import CmuxNextDaemon
 import Foundation
 
 /// The chat steps of Try another approach on the child machine's daemon: the app hands in that daemon's store and
