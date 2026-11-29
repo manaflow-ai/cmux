@@ -5,7 +5,8 @@
  */
 import { expect, it } from "vitest";
 import { AddressReserve, parseAddressReserve, STALE_AFTER_MS } from "../../src/limits/address-reserve.ts";
-import { durableObjectCreateAdmission } from "../../src/limits/create-admission.ts";
+import { CREATE_SLOT_LEASE_MS, CreateAdmissionQueue, durableObjectCreateAdmission, parseInternalBackground } from "../../src/limits/create-admission.ts";
+import { memoryLedgerStorage } from "../../src/limits/ledger.ts";
 import type { AddressCensus } from "../../src/upstream/address-census.ts";
 
 const AT = Date.parse("2026-11-29T01:00:00Z");
@@ -77,4 +78,32 @@ it("marks our tenants' creates and spares internal, a customer's create and any 
   await client.admit("3", true, "customer", undefined, "spare");
   await client.admit("4", false, "ours");
   expect(calls).toEqual([["ours", true, 0.2], ["customer", false, 0.2], ["customer", true, 0.2], ["ours", false, 0.2]]);
+});
+
+it("keeps the queue's last slot for a customer when our tenants' creates queue as background (A5)", async () => {
+  const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+  const settings = { cap: 3, queueWaitMs: 0, leaseMs: CREATE_SLOT_LEASE_MS };
+  const stub = {
+    admitCreate: (holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string) =>
+      queue.admit(holder, { cap, queueWaitMs, leaseMs }, background === true, tenant),
+    releaseCreate: (holder: string) => queue.release(holder),
+  };
+  const internalTenants = new Set(["ours_a", "ours_b"]);
+  const on = durableObjectCreateAdmission(() => stub, settings, { internalTenants, ratio: 0, internalBackground: true });
+  // Two of our tenants (each under its own per-tenant cap) and a spare: only two slots between them.
+  expect(await on.admit("a1", false, "ours_a", undefined, "create")).toMatchObject({ admitted: true });
+  expect(await on.admit("b1", false, "ours_b", undefined, "create")).toMatchObject({ admitted: true });
+  expect(await on.admit("spare", true, "ours_b", undefined, "spare")).toMatchObject({ admitted: false });
+  expect(await on.admit("b-start", false, "ours_b")).toMatchObject({ admitted: false });
+  // The last slot is a customer's person-started create (or AutoCloud takeover).
+  expect(await on.admit("customer", false, "team_x", undefined, "create")).toMatchObject({ admitted: true, inFlight: 3 });
+
+  // Off (the default): our tenants' creates are person creates and take every slot.
+  const before = new CreateAdmissionQueue(memoryLedgerStorage());
+  const off = durableObjectCreateAdmission(() => ({ ...stub, admitCreate: (h: string, c: number, w: number, l: number, b?: boolean, t?: string) => before.admit(h, { cap: c, queueWaitMs: w, leaseMs: l }, b === true, t) }), settings, { internalTenants, ratio: 0 });
+  await off.admit("a1", false, "ours_a", undefined, "create");
+  await off.admit("a2", false, "ours_a", undefined, "create");
+  await off.admit("b1", false, "ours_b", undefined, "create");
+  expect(await off.admit("customer", false, "team_x", undefined, "create")).toMatchObject({ admitted: false });
+  expect([parseInternalBackground(undefined), parseInternalBackground("1"), parseInternalBackground("TRUE"), parseInternalBackground("yes")]).toEqual([false, true, true, false]);
 });

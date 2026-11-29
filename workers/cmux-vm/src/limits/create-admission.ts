@@ -95,7 +95,17 @@ export interface CreateAdmissionSettings {
 export interface AddressReserveSettings {
   readonly internalTenants: ReadonlySet<string>;
   readonly ratio: number;
+  /**
+   * INTERNAL_CREATES_BACKGROUND (A5, default off): our own tenants' creates and starts queue as background, so with
+   * spares and agent keys they hold at most `cap - 1` slots and the last one is kept for a customer's person-started
+   * create, start or AutoCloud takeover. Leo: "We should ensure new users can start Cloud chats reliably even when
+   * we're running hundreds of agents ourselves."
+   */
+  readonly internalBackground?: boolean;
 }
+
+/** INTERNAL_CREATES_BACKGROUND: "1" or "true" turns it on; anything else (unset included) keeps it off. */
+export const parseInternalBackground = (value: string | undefined): boolean => /^(1|true)$/iu.test(value?.trim() ?? "");
 
 export const CreateAdmitted = Schema.Struct({
   admitted: Schema.Literal(true),
@@ -353,9 +363,11 @@ interface CreateQueueStub {
 /** Live: the environment's one queue object. The answer crosses an RPC boundary, so it is decoded. */
 export const durableObjectCreateAdmission = (stubOf: () => CreateQueueStub, settings: CreateAdmissionSettings, reserve?: AddressReserveSettings): CreateAdmissionClient => ({
   admit: async (holder, background, tenant, deadlineAt, takes) => {
-    const internal = takes === "spare" || (takes === "create" && tenant !== undefined && reserve?.internalTenants.has(tenant) === true);
+    const ours = tenant !== undefined && reserve?.internalTenants.has(tenant) === true;
+    const internal = takes === "spare" || (takes === "create" && ours);
+    const queuedBehind = background === true || (ours && reserve?.internalBackground === true);
     return Schema.decodeUnknownSync(CreateAdmission)(
-      await stubOf().admitCreate(holder, settings.cap, queueWaitFor(settings, deadlineAt, Date.now()), settings.leaseMs, background === true, tenant, internal, reserve?.ratio ?? 0),
+      await stubOf().admitCreate(holder, settings.cap, queueWaitFor(settings, deadlineAt, Date.now()), settings.leaseMs, queuedBehind, tenant, internal, reserve?.ratio ?? 0),
     );
   },
   release: async (holder) => { await stubOf().releaseCreate(holder); },

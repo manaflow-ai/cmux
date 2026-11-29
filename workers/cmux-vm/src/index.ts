@@ -15,7 +15,7 @@ import type { TenantLimitsObject } from "./limits/durable-object.ts";
 import type { PausedReplicaObject } from "./replica/durable-object.ts";
 import { durableObjectReplicaLayer } from "./replica/store.ts";
 import { durableObjectLimitsLayer } from "./limits/service.ts";
-import { durableObjectCreateAdmission, parseCreateAdmission, PROVIDER_CREATE_QUEUE_NAME } from "./limits/create-admission.ts";
+import { durableObjectCreateAdmission, parseCreateAdmission, parseInternalBackground, PROVIDER_CREATE_QUEUE_NAME } from "./limits/create-admission.ts";
 import { parseEnvironment, parseTenantList, parseVmQuotas, tenantPolicyLayer, withCiTeamQuotas } from "./policy.ts";
 import { parseHttpsProxyOrigins } from "./network-origin.ts";
 import { entitlementsFromPolicyLayer } from "./proofs/tenant-may-create.ts";
@@ -99,6 +99,8 @@ export interface Env {
   readonly PROVIDER_DEFAULT_NETWORK_ADDRESSES?: string;
   /** The share (0..0.9) of that default network kept for customers: ours and spares may not take it (src/limits/address-reserve.ts). Default 0.2; "0" turns it off. */
   readonly CUSTOMER_ADDRESS_RESERVE?: string;
+  /** "1": MANAFLOW_TEAM_TENANT_IDS tenants' creates and starts queue as background, keeping the provider create queue's last slot for customers (limits/create-admission.ts). Unset: off. */
+  readonly INTERNAL_CREATES_BACKGROUND?: string;
   /** Staging only: the database fault switch, off unless set (src/db/fault.ts). Every other environment ignores it. */
   readonly CMUX_VM_DB_FAULT?: string;
 }
@@ -156,7 +158,7 @@ const createAdmissionOf = (env: Env) => {
   const settings = parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS);
   if (settings === null) return {};
   const namespace = env.TENANT_LIMITS;
-  const reserve = { internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)), ratio: parseAddressReserve(env.CUSTOMER_ADDRESS_RESERVE) };
+  const reserve = { internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)), ratio: parseAddressReserve(env.CUSTOMER_ADDRESS_RESERVE), internalBackground: parseInternalBackground(env.INTERNAL_CREATES_BACKGROUND) };
   return { createAdmission: durableObjectCreateAdmission(() => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME)), settings, reserve) };
 };
 
