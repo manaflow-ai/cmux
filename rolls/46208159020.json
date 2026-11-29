@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46208159020",
+  "recorded_at": "2026-11-29T01:11:17Z",
+  "reason": "image inputs changed in 9b425a57fe1c94c3fe761d15d0fdb76d88b6b86c..28a921d9eff746d014f2a1ead1419b251c7dad9f; cmux-tui b62eed0f0eca, the commit the Cloud machine channel serves (pinned a41b4e66418b)",
+  "dry_run": false,
+  "cmux_tui": "b62eed0f0eca597997fa8107f6fc54378b1b72c3",
+  "fixes": [
+    {
+      "sha": "28a921d9eff746d014f2a1ead1419b251c7dad9f",
+      "mergedAt": "2026-11-29T00:48:22Z",
+      "subject": "acpmux: remove the local CodeRouter relay, the cmux and claude-cr profiles, and the image's coderouter pin (#57348)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T01:11:17Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
