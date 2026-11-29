@@ -79,6 +79,40 @@ import Testing
         }
     }
 
+    /// An app this account cannot replace by itself (its folder read-only here; another owner on
+    /// cmux25) needs an administrator's password, which Sparkle's installer launcher asks for on the
+    /// main thread when the update is extracted. On cmux25 (2026-11-28) a NIGHTLY copy accepted a found
+    /// update in the background, and its main thread waited on that dialog from 10:07:17 until the
+    /// session died at 11:01:54: the logout's quit Apple event went unanswered ("Unresponsive
+    /// Application") and the macOS update was not installed. Background mode never asks anything, so
+    /// such an update waits for a click (a person is there to answer) and nothing downloads by itself.
+    @Test(.enabled(if: geteuid() != 0, "root may write any folder"))
+    func anUpdateWhoseInstallNeedsAPasswordWaitsForAClick() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "cmux-updater-read-only-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let app = folder.appending(path: "cmux NIGHTLY.app", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let harness = Harness(hostBundle: try #require(Bundle(url: app)))
+        harness.controller.installsUpdatesInBackground = true
+
+        let found = ChoiceBox()
+        find(harness, into: found)
+
+        #expect(found.choice == nil, "the update was accepted for a background download that needs a password to install")
+        guard case .updateAvailable(let available) = harness.model.state else {
+            Issue.record("expected the update to wait for a click, got \(harness.model.state)")
+            return
+        }
+        #expect(available.reply.isConsumed == false)
+        harness.controller.acceptAvailableUpdate()
+        #expect(found.choice == .install, "a click must still install it (the person answers the password dialog)")
+    }
+
     /// Background mode owns the staged installer so the app can replace it when a newer feed
     /// item arrives. A persisted Sparkle silent-install preference would bypass that replacement
     /// path and make Restart to Update install an older build first.
