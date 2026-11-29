@@ -84,13 +84,14 @@ pub enum GuestRequest {
 }
 
 impl GuestRequest {
-    /// The largest reply the host reads to this request.
+    /// The largest reply the host reads to this request: its frame and any raw body together.
     pub fn reply_limit(&self) -> usize {
         match self {
             GuestRequest::Exec { .. } | GuestRequest::ReadFile { .. } => MAX_DATA_REPLY,
-            GuestRequest::Ping | GuestRequest::WriteFile { .. } | GuestRequest::SetClock { .. } => {
-                MAX_CONTROL_REPLY
-            }
+            GuestRequest::Ping
+            | GuestRequest::WriteFile { .. }
+            | GuestRequest::WriteFileRaw { .. }
+            | GuestRequest::SetClock { .. } => MAX_CONTROL_REPLY,
         }
     }
 }
@@ -388,9 +389,14 @@ mod tests {
             cwd: None,
             stdin: String::new(),
             timeout_ms: 0,
+            raw_output: true,
         };
         assert_eq!(exec.reply_limit(), MAX_DATA_REPLY);
-        assert_eq!(GuestRequest::ReadFile { path: "/x".into() }.reply_limit(), MAX_DATA_REPLY);
+        let read = GuestRequest::ReadFile { path: "/x".into(), raw: true };
+        assert_eq!(read.reply_limit(), MAX_DATA_REPLY);
+        // A raw write's body goes to the guest; its reply carries no data back.
+        let write = GuestRequest::WriteFileRaw { path: "/x".into(), len: 1 << 30, mode: None };
+        assert_eq!(write.reply_limit(), MAX_CONTROL_REPLY);
         assert_eq!(GuestRequest::Ping.reply_limit(), MAX_CONTROL_REPLY);
         assert_eq!(GuestRequest::SetClock { unix_ns: 1 }.reply_limit(), MAX_CONTROL_REPLY);
         const { assert!(MAX_DATA_REPLY < MAX_FRAME) };

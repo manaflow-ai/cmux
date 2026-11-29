@@ -8,11 +8,7 @@ use anyhow::{Context, Result, bail};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-<<<<<<< ours
 use crate::proto::{FRAME_PREALLOC, GUEST_AGENT_PORT, GuestRequest, GuestResponse, frame_len};
-=======
-use crate::proto::{GUEST_AGENT_PORT, GuestRequest, GuestResponse, MAX_FRAME, body_size};
->>>>>>> theirs
 
 /// Send `req` to the guest agent behind `vsock_uds` and wait up to `timeout` for its reply.
 pub async fn request(
@@ -59,21 +55,6 @@ async fn exchange_inner(
     if !line.starts_with("OK ") {
         bail!("vsock bridge refused: {:?}", line.trim());
     }
-<<<<<<< ours
-    let body = serde_json::to_vec(req)?;
-    let len = u32::try_from(body.len()).context("request too large")?;
-    stream.get_mut().write_all(&len.to_be_bytes()).await?;
-    stream.get_mut().write_all(&body).await?;
-    // The guest is not trusted: its reply is capped per operation, and the buffer grows only as
-    // bytes arrive, so a length prefix alone allocates nothing.
-    let mut len = [0u8; 4];
-    stream.read_exact(&mut len).await?;
-    let len = frame_len(len, req.reply_limit()).context("guest reply")?;
-    let mut body = Vec::with_capacity(len.min(FRAME_PREALLOC));
-    (&mut stream).take(len as u64).read_to_end(&mut body).await?;
-    if body.len() != len {
-        bail!("guest reply cut short: {} of {len} bytes", body.len());
-=======
     let frame = serde_json::to_vec(req)?;
     let len = u32::try_from(frame.len()).context("request too large")?;
     let mut head = Vec::with_capacity(4 + frame.len());
@@ -87,17 +68,20 @@ async fn exchange_inner(
         wr.flush().await
     };
     let recv = async {
+        // The guest is not trusted: its reply (frame and raw body together) is capped per
+        // operation, and each buffer grows only as bytes arrive, so a length alone allocates
+        // nothing.
+        let limit = req.reply_limit();
         let mut len = [0u8; 4];
         rd.read_exact(&mut len).await?;
-        let len = u32::from_be_bytes(len) as usize;
-        if len > MAX_FRAME {
-            bail!("guest reply of {len} bytes is over the frame limit");
-        }
-        let mut frame = vec![0u8; len];
-        rd.read_exact(&mut frame).await?;
+        let len = frame_len(len, limit).context("guest reply")?;
+        let frame = read_capped(&mut rd, len).await.context("guest reply")?;
         let reply: GuestResponse = serde_json::from_slice(&frame)?;
-        let mut raw = vec![0u8; body_size(reply.body_len())?];
-        rd.read_exact(&mut raw).await.context("read the reply's raw body")?;
+        let raw_len = reply.body_len();
+        if raw_len > (limit - len) as u64 {
+            bail!("guest reply's raw body of {raw_len} bytes is over the {limit}-byte reply limit");
+        }
+        let raw = read_capped(&mut rd, raw_len as usize).await.context("the reply's raw body")?;
         Ok((reply, raw))
     };
     let (sent, got) = tokio::join!(send, recv);
@@ -105,12 +89,17 @@ async fn exchange_inner(
         (_, Ok(reply)) => Ok(reply),
         (Err(w), Err(r)) => Err(r.context(format!("send failed too: {w}"))),
         (Ok(()), Err(r)) => Err(r),
->>>>>>> theirs
     }
-<<<<<<< ours
-    Ok(serde_json::from_slice(&body)?)
-=======
->>>>>>> theirs
+}
+
+/// Read exactly `len` bytes, the buffer growing as they arrive ([`FRAME_PREALLOC`] up front).
+async fn read_capped<R: tokio::io::AsyncRead + Unpin>(r: &mut R, len: usize) -> Result<Vec<u8>> {
+    let mut buf = Vec::with_capacity(len.min(FRAME_PREALLOC));
+    r.take(len as u64).read_to_end(&mut buf).await?;
+    if buf.len() != len {
+        bail!("cut short: {} of {len} bytes", buf.len());
+    }
+    Ok(buf)
 }
 
 /// Step the guest's realtime clock to the host's ([`GuestRequest::SetClock`]); returns how far
