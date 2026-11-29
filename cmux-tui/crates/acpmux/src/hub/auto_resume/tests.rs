@@ -777,6 +777,10 @@ async fn a_refused_retry_ends_the_agent_before_resending_and_logs_it() {
 async fn the_persons_retry_of_a_refused_turn_ends_the_agent_every_time() {
     let (hub, session) = live_retry_chat().await;
     let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
+        "errorText": refused,
+    }));
     let generation = session.auto_resume.next_generation();
     session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
     // Another error keeps the agent: only a refused connection points at a dead process.
