@@ -274,6 +274,13 @@ for path in cmux-tui/crates/acpmux/spec/acpmux-protocol.json cmux-tui/spec/sdk-s
   grep -qx 'phoneapi=true' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"$path")" || fail "$path must turn the phoneapi repair on"
 done
 grep -qx 'phoneapi=false' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"cmux-next-ios/rust/crates/cmux-mobile-tailnet/src/lib.rs")" || fail "an unrelated iOS crate must not turn the phoneapi repair on"
+# Both bots pass the phoneapi area on as --phone-api: the pull request's own autofix makes the change carry its
+# contract (#59376 went red at 65a872b1 and b6f7f3ed on another merge's drift), the base autofix is the backstop.
+for wf in cmux-next-pr-autofix.yml cmux-next-base-autofix.yml; do
+  grep -qF 'PHONEAPI: ${{ steps.areas.outputs.phoneapi }}' "$ROOT_DIR/.github/workflows/$wf" || fail "$wf must pass the phoneapi area on"
+done
+grep -qF 'args+=(--phone-api)' "$ROOT_DIR/.github/workflows/cmux-next-pr-autofix.yml" || fail "the PR autofix must run --phone-api"
+grep -qF 'args+=(--phone-api)' "$ROOT_DIR/scripts/cmux-next/base-autofix-repair.sh" || fail "the base repair must run --phone-api"
 # A regenerated settings schema grows schemas/settings/published-keys.txt with cmux-config's writer (step 5c):
 # run 45924857630's schema gate refused a repair for 11 new keys the record lacked. A stand-in cargo plays the
 # writer: it appends NEW_KEY, and fails when KEYS_FAIL says so; then the record is put back and left to a person.

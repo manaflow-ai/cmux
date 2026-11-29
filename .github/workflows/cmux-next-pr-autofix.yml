@@ -1431,6 +1431,7 @@ jobs:
           FMT: ${{ steps.areas.outputs.fmt }}
           JOB_INPUTS: ${{ steps.areas.outputs.jobinputs }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
+          PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
           CLIPPY: ${{ steps.areas.outputs.clippy }}
           WEBVIEWS: ${{ steps.areas.outputs.webviews }}
           RUST_SETUP: ${{ steps.rust.outcome }}
@@ -1483,6 +1484,13 @@ jobs:
           # The iPhone app's uniffi Swift bindings (scripts/ios-ffi-bindings.sh), once the base's script takes --ios-ffi.
           if [[ "${IOSFFI:-}" == true ]] && grep -q -- '--ios-ffi)' "$AUTOFIX/base-autofix.sh"; then
             if [[ "${RUST_SETUP:-}" == failure ]]; then left "the iPhone app's uniffi Swift bindings" Rust; else args+=(--ios-ffi); fi
+          fi
+          # The phone's API contract (phone-api.json, base-autofix.sh 5b2), once the base's script takes --phone-api: the
+          # pull request that changes its inputs carries the regenerated file, so a merge never leaves feat-cmux-next stale
+          # and every open pull request red on committed_contract_is_generated_and_compatible (#54186, then #59376 at
+          # 65a872b1 and b6f7f3ed). The base autofix stays the backstop for merges that cross.
+          if [[ "${PHONEAPI:-}" == true ]] && grep -q -- '--phone-api)' "$AUTOFIX/base-autofix.sh"; then
+            if [[ "${RUST_SETUP:-}" == failure ]]; then left "the phone API contract" Rust; else args+=(--phone-api); fi
           fi
           [[ "${JOB_INPUTS:-}" == true ]] && grep -q -- '--job-inputs)' "$AUTOFIX/base-autofix.sh" && args+=(--job-inputs)
           [[ -s "$RUNNER_TEMP/webviews-fmt.patch" ]] && args+=(--webviews-fmt-patch "$RUNNER_TEMP/webviews-fmt.patch")
