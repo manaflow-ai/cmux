@@ -77,6 +77,15 @@ pub struct Payload {
     pub published_at: u64,
     pub expires_at: u64,
     pub targets: BTreeMap<String, BTreeMap<String, Binary>>,
+    /// Builds no machine keeps (RFD 0224's kill switch): commits or cmux-tui / hook
+    /// SHA-256s. A machine on one takes the channel's build even when it is older, and
+    /// whatever `rollout` says. Missing on older files: none.
+    #[serde(default)]
+    pub revoked: Vec<String>,
+    /// The share of machines that take the build (`hash(host id, commit) mod 100 < pct`).
+    /// Missing on older files: every machine.
+    #[serde(default)]
+    pub rollout: cmux_rollout::Rollout,
 }
 
 impl Payload {
@@ -168,6 +177,17 @@ pub fn verify(body: &[u8], keys: &[(String, [u8; 32])], now: u64) -> Result<Payl
     }
     if payload.expires_at <= now {
         return Err(format!("the channel file expired at {} (now {now})", payload.expires_at));
+    }
+    payload.rollout.checked().map_err(|e| format!("the payload's {e}"))?;
+    for entry in &payload.revoked {
+        if !lower_hex(entry, 40) && !lower_hex(entry, 64) {
+            return Err(format!("the payload revokes {entry:?}, not a commit or a SHA-256"));
+        }
+        let own = *entry == payload.commit
+            || payload.targets.values().flat_map(|set| set.values()).any(|b| b.sha256 == *entry);
+        if own {
+            return Err(format!("the payload revokes its own build ({entry})"));
+        }
     }
     Ok(payload)
 }
@@ -305,9 +325,20 @@ impl Cache {
 
 /// This machine's Rust target, as the published binaries name it.
 pub fn local_target() -> Option<&'static str> {
-    match std::env::consts::ARCH {
-        "x86_64" => Some("x86_64-unknown-linux-musl"),
-        "aarch64" => Some("aarch64-unknown-linux-musl"),
+    target_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// The published target for an OS and architecture. Only Linux musl builds are published; any
+/// other OS gets none (the updater turns itself off), never a Linux binary it cannot run.
+pub fn target_for(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("linux", "x86_64") => Some("x86_64-unknown-linux-musl"),
+        ("linux", "aarch64") => Some("aarch64-unknown-linux-musl"),
         _ => None,
     }
+}
+
+/// What `local_target` found no build for, as the updater's off line names it.
+pub fn local_platform() -> String {
+    format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
 }

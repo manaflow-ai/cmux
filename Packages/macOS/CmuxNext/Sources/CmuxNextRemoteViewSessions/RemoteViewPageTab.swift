@@ -34,6 +34,10 @@ public final class RemoteViewPageTab: BrowserTab {
     @ObservationIgnored public var onNavigate: ((URL) -> Void)?
     @ObservationIgnored private let session: RemoteViewPageSession?
 
+    /// A Cloud machine's desktop is a plain pane, like a chat: no address bar row over it
+    /// (https://github.com/manaflow-ai/cmux/issues/66910). Other remote view tabs keep theirs.
+    public var hidesToolbar: Bool { record?.cloudDesktop == true }
+
     /// `decision` is `RemoteViewTabPolicy`'s answer for the record at `url`; `cloudTransport`
     /// reaches a Cloud machine's desktop over the app's Cloud tunnel; `loginKeychain` is the app's one
     /// guard of the Keychain UI switch (a VNC sign-in).
@@ -89,6 +93,23 @@ public final class RemoteViewPageTab: BrowserTab {
 
     /// The tab's session, when it streams.
     public var debugSession: RemoteViewPageSession? { session }
+
+    /// Whether the tab shows a remote desktop session (not a Connect prompt or an unavailable notice).
+    public var streams: Bool { session != nil }
+
+    /// Sets the session's quality preset (`remote.setQuality`); false when the tab streams no session.
+    @discardableResult
+    public func selectQuality(_ preset: RemoteQualityPreset) -> Bool {
+        guard let session else { return false }
+        session.selectQuality(preset)
+        return true
+    }
+
+    /// What a row of the session toolbar's Quality menu runs (the App routes it to `remote.setQuality`).
+    public var onPickQuality: ((RemoteQualityPreset) -> Void)? {
+        get { session?.pickQuality }
+        set { session?.pickQuality = newValue }
+    }
 
     public func load(_ url: URL) {
         if RemoteViewTabRecord.matches(url) { return }

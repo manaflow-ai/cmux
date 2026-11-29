@@ -127,6 +127,13 @@ pub(super) fn arm(hub: &Arc<crate::hub::Hub>, deadline: Instant, hard_exit: bool
     armed
 }
 
+/// [`exit`] for a stop the runtime never began (`term_backstop.rs`): the same hard exit, the
+/// same last writes, from a thread with no runtime.
+#[cfg(unix)]
+pub(super) fn exit_now(hub: &Weak<crate::hub::Hub>) -> ! {
+    exit(hub)
+}
+
 /// Ends the process now, with the status `run`'s return would have given it: an intended stop
 /// stays one for whoever started the daemon. First the agents that are this daemon's own
 /// children (nothing else would end them), then, within [`LAST_WORDS`], this daemon's end and pid
@@ -180,37 +187,5 @@ fn end_process(status: i32) -> ! {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_stop_still_running_is_overdue_at_the_hard_point() {
-        let returned = Returned::default();
-        let hard = Instant::now() + Duration::from_millis(60);
-        assert!(returned.overdue(hard));
-        assert!(Instant::now() >= hard, "it returned before the hard point");
-    }
-
-    #[test]
-    fn a_stop_that_returns_is_never_overdue() {
-        let returned = Arc::new(Returned::default());
-        drop(Armed(Some(returned.clone())));
-        let passed = Instant::now().checked_sub(Duration::from_millis(1)).unwrap();
-        assert!(!returned.overdue(passed));
-    }
-
-    /// The return wakes the wait: the watchdog's thread ends at once, not at its hard point.
-    #[test]
-    fn the_return_wakes_the_wait() {
-        let returned = Returned::default();
-        let began = Instant::now();
-        let overdue = std::thread::scope(|scope| {
-            let waiting = scope.spawn(|| returned.overdue(began + Duration::from_secs(60)));
-            std::thread::sleep(Duration::from_millis(50));
-            returned.set();
-            waiting.join().unwrap()
-        });
-        assert!(!overdue);
-        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
-    }
-}
+#[path = "stop_watchdog_tests.rs"]
+mod tests;

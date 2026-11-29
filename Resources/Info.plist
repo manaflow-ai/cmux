@@ -265,6 +265,8 @@
 	<string>A program running within cmux would like to access your photo library.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>A program running within cmux would like to access your system's audio.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>cmux records your screen when a web page in its browser shares your screen, such as a video call.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>A program running within cmux would like to use speech recognition.</string>
 	<key>NSMotionUsageDescription</key>
@@ -495,7 +497,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>SUAutomaticallyUpdate</key>
-	<false/>
+	<true/>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>

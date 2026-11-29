@@ -56,7 +56,16 @@ impl Hub {
             .peer(peer)
             .filter(|p| p.generation == generation)
             .is_some_and(|p| p.link().next_retry_at.is_some());
-        if outage_starts || parked {
+        if (outage_starts || parked) && self.shutting_down() {
+            // The shutdown stopped every peer at once (`begin_shutdown`), so each link drops
+            // here together. One durable write per drop held a NIGHTLY handover's dark socket
+            // for its whole agents budget with forty peers ("agents did not stop within 1s").
+            // Marked dirty instead: the loop's last flush writes them all at once, and the
+            // shutdown waits for that flush.
+            if let Some(p) = self.peer(peer).filter(|p| p.generation == generation) {
+                p.cache_dirty_seq.fetch_add(1, Ordering::SeqCst);
+            }
+        } else if outage_starts || parked {
             self.save_peer_cache(peer, generation, true);
         }
     }
@@ -156,7 +165,7 @@ impl Hub {
                     continue;
                 }
                 () = cache_wait => {
-                    let dirty: Vec<_> = self.peers.lock().unwrap_or_else(|e| e.into_inner())
+                    let dirty: Vec<_> = self.peers.load()
                         .values()
                         .filter(|p| p.cache_is_dirty())
                         .map(|p| (p.name.clone(), p.generation))
@@ -166,7 +175,7 @@ impl Hub {
                     }
                     // A save that runs now, failed, or was put off again leaves its peer dirty:
                     // one more round then. Nothing dirty: no timer until the next kick.
-                    let still = self.peers.lock().unwrap_or_else(|e| e.into_inner())
+                    let still = self.peers.load()
                         .values()
                         .any(|p| p.cache_is_dirty());
                     cache_due = still
@@ -190,14 +199,31 @@ impl Hub {
         }
         let dirty: Vec<_> = self
             .peers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .load()
             .values()
             .filter(|p| p.cache_is_dirty())
             .map(|p| (p.name.clone(), p.generation))
             .collect();
-        for (peer, generation) in dirty {
-            self.save_peer_cache(&peer, generation, true);
+        // Each peer's last save on its own blocking thread, all at once: every save is a few
+        // durable commits, and one after another on this task they cost the shutdown one commit
+        // round per peer. Each peer's writer lock still orders its own saves.
+        let started = std::time::Instant::now();
+        let count = dirty.len();
+        let saves: Vec<_> = dirty
+            .into_iter()
+            .map(|(peer, generation)| {
+                let hub = self.clone();
+                tokio::task::spawn_blocking(move || hub.save_peer_cache(&peer, generation, true))
+            })
+            .collect();
+        for save in saves {
+            let _ = save.await;
+        }
+        if count > 0 {
+            tracing::info!(
+                "saved the last-known sessions of {count} peers in {:?}",
+                started.elapsed()
+            );
         }
         self.peer_notices_finished.store(true, Ordering::Release);
         self.peer_notices_done.notify_waiters();
@@ -210,13 +236,18 @@ impl Hub {
         grace: Arc<Grace>,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) {
+        // A queued notice that could not join a run of changed rows: applied next, alone.
+        let mut pending: Option<Work> = None;
         loop {
             if *stop.borrow() {
                 break;
             }
-            let work = tokio::select! {
-                work = rx.recv() => work,
-                _ = stop.changed() => break,
+            let work = match pending.take() {
+                Some(work) => Some(work),
+                None => tokio::select! {
+                    work = rx.recv() => work,
+                    _ = stop.changed() => break,
+                },
             };
             let Some(work) = work else { break };
             // A strong hub only while one item is applied: between items a shard holds none, as
@@ -231,13 +262,27 @@ impl Hub {
             };
             let started = Instant::now();
             let queued = rx.len() as u64;
-            let label = notice.label();
             if let Some(bytes) = notice.list_bytes() {
                 crate::gauges::peer_lists().taken(bytes);
             }
             let Some(current) = this.peer(&peer).filter(|p| p.generation == generation) else {
                 continue;
             };
+            let notice = match notice {
+                PeerNotice::WaitingList(number) => {
+                    let Some(rows) = current.take_waiting_list(number) else {
+                        continue;
+                    };
+                    PeerNotice::Sessions(rows)
+                }
+                other => other,
+            };
+            if matches!(notice, PeerNotice::SessionsPatch { .. })
+                && current.list_baseline_missing.load(Ordering::SeqCst)
+            {
+                continue;
+            }
+            let label = notice.label();
             let settles = matches!(
                 notice,
                 PeerNotice::Connected | PeerNotice::Disconnected(_) | PeerNotice::Restarting
@@ -295,9 +340,76 @@ impl Hub {
                     if matches!(notice, PeerNotice::Connected) {
                         this.restore_peer_journals(&peer, generation);
                     }
-                    this.apply_peer_notice(&peer, generation, notice);
-                    if warms {
-                        this.warm_peer_copies(&peer);
+                    let run_of = this.batchable_change(&peer, &notice).map(str::to_owned);
+                    if let Some(mux) = run_of {
+                        // Changed rows queued behind this one join it under one taking of the
+                        // rows writer lock (`peers/changes.rs`), in the order they came; the
+                        // first that cannot join goes next, alone. A session's change joins a
+                        // run that has one of its session only when both fold into one row
+                        // (`Hub::change_folds`, `apply_session_changes`).
+                        let folds = |n: &PeerNotice| match n {
+                            PeerNotice::SessionChanged { kind, .. } => Hub::change_folds(kind),
+                            _ => false,
+                        };
+                        let mut seen: HashMap<(String, String), (u64, bool)> =
+                            HashMap::from([((peer.clone(), mux), (generation, folds(&notice)))]);
+                        let mut run = vec![(peer.clone(), generation, notice)];
+                        let mut labels = Vec::new();
+                        while run.len() < super::peers::CHANGES_PER_HOLD {
+                            let Ok(next) = rx.try_recv() else { break };
+                            let joins = |p: &String, g: u64, n: &PeerNotice| {
+                                let current = this.peer(p).filter(|c| c.generation == g)?;
+                                let mux = this.batchable_change(p, n)?;
+                                let joins = match seen.get(&(p.clone(), mux.to_owned())) {
+                                    None => true,
+                                    Some(&(was, folded)) => was == g && folded && folds(n),
+                                };
+                                joins.then(|| (current, mux.to_owned()))
+                            };
+                            let joined = match &next {
+                                Work::Notice(p, g, n) => joins(p, *g, n),
+                                Work::Expire(..) => None,
+                            };
+                            match (next, joined) {
+                                (Work::Notice(p, g, n), Some((current, mux))) => {
+                                    {
+                                        let mut state = grace.lock();
+                                        let key = (p.clone(), g);
+                                        state.drops.remove(&key);
+                                        state.firing.remove(&key);
+                                    }
+                                    current.outage_ended.store(false, Ordering::SeqCst);
+                                    labels.push(n.label());
+                                    seen.insert((p.clone(), mux), (g, folds(&n)));
+                                    run.push((p, g, n));
+                                }
+                                (other, _) => {
+                                    pending = Some(other);
+                                    break;
+                                }
+                            }
+                        }
+                        let mut warm = vec![peer.clone()];
+                        for change in this.apply_session_changes(run) {
+                            if !warm.iter().any(|p| p == change.peer()) {
+                                warm.push(change.peer().to_owned());
+                            }
+                            this.session_change_announce(change);
+                        }
+                        for p in &warm {
+                            this.warm_peer_copies(p);
+                        }
+                        // Each joined notice counted as applied, at the run's time.
+                        let micros =
+                            u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                        for label in labels {
+                            crate::gauges::peer_notices().applied(label, micros, queued);
+                        }
+                    } else {
+                        this.apply_peer_notice(&peer, generation, notice);
+                        if warms {
+                            this.warm_peer_copies(&peer);
+                        }
                     }
                 }
             }

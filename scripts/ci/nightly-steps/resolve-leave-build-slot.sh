@@ -10,7 +10,7 @@
 # next pass (the finished build's tick, or the 5-minute cron) promotes the newest buildable commit and this run
 # leaves. Run 43558081148 of a22a4eb1 waited 23 min behind another build, started at 05:06 with 20 newer commits on
 # feat-cmux-next and failed; its retry 43560964857 built a22a4eb1 again: 60.9 min from landing to the feed.
-# With nothing promoted in YIELD_MINUTES the run builds its own commit, as before. A fresh push run never waits.
+# With nothing promoted at the one read the run builds its own commit at once (no poll loop). A fresh push run never waits.
 # A push run's wait is the time before its first job was queued (from this attempt's start: run_started_at) plus
 # each started job's own queue time (created_at to started_at; a job is created when its needs end): its own decide
 # and resolve steps are not waiting. Counted from creation to this step, run 44893172356 of 89a0aaea (2026-11-21) read 6 min (1.4 min
@@ -66,12 +66,21 @@ minutes_since() { python3 -c 'import datetime as d,sys; print(int((d.datetime.no
 minutes_between() { python3 -c 'import datetime as d,sys; t=lambda v: d.datetime.fromisoformat(v.replace("Z","+00:00")); print(int((t(sys.argv[2])-t(sys.argv[1])).total_seconds()//60))' "$1" "$2" 2>/dev/null; }
 stale=""
 if [[ -n "${IN_SLOT:-}" ]]; then
-  # The wait at the slot: since this run's resolve job ended (nightly-next-one queued then). A retry's age was
-  # already counted before the slot; here only the slot wait counts, so a run admitted at once builds at once.
-  if ended="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
-      --jq '.jobs[] | select(.name == "resolve-nightly-cmux-tui-client") | .completed_at' 2>/dev/null)" \
-    && waited="$(minutes_since "$ended")" && (( waited >= ${YIELD_STALE_MINUTES:-5} )); then
-    stale="a run that waited $waited min at nightly-next-one's push slot"
+  # The wait at the slot: from this run's resolve job's end (nightly-next-one queued then) to nightly-next-one's
+  # start (the group admitted it and a runner took it). A retry's age was already counted before the slot; here only
+  # the slot wait counts, so a run admitted at once builds at once. Not up to now: the job's own runner set-up and
+  # checkout are not a wait behind another build. Retry 46215755555 of b9665b95 (2026-11-29) was admitted at once at
+  # 02:33:47 on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" at 02:44 and left the free
+  # Mac; with its own retry counted as building, main's tick promoted nothing and no build started until 02:55.
+  # With no start time in the answer (an older reading), it counts to now as before.
+  if slot="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
+      --jq '[(.jobs[] | select(.name == "resolve-nightly-cmux-tui-client") | .completed_at), (.jobs[] | select(.name == "nightly-next-one" and .started_at != null) | .started_at)] | join(" ")' 2>/dev/null)"; then
+    read -r ended admitted _ <<<"$slot" || true
+    waited=""
+    if [[ -n "${admitted:-}" ]]; then waited="$(minutes_between "$ended" "$admitted" || true)"; else waited="$(minutes_since "${ended:-}" || true)"; fi
+    if [[ "$waited" =~ ^-?[0-9]+$ ]] && (( waited >= ${YIELD_STALE_MINUTES:-5} )); then
+      stale="a run that waited $waited min at nightly-next-one's push slot"
+    fi
   fi
 elif [[ -n "${LOOP_RETRY:-}" ]]; then
   stale="a loop retry of $TIP_SHA"
@@ -152,12 +161,11 @@ if [[ -n "${IN_SLOT:-}" ]]; then
   echo "superseded=false" >> "$GITHUB_OUTPUT"
   exit 0
 fi
-echo "$stale, and feat-cmux-next is at $tip: waiting up to ${YIELD_MINUTES:-6} min for the tick to promote the newest buildable commit"
-deadline=$(( $(date -u +%s) + ${YIELD_MINUTES:-6} * 60 ))
-while (( $(date -u +%s) < deadline )); do
-  current="$(poll_head)"
-  moved "$current" && leave "$current"
-  sleep "${YIELD_POLL_SECONDS:-15}"
-done
-echo "nothing newer was promoted in ${YIELD_MINUTES:-6} min; building $TIP_SHA"
+# One read, no wait (Leo: "no slot handoff waits"): a stale run used to poll here up to 6 min for the tick to promote
+# a newer commit (run 45562645699 sat 6.2 min and built its own commit). Now it leaves only when nightly-next has
+# already moved; otherwise it builds at once. The newer push's own run still builds the head and publishes after it.
+echo "$stale, and feat-cmux-next is at $tip: one read of nightly-next, no wait"
+current="$(poll_head)"
+moved "$current" && leave "$current"
+echo "nightly-next has not moved past $TIP_SHA; building it"
 echo "superseded=false" >> "$GITHUB_OUTPUT"

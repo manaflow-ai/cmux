@@ -143,6 +143,10 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
   const cwd = path.join(scratch, "work", "uploader");
   const binDir = path.join(scratch, "bin");
   for (const dir of [home, userHome, cwd, binDir]) mkdirSync(dir, { recursive: true });
+  // acpmux refuses a state directory another account may write (config.rs validate_private_state_dir), and a
+  // mkdir under a umask of 002 (the cmux-linux runners) leaves it 775: the base web-browser leg failed so on
+  // 2026-11-29 (run 46219264227). Make it owner-only whatever the umask, as acpmux itself would.
+  chmodSync(home, 0o700);
   writeFileSync(path.join(cwd, "README.md"), "# uploader\n");
   const python = Bun.which("python3");
   if (!python) throw new Error("python3 is needed for acpmux's stand-in agents");
@@ -174,7 +178,11 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
   let daemon: ReturnType<typeof Bun.spawn> | undefined;
   let logText = "";
   const env: Record<string, string> = {
-    PATH: [path.dirname(python), "/usr/bin", "/bin"].join(":"),
+    // The stand-ins first: acpmux finds `codex` and `claude` on PATH for more than the profiles'
+    // argv (the live model list runs `codex` by name, hub/live_models.rs). A machine's real Codex
+    // beside python3 (/usr/local/bin on the Linux runners) otherwise listed its own models, so
+    // GPT-6.1 Sol was gone from the picker and its chip read "Sign in to Codex".
+    PATH: [binDir, path.dirname(python), "/usr/bin", "/bin"].join(":"),
     HOME: userHome,
     TMPDIR: os.tmpdir(),
     ACPMUX_HOME: home,
@@ -210,7 +218,10 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
         for await (const chunk of stream) logText += decoder.decode(chunk);
       })();
     }
-    const deadline = Date.now() + 30_000;
+    // A loaded CI runner starts acpmux slowly: on cmux#55911's web-browser (run 45569957948) the restarted
+    // daemon logged its first line 15 s after its spawn and opened its socket at 24 s, past a 30 s bound.
+    // The tests' own timeout is 360 s; a daemon that never listens still fails here, with its log.
+    const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
       if (daemon.exitCode !== null) throw new Error(`acpmux exited ${daemon.exitCode}:\n${logText}`);
       const open = await fetch(`http://127.0.0.1:${daemonPort}/`).then(

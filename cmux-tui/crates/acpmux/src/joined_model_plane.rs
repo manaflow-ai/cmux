@@ -34,6 +34,14 @@ pub(crate) const HEADER: &str = "x-cmux-inference-authorization";
 /// Codex's provider id for the hub's gateway route.
 pub(crate) const CODEX_PROVIDER: &str = "cmux_hub";
 
+/// Whether a launch `env` reaches its model through the hub with this machine's credential: a
+/// value carries [`CREDENTIAL_NAME`]'s placeholder, which only the egress proxy fills. Such an
+/// agent's refused sign-in is the route's, never the person's (`turn_retry.rs`).
+pub(crate) fn routes(env: &BTreeMap<String, String>) -> bool {
+    let held = placeholder(CREDENTIAL_NAME);
+    env.values().any(|v| v.contains(&held))
+}
+
 /// The hub this machine joined, as the model plane uses it: an `https://` origin with a DNS host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Join {
@@ -103,6 +111,18 @@ use team claude` records on a cmux Cloud machine), or sign in to Claude here."
     )
 }
 
+/// The launch error of a remote-origin Claude launch (a peer's `acpmux new --machine`, a remote
+/// device) on a joined machine with no sign-in of its own. The hub's route needs this daemon's
+/// loopback egress proxy, which a remote chain's sandbox never reaches, so a team choice does
+/// not help it: the fixes are a launch that starts here or a sign-in here.
+pub(crate) fn remote_no_sign_in() -> String {
+    "This machine is joined to your team, but a Claude session started from another machine \
+cannot use your team's model route here (its sandbox reaches no local proxy) and this machine \
+has no Claude sign-in of its own. Start the session on this machine (`acpmux new` run here, not \
+`--machine` from a peer), or sign in to Claude here."
+        .to_owned()
+}
+
 /// The launch error of a launch that chose the team's route (`CMUX_<AGENT>_AUTH=team` or the
 /// recorded choice `team`) on a joined machine whose route declined it, with `why`, the gate's
 /// own text.
@@ -127,6 +147,31 @@ pub(crate) fn secret_now() -> Option<Secret> {
     let join = Join::of(&record.hub_origin)?;
     let value = Zeroizing::new(crate::cli::cloud_join::read_join_credential(join.origin()).ok()?);
     secret(&join, value)
+}
+
+/// This machine's join as `cmux github` asks the hub with it (`cmux_host::github_cli_joined`):
+/// [`now`]'s rules, with the credential kept for that one ask. None when not joined or the join
+/// is unusable (revoked, copied from another box, another hub's, malformed).
+#[cfg(unix)]
+pub fn github_machine() -> Option<cmux_host::github_cli_joined::JoinedMachine> {
+    let record = crate::machine_record::load().ok()??;
+    let join = Join::of(&record.hub_origin)?;
+    let credential =
+        Zeroizing::new(crate::cli::cloud_join::read_join_credential(join.origin()).ok()?);
+    Some(cmux_host::github_cli_joined::JoinedMachine {
+        hub_origin: join.origin().to_owned(),
+        credential,
+    })
+}
+
+/// Installs [`github_machine`] as this process's join reader for `cmux github` and the GitHub
+/// MCP bridge: with no Cloud agent socket, a joined machine asks its hub.
+#[cfg(unix)]
+pub fn install_github_source() {
+    cmux_host::github_cli_joined::set_joined_source(github_machine);
+    // A machine added from a Mac: its agent sessions ask the Mac through this daemon.
+    #[cfg(unix)]
+    cmux_host::github_cli_lane::set_lane_source(crate::github_lane_mint::ask);
 }
 
 /// Whether the launch opted in: `env_name` (`CMUX_CLAUDE_AUTH`, `CMUX_CODEX_AUTH`) pins `own` or

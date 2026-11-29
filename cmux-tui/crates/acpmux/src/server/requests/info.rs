@@ -19,9 +19,8 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         return rows(hub, conn, params).await;
     }
     let s = hub.resolve_told(session_key(params)?, conn.origin == Origin::Local)?;
-    // Never waited for: the next read has it (`hub/usage_view.rs`).
-    let later = hub.clone();
-    tokio::spawn(async move { later.refresh_usage_stats().await });
+    // Never waited for: the next read has it (`hub/usage_view.rs`), one pass behind at a time.
+    hub.revalidate_usage();
     // After a restart the chat logs are read after the ready line; until
     // then the queue, the turn and the status are the session list's. Info
     // waits for this chat's (#22916; read now if the background pass has not
@@ -44,6 +43,20 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         obj.insert("logsLoading".into(), json!(!hub.session_log_loaded(&s)));
         obj.insert("transferBlocked".into(), json!(s.transfer_blocked()));
         obj.insert("ownershipEpoch".into(), json!(s.ownership_epoch()));
+        // A move of the chat under way, as its client reports it, and what a move copies
+        // (`hub/transfer_live.rs`).
+        obj.insert("moveProgress".into(), hub.move_progress(&s.id));
+        // A move whose target has not said whether it took the chat (`transfer_watch.rs`).
+        obj.insert("moveUndecided".into(), hub.move_undecided(&s));
+        obj.insert("historyBytes".into(), json!(hub.history_bytes(&s.id)));
+        // Its harness's CPU class now and the time it spent demoted (`hub/cpu_pressure.rs`).
+        obj.insert("cpuClass".into(), hub.cpu_class_info(&s));
+        // Whether it takes no turn now (`hub/session_hold.rs`), and the fleet hold behind it.
+        let held = hub.session_held(&s);
+        obj.insert("held".into(), json!(held));
+        if held && let Some(fleet) = hub.fleet_hold_shown() {
+            obj.insert("fleetHold".into(), fleet);
+        }
     }
     // The session env reaches the unix socket only: no summary or
     // event carries it, so a key added to the allowlist later never
@@ -55,6 +68,14 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         // The cmux workspace the chat was recorded for (`workspace_purge.rs`), so the
         // daemon's phone relay can keep an incognito workspace's chats off a phone.
         obj.insert("workspaceId".into(), json!(s.meta().workspace_id));
+        // The recorded env names a move asks its target about, with the preset that adds env
+        // there (`session_manifest::env_to_ask`): names only, and only with the manifest on.
+        let m = s.meta();
+        let names =
+            crate::session_manifest::env_to_ask(m.manifest.as_ref(), &m.cwd, &m.session_env);
+        if !names.is_empty() {
+            obj.insert("manifestEnv".into(), json!({"names": names, "preset": m.preset}));
+        }
     }
     // One message carries it whole, its largest fields trimmed if need be: a detail refused
     // as too large is refused again on every read (`hub/reply_fit.rs`).
@@ -105,10 +126,9 @@ async fn rows(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcE
         Some(Value::Bool(tools)) => *tools,
         Some(_) => return Err(RpcError::invalid_params("withTools must be a boolean")),
     };
-    // One usage read for the request, as `_acpmux/sessions {usage: true}` waits for it.
+    // One usage read for the request, as `_acpmux/sessions {usage: true}` makes it.
     if params.get("usage") == Some(&Value::Bool(true)) {
-        let read = hub.refresh_usage_stats();
-        let _ = tokio::time::timeout(crate::hub::USAGE_READ_WAIT, read).await;
+        hub.read_usage_for_list().await;
     }
     rows_reply(&keys, hub.rows_by_key(&keys, tools), ROWS_REPLY_BYTES)
 }
