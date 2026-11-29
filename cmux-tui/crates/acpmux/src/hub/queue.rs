@@ -461,11 +461,7 @@ impl Hub {
                     })?;
                     let mut accepted = json!({"sessionId": session.id, "promptId": p.prompt_id, "turnId": turn_id, "queued": true, "state": "queued", "position": position});
                     if awaiting_owner {
-                        accepted.set("awaitingOwner", json!(true));
-                        // The chat runs on its owner's own sign-in (`author::on_owner_login`).
-                        if crate::author::owner_login(p.provenance) {
-                            accepted.set("ownerLogin", json!(crate::author::OWNER_LOGIN_HINT));
-                        }
+                        crate::author::mark_awaiting(&mut accepted, p.provenance);
                     }
                     accept(accepted);
                     // A small model reads each of the person's prompts that holds or joins a

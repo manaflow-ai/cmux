@@ -236,3 +236,23 @@ fn a_forwarded_owner_login_hold_is_kept_and_a_bad_one_refused() {
     let refused = author(&with(json!({"id": "user_42", "name": "Bo", "hold": "later"})));
     assert!(refused.is_err());
 }
+
+#[test]
+fn a_held_prompt_names_its_owner_login_hold_on_the_answer_and_to_a_peer() {
+    let mut forwarded = serde_json::Map::new();
+    mark_forward_hold(&mut forwarded, Some(true));
+    assert_eq!(Value::Object(forwarded), json!({"approval": "owner", "hold": OWNER_LOGIN}));
+    let mut guest = serde_json::Map::new();
+    mark_forward_hold(&mut guest, Some(false));
+    assert_eq!(Value::Object(guest), json!({"approval": "owner"}));
+    assert_eq!(forward_hold(false, &json!({})).unwrap(), (None, false));
+    let held = json!({"kind": "person_message", "from": "user_42", "fromName": "Bo",
+        "approval": "owner", "hold": OWNER_LOGIN});
+    let mut accepted = json!({"queued": true});
+    mark_awaiting(&mut accepted, Some(&held));
+    assert_eq!(accepted["awaitingOwner"], true);
+    assert_eq!(accepted["ownerLogin"], OWNER_LOGIN_HINT);
+    let mut plain = json!({"queued": true});
+    mark_awaiting(&mut plain, None);
+    assert_eq!(plain, json!({"queued": true, "awaitingOwner": true}));
+}

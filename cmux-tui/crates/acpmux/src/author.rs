@@ -126,6 +126,37 @@ pub fn of_person_prompt(params: &Value) -> Result<Option<Author>, RpcError> {
     Ok(on_owner_login(of_prompt(params)?, crate::fork_place::enabled))
 }
 
+/// How a prompt forwarded to a peer is held: `None` when it is not a person's prompt that waits
+/// for the owner, else `Some(owner_login)` ([`on_owner_login`], read with this machine's
+/// `cloud.autoCloud`). `server/peer_forward.rs` names the hold to the peer ([`mark_forward_hold`]).
+/// The second value is whether it is held at all.
+pub fn forward_hold(prompt: bool, params: &Value) -> Result<(Option<bool>, bool), RpcError> {
+    if !prompt {
+        return Ok((None, false));
+    }
+    let author = on_owner_login(author(params)?, crate::fork_place::enabled);
+    let hold = author.filter(|a| a.awaits_owner).map(|a| a.owner_login);
+    Ok((hold, hold.is_some()))
+}
+
+/// Names a held prompt's hold on the forwarded author: `approval: "owner"`, and
+/// `hold: "owner_login"` when the chat runs on its owner's own sign-in.
+pub fn mark_forward_hold(author: &mut serde_json::Map<String, Value>, hold: Option<bool>) {
+    author.insert("approval".into(), json!(APPROVAL_OWNER));
+    if hold == Some(true) {
+        author.insert("hold".into(), json!(OWNER_LOGIN));
+    }
+}
+
+/// Marks a queued prompt's answer as waiting for the owner, with [`OWNER_LOGIN_HINT`] when it
+/// waits because the chat runs on its owner's own sign-in (`hub/queue.rs`).
+pub fn mark_awaiting(accepted: &mut Value, provenance: Option<&Value>) {
+    accepted.set("awaitingOwner", json!(true));
+    if owner_login(provenance) {
+        accepted.set("ownerLogin", json!(OWNER_LOGIN_HINT));
+    }
+}
+
 /// Whether this version of the prompt needs approval, including after restore or a queue edit.
 /// Guest records without a Drive grant (including records from older builds) stay held.
 pub fn awaits_owner(provenance: Option<&Value>) -> bool {
