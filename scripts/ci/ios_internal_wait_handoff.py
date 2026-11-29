@@ -23,7 +23,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with -I: the script's folder is not on the path
+import deadline_http  # noqa: E402
 
 ARCHIVE_JOB = "Archive (unsigned, no secrets)"
 ARCHIVE_HANDOFF_STEP = "Hand the archive to the signer"
@@ -48,8 +52,10 @@ def fetch_jobs(api: str, repo: str, run_id: str, token: str) -> list[dict]:
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.load(resp).get("jobs", [])
+    status, body, _headers = deadline_http.request(req, 20, max_bytes=8 << 20)
+    if status != 200:
+        raise ValueError(f"jobs list answered HTTP {status}")
+    return json.loads(body).get("jobs", [])
 
 
 def _job(jobs: list[dict], name: str) -> dict | None:
@@ -104,7 +110,7 @@ def wait(fetch: Fetch, *, deadline_s: float, clock: Callable[[], float] = time.m
         try:
             jobs = fetch()
             errors = 0
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as err:
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, deadline_http.BrokenAnswer) as err:
             errors += 1
             log(f"jobs list failed ({errors}): {err}")
             jobs = None
@@ -136,12 +142,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--deadline-minutes", type=float, default=85.0)
     args = p.parse_args(argv)
     env = os.environ
-    missing = [k for k in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GH_TOKEN") if not env.get(k)]
+    missing = [k for k in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_TOKEN") if not env.get(k)]
     if missing:
         print(f"::error::missing {', '.join(missing)}", file=sys.stderr)
         return 1
     api = env.get("GITHUB_API_URL", "https://api.github.com")
-    fetch = lambda: fetch_jobs(api, env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"], env["GH_TOKEN"])  # noqa: E731
+    token = os.environ["GITHUB_TOKEN"]
+    fetch = lambda: fetch_jobs(api, env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"], token)  # noqa: E731
     return wait(fetch, deadline_s=args.deadline_minutes * 60, log=lambda m: print(m, flush=True))
 
 

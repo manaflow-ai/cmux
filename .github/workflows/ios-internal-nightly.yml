@@ -548,7 +548,7 @@ jobs:
       - name: Wait for the archive
         timeout-minutes: 90
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 -I scripts/ci/ios_internal_wait_handoff.py --deadline-minutes 88
 
       - name: Download the archive
