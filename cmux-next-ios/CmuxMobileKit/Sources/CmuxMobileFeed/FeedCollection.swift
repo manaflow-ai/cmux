@@ -795,16 +795,19 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     // MARK: Row state
 
     /// `keepsTop`: the person toggled this row (Show more, Show less, a quote, a code block): its top
-    /// stays where it is on screen and only what is below it moves.
-    private func mutateState(_ id: String, animated: Bool = true, keepsTop: Bool = false, _ change: (inout FeedRowState) -> Void) {
+    /// stays where it is on screen and only what is below it moves. `then`: see ``refreshRows``.
+    private func mutateState(_ id: String, animated: Bool = true, keepsTop: Bool = false, _ change: (inout FeedRowState) -> Void,
+                             then: (() -> Void)? = nil) {
         var state = states[id] ?? FeedRowState()
         change(&state)
         states[id] = state
-        refreshRows([id], animated: animated, keepingTopOf: keepsTop ? id : nil)
+        refreshRows([id], animated: animated, keepingTopOf: keepsTop ? id : nil, then: then)
     }
 
-    /// Lays out `ids` again at once (a row's own state changed) and reconfigures them.
-    private func refreshRows(_ ids: [String], animated: Bool, keepingTopOf kept: String? = nil) {
+    /// Lays out `ids` again at once (a row's own state changed) and reconfigures them. `then` runs once
+    /// the table's update has ended: its end puts back the offset the update began with, so a move of
+    /// the list made before then is undone (a reply field shown above the keyboard went back under it).
+    private func refreshRows(_ ids: [String], animated: Bool, keepingTopOf kept: String? = nil, then: (() -> Void)? = nil) {
         guard let dataSource, let collectionView else { return }
         let present = ids.filter { shownKeys[$0] != nil && items[$0] != nil }
         guard !present.isEmpty else { return }
@@ -835,7 +838,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let animate = animated && !UIAccessibility.isReduceMotionEnabled
         let resize = {
             dataSource.apply(snapshot, animatingDifferences: animate)
-            collectionView.performBatchUpdates(nil)
+            collectionView.performBatchUpdates(nil) { _ in then?() }
             if let anchor { self.restore(anchor) }
             self.continueJumpToTop()
         }
@@ -1264,18 +1267,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     func rowToggleReply(_ id: String) {
         let opening = !(states[id]?.replying ?? false)
-        mutateState(id) { $0.replying = opening }
         // No scroll before the keyboard rises: a scroll to the row's bottom here moved the row down
         // to where the keyboard then covered the field. The keyboard's frame says whether the field
-        // needs a move at all (keyboardWillChangeFrame), and the list makes it with the keyboard.
+        // needs a move at all (keyboardWillChangeFrame), and the list makes it with the keyboard. Once
+        // the row's update ends, the field is shown again if the keyboard is up: that end puts back the
+        // offset the update began with, and a keyboard already up (another row's reply) posts no frame.
+        mutateState(id) { $0.replying = opening } then: { [weak self] in
+            guard opening, let self else { return }
+            self.withKeyboardAnimation { self.revealReply(id) }
+        }
         replyToReveal = opening ? id : nil
         guard opening else { return }
         cell(id)?.focusComposer()
-        // A keyboard already up (another row's reply) may post no new frame: show this field now.
-        if let list = collectionView, keyboardTop(list) != nil {
-            replyToReveal = nil
-            withKeyboardAnimation { self.revealReply(id) }
-        }
     }
 
     func rowReplyDraft(_ id: String, _ text: String) {
@@ -1286,15 +1289,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         states[id] = state
         // Only a new line count changes the row; otherwise the field grows nothing.
         guard let item = items[id], let before, let old = layouts.cached(before) else {
-            refreshRows([id], animated: false)
-            return revealReply(id)
+            return refreshRows([id], animated: false) { [weak self] in self?.revealReply(id) }
         }
         let layout = makeLayout(key(for: item))
         layouts.store(layout, for: layout.key)
         if abs(layout.height - old.height) > 0.25 || (layout.composer?.height != old.composer?.height) {
-            refreshRows([id], animated: false)
             // A new line grew the field: it stays above the keyboard.
-            revealReply(id)
+            refreshRows([id], animated: false) { [weak self] in self?.revealReply(id) }
         } else {
             shownKeys[id] = layout.key
             shownHeights[id] = layout.height
