@@ -241,6 +241,8 @@ class Copies(unittest.TestCase):
                 left = [line.strip() for line in own.splitlines() if SUCCESS_TEST.search(line)]
                 self.assertEqual(left, [], "a step on the rule still compares a result with success itself: give the "
                                            "rule every result (and the jobs that may skip) instead")
+        # A reusable-workflow call has no steps: its `with:` is what reads the results.
+        listed |= {(w, j) for w, j, _ in summary_jobs() if (w, j) in NOT_MERGE_GATES}
         self.assertEqual(listed, set(NOT_MERGE_GATES), "a NOT_MERGE_GATES entry that no longer exists")
         self.assertEqual(marked, set(MARKER_STEPS), "a MARKER_STEPS entry that no longer exists")
 
