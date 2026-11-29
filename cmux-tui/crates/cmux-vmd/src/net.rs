@@ -345,6 +345,18 @@ pub async fn reset_quotas() -> Result<()> {
     nft(&format!("reset quotas table inet {TABLE}\n"), None).await
 }
 
+/// Reset every slot's egress quota once an hour, for as long as the host runs.
+pub async fn reset_quotas_hourly() {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+    tick.tick().await;
+    loop {
+        tick.tick().await;
+        if let Err(e) = reset_quotas().await {
+            eprintln!("cmux-vmd: hourly egress quota reset failed: {e:#}");
+        }
+    }
+}
+
 /// Connection attempts a slot's guest made since its limits were last applied.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AbuseCounters {

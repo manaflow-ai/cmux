@@ -16,6 +16,7 @@ pub mod ownhost;
 pub mod proto;
 pub mod provider;
 pub mod server;
+pub mod sys;
 pub mod vsock;
 
 /// Sets `key` on a JSON object; a non-object is left as it is. `value[key] = ..` would panic on one.

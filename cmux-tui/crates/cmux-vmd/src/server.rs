@@ -146,7 +146,8 @@ async fn host_capacity(State(st): State<AppState>) -> ApiResult {
 }
 
 async fn abuse(State(st): State<AppState>) -> ApiResult {
-    Ok(Json(json!({"flags": st.host.abuse_flags()})).into_response())
+    let _ = st;
+    Ok(Json(json!({"flags": crate::abuse::current_flags()})).into_response())
 }
 
 #[derive(Deserialize)]

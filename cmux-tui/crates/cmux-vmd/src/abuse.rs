@@ -14,11 +14,14 @@
 //! appear, so a fleet health source can raise a NOW row for each. An operator decides what to do.
 
 use std::collections::{BTreeMap, HashMap};
-use std::time::Duration;
+use std::sync::{Mutex, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
-use crate::net::AbuseCounters;
+use crate::host::{Host, RunState};
+use crate::net::{self, AbuseCounters};
 
 /// Time between samples.
 pub const SAMPLE: Duration = Duration::from_secs(60);
@@ -166,7 +169,75 @@ impl Detector {
     }
 }
 
-/// User plus system CPU time of `pid`, in clock ticks, from `/proc/<pid>/stat`.
+/// The flags that hold now, as of the last sample (one detector per daemon).
+static FLAGS: Mutex<Vec<Flag>> = Mutex::new(Vec::new());
+
+/// Abuse flags that hold now; reported only, nothing is stopped.
+pub fn current_flags() -> Vec<Flag> {
+    FLAGS.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// The detector loop: one sample every [`SAMPLE`] until the host is gone.
+pub(crate) async fn run(host: Weak<Host>) {
+    let mut detector = Detector::default();
+    let mut tick = tokio::time::interval(SAMPLE);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last = Instant::now();
+    loop {
+        tick.tick().await;
+        let Some(host) = host.upgrade() else { return };
+        let elapsed = last.elapsed();
+        last = Instant::now();
+        sample_host(&host, &mut detector, elapsed).await;
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// CPU of every running machine plus its slot's abuse counters. New flags are logged; all flags
+/// that hold are written to `<root>/abuse.json`.
+async fn sample_host(host: &Host, detector: &mut Detector, elapsed: Duration) {
+    let counters = match net::read_counters().await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("cmux-vmd: abuse counters unreadable: {e:#}");
+            return;
+        }
+    };
+    let readings: HashMap<String, Reading> = host
+        .list()
+        .into_iter()
+        .filter(|m| m.state == RunState::Running && m.pid != 0)
+        .filter_map(|m| {
+            let cpu_ticks = proc_cpu_ticks(m.pid)?;
+            let counters = counters.get(&m.slot).copied().unwrap_or_default();
+            Some((m.id, Reading { slot: m.slot, vcpus: m.vcpus, cpu_ticks, counters }))
+        })
+        .collect();
+    let now = now_ms();
+    for f in detector.sample(&readings, TICKS_PER_SEC, elapsed, now) {
+        eprintln!("cmux-vmd: abuse flag {:?} on {}: {}", f.kind, f.machine, f.detail);
+    }
+    let flags = detector.flags();
+    *FLAGS.lock().unwrap_or_else(|p| p.into_inner()) = flags.clone();
+    let root = &host.config().root;
+    let (path, tmp) = (root.join("abuse.json"), root.join("abuse.json.tmp"));
+    let write = async {
+        let body = json!({"updated_unix_ms": now, "flags": flags});
+        tokio::fs::write(&tmp, serde_json::to_vec_pretty(&body)?).await?;
+        tokio::fs::rename(&tmp, &path).await?;
+        anyhow::Ok(())
+    };
+    if let Err(e) = write.await {
+        eprintln!("cmux-vmd: writing {} failed: {e:#}", path.display());
+    }
+}
+
+/// User plus system CPU time of `pid`, in clock ticks, from `/proc/<pid>/stat`. Only ever called
+/// with a Firecracker pid this daemon started and holds (`MachineMeta::pid`), never to find or
+/// identify a process.
 pub fn proc_cpu_ticks(pid: u32) -> Option<u64> {
     parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
