@@ -128,9 +128,11 @@ WALK_TIMEOUT_MS = 8000
 MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)(?: = "([^"]*)")?(?: \(([^)]*)\))?')
 
 
-def markdown_nodes(markdown: str, window_id) -> list:
+def markdown_nodes(markdown: str, window_id, snapshot_id=None) -> list:
     """The rows of a tree_markdown answer: role, the quoted and parenthesised text as label, and the row's [N] as
-    its element_index where CuaDriver gave one (what its click takes)."""
+    its element_index where CuaDriver gave one, plus "SNAPSHOT:N" as its element_token when the answer named its
+    snapshot: drivers that answer only markdown take element_token and refuse element_index (step 0ad27be5,
+    11-29: "click: unknown argument element_index", so the right-click on Mango never happened)."""
     found = []
     for line in markdown.splitlines():
         match = MARKDOWN_ROW.match(line)
@@ -141,6 +143,8 @@ def markdown_nodes(markdown: str, window_id) -> list:
                 "_window": window_id, "_markdown": True}
         if match.group(1) is not None:
             node["element_index"] = int(match.group(1))
+            if snapshot_id:
+                node["element_token"] = f"{snapshot_id}:{match.group(1)}"
         found.append(node)
     return found
 
@@ -177,7 +181,7 @@ def ax_elements(pid: int) -> list:
             markdown = state.get("tree_markdown") if isinstance(state, dict) else None
             if isinstance(markdown, str):
                 seen = {(str(e.get("role")), e.get("element_index")) for e in found[before:]}
-                found += [n for n in markdown_nodes(markdown, window["window_id"])
+                found += [n for n in markdown_nodes(markdown, window["window_id"], state.get("snapshot_id"))
                           if "element_index" not in n or (n["role"], n["element_index"]) not in seen]
     if not found:
         AX_EMPTY_RAW[:] = raw
@@ -196,16 +200,45 @@ def labels(element: dict) -> str:
                                                          "identifier")).lower()
 
 
+ACCEPTED_ARGS = re.compile(r"accepted: ([\w, ]+)")
+
+
+def refused(reply) -> str | None:
+    """The driver's refusal text, whether it came as {"error": ...} or {"status": "refused", "refusal": {...}}."""
+    if not isinstance(reply, dict):
+        return None
+    if reply.get("status") == "refused":
+        return str((reply.get("refusal") or {}).get("message") or reply.get("refusal") or "refused")
+    return str(reply["error"]) if reply.get("error") else None
+
+
 def press(pid: int, element: dict, button: str = "left") -> dict:
-    if "element_token" in element or "element_index" in element:
-        token = ({"element_token": element["element_token"]} if "element_token" in element
-                 else {"element_index": element["element_index"]})
+    """Click ELEMENT by its token, then its index, then the index as a token; a refusal names the arguments the
+    driver accepts, so a key it does not take is skipped. Falls back to the frame's middle (desktop scope)."""
+    candidates = []
+    if "element_token" in element:
+        candidates.append({"element_token": element["element_token"]})
+    if "element_index" in element:
+        candidates += [{"element_index": element["element_index"]}, {"element_token": str(element["element_index"])}]
+    accepted, tried = None, []
+    for token in candidates:
+        if accepted is not None and not set(token) <= accepted:
+            continue
         args = {"pid": pid, "window_id": element["_window"], **token}
         if button != "left":
             args["button"] = button
-        return lkr.cua("click", args)
+        reply = lkr.cua("click", args)
+        why = refused(reply)
+        if not why:
+            return reply
+        tried.append(f"{next(iter(token))}: {why[-160:]}")
+        listed = ACCEPTED_ARGS.search(why)
+        if listed:
+            accepted = {k.strip() for k in listed.group(1).split(",") if k.strip()}
     f = frame_of(element)
     if not f:
+        if candidates:
+            return {"error": "refused: " + " | ".join(tried)[-400:], "role": element.get("role")}
         return {"error": "not clickable: no index, token or frame", "role": element.get("role")}
     return lkr.cua("click", {"x": f["x"] + f["w"] / 2, "y": f["y"] + f["h"] / 2, "scope": "desktop",
                              **({"button": button} if button != "left" else {})})
