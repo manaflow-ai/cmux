@@ -16,7 +16,10 @@ extension DeviceHub {
             func add() -> Bool {
                 guard let host = next.next() else { return false }
                 group.addTask {
-                    do { return (host, .success(try await client.permissions(host: host))) } catch { return (host, .failure(error)) }
+                    // One local, returned once (swiftlang/swift#92698 drops a tuple's first element at -O).
+                    let result: Result<[HubPermission], any Error>
+                    do { result = .success(try await client.permissions(host: host)) } catch { result = .failure(error) }
+                    return (host, result)
                 }
                 return true
             }
