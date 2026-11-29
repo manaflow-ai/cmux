@@ -26,7 +26,7 @@ import Testing
         let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"pin-menu","workspace_key":"pin-menu-home"}"#.utf8))
         let bridge = SidebarBridge(services: services, state: WindowState(record: record))
         let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, kind: .pty, cwd: nil)])])
-        let workspace = WorkspaceSnapshot(id: 1, key: nil, resourceID: resource, name: "same-view-probe", screens: [screen], pinned: false)
+        let workspace = WorkspaceSnapshot(id: 1, key: nil, resourceID: ResourceID(rawValue: resource), name: "same-view-probe", screens: [screen], pinned: false)
         services.machines.local.store.apply(snapshot: DaemonTree(registryID: session, workspaces: [workspace]))
         let item = LayoutItem(id: LayoutItemID("itm_pin"), ref: .workspace("\(session):\(resource)"))
         let section = drawnPinned ? SidebarLayoutDocument.pinnedSection(items: [item])
