@@ -860,6 +860,9 @@ jobs:
   # with it on a landing head, and left `cmux/ios-fast` pending at the head (cmux#57010, run 45957942340).
   # !cancelled(): in a called workflow the implicit success() also reads the caller's needs, and pr-router.yml's
   # pipeline needs fast-gates, which skips on a landing head (cmux#57755, router run 45952045688).
+  # vars.CI_IOS_FAST_AT_LAND=1 (unset: as before; read by pr-router.yml's route, which passes ios_fast_skip): a later
+  # push of a ready-to-land pull request skips this, and only the `labeled` event adding ready-to-land or full-ci runs
+  # it, as CI_PR_LINUX_AT_LAND does for linux (pr_router.py ios_fast_at_land).
   ios-fast-runner:
     name: ios fast verdict runner
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-ios-fast-unset-switch.md
