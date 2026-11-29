@@ -232,21 +232,7 @@ jobs:
           [[ -n "$CONTROLLER" ]] || { echo "no CMUX_FLEET_CONTROLLER variable"; exit 1; }
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client"
-          # python3, not curl: the swift container has no curl, so a curl here failed every run (exit 127)
-          # and every listed suite built here, one after another, 24-37 min against the limit.
-          python3 - "$client" "$CONTROLLER" <<'PY'
-          import hashlib, json, sys, urllib.request
-          from pathlib import Path
-          root, controller = Path(sys.argv[1]), sys.argv[2]
-          (root / "manifest.json").write_bytes(urllib.request.urlopen(f"{controller}/v1/client/manifest", timeout=30).read())
-          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
-              if "/" in name or name.startswith("."):
-                  raise SystemExit(f"bad client file name {name!r}")
-              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
-              if hashlib.sha256(data).hexdigest() != digest:
-                  raise SystemExit(f"{name}: sha256 mismatch")
-              (root / name).write_bytes(data)
-          PY
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
           grep -q -- "'--kinds'" "$client/ci-client.py" || { echo "the controller's client has no --kinds yet"; exit 1; }
           echo "client=$client" >> "$GITHUB_OUTPUT"
 
@@ -375,7 +361,7 @@ jobs:
         with:
           name: linux-fallback-${{ matrix.group }}
           path: linux-failed-${{ matrix.group }}.tsv
-          retention-days: 7
+          retention-days: 1
 
       - name: Save .build
         if: success() && steps.handoff.outputs.handed != '1' && steps.fleet-suites.outcome != 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.build_cache.outputs.cache-hit != 'true'
@@ -438,12 +424,22 @@ jobs:
   # package green here and red on Linux is a Linux-specific failure: logged, and the run stays green. Red
   # here too is a real failure, and this job fails the run. A fork's run never gets here (fallback-plan
   # runs only in manaflow-ai and a fork pull request hands nothing over); its hosted branches only say so.
+  #
+  # Fleet step (Leo, 2026-11-29: a single-label runner must never take over a whole Mac; RFD 0030: a runner is a slot
+  # that routes steps to machines granted by capacity): the job runs on cmux-linux and sends each handed row to the
+  # build-fleet controller as one `cmux-ci run --kinds mac` step (scripts/ci/swift-mac-fallback-rerun.sh at this
+  # commit), which the controller places on a mini whose capacity ledger fits the light class, beside that mini's
+  # other work. The runner only waits; no Mac's GitHub runner is taken. CI_SWIFT_MAC_FALLBACK_STEP=0 (or no
+  # CMUX_FLEET_CONTROLLER) sends the job back to a Mac runner of the owned pool, which runs the rows itself.
   mac-fallback:
     name: Swift packages Mac fallback
     needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || vars.CI_SWIFT_MAC_FALLBACK_STEP != '0' && vars.CMUX_FLEET_CONTROLLER != '' && 'cmux-linux' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15 }}
     timeout-minutes: 40
+    env:
+      # Restates runs-on's fleet branch for the steps.
+      VIA_STEP: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && vars.CI_SWIFT_MAC_FALLBACK_STEP != '0' && vars.CMUX_FLEET_CONTROLLER != '' && '1' || '0' }}
     defaults:
       run:
         shell: bash
@@ -451,12 +447,73 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          sparse-checkout: ${{ env.VIA_STEP == '1' && 'scripts/ci' || '' }}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: linux-fallback-*
           path: handed
           merge-multiple: true
+
+      - name: Rerun the Linux failures on a fleet Mac
+        if: env.VIA_STEP == '1'
+        env:
+          CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          CMUX_CI_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -uo pipefail
+          client="$RUNNER_TEMP/fleet-client"
+          mkdir -p "$client" "$RUNNER_TEMP/mac-rows"
+          python3 - "$client" "$CONTROLLER" <<'PY'
+          import hashlib, json, sys, urllib.request
+          from pathlib import Path
+          root, controller = Path(sys.argv[1]), sys.argv[2]
+          (root / "manifest.json").write_bytes(urllib.request.urlopen(f"{controller}/v1/client/manifest", timeout=30).read())
+          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
+              if "/" in name or name.startswith("."):
+                  raise SystemExit(f"bad client file name {name!r}")
+              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+              if hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit(f"{name}: sha256 mismatch")
+              (root / name).write_bytes(data)
+          PY
+          row() {
+            local n="$1" kind="$2" package="$3" extra="$4" rc=0
+            python3 "$client/ci-client.py" run --class light --kinds mac \
+              --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" --arg="$extra" \
+              --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
+              --timeout 2100 --queue-timeout 1800 > "$RUNNER_TEMP/mac-rows/$n.log" 2>&1 || rc=$?
+            printf '%s\t%s\t%s\n' "$rc" "$kind" "$package" > "$RUNNER_TEMP/mac-rows/$n.exit"
+          }
+          n=0
+          while IFS=$'\t' read -r kind package extra; do
+            [ -n "$package" ] || continue
+            n=$((n + 1))
+            row "$n" "$kind" "$package" "$extra" &
+          done < <(cat handed/*.tsv)
+          wait
+          status=0
+          echo "| Package | Linux | Mac |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          for i in $(seq 1 "$n"); do
+            IFS=$'\t' read -r rc kind package < "$RUNNER_TEMP/mac-rows/$i.exit"
+            echo "::group::$package ($kind): exit $rc"
+            cat "$RUNNER_TEMP/mac-rows/$i.log"
+            echo "::endgroup::"
+            if [ "$rc" = 0 ]; then
+              echo "::warning title=linux-fallback::$package passed on the Mac after failing on Linux: a Linux-specific failure to fix"
+              echo "| \`$package\` | failed | passed (Linux-specific) |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error title=$package::failed on Linux and on a fleet Mac (exit $rc; the log above names the worker)"
+              echo "| \`$package\` | failed | failed |" >> "$GITHUB_STEP_SUMMARY"
+              status=1
+            fi
+          done
+          exit "$status"
+
+      # The runner path (CI_SWIFT_MAC_FALLBACK_STEP=0): this Mac runs every row itself.
       - name: Select Xcode
+        if: env.VIA_STEP != '1'
         run: ./scripts/select-ci-xcode.sh
 
       # CmuxMobileKit's binary target, Frameworks/CmuxMobileLinkFFI.xcframework, is gitignored; Linux strips it
@@ -464,6 +521,7 @@ jobs:
       # a binary artifact" (run 45819272661). It comes from cmux-next-ios-kit.yml's caches (same keys), else is built.
       - name: CmuxMobileLinkFFI.xcframework key
         id: xcf-key
+        if: env.VIA_STEP != '1'
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -477,7 +535,7 @@ jobs:
           echo "fleet_key=cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}" >> "$GITHUB_OUTPUT"
       - name: Restore CmuxMobileLinkFFI.xcframework
         id: xcf-restore
-        if: ${{ steps.xcf-key.outputs.key != '' }}
+        if: ${{ env.VIA_STEP != '1' && steps.xcf-key.outputs.key != '' }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -485,7 +543,7 @@ jobs:
           key: ${{ steps.xcf-key.outputs.key }}
       - name: Restore the fleet-built CmuxMobileLinkFFI.xcframework
         id: xcf-fleet-restore
-        if: ${{ steps.xcf-key.outputs.fleet_key != '' && steps.xcf-restore.outputs.cache-hit != 'true' }}
+        if: ${{ env.VIA_STEP != '1' && steps.xcf-key.outputs.fleet_key != '' && steps.xcf-restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -496,7 +554,7 @@ jobs:
       # own, which the seed's cmux-linux save never reaches, so the GitHub-store restore above misses there.
       - name: Restore the fleet-built CmuxMobileLinkFFI.xcframework from R2
         id: xcf-r2-restore
-        if: ${{ steps.xcf-key.outputs.fleet_key != '' && steps.xcf-restore.outputs.cache-hit != 'true' && steps.xcf-fleet-restore.outputs.cache-hit != 'true' }}
+        if: ${{ env.VIA_STEP != '1' && steps.xcf-key.outputs.fleet_key != '' && steps.xcf-restore.outputs.cache-hit != 'true' && steps.xcf-fleet-restore.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: ./.github/actions/cache-restore
         env:
@@ -507,15 +565,16 @@ jobs:
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           key: ${{ steps.xcf-key.outputs.fleet_key }}
       - name: Set up pinned Rust
-        if: ${{ steps.xcf-key.outputs.needed == '1' && steps.xcf-restore.outputs.cache-hit != 'true' && steps.xcf-fleet-restore.outputs.cache-hit != 'true' && steps.xcf-r2-restore.outputs.cache-hit != 'true' }}
+        if: ${{ env.VIA_STEP != '1' && steps.xcf-key.outputs.needed == '1' && steps.xcf-restore.outputs.cache-hit != 'true' && steps.xcf-fleet-restore.outputs.cache-hit != 'true' && steps.xcf-r2-restore.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Build CmuxMobileLinkFFI.xcframework
-        if: ${{ steps.xcf-key.outputs.needed == '1' && steps.xcf-restore.outputs.cache-hit != 'true' && steps.xcf-fleet-restore.outputs.cache-hit != 'true' && steps.xcf-r2-restore.outputs.cache-hit != 'true' }}
+        if: ${{ env.VIA_STEP != '1' && steps.xcf-key.outputs.needed == '1' && steps.xcf-restore.outputs.cache-hit != 'true' && steps.xcf-fleet-restore.outputs.cache-hit != 'true' && steps.xcf-r2-restore.outputs.cache-hit != 'true' }}
         env:
           JOBS: "8"
         run: bash cmux-next-ios/rust/scripts/build-xcframework.sh
 
       - name: Rerun the Linux failures on the Mac
+        if: env.VIA_STEP != '1'
         run: |
           set -uo pipefail
           status=0

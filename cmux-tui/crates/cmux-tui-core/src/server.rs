@@ -141,6 +141,7 @@ mod agent_cli_job;
 mod agent_inventory;
 #[cfg(unix)]
 mod agent_session_attach;
+#[cfg(unix)]
 pub(crate) use agent_session_attach::ENDPOINT_HARNESS_CAPABILITIES;
 #[cfg(unix)]
 mod machine_chats;
@@ -184,7 +185,6 @@ pub(crate) use input_qos::current_thread_qos as current_input_thread_qos;
 pub(crate) use input_qos::raise_this_thread as raise_input_thread_qos;
 mod line_connection;
 mod line_value;
-pub(crate) mod tree_reply_flight;
 pub(crate) mod tree_reply_text;
 use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
@@ -634,6 +634,9 @@ pub const WORKSPACE_CREATED_BY_CAPABILITY: &str = "workspace-created-by-v1";
 /// `room.create`, `tab.create_terminal` and `tab.create_browser` take it too: a space shows it as
 /// `created_by`, a tab and a workspace as `extra.created_by` (state/created_by.rs).
 pub const CREATED_BY_DETAIL_CAPABILITY: &str = "created-by-detail-v1";
+/// `tab.create_browser` takes `after`: a tab of the target pane the new tab goes right after
+/// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
+pub const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-v1";
 /// `terminal.screen.read` takes `unwrap` (soft wraps joined into logical
 /// lines) and `lines` (the last N lines of scrollback and screen), and
 /// `terminal.copy` takes `unwrap`.
