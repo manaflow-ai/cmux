@@ -207,25 +207,6 @@ pub const WAKE_DEBOUNCE_MS: u64 = 2_000;
 pub const WARM_HOLD_MS: u64 = 5 * 60 * 1000;
 /// A notice the chat refused is tried again no sooner than this.
 pub const REFUSED_RETRY_MS: u64 = 30_000;
-/// The longest wait between tries of notices refused in a row ([`refused_retry_at`]).
-pub const REFUSED_RETRY_MAX_MS: u64 = 60 * 60 * 1000;
-
-/// When a refused notice may be tried again: 0 when none was refused since one went in or a turn
-/// started or ended, else [`REFUSED_RETRY_MS`] after the refusal, doubled for each notice refused
-/// in a row before it, up to [`REFUSED_RETRY_MAX_MS`]. A chat whose agent cannot start (its
-/// program gone, `agent process closed (claude): Failed to find executable /usr/local/bin/claude`
-/// on fs-agent-lane-23, 2026-11-29) fails every notice's turn before its prompt is written: at a
-/// flat 30 s it took a new failed turn twice a minute, 1,066 turns in all, each a wake of its
-/// host and a row in every listing. Doubled, a day of it is about 30 tries, and the first notice
-/// that goes in ends the backoff.
-pub(super) fn refused_retry_at(inbox: &Inbox) -> u64 {
-    if inbox.refused_at == 0 {
-        return 0;
-    }
-    let doublings = inbox.refusals.saturating_sub(1).min(16);
-    let wait = REFUSED_RETRY_MS.saturating_mul(1 << doublings).min(REFUSED_RETRY_MAX_MS);
-    inbox.refused_at.saturating_add(wait)
-}
 /// How long a message that wakes no one waits in an idle chat, or FYIs alone wait for a running
 /// turn, before a notice brings them anyway.
 /// The minimum interval between turns started solely to carry FYIs. Keeping the
@@ -374,8 +355,7 @@ pub struct Inbox {
     pub(super) timer: Option<tokio::task::AbortHandle>,
     /// Unix ms the chat last refused a notice; 0 since one went in or a turn started or ended.
     pub(super) refused_at: u64,
-    /// Notices refused in a row, none going in between ([`refused_retry_at`] doubles its wait
-    /// for each); 0 once one goes in.
+    /// Notices refused in a row (`refused_retry_at`).
     pub(super) refusals: u32,
     /// The notices whose prompt was written to the agent and whose task has not finished: they
     /// went in, whatever their turn's end.
@@ -1788,18 +1768,6 @@ impl Hub {
         self.append(session, "mux", "inbox_answered", msg);
     }
 
-    /// Ends notice `notice_id`, carrying `ids`, as one refused before its prompt was written.
-    #[cfg(test)]
-    pub(super) fn inbox_notice_refused(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        notice_id: &str,
-        ids: &[String],
-    ) {
-        let refused = Err(RpcError::invalid_params("steer refused"));
-        self.notice_done(session, notice_id, ids, refused);
-    }
-
     /// A turn started (`run_prompt_joined`): a refusal before it no longer holds the next try
     /// back, and its wake timer is done.
     pub(super) fn inbox_turn_started(self: &Arc<Self>, session: &Arc<Session>) {
@@ -1866,8 +1834,8 @@ impl Hub {
         self.append(session, "mux", "inbox_returned", msg);
     }
 
-    /// A turn ended (`finish_turn`, `fail_unstarted_turn`): a refusal during a turn whose agent
-    /// got its prompt no longer holds the next try back.
+    /// A turn ended (`finish_turn`, `fail_unstarted_turn`): a refusal during it no longer holds
+    /// the next try back.
     /// `turn_id` and `turn` name the turn that ended; `started`: its agent got its prompt.
     pub(super) fn inbox_turn_ended(
         self: &Arc<Self>,
@@ -1876,8 +1844,7 @@ impl Hub {
         turn: u64,
         started: bool,
     ) {
-        // A turn whose agent never got its prompt (it could not start) lifts no refusal: its
-        // notice's backoff stands (`refused_retry_at`), else a dead agent is tried every review.
+        // Not when its agent never got its prompt (`refused_retry_at`).
         if started {
             session.inbox().refused_at = 0;
         }

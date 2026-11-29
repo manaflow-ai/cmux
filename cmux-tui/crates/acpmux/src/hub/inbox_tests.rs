@@ -2434,15 +2434,15 @@ mod cold_restart;
 #[test]
 fn notices_refused_in_a_row_back_off_to_an_hour() {
     let mut inbox = Inbox::default();
-    assert_eq!(super::refused_retry_at(&inbox), 0, "nothing refused: no wait");
+    assert_eq!(admit::refused_retry_at(&inbox), 0, "nothing refused: no wait");
     inbox.refused_at = 1_000;
     let mut waits = Vec::new();
     for refusals in 1..=10 {
         inbox.refusals = refusals;
-        waits.push(super::refused_retry_at(&inbox) - 1_000);
+        waits.push(admit::refused_retry_at(&inbox) - 1_000);
     }
     assert_eq!(&waits[..4], &[30_000, 60_000, 120_000, 240_000]);
-    assert_eq!(waits[9], super::REFUSED_RETRY_MAX_MS, "{waits:?}");
+    assert_eq!(waits[9], admit::REFUSED_RETRY_MAX_MS, "{waits:?}");
     inbox.refusals = u32::MAX;
-    assert_eq!(super::refused_retry_at(&inbox), 1_000 + super::REFUSED_RETRY_MAX_MS);
+    assert_eq!(admit::refused_retry_at(&inbox), 1_000 + admit::REFUSED_RETRY_MAX_MS);
 }
