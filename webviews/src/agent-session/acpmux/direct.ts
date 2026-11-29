@@ -2123,6 +2123,10 @@ export class AcpmuxDirectClient {
   /// The newest chunk seq each reply row took (`agent_message_chunk`): a chunk at or below it is in
   /// the row already, so folding it again (a refold that kept the row, a repair) adds nothing.
   private replyChunkSeq = new Map<string, number>();
+  /// The reply rows the pane itself ended at a step of the agent's or a line between (`endAssistantSegment`: a
+  /// thought, a call, a steer the agent read, a hook's notice): a later chunk under the same stamped segment starts
+  /// below. Any other row of a stamped reply is that reply's whole row (`stampedContinuation`).
+  private cutReplyRows = new Set<string>();
   private streamingActivity?: string;
   /// When each compaction row last heard "still compacting": a running note within
   /// COMPACTION_REPEAT_WINDOW of it is the same compaction, even after the next turn's start or a
@@ -3598,6 +3602,7 @@ export class AcpmuxDirectClient {
     this.personCut = false;
     this.pausedReply = undefined;
     this.replyChunkSeq.clear();
+    this.cutReplyRows.clear();
     this.streamingActivity = undefined;
     this.optimisticPromptRows.clear();
     this.promptRowKeys.clear();
@@ -8593,6 +8598,7 @@ export class AcpmuxDirectClient {
       for (const rowId of gone) {
         this.toolRowScopes.delete(rowId);
         this.replyChunkSeq.delete(rowId);
+        this.cutReplyRows.delete(rowId);
         this.supersededRowIds.delete(rowId);
         this.runChangeRows.delete(rowId);
         this.compactionHeardAt.delete(rowId);
@@ -9595,8 +9601,15 @@ export class AcpmuxDirectClient {
     this.personCut = false;
     this.pausedReply = undefined;
     // The rows refolded take their chunks again; a row kept above the cut keeps its mark.
-    if (frozenBefore === undefined) this.replyChunkSeq.clear();
-    else for (const [row, seq] of this.replyChunkSeq) if (seq >= frozenBefore) this.replyChunkSeq.delete(row);
+    if (frozenBefore === undefined) {
+      this.replyChunkSeq.clear();
+      this.cutReplyRows.clear();
+    } else
+      for (const [row, seq] of this.replyChunkSeq)
+        if (seq >= frozenBefore) {
+          this.replyChunkSeq.delete(row);
+          this.cutReplyRows.delete(row);
+        }
     this.streamingActivity = undefined;
     if (frozenBefore === undefined) {
       this.supersededMessageIds.clear();
@@ -11555,6 +11568,21 @@ export class AcpmuxDirectClient {
         this.streamingAssistant = undefined;
         this.streamingAssistantMessageId = undefined;
       }
+      // A chunk of a reply whose stamped row the pane let go of at no cut of its own goes on in that row. The pane
+      // lost the reply's place, not the reply: a refold that began inside it, a background turn's end, a record
+      // that came late. Each was a second row from that chunk on, `assistant-<seq>`, and one list item or table
+      // row drew as two blocks, the rest of the line a paragraph under it (Leo, 2026-11-29: "the fuck happened here
+      // the formatting fucking broke"). acpmux ends a reply's segment wherever it cuts the reply (hub/stream.rs
+      // `cuts_reply`), so one segment and one message is one reply: its text is whole in one row.
+      const continued =
+        !this.streamingAssistant && stamped !== undefined
+          ? this.stampedContinuation(`assistant-${stamped}`, messageId, event.seq)
+          : undefined;
+      if (continued !== undefined) {
+        this.streamingAssistant = continued;
+        this.streamingAssistantMessageId = messageId;
+        this.assistantCut = false;
+      }
       const sameMessage = Boolean(
         this.streamingAssistant &&
         (!messageId || !this.streamingAssistantMessageId || this.streamingAssistantMessageId === messageId),
@@ -12360,7 +12388,7 @@ export class AcpmuxDirectClient {
     const row = this.streamingAssistant;
     const messageId = this.streamingAssistantMessageId;
     const paused = this.pausedReply;
-    this.endAssistantSegment();
+    this.endAssistantSegment(false);
     if (row && messageId) this.pausedReply = { row, messageId };
     else this.pausedReply = paused;
   }
@@ -12385,11 +12413,30 @@ export class AcpmuxDirectClient {
     this.rows.set(id!, { ...row, version: row.version + 1, modelCalls: [...(row.modelCalls ?? []), call] });
   }
 
-  private endAssistantSegment(): void {
+  /// The row a chunk at `seq` of a stamped reply goes on in when no row streams (`reduceEvent`): the reply's own row,
+  /// `row`, when it holds only older chunks of the same message and the pane never ended it itself
+  /// (`cutReplyRows`). None while an older page folds: its chunks come before the held row's, which
+  /// `joinStampedReplies` orders.
+  private stampedContinuation(row: string, messageId: string | undefined, seq: number): string | undefined {
+    if (this.foldingBelow !== undefined || this.cutReplyRows.has(row)) return undefined;
+    const held = this.rows.get(row);
+    if (held?.kind !== "assistant") return undefined;
+    const taken = this.replyChunkSeq.get(row);
+    if (taken === undefined || taken >= seq) return undefined;
+    if (messageId !== undefined) {
+      const rows = this.messageRows.get(messageId);
+      if (rows?.at(-1) !== row) return undefined;
+    }
+    return row;
+  }
+
+  /// `cut`: the pane ends the row at something of its own (`cutReplyRows`); a pause (`pauseAssistantSegment`) is none.
+  private endAssistantSegment(cut = true): void {
     this.assistantCut = false;
     this.personCut = false;
     this.pausedReply = undefined;
     if (!this.streamingAssistant) return;
+    if (cut) this.cutReplyRows.add(this.streamingAssistant);
     const row = this.rows.get(this.streamingAssistant);
     if (row) this.rows.set(row.id, { ...row, version: row.version + 1, streaming: false });
     this.streamingAssistant = undefined;
@@ -18675,6 +18722,7 @@ export class AcpmuxDirectClient {
       this.rows.mergeChanges(from, into, this.rows.orderOf(from));
       this.rows.delete(from);
       this.replyChunkSeq.delete(from);
+      this.cutReplyRows.delete(from);
       if (this.lastReplyRow === from) this.lastReplyRow = into;
       for (const [messageId, rowIds] of this.messageRows)
         if (rowIds.includes(from)) {
