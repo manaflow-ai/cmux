@@ -6504,6 +6504,9 @@ GUARD_WORKFLOWS = {
                                       "request's red is its",
         "tooling-tests-base-red": "decides whether tooling-tests skips while the base is red (base_red_skip.py); "
                                   "it checks nothing itself",
+        # #66021: a base push saves tooling-tests' verdict to the Actions cache for pull requests' decide.
+        "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
+                                 "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
         # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
         "full-carry": "decides which tier a labelled base merge reruns (head_tier.py), continue-on-error; it "
