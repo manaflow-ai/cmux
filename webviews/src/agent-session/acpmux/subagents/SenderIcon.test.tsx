@@ -149,17 +149,17 @@ test("the badge is about half the slot and its ring is cut at its own corner", (
   expect(badgeCut(12, "top-left")).toBe("radial-gradient(circle at 1.5px 1.5px, transparent 4.5px, #000 5px)");
 });
 
-test("a subagent of the chat's own family shows its family's mark while a badge tells it apart", () => {
+test("a subagent of the chat's own family shows its family's mark, with a badge or without", () => {
   expect(foreignHarness("claude", "claude", "diamond")).toBe("claude");
-  expect(foreignHarness("claude", "claude", "none")).toBeUndefined();
+  expect(foreignHarness("claude", "claude", "none")).toBe("claude");
   expect(foreignHarness("codex", "claude", "none")).toBe("codex");
 });
 
 test("a harness's own subagent, which names no harness, wears its chat's mark, never the sparkle alone", () => {
   expect(foreignHarness(undefined, "claude", "diamond")).toBe("claude");
   expect(foreignHarness(undefined, "codex", "robot")).toBe("codex");
-  // Sender Badge None keeps the toned sparkle for the chat's own family, as before.
-  expect(foreignHarness(undefined, "claude", "none")).toBeUndefined();
+  // Sender Badge None draws the family's plain mark too (Leo, 2026-11-29: "simply have the claude icon").
+  expect(foreignHarness(undefined, "claude", "none")).toBe("claude");
   // No chat harness known: nothing to show but the sparkle.
   expect(foreignHarness(undefined, undefined, "diamond")).toBeUndefined();
 });
