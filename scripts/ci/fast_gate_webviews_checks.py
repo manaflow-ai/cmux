@@ -110,6 +110,7 @@ NEW_CHECK_SCRIPTS = {
     "check:status-outside-dot": "scripts/check-status-outside-dot.ts",
     "check:bundle-matrix": "../scripts/ci/web-bundle-matrix.sh",
     "check:refresh-exports": "scripts/check-refresh-exports.mjs",
+    "check:stable-ref-reads": "scripts/check-stable-ref-reads.mjs",
 }
 ADVISORY_EXCERPT = 40  # findings per check in the advisory report; the run log holds them all
 # A typecheck red only in files the app never ships (benches, tests, galleries, the dev server, scripts) says

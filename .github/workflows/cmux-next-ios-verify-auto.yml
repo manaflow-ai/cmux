@@ -233,6 +233,10 @@ jobs:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
       cancel-in-progress: true
     steps:
+      - name: Record the job's deadline
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
+        # test before it, so the job falls back to the fleet and detaches instead of being cancelled at 150 min.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 150 * 60 ))" >> "$GITHUB_ENV"'
       - name: Check the pull request
         id: resolve
         env:
