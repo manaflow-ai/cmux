@@ -529,7 +529,6 @@ pub(crate) mod unattended_presets;
 mod unread_steer;
 // What one small update costs at 100, 1,000 and 3,000 sessions (manual, `--ignored`).
 #[cfg(test)]
-#[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 mod update_repeats;
 mod usage_answer;
