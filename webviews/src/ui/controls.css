@@ -317,7 +317,7 @@
      - it lays the window's own colour at 14 % under its ink (--ui-picture-backing), the window's
        tint a little thicker where the control is and nowhere else: hardly a chip, and the primary
        ink reaches 4.5:1 over the brightest stripe;
-     - an ink it keeps (a sub-agent's tone, the composer's step) lays 40 % instead
+     - an ink it keeps (a sub-agent's tone, Skip's card) lays 40 % instead
        (--ui-picture-backing-strong).
      It is an image over the control's own fill, so a hover or pressed fill still shows under it. */
   --ui-picture-ink: var(--ds-color-fg, var(--cmux-text, CanvasText));

@@ -181,11 +181,6 @@
   --agent-muted: color-mix(in srgb, var(--agent-text) 75%, var(--cmux-text-secondary, var(--agent-text)));
   --acpmux-chip-ink: var(--agent-muted);
 }
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
-   OVER A PICTURE): a picker off the composer's glass (New Tab's) keeps the step and lays the stronger backing (Model read 3.74:1 on the busy picture's green). */
-:root[data-cmux-see-through]:not([data-reduce-transparency]) .acpmux-picker-button:not(.ui-glass *) {
-  background-image: var(--ui-picture-backing-strong);
-}
 /* All cards in the bottom stack use the input's material. Extra text washes on individual
    cards otherwise change the wallpaper's tint at every seam.
    ONE MATERIAL FAMILY (Leo 2026-11-21: "our shitty multi layer glass + web view. we need to properly
