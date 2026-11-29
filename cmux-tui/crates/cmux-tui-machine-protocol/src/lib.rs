@@ -513,7 +513,7 @@ impl EventEnvelope {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "event", content = "params", rename_all = "snake_case")]
 pub enum ProviderEvent {
     SnapshotChanged(SnapshotChangedEvent),
@@ -521,8 +521,48 @@ pub enum ProviderEvent {
     ConnectionProgress(ConnectionProgressEvent),
     Notice(ProviderNotice),
     /// An event a newer provider sends that this client doesn't know: skipped, never a parse failure.
-    #[serde(other)]
     Unknown,
+}
+
+/// `{"event": NAME, "params": ...}`; a NAME this build doesn't know reads as [`ProviderEvent::Unknown`]
+/// whatever its params (`#[serde(other)]` takes only a variant with no content).
+impl<'de> Deserialize<'de> for ProviderEvent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(tag = "event", content = "params", rename_all = "snake_case")]
+        enum Known {
+            SnapshotChanged(SnapshotChangedEvent),
+            ConnectionClosed(ConnectionClosedEvent),
+            ConnectionProgress(ConnectionProgressEvent),
+            Notice(ProviderNotice),
+        }
+        #[derive(Deserialize)]
+        struct Raw {
+            event: String,
+            #[serde(default)]
+            params: Option<serde_json::Value>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        if !matches!(
+            raw.event.as_str(),
+            "snapshot_changed" | "connection_closed" | "connection_progress" | "notice"
+        ) {
+            return Ok(Self::Unknown);
+        }
+        let mut frame = serde_json::Map::new();
+        frame.insert("event".into(), serde_json::Value::String(raw.event));
+        if let Some(params) = raw.params {
+            frame.insert("params".into(), params);
+        }
+        Ok(
+            match Known::deserialize(serde_json::Value::Object(frame)).map_err(D::Error::custom)? {
+                Known::SnapshotChanged(event) => Self::SnapshotChanged(event),
+                Known::ConnectionClosed(event) => Self::ConnectionClosed(event),
+                Known::ConnectionProgress(event) => Self::ConnectionProgress(event),
+                Known::Notice(event) => Self::Notice(event),
+            },
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
