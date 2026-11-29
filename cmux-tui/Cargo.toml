@@ -259,6 +259,16 @@ members = [
     "crates/cmux-redact",
     "crates/cmux-repro",
     "crates/cmux-rollout",
+    # The phone's Rust (RFD 0240): in this workspace, so one lockfile and one
+    # [workspace.dependencies] cover the Mac and the iPhone. The crates stay where they are
+    # and name this workspace with package.workspace; the iPhone build settings are
+    # [profile.ios-release].
+    "../cmux-next-ios/rust",
+    "../cmux-next-ios/rust/crates/cmux-mobile-api",
+    "../cmux-next-ios/rust/crates/cmux-mobile-host",
+    "../cmux-next-ios/rust/crates/cmux-mobile-link",
+    "../cmux-next-ios/rust/crates/cmux-mobile-link-ffi",
+    "../cmux-next-ios/rust/crates/cmux-region-pick",
 ]
 default-members = [
     "crates/acpmux",
