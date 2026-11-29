@@ -310,7 +310,8 @@ async fn ensure_records_a_new_trigger_chat_as_a_scripts() {
         Some(crate::store::CreatedBy {
             kind: crate::store::CreatorKind::Script,
             workspace: Some(scoped.workspace.clone()),
-            session: None,
+            launcher: Some("trigger".into()),
+            ..Default::default()
         })
     );
 }

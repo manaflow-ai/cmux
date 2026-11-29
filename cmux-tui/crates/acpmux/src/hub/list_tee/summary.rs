@@ -21,6 +21,9 @@ const EXTRA_KEYS: &[&str] = &[
     "family",
     "agentSessionId",
     "startedBy",
+    // Who launched it, and from which machine (`hub/created_by.rs`): a hub listing's remote row
+    // names its launcher fleet-wide (RFD 0220 B6's workaround ledger).
+    "createdBy",
     "createdMs",
     "preview",
     "subagentsRunning",
@@ -161,6 +164,7 @@ fn selected_extra(row: &Map<String, Value>, state: &str) -> Value {
         &["startedAt", "prompt", "notice", "activity", "stalledSince", "turnId"],
     );
     retain(values.get_mut("lastTurn"), &["status", "endedAt"]);
+    retain(values.get_mut("createdBy"), &["kind", "workspace", "session", "via", "launcher", "host"]);
     retain(values.get_mut("pullRequest"), &["number", "title", "state", "reviewReady", "checks"]);
     retain(values.get_mut("coldArchive"), &["archivedAt", "messages"]);
     retain(
@@ -456,6 +460,19 @@ mod tests {
         hub.wait_store().await;
         let session = hub.session_get("fixture").unwrap();
         (hub, session)
+    }
+
+    #[test]
+    fn a_remote_row_carries_who_launched_it_and_where() {
+        let by = serde_json::json!({
+            "kind": "script", "via": "ssh", "launcher": "lane-fanout", "host": "cherry-chi-1",
+        });
+        let row = crate::hub::PeerRow::from(serde_json::json!({
+            "sessionId": "s1", "name": "lane", "status": "idle", "updatedAt": 1, "createdBy": by,
+        }));
+        let summary = summary_from_remote("cherry-chi-1", &row).unwrap();
+        let extra: Value = serde_json::from_str(summary.extra.get()).unwrap();
+        assert_eq!(extra["createdBy"], by);
     }
 
     #[tokio::test]

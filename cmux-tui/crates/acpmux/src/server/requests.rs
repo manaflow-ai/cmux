@@ -567,7 +567,7 @@ async fn dispatch_brief(
         }));
         super::remote_guard::mark_forwarded(conn.origin, conn.auth, &original, &mut params);
         // Its session there is this caller's (a workflow's remote activity: its owning agent).
-        crate::hub::merge_mux_meta(&mut params, created_by_stamp(hub, conn, &original));
+        crate::hub::merge_mux_meta(&mut params, created_by_stamp(hub, conn, &original).await);
         // Its chat there follows this Mac's answer to cmux's tools (`cmux_tools_answer.rs`).
         let answer = crate::hub::cmux_tools_answer::here_for(
             crate::user_settings::text().as_deref(),
@@ -964,7 +964,7 @@ async fn new_on_peer(
     // `vmBoundary`, or a dedicated agent VM of this caller's own fleet registry
     // (`hub/agent_vm.rs`).
     super::lane_parent::mark_forwarded_boundary(hub, conn, params, &peer, &mut p);
-    crate::hub::merge_mux_meta(&mut p, created_by_stamp(hub, conn, params));
+    crate::hub::merge_mux_meta(&mut p, created_by_stamp(hub, conn, params).await);
     if let Some((name, digest)) = &unattended {
         hub.unattended_preset_holds(name, digest).await?;
     }
@@ -1019,7 +1019,8 @@ pub(super) fn person_start(conn: &Conn, params: &Value) -> bool {
 
 /// `_meta.acpmux` for a start this daemon forwards to a peer: who creates it, as this daemon
 /// decides it (`hub/created_by.rs`); the peer takes it from this link only.
-fn created_by_stamp(hub: &Hub, conn: &Conn, params: &Value) -> Value {
+async fn created_by_stamp(hub: &Hub, conn: &Conn, params: &Value) -> Value {
+    let launch = creator_launch(conn).await;
     let by = hub.creator_of(crate::hub::created_by::Creator {
         person: person_asks(conn),
         caller: conn.caller(),
@@ -1028,8 +1029,26 @@ fn created_by_stamp(hub: &Hub, conn: &Conn, params: &Value) -> Value {
         workspace: crate::session_env::workspace_id(mux_meta(params), &Default::default())
             .ok()
             .flatten(),
+        launch,
     });
     json!({crate::hub::created_by::FIELD: serde_json::to_value(by).unwrap_or_default()})
+}
+
+/// Who launched a create on `conn` no session proved (`sender_program::launch`): read from its
+/// unix socket peer's process chain only for a local connection that proved no caller and is not
+/// the person; nothing for any other (`hub/created_by.rs`).
+async fn creator_launch(conn: &Conn) -> crate::sender_program::Launch {
+    let pid = match conn.socket_peer {
+        crate::sender_harness::SocketPeer::Pid(pid)
+            if conn.origin == super::Origin::Local
+                && conn.caller().is_none()
+                && !person_asks(conn) =>
+        {
+            Some(pid)
+        }
+        _ => None,
+    };
+    crate::sender_program::launch_of(pid).await
 }
 
 pub(super) async fn handle_request(
@@ -2059,6 +2078,11 @@ async fn dispatch_method(
             let worktree = super::new_worktree::ensure(conn.origin, meta, &mut cwd).await?;
             let workspace_id = crate::session_env::workspace_id(meta, &env)?;
             // Who creates it (`hub/created_by.rs`), from what this connection proved.
+            let launch = if adopting {
+                Default::default()
+            } else {
+                creator_launch(conn).await
+            };
             let created_by = (!adopting).then(|| {
                 hub.creator_of(crate::hub::created_by::Creator {
                     person: person_asks(conn),
@@ -2066,6 +2090,7 @@ async fn dispatch_method(
                     control: super::remote_guard::proven_control(conn.origin, conn.auth),
                     meta,
                     workspace: workspace_id.clone(),
+                    launch,
                 })
             });
             // The owner's own daemon starts this machine's own chat, not a remote chain

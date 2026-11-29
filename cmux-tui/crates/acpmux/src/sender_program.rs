@@ -106,7 +106,7 @@ pub fn find(lookup: impl Fn(u32) -> Option<ProcArgs>, pid: u32) -> Option<Value>
         let p = lookup(at)?;
         match program_of(&p.argv) {
             Step::Found(name, path) => return found(&name, path.as_deref()),
-            Step::Stop => return None,
+            Step::Stop(_) => return None,
             Step::Up => {}
         }
         if p.ppid <= 1 || p.ppid == p.pid {
@@ -120,7 +120,8 @@ pub fn find(lookup: impl Fn(u32) -> Option<ProcArgs>, pid: u32) -> Option<Value>
 enum Step {
     Found(String, Option<String>),
     Up,
-    Stop,
+    /// A boundary ([`BOUNDARIES`], an app): its name.
+    Stop(String),
 }
 
 fn base(path: &str) -> &str {
@@ -143,7 +144,7 @@ fn program_of(argv: &[String]) -> Step {
         return Step::Up;
     }
     if BOUNDARIES.contains(&name) || name.ends_with(".app") || first.contains(".app/") {
-        return Step::Stop;
+        return Step::Stop(name.to_owned());
     }
     if !INTERPRETERS.contains(&name) && !python(name) {
         return Step::Found(name.to_owned(), first.starts_with('/').then(|| first.to_owned()));
@@ -271,6 +272,67 @@ pub async fn stamp(prompt: &mut Value, peer_pid: Option<u32>, carried: bool, unp
     let mux = meta.entry("acpmux").or_insert_with(|| json!({}));
     if let Some(mux) = mux.as_object_mut() {
         mux.insert(KEY.into(), program);
+    }
+}
+
+/// Where a login over ssh starts: a create under one came in by ssh.
+const SSH: &[&str] = &["sshd", "sshd-session", "mosh-server"];
+
+/// Who launched a create no session proved (RFD 0220 B6, `hub/created_by.rs`), from `pid`:
+/// `via` is `ssh` when an [`SSH`] boundary is above it; `launcher` is the nearest program
+/// ([`find`]'s), else the boundary it started under (`cron`, `tmux`, `claude`), never `sshd`.
+/// `lookup` reads one pid.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Launch {
+    pub via: Option<&'static str>,
+    pub launcher: Option<String>,
+}
+
+pub fn launch(lookup: impl Fn(u32) -> Option<ProcArgs>, pid: u32) -> Launch {
+    let mut out = Launch::default();
+    let mut at = pid;
+    for _ in 0..MAX_HOPS {
+        let Some(p) = lookup(at) else { break };
+        match program_of(&p.argv) {
+            Step::Found(name, path) if out.launcher.is_none() => {
+                out.launcher =
+                    found(&name, path.as_deref()).and_then(|v| Some(v["name"].as_str()?.to_owned()));
+            }
+            Step::Stop(boundary) => {
+                if SSH.contains(&boundary.as_str()) {
+                    out.via = Some("ssh");
+                } else if out.launcher.is_none() {
+                    out.launcher = found(&boundary, None)
+                        .and_then(|v| Some(v["name"].as_str()?.to_owned()));
+                }
+                break;
+            }
+            _ => {}
+        }
+        if p.ppid <= 1 || p.ppid == p.pid {
+            break;
+        }
+        at = p.ppid;
+    }
+    out
+}
+
+static LAUNCH_WALKS: Walks = Walks::new();
+
+/// [`launch`] of the unix socket peer `peer_pid`, off the async workers and remembered per pid
+/// as [`stamp`]'s walk is; nothing for a connection with no local peer.
+pub async fn launch_of(peer_pid: Option<u32>) -> Launch {
+    let Some(pid) = peer_pid else { return Launch::default() };
+    let walked = LAUNCH_WALKS
+        .get(pid, move || {
+            let l = launch(lookup, pid);
+            Some(json!({"via": l.via, "launcher": l.launcher}))
+        })
+        .await
+        .unwrap_or_default();
+    Launch {
+        via: walked.get("via").and_then(Value::as_str).filter(|v| *v == "ssh").map(|_| "ssh"),
+        launcher: walked.get("launcher").and_then(Value::as_str).map(str::to_owned),
     }
 }
 
