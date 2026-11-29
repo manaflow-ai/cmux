@@ -19,16 +19,19 @@ pub(super) struct Timed<'a> {
     more: usize,
     /// The start marks the run took itself ([`Runner::stage`]).
     pub(super) marks: crate::cli::start_stages::Marks,
-    /// The newest step, when it began and, once it did, ended: what a deadline names ([`Timed::stopped_at`]). A step
-    /// bounded by the deadline ends at it, so the newest step is the one the time ran out in.
+    /// The newest step, when it began and, once it did, ended: what a deadline names while it runs
+    /// ([`Timed::stopped_at`]).
     newest: Option<(String, Instant, Option<Instant>)>,
+    /// The longest step that ended: what a deadline names once every step ended, since the step that ate the time is
+    /// not always the last (a fresh start lists its machines again after a late `start-session`).
+    longest: Option<(String, Instant, Instant)>,
 }
 
 impl<'a> Timed<'a> {
     pub(super) fn new(inner: &'a mut dyn Runner) -> Self {
         let began = inner.now();
         let marks = crate::cli::start_stages::Marks::new(began);
-        Self { inner, began, stages: Vec::new(), more: 0, marks, newest: None }
+        Self { inner, began, stages: Vec::new(), more: 0, marks, newest: None, longest: None }
     }
 
     /// `step` starts now: said on the runner's stderr and kept until it ends.
@@ -40,15 +43,21 @@ impl<'a> Timed<'a> {
     }
 
     fn end(&mut self, to: Instant) {
-        if let Some((_, _, end)) = &mut self.newest {
-            *end = Some(to);
+        let Some((step, from, end)) = &mut self.newest else { return };
+        *end = Some(to);
+        let took = to.saturating_duration_since(*from);
+        if self.longest.as_ref().is_none_or(|(_, a, b)| took > b.saturating_duration_since(*a)) {
+            self.longest = Some((step.clone(), *from, to));
         }
     }
 
-    /// The step a deadline stopped: the newest, `{step, at_ms, running_ms}` (to its end, or to now while it runs).
+    /// The step a deadline stopped, `{step, at_ms, running_ms}`: the one still running (to now), else the longest.
     pub(super) fn stopped_at(&mut self) -> Option<Value> {
-        let (step, from, to) = self.newest.clone()?;
-        let now = to.unwrap_or_else(|| self.inner.now());
+        let (step, from, now) = match (&self.newest, &self.longest) {
+            (Some((step, from, None)), _) => (step.clone(), *from, self.inner.now()),
+            (_, Some((step, from, to))) => (step.clone(), *from, *to),
+            _ => return None,
+        };
         Some(json!({
             "step": step,
             "at_ms": from.saturating_duration_since(self.began).as_millis(),
