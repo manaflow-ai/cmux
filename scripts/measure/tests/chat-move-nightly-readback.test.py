@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """chat-move-nightly-readback.py's CLI environment and its no-chat verdict.
 
-Runs 46212427562 and 46204739404 (cmux10s-Mac-mini) failed "CMV FAIL rig: no chat started on the copy: ... no acpmux
+Runs 46212427562 and 46204739404 (a display Mac) failed "CMV FAIL rig: no chat started on the copy: ... no acpmux
 daemon at /tmp/acpmux-501/<hash>.sock": the copy's CLI ran with the step's environment and no CMUX_SOCKET_PATH, so it
 never asked the copy's app (`agent.acpmux`) which daemon its chats use. The checks: the runner's ACPMUX_HOME,
 ACPMUX_SOCKET and ACPMUX_SESSION_ID never reach the CLI; CMUX_SOCKET_PATH is the copy's control socket (given, else

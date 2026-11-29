@@ -40,7 +40,7 @@ class NoChat(Exception):
 
 
 # The step's own acpmux names (a runner's ACPMUX_HOME under _work/_temp) are never the copy's: with them the CLI
-# asked a daemon the copy never started. Run 46212427562 (cmux10s-Mac-mini): "cannot start the chat: no acpmux
+# asked a daemon the copy never started. Run 46212427562 (a display Mac): "cannot start the chat: no acpmux
 # daemon at /tmp/acpmux-501/<hash>.sock".
 FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "ACPMUX_HOME", "ACPMUX_SOCKET", "ACPMUX_SESSION_ID")
 
