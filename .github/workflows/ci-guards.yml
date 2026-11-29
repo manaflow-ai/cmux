@@ -1862,6 +1862,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_web_coalesce.py
 
+      - name: Validate registered cmux next fast tier seed coalesce
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cmux_next_fast_tier_seed_coalesce.py
+
       - name: Validate registered webviews test history
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_webviews_test_history.py
@@ -2942,6 +2946,7 @@ jobs:
           python3 tests/test_nightly_promotion_admission.py
           python3 tests/test_nightly_next_promotion_queue.py
           python3 tests/test_ci_nightly_push_throttle.py
+          python3 tests/test_ci_tui_build_first_attempt_cap.py
           python3 tests/test_ci_nightly_off_blacksmith.py
           python3 tests/test_ci_nightly_no_hosted_mac.py
           python3 tests/test_ci_runs_on_fallback.py
