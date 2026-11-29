@@ -4,8 +4,8 @@
 #   clippy-base-seed.sh inputs              the 16-hex key of the toolchain and lockfiles (after the pinned cargo is on PATH)
 #   clippy-base-seed.sh cargo-home          the CARGO_HOME the seed is built with and read under (the fleet step's)
 #   clippy-base-seed.sh restore TARGET      seed an empty TARGET from the base's build; any failure is a miss, exit 0
-#   clippy-base-seed.sh verdict DIR BASE    the newest recorded whole-workspace clippy verdict into DIR/verdict.json
-#                                           (BASE's own first); any failure is a miss, exit 0
+#   clippy-base-seed.sh verdict DIR BASE    the newest recorded whole-workspace clippy verdict at or before BASE into
+#                                           DIR/verdict.json (else the newest); any failure is a miss, exit 0
 #
 # Leo, 2026-11-21: "whatever we need to cut, we cut. whatever we can reuse, we reuse."
 #
@@ -78,14 +78,40 @@ restore() {
 # The seed's clippy step also records which members the commit it lints fails to compile
 # (cmux-tui-clippy-changed.py CMUX_CLIPPY_VERDICT_OUT), under cmux-tui-clippy-verdict-v1-<sha>. clippy-changed then
 # leaves out a member the change does not touch that this verdict has red, when every input the red rests on is the
-# same at BASE (the verdict's commit need not be BASE: the seed runs at most every two hours).
+# same at BASE (the verdict's commit need not be BASE: the seed runs at most every SEED_INTERVAL_MINUTES).
+#
+# The verdict read is the newest one at or before BASE on its first-parent line, not the newest overall: a pull
+# request's base is often an hour or two behind the tip, and the newest verdict is then from after the base's red
+# was fixed (green, so nothing is left out). 2026-11-29: 6 of 16 sampled base-red fleet steps read a verdict newer
+# than their base (bbe4f3192df2: base b10258ae7f72 at 01:13Z red on router_socket, read bde6ea8075e4 at 03:20Z,
+# green). Each candidate is one HEAD on the public URL, CMUX_CLIPPY_VERDICT_DEPTH (400) commits back, from one parallel curl;
+# none found falls back to the newest (trusted_base_reds() then uses it only when it is an ancestor of BASE).
+verdict_key_for() { # BASE: the key of the newest recorded verdict at or before BASE, or nothing
+  local base="$1" depth="${CMUX_CLIPPY_VERDICT_DEPTH:-400}" url shas found
+  [[ -n "$base" ]] || return 0
+  url="${CI_CACHE_R2_PUBLIC_URL%/}/v1/$CI_CACHE_R2_NAMESPACE/objects/cmux-tui-clippy-verdict-v1-"
+  shas="$(git -C "$repo" rev-list --first-parent -n "$depth" "$base" 2>/dev/null)" || return 0
+  [[ -n "$shas" ]] || return 0
+  # One curl, its HEADs in parallel over one connection; the first sha in first-parent order that has one wins.
+  # r2-cache.sh save packs .tar.zst where zstd is installed, else .tar.gz: ask for both.
+  found="$(sed -e "s|.*|url = \"$url&.tar.zst\"\nurl = \"$url&.tar.gz\"|" <<<"$shas" \
+      | curl -sI --parallel --parallel-max 64 --connect-timeout 5 --max-time 20 -o /dev/null \
+          -w '%{http_code} %{url_effective}\n' --config - 2>/dev/null \
+      | awk -v pre="$url" '$1 == 200 { sub(".*" pre, "", $2); sub("[.]tar[.](zst|gz)$", "", $2); print $2 }' \
+      | grep -Fx -f - <(cat <<<"$shas") | head -n 1)"
+  [[ -n "$found" ]] && echo "cmux-tui-clippy-verdict-v1-$found"
+  return 0
+}
+
 verdict() {
-  local dir="${1:-}" base="${2:-}"
+  local dir="${1:-}" base="${2:-}" key
   [[ -n "$dir" ]] || { echo "usage: $0 verdict DIR BASE" >&2; return 2; }
   if [[ "${CMUX_CLIPPY_BASE_VERDICT:-}" == off ]]; then echo "clippy base verdict: off"; return 0; fi
   export CI_CACHE_R2_PUBLIC_URL="${CI_CACHE_R2_PUBLIC_URL:-https://ci-cache-next.cmux.com}"
   export CI_CACHE_R2_NAMESPACE="${CI_CACHE_R2_NAMESPACE:-Linux-X64}"
-  bash "$here/r2-cache.sh" restore "$dir" "cmux-tui-clippy-verdict-v1-${base:-none}" "cmux-tui-clippy-verdict-v1-" \
+  key="$(verdict_key_for "$base")"
+  [[ -n "$key" ]] && echo "clippy base verdict: the newest at or before ${base:0:12} is ${key#cmux-tui-clippy-verdict-v1-}"
+  bash "$here/r2-cache.sh" restore "$dir" "${key:-cmux-tui-clippy-verdict-v1-${base:-none}}" "cmux-tui-clippy-verdict-v1-" \
     || echo "clippy base verdict: not restored"
   if [[ -s "$dir/verdict.json" ]]; then
     echo "clippy base verdict: $(head -c 400 "$dir/verdict.json" | tr -d '\n' | cut -c1-200)"
