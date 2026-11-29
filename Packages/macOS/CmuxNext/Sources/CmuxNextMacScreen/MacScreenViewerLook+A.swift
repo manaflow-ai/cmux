@@ -311,7 +311,10 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
 
     /// The gallery draws the bar as the idle timer leaves it (faded, the handle up) without a key window.
     func fadeForGallery() {
-        showToolbar(false)
+        // The state the fade ends in, with no animation running (a capture mid-animation drew the pane blank).
+        hideTimer.cancel()
+        toolbarShown = false
+        syncHandle(barShown: false)
         toolbar.autoHidden = true
         toolbar.alphaValue = 0
         needsLayout = true
