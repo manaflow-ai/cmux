@@ -248,7 +248,9 @@ pub(super) struct Item {
     /// The notice that carried it, once one went in: a resend answers with its outcome.
     pub(super) notice: Option<String>,
     /// That notice's answer, once it ended (an `inbox_answered` record): a resend's answer.
-    pub(super) answered: Option<super::queue::Answer>,
+    /// Shared: every message a notice carried holds that notice's one answer, not a copy each
+    /// (a restart's restore cloned it per message: 167 MB of 709 MB sampled at start).
+    pub(super) answered: Option<std::sync::Arc<super::queue::Answer>>,
     pub(super) thread: String,
     /// Its sender's name, and its session when it has one here (`sender_session`).
     pub(super) from: String,
@@ -258,7 +260,9 @@ pub(super) struct Item {
     pub(super) asker: Option<String>,
     /// Additive, daemon-derived sender identity. Old records derive this on restore and are not
     /// rewritten.
-    pub(super) sender: Value,
+    /// Shared across the messages from one sender (`restore_inbox` interns it): a `Value` copy
+    /// per message held 169 MB of 709 MB sampled at start.
+    pub(super) sender: std::sync::Arc<Value>,
     pub(super) class: PromptClass,
     /// A report of work this chat gave (a lane's report, a task's result): it wakes the chat
     /// as its parent's action does.
@@ -312,7 +316,7 @@ impl Item {
             from: from.to_owned(),
             from_session: None,
             asker: None,
-            sender: crate::prompt_provenance::sender_record(None, None, None),
+            sender: crate::prompt_provenance::sender_record(None, None, None).into(),
             class: PromptClass::Result,
             report: false,
             waited: false,
@@ -1010,7 +1014,7 @@ pub(super) fn render_read(items: &[&Item], summaries: &reader::Summaries) -> (St
             "preview": last.map(|i| preview(&i.text)), "newestAt": newest(list),
         });
         if let Some(last) = last.filter(|item| item.sender.is_object()) {
-            part.set("sender", last.sender.clone());
+            part.set("sender", Value::clone(&last.sender));
         }
         if let Some(s) = summary(list) {
             part.set("summary", json!(s.line));
@@ -1050,7 +1054,7 @@ pub(super) fn render_read(items: &[&Item], summaries: &reader::Summaries) -> (St
                     let mut m =
                         json!({"promptId": i.prompt_id, "from": shown, "at": i.at, "text": i.text});
                     if i.sender.is_object() {
-                        m.set("sender", i.sender.clone());
+                        m.set("sender", Value::clone(&i.sender));
                     }
                     if let Some(notice) = &i.tool_notice {
                         m.set("notice", notice.clone());
@@ -1614,8 +1618,9 @@ impl Hub {
                 inbox.refused_at = 0;
                 inbox.refusals = 0;
                 let answer = if closed { Err(super::queue::closing_error()) } else { result };
+                let shared = std::sync::Arc::new(answer.clone());
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
-                    item.answered = Some(answer.clone());
+                    item.answered = Some(shared.clone());
                 }
                 for (_, waiter) in waiters {
                     waiter.send_replace(Some(answer.clone()));
@@ -1731,8 +1736,9 @@ impl Hub {
         };
         {
             let mut inbox = session.inbox();
+            let shared = std::sync::Arc::new(answer.clone());
             for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
-                item.answered = Some(answer.clone());
+                item.answered = Some(shared.clone());
             }
             inbox.settled.notify_waiters();
         }
