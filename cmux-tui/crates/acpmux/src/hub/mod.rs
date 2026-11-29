@@ -233,6 +233,7 @@ pub mod mac_approvers;
 mod machine_info;
 mod match_cap;
 mod mcp_connect;
+mod mcp_listed;
 pub(crate) mod mcp_probe;
 pub mod media_handles;
 pub mod media_read;
