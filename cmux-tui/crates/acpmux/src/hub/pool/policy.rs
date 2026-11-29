@@ -591,14 +591,11 @@ impl<T> Pool<T> {
     /// for one finds its key gone and its session comes back to be ended (`complete`).
     /// Returns the ready sessions, to end.
     pub fn remove_keys(&mut self, pick: impl Fn(&PoolKey) -> bool) -> Vec<T> {
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.entries).into_iter().partition(|e| pick(&e.key));
+        self.entries = kept;
         let mut out = Vec::new();
-        let mut i = 0;
-        while i < self.entries.len() {
-            if !pick(&self.entries[i].key) {
-                i += 1;
-                continue;
-            }
-            let e = self.entries.remove(i);
+        for e in gone {
             e.settle();
             if let Slot::Ready(t) = e.slot {
                 out.push(t);
