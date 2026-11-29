@@ -83,8 +83,8 @@ pub fn blocks(rows: &[Row]) -> Vec<Block> {
         if row.height <= 0.0 {
             continue;
         }
-        let in_open_group = open_group
-            .is_some_and(|open| row.group.as_deref() == Some(open) || row.depth > 0);
+        let in_open_group =
+            open_group.is_some_and(|open| row.group.as_deref() == Some(open) || row.depth > 0);
         let joins = in_open_group
             && matches!(
                 row.kind,
@@ -109,11 +109,7 @@ pub fn blocks(rows: &[Row]) -> Vec<Block> {
             head_sibling_index: row.sibling_index,
             next_index: row.sibling_index.saturating_add(1),
         });
-        open_group = if row.kind == RowKind::Group {
-            row.group_id.as_deref()
-        } else {
-            None
-        };
+        open_group = if row.kind == RowKind::Group { row.group_id.as_deref() } else { None };
     }
     blocks
 }
@@ -248,6 +244,16 @@ pub enum Request {
         #[serde(default)]
         allowed: Option<Vec<bool>>,
     },
+    /// `{plan}` over blocks the caller already holds (its own block list, sent back as is).
+    Make {
+        blocks: Vec<Block>,
+        group_top: f64,
+        card: f64,
+        lead: f64,
+        trail: f64,
+        #[serde(default)]
+        allowed: Option<Vec<bool>>,
+    },
     /// `{slot, top}` for a card centred at `centre`.
     Slot { plan: Plan, centre: f64 },
     /// `{top}` of `slot`.
@@ -262,6 +268,8 @@ pub enum Request {
     },
     /// `{drop}`: null or `{head, index}`.
     ExternalDrop { rows: Vec<Row>, y: f64 },
+    /// `{drop}` over blocks the caller already holds: `head` is the drop's block's `head`.
+    ExternalDropBlocks { blocks: Vec<Block>, y: f64 },
 }
 
 /// The answer to `request`.
@@ -270,6 +278,9 @@ pub fn respond(request: Request) -> Value {
         Request::Blocks { rows } => json!({ "blocks": blocks(&rows) }),
         Request::Plan { rows, group_top, card, lead, trail, allowed } => {
             json!({ "plan": Plan::new(blocks(&rows), group_top, card, lead, trail, allowed) })
+        }
+        Request::Make { blocks, group_top, card, lead, trail, allowed } => {
+            json!({ "plan": Plan::new(blocks, group_top, card, lead, trail, allowed) })
         }
         Request::Slot { plan, centre } => {
             let slot = plan.slot(centre);
@@ -281,6 +292,11 @@ pub fn respond(request: Request) -> Value {
         }
         Request::ExternalDrop { rows, y } => {
             let drop = external_drop(y, &blocks(&rows))
+                .map(|(head, index)| json!({ "head": head, "index": index }));
+            json!({ "drop": drop })
+        }
+        Request::ExternalDropBlocks { blocks, y } => {
+            let drop = external_drop(y, &blocks)
                 .map(|(head, index)| json!({ "head": head, "index": index }));
             json!({ "drop": drop })
         }

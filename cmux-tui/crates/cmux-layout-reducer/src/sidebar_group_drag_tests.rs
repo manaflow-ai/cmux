@@ -80,7 +80,12 @@ fn subgroups_and_rows_of_no_height_join_or_skip() {
     sub.depth = 1;
     let mut empty = row(RowKind::Workspace, 70.0, None, 0);
     empty.height = 0.0;
-    let rows = vec![row(RowKind::Group, 0.0, Some("g"), 1), sub, empty, row(RowKind::Workspace, 90.0, None, 2)];
+    let rows = vec![
+        row(RowKind::Group, 0.0, Some("g"), 1),
+        sub,
+        empty,
+        row(RowKind::Workspace, 90.0, None, 2),
+    ];
     let got = blocks(&rows);
     assert_eq!(got.len(), 2);
     assert_eq!(got.first().map(|block| (block.high, block.next_index)), Some((60.0, 5)));
@@ -151,7 +156,8 @@ fn a_tall_groups_card_is_its_header_and_three_rows() {
     assert_eq!(card_height(&rows, 100.0, 178.0, 3), 118.0);
     assert_eq!(card_height(rows.get(..4).unwrap_or_default(), 100.0, 118.0, 3), 118.0);
     assert_eq!(card_height(&[(100.0, 128.0)], 100.0, 28.0, 3), 28.0);
-    let with_empty = [(100.0, 128.0), (128.0, 128.0), (130.0, 158.0), (160.0, 188.0), (190.0, 218.0)];
+    let with_empty =
+        [(100.0, 128.0), (128.0, 128.0), (130.0, 158.0), (160.0, 188.0), (190.0, 218.0)];
     assert_eq!(card_height(&with_empty, 100.0, 118.0, 3), 118.0);
 }
 
@@ -178,17 +184,36 @@ fn the_json_ops_answer_like_the_functions() {
     let answer = respond(request);
     let plan_value = answer.get("plan").cloned().unwrap_or(Value::Null);
     assert_eq!(plan_value.get("origin"), Some(&json!(2)));
-    let slot: Request = serde_json::from_value(json!({"op": "slot", "plan": plan_value, "centre": 1000.0}))
-        .unwrap_or(Request::Blocks { rows: Vec::new() });
-    assert_eq!(respond(slot), json!({"slot": 5, "top": 176.0}));
-    let drop: Request = serde_json::from_value(json!({"op": "external_drop", "rows": base(), "y": 46.0}))
-        .unwrap_or(Request::Blocks { rows: Vec::new() });
-    assert_eq!(respond(drop), json!({"drop": {"head": 1, "index": 1}}));
-    let height: Request =
-        serde_json::from_value(json!({"op": "card_height", "rows": [[100.0, 128.0]], "top": 100.0, "full": 28.0}))
+    let slot: Request =
+        serde_json::from_value(json!({"op": "slot", "plan": plan_value, "centre": 1000.0}))
             .unwrap_or(Request::Blocks { rows: Vec::new() });
+    assert_eq!(respond(slot), json!({"slot": 5, "top": 176.0}));
+    let make: Request = serde_json::from_value(json!({
+        "op": "make", "blocks": blocks(&base()), "group_top": 52.0, "card": 60.0, "lead": 6.0, "trail": 6.0,
+        "allowed": [true]
+    }))
+    .unwrap_or(Request::Blocks { rows: Vec::new() });
+    let made = respond(make);
+    assert_eq!(
+        made.pointer("/plan/allowed"),
+        Some(&json!([false, false, true, false, false, false]))
+    );
+    let drop: Request =
+        serde_json::from_value(json!({"op": "external_drop", "rows": base(), "y": 46.0}))
+            .unwrap_or(Request::Blocks { rows: Vec::new() });
+    assert_eq!(respond(drop), json!({"drop": {"head": 1, "index": 1}}));
+    let held: Request = serde_json::from_value(
+        json!({"op": "external_drop_blocks", "blocks": blocks(&base()), "y": 170.0}),
+    )
+    .unwrap_or(Request::Blocks { rows: Vec::new() });
+    assert_eq!(respond(held), json!({"drop": {"head": 6, "index": 4}}));
+    let height: Request = serde_json::from_value(
+        json!({"op": "card_height", "rows": [[100.0, 128.0]], "top": 100.0, "full": 28.0}),
+    )
+    .unwrap_or(Request::Blocks { rows: Vec::new() });
     assert_eq!(respond(height), json!({"height": 28.0}));
     let unknown_kind: Row =
-        serde_json::from_value(json!({"kind": "banner", "y": 0.0, "height": 1.0})).unwrap_or_else(|_| row(RowKind::Item, 0.0, None, 0));
+        serde_json::from_value(json!({"kind": "banner", "y": 0.0, "height": 1.0}))
+            .unwrap_or_else(|_| row(RowKind::Item, 0.0, None, 0));
     assert_eq!(unknown_kind.kind, RowKind::Other);
 }
