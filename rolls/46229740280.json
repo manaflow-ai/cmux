@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46229740280",
+  "recorded_at": "2026-11-29T05:48:47Z",
+  "reason": "cmux-tui ef8eae100d97 changes the image's cmux-tui (pinned c84b5e14b976)",
+  "dry_run": false,
+  "cmux_tui": "ef8eae100d97014d3ffdefab9317f8444853b1c2",
+  "fixes": [
+    {
+      "sha": "76fa980ad00b8830423f9c4850aafdd9b88ff8e7",
+      "mergedAt": "2026-11-29T04:07:39Z",
+      "subject": "acpmux: keep a purged chat's spend by hour (#65760)"
+    },
+    {
+      "sha": "a0b4192faf05bf3ded177b310e2d175548a63879",
+      "mergedAt": "2026-11-29T04:02:37Z",
+      "subject": "acpmux: a same-user socket peer whose pid can't be read is not refused (#65889)"
+    },
+    {
+      "sha": "7ccc4504294dfd3ba5c4b2c3a20d3a063690e696",
+      "mergedAt": "2026-11-29T04:00:40Z",
+      "subject": "acpmux: the lane cap counts resident chats (residency::costs_for_cap), not records (#54563)"
+    },
+    {
+      "sha": "d82c80623aa044b97943c2f37cef410693c8fcb6",
+      "mergedAt": "2026-11-29T03:59:57Z",
+      "subject": "acpmux: a subagent's spawn update carries the model and permission mode it started with; fork hammer tests (#66090)"
+    },
+    {
+      "sha": "4a93177ff0a2cb8d782b914c4cbb6f0f852e4801",
+      "mergedAt": "2026-11-29T03:59:03Z",
+      "subject": "egress: a seeded canary walks every hosts.txt row through the gate (#65801)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T05:48:47Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
