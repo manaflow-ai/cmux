@@ -181,6 +181,8 @@ pub struct PeerNotices {
 /// [`PeerNotices::stages`]: one ring per stage, and the runs' count and rows.
 #[derive(Default)]
 pub struct NoticeStages {
+    /// The notice loop's waits on a full shard queue (every other shard waits with it).
+    pub dispatch_blocked: Latencies,
     pub shard_wait: Latencies,
     pub build: Latencies,
     pub lock_wait: Latencies,
@@ -200,6 +202,7 @@ impl NoticeStages {
 
     fn status(&self) -> Value {
         json!({
+            "dispatchBlocked": self.dispatch_blocked.status(),
             "shardWait": self.shard_wait.status(),
             "build": self.build.status(),
             "lockWait": self.lock_wait.status(),
