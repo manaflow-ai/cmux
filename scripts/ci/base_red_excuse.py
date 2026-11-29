@@ -1633,6 +1633,10 @@ COMPILE_STEPS = frozenset({"Release compile", "Reuse that pass"})
 
 # A matrix job named '<name> (${{ matrix.<key> }})' (ci-web.yml's Web tests): its jobs are '<name> (<value>)'.
 MATRIX_NAME = re.compile(r"([^$]*[^$ ]) \(\$\{\{ *matrix\.(\w+) *\}\}\)")
+# A matrix key computed as `${{ fromJSON(<inputs/github tests> && '[...]' || ... || '[...]') }}`: only quoted JSON lists
+# are its values; the rest may name inputs, compare them to quoted strings and join them with && and ||.
+MATRIX_PICK_LITERALS = re.compile(r"'(\[[^']*\])'")
+MATRIX_PICK = re.compile(r"\$\{\{ *fromJSON\((?:[\w.\-]+|'[^']*'|==|!=|&&|\|\||\s)+\) *\}\}")
 
 
 def _check_matcher(job_id: str, job: dict, where: str) -> dict:
@@ -1650,6 +1654,21 @@ def _check_matcher(job_id: str, job: dict, where: str) -> dict:
         values = None
         if isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], list):
             values = matrix[key]
+        elif (isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], str)
+              and (literals := MATRIX_PICK_LITERALS.findall(matrix[key]))
+              and MATRIX_PICK.fullmatch(MATRIX_PICK_LITERALS.sub("''", matrix[key]))):
+            # A pick among fixed lists ('Web tests (${{ matrix.shard }})' runs one red shard alone on a post-merge
+            # probe, #66350): a run's names are some of the lists' values, so the union of the lists is every name.
+            values = []
+            for literal in literals:
+                try:
+                    picked = json.loads(literal)
+                except ValueError:
+                    picked = None
+                if not isinstance(picked, list):
+                    values = None
+                    break
+                values += [v for v in picked if v not in values]
         elif (isinstance(matrix, dict) and set(matrix) == {"include"} and isinstance(matrix["include"], list)
               and all(isinstance(row, dict) and key in row for row in matrix["include"])):
             values = [row[key] for row in matrix["include"]]
@@ -6638,6 +6657,9 @@ GUARD_WORKFLOWS = {
         # #56527: actionlint over the merge commit, failing only a finding the change adds against its first parent.
         "workflow-start-lint": "judges the workflow findings the change's own diff adds against the base "
                                "(workflow_start_lint.py), not a declared tree read",
+        # #64608: the egress gate on every pull request head.
+        "egress-new-sites": "judges the outbound sites the change's own diff adds against its first parent "
+                            "(egress_new_sites.py --base HEAD^1), so the base's sites are never its red",
     },
     "ci-guards.yml": {
         "workflow-guard-submodule-forward-only": "reads the submodules' remote history, not only the tree",
@@ -6811,7 +6833,9 @@ PACKAGE_JOBS = {
                   "schemas/tab-layout-rules/vectors.json", "cmux-next-ios/backend/src/placement.ts",
                   # cmux-mobile-link reaches cmux-hop-relay (#54363); cmux-mobile-link-ffi reaches cmux-vault-e2e
                   # (#56920)
-                  "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/")
+                  "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/",
+                  # Packages/Shared/CmuxDeviceHub's glyph generator plugin builds from the web's kind table
+                  "webviews/src/ui/deviceGlyphKinds.json")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')

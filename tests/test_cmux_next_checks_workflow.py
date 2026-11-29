@@ -1910,9 +1910,13 @@ class SameTreeIsAnEvent(unittest.TestCase):
         report = next(step for step in route["steps"] if step.get("name") == "Report a probe that failed open")
         self.assertIn("steps.tree.outcome == 'failure'", report["if"])
         self.assertIn("steps.tree-final.outcome == 'failure'", report["if"])
-        # The routed tiers come from the step before the probes, never from a probe.
+        # The routed tiers come from the step before the probes, never from a probe. at_land (#65929) reads only
+        # the event and a repository variable, no step, so no probe can decide it either.
         for name, value in route["outputs"].items():
-            if not name.startswith("tree_") and name != "base_red_jobs":
+            if name == "at_land":
+                with self.subTest(output=name):
+                    self.assertNotIn("steps.", value)
+            elif not name.startswith("tree_") and name != "base_red_jobs":
                 with self.subTest(output=name):
                     self.assertTrue(value.strip().startswith("${{ steps.route.outputs."), value)
 
@@ -2709,6 +2713,12 @@ class FastTierStartsWarm(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertIn("github.repository == 'manaflow-ai/cmux'", job.get("if", ""))
                 self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", job.get("if", ""))
+                if job.get("uses") == "./.github/workflows/base-coalesce.yml":
+                    # The 30-minute window (#66703) only lists this workflow's runs: no writer environment, no
+                    # secret, no write token.
+                    self.assertEqual(job.get("permissions"), {"actions": "read"})
+                    self.assertNotIn("secrets", job)
+                    continue
                 self.assertEqual(workflow_jobs.resolve(job).environment, {"name": NEXT_WRITER})
         # One lane per pool, not one for the workflow: seed run 39396578253 sat queued on
         # blacksmith-12vcpu-macos-26 from 08:53 to past 20:50 on 2026-10-20 while holding the

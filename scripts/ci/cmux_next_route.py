@@ -163,6 +163,8 @@ SWIFT_JOB_INPUTS = (
     "tests/test_check_app_personalities.sh",
     ".github/actions/setup-cmux-tui-rust/",
     ".github/actions/runner-cargo-home/",
+    # The warm target dir the sidebar layout reducer's cargo test sources on a self-hosted Mac (#66891).
+    "scripts/ci/fleet-rust-cache.sh",
     # check-app-ffi-pin.sh's sources (the pinned CCmuxAppFFI release) and the
     # sidebar layout reducer's cargo test.
     "cmux-tui/crates/cmux-app-ffi/",
