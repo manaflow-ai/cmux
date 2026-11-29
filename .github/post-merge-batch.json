@@ -134,7 +134,8 @@
     "rust-workspaces": {
       "workflow": "rust-workspaces.yml",
       "paths": [],
-      "jobs": {"workspace": "workspace"}
+      "jobs": {"workspace": "workspace"},
+      "root_probe": "workspace"
     },
     "web": {
       "workflow": "ci-web.yml",
