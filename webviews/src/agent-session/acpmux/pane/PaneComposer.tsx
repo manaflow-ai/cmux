@@ -1611,8 +1611,8 @@ export function drawPaneComposer({
               // A typed refusal (not "refused by acpmux"): the queue editor opens again with the edit.
               if (edit.op === "update" && holdsForComputerUseSetup(edit.text, false, computerUsePlace))
                 return Promise.reject(Object.assign(new Error("held"), { code: "computer_use_held" }));
-              // Send Now runs the queued text at once: held as a send is, the row stays queued.
-              if (edit.op === "send_now") {
+              // Send Now and Steer run the queued text at once: held as a send is, the row stays queued.
+              if (edit.op === "send_now" || edit.op === "steer") {
                 const queued = snapshot.queue.find((entry) => entry.id === promptId)?.prompt;
                 if (queued && holdsForComputerUseSetup(queued, false, computerUsePlace)) return Promise.resolve(false);
               }

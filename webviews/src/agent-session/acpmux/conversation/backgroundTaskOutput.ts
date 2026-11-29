@@ -224,7 +224,7 @@ export function useBackgroundTaskOutput(toolCallId: string, wanted: boolean): Ba
     const delay = BACKGROUND_REREAD_MS * 2 ** retries.current.count;
     const timer = setTimeout(() => {
       retries.current.count += 1;
-      request();
+      void request();
     }, delay);
     return () => clearTimeout(timer);
   }, [wanted, missing, unsettled, output, request]);
