@@ -205,11 +205,11 @@ checkout() {
     fi
   fi
   if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
-    git -C "$src" fetch -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch -q origin "$branch" || true
+    git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.
     git -C "$src" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 \
       || [[ "$(git -C "$src" remote get-url origin)" == "$repo_url" ]] \
-      || git -C "$src" -c protocol.version=2 fetch -q --no-tags "$repo_url" "$ref" 2>/dev/null || true
+      || git -C "$src" -c protocol.version=2 fetch --no-recurse-submodules -q --no-tags "$repo_url" "$ref" 2>/dev/null || true
     sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}")" || die "no commit $ref on origin (push it, or use a feat-cmux-next ancestor)"
   fi
   git -C "$src" checkout -q --detach -f "$sha"
@@ -570,7 +570,10 @@ warm_tick() {
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
   [[ -f "$stamp" ]] && (( $(date +%s) - $(stat -f %m "$stamp") < every )) && return 0
   lock_busy "$base_root/logs/warm.lock" && return 0
-  tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null || git ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1 || true)"
+  # The mirror's ref, else the remote's; a remote that does not answer is said, never read as no tip.
+  tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null)" \
+    || tip="$(set -o pipefail; git ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" \
+    || { echo "$(date -u +%FT%TZ) warm: could not read $branch from $repo_url; no warm build this tick" >&2; return 0; }
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 0
   for ((n = 1; n <= want && n <= slot_count; n++)); do
     d="$base_root/slots/$n"
