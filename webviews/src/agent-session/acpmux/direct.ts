@@ -22,34 +22,15 @@ import { sameJson } from "./sameJson";
 import { ChatDeltas, isDeltaGap, type DeltaGap } from "./chatDeltas";
 import { autoResumeAttempt, autoResumeStatus } from "./autoResumeStatus";
 import { autoSessionOf, type AutoSession } from "./autoSession/autoSession";
-import {
-  leftoverShown,
-  type LeftoverAction,
-  type LeftoverShown,
-} from "./autoSession/leftover";
+import { leftoverShown, type LeftoverAction, type LeftoverShown } from "./autoSession/leftover";
 import { readCapacityWait } from "./capacityWait";
-import {
-  extraFoldersParam,
-  summaryExtraFolders,
-  type ExtraFolderDraft,
-} from "./extraFolders";
+import { extraFoldersParam, summaryExtraFolders, type ExtraFolderDraft } from "./extraFolders";
 import { parseJsonObjectFrame } from "../../protocol/jsonFrame";
-import {
-  isRetryContinuation,
-  subagentRetryNotice,
-} from "./subagents/retryState";
-import {
-  CACHE_EXPIRY_REASON,
-  isCacheCompaction,
-} from "./conversation/cacheCompaction";
+import { isRetryContinuation, subagentRetryNotice } from "./subagents/retryState";
+import { CACHE_EXPIRY_REASON, isCacheCompaction } from "./conversation/cacheCompaction";
 import type { SwitchPort } from "./harnessSwitch";
 import { OlderPageDelay } from "./conversation/olderPageDelay";
-import {
-  answeredBy,
-  promptAuthor,
-  queuedAuthor,
-  type Participant,
-} from "./multiplayer/participants";
+import { answeredBy, promptAuthor, queuedAuthor, type Participant } from "./multiplayer/participants";
 import type {
   AcpmuxActivity,
   AcpmuxModelCall,
@@ -80,44 +61,21 @@ import {
   type AcpmuxSince,
   type AcpmuxTurnRetry,
 } from "./model";
-import {
-  addSplit,
-  callTokenSplit,
-  NO_TOKENS,
-  resultTokenSplit,
-} from "./tokenSplit";
+import { addSplit, callTokenSplit, NO_TOKENS, resultTokenSplit } from "./tokenSplit";
 import { continuesTurn } from "./turnStart";
 import { hostIsReconnecting, jitteredDelay, lostRetryDelay } from "./hostRetry";
-import {
-  SELF_RESEND_FIRST_MS,
-  SELF_RESEND_MAX_MS,
-  sendsHeldForHost,
-  untilHostAnswers,
-} from "./sendWhenReady";
+import { SELF_RESEND_FIRST_MS, SELF_RESEND_MAX_MS, sendsHeldForHost, untilHostAnswers } from "./sendWhenReady";
 import { mergeModelCatalog } from "./modelCatalog";
 import { commandsFromUpdate, type SlashCommand } from "./slashCommands";
-import {
-  hasInlineMarks,
-  promptBlocks,
-  takesAudio,
-  type ComposerAttachment,
-} from "./attachments";
-import {
-  carryInline,
-  recordedPromptParts,
-  restoreInline,
-} from "./inlinePrompt";
+import { hasInlineMarks, promptBlocks, takesAudio, type ComposerAttachment } from "./attachments";
+import { carryInline, recordedPromptParts, restoreInline } from "./inlinePrompt";
 import { fitPromptBudget, promptBudgetFor, uploadsToFit } from "./promptBudget";
 import type { SendPrompt, SendUploadResult } from "./sendUploads";
 import { liftInlineImages } from "./inlineImages";
 import { primeSentImages, withSentShapes } from "./conversation/imageEntries";
 import { resentAttachments } from "./pastedText";
 import { withoutFrames } from "./composer/videoPrompt";
-import {
-  isBehindSend,
-  sendBehind,
-  settleAllBehindSend,
-} from "./composer/sendBehind";
+import { isBehindSend, sendBehind, settleAllBehindSend } from "./composer/sendBehind";
 import { PeerStateEvents } from "./peerStateEvents";
 import {
   peerCloudRegistriesFromStatus,
@@ -131,12 +89,7 @@ import {
 import type { PeerLinkDetail } from "./linkState";
 import { readComposerStatus } from "./composerStatusModel";
 import { peerResourcesFromStatus } from "./machineResources";
-import {
-  type ChatUnavailable,
-  chatUnavailable,
-  type PeerStatus,
-  peerStatusFromStatus,
-} from "./chatUnavailable";
+import { type ChatUnavailable, chatUnavailable, type PeerStatus, peerStatusFromStatus } from "./chatUnavailable";
 import { resolvedTarget, whenIdle } from "./conversation/sessionRefs";
 import { isNews, isOthersNews } from "./conversation/sinceNews";
 import { noteReplaced } from "./sessionIndex";
@@ -168,11 +121,7 @@ import {
   plainAttach,
   settledAttachFailed,
 } from "./attachParams";
-export {
-  SETTLED_ATTACH_CAPABILITY,
-  attachedDetail,
-  settledAttachFailed,
-} from "./attachParams";
+export { SETTLED_ATTACH_CAPABILITY, attachedDetail, settledAttachFailed } from "./attachParams";
 import { ChatSource, HOLD_ATTACH_CAPABILITY } from "./rows/chatSource";
 import { holdAttach, holdAttachRefused, holdReads } from "./rows/holdKinds";
 import {
@@ -190,55 +139,19 @@ import {
   hostTailOf,
   type TailHandOver,
 } from "./tailCache";
-import {
-  HOVER_RECENT,
-  HoverPrefetch,
-  type HoverOptions,
-} from "./hoverPrefetch";
-import {
-  type PeerCopy,
-  PEER_COPY_READ_MS,
-  peerBack,
-  peerCopyTail,
-  peerDown,
-  sameGeneration,
-} from "./peerCopy";
+import { HOVER_RECENT, HoverPrefetch, type HoverOptions } from "./hoverPrefetch";
+import { type PeerCopy, PEER_COPY_READ_MS, peerBack, peerCopyTail, peerDown, sameGeneration } from "./peerCopy";
 import { readSummaryCheckpoint } from "./changes/turnCheckpointSource";
 import { HandoffClient } from "./handoff/client";
 import { PermissionGroupClient } from "./permissions/client";
-import {
-  cancelledKey,
-  questionFromPermission,
-  summaryLines,
-  type AgentQuestion,
-} from "./question/model";
-import {
-  cancelledArgs,
-  decidedQuestion,
-  QUESTION_RECORD,
-} from "./question/record";
-import {
-  deliverQuestionKeyRequest,
-  isQuestionKeyRequest,
-} from "./question/keyReply";
-import {
-  DECISION_TEXT,
-  PERMISSION_RECORD,
-  permissionDecision,
-} from "./permissions/record";
+import { cancelledKey, questionFromPermission, summaryLines, type AgentQuestion } from "./question/model";
+import { cancelledArgs, decidedQuestion, QUESTION_RECORD } from "./question/record";
+import { deliverQuestionKeyRequest, isQuestionKeyRequest } from "./question/keyReply";
+import { DECISION_TEXT, PERMISSION_RECORD, permissionDecision } from "./permissions/record";
 import { isNotification, typedRequest } from "./protocol/client";
-import type {
-  AcpmuxRequestName,
-  AcpmuxRequests,
-} from "./protocol/generated/methods";
-import type {
-  SessionChanged,
-  SessionSummary,
-} from "./protocol/generated/types";
-import {
-  supportsPermissionGroups,
-  type PermissionDecision,
-} from "./permissions/protocol";
+import type { AcpmuxRequestName, AcpmuxRequests } from "./protocol/generated/methods";
+import type { SessionChanged, SessionSummary } from "./protocol/generated/types";
+import { supportsPermissionGroups, type PermissionDecision } from "./permissions/protocol";
 import { AcpmuxRpcError, supportsHandoff } from "./handoff/protocol";
 import { sessionEnforcement } from "./handoff/review";
 import type { HandoffReviewInput } from "./handoff/review";
@@ -246,26 +159,11 @@ import { acpWire, redactEndpoint, type AcpWireLog } from "./wire";
 import { noteTranscriptReplace } from "./flickerLog";
 import { chatPerfCapture } from "./chatPerfCapture";
 import { acpmuxPerf, type PerfTransport } from "./perf";
-import {
-  actionTrace,
-  FRAME_FLOOR_US,
-  LOCAL_ROUND_TRIP_FLOOR_US,
-  traceparentOf,
-} from "./actionTrace";
-import {
-  BUSY_TRIES,
-  busyDelay,
-  RequestBudget,
-  waitsForSlot,
-} from "./requestBudget";
+import { actionTrace, FRAME_FLOOR_US, LOCAL_ROUND_TRIP_FLOOR_US, traceparentOf } from "./actionTrace";
+import { BUSY_TRIES, busyDelay, RequestBudget, waitsForSlot } from "./requestBudget";
 import { translate } from "./i18n";
 import { bgDoneNotice, bgDoneStarted } from "./conversation/bgDoneNotice";
-import {
-  approvePlan,
-  clearPlanScope,
-  editPaths,
-  rememberPlanEdit,
-} from "./planScopeDriftStore";
+import { approvePlan, clearPlanScope, editPaths, rememberPlanEdit } from "./planScopeDriftStore";
 import { OFFER_RESULT, offersShown } from "./offer/offersShown";
 import {
   cliHost,
@@ -274,45 +172,17 @@ import {
   type IncomingContext,
   type IncomingMessage,
 } from "./conversation/incomingMessage";
-import {
-  automatedNotice,
-  noticeRowText,
-  shownNoticeBody,
-} from "./conversation/agentNotice";
-import {
-  inboxMessages,
-  inboxText,
-  type InboxMessage,
-  type InboxNotice,
-} from "./conversation/inboxNotice";
-import {
-  newerSurge,
-  surgeCounts,
-  surgeOfEvent,
-  type SurgeHold,
-} from "./conversation/surgeHold";
-import {
-  recapDismissed,
-  rememberRecapDismissed,
-} from "./conversation/recapDismissed";
+import { automatedNotice, noticeRowText, shownNoticeBody } from "./conversation/agentNotice";
+import { inboxMessages, inboxText, type InboxMessage, type InboxNotice } from "./conversation/inboxNotice";
+import { newerSurge, surgeCounts, surgeOfEvent, type SurgeHold } from "./conversation/surgeHold";
+import { recapDismissed, rememberRecapDismissed } from "./conversation/recapDismissed";
 import { startedCardsShown } from "./started/startedSessions";
 import { PLAN_BUILD_KIND } from "./planBuild/planBuild";
 import { PlanBuildRows } from "./planBuild/planBuildRows";
 import { OfferChildren } from "./offer/offerChildren";
 import type { OfferPicks } from "./offer/offerChoice";
-import {
-  errorMessage,
-  startCancelled,
-  knownRefusalText,
-  switchFailedText,
-} from "./transportErrors";
-import {
-  failedSendText,
-  heldSendNotice,
-  retryHelps,
-  sendCause,
-  sendRetriesItself,
-} from "./sendFailure";
+import { errorMessage, startCancelled, knownRefusalText, switchFailedText } from "./transportErrors";
+import { failedSendText, heldSendNotice, retryHelps, sendCause, sendRetriesItself } from "./sendFailure";
 import {
   isLostConnection,
   lostPrompt,
@@ -322,11 +192,7 @@ import {
   type PromptResendNotice,
 } from "./lostPrompt";
 import { noteHandedBack, promptRecorded } from "./handedBack";
-import {
-  unanswered,
-  type UnsentPromptRecord,
-  type UnsentPromptStore,
-} from "./unsentPrompts";
+import { unanswered, type UnsentPromptRecord, type UnsentPromptStore } from "./unsentPrompts";
 import {
   SessionPageError,
   SessionPager,
@@ -349,30 +215,16 @@ import {
   showsNothing,
   withAwaitingCall,
 } from "./hiddenTools";
-import {
-  SubagentFold,
-  subagentsLeft,
-  subagentStops,
-  type SubagentStopReason,
-} from "./subagents/subagentFold";
+import { SubagentFold, subagentsLeft, subagentStops, type SubagentStopReason } from "./subagents/subagentFold";
 import { WORKSPACE_CONTEXT } from "./workspaceContext";
 import { toolMentionContext, toolMentionsIn } from "./toolMentions";
 import { sentWords } from "./computerUse/computerUseState";
 import { promptContext } from "./composer/videoTranscript";
 import { promptSurfaceMeta } from "./surfaces/promptSurface";
 import { BOOKMARKS_KIND, bookmarksHeard } from "./threadMinimap/bookmarks";
-import {
-  type StartMode,
-  fullAccessTicket,
-  rememberFullAccess,
-  startModeChanged,
-} from "./startMode";
+import { type StartMode, fullAccessTicket, rememberFullAccess, startModeChanged } from "./startMode";
 import { harnessModeName, highestMode } from "./harnessModes";
-import {
-  insertRunChange,
-  type RunChange,
-  sessionStartOf,
-} from "./conversation/sessionStart";
+import { insertRunChange, type RunChange, sessionStartOf } from "./conversation/sessionStart";
 import { reduceAgentPair } from "./conversation/agentPairs";
 import { pasteRanges } from "./conversation/promptCollapse";
 import {
@@ -382,16 +234,9 @@ import {
   isQuietReply,
   saysNothing,
 } from "./conversation/backgroundTurns";
-import {
-  backgroundReactionLook,
-  reactsOnCall,
-} from "./conversation/backgroundReaction.experiment";
+import { backgroundReactionLook, reactsOnCall } from "./conversation/backgroundReaction.experiment";
 import { experimentArm } from "../../experiments/experiment";
-import {
-  AskTracker,
-  pendingReader,
-  SIDE_SESSION_METHOD,
-} from "./needsYou/asks";
+import { AskTracker, pendingReader, SIDE_SESSION_METHOD } from "./needsYou/asks";
 import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
@@ -400,26 +245,12 @@ import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
 import { parseSessionIcon } from "../shared/harnessIcons";
 import { liveModes, permissionModes } from "./permissionModes";
-import {
-  handoffPromptId,
-  namesHandoffTurn,
-  TURN_WAIT_MS,
-} from "./cloudHandoffTurn";
+import { handoffPromptId, namesHandoffTurn, TURN_WAIT_MS } from "./cloudHandoffTurn";
 import { sendDrawsBeforeAsks } from "./sendDrawsFirst.experiment";
-import {
-  STALL_CHECK_MS,
-  type StallCause,
-  quietDelay,
-  stallLine,
-  stallTiming,
-} from "./stallLog";
+import { STALL_CHECK_MS, type StallCause, quietDelay, stallLine, stallTiming } from "./stallLog";
 import { hostTurn, hostTurnState } from "./hostTurnState";
 import { bridgedWatch, terminalWatch } from "./watchBannerModel";
-import type {
-  PlanBuildReply,
-  PlanBuildTarget,
-  PlanCompareReply,
-} from "./permissions/planBuild";
+import type { PlanBuildReply, PlanBuildTarget, PlanCompareReply } from "./permissions/planBuild";
 import {
   MEMORY_OFFER,
   memoryOfferFromRecord,
@@ -430,11 +261,7 @@ import {
 } from "./conversation/memoryInbox";
 import { withAttachmentRetries } from "../../pages/shared/attachmentRetry";
 import { readTurnShots, type TurnShotPair } from "./turnChanges/turnShots";
-import type {
-  CustomizeRun,
-  RunResult,
-  ShareRun,
-} from "./conversation/customizeRun";
+import type { CustomizeRun, RunResult, ShareRun } from "./conversation/customizeRun";
 import {
   frameFullParams,
   latestFrameParams,
@@ -453,10 +280,7 @@ import {
   PROMPT_COACH,
   promptCoachFromRecord,
 } from "./conversation/promptCoach";
-import {
-  promptCoachDismissed,
-  rememberPromptCoachDismissed,
-} from "./conversation/promptCoachDismissed";
+import { promptCoachDismissed, rememberPromptCoachDismissed } from "./conversation/promptCoachDismissed";
 import { promptCoachEnabled } from "./chatDisplay";
 import { afterNextPaint } from "./afterNextPaint";
 import { PromptHeads, type PromptHead } from "./promptHeads";
@@ -554,16 +378,8 @@ import {
   promptImages,
 } from "./direct/queue";
 import { OrderedRows } from "./direct/orderedRows";
-import {
-  type SubagentListing,
-  subagentListing,
-} from "./backgroundTasks/listedSubagents";
-import {
-  isTrustRefusal,
-  type TrustRefusal,
-  type TrustRoute,
-  trustRefusal,
-} from "./direct/refusals";
+import { type SubagentListing, subagentListing } from "./backgroundTasks/listedSubagents";
+import { isTrustRefusal, type TrustRefusal, type TrustRoute, trustRefusal } from "./direct/refusals";
 import { normalizeFolderProfiles } from "./direct/catalog";
 import {
   COMPACTION_REPEAT_WINDOW,
@@ -583,18 +399,8 @@ export {
   tokenProtocols,
   BRIDGE_URL,
 } from "./direct/hostConfig";
-export type {
-  AcpmuxHostConfig,
-  AcpmuxAdopt,
-  OpenSocket,
-  GitRoute,
-} from "./direct/hostConfig";
-export {
-  readTurnRetry,
-  replySegment,
-  mergeEventRecords,
-  prependOlderEventRecords,
-} from "./direct/records";
+export type { AcpmuxHostConfig, AcpmuxAdopt, OpenSocket, GitRoute } from "./direct/hostConfig";
+export { readTurnRetry, replySegment, mergeEventRecords, prependOlderEventRecords } from "./direct/records";
 /// How long after a prompt (or the end of the agent's wake) its turn stays open with no start
 /// record while acpmux's summary holds no turn (``promptAwaitsStart``): its turn_started follows the
 /// wake within milliseconds; a prompt that never starts lets the chat go idle after this.
@@ -613,11 +419,7 @@ export {
   mergeIntoHeld,
   applySupersededMessage,
 } from "./direct/heldRecords";
-export {
-  withoutSupersededContent,
-  cutAfter,
-  thinStreamedOutputs,
-} from "./direct/streamedOutputs";
+export { withoutSupersededContent, cutAfter, thinStreamedOutputs } from "./direct/streamedOutputs";
 export {
   initialSession,
   toolDiffs,
@@ -631,11 +433,7 @@ export {
   appendThought,
 } from "./direct/toolItems";
 import { unknownParamRefused, withoutParam } from "./relaySkew";
-export {
-  permissionFromMessage,
-  permissionDiffs,
-  permissionPlan,
-} from "./direct/permissions";
+export { permissionFromMessage, permissionDiffs, permissionPlan } from "./direct/permissions";
 export {
   queuedMessage,
   queuedInbox,
@@ -647,18 +445,9 @@ export {
   settleOptimisticPrompt,
 } from "./direct/queue";
 export { OrderedRows } from "./direct/orderedRows";
-export {
-  isTrustRefusal,
-  trustRefusal,
-  harnessRefusal,
-  harnessBlock,
-} from "./direct/refusals";
+export { isTrustRefusal, trustRefusal, harnessRefusal, harnessBlock } from "./direct/refusals";
 export type { TrustRefusal, TrustRoute, HarnessBlock } from "./direct/refusals";
-export {
-  normalizeFolderProfiles,
-  catalogModel,
-  normalizeCatalog,
-} from "./direct/catalog";
+export { normalizeFolderProfiles, catalogModel, normalizeCatalog } from "./direct/catalog";
 export { backgroundTask } from "./direct/sessionUpdates";
 
 /// The page's `initialize` params. The app's relay checks them against its params rule
@@ -701,9 +490,7 @@ const MAX_INFLATED_BYTES = 64 << 20;
 /// Whether this page's connection asks acpmux for compressed frames: only its own WebSocket
 /// (`acpmux-websocket`, the `/app/` browser shell) to a daemon that is not on this machine, and only
 /// where the browser has a native zlib decoder. A loopback socket gains no link bytes from it.
-export function frameCompression(
-  host: Pick<AcpmuxHostConfig, "transport" | "endpoint">,
-): boolean {
+export function frameCompression(host: Pick<AcpmuxHostConfig, "transport" | "endpoint">): boolean {
   if (host.transport !== "acpmux-websocket" || !host.endpoint) return false;
   if (typeof DecompressionStream !== "function") return false;
   let hostname: string;
@@ -712,24 +499,14 @@ export function frameCompression(
   } catch {
     return false;
   }
-  return !(
-    hostname === "localhost" ||
-    hostname === "[::1]" ||
-    hostname === "::1" ||
-    hostname.startsWith("127.")
-  );
+  return !(hostname === "localhost" || hostname === "[::1]" || hostname === "::1" || hostname.startsWith("127."));
 }
 
 /// The JSON text of one Binary frame acpmux compressed (`frameCompression`), through the browser's
 /// native zlib decoder.
-export async function inflateFrame(
-  data: ArrayBuffer | ArrayBufferView | Blob,
-): Promise<string> {
+export async function inflateFrame(data: ArrayBuffer | ArrayBufferView | Blob): Promise<string> {
   const blob = data instanceof Blob ? data : new Blob([data as BlobPart]);
-  const reader = blob
-    .stream()
-    .pipeThrough(new DecompressionStream("deflate"))
-    .getReader();
+  const reader = blob.stream().pipeThrough(new DecompressionStream("deflate")).getReader();
   const decoder = new TextDecoder();
   let text = "";
   let bytes = 0;
@@ -762,9 +539,7 @@ type HiddenTurnListener = (state: {
   completedSeq?: number;
 }) => void;
 /// The snapshot's catalog: one empty array, so equal snapshots compare by identity.
-const NO_CATALOG: AcpmuxSnapshot["catalog"] = Object.freeze(
-  [],
-) as unknown as AcpmuxSnapshot["catalog"];
+const NO_CATALOG: AcpmuxSnapshot["catalog"] = Object.freeze([]) as unknown as AcpmuxSnapshot["catalog"];
 
 /// A hint that a harness is likely next, so acpmux can warm its adapter (cmux-tui acpmux lane).
 export const PREWARM_METHOD = "_acpmux/prewarm";
@@ -780,18 +555,11 @@ const LIMIT_READS = 3;
 /// (`readMissedAfterLag`): about 15 s in all, then the pane reports the failure.
 const LAG_RETRY_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
 /// Finished turns' stored records to read back (`repairTurns`): after `afterSeq` through `endSeq`.
-type TurnRepair = {
-  sessionId: string;
-  generation: number;
-  afterSeq: number;
-  endSeq: number;
-  attempt: number;
-};
+type TurnRepair = { sessionId: string; generation: number; afterSeq: number; endSeq: number; attempt: number };
 /// How long a lag read may be out before the stall check stops leaving the hole to it
 /// (`checkStall`): every retry's wait plus a margin. A read whose reply never comes (an acpmux
 /// replaced under the bridge drops it) no longer holds the chat's recovery off.
-const LAG_READ_HOLDS_STALL_MS =
-  LAG_RETRY_MS.reduce((sum, ms) => sum + ms, 0) + 5_000;
+const LAG_READ_HOLDS_STALL_MS = LAG_RETRY_MS.reduce((sum, ms) => sum + ms, 0) + 5_000;
 /// The longest wait between reconnects (`scheduleReconnect`): a pane that kept failing while the
 /// laptop slept or the network was down tries again within this once it is back, never minutes or
 /// hours later. A wake (`online`, the page shown again) reconnects at once (`reconnectNow`).
@@ -811,8 +579,7 @@ const modelCallTiming = (update: any): AcpmuxModelCall | undefined => {
   const timing = update?._meta?.acpmux?.timing;
   const first = Number(timing?.firstTokenAt);
   const last = Number(timing?.lastTokenAt);
-  if (!Number.isFinite(first) || !Number.isFinite(last) || last < first)
-    return undefined;
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last < first) return undefined;
   const request = Number(timing?.requestAt);
   return {
     ...(Number.isFinite(request) && request <= first && { requestAt: request }),
@@ -829,17 +596,13 @@ const callOutputTokens = (update: any): number | undefined => {
 };
 /// acpmux's `contextBreakdown` (a Claude Code chat's /context), or unset when it sent none.
 const contextBreakdownOf = (value: any): AcpmuxContextBreakdown | undefined =>
-  value && typeof value === "object" && Array.isArray(value.categories)
-    ? value
-    : undefined;
+  value && typeof value === "object" && Array.isArray(value.categories) ? value : undefined;
 /// The part of the held context the agent took before the conversation (its system prompt, tools
 /// and memory), when the harness reports it on a usage record (`_meta.acpmux.setup`). Only a
 /// count within what is used counts; without one the context ring's card draws one bar.
 const usageSetup = (update: any, used: number): number | undefined => {
   const setup = Number(update?._meta?.acpmux?.setup);
-  return Number.isFinite(setup) && setup > 0 && setup <= used
-    ? setup
-    : undefined;
+  return Number.isFinite(setup) && setup > 0 && setup <= used ? setup : undefined;
 };
 const SESSION_INFO_KIND = "session_info_update";
 /// The agent's guess at the next prompt after a turn (acpmux claude_stdio/prompt_suggestions.rs):
@@ -887,8 +650,7 @@ const ANSWERED_IN_CHAT_MS = 10_000;
 /// A question the person declined (Skip, or a cancel with no reject option): never one a Stop or
 /// acpmux ended, which the person did not answer at all.
 const declined = (question: AgentQuestion) =>
-  question.state.kind === "cancelled" &&
-  (question.state.reason === undefined || question.state.reason === "skipped");
+  question.state.kind === "cancelled" && (question.state.reason === undefined || question.state.reason === "skipped");
 const inChat = (question: AgentQuestion): AgentQuestion => ({
   ...question,
   state: { kind: "cancelled", reason: "answeredInChat" },
@@ -900,19 +662,12 @@ const inChat = (question: AgentQuestion): AgentQuestion => ({
 /// reads that turn whole with the records between (`fillIndexedGaps`). Folded with no end, it drew as running (a
 /// typing row, its calls open) until the gap filled. The page as read when it reaches the held records, or no turn
 /// after the target's ends in it.
-function wholeTurnsAboveHole(
-  page: readonly EventRecord[],
-  target: number,
-  tailStart: number,
-): EventRecord[] {
+function wholeTurnsAboveHole(page: readonly EventRecord[], target: number, tailStart: number): EventRecord[] {
   const sorted = [...page].sort((a, b) => a.seq - b.seq);
-  if (!Number.isFinite(tailStart) || sorted.at(-1)!.seq + 1 >= tailStart)
-    return sorted;
-  if (sorted.at(-1)!.dir === "mux" && sorted.at(-1)!.kind === "turn_result")
-    return sorted;
+  if (!Number.isFinite(tailStart) || sorted.at(-1)!.seq + 1 >= tailStart) return sorted;
+  if (sorted.at(-1)!.dir === "mux" && sorted.at(-1)!.kind === "turn_result") return sorted;
   for (let at = sorted.length - 1; at > 0 && sorted[at]!.seq > target; at -= 1)
-    if (startsTurn(sorted[at]!) && endsTurnBefore(sorted, at))
-      return sorted.slice(0, at);
+    if (startsTurn(sorted[at]!) && endsTurnBefore(sorted, at)) return sorted.slice(0, at);
   return sorted;
 }
 
@@ -989,8 +744,7 @@ export function indexedPromptPlaceholders(
     at += 1
   ) {
     const seq = PromptHeads.seq(index, at);
-    if (!heldSeqs.has(seq))
-      out.push({ ...PromptHeads.row(index, at), seq, kind: "user" });
+    if (!heldSeqs.has(seq)) out.push({ ...PromptHeads.row(index, at), seq, kind: "user" });
   }
   return out;
 }
@@ -1002,16 +756,13 @@ export function withPlaceholders(
   placeholders: readonly AcpmuxRow[],
   order: (row: AcpmuxRow) => number,
 ): AcpmuxRow[] {
-  const pending = [...placeholders].sort(
-    (a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity),
-  );
+  const pending = [...placeholders].sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity));
   const out: AcpmuxRow[] = [];
   let next = 0;
   for (const row of rows) {
     const at = order(row);
     // ends: each insertion advances next until the next placeholder belongs after this row or pending runs out
-    while (next < pending.length && (pending[next]!.seq ?? Infinity) < at)
-      out.push(pending[next++]!);
+    while (next < pending.length && (pending[next]!.seq ?? Infinity) < at) out.push(pending[next++]!);
     out.push(row);
   }
   // ends: each insertion consumes one of the remaining placeholders
@@ -1061,13 +812,8 @@ type HandshakeGuess = { capabilities: ReadonlySet<string>; local: boolean };
 /// view, whose refusal the attach asks again without (`settledAttachFailed`), and the hold once a
 /// host on this page said the switch is on; before that the switch is not asked on a guess, so a
 /// daemon without the hold never has a chat opened on the store for it.
-const GUESSED_SETTLED: ReadonlySet<string> = new Set([
-  SETTLED_ATTACH_CAPABILITY,
-]);
-const GUESSED_HELD: ReadonlySet<string> = new Set([
-  SETTLED_ATTACH_CAPABILITY,
-  HOLD_ATTACH_CAPABILITY,
-]);
+const GUESSED_SETTLED: ReadonlySet<string> = new Set([SETTLED_ATTACH_CAPABILITY]);
+const GUESSED_HELD: ReadonlySet<string> = new Set([SETTLED_ATTACH_CAPABILITY, HOLD_ATTACH_CAPABILITY]);
 /// The attach of the chat a page opens, asked with the chat list instead of after it (`askEarly`),
 /// so the chat's first frame waits on one daemon reply after the handshake. `live` holds the chat's
 /// records that came before the open took the attach, applied in order once it does: as if the
@@ -1086,12 +832,7 @@ type EarlyAttach = {
 /// the reply was taken as that forward page (`attachWatched`); unset when the attach fell back to
 /// the newest page. `hasMore`: the log holds more records past the page; `lastSeq`: the log's end
 /// when the page was read.
-type ForwardAttach = {
-  afterSeq: number;
-  laid?: boolean;
-  hasMore?: boolean;
-  lastSeq?: number;
-};
+type ForwardAttach = { afterSeq: number; laid?: boolean; hasMore?: boolean; lastSeq?: number };
 
 /// A settled promise's value, unread: the race waits on the settling only.
 const ignore = () => undefined;
@@ -1106,44 +847,22 @@ const CARD_ONLY = new Set(["host", "link", "beads", "matches"]);
 /// The list row a `_acpmux/resolve` reply's card stands for, when it is the chat `asked` names (its
 /// id, name, harness session id or qualified id), not merely one whose name it starts. Null fields
 /// are left out, as a list row leaves them out.
-export function resolvedRow(
-  reply: unknown,
-  asked: string,
-): Session | undefined {
-  const card = (reply as { session?: unknown } | null | undefined)?.session as
-    Record<string, unknown> | undefined;
-  if (
-    !card ||
-    typeof card !== "object" ||
-    typeof card.sessionId !== "string" ||
-    !card.sessionId
-  )
-    return undefined;
-  const names = [
-    card.sessionId,
-    card.name,
-    card.agentSessionId,
-    card.qualifiedSessionId,
-  ];
+export function resolvedRow(reply: unknown, asked: string): Session | undefined {
+  const card = (reply as { session?: unknown } | null | undefined)?.session as Record<string, unknown> | undefined;
+  if (!card || typeof card !== "object" || typeof card.sessionId !== "string" || !card.sessionId) return undefined;
+  const names = [card.sessionId, card.name, card.agentSessionId, card.qualifiedSessionId];
   if (!names.includes(asked)) return undefined;
   const row: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(card))
-    if (value !== null && value !== undefined && !CARD_ONLY.has(key))
-      row[key] = value;
+    if (value !== null && value !== undefined && !CARD_ONLY.has(key)) row[key] = value;
   return row as Session;
 }
 
-export function attachedLocalRow(
-  result: unknown,
-  sessionId: string,
-): Session | undefined {
+export function attachedLocalRow(result: unknown, sessionId: string): Session | undefined {
   const reply = result as { session?: unknown; peer?: unknown } | undefined;
   const row = reply?.session as Session | undefined;
-  if (!row || typeof row !== "object" || row.sessionId !== sessionId)
-    return undefined;
-  return typeof row.peer === "string" || typeof reply?.peer === "string"
-    ? undefined
-    : row;
+  if (!row || typeof row !== "object" || row.sessionId !== sessionId) return undefined;
+  return typeof row.peer === "string" || typeof reply?.peer === "string" ? undefined : row;
 }
 
 /// The settled view an attach answered with (`settled`, acpmux `settled-attach-v1`): where its frame
@@ -1155,12 +874,9 @@ export function settledView(result: unknown): SettledView | undefined {
   const settled = (result as { settled?: unknown } | undefined)?.settled;
   if (!settled || typeof settled !== "object") return undefined;
   const view = settled as { lastSeq?: unknown; forkSeqs?: unknown };
-  if (typeof view.lastSeq !== "number" || !Number.isFinite(view.lastSeq))
-    return undefined;
+  if (typeof view.lastSeq !== "number" || !Number.isFinite(view.lastSeq)) return undefined;
   const forkSeqs = Array.isArray(view.forkSeqs)
-    ? view.forkSeqs.filter(
-        (seq): seq is number => typeof seq === "number" && Number.isFinite(seq),
-      )
+    ? view.forkSeqs.filter((seq): seq is number => typeof seq === "number" && Number.isFinite(seq))
     : [];
   return { lastSeq: view.lastSeq, forkSeqs };
 }
@@ -1181,19 +897,11 @@ export function settledAppend(
   heldThrough: number,
   view: SettledView | undefined,
 ): EventRecord[] | undefined {
-  if (
-    !view ||
-    drawnThrough <= 0 ||
-    heldThrough <= 0 ||
-    heldThrough > drawnThrough ||
-    page.length === 0
-  )
+  if (!view || drawnThrough <= 0 || heldThrough <= 0 || heldThrough > drawnThrough || page.length === 0)
     return undefined;
   const oldest = Math.min(...page.map((event) => event.seq));
   if (oldest > drawnThrough + 1) return undefined;
-  return page
-    .filter((event) => event.seq > drawnThrough)
-    .sort((a, b) => a.seq - b.seq);
+  return page.filter((event) => event.seq > drawnThrough).sort((a, b) => a.seq - b.seq);
 }
 
 /// The opener of the turn an attach page starts inside, as the reply names it (acpmux reads it
@@ -1210,8 +918,7 @@ function servedTurnOpener(
   const first = page[0];
   if (!first || rows[0]?.seq !== first.seq) return undefined;
   const opener = result.turnOpener as EventRecord | null | undefined;
-  if (!opener || typeof opener !== "object" || typeof opener.seq !== "number")
-    return null;
+  if (!opener || typeof opener !== "object" || typeof opener.seq !== "number") return null;
   if (opener.seq >= first.seq || !startsTurn(opener)) return null;
   return { ...opener, sessionId: opener.sessionId ?? sessionId };
 }
@@ -1224,8 +931,7 @@ function strayedFrom(watch: AttachWatch, replyOf?: unknown): boolean {
     (seen) =>
       seen.peer !== asked?.peer ||
       (typeof seen.createdAt === "number" &&
-        ((typeof asked?.createdAt === "number" &&
-          seen.createdAt !== asked.createdAt) ||
+        ((typeof asked?.createdAt === "number" && seen.createdAt !== asked.createdAt) ||
           (typeof replyOf === "number" && seen.createdAt !== replyOf))),
   );
 }
@@ -1253,9 +959,7 @@ const MISSING_RECHECK_MS = 2000;
 /// The machine a `HOST/NAME` tab id names, else undefined (an id, a bare name).
 function namedMachine(id: string): string | undefined {
   const slash = id.indexOf("/");
-  return slash > 0 && slash < id.length - 1 && !id.includes(" ")
-    ? id.slice(0, slash)
-    : undefined;
+  return slash > 0 && slash < id.length - 1 && !id.includes(" ") ? id.slice(0, slash) : undefined;
 }
 
 function keptPeer(sessionId: string): string | undefined {
@@ -1270,8 +974,7 @@ function rememberCommands(sessionId: string, commands: SlashCommand[]) {
   knownCommands.delete(sessionId);
   knownCommands.set(sessionId, commands);
   // ends: each pass deletes the oldest key, so the map shrinks to 32
-  while (knownCommands.size > 32)
-    knownCommands.delete(knownCommands.keys().next().value!);
+  while (knownCommands.size > 32) knownCommands.delete(knownCommands.keys().next().value!);
 }
 /// What a chat's last read left, so opening it again draws it on the frame the open lands instead
 /// of after acpmux's attach round trip (Leo 2026-10-20: a chat "should be instant if cached"). The
@@ -1376,10 +1079,7 @@ const SIDE_CHAT_FEATURE = "side_chat";
 /// acpmux takes a `requestId` on every fork and answers a retry with the fork the first request
 /// made (cmux-tui acpmux hub/fork_request.rs, #50084); an older one refuses it without a boundary.
 const FORK_REQUEST_FEATURE = "forkRequestId";
-const SECRET_GONE = [
-  "no secret request with that id",
-  "the agent stopped waiting",
-];
+const SECRET_GONE = ["no secret request with that id", "the agent stopped waiting"];
 /// The capability id an acpmux that forks a subagent's own context into a chat of its own names
 /// (`acp.session.fork` with `subagentId`, hub/fork.rs): without it a subagent's chips offer no fork.
 export const SUBAGENT_FORK_CAPABILITY = "acp.session.fork.subagent.v1";
@@ -1395,21 +1095,12 @@ const PROMPT_LINK_WAIT_CAPABILITY = "prompt-link-wait-v1";
 const CUSTOMIZE_RUN_CAPABILITY = "customize-run-v1";
 
 /// The subagent a `forked` record says the fork was made of (`subagentName`, or acpmux's `forkOf.name`).
-export function forkedSubagentName(
-  msg: Record<string, unknown> | undefined,
-): string | undefined {
+export function forkedSubagentName(msg: Record<string, unknown> | undefined): string | undefined {
   if (!msg) return undefined;
-  const named =
-    typeof msg.subagentName === "string" ? msg.subagentName.trim() : "";
+  const named = typeof msg.subagentName === "string" ? msg.subagentName.trim() : "";
   if (named) return named;
-  const forkOf =
-    msg.forkOf && typeof msg.forkOf === "object"
-      ? (msg.forkOf as Record<string, unknown>)
-      : undefined;
-  const name =
-    typeof forkOf?.name === "string" && forkOf.subagentId
-      ? forkOf.name.trim()
-      : "";
+  const forkOf = msg.forkOf && typeof msg.forkOf === "object" ? (msg.forkOf as Record<string, unknown>) : undefined;
+  const name = typeof forkOf?.name === "string" && forkOf.subagentId ? forkOf.name.trim() : "";
   return name || undefined;
 }
 
@@ -1418,9 +1109,7 @@ export function forkedSubagentName(
 function namesChat(session: Session, name: string): boolean {
   const listed = session.name?.trim();
   return (
-    listed === name ||
-    session.shortName?.trim() === name ||
-    (!!session.peer && listed === `${session.peer}/${name}`)
+    listed === name || session.shortName?.trim() === name || (!!session.peer && listed === `${session.peer}/${name}`)
   );
 }
 
@@ -1430,20 +1119,13 @@ function namesChat(session: Session, name: string): boolean {
 /// recorded that. `session`: the one chat it names, which the tab opens and rebinds to. `ambiguous`:
 /// it names more than one, so the pane cannot tell which (chatUnavailable.ts `gone`). Neither: it
 /// names nothing listed (the chat may be on a machine not connected yet).
-export function chatNamedBy(
-  id: string,
-  sessions: readonly Session[],
-): { session?: string; ambiguous: boolean } {
-  if (!id || sessions.some((session) => session.sessionId === id))
-    return { ambiguous: false };
+export function chatNamedBy(id: string, sessions: readonly Session[]): { session?: string; ambiguous: boolean } {
+  if (!id || sessions.some((session) => session.sessionId === id)) return { ambiguous: false };
   const named = sessions.filter(
     (session) =>
-      (typeof session.agentSessionId === "string" &&
-        session.agentSessionId === id) ||
-      namesChat(session, id),
+      (typeof session.agentSessionId === "string" && session.agentSessionId === id) || namesChat(session, id),
   );
-  if (named.length === 1)
-    return { session: named[0]!.sessionId, ambiguous: false };
+  if (named.length === 1) return { session: named[0]!.sessionId, ambiguous: false };
   return { ambiguous: named.length > 1 };
 }
 
@@ -1469,8 +1151,7 @@ function lastScrollAt(): number {
   if (at !== undefined) return at;
   scrolledAt.set(win, Number.NEGATIVE_INFINITY);
   const note = () => scrolledAt.set(win, performance.now());
-  for (const type of ["wheel", "scroll"])
-    win.addEventListener(type, note, { capture: true, passive: true });
+  for (const type of ["wheel", "scroll"]) win.addEventListener(type, note, { capture: true, passive: true });
   return Number.NEGATIVE_INFINITY;
 }
 
@@ -1478,8 +1159,7 @@ function lastScrollAt(): number {
 /// prompt index each wait once and cancel on close. All waits share one visibility listener.
 const waitingForShow = new Set<() => void>();
 function waitForShow(wait: () => void): void {
-  if (waitingForShow.size === 0)
-    document.addEventListener("visibilitychange", drawShown);
+  if (waitingForShow.size === 0) document.addEventListener("visibilitychange", drawShown);
   waitingForShow.add(wait);
 }
 function stopWaiting(wait: () => void): void {
@@ -1512,11 +1192,7 @@ export const nextFrame = (run: () => void): (() => void) => {
     let drawn: unknown;
     let fallback: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
-      if (
-        typeof cancelAnimationFrame === "function" &&
-        typeof drawn === "number"
-      )
-        cancelAnimationFrame(drawn);
+      if (typeof cancelAnimationFrame === "function" && typeof drawn === "number") cancelAnimationFrame(drawn);
       if (fallback !== undefined) clearTimeout(fallback);
       stopPending = undefined;
     };
@@ -1550,8 +1226,7 @@ function afterPaint(run: () => void): () => void {
   let frame: number | undefined;
   let task: ReturnType<typeof setTimeout> | undefined;
   let done = false;
-  const hidden = () =>
-    typeof document !== "undefined" && document.visibilityState === "hidden";
+  const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
   const stop = () => {
     done = true;
     if (frame !== undefined) cancelAnimationFrame(frame);
@@ -1601,10 +1276,7 @@ const PROCESS_LIST_MAX_PAGES = 100;
 
 /// Whether records held whole through `heldThrough` are too far behind an attach's page that starts
 /// at `pageOldest` for the open to wait on the read between them (`BRIDGE_MAX_SEQS`).
-export function bridgeTooWide(
-  heldThrough: number,
-  pageOldest: number,
-): boolean {
+export function bridgeTooWide(heldThrough: number, pageOldest: number): boolean {
   return heldThrough > 0 && pageOldest > heldThrough + 1 + BRIDGE_MAX_SEQS;
 }
 
@@ -1650,13 +1322,11 @@ export type CarriedChat = {
 /// True when a record already folded named one of them: the rows drawn from it are stale.
 function seedRoots(
   fold: SubagentFold,
-  summary:
-    { agentSessionId?: unknown; retiredAgentSessionIds?: unknown } | undefined,
+  summary: { agentSessionId?: unknown; retiredAgentSessionIds?: unknown } | undefined,
 ): boolean {
   const retired = summary?.retiredAgentSessionIds;
   let named = false;
-  if (Array.isArray(retired))
-    for (const id of retired) named = fold.setRoot(text(id)) || named;
+  if (Array.isArray(retired)) for (const id of retired) named = fold.setRoot(text(id)) || named;
   return fold.setRoot(text(summary?.agentSessionId)) || named;
 }
 
@@ -1669,18 +1339,9 @@ class StalledReadError extends Error {
 
 /// A task can describe a call before its input arrives. If the input reveals that the task
 /// repeated the command, only an authored description can keep those same words as prose.
-function backgroundCallLabel(
-  tool: AcpmuxActivity["tool"],
-  command?: string,
-  fallback?: string,
-): string | undefined {
-  if (!tool || tool.command || !command || tool.description !== command.trim())
-    return tool?.description || fallback;
-  return (
-    (tool.inputSummary &&
-      callDescription(parseJsonObjectFrame(tool.inputSummary))) ||
-    fallback
-  );
+function backgroundCallLabel(tool: AcpmuxActivity["tool"], command?: string, fallback?: string): string | undefined {
+  if (!tool || tool.command || !command || tool.description !== command.trim()) return tool?.description || fallback;
+  return (tool.inputSummary && callDescription(parseJsonObjectFrame(tool.inputSummary))) || fallback;
 }
 
 export class AcpmuxDirectClient {
@@ -1794,11 +1455,7 @@ export class AcpmuxDirectClient {
   private daemonLivenessTimer?: ReturnType<typeof setTimeout>;
   /// The `_acpmux/request_state` question out on the current socket (`checkRequests`): its id,
   /// when it went, and the requests it asks about (sent at least `REQUEST_CHECK_MS` before it).
-  private requestCheck?: {
-    id: number;
-    at: number;
-    asked: Set<number | string>;
-  };
+  private requestCheck?: { id: number; at: number; asked: Set<number | string> };
   /// When the daemon last answered that question on this socket.
   private requestCheckedAt = 0;
   /// The socket's host or daemon cannot answer the question (an older build, a remote wire).
@@ -1823,10 +1480,7 @@ export class AcpmuxDirectClient {
   /// (`warmRows`), at most ``WARMED_ROWS_KEPT``, newest last. Their first open gets these objects
   /// back as a revisit gets `leftRows`, so the pane's turns shaped ahead from them are reused
   /// (settled-page bench, chat_switch: the first switch to a chat did all a revisit skips).
-  private readonly warmedRows = new Map<
-    string,
-    ReadonlyMap<string, AcpmuxRow>
-  >();
+  private readonly warmedRows = new Map<string, ReadonlyMap<string, AcpmuxRow>>();
   /// Each `warmRows` result, for the pane to shape ahead (`onWarmed`).
   private readonly warmListeners = new Set<(warmed: WarmedChat) => void>();
   private warmIdle?: () => void;
@@ -1877,10 +1531,7 @@ export class AcpmuxDirectClient {
   /// The snapshot's session entries for the list they were mapped from: a snapshot whose list did
   /// not change (a streamed token, a row's change) hands the pane the same array, so what the pane
   /// derives from `snapshot.sessions` keeps its identity and no row redraws for it.
-  private sessionEntriesOf?: {
-    sessions: Session[];
-    entries: AcpmuxSessionEntry[];
-  };
+  private sessionEntriesOf?: { sessions: Session[]; entries: AcpmuxSessionEntry[] };
   /// How `this.sessions` (`to`) was made from `from` by in-place changes (`sessionChanged`): the
   /// positions replaced, each by a session of the same id. `sessionEntryList` patches only those.
   private sessionsReplaced?: { from: Session[]; to: Session[]; at: number[] };
@@ -1922,11 +1573,7 @@ export class AcpmuxDirectClient {
   /// `missingPeer` was read from the tab's id (`HOST/NAME`), not from a chat this Mac saw.
   private missingPeerNamed = false;
   /** The adopt acpmux refused because its chat is live elsewhere, until the user picks a way on. */
-  private liveAdopt?: {
-    adopt: AcpmuxAdopt;
-    canFork: boolean;
-    command?: string;
-  };
+  private liveAdopt?: { adopt: AcpmuxAdopt; canFork: boolean; command?: string };
   /** Take Over refused because the watched chat's app still runs it, until the user picks a way on. */
   private liveTakeOver?: { canFork: boolean; command?: string };
   /// The chat `liveTakeOver` asks about: the choice is shown only on that chat.
@@ -2001,9 +1648,7 @@ export class AcpmuxDirectClient {
   private suggestionTaken = false;
   private suggestionSeq = 0;
   private suggestionFence = 0;
-  private usage:
-    | { used: number; size: number; setup?: number; cacheExpiresAt?: number }
-    | undefined;
+  private usage: { used: number; size: number; setup?: number; cacheExpiresAt?: number } | undefined;
   /// The running turn's output tokens: its model calls' generated usage added up from
   /// `turn_started`, the running line's count (conversation/WorkingFor.tsx). Unset outside a
   /// turn, and for a turn whose start this client did not see (it missed calls before it attached).
@@ -2040,8 +1685,7 @@ export class AcpmuxDirectClient {
   /// still streams above it; a later message means the agent read them).
   private waitingSteers: readonly { rowId: string; promptId?: string }[] = [];
   /// The rows of `waitingSteers` as the snapshot names them, made again only when that list changes.
-  private waitingSteerRows:
-    { from: readonly { rowId: string }[]; rows: readonly string[] } | undefined;
+  private waitingSteerRows: { from: readonly { rowId: string }[]; rows: readonly string[] } | undefined;
   /// A prompt sent now to an agent that cannot steer while a turn ran (acpmux `queue_order`
   /// `next`): acpmux ends that turn (a cancel, or the agent's `end_turn`, acpmux #22808) and runs
   /// the prompt next. That end is not a Stop: its summary is `continued`, and the prompt then
@@ -2091,20 +1735,14 @@ export class AcpmuxDirectClient {
   private retryInputs = new Map<string, string>();
   /// What a prompt's sender is told once acpmux took the prompt (its `user_message` echo, or the
   /// reply), by prompt id. A refusal comes before either, so the composer keeps the prompt.
-  private promptAccepts = new Map<
-    string,
-    (accepted?: { steer?: unknown; state?: unknown }) => void
-  >();
+  private promptAccepts = new Map<string, (accepted?: { steer?: unknown; state?: unknown }) => void>();
   /// What a prompt's send hears when acpmux holds it for its chat's link (`_acpmux/prompt_held`: the
   /// machine the chat lives on is down or resuming), by prompt id: it waits on as "sending when
   /// ready" instead of failing, and goes once the link is back (prompt-link-wait-v1).
   private promptHolds = new Map<string, () => void>();
   /// What the host's prompt outbox says of a prompt it sends again (`_cmux/prompt_resend`, Swift
   /// `AgentPanePromptRelay`), by prompt id: the `awaitResent` waits listen.
-  private promptResends = new Map<
-    string,
-    (notice: PromptResendNotice) => void
-  >();
+  private promptResends = new Map<string, (notice: PromptResendNotice) => void>();
   /// The prompt ids this client sent: acpmux's refusal of one answers its request (a failed bubble
   /// with Retry), so its `prompt_refused` record adds no notice (``noticeRefusal``).
   private readonly sentPrompts = new Set<string>();
@@ -2113,11 +1751,7 @@ export class AcpmuxDirectClient {
   /// again after its sender gave up waiting (lostPrompt.ts).
   promptShown?: (promptId: string) => void;
   private sawPrompt(event: EventRecord): void {
-    if (
-      !this.promptShown ||
-      (event.kind !== "user_message" && event.kind !== "queued")
-    )
-      return;
+    if (!this.promptShown || (event.kind !== "user_message" && event.kind !== "queued")) return;
     const promptId = event.msg?.promptId;
     if (typeof promptId === "string") this.promptShown(promptId);
   }
@@ -2125,10 +1759,7 @@ export class AcpmuxDirectClient {
     if (this.promptShown) for (const event of events) this.sawPrompt(event);
   }
   /// A prompt that was not sent, by its row: what Retry sends again.
-  private failedPrompts = new Map<
-    string,
-    { input: string; attachments: ComposerAttachment[]; promptId?: string }
-  >();
+  private failedPrompts = new Map<string, { input: string; attachments: ComposerAttachment[]; promptId?: string }>();
   /// Asked at dispatch, after a send's files uploaded: a reason it may not go now (`@computer-use` while
   /// Computer Use is not ready, CMUX-682), else undefined. The composer asked at the key press; the
   /// state can change while files upload, so it is asked again here. Held, the prompt goes back to its
@@ -2138,10 +1769,7 @@ export class AcpmuxDirectClient {
   /// there, by promptId. Never cleared by a chat switch: only an agent taking the prompt, Remove or
   /// Edit takes one out, so a relaunch draws every one again as its Not sent row.
   private unsentStore?: UnsentPromptStore;
-  private unsentKept = new Map<
-    string,
-    { sessionId: string; record: UnsentPromptRecord }
-  >();
+  private unsentKept = new Map<string, { sessionId: string; record: UnsentPromptRecord }>();
   /// Prompt ids whose Not sent row came from the host's store (`drawUnsentRow`): a lost prompt's
   /// sender may draw the same prompt on its way over one (`drawLostPrompt`).
   private restoredUnsent = new Set<string>();
@@ -2158,18 +1786,11 @@ export class AcpmuxDirectClient {
   private retriedPrompts = new Set<string>();
   /// The failed prompts that go again by themselves (``resendItself``), by row id: the next wait,
   /// and its timer while one is set.
-  private selfResends = new Map<
-    string,
-    { delay: number; timer?: ReturnType<typeof setTimeout> }
-  >();
+  private selfResends = new Map<string, { delay: number; timer?: ReturnType<typeof setTimeout> }>();
   /// Where each prompt this pane sent is on its way, by prompt id, and the row that shows it.
   private deliveries = new Map<
     string,
-    {
-      delivery: PromptDelivery;
-      rowId: string;
-      timers: ReturnType<typeof setTimeout>[];
-    }
+    { delivery: PromptDelivery; rowId: string; timers: ReturnType<typeof setTimeout>[] }
   >();
   private firstSeq?: number;
   /// Pages fetched by an indexed rail jump. They are scoped by session generation in the key, so a
@@ -2205,46 +1826,25 @@ export class AcpmuxDirectClient {
   /// continues from the lowest of them, not from `lastSeq`, so the records in a hole are read once
   /// the machine answers. One per read: a lag's read and a reconnect's can be out together, and
   /// one that lands never clears another's hole.
-  private readonly gapReads = new Map<
-    number,
-    { sessionId: string; seq: number }
-  >();
+  private readonly gapReads = new Map<number, { sessionId: string; seq: number }>();
   /// A lag marker that came while the chat's attach was out (`resyncAfterLag`), read once it lands.
   private lagOwed?: { sessionId: string; generation: number };
   /// The host leaves a chat's stream out while nobody sees its pane (AcpmuxPaneSocket+Hidden.swift): from its start
   /// marker on (`hostHidden`), the seq the chat is whole through. The turn boundaries a hidden page still gets move
   /// `lastSeq` past the hole, so the read when the pane shows starts here (`resyncAfterLag`, reason `host_hidden`).
-  private hiddenHole?: {
-    sessionId: string;
-    generation: number;
-    afterSeq: number;
-  };
+  private hiddenHole?: { sessionId: string; generation: number; afterSeq: number };
   private hostHidden = false;
   /// A read of what a lag dropped that gave up while the socket stayed open (`readMissedAfterLag`).
-  private lagReadOwed?: {
-    sessionId: string;
-    generation: number;
-    afterSeq: number;
-  };
+  private lagReadOwed?: { sessionId: string; generation: number; afterSeq: number };
   /// The read of what a lag dropped that is out or waits to try again (`readMissedAfterLag`), and
   /// the oldest cursor of the lags heard meanwhile (`again`), read once it lands.
-  private lagRead?: {
-    sessionId: string;
-    generation: number;
-    again?: number;
-    at: number;
-  };
+  private lagRead?: { sessionId: string; generation: number; again?: number; at: number };
   private gapReadKeys = 0;
   private turnOpen = false;
   /// The turn a kept tail stopped inside, which acpmux's list says ended since: drawn ended under a
   /// provisional summary row (`endKeptTurn`) until a record of the chat is reduced on top, which
   /// reopens it first (`reopenKeptTurn`) so the chat's own records end it in their place.
-  private keptTurnEnd?: {
-    id: string;
-    turnId: string;
-    startedAt?: number;
-    promptAt?: number;
-  };
+  private keptTurnEnd?: { id: string; turnId: string; startedAt?: number; promptAt?: number };
   /// The pane's fold saw its last turn end (`turn_end`, `turn_result`, or acpmux holding none,
   /// ``hostEndedTurn``) and no turn start since. It is the one "turn ended" signal every end path
   /// sets: a summary that still says "running" without naming a turn the pane has not seen end is
@@ -2337,11 +1937,7 @@ export class AcpmuxDirectClient {
   /// the chat, the selection it was drawn for and the newest seq drawn. The open's attach takes it
   /// as the tail it lays its page over, as it does a tail it read itself; anything that clears the
   /// rows (`resetSessionState`) clears it.
-  private earlyTail?: {
-    sessionId: string;
-    generation: number;
-    through: number;
-  };
+  private earlyTail?: { sessionId: string; generation: number; through: number };
   /// The selection an open in flight may still draw a tail for while it connects; cleared once
   /// the open reaches its own draw, which then decides.
   private earlyTailWindow?: number;
@@ -2399,12 +1995,7 @@ export class AcpmuxDirectClient {
   /// The chat's saved draft, asked with that attach (`askEarly`), until the composer's first read takes
   /// it (`readDraft`). The page shows the chat only once the composer read its draft (draftSettleHold.ts),
   /// and that read went out only after the attach answered: one more round trip on every relaunch.
-  private earlyDraft?: {
-    sessionId: string;
-    socket: WebSocket | undefined;
-    read: Promise<unknown>;
-    at: number;
-  };
+  private earlyDraft?: { sessionId: string; socket: WebSocket | undefined; read: Promise<unknown>; at: number };
   /// The `createdAt` of the session the rows drawn before the attach are of (`drawKeptTail`, from
   /// the tail's summary), undefined when they do not say.
   private drawnGeneration?: number;
@@ -2432,13 +2023,10 @@ export class AcpmuxDirectClient {
     (method, params) => this.request(method, params, 15000),
     () => {
       for (const group of this.permissions.state.groups)
-        for (const item of group.items)
-          if (item.state !== "pending")
-            this.groupedPermissions.delete(item.permissionId);
+        for (const item of group.items) if (item.state !== "pending") this.groupedPermissions.delete(item.permissionId);
       // The groups can land after the attach drew the chat's asks (`attachWatched` no longer waits
       // for them): an ask a group now holds is the group's card, never a second one of its own.
-      if (this.permissions.state.supported && this.permissions.state.ready)
-        this.dropGroupedAsks();
+      if (this.permissions.state.supported && this.permissions.state.ready) this.dropGroupedAsks();
       if (!this.permissions.state.supported && !this.pendingPermission)
         this.pendingPermission = [...this.groupedPermissions.values()].at(-1);
       this.emit();
@@ -2513,10 +2101,7 @@ export class AcpmuxDirectClient {
   private earlierOutputOpeners = new WeakSet<EventRecord>();
   /// The reaction on each call a background task's end went onto (`attachReaction`), and the call
   /// each background turn's went onto.
-  private reactions = new Map<
-    string,
-    { reaction: AcpmuxBackgroundReaction; row?: string }
-  >();
+  private reactions = new Map<string, { reaction: AcpmuxBackgroundReaction; row?: string }>();
   private reactionOrigins = new Map<string, string>();
   /// Each background shell's command and helper, by its call (`background_task_update`), so a
   /// background turn can cite one whose call is not in the chat's transcript (a helper's); and the
@@ -2525,9 +2110,7 @@ export class AcpmuxDirectClient {
   // null means a later command identified the provisional task label as its raw shell line.
   private backgroundSources = new Map<
     string,
-    Omit<AcpmuxBackgroundSource, "description"> & {
-      description?: string | null;
-    }
+    Omit<AcpmuxBackgroundSource, "description"> & { description?: string | null }
   >();
   private sourceLines = new Map<string, string[]>();
   private freshReactions = new Set<string>();
@@ -2554,9 +2137,7 @@ export class AcpmuxDirectClient {
           id,
           state: "ended",
           quiet: isQuietReply(this.rows.backgroundReply(id)),
-          trigger:
-            this.rows.get(backgroundTurnRowId(id))?.background?.trigger ??
-            "system",
+          trigger: this.rows.get(backgroundTurnRowId(id))?.background?.trigger ?? "system",
           reason: "prompt",
         });
     }
@@ -2567,11 +2148,7 @@ export class AcpmuxDirectClient {
   /// is one short line with no question and no link, as acpmux decides it for the turns Claude Code
   /// runs on its own (`isQuietReply`); a turn that reported something draws its report under the
   /// task's line (backgroundTurns.ts `headsBackground`).
-  private endBgDoneTurn(
-    event: EventRecord,
-    id: string,
-    reason: "result" | "prompt",
-  ): void {
+  private endBgDoneTurn(event: EventRecord, id: string, reason: "result" | "prompt"): void {
     const turn = this.bgDoneTurns.get(id);
     if (!turn) return;
     this.bgDoneTurns.delete(id);
@@ -2650,12 +2227,7 @@ export class AcpmuxDirectClient {
   private turnRepairNext?: TurnRepair;
   /// The last attach sent, and what acpmux last accepted about whether the page shows its chat.
   private attaching: Promise<unknown> = Promise.resolve();
-  private shownToAcpmux?: {
-    sessionId: string;
-    visible: boolean;
-    attending: boolean;
-    cutoverSeq?: number;
-  };
+  private shownToAcpmux?: { sessionId: string; visible: boolean; attending: boolean; cutoverSeq?: number };
   /// The person's persisted seen cursor for the selected chat (`readThrough`, hub/seen.rs).
   private cursor?: { sessionId: string; seq: number | null };
   /// The newest row the transcript had on screen. It is held while away and sent on return.
@@ -2670,14 +2242,7 @@ export class AcpmuxDirectClient {
   private tailMidTurn?: { sessionId: string; generation: number };
   /// What the shown chat's running turn held when it was first drawn and when its attach landed
   /// (`noteReadWork`), while that turn runs.
-  private readWork:
-    | {
-        session: string;
-        generation: number;
-        attached: boolean;
-        items: Map<string, number>;
-      }
-    | undefined;
+  private readWork: { session: string; generation: number; attached: boolean; items: Map<string, number> } | undefined;
   private historyExhausted = false;
   /// Whether the transcript follows its latest row (the pane says, `setFollowing`): only then are the oldest held
   /// records let go (`shedOlderHeld`), so nothing the reader has in view or scrolled to ever leaves.
@@ -2692,12 +2257,7 @@ export class AcpmuxDirectClient {
   /// their end (`FOLD_TURN_KEYS`; undefined: between two turns, as a cut leaves it), which a read forward folds on
   /// from, while the client's own fields keep the live chat's. `prompts`: the prompts that left or came meanwhile,
   /// for the thread rail (`shownLaterPrompts`).
-  private newerLeft?: {
-    after: number;
-    live: number;
-    fold?: Record<string, unknown>;
-    prompts: PromptHead[];
-  };
+  private newerLeft?: { after: number; live: number; fold?: Record<string, unknown>; prompts: PromptHead[] };
   /// A read forward (`loadNewer`) or back to the latest (`returnToLatest`) is on its way.
   private loadingNewer?: Promise<void>;
   /// Prompts the held records no longer draw that a window shed let go of, by seq (the rail keeps their ticks).
@@ -2755,8 +2315,7 @@ export class AcpmuxDirectClient {
     host: AcpmuxHostConfig,
     listener: Listener,
     onLost?: () => void,
-    private readonly openSocket: OpenSocket = (url, protocols) =>
-      new WebSocket(url, protocols),
+    private readonly openSocket: OpenSocket = (url, protocols) => new WebSocket(url, protocols),
     private readonly gitRoute: GitRoute = "native",
     /// Every message on the socket and its lifecycle, for the ACP inspector (wire.ts).
     private readonly wire: AcpWireLog = acpWire,
@@ -2766,8 +2325,7 @@ export class AcpmuxDirectClient {
     this.onLost = onLost;
     this.selectedSessionId = host.sessionId;
     this.stopWantAll = onWantAllSessions(() => this.readAllSessions());
-    if (typeof document !== "undefined")
-      document.addEventListener("visibilitychange", this.showChanged);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.showChanged);
     // Listens from the start: another page's scroll is heard only by a page already listening.
     pageScrollQuiet();
     this.stopAttention = pageAttention()?.subscribe(this.attentionChanged);
@@ -2794,12 +2352,7 @@ export class AcpmuxDirectClient {
   /// so instead of falling back to another chat, and a reconnect reopens it. The switch itself is
   /// `chat.select`'s.
   bindToSession(sessionId: string): void {
-    this.host = {
-      ...this.host,
-      sessionId,
-      newSession: false,
-      sessionMustExist: true,
-    };
+    this.host = { ...this.host, sessionId, newSession: false, sessionMustExist: true };
   }
 
   /// A tail drawn for `sessionId` whose attach failed leaves the screen, and the pane says the chat
@@ -2818,9 +2371,7 @@ export class AcpmuxDirectClient {
     this.queue = [];
     this.drewKeptTail = false;
     this.rebuild();
-    this.emit(
-      this.socket?.readyState === WebSocket.OPEN ? "failed" : "disconnected",
-    );
+    this.emit(this.socket?.readyState === WebSocket.OPEN ? "failed" : "disconnected");
   }
 
   /// The adopted page's switch to its chat: bound to it (`bindToSession`), then opened as
@@ -2832,8 +2383,7 @@ export class AcpmuxDirectClient {
     // one listed chat that goes by it, as a tab whose handshake named it does (`chatNamedBy`).
     const sessionId = chatNamedBy(asked, this.sessions).session ?? asked;
     this.bindToSession(sessionId);
-    const listed = () =>
-      this.sessions.some((session) => session.sessionId === sessionId);
+    const listed = () => this.sessions.some((session) => session.sessionId === sessionId);
     // A chat this page's list lacks (it started after the page connected, or its row is on a page
     // still being read) opens without the list: its attach proves it is there, as a cold open's
     // does (`attachedBeforeList`). The list is read again only when the attach fails, to tell a
@@ -2844,9 +2394,7 @@ export class AcpmuxDirectClient {
       return await this.select(sessionId, true);
     } catch (error) {
       // An attach by a name acpmux answers with another chat's detail: select() left it itself.
-      const leftBySelect =
-        this.selectionGeneration === generation + 1 &&
-        this.selectedSessionId === undefined;
+      const leftBySelect = this.selectionGeneration === generation + 1 && this.selectedSessionId === undefined;
       // Only a list that was read and lacks the chat says it is missing; a failed read says nothing.
       // A chat older than the rows held is asked by itself (`listOne`).
       const relisted = listed()
@@ -2860,9 +2408,7 @@ export class AcpmuxDirectClient {
       if (this.closed) return undefined;
       // The read itself takes a chat it lacks off the screen (`selectFallbackSession`, as for a chat
       // that left the list while shown); at open it is the tab's missing chat, said as such.
-      const stillOpen =
-        generation === this.selectionGeneration &&
-        this.selectedSessionId === sessionId;
+      const stillOpen = generation === this.selectionGeneration && this.selectedSessionId === sessionId;
       // A selection made after the read owns the page; an older fallback must not clear it.
       const leftByRead =
         this.fallback?.from === sessionId &&
@@ -2870,25 +2416,14 @@ export class AcpmuxDirectClient {
         this.fallback.generation === this.selectionGeneration &&
         this.selectedSessionId === undefined;
       const stillLeft =
-        leftBySelect &&
-        this.selectionGeneration === generation + 1 &&
-        this.selectedSessionId === undefined;
-      if (relisted && !listed() && (stillOpen || leftByRead || stillLeft))
-        return this.adoptedMissing(sessionId);
+        leftBySelect && this.selectionGeneration === generation + 1 && this.selectedSessionId === undefined;
+      if (relisted && !listed() && (stillOpen || leftByRead || stillLeft)) return this.adoptedMissing(sessionId);
       // Not missing after all (listed now, or the list could not be read): a tail select() kept on
       // screen goes as for any failed open; with nothing drawn the pane says the open failed here,
       // for the chat this adoption still shows.
-      if (
-        generation === this.selectionGeneration &&
-        this.selectedSessionId === sessionId
-      ) {
+      if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
         if (this.drewKeptTail) this.dropDrawnTail(sessionId, listed());
-        else
-          this.emit(
-            this.socket?.readyState === WebSocket.OPEN
-              ? "failed"
-              : "disconnected",
-          );
+        else this.emit(this.socket?.readyState === WebSocket.OPEN ? "failed" : "disconnected");
       }
       throw error;
     }
@@ -2914,13 +2449,8 @@ export class AcpmuxDirectClient {
     // host kept of it (another tab read it).
     if (this.missingPeer === undefined || !drew) {
       await readHostTail(sessionId).catch(() => undefined);
-      if (this.missingSession === sessionId && this.missingPeer === undefined)
-        this.missingPeer = keptPeer(sessionId);
-      if (
-        !drew &&
-        this.missingSession === sessionId &&
-        this.selectedSessionId === undefined
-      )
+      if (this.missingSession === sessionId && this.missingPeer === undefined) this.missingPeer = keptPeer(sessionId);
+      if (!drew && this.missingSession === sessionId && this.selectedSessionId === undefined)
         this.drawMissingTail(sessionId);
     }
     this.emit();
@@ -2954,22 +2484,12 @@ export class AcpmuxDirectClient {
 
   /// A client with no connection that shows one recorded session as it stood at a point in it
   /// (session replay, replay/ReplayScreen.tsx). `seekReplay` moves the point; nothing is ever sent.
-  static replay(
-    sessionId: string,
-    events: EventRecord[],
-    listener: Listener,
-  ): AcpmuxDirectClient {
-    const client = new AcpmuxDirectClient(
-      { protocolVersion: 1, transport: "acpmux-bridge", sessionId },
-      listener,
-    );
+  static replay(sessionId: string, events: EventRecord[], listener: Listener): AcpmuxDirectClient {
+    const client = new AcpmuxDirectClient({ protocolVersion: 1, transport: "acpmux-bridge", sessionId }, listener);
     client.closed = true;
     client.replayMode = true;
     client.events = events
-      .filter(
-        (event) =>
-          event.seq > 0 && (event.sessionId ?? sessionId) === sessionId,
-      )
+      .filter((event) => event.seq > 0 && (event.sessionId ?? sessionId) === sessionId)
       .sort((a, b) => a.seq - b.seq);
     client.replaySorted = client.events;
     client.replayThrough = 0;
@@ -3013,10 +2533,7 @@ export class AcpmuxDirectClient {
   /// A client with no connection fed one chat's records from another source (the guest page's
   /// room, guest/shareSocket.ts). `feed` folds them; nothing is ever sent.
   static fed(sessionId: string, listener: Listener): AcpmuxDirectClient {
-    const client = new AcpmuxDirectClient(
-      { protocolVersion: 1, transport: "acpmux-bridge", sessionId },
-      listener,
-    );
+    const client = new AcpmuxDirectClient({ protocolVersion: 1, transport: "acpmux-bridge", sessionId }, listener);
     client.closed = true;
     client.fedMode = true;
     // Not this page's chat to hand over or to read again when shown: no page listeners.
@@ -3026,19 +2543,11 @@ export class AcpmuxDirectClient {
 
   /// The restored tab's retained history before its host handshake answers. Reuse the normal
   /// tail fold without a connection; no live status, queue or permission can come from a cache.
-  static retainedSnapshot(
-    sessionId: string,
-    tail: KeptTail,
-  ): AcpmuxSnapshot | undefined {
+  static retainedSnapshot(sessionId: string, tail: KeptTail): AcpmuxSnapshot | undefined {
     if (
-      (tail.summary?.sessionId !== undefined &&
-        tail.summary.sessionId !== sessionId) ||
-      (tail.turnOpener?.sessionId !== undefined &&
-        tail.turnOpener.sessionId !== sessionId) ||
-      tail.events.some(
-        (event) =>
-          event.sessionId !== undefined && event.sessionId !== sessionId,
-      )
+      (tail.summary?.sessionId !== undefined && tail.summary.sessionId !== sessionId) ||
+      (tail.turnOpener?.sessionId !== undefined && tail.turnOpener.sessionId !== sessionId) ||
+      tail.events.some((event) => event.sessionId !== undefined && event.sessionId !== sessionId)
     )
       return undefined;
     let snapshot: AcpmuxSnapshot | undefined;
@@ -3046,20 +2555,8 @@ export class AcpmuxDirectClient {
       snapshot = value;
     });
     try {
-      const {
-        status: _status,
-        retry: _retry,
-        queue: _queue,
-        ...past
-      } = tail.summary ?? {};
-      if (
-        client.drawKeptTail(sessionId, {
-          ...tail,
-          summary: tail.summary && past,
-          queue: [],
-        }) === 0
-      )
-        return undefined;
+      const { status: _status, retry: _retry, queue: _queue, ...past } = tail.summary ?? {};
+      if (client.drawKeptTail(sessionId, { ...tail, summary: tail.summary && past, queue: [] }) === 0) return undefined;
       client.drewKeptTail = true;
       client.emit("connecting");
       return snapshot;
@@ -3076,16 +2573,12 @@ export class AcpmuxDirectClient {
     if (this.closed || this.fedMode || !pageShown()) return undefined;
     // ends: one pass over the listed chats
     const recent = [...this.sessions]
-      .filter(
-        (session) =>
-          session.sessionId && session.sessionId !== this.selectedSessionId,
-      )
+      .filter((session) => session.sessionId && session.sessionId !== this.selectedSessionId)
       .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0))
       .slice(0, READ_AHEAD_RECENT);
     for (const session of recent) {
       const sessionId = session.sessionId;
-      if (this.leftRows.has(sessionId) || this.warmedRows.has(sessionId))
-        continue;
+      if (this.leftRows.has(sessionId) || this.warmedRows.has(sessionId)) continue;
       if (session.coldArchive || this.chatRows.holds(sessionId)) continue;
       const tail = keptTail(sessionId);
       if (tail && !olderThanShown(sessionId, tail)) return sessionId;
@@ -3098,45 +2591,22 @@ export class AcpmuxDirectClient {
   /// construction: the open folds its tail again and keeps only the rows that came out equal
   /// (`OrderedRows.keepSame`). Undefined when the chat has nothing to fold.
   warmRows(sessionId: string): WarmedChat | undefined {
-    if (this.closed || this.fedMode || sessionId === this.selectedSessionId)
-      return undefined;
+    if (this.closed || this.fedMode || sessionId === this.selectedSessionId) return undefined;
     const tail = keptTail(sessionId);
-    if (
-      !tail ||
-      olderThanShown(sessionId, tail) ||
-      this.chatRows.holds(sessionId)
-    )
-      return undefined;
+    if (!tail || olderThanShown(sessionId, tail) || this.chatRows.holds(sessionId)) return undefined;
     const client = AcpmuxDirectClient.fed(sessionId, () => undefined);
     // The open reads the listed entry with the tail (`drawKeptTail`): so does this fold.
     client.sessions = this.sessions;
     try {
-      const {
-        status: _status,
-        retry: _retry,
-        queue: _queue,
-        ...past
-      } = tail.summary ?? {};
-      if (
-        client.drawKeptTail(sessionId, {
-          ...tail,
-          summary: tail.summary && past,
-          queue: [],
-        }) === 0
-      )
-        return undefined;
+      const { status: _status, retry: _retry, queue: _queue, ...past } = tail.summary ?? {};
+      if (client.drawKeptTail(sessionId, { ...tail, summary: tail.summary && past, queue: [] }) === 0) return undefined;
       const rows = client.rows.sorted();
       this.warmedRows.delete(sessionId);
       this.warmedRows.set(sessionId, new Map(client.rows));
       // ends: each pass deletes the oldest key, so the map shrinks to WARMED_ROWS_KEPT
-      while (this.warmedRows.size > WARMED_ROWS_KEPT)
-        this.warmedRows.delete(this.warmedRows.keys().next().value!);
+      while (this.warmedRows.size > WARMED_ROWS_KEPT) this.warmedRows.delete(this.warmedRows.keys().next().value!);
       const family = client.summary?.family;
-      return {
-        sessionId,
-        rows,
-        family: typeof family === "string" ? family : undefined,
-      };
+      return { sessionId, rows, family: typeof family === "string" ? family : undefined };
     } finally {
       client.dispose();
     }
@@ -3145,17 +2615,11 @@ export class AcpmuxDirectClient {
   /// Folds the next likely chat (`nextToWarm`) once the page is idle, one chat per idle slot, until
   /// none is left; each result goes to `onWarmed`. Asked again after each read ahead and switch.
   private scheduleWarm(): void {
-    if (
-      this.warmIdle ||
-      this.warmListeners.size === 0 ||
-      this.nextToWarm() === undefined
-    )
-      return;
+    if (this.warmIdle || this.warmListeners.size === 0 || this.nextToWarm() === undefined) return;
     this.warmIdle = whenIdle(() => {
       this.warmIdle = undefined;
       const sessionId = this.nextToWarm();
-      const warmed =
-        sessionId === undefined ? undefined : this.warmRows(sessionId);
+      const warmed = sessionId === undefined ? undefined : this.warmRows(sessionId);
       if (warmed) for (const listener of this.warmListeners) listener(warmed);
       if (sessionId !== undefined) this.scheduleWarm();
     });
@@ -3194,10 +2658,7 @@ export class AcpmuxDirectClient {
     if (this.disposed) return;
     if (mode !== "live") {
       const first = this.firstSeq ?? Number.POSITIVE_INFINITY;
-      this.events =
-        mode === "snapshot"
-          ? own
-          : [...own.filter((event) => event.seq < first), ...this.events];
+      this.events = mode === "snapshot" ? own : [...own.filter((event) => event.seq < first), ...this.events];
       this.rebuild();
       this.emit();
       return;
@@ -3234,12 +2695,10 @@ export class AcpmuxDirectClient {
       const batch = records(page?.events);
       let through = Math.max(after, page.pageThrough ?? 0);
       for (const event of batch) {
-        if (event.seq > 0 && !events.has(event.seq))
-          events.set(event.seq, event);
+        if (event.seq > 0 && !events.has(event.seq)) events.set(event.seq, event);
         through = Math.max(through, event.seq);
       }
-      if (!page.hasMore)
-        return [...events.values()].sort((a, b) => a.seq - b.seq);
+      if (!page.hasMore) return [...events.values()].sort((a, b) => a.seq - b.seq);
       if (through <= after) throw new Error("journal_replay_cursor_stalled");
       after = through;
     }
@@ -3290,14 +2749,7 @@ export class AcpmuxDirectClient {
     carried?: CarriedChat,
     hiddenTurnListener?: HiddenTurnListener,
   ): Promise<AcpmuxDirectClient> {
-    const client = new AcpmuxDirectClient(
-      host,
-      listener,
-      onLost,
-      openSocket,
-      gitRoute,
-      wire,
-    );
+    const client = new AcpmuxDirectClient(host, listener, onLost, openSocket, gitRoute, wire);
     client.hiddenTurnListener = hiddenTurnListener;
     if (carried) client.resumeCarried(carried);
     try {
@@ -3319,25 +2771,12 @@ export class AcpmuxDirectClient {
 
   private carryOver(): CarriedChat | undefined {
     const sessionId = this.selectedSessionId;
-    if (
-      !sessionId ||
-      this.events.length === 0 ||
-      this.replayThrough !== undefined ||
-      this.newerLeft
-    )
-      return undefined;
-    if (
-      this.attachedGeneration !== this.selectionGeneration ||
-      this.peerCopy !== undefined
-    )
-      return undefined;
+    if (!sessionId || this.events.length === 0 || this.replayThrough !== undefined || this.newerLeft) return undefined;
+    if (this.attachedGeneration !== this.selectionGeneration || this.peerCopy !== undefined) return undefined;
     return {
       sessionId,
       events: [...this.events],
-      rows:
-        this.drawn?.sessionId === sessionId
-          ? this.drawn.rows
-          : this.rows.sorted(),
+      rows: this.drawn?.sessionId === sessionId ? this.drawn.rows : this.rows.sorted(),
       generation: this.rowsGeneration,
       peer: this.rowsPeer,
       summary: this.provenSummary(),
@@ -3352,9 +2791,7 @@ export class AcpmuxDirectClient {
       queueAuthors: new Map(this.queueAuthors),
       lastSeq: this.lastSeq,
       firstSeq: this.firstSeq,
-      gapSeqs: [...this.gapReads.values()]
-        .filter((gap) => gap.sessionId === sessionId)
-        .map((gap) => gap.seq),
+      gapSeqs: [...this.gapReads.values()].filter((gap) => gap.sessionId === sessionId).map((gap) => gap.seq),
       nativeNext:
         this.nativeNext?.epoch === this.historyEpoch
           ? { before: this.nativeNext.before, mark: this.nativeNext.mark }
@@ -3367,8 +2804,7 @@ export class AcpmuxDirectClient {
   /// attach merges its page into them and reads only the records missed (`resumeAfter`), as a
   /// reconnect of one client does. Only for the chat this client opens.
   private resumeCarried(carried: CarriedChat): void {
-    if (carried.sessionId !== this.selectedSessionId || this.events.length > 0)
-      return;
+    if (carried.sessionId !== this.selectedSessionId || this.events.length > 0) return;
     this.events = [...carried.events];
     this.rowsGeneration = carried.generation;
     this.rowsPeer = carried.peer;
@@ -3378,14 +2814,10 @@ export class AcpmuxDirectClient {
     this.queue = carried.queue;
     this.configSeq = carried.configSeq;
     this.usageFromSeq = carried.usageFromSeq;
-    for (const [key, value] of carried.promptRowKeys)
-      this.promptRowKeys.set(key, value);
-    for (const [key, value] of carried.optimisticPromptRows)
-      this.optimisticPromptRows.set(key, value);
-    for (const [key, value] of carried.optimisticPromptTexts)
-      this.optimisticPromptTexts.set(key, value);
-    for (const [key, value] of carried.queueAuthors)
-      this.queueAuthors.set(key, value);
+    for (const [key, value] of carried.promptRowKeys) this.promptRowKeys.set(key, value);
+    for (const [key, value] of carried.optimisticPromptRows) this.optimisticPromptRows.set(key, value);
+    for (const [key, value] of carried.optimisticPromptTexts) this.optimisticPromptTexts.set(key, value);
+    for (const [key, value] of carried.queueAuthors) this.queueAuthors.set(key, value);
     const shown: ShownRows = {
       sessionId: carried.sessionId,
       rows: carried.rows,
@@ -3397,18 +2829,9 @@ export class AcpmuxDirectClient {
     // Where the records run and where the next reads start, as the lost client had them: the open
     // resumes after the lowest unfilled hole (`wholeSeq`), and older pages go on where they were.
     this.lastSeq = Math.max(this.lastSeq, carried.lastSeq);
-    if (carried.firstSeq !== undefined)
-      this.firstSeq = Math.min(
-        this.firstSeq ?? carried.firstSeq,
-        carried.firstSeq,
-      );
-    for (const seq of carried.gapSeqs)
-      this.gapReads.set(++this.gapReadKeys, {
-        sessionId: carried.sessionId,
-        seq,
-      });
-    if (carried.nativeNext)
-      this.nativeNext = { epoch: this.historyEpoch, ...carried.nativeNext };
+    if (carried.firstSeq !== undefined) this.firstSeq = Math.min(this.firstSeq ?? carried.firstSeq, carried.firstSeq);
+    for (const seq of carried.gapSeqs) this.gapReads.set(++this.gapReadKeys, { sessionId: carried.sessionId, seq });
+    if (carried.nativeNext) this.nativeNext = { epoch: this.historyEpoch, ...carried.nativeNext };
     // The session these rows are of: the attach checks it against the session acpmux holds now, so
     // a session it recreated under the same id drops them instead of merging into its transcript.
     this.drawnGeneration = carried.generation;
@@ -3427,8 +2850,7 @@ export class AcpmuxDirectClient {
     this.workspaceRead += 1;
     this.browserWorkspaces = undefined;
     if (this.host.browserDevice) {
-      if (this.host.transport !== "acpmux-websocket" || !this.host.endpoint)
-        throw browserDeviceError();
+      if (this.host.transport !== "acpmux-websocket" || !this.host.endpoint) throw browserDeviceError();
       this.browserIdentity = prepareBrowserDevice(new URL(this.host.endpoint));
     }
     this.features.clear();
@@ -3437,8 +2859,7 @@ export class AcpmuxDirectClient {
     this.peerEvents.configure(undefined);
     // A reconnect owns the attach of the copy on screen from its start: a row that says its machine
     // is back meanwhile waits for it (`copyBack`), never a second attach over the same copy.
-    if (this.peerCopy && this.peerCopy.sessionId === this.selectedSessionId)
-      this.peerCopy.attaching = true;
+    if (this.peerCopy && this.peerCopy.sessionId === this.selectedSessionId) this.peerCopy.attaching = true;
     // Any attach of the copy already out (a select's, a recovery's) leaves it to this one when it
     // fails, copy drawn yet or not.
     let mine = ++this.copyAttaches;
@@ -3456,13 +2877,9 @@ export class AcpmuxDirectClient {
       void this.drawTailWhileConnecting(cold, this.selectionGeneration);
     // Over the bridge the URL names nothing: the host knows its daemon.
     const url = new URL(this.host.endpoint ?? BRIDGE_URL);
-    const protocols = this.host.token
-      ? tokenProtocols(this.host.token)
-      : undefined;
+    const protocols = this.host.token ? tokenProtocols(this.host.token) : undefined;
     this.wire.lifecycle("connecting", {
-      endpoint: this.host.endpoint
-        ? redactEndpoint(this.host.endpoint)
-        : BRIDGE_URL,
+      endpoint: this.host.endpoint ? redactEndpoint(this.host.endpoint) : BRIDGE_URL,
       sessionId: this.selectedSessionId,
     });
     const openingSocket = await new Promise<WebSocket>((resolve, reject) => {
@@ -3490,15 +2907,9 @@ export class AcpmuxDirectClient {
       socket.onerror = () => {
         // The bridge's open that got no answer in time names its wait (bridgeSocket.ts `openError`,
         // `native.timed_out`), so the handshake loop retries it as a recovery.
-        const openError = opened
-          ? undefined
-          : (socket as { openError?: Error }).openError;
-        if (openError)
-          this.wire.lifecycle("error", { message: openError.message });
-        else
-          this.wire.lifecycle("error", {
-            message: opened ? "WebSocket error" : "Unable to connect",
-          });
+        const openError = opened ? undefined : (socket as { openError?: Error }).openError;
+        if (openError) this.wire.lifecycle("error", { message: openError.message });
+        else this.wire.lifecycle("error", { message: opened ? "WebSocket error" : "Unable to connect" });
         this.opening = false;
         reject(openError ?? new Error(translate("error.connectFailed")));
       };
@@ -3514,12 +2925,7 @@ export class AcpmuxDirectClient {
           return;
         }
         // A socket the pane gave up on itself (`recoverStall`) already took the lost path.
-        if (
-          this.socket !== socket ||
-          this.closed ||
-          this.endedSocket === socket
-        )
-          return;
+        if (this.socket !== socket || this.closed || this.endedSocket === socket) return;
         this.wire.lifecycle("close", {
           code: event?.code,
           reason: event?.reason || undefined,
@@ -3531,10 +2937,7 @@ export class AcpmuxDirectClient {
           reject(new Error(translate("error.closedBeforeConnect")));
           return;
         }
-        this.connectionEnded(
-          socket,
-          `close ${event?.code ?? "?"}${event?.reason ? ` ${event.reason}` : ""}`,
-        );
+        this.connectionEnded(socket, `close ${event?.code ?? "?"}${event?.reason ? ` ${event.reason}` : ""}`);
       };
       // A socket this client replaced still answers what was asked on it (an export that watches for
       // the swap rejects on that answer); only its peer notes, about a connection that is gone, drop.
@@ -3544,9 +2947,7 @@ export class AcpmuxDirectClient {
       // and every frame after it waits its turn, so the page reads them in the order they came.
       socket.binaryType = "arraybuffer";
       const read = (raw: string) =>
-        acpmuxPerf.timed("client.receive", () =>
-          this.receive(raw, this.socket !== socket, deltas),
-        );
+        acpmuxPerf.timed("client.receive", () => this.receive(raw, this.socket !== socket, deltas));
       socket.onmessage = (message) => {
         const data: unknown = message.data;
         if (typeof data === "string" && !inflating) return read(data);
@@ -3554,18 +2955,14 @@ export class AcpmuxDirectClient {
           typeof data === "string"
             ? Promise.resolve(data)
             : inflateFrame(data as ArrayBuffer).catch((error: unknown) => {
-                this.wire.lifecycle("error", {
-                  message: `compressed frame: ${(error as Error)?.message ?? error}`,
-                });
+                this.wire.lifecycle("error", { message: `compressed frame: ${(error as Error)?.message ?? error}` });
                 return undefined;
               });
-        const turn: Promise<void> = (inflating ?? Promise.resolve()).then(
-          async () => {
-            const raw = await text;
-            if (raw !== undefined) read(raw);
-            if (inflating === turn) inflating = undefined;
-          },
-        );
+        const turn: Promise<void> = (inflating ?? Promise.resolve()).then(async () => {
+          const raw = await text;
+          if (raw !== undefined) read(raw);
+          if (inflating === turn) inflating = undefined;
+        });
         inflating = turn;
       };
     }).catch((error: unknown) => {
@@ -3580,15 +2977,10 @@ export class AcpmuxDirectClient {
     let early: EarlyAttach | undefined;
     try {
       if (this.browserIdentity) {
-        await connectBrowserDevice(
-          this.browserIdentity,
-          (method, params, deadline) => this.request(method, params, deadline),
+        await connectBrowserDevice(this.browserIdentity, (method, params, deadline) =>
+          this.request(method, params, deadline),
         );
-        if (
-          this.closed ||
-          this.socket !== openingSocket ||
-          openingSocket.readyState !== WebSocket.OPEN
-        )
+        if (this.closed || this.socket !== openingSocket || openingSocket.readyState !== WebSocket.OPEN)
           throw browserDeviceError();
         this.browserDeviceReady = true;
       }
@@ -3608,12 +3000,7 @@ export class AcpmuxDirectClient {
       // wait for that answer. A browser device proves itself first, so it asks after.
       const guess: HandshakeGuess | undefined = this.browserIdentity
         ? undefined
-        : {
-            capabilities: this.chatRows.hostSaidOn()
-              ? GUESSED_HELD
-              : GUESSED_SETTLED,
-            local: this.guessLocalOrigin(),
-          };
+        : { capabilities: this.chatRows.hostSaidOn() ? GUESSED_HELD : GUESSED_SETTLED, local: this.guessLocalOrigin() };
       if (guess) early = this.askEarly(guess);
       const initialized = await initializing;
       // The action trace's status question and spans go on this socket once it is initialized: a
@@ -3623,36 +3010,22 @@ export class AcpmuxDirectClient {
       this.canFork = servesOperation(initialized, FORK_OP);
       const features = initialized?._meta?.acpmux?.features;
       this.features = new Set(
-        Array.isArray(features)
-          ? features.filter(
-              (value): value is string => typeof value === "string",
-            )
-          : [],
+        Array.isArray(features) ? features.filter((value): value is string => typeof value === "string") : [],
       );
       const capabilities = initialized?._meta?.acpmux?.capabilities;
-      this.capabilities = Array.isArray(capabilities)
-        ? new Set(capabilities.map(String))
-        : undefined;
-      this.sessionPages.follows =
-        this.capabilities?.has(LIST_FOLLOW_CAPABILITY) === true;
-      this.sessionPages.usageAlone =
-        this.capabilities?.has(USAGE_CAPABILITY) === true;
+      this.capabilities = Array.isArray(capabilities) ? new Set(capabilities.map(String)) : undefined;
+      this.sessionPages.follows = this.capabilities?.has(LIST_FOLLOW_CAPABILITY) === true;
+      this.sessionPages.usageAlone = this.capabilities?.has(USAGE_CAPABILITY) === true;
       const extensions = initialized?._meta?.acpmux?.extensions;
       this.extensions = Array.isArray(extensions) ? extensions.map(String) : [];
       this.localOrigin = initialized?._meta?.acpmux?.origin === "local";
       // The owner's Approve and Decline of a guest's prompt (`_acpmux/queue_approve`), and a held
       // prompt's record read whole (`_acpmux/queue_get`).
-      this.queueApproval =
-        Array.isArray(features) && features.includes("queueApproval");
+      this.queueApproval = Array.isArray(features) && features.includes("queueApproval");
       this.queueGet = Array.isArray(features) && features.includes("queueGet");
       const origin = initialized?._meta?.acpmux?.origin;
-      this.origin =
-        origin === "local" || origin === "remote" || origin === "peer"
-          ? origin
-          : "unknown";
-      this.ownerCloud =
-        this.origin === "remote" &&
-        initialized?._meta?.acpmux?.ownerCloud === true;
+      this.origin = origin === "local" || origin === "remote" || origin === "peer" ? origin : "unknown";
+      this.ownerCloud = this.origin === "remote" && initialized?._meta?.acpmux?.ownerCloud === true;
       // The list this page holds for this connection (one daemon behind one endpoint, as it names
       // itself) is followed from its cursor by every client of it here; a restarted daemon answers
       // the cursor with a reset.
@@ -3676,15 +3049,11 @@ export class AcpmuxDirectClient {
       // frame waits on one round trip rather than one per read (Leo, 2026-10-29: "as in i want
       // ours to load fast too :(").
       if (early && guess) {
-        if (this.guessHeld(early, guess))
-          early.sent.reads ??= this.startAttachReads(early.sessionId);
+        if (this.guessHeld(early, guess)) early.sent.reads ??= this.startAttachReads(early.sessionId);
         else {
-          this.wire.lifecycle(
-            "attach asked with the handshake missed it, asked again",
-            {
-              sessionId: early.sessionId,
-            },
-          );
+          this.wire.lifecycle("attach asked with the handshake missed it, asked again", {
+            sessionId: early.sessionId,
+          });
           early.sent.missed = true;
           this.dropEarly(early, true);
           early = undefined;
@@ -3696,12 +3065,7 @@ export class AcpmuxDirectClient {
         .then((status) => {
           // A late read belongs only to this connection. A closed or replaced socket must not
           // replace the next connection's peer state or emit a connected snapshot.
-          if (
-            this.closed ||
-            openingSocket !== this.socket ||
-            openingSocket.readyState !== WebSocket.OPEN
-          )
-            return;
+          if (this.closed || openingSocket !== this.socket || openingSocket.readyState !== WebSocket.OPEN) return;
           this.readPeers(status, peersSince);
           if (!this.opening && !this.snapshotHold) this.emit();
         });
@@ -3712,33 +3076,23 @@ export class AcpmuxDirectClient {
       acpmuxPerf.markLaunch("attachSent");
       // The chat's own row, when its attach answered before the list: the chat opens on it, and the
       // list settles behind the open (`attachedBeforeList`).
-      const attachedRow =
-        early && (await this.attachedBeforeList(early, listRead));
+      const attachedRow = early && (await this.attachedBeforeList(early, listRead));
       let first = attachedRow ? undefined : await listRead;
       // A lagged watch started the list again meanwhile: this open reads its own (a follow from the
       // cursor, or the first page), never the whole list.
-      for (
-        let tries = 0;
-        !attachedRow && first === undefined && tries < 3 && !this.closed;
-        tries += 1
-      )
+      for (let tries = 0; !attachedRow && first === undefined && tries < 3 && !this.closed; tries += 1)
         first = await this.sessionPages.first();
       // After the list's `_acpmux/watch` answered, so no peer note falls between the read and the
       // watch; not awaited, so the first frame keeps its one round trip (#27755). An open drawn
       // from the attach reads it once the list behind it settles.
       if (this.peerEvents.supported) {
-        if (attachedRow)
-          void listRead
-            .then(ignore, ignore)
-            .then(() => this.refreshPeerStatesAndEmit());
+        if (attachedRow) void listRead.then(ignore, ignore).then(() => this.refreshPeerStatesAndEmit());
         else void this.refreshPeerStatesAndEmit();
       }
       if (attachedRow)
         this.sessions = [
           attachedRow,
-          ...this.sessions.filter(
-            (session) => session.sessionId !== attachedRow.sessionId,
-          ),
+          ...this.sessions.filter((session) => session.sessionId !== attachedRow.sessionId),
         ];
       // Live notices can arrive while status is pending, before this first page is installed.
       // Keep their newer rows (and purges) when replacing the previous list. The pane follows from
@@ -3748,11 +3102,9 @@ export class AcpmuxDirectClient {
       else if (first) {
         this.sessions = this.sessionPages.settle(first.sessions);
         this.sessionPages.done(first.run);
-        if (this.selectedSessionId !== undefined)
-          await this.listOne(this.selectedSessionId);
+        if (this.selectedSessionId !== undefined) await this.listOne(this.selectedSessionId);
       }
-      this.listedSessions =
-        !attachedRow && (first !== undefined || this.sessions.length > 0);
+      this.listedSessions = !attachedRow && (first !== undefined || this.sessions.length > 0);
       // A known chat on this daemon can draw from its attach without the machine list. Keep
       // status on the path for remote wires, peer chats and missing/unspecified sessions: they
       // use it to choose a peer copy or explain availability. The late local reply fills the
@@ -3761,9 +3113,7 @@ export class AcpmuxDirectClient {
         this.localOrigin &&
         this.selectedSessionId !== undefined &&
         this.sessions.some(
-          (session) =>
-            session.sessionId === this.selectedSessionId &&
-            typeof session.peer !== "string",
+          (session) => session.sessionId === this.selectedSessionId && typeof session.peer !== "string",
         );
       if (!localChat) await peersRead;
       // A chat on another machine: that machine's daemon attached the session its store records for
@@ -3775,24 +3125,17 @@ export class AcpmuxDirectClient {
         tabSession !== undefined &&
         this.selectedSessionId !== undefined &&
         tabSession !== this.selectedSessionId &&
-        !this.sessions.some(
-          (session) => session.sessionId === this.selectedSessionId,
-        )
+        !this.sessions.some((session) => session.sessionId === this.selectedSessionId)
       )
         await this.listOne(tabSession);
       if (
         tabSession !== undefined &&
         this.selectedSessionId !== undefined &&
         tabSession !== this.selectedSessionId &&
-        !this.sessions.some(
-          (session) => session.sessionId === this.selectedSessionId,
-        ) &&
+        !this.sessions.some((session) => session.sessionId === this.selectedSessionId) &&
         this.sessions.some((session) => session.sessionId === tabSession)
       ) {
-        this.wire.lifecycle("tab session", {
-          asked: this.selectedSessionId,
-          attached: tabSession,
-        });
+        this.wire.lifecycle("tab session", { asked: this.selectedSessionId, attached: tabSession });
         this.selectedSessionId = tabSession;
         this.selectionGeneration += 1;
         this.resetSessionState("open: tab session");
@@ -3801,44 +3144,29 @@ export class AcpmuxDirectClient {
       // opens the one listed chat that goes by it, and the app rebinds the tab to that chat's id
       // (`onSessionChange`), so it never waits on "Reconnecting…" for an id no machine will list.
       const named =
-        this.selectedSessionId !== undefined
-          ? chatNamedBy(this.selectedSessionId, this.sessions)
-          : undefined;
+        this.selectedSessionId !== undefined ? chatNamedBy(this.selectedSessionId, this.sessions) : undefined;
       if (named?.session !== undefined) {
-        this.wire.lifecycle("tab session named", {
-          asked: this.selectedSessionId,
-          opened: named.session,
-        });
+        this.wire.lifecycle("tab session named", { asked: this.selectedSessionId, opened: named.session });
         this.selectedSessionId = named.session;
         this.selectionGeneration += 1;
         this.resetSessionState("open: named chat");
         // The host keeps it as the tab's session (`chat.persistSession`), so the tab is rebound.
         this.rebound = named.session;
       }
-      if (
-        this.selectedSessionId &&
-        !this.sessions.some(
-          (session) => session.sessionId === this.selectedSessionId,
-        )
-      ) {
+      if (this.selectedSessionId && !this.sessions.some((session) => session.sessionId === this.selectedSessionId)) {
         // A linked session the daemon lacks is refused, never replaced by the most recent chat.
         if (this.host.sessionMustExist) {
           this.noteMissing(this.selectedSessionId);
           this.missingReason = "notListedAtOpen";
           this.missingAmbiguous = named?.ambiguous === true;
-          if (!this.missingAmbiguous)
-            this.resolveMissing(this.selectedSessionId);
+          if (!this.missingAmbiguous) this.resolveMissing(this.selectedSessionId);
         }
         const purging =
           this.selectedSessionId !== undefined &&
-          (this.purgingSessionId === this.selectedSessionId ||
-            this.purgedSessionId === this.selectedSessionId);
+          (this.purgingSessionId === this.selectedSessionId || this.purgedSessionId === this.selectedSessionId);
         if (purging) this.purgedSessionId = undefined;
         const from = this.selectedSessionId;
-        this.selectedSessionId =
-          this.host.sessionMustExist || purging
-            ? undefined
-            : this.sessions[0]?.sessionId;
+        this.selectedSessionId = this.host.sessionMustExist || purging ? undefined : this.sessions[0]?.sessionId;
         this.selectionGeneration += 1;
         this.fallback = { from, generation: this.selectionGeneration };
         this.resetSessionState("open: not listed");
@@ -3846,13 +3174,8 @@ export class AcpmuxDirectClient {
         const missing = this.missingSession;
         if (missing) {
           await readHostTail(missing).catch(() => undefined);
-          if (this.missingSession === missing && this.missingPeer === undefined)
-            this.missingPeer = keptPeer(missing);
-          if (
-            this.missingSession === missing &&
-            this.selectedSessionId === undefined &&
-            this.drawMissingTail(missing)
-          )
+          if (this.missingSession === missing && this.missingPeer === undefined) this.missingPeer = keptPeer(missing);
+          if (this.missingSession === missing && this.selectedSessionId === undefined && this.drawMissingTail(missing))
             this.releaseSnapshots(hold);
         }
       }
@@ -3868,10 +3191,7 @@ export class AcpmuxDirectClient {
       const generation = this.selectionGeneration;
       // A reconnect while the chat shows the Mac's copy attaches it as a kept tail, from the copy's
       // newest seq, as when its machine comes back: never a gap read from records past a hole.
-      const heldCopy =
-        sessionId && this.peerCopy?.sessionId === sessionId
-          ? this.peerCopy
-          : undefined;
+      const heldCopy = sessionId && this.peerCopy?.sessionId === sessionId ? this.peerCopy : undefined;
       if (heldCopy) {
         heldCopy.attaching = true;
         heldCopy.offline = false;
@@ -3881,9 +3201,7 @@ export class AcpmuxDirectClient {
       // draws any tail itself, so a host answer still in flight no longer does.
       const earlyTail = this.earlyTail;
       const drawnEarly =
-        sessionId !== undefined &&
-        earlyTail?.sessionId === sessionId &&
-        earlyTail.generation === generation
+        sessionId !== undefined && earlyTail?.sessionId === sessionId && earlyTail.generation === generation
           ? earlyTail
           : undefined;
       // Taken once: a later open on these rows (a reconnect) holds the chat's own events and
@@ -3893,24 +3211,15 @@ export class AcpmuxDirectClient {
       // Its rows are on screen already: the pane draws the chat as it comes, as after any kept tail.
       if (drawnEarly) this.releaseSnapshots(hold);
       // A chat on the store whose daemon now names no hold (a reconnect) is read by v1 from nothing.
-      if (
-        sessionId &&
-        this.chatRows.holds(sessionId) &&
-        !this.chatRows.asks(this.capabilities)
-      ) {
+      if (sessionId && this.chatRows.holds(sessionId) && !this.chatRows.asks(this.capabilities)) {
         this.chatRows.close();
         this.resetSessionState("left the store");
       }
       // A window whose newest records were left (`newerLeft`) is not whole through its newest seq: a reconnect reads
       // the chat from its newest page, as an open does, rather than every record after the window.
-      if (sessionId && this.newerLeft)
-        this.resetSessionState("window reconnect");
+      if (sessionId && this.newerLeft) this.resetSessionState("window reconnect");
       const resumeAfter =
-        (heldCopy && !heldCopy.own) || drawnEarly
-          ? 0
-          : sessionId
-            ? this.wholeSeq(sessionId)
-            : this.lastSeq;
+        (heldCopy && !heldCopy.own) || drawnEarly ? 0 : sessionId ? this.wholeSeq(sessionId) : this.lastSeq;
       // The attach asked with the list is the open's only while it is of the chat opened now, on
       // this machine as the list names it: anything else (another chat chosen, a chat on another
       // machine, which may be down and draw the Mac's copy first) is attached as before.
@@ -3920,8 +3229,7 @@ export class AcpmuxDirectClient {
         generation === early.generation &&
         !heldCopy &&
         resumeAfter === 0 &&
-        typeof this.sessions.find((session) => session.sessionId === sessionId)
-          ?.peer !== "string"
+        typeof this.sessions.find((session) => session.sessionId === sessionId)?.peer !== "string"
           ? early
           : undefined;
       if (early && !adopted) this.dropEarly(early);
@@ -3931,35 +3239,18 @@ export class AcpmuxDirectClient {
         // what makes a chat opened in a NEW TAB instant too (tailCache.ts). Only on a cold page: a
         // reconnect already holds the chat's own events, which are newer than any tail.
         // Rows the machine drew itself (`own`) are the chat's events, resumed as a reconnect's.
-        let keptThrough =
-          (heldCopy && !heldCopy.own ? heldCopy.lastSeq : undefined) ??
-          drawnEarly?.through ??
-          0;
-        if (
-          !heldCopy &&
-          !drawnEarly &&
-          resumeAfter === 0 &&
-          this.events.length === 0
-        ) {
+        let keptThrough = (heldCopy && !heldCopy.own ? heldCopy.lastSeq : undefined) ?? drawnEarly?.through ?? 0;
+        if (!heldCopy && !drawnEarly && resumeAfter === 0 && this.events.length === 0) {
           const hostTail = readHostTail(sessionId).catch(() => undefined);
           // An attach that answered already is newer than any tail the host holds: the chat draws
           // from it rather than waiting out the host's read (at most `HOST_TAIL_READ_MS`).
-          await (adopted
-            ? Promise.race([
-                hostTail,
-                adopted.sent.attaching.then(ignore, ignore),
-              ])
-            : hostTail);
+          await (adopted ? Promise.race([hostTail, adopted.sent.attaching.then(ignore, ignore)]) : hostTail);
           // A switch that landed while the host answered chose another chat: its own select draws
           // that one, and these rows belong to the chat this open was for.
-          if (
-            generation === this.selectionGeneration &&
-            this.selectedSessionId === sessionId
-          ) {
+          if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
             keptThrough = this.drawKeptTail(sessionId);
           }
-          if (keptThrough === 0)
-            keptThrough = await this.drawPeerCopy(sessionId, generation);
+          if (keptThrough === 0) keptThrough = await this.drawPeerCopy(sessionId, generation);
           if (keptThrough > 0) {
             // Where the caller decides, not where the tail is read: a tail that drew no row is a
             // cold open, and the host must not be told rows are on screen that are not.
@@ -3974,11 +3265,7 @@ export class AcpmuxDirectClient {
         // (while the socket connected or the chats were listed) leaves the chat to it. Only when this
         // attach goes out: one a select took over while the tail or copy was read sends nothing, and
         // must not take the chat from the select's attach.
-        if (
-          generation === this.selectionGeneration &&
-          this.selectedSessionId === sessionId
-        )
-          mine = ++this.copyAttaches;
+        if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) mine = ++this.copyAttaches;
         try {
           // The switch is asked once the kept draw is on screen; the attach goes after its answer. The
           // attach asked with the list asked it already (`sendAttachAfterSwitch`).
@@ -3995,14 +3282,7 @@ export class AcpmuxDirectClient {
             !this.chatRows.holds(sessionId)
               ? { afterSeq: resumeAfter }
               : undefined;
-          page = await this.attach(
-            sessionId,
-            generation,
-            keptThrough,
-            1,
-            adopted,
-            forward,
-          );
+          page = await this.attach(sessionId, generation, keptThrough, 1, adopted, forward);
         } catch (error) {
           // A newer attach of the chat (a select, a switch) took it over while this one was out:
           // its outcome decides, so this one's failure neither draws, clears nor fails the open on
@@ -4030,45 +3310,25 @@ export class AcpmuxDirectClient {
               // chat: it fades in as any first draw of a chat does.
               this.drewKeptTail = false;
               this.rebuild();
-              this.emit(
-                this.socket?.readyState === WebSocket.OPEN
-                  ? "failed"
-                  : "disconnected",
-              );
+              this.emit(this.socket?.readyState === WebSocket.OPEN ? "failed" : "disconnected");
             }
             if (!kept) throw error;
           }
         }
-        const oldest =
-          page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
+        const oldest = page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
         if (forward?.laid) {
           // The forward page goes on from every hole the resume started at (`wholeSeq`): all are
           // filled through it. Records past it, when the log held more than one page, are read
           // from its end, as any gap read is.
           for (const [key, gap] of this.gapReads)
-            if (gap.sessionId === sessionId && gap.seq >= resumeAfter)
-              this.gapReads.delete(key);
-          const pageEnd =
-            page.length > 0
-              ? Math.max(...page.map((event) => event.seq))
-              : resumeAfter;
+            if (gap.sessionId === sessionId && gap.seq >= resumeAfter) this.gapReads.delete(key);
+          const pageEnd = page.length > 0 ? Math.max(...page.map((event) => event.seq)) : resumeAfter;
           if (forward.hasMore)
-            await this.fetchMissedEvents(
-              sessionId,
-              generation,
-              pageEnd,
-              false,
-            ).catch((error: unknown) => {
+            await this.fetchMissedEvents(sessionId, generation, pageEnd, false).catch((error: unknown) => {
               // The hole stays after the page: a turn that started before the log's end then may miss
               // calls in it, so only one started after it is counted whole.
-              if (
-                generation === this.selectionGeneration &&
-                this.selectedSessionId === sessionId
-              ) {
-                this.usageFromSeq = Math.max(
-                  this.usageFromSeq,
-                  (forward?.lastSeq ?? pageEnd) + 1,
-                );
+              if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
+                this.usageFromSeq = Math.max(this.usageFromSeq, (forward?.lastSeq ?? pageEnd) + 1);
                 this.rebuildKeepingLiveState();
               }
               throw error;
@@ -4078,20 +3338,11 @@ export class AcpmuxDirectClient {
           // the page, not from the hole again (`wholeSeq`). One a carried chat brought is cleared here.
           if (oldest > 0)
             for (const [key, gap] of this.gapReads)
-              if (gap.sessionId === sessionId && oldest <= gap.seq + 1)
-                this.gapReads.delete(key);
+              if (gap.sessionId === sessionId && oldest <= gap.seq + 1) this.gapReads.delete(key);
           if (resumeAfter > 0 && oldest > resumeAfter + 1) {
-            const bridge = this.fetchMissedEvents(
-              sessionId,
-              generation,
-              resumeAfter,
-              false,
-            ).catch((error: unknown) => {
+            const bridge = this.fetchMissedEvents(sessionId, generation, resumeAfter, false).catch((error: unknown) => {
               // The gap stays: usage before the new page is no longer whole (the turn's tokens hide).
-              if (
-                generation === this.selectionGeneration &&
-                this.selectedSessionId === sessionId
-              ) {
+              if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
                 this.usageFromSeq = Math.max(this.usageFromSeq, oldest);
                 this.rebuildKeepingLiveState();
               }
@@ -4109,11 +3360,7 @@ export class AcpmuxDirectClient {
       }
       // Permission and handoff reads tolerate their own failures. A socket lost during those
       // reads must still fail the handshake, so the host retries instead of keeping a dead client.
-      if (
-        this.closed ||
-        openingSocket !== this.socket ||
-        openingSocket.readyState !== WebSocket.OPEN
-      )
+      if (this.closed || openingSocket !== this.socket || openingSocket.readyState !== WebSocket.OPEN)
         throw new Error(translate("error.interrupted"));
       this.hasConnected = true;
       this.connectedAt = Date.now();
@@ -4164,10 +3411,7 @@ export class AcpmuxDirectClient {
       this.shownBefore = this.drawn;
     }
     this.cancelTrustStart?.();
-    if (
-      this.startupAdmission &&
-      this.startupAdmission.sessionId !== this.selectedSessionId
-    )
+    if (this.startupAdmission && this.startupAdmission.sessionId !== this.selectedSessionId)
       this.startupAdmission = undefined;
     // A pane left on no chat (`leave`, a chat gone missing) closes the store's sub of the chat it
     // showed, keeping its last window; a switch to another chat closes it in `choose`.
@@ -4176,8 +3420,7 @@ export class AcpmuxDirectClient {
     // meanwhile never reaches the chat before.
     this.presence.detached();
     // A resend wait for a chat this pane no longer shows says no (`awaitResent`).
-    for (const [settle, sessionId] of this.resendWaits)
-      if (sessionId !== this.selectedSessionId) settle();
+    for (const [settle, sessionId] of this.resendWaits) if (sessionId !== this.selectedSessionId) settle();
     // The chats started from the chat before are no longer watched.
     this.offerChildren.reset(this.socket?.readyState === WebSocket.OPEN);
     this.stopAfterSeq = undefined;
@@ -4235,8 +3478,7 @@ export class AcpmuxDirectClient {
       this.clearedBySwitch.delete(id);
     }
     this.failedPrompts.clear();
-    for (const { timers } of this.deliveries.values())
-      timers.forEach(clearTimeout);
+    for (const { timers } of this.deliveries.values()) timers.forEach(clearTimeout);
     this.deliveries.clear();
     this.firstSeq = undefined;
     this.carriedThrough = 0;
@@ -4329,9 +3571,7 @@ export class AcpmuxDirectClient {
     this.askedPermissions.clear();
     this.heldEdits.clear();
     // The chat's commands from its last visit on this page, so `/` lists them before the attach.
-    this.commands =
-      (this.selectedSessionId && knownCommands.get(this.selectedSessionId)) ||
-      [];
+    this.commands = (this.selectedSessionId && knownCommands.get(this.selectedSessionId)) || [];
     this.commandsApplied = false;
     this.handoff.select(this.selectedSessionId);
     this.permissions.select(this.selectedSessionId);
@@ -4358,8 +3598,7 @@ export class AcpmuxDirectClient {
       this.leftRows.delete(sessionId);
       this.leftRows.set(sessionId, new Map(this.rows));
       // ends: each pass deletes the oldest key, so the map shrinks to LEFT_ROWS_KEPT
-      while (this.leftRows.size > LEFT_ROWS_KEPT)
-        this.leftRows.delete(this.leftRows.keys().next().value!);
+      while (this.leftRows.size > LEFT_ROWS_KEPT) this.leftRows.delete(this.leftRows.keys().next().value!);
     }
     return { sessionId, tail };
   }
@@ -4371,19 +3610,9 @@ export class AcpmuxDirectClient {
   /// `lastSeq`, offline), and an attach continues it rather than reading the chat from nothing.
   private currentTail(whole = false): KeptTail | undefined {
     const sessionId = this.selectedSessionId;
-    if (
-      !sessionId ||
-      this.events.length === 0 ||
-      this.replayThrough !== undefined ||
-      this.newerLeft
-    )
-      return undefined;
-    const copy =
-      whole && this.peerCopy?.sessionId === sessionId
-        ? this.peerCopy
-        : undefined;
-    if (this.attachedGeneration !== this.selectionGeneration && !copy)
-      return undefined;
+    if (!sessionId || this.events.length === 0 || this.replayThrough !== undefined || this.newerLeft) return undefined;
+    const copy = whole && this.peerCopy?.sessionId === sessionId ? this.peerCopy : undefined;
+    if (this.attachedGeneration !== this.selectionGeneration && !copy) return undefined;
     // The newest `KEPT_EVENTS` messages, counting each message's streamed chunks as one
     // (`keptEvents`): counted raw, a working chat's 400 records are a few tool calls' worth of
     // thinking fragments, and a relaunch drew little but tool calls and prompts (Leo, 2026-11-08).
@@ -4395,11 +3624,7 @@ export class AcpmuxDirectClient {
     let turnOpener: EventRecord | undefined;
     if (first && !startsTurn(first)) {
       turnOpener = this.turnOpener;
-      for (
-        let index = this.events.length - events.length - 1;
-        index >= 0;
-        index -= 1
-      ) {
+      for (let index = this.events.length - events.length - 1; index >= 0; index -= 1) {
         const event = this.events[index]!;
         if (event.seq < first.seq && startsTurn(event)) {
           turnOpener = event;
@@ -4415,8 +3640,7 @@ export class AcpmuxDirectClient {
       summary: this.provenSummary(),
       turnOpener,
       // Only a whole transcript is exhausted: a tail cut at KEPT_EVENTS has older events to read.
-      historyExhausted:
-        this.historyExhausted && events.length === this.events.length,
+      historyExhausted: this.historyExhausted && events.length === this.events.length,
       queue: this.queue,
       configSeq: this.configSeq,
       usageFromSeq: this.usageFromSeq,
@@ -4427,12 +3651,7 @@ export class AcpmuxDirectClient {
   /// this page's rows of `from`, so the fork's own tab draws it on the frame it opens instead of
   /// reading it cold. Only rows of the chat this page shows, attached, of this machine.
   private handOverForkTail(from: string, reply: Record<string, any>): void {
-    if (
-      from !== this.selectedSessionId ||
-      this.replayThrough !== undefined ||
-      this.rowsPeer !== undefined
-    )
-      return;
+    if (from !== this.selectedSessionId || this.replayThrough !== undefined || this.rowsPeer !== undefined) return;
     if (this.attachedGeneration !== this.selectionGeneration) return;
     const tail = forkHistoryTail(
       {
@@ -4453,14 +3672,12 @@ export class AcpmuxDirectClient {
   /// merges a later row into `summary`, so its `peer` and `createdAt` may be of a session the rows
   /// are not; a tail kept under them would join that session's journal when drawn again.
   private provenSummary(): Record<string, any> | undefined {
-    if (!this.summary && !this.rowsPeer && this.rowsGeneration === undefined)
-      return this.summary;
+    if (!this.summary && !this.rowsPeer && this.rowsGeneration === undefined) return this.summary;
     const summary: Record<string, any> = { ...this.summary };
     delete summary.peer;
     delete summary.createdAt;
     if (this.rowsPeer) summary.peer = this.rowsPeer;
-    if (this.rowsGeneration !== undefined)
-      summary.createdAt = this.rowsGeneration;
+    if (this.rowsGeneration !== undefined) summary.createdAt = this.rowsGeneration;
     return summary;
   }
 
@@ -4479,20 +3696,10 @@ export class AcpmuxDirectClient {
   /// of kinds a page does not ask for), 0 when it draws nothing: a chat on this machine, a daemon
   /// with no copy or no such method, one that does not answer within ``PEER_COPY_READ_MS``, or a
   /// copy of another generation than the session listed now.
-  private async drawPeerCopy(
-    sessionId: string,
-    generation: number,
-    again = true,
-  ): Promise<number> {
+  private async drawPeerCopy(sessionId: string, generation: number, again = true): Promise<number> {
     // A selection that moved on reads nothing, and never takes the read marker of the chat shown.
-    if (
-      generation !== this.selectionGeneration ||
-      this.selectedSessionId !== sessionId
-    )
-      return 0;
-    const listed = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
+    if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return 0;
+    const listed = this.sessions.find((session) => session.sessionId === sessionId);
     if (typeof listed?.peer !== "string" || !listed.peer) return 0;
     // A row that says the machine is back while this read is out is kept for after it (`copyBack`),
     // and one that changes at all, for a read of another session (`changed`).
@@ -4500,55 +3707,34 @@ export class AcpmuxDirectClient {
     this.peerCopyReading = reading;
     const reply = await Promise.race([
       this.typed("_acpmux/peer_snapshot", { sessionId }).catch(() => undefined),
-      new Promise<undefined>((resolve) =>
-        setTimeout(() => resolve(undefined), PEER_COPY_READ_MS),
-      ),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), PEER_COPY_READ_MS)),
     ]);
     if (this.peerCopyReading === reading) this.peerCopyReading = undefined;
     const changed = reading.changed;
-    if (
-      generation !== this.selectionGeneration ||
-      this.selectedSessionId !== sessionId
-    )
-      return 0;
+    if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return 0;
     // Read of the session before a row change: the session listed now is read once more.
-    const redo = () =>
-      changed && again ? this.drawPeerCopy(sessionId, generation, false) : 0;
+    const redo = () => (changed && again ? this.drawPeerCopy(sessionId, generation, false) : 0);
     // A reply of this session only (its own id or `HOST/id`).
-    const named = reply as
-      { sessionId?: unknown; qualifiedSessionId?: unknown } | undefined;
-    if (
-      named?.sessionId !== sessionId &&
-      named?.qualifiedSessionId !== sessionId
-    )
-      return redo();
+    const named = reply as { sessionId?: unknown; qualifiedSessionId?: unknown } | undefined;
+    if (named?.sessionId !== sessionId && named?.qualifiedSessionId !== sessionId) return redo();
     const read = peerCopyTail(reply, sessionId);
     // The session as listed now, not when the read was asked (its row may have changed meanwhile).
     if (!read || !this.copyOfRow(read.copy)) return redo();
-    const current = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
+    const current = this.sessions.find((session) => session.sessionId === sessionId);
     // Rows of another session than this copy's on screen (the row changed while it was read):
     // everything of that session goes first, its queue and unsent prompts too, as for a switch.
-    const held =
-      this.peerCopy?.sessionId === sessionId ? this.peerCopy : undefined;
+    const held = this.peerCopy?.sessionId === sessionId ? this.peerCopy : undefined;
     // Rows not proven of this copy's machine and session count as another's.
     const otherRows = held
-      ? held.peer !== read.copy.peer ||
-        !sameGeneration(held.generation, read.copy.generation)
+      ? held.peer !== read.copy.peer || !sameGeneration(held.generation, read.copy.generation)
       : this.events.length > 0 &&
-        (this.rowsPeer !== read.copy.peer ||
-          !sameGeneration(this.rowsGeneration, read.copy.generation));
+        (this.rowsPeer !== read.copy.peer || !sameGeneration(this.rowsGeneration, read.copy.generation));
     if (otherRows) this.resetSessionState("peer copy of another session");
     // Drawn from the reply itself, never from a cache another read filled meanwhile.
     const drawn = this.drawKeptTail(sessionId, read.tail);
     // Its attach follows at once (`attaching`), so no row change starts another meanwhile.
     if (drawn === 0) return 0;
-    this.peerCopy = {
-      ...read.copy,
-      offline: current?.stale === true,
-      attaching: true,
-    };
+    this.peerCopy = { ...read.copy, offline: current?.stale === true, attaching: true };
     // An attach page that starts right after the copy continues it (`attach`'s `keptThrough`).
     return Math.max(drawn, read.copy.lastSeq);
   }
@@ -4556,14 +3742,8 @@ export class AcpmuxDirectClient {
   /// Whether `copy` is of the session its row names now: the same machine and the same generation
   /// (its `createdAt`). A session moved to another machine, or recreated, is another chat.
   private copyOfRow(copy: PeerCopy | undefined): copy is PeerCopy {
-    const row =
-      copy &&
-      this.sessions.find((session) => session.sessionId === copy.sessionId);
-    return (
-      !!row &&
-      row.peer === copy.peer &&
-      sameGeneration(copy.generation, row.createdAt)
-    );
+    const row = copy && this.sessions.find((session) => session.sessionId === copy.sessionId);
+    return !!row && row.peer === copy.peer && sameGeneration(copy.generation, row.createdAt);
   }
 
   /// After an attach of `sessionId` failed: when its machine is down (or the socket to the daemon
@@ -4577,23 +3757,13 @@ export class AcpmuxDirectClient {
   /// read is out or failed (`gapReads`).
   private wholeSeq(sessionId: string): number {
     let seq = this.lastSeq;
-    for (const gap of this.gapReads.values())
-      if (gap.sessionId === sessionId) seq = Math.min(seq, gap.seq);
+    for (const gap of this.gapReads.values()) if (gap.sessionId === sessionId) seq = Math.min(seq, gap.seq);
     return seq;
   }
 
-  private async keepPeerCopy(
-    sessionId: string,
-    generation: number,
-    error: unknown,
-  ): Promise<boolean> {
-    const selected = () =>
-      generation === this.selectionGeneration &&
-      this.selectedSessionId === sessionId;
-    const kept =
-      peerDown(error) ||
-      error instanceof StalledReadError ||
-      this.socket?.readyState !== WebSocket.OPEN;
+  private async keepPeerCopy(sessionId: string, generation: number, error: unknown): Promise<boolean> {
+    const selected = () => generation === this.selectionGeneration && this.selectedSessionId === sessionId;
+    const kept = peerDown(error) || error instanceof StalledReadError || this.socket?.readyState !== WebSocket.OPEN;
     if (!selected() || !kept) return false;
     // Only a copy of the session listed now: one the machine recreated (or another machine took)
     // while the attach was out is not this chat, so it goes and the copy of the session listed now
@@ -4601,15 +3771,11 @@ export class AcpmuxDirectClient {
     // Everything of the old session goes with it, its queue and unsent prompts too, as in
     // `redrawPeerCopy`: rows of a copy not of the row now, or of a tail or attach of another
     // session than the row names.
-    const rowNow = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
-    const held =
-      this.peerCopy?.sessionId === sessionId ? this.peerCopy : undefined;
+    const rowNow = this.sessions.find((session) => session.sessionId === sessionId);
+    const held = this.peerCopy?.sessionId === sessionId ? this.peerCopy : undefined;
     const otherRows = held
       ? !this.copyOfRow(held)
-      : (this.rowsGeneration !== undefined &&
-          !sameGeneration(this.rowsGeneration, rowNow?.createdAt)) ||
+      : (this.rowsGeneration !== undefined && !sameGeneration(this.rowsGeneration, rowNow?.createdAt)) ||
         (this.rowsPeer !== undefined && this.rowsPeer !== rowNow?.peer);
     if (otherRows) this.resetSessionState("peer copy kept: other rows");
     // Rows the machine's own attach drew, of the session listed now, stay as they are, marked as a
@@ -4634,14 +3800,10 @@ export class AcpmuxDirectClient {
         offline: true,
         own: true,
       };
-    if (
-      this.peerCopy?.sessionId !== sessionId &&
-      (await this.drawPeerCopy(sessionId, generation)) === 0
-    )
+    if (this.peerCopy?.sessionId !== sessionId && (await this.drawPeerCopy(sessionId, generation)) === 0)
       return this.attachIfBack(sessionId, generation);
     const copy = this.peerCopy;
-    if (!selected() || copy?.sessionId !== sessionId || !this.copyOfRow(copy))
-      return false;
+    if (!selected() || copy?.sessionId !== sessionId || !this.copyOfRow(copy)) return false;
     copy.offline = true;
     copy.attaching = false;
     this.copyLive = undefined;
@@ -4659,19 +3821,10 @@ export class AcpmuxDirectClient {
   /// while that attach or the copy's read was out (`copyBack`), so the machine is read once more
   /// now, from nothing (what the failed attach drew is not proven). Once, never a loop: answers
   /// whether the chat is shown, and a failure is the open's.
-  private async attachIfBack(
-    sessionId: string,
-    generation: number,
-  ): Promise<boolean> {
-    const row = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
+  private async attachIfBack(sessionId: string, generation: number): Promise<boolean> {
+    const row = this.sessions.find((session) => session.sessionId === sessionId);
     if (this.copyBack !== sessionId || !peerBack(row)) return false;
-    if (
-      generation !== this.selectionGeneration ||
-      this.selectedSessionId !== sessionId
-    )
-      return false;
+    if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
     this.copyBack = undefined;
     // The frame drawn stays until the machine's page is in, as for a switch: no empty pane between.
     const hold = this.holdSnapshots(SWITCH_HOLD_MS);
@@ -4690,12 +3843,10 @@ export class AcpmuxDirectClient {
   /// and records of the new session would land under them (`apply` takes a record by its id and
   /// seq alone). A row that names no `createdAt` says nothing of its session.
   private rowMovedOn(row: SessionSummary): boolean {
-    if (this.attachedGeneration !== this.selectionGeneration || this.attachOut)
-      return false;
+    if (this.attachedGeneration !== this.selectionGeneration || this.attachOut) return false;
     // Rows proven of a session (an attach set these): none drawn says nothing to compare, so a
     // read that failed is not tried again on every row change.
-    if (this.rowsPeer === undefined && typeof this.rowsGeneration !== "number")
-      return false;
+    if (this.rowsPeer === undefined && typeof this.rowsGeneration !== "number") return false;
     const peer = typeof row.peer === "string" ? row.peer : undefined;
     if (peer !== this.rowsPeer) return true;
     return (
@@ -4725,15 +3876,8 @@ export class AcpmuxDirectClient {
     } catch (error) {
       if (mine !== this.copyAttaches) return;
       if (await this.keepPeerCopy(sessionId, generation, error)) return;
-      if (
-        generation === this.selectionGeneration &&
-        this.selectedSessionId === sessionId
-      )
-        this.emit(
-          this.socket?.readyState === WebSocket.OPEN
-            ? "failed"
-            : "disconnected",
-        );
+      if (generation === this.selectionGeneration && this.selectedSessionId === sessionId)
+        this.emit(this.socket?.readyState === WebSocket.OPEN ? "failed" : "disconnected");
     } finally {
       this.releaseSnapshots(hold);
     }
@@ -4755,8 +3899,7 @@ export class AcpmuxDirectClient {
   /// time (`attaching`, set by the open's attach too).
   private async reattachPeerCopy(sessionId: string): Promise<void> {
     const copy = this.peerCopy;
-    if (!copy?.offline || copy.attaching || copy.sessionId !== sessionId)
-      return;
+    if (!copy?.offline || copy.attaching || copy.sessionId !== sessionId) return;
     this.copyBack = undefined;
     copy.offline = false;
     copy.attaching = true;
@@ -4768,24 +3911,10 @@ export class AcpmuxDirectClient {
     // transcript with a hole in it between them.
     const hold = copy.own ? this.holdSnapshots(GAP_HOLD_MS) : undefined;
     try {
-      const page = await this.attach(
-        sessionId,
-        generation,
-        copy.own ? 0 : copy.lastSeq,
-      );
-      const oldest =
-        page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
-      if (
-        copy.own &&
-        oldest > copy.lastSeq + 1 &&
-        generation === this.selectionGeneration
-      ) {
-        const bridge = this.fetchMissedEvents(
-          sessionId,
-          generation,
-          copy.lastSeq,
-          false,
-        );
+      const page = await this.attach(sessionId, generation, copy.own ? 0 : copy.lastSeq);
+      const oldest = page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
+      if (copy.own && oldest > copy.lastSeq + 1 && generation === this.selectionGeneration) {
+        const bridge = this.fetchMissedEvents(sessionId, generation, copy.lastSeq, false);
         // A hole wider than one read draws once, when it is in, without holding the copy's frame
         // that long (`BRIDGE_MAX_SEQS`); one that fails stays open (`gapReads`).
         if (bridgeTooWide(copy.lastSeq, oldest)) void bridge.catch(ignore);
@@ -4795,11 +3924,7 @@ export class AcpmuxDirectClient {
       // A reconnect's attach took the copy over meanwhile: its outcome decides.
       if (mine !== this.copyAttaches) return;
       if (await this.keepPeerCopy(sessionId, generation, error)) return;
-      if (
-        generation !== this.selectionGeneration ||
-        this.selectedSessionId !== sessionId
-      )
-        return;
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return;
       this.dropPeerCopy(sessionId);
     } finally {
       if (hold !== undefined) this.releaseSnapshots(hold);
@@ -4820,28 +3945,19 @@ export class AcpmuxDirectClient {
     try {
       const drawn = await this.drawPeerCopy(sessionId, generation);
       const copy = this.peerCopy as PeerCopy | undefined;
-      if (
-        generation !== this.selectionGeneration ||
-        this.selectedSessionId !== sessionId
-      )
-        return;
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return;
       if (drawn === 0 || copy?.sessionId !== sessionId) {
         this.dropPeerCopy(sessionId);
         // A machine that came back meanwhile opens the chat itself.
-        const row = this.sessions.find(
-          (session) => session.sessionId === sessionId,
-        );
+        const row = this.sessions.find((session) => session.sessionId === sessionId);
         if (this.copyBack === sessionId && peerBack(row)) {
           this.copyBack = undefined;
           // Owned like any attach of the copy: a reconnect's takes it over; down again, the
           // Mac's copy is drawn if it has one.
           const mine = ++this.copyAttaches;
-          void this.attach(sessionId, generation, 0).catch(
-            async (error: unknown) => {
-              if (mine === this.copyAttaches)
-                await this.keepPeerCopy(sessionId, generation, error);
-            },
-          );
+          void this.attach(sessionId, generation, 0).catch(async (error: unknown) => {
+            if (mine === this.copyAttaches) await this.keepPeerCopy(sessionId, generation, error);
+          });
         }
         return;
       }
@@ -4861,12 +3977,7 @@ export class AcpmuxDirectClient {
   /// reads it again (`sessionChanged`). Only while no later attach of the copy took it over.
   private releaseCopyAttach(mine: number): void {
     const copy = this.peerCopy;
-    if (
-      mine !== this.copyAttaches ||
-      !copy?.attaching ||
-      copy.sessionId !== this.selectedSessionId
-    )
-      return;
+    if (mine !== this.copyAttaches || !copy?.attaching || copy.sessionId !== this.selectedSessionId) return;
     copy.attaching = false;
     copy.offline = true;
     this.emit("peer offline");
@@ -4895,15 +4006,10 @@ export class AcpmuxDirectClient {
   /// doing when it was kept, so they wait for acpmux's list or attach (a chat that was running
   /// then must not draw as working now). A connect that fails before the attach drops the rows
   /// (`dropTailDrawnWhileConnecting`), and the page's retries of that connect draw nothing early.
-  private async drawTailWhileConnecting(
-    sessionId: string,
-    generation: number,
-  ): Promise<void> {
+  private async drawTailWhileConnecting(sessionId: string, generation: number): Promise<void> {
     if (connectFailedAfterEarlyTail === sessionId) return;
     this.earlyTailWindow = generation;
-    const held =
-      keptTail(sessionId) ??
-      (await readHostTail(sessionId).catch(() => undefined));
+    const held = keptTail(sessionId) ?? (await readHostTail(sessionId).catch(() => undefined));
     if (
       !held ||
       this.closed ||
@@ -4915,17 +4021,8 @@ export class AcpmuxDirectClient {
       this.peerCopy !== undefined
     )
       return;
-    const {
-      status: _status,
-      retry: _retry,
-      queue: _queue,
-      ...past
-    } = held.summary ?? {};
-    const through = this.drawKeptTail(sessionId, {
-      ...held,
-      summary: held.summary && past,
-      queue: [],
-    });
+    const { status: _status, retry: _retry, queue: _queue, ...past } = held.summary ?? {};
+    const through = this.drawKeptTail(sessionId, { ...held, summary: held.summary && past, queue: [] });
     if (through === 0) return;
     // The queue is not drawn, but a teammate's queued prompt keeps the author its row had when the
     // tail was kept, for when acpmux's list or attach draws the queue (as `drawKeptTail` seeds it).
@@ -4981,10 +4078,7 @@ export class AcpmuxDirectClient {
     // (`workingNow`), with a Stop for a chat this pane has not opened.
     const { peerCopy: _copy, ...rows } = kept;
     if (
-      this.drawKeptTail(sessionId, {
-        ...rows,
-        summary: rows.summary && { ...rows.summary, status: undefined },
-      }) === 0
+      this.drawKeptTail(sessionId, { ...rows, summary: rows.summary && { ...rows.summary, status: undefined } }) === 0
     )
       return false;
     // Its machine is not here: nothing will say soon whether its turn runs, so it draws as kept, ended.
@@ -5004,17 +4098,12 @@ export class AcpmuxDirectClient {
     // waits for its attach instead (tailCache.ts `olderThanShown`).
     if (!kept || olderThanShown(sessionId, kept)) return 0;
     if (kept.peerCopy) this.peerCopy = { ...kept.peerCopy, attaching: true };
-    this.drawnGeneration =
-      typeof kept.summary?.createdAt === "number"
-        ? kept.summary.createdAt
-        : undefined;
+    this.drawnGeneration = typeof kept.summary?.createdAt === "number" ? kept.summary.createdAt : undefined;
     this.rowsGeneration = this.drawnGeneration;
     this.drawnForkThrough = kept.forkedThrough;
     const keptPeer = (kept.summary as { peer?: unknown } | undefined)?.peer;
     this.rowsPeer = typeof keptPeer === "string" ? keptPeer : undefined;
-    const listed = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
+    const listed = this.sessions.find((session) => session.sessionId === sessionId);
     this.events = [...kept.events];
     this.turnOpener = kept.turnOpener;
     this.historyExhausted = kept.historyExhausted;
@@ -5024,8 +4113,7 @@ export class AcpmuxDirectClient {
     // native root while it consumes the historical events, not after the malformed tree is drawn.
     const keptSummary = { ...kept.summary, ...listed };
     this.summary = keptSummary;
-    this.revisitRows =
-      this.leftRows.get(sessionId) ?? this.warmedRows.get(sessionId);
+    this.revisitRows = this.leftRows.get(sessionId) ?? this.warmedRows.get(sessionId);
     if (!this.fedMode) this.warmedRows.delete(sessionId);
     try {
       this.rebuild();
@@ -5044,18 +4132,10 @@ export class AcpmuxDirectClient {
     // No list says yet whether that turn still runs: the transcript draws it as running (`tailMidTurn`)
     // until acpmux's list or attach says, as the last launch's copy drew it.
     this.tailMidTurn =
-      keptMidTurn && listed === undefined
-        ? { sessionId, generation: this.selectionGeneration }
-        : undefined;
+      keptMidTurn && listed === undefined ? { sessionId, generation: this.selectionGeneration } : undefined;
     // Not a paused queue's failed turn, whose end acpmux draws as a failure, nor a turn the tail
     // cannot name: its result's summary row would have another id.
-    if (
-      keptMidTurn &&
-      listed &&
-      !this.turnOpen &&
-      listed.queuePaused !== true &&
-      this.runningTurnId
-    )
+    if (keptMidTurn && listed && !this.turnOpen && listed.queuePaused !== true && this.runningTurnId)
       this.endKeptTurn(this.runningTurnId);
     this.turnOpenedSeq = undefined;
     // Only acpmux says what is pending (attach's `session.pending`): a replayed ask is history
@@ -5068,12 +4148,7 @@ export class AcpmuxDirectClient {
     // had when the tail was kept (this page's or another tab's): acpmux's list names none.
     this.keepQueueAuthors(kept.queue);
     // The replayed `queued` records carry each prompt's whole text; acpmux's list gives the order.
-    this.queue = mergeQueue(
-      this.queue,
-      listed?.queue ?? kept.queue,
-      this.queueAuthors,
-      this.queueEdited,
-    );
+    this.queue = mergeQueue(this.queue, listed?.queue ?? kept.queue, this.queueAuthors, this.queueEdited);
     // From the frame the rows are drawn, not from the attach: a live record of the chat that comes
     // before it is asked (while the chat left detaches) is held too (`copyLive`).
     if (this.lastSeq > 0) this.copyLive = new Map();
@@ -5088,9 +4163,7 @@ export class AcpmuxDirectClient {
     }
     // A copy's rows continue from how far it covers, which may be past its newest record
     // (`drawPeerCopy`): an attach page that starts right after that is no gap.
-    return kept.peerCopy
-      ? Math.max(this.lastSeq, kept.peerCopy.lastSeq)
-      : this.lastSeq;
+    return kept.peerCopy ? Math.max(this.lastSeq, kept.peerCopy.lastSeq) : this.lastSeq;
   }
 
   /// The kept tail stops inside a turn that acpmux's list says has ended since (the reader left
@@ -5114,12 +4187,7 @@ export class AcpmuxDirectClient {
       ...this.turnTotals(at, turnStartedAtMs),
       status: "completed",
     });
-    this.keptTurnEnd = {
-      id,
-      turnId,
-      startedAt: turnStartedAtMs,
-      promptAt: this.turnPromptAtMs,
-    };
+    this.keptTurnEnd = { id, turnId, startedAt: turnStartedAtMs, promptAt: this.turnPromptAtMs };
   }
 
   /// A record of the chat lands on a kept tail whose turn `endKeptTurn` ended (a settled attach page
@@ -5143,14 +4211,12 @@ export class AcpmuxDirectClient {
   private keepQueueAuthors(queue: KeptTail["queue"]): void {
     for (const entry of queue) {
       const author = queuedAuthor(entry?.author);
-      if (author && !this.queueAuthors.has(entry.id))
-        this.queueAuthors.set(entry.id, author);
+      if (author && !this.queueAuthors.has(entry.id)) this.queueAuthors.set(entry.id, author);
     }
   }
 
   private hasTranscriptTail(): boolean {
-    const openerRows =
-      this.turnOpener && this.rows.has(`user-${this.turnOpener.seq}`) ? 1 : 0;
+    const openerRows = this.turnOpener && this.rows.has(`user-${this.turnOpener.seq}`) ? 1 : 0;
     return this.rows.size > openerRows;
   }
 
@@ -5189,15 +4255,9 @@ export class AcpmuxDirectClient {
     if (!this.hasConnected || this.closed) return;
     // A connection that dropped soon after it connected keeps the backoff growing, never 250 ms
     // again (agent-pane-reconnect-loop.test.ts).
-    this.reconnectDelay = lostRetryDelay(
-      this.reconnectDelay,
-      Date.now() - this.connectedAt,
-    ).wait;
+    this.reconnectDelay = lostRetryDelay(this.reconnectDelay, Date.now() - this.connectedAt).wait;
     if (this.onLost) {
-      this.wire.lifecycle("lost", {
-        cause,
-        message: "asking for a fresh handshake",
-      });
+      this.wire.lifecycle("lost", { cause, message: "asking for a fresh handshake" });
       const onLost = this.onLost;
       this.close();
       onLost();
@@ -5249,10 +4309,7 @@ export class AcpmuxDirectClient {
     const message = parsed as Reply | Notification | null;
     if (!message) return;
     if (!stale && this.fromDaemon(message)) this.daemonFrameAt = Date.now();
-    if (
-      "id" in message &&
-      (typeof message.id === "number" || typeof message.id === "string")
-    ) {
+    if ("id" in message && (typeof message.id === "number" || typeof message.id === "string")) {
       if (!stale && this.daemonProbe?.id === message.id) {
         this.probeAnswered(message);
         return;
@@ -5262,9 +4319,7 @@ export class AcpmuxDirectClient {
         return;
       }
       const request = this.pending.get(message.id);
-      const busy =
-        (message.error?.data as { reason?: unknown } | undefined)?.reason ===
-        "connection.busy";
+      const busy = (message.error?.data as { reason?: unknown } | undefined)?.reason === "connection.busy";
       if (request && busy && request.retryable) {
         // The daemon's count and this page's drifted: the request goes again later, never at once.
         request.busy += 1;
@@ -5275,15 +4330,8 @@ export class AcpmuxDirectClient {
         this.probeAnswered(message);
         this.armDaemonLiveness();
         this.emit("waiting: daemon");
-        this.wire.lifecycle("busy retry", {
-          id: message.id,
-          tries: request.busy,
-        });
-        this.budget.retryLater(
-          message.id,
-          request.send,
-          busyDelay(request.busy),
-        );
+        this.wire.lifecycle("busy retry", { id: message.id, tries: request.busy });
+        this.budget.retryLater(message.id, request.send, busyDelay(request.busy));
         return;
       }
       this.budget.settled(message.id);
@@ -5294,13 +4342,8 @@ export class AcpmuxDirectClient {
       // The failure's code (`validation.invalid`, ...) and details ride along for callers that
       // tell failures apart.
       if (message.error) {
-        const reason = (message.error.data as { reason?: unknown } | undefined)
-          ?.reason;
-        if (
-          !stale &&
-          this.host.browserDevice &&
-          (reason === "device.revoked" || reason === "device.unauthorized")
-        ) {
+        const reason = (message.error.data as { reason?: unknown } | undefined)?.reason;
+        if (!stale && this.host.browserDevice && (reason === "device.revoked" || reason === "device.unauthorized")) {
           this.browserDeviceReady = false;
           invalidateBrowserDevice(this.browserIdentity);
           const socket = this.socket;
@@ -5327,26 +4370,17 @@ export class AcpmuxDirectClient {
             code: data?.code ?? message.error.code,
             ...(data?.details === undefined ? {} : { details: data.details }),
             // acpmux's own refusals name their reason (`trust.pending`, `remote.mode_not_asking`).
-            ...(typeof data?.reason === "string"
-              ? { reason: data.reason }
-              : {}),
+            ...(typeof data?.reason === "string" ? { reason: data.reason } : {}),
             // A host refusal can carry acpmux's own words (a refused Enable harness prompt).
-            ...(typeof data?.detail === "string"
-              ? { detail: data.detail }
-              : {}),
+            ...(typeof data?.detail === "string" ? { detail: data.detail } : {}),
             // The method a host refusal refused (AcpmuxPaneMethods `refusal`), so the line can say
             // what was blocked (opening, starting, sending) instead of "Something went wrong" (#42460).
-            ...(typeof (data as { method?: unknown } | undefined)?.method ===
-            "string"
+            ...(typeof (data as { method?: unknown } | undefined)?.method === "string"
               ? { method: (data as { method: string }).method }
               : {}),
             // acpmux's typed failures (`spawn.failed`) name their kind and the way out in words.
-            ...(typeof data?.errorKind === "string"
-              ? { errorKind: data.errorKind }
-              : {}),
-            ...(typeof data?.recovery === "string"
-              ? { recovery: data.recovery }
-              : {}),
+            ...(typeof data?.errorKind === "string" ? { errorKind: data.errorKind } : {}),
+            ...(typeof data?.recovery === "string" ? { recovery: data.recovery } : {}),
             // A trust refusal names the folder it asks about (the folder acpmux resolved).
             ...(typeof (data as { cwd?: unknown } | undefined)?.cwd === "string"
               ? { cwd: (data as { cwd: string }).cwd }
@@ -5358,9 +4392,7 @@ export class AcpmuxDirectClient {
     }
     // A compact chunk or row patch, as the whole frame it stands for; one that cannot be rebuilt is
     // read again (`deltaGap`). Before the device check, so a template that check drops is still held.
-    const decoded = deltas
-      ? deltas.decode(message as Notification)
-      : (message as Notification);
+    const decoded = deltas ? deltas.decode(message as Notification) : (message as Notification);
     if (decoded === undefined) return;
     if (isDeltaGap(decoded)) {
       if (!stale && this.browserMaySend()) this.deltaGap(decoded);
@@ -5369,11 +4401,7 @@ export class AcpmuxDirectClient {
     if (!this.browserMaySend()) return;
     const notification = decoded;
     if (notification.method === "_acpmux/peer_state_changed") {
-      if (
-        !stale &&
-        !this.closed &&
-        this.peerEvents.changed(notification.params)
-      ) {
+      if (!stale && !this.closed && this.peerEvents.changed(notification.params)) {
         this.applyPeerStates();
         if (!this.snapshotHold) this.emit();
       }
@@ -5384,10 +4412,7 @@ export class AcpmuxDirectClient {
     if (notification.method === "_cmux/question_key_request") {
       const request = notification.params;
       if (isQuestionKeyRequest(request) && !this.pending.has(request.id)) {
-        deliverQuestionKeyRequest(
-          request,
-          this.expectReply(request.id, "_acpmux/permission_respond", 30_000),
-        );
+        deliverQuestionKeyRequest(request, this.expectReply(request.id, "_acpmux/permission_respond", 30_000));
       }
       return;
     }
@@ -5399,63 +4424,38 @@ export class AcpmuxDirectClient {
     if (notification.method === "_acpmux/event") {
       // A chat started from an offer here, watched for its row (offer/offerChildren.ts).
       const params = notification.params ?? {};
-      if (
-        params.sessionId !== this.selectedSessionId &&
-        this.offerChildren.event(params)
-      )
-        return;
-      this.observeClock(
-        notification.params?.sessionId,
-        notification.params?.at,
-      );
-      if (params.sessionId === this.selectedSessionId)
-        acpmuxPerf.markEvent(notification.params?.at);
+      if (params.sessionId !== this.selectedSessionId && this.offerChildren.event(params)) return;
+      this.observeClock(notification.params?.sessionId, notification.params?.at);
+      if (params.sessionId === this.selectedSessionId) acpmuxPerf.markEvent(notification.params?.at);
       // `cmux app chat perf` (chatPerfCapture.ts): one boolean when no capture runs.
-      const arrived =
-        chatPerfCapture.active && params.sessionId === this.selectedSessionId
-          ? performance.now()
-          : -1;
+      const arrived = chatPerfCapture.active && params.sessionId === this.selectedSessionId ? performance.now() : -1;
       this.apply(notification.params as EventRecord);
       if (arrived >= 0) chatPerfCapture.arrived(params.kind, arrived);
     } else if (notification.method === "session/update") {
-      this.observeClock(
-        notification.params?.sessionId,
-        notification.params?._meta?.acpmux?.at,
-      );
+      this.observeClock(notification.params?.sessionId, notification.params?._meta?.acpmux?.at);
       if (notification.params?.sessionId === this.selectedSessionId)
         acpmuxPerf.markEvent(notification.params?._meta?.acpmux?.at);
       const kind = String(notification.params?.update?.sessionUpdate ?? "");
       const arrived =
-        chatPerfCapture.active &&
-        notification.params?.sessionId === this.selectedSessionId
-          ? performance.now()
-          : -1;
+        chatPerfCapture.active && notification.params?.sessionId === this.selectedSessionId ? performance.now() : -1;
       this.apply({
         sessionId: notification.params?.sessionId,
         seq: Number(notification.params?._meta?.acpmux?.seq ?? 0),
         at: Number(notification.params?._meta?.acpmux?.at ?? Date.now()),
         dir: "in",
         kind,
-        msg: {
-          method: "session/update",
-          params: { update: notification.params?.update },
-        },
+        msg: { method: "session/update", params: { update: notification.params?.update } },
       });
       if (arrived >= 0) chatPerfCapture.arrived(kind, arrived);
-    } else if (isNotification(notification, "_acpmux/session_changed"))
-      this.sessionChanged(notification.params);
+    } else if (isNotification(notification, "_acpmux/session_changed")) this.sessionChanged(notification.params);
     else if (isNotification(notification, "_acpmux/permission_pending")) {
       this.asks.pending(notification.params);
       this.applyPermission(notification.params);
-    } else if (notification.method === "_acpmux/lagged")
-      this.resyncAfterLag(notification.params);
+    } else if (notification.method === "_acpmux/lagged") this.resyncAfterLag(notification.params);
     // One peer's rows changed at once (its list), told once instead of row by row: the pager reads
     // them with the next follow (`SessionPager.peerRowsChanged`, `readPeerRows`).
     else if (notification.method === "_acpmux/peer_rows_changed")
-      this.sessionPages.peerRowsChanged(
-        notification.params?.afterSeq,
-        notification.params?.listSeq,
-      );
+      this.sessionPages.peerRowsChanged(notification.params?.afterSeq, notification.params?.listSeq);
     // The host's outbox sent a lost prompt again, or acpmux answered that resend (`awaitResent`).
     else if (notification.method === "_cmux/prompt_resend") {
       const notice = promptResendNotice(notification.params);
@@ -5482,18 +4482,14 @@ export class AcpmuxDirectClient {
     } else if (notification.method === "catalog.changed") {
       if (!stale && !this.closed) this.onCatalogChanged?.();
     } else if (notification.method === "_acpmux/process_update")
-      for (const listener of this.processListeners)
-        listener(notification.params?.process);
+      for (const listener of this.processListeners) listener(notification.params?.process);
     // A new chat's start mode may have changed (a config reload, the
     // `agents.defaultPermissionMode` setting): pending chats ask acpmux again (startMode.ts).
-    else if (notification.method === "_acpmux/start_mode_changed")
-      startModeChanged();
+    else if (notification.method === "_acpmux/start_mode_changed") startModeChanged();
     // acpmux refused this pane's Stop, which as a notification has no answer of its own.
-    else if (notification.method === "_acpmux/cancel_refused")
-      this.stopRefused(notification.params);
+    else if (notification.method === "_acpmux/cancel_refused") this.stopRefused(notification.params);
     // acpmux holds this connection's Auto start for a machine being added (hub/admission.rs).
-    else if (notification.method === ADMISSION_WAITING_METHOD)
-      this.admissionWaiting(notification.params);
+    else if (notification.method === ADMISSION_WAITING_METHOD) this.admissionWaiting(notification.params);
   }
 
   /// `_acpmux/admission_waiting`: the Auto start still out, on the selection it began on, shows
@@ -5501,26 +4497,17 @@ export class AcpmuxDirectClient {
   /// it waits and says so (`scalingUp`); the page only draws it.
   private admissionWaiting(params: unknown): void {
     const wait = this.admissionWait;
-    if (!wait || wait.generation !== this.selectionGeneration || this.closed)
-      return;
-    if ((params as { scalingUp?: unknown } | undefined)?.scalingUp !== true)
-      return;
+    if (!wait || wait.generation !== this.selectionGeneration || this.closed) return;
+    if ((params as { scalingUp?: unknown } | undefined)?.scalingUp !== true) return;
     this.startupAdmission = { scalingUp: true };
     this.emit();
   }
 
   /// The Auto start's `session/new` answered or failed: it no longer waits. A failed one drops the
   /// waiting line; an answer replaces it with its own (startSession).
-  private admissionWaitEnded(
-    wait: { generation: number },
-    failed: boolean,
-  ): void {
+  private admissionWaitEnded(wait: { generation: number }, failed: boolean): void {
     if (this.admissionWait === wait) this.admissionWait = undefined;
-    if (
-      failed &&
-      this.startupAdmission &&
-      this.startupAdmission.sessionId === undefined
-    ) {
+    if (failed && this.startupAdmission && this.startupAdmission.sessionId === undefined) {
       this.startupAdmission = undefined;
       this.emit();
     }
@@ -5532,36 +4519,17 @@ export class AcpmuxDirectClient {
   /// Stop still waiting counts: none waits, or the refusal names another turn than the one stopped
   /// (`turnId`), and it is a late answer to an earlier Stop.
   private stopRefused(params: any): void {
-    if (
-      typeof params?.sessionId !== "string" ||
-      params.sessionId !== this.actingSessionId
-    )
-      return;
+    if (typeof params?.sessionId !== "string" || params.sessionId !== this.actingSessionId) return;
     if (this.stoppingAfterSeq === undefined) return;
-    if (
-      typeof params.turnId === "string" &&
-      this.stoppedTurnId !== undefined &&
-      params.turnId !== this.stoppedTurnId
-    )
+    if (typeof params.turnId === "string" && this.stoppedTurnId !== undefined && params.turnId !== this.stoppedTurnId)
       return;
     this.stopAfterSeq = undefined;
     this.stoppingEnded();
     // acpmux's message is English for its CLI ("only the owner can stop this session"): the log
     // keeps it, and the toast says a reason only when the pane words that reason itself.
-    const reason = knownRefusalText({
-      reason: params.reason,
-      code: params.code,
-    });
-    console.warn(
-      "agent pane: acpmux refused Stop",
-      params.message ?? params.reason,
-    );
-    this.transient(
-      reason
-        ? translate("queue.stopRefused", { reason })
-        : translate("queue.stopRefusedPlain"),
-      "error",
-    );
+    const reason = knownRefusalText({ reason: params.reason, code: params.code });
+    console.warn("agent pane: acpmux refused Stop", params.message ?? params.reason);
+    this.transient(reason ? translate("queue.stopRefused", { reason }) : translate("queue.stopRefusedPlain"), "error");
   }
 
   /// A compact frame `receive` could not rebuild (chatDeltas.ts): what it stood for is read again.
@@ -5572,8 +4540,7 @@ export class AcpmuxDirectClient {
     this.wire.lifecycle("delta gap", { ...gap });
     if (gap.gap === "chunk") {
       const sessionId = gap.sessionId ?? this.selectedSessionId;
-      if (sessionId)
-        this.resyncAfterLag({ dropped: 1, sessionIds: [sessionId] });
+      if (sessionId) this.resyncAfterLag({ dropped: 1, sessionIds: [sessionId] });
       return;
     }
     if (this.rowGapRead) return;
@@ -5602,8 +4569,7 @@ export class AcpmuxDirectClient {
     // pager lays every notice since the list started over its pages (`SessionPager.settle`). So
     // this list is already current; reading it again only sends another whole list, which a busy
     // daemon makes stale again, so the pane re-listed without end while idle ("im at 100% cpu rn").
-    if (params?.reason === "list_changed" && !(Number(params?.dropped) > 0))
-      return;
+    if (params?.reason === "list_changed" && !(Number(params?.dropped) > 0)) return;
     // Peer state notices may be among the dropped ones: read the snapshot again, so a machine that
     // went down while this client lagged never shows as connected (no session needs to be open).
     if (this.peerEvents.supported) void this.refreshPeerStatesAndEmit();
@@ -5617,15 +4583,10 @@ export class AcpmuxDirectClient {
           else this.rereadSessionsLater(true);
         })
         .catch(() => this.rereadSessionsLater(true));
-    else if (Array.isArray(params?.sessionIds))
-      this.asks.resync(this.sessions, new Set(params.sessionIds.map(String)));
+    else if (Array.isArray(params?.sessionIds)) this.asks.resync(this.sessions, new Set(params.sessionIds.map(String)));
     const sessionId = this.selectedSessionId;
     if (!sessionId) return;
-    if (
-      Array.isArray(params?.sessionIds) &&
-      !params.sessionIds.map(String).includes(sessionId)
-    )
-      return;
+    if (Array.isArray(params?.sessionIds) && !params.sessionIds.map(String).includes(sessionId)) return;
     // Before the attach reply lands there is no cursor, but the reply's page does not cover the
     // drop either: acpmux sends the marker and the reply in either order (server/outbound.rs), and
     // events it dropped after it read the page are in neither. The read is owed, and runs from the
@@ -5636,12 +4597,7 @@ export class AcpmuxDirectClient {
     }
     this.emit("resyncing");
     void this.permissions.refresh().catch(() => {});
-    this.readMissedAfterLag(
-      sessionId,
-      this.selectionGeneration,
-      lagCursor(params, this.lastSeq),
-      0,
-    );
+    this.readMissedAfterLag(sessionId, this.selectionGeneration, lagCursor(params, this.lastSeq), 0);
   }
 
   /// The host's hidden episode (`hiddenHole`): its start notes where the chat stops being whole; its end, once the
@@ -5652,11 +4608,7 @@ export class AcpmuxDirectClient {
     if (params?.phase === "start") {
       this.hostHidden = true;
       if (sessionId && this.attachedGeneration === this.selectionGeneration)
-        this.hiddenHole ??= {
-          sessionId,
-          generation: this.selectionGeneration,
-          afterSeq: this.lastSeq,
-        };
+        this.hiddenHole ??= { sessionId, generation: this.selectionGeneration, afterSeq: this.lastSeq };
       return;
     }
     this.hostHidden = false;
@@ -5672,17 +4624,9 @@ export class AcpmuxDirectClient {
       return;
     }
     const whole =
-      hole?.sessionId === sessionId &&
-      hole.generation === this.selectionGeneration
-        ? hole.afterSeq
-        : this.lastSeq;
+      hole?.sessionId === sessionId && hole.generation === this.selectionGeneration ? hole.afterSeq : this.lastSeq;
     this.emit("resyncing");
-    this.readMissedAfterLag(
-      sessionId,
-      this.selectionGeneration,
-      Math.min(whole, this.lastSeq),
-      0,
-    );
+    this.readMissedAfterLag(sessionId, this.selectionGeneration, Math.min(whole, this.lastSeq), 0);
   }
 
   /// Reads the events a lag dropped, again after a failed read: a daemon too busy to answer
@@ -5697,21 +4641,11 @@ export class AcpmuxDirectClient {
   /// read once it lands, from the oldest cursor those lags left. A busy acpmux lags a slow page
   /// over and over, and a read per lag, each paging and drawing the chat again, kept the page
   /// busy, which made it slower still (Leo, 2026-11-09: a coordinator's pane at up to 125% CPU).
-  private readMissedAfterLag(
-    sessionId: string,
-    generation: number,
-    afterSeq: number,
-    attempt: number,
-  ): void {
+  private readMissedAfterLag(sessionId: string, generation: number, afterSeq: number, attempt: number): void {
     // What is past a window whose newest records are left comes back with the reads forward (`loadNewer`).
     if (this.newerLeft && afterSeq >= this.newerLeft.after) return;
     const out = this.lagRead;
-    if (
-      attempt === 0 &&
-      out &&
-      out.sessionId === sessionId &&
-      out.generation === generation
-    ) {
+    if (attempt === 0 && out && out.sessionId === sessionId && out.generation === generation) {
       out.again = Math.min(out.again ?? Infinity, afterSeq);
       return;
     }
@@ -5725,16 +4659,11 @@ export class AcpmuxDirectClient {
     void this.fetchMissedEvents(sessionId, generation, afterSeq).then(
       () => {
         const again = settle();
-        if (
-          again !== undefined &&
-          !this.closed &&
-          generation === this.selectionGeneration
-        )
+        if (again !== undefined && !this.closed && generation === this.selectionGeneration)
           this.readMissedAfterLag(sessionId, generation, again, 0);
       },
       () => {
-        if (this.closed || generation !== this.selectionGeneration)
-          return void settle();
+        if (this.closed || generation !== this.selectionGeneration) return void settle();
         const delay = LAG_RETRY_MS[attempt];
         if (delay === undefined || this.socket?.readyState !== WebSocket.OPEN) {
           // Lags heard while this read was out are owed with it.
@@ -5744,34 +4673,16 @@ export class AcpmuxDirectClient {
           // attach (`wholeSeq`). Without this the hole stayed until the socket next dropped.
           if (this.socket?.readyState === WebSocket.OPEN) {
             const owed = this.lagReadOwed;
-            const same =
-              owed?.sessionId === sessionId && owed.generation === generation;
-            this.lagReadOwed = {
-              sessionId,
-              generation,
-              afterSeq: same ? Math.min(owed.afterSeq, afterSeq) : afterSeq,
-            };
+            const same = owed?.sessionId === sessionId && owed.generation === generation;
+            this.lagReadOwed = { sessionId, generation, afterSeq: same ? Math.min(owed.afterSeq, afterSeq) : afterSeq };
           }
-          this.emit(
-            this.socket?.readyState === WebSocket.OPEN
-              ? "failed"
-              : "disconnected",
-          );
+          this.emit(this.socket?.readyState === WebSocket.OPEN ? "failed" : "disconnected");
           return;
         }
         setTimeout(() => {
           // A reset or a newer read took the chat's lag read meanwhile: this retry is not its.
-          if (
-            !this.closed &&
-            generation === this.selectionGeneration &&
-            this.lagRead === read
-          )
-            this.readMissedAfterLag(
-              sessionId,
-              generation,
-              afterSeq,
-              attempt + 1,
-            );
+          if (!this.closed && generation === this.selectionGeneration && this.lagRead === read)
+            this.readMissedAfterLag(sessionId, generation, afterSeq, attempt + 1);
         }, delay);
       },
     );
@@ -5782,19 +4693,11 @@ export class AcpmuxDirectClient {
   private retryOwedLagRead(): void {
     const owed = this.lagReadOwed;
     if (!owed) return;
-    if (
-      this.closed ||
-      owed.generation !== this.selectionGeneration ||
-      owed.sessionId !== this.selectedSessionId
-    ) {
+    if (this.closed || owed.generation !== this.selectionGeneration || owed.sessionId !== this.selectedSessionId) {
       this.lagReadOwed = undefined;
       return;
     }
-    if (
-      this.socket?.readyState !== WebSocket.OPEN ||
-      this.attachedGeneration !== this.selectionGeneration
-    )
-      return;
+    if (this.socket?.readyState !== WebSocket.OPEN || this.attachedGeneration !== this.selectionGeneration) return;
     this.lagReadOwed = undefined;
     this.readMissedAfterLag(owed.sessionId, owed.generation, owed.afterSeq, 0);
   }
@@ -5820,13 +4723,8 @@ export class AcpmuxDirectClient {
   ///
   /// The quiet watch and a wake (`quietCheck`, `wake`) ask again at the same position on their own
   /// schedule, and hear the outcome (`done`: true when the pane connects again).
-  private checkStall(
-    sessionId: string,
-    cause: StallCause = "send",
-    done?: (missed: boolean) => void,
-  ): void {
-    if (this.closed || this.selectedSessionId !== sessionId || !pageShown())
-      return;
+  private checkStall(sessionId: string, cause: StallCause = "send", done?: (missed: boolean) => void): void {
+    if (this.closed || this.selectedSessionId !== sessionId || !pageShown()) return;
     // The host leaves this chat's stream out while its pane is hidden (`hostHidden`): a record acpmux holds and the
     // page lacks is that, not a stalled stream, and the end marker reads it. The page can read itself shown first
     // (its visibility event can come before the host's), and a reconnect here would only start hidden again.
@@ -5839,19 +4737,12 @@ export class AcpmuxDirectClient {
     }
     const socket = this.socket;
     const generation = this.selectionGeneration;
-    const connection =
-      socket?.readyState === WebSocket.OPEN ? "open" : "not open";
+    const connection = socket?.readyState === WebSocket.OPEN ? "open" : "not open";
     const asked = Date.now();
     void this.typed(
       "_acpmux/events",
       // In order: answered after the records acpmux queued before it, so one still on its way is not read as missed.
-      {
-        sessionId,
-        afterSeq: paneSeq,
-        limit: 1,
-        kinds: ["transcript"],
-        inOrder: true,
-      },
+      { sessionId, afterSeq: paneSeq, limit: 1, kinds: ["transcript"], inOrder: true },
       STALL_CHECK_MS,
     ).then(
       (result) => {
@@ -5859,14 +4750,7 @@ export class AcpmuxDirectClient {
         // The record came live while the read was out: the stream works, only the read was slow.
         if (newer && this.lastSeq >= newer.seq) return done?.(false);
         // Its age when the check asked: a slow answer does not make a record in flight look missed.
-        const line = stallLine(
-          sessionId,
-          paneSeq,
-          newer,
-          asked,
-          connection,
-          cause,
-        );
+        const line = stallLine(sessionId, paneSeq, newer, asked, connection, cause);
         if (!line) return done?.(false);
         // A lag's read of what acpmux dropped is out, or waits to try again (`readMissedAfterLag`, up
         // to ~16 s): the record this check found is that read's to draw, not a sign the stream died.
@@ -5874,20 +4758,12 @@ export class AcpmuxDirectClient {
         // reader sent to the bottom) for a hole a read already being made fills; most often when a
         // hidden tab that fell behind was shown again (`wake`).
         const lag = this.lagRead;
-        if (
-          lag?.sessionId === sessionId &&
-          lag.generation === generation &&
-          asked - lag.at < LAG_READ_HOLDS_STALL_MS
-        )
+        if (lag?.sessionId === sessionId && lag.generation === generation && asked - lag.at < LAG_READ_HOLDS_STALL_MS)
           return done?.(false);
         // A lag read that gave up while the socket stayed open: acpmux just answered this check's
         // read, so the hole is read again on this connection instead of rebuilding the chat.
         const owed = this.lagReadOwed;
-        if (
-          owed?.sessionId === sessionId &&
-          owed.generation === generation &&
-          this.socket === socket
-        ) {
+        if (owed?.sessionId === sessionId && owed.generation === generation && this.socket === socket) {
           this.lagReadOwed = undefined;
           this.readMissedAfterLag(sessionId, generation, owed.afterSeq, 0);
           return done?.(false);
@@ -5915,20 +4791,12 @@ export class AcpmuxDirectClient {
   private checkStopStall(sessionId: string): void {
     const stopFrom = this.stoppingAfterSeq;
     this.checkStall(sessionId, "stop", (missed) => {
-      if (missed || this.stoppingAfterSeq !== stopFrom || !this.workingNow())
-        return;
+      if (missed || this.stoppingAfterSeq !== stopFrom || !this.workingNow()) return;
       if (this.selectedSessionId !== sessionId) return;
       const socket = this.socket;
       if (this.closed || socket?.readyState !== WebSocket.OPEN) return;
-      const text = JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/cancel",
-        params: { sessionId },
-      });
-      this.wire.lifecycle("stop again", {
-        sessionId,
-        message: "the turn still runs after Stop; cancelling again",
-      });
+      const text = JSON.stringify({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+      this.wire.lifecycle("stop again", { sessionId, message: "the turn still runs after Stop; cancelling again" });
       this.wire.sent(text, "session/cancel");
       try {
         socket.send(text);
@@ -5941,34 +4809,16 @@ export class AcpmuxDirectClient {
   /// The stall check proved socket `socket` no longer carries the chat's events: the pane gives up on
   /// it and connects again, as when it closes. Nothing when the pane moved on meanwhile (another
   /// chat, another socket, closed).
-  private recoverStall(
-    socket: WebSocket | undefined,
-    sessionId: string,
-    generation: number,
-    cause: StallCause,
-  ): void {
-    if (
-      !socket ||
-      this.closed ||
-      this.socket !== socket ||
-      this.endedSocket === socket
-    )
-      return;
-    if (
-      this.selectedSessionId !== sessionId ||
-      generation !== this.selectionGeneration
-    )
-      return;
+  private recoverStall(socket: WebSocket | undefined, sessionId: string, generation: number, cause: StallCause): void {
+    if (!socket || this.closed || this.socket !== socket || this.endedSocket === socket) return;
+    if (this.selectedSessionId !== sessionId || generation !== this.selectionGeneration) return;
     if (socket.readyState !== WebSocket.OPEN) return;
     // An open still reading the chat (a reconnect's) is already catching up; before the first one
     // there is no lost path to take.
     if (this.opening || !this.hasConnected) return;
     // A send still waiting on this socket gets the lost connection's answer, as when it drops: a
     // prompt this Mac's acpmux took is sent again under its promptId (lostPrompt.ts), so it runs once.
-    this.wire.lifecycle("stalled", {
-      sessionId,
-      message: "the chat's events stopped; connecting again",
-    });
+    this.wire.lifecycle("stalled", { sessionId, message: "the chat's events stopped; connecting again" });
     this.connectionEnded(socket, `stalled ${cause}`);
     try {
       socket.close();
@@ -6001,56 +4851,35 @@ export class AcpmuxDirectClient {
         afterSeq: cursor,
         limit: BRIDGE_MAX_SEQS,
       });
-      if (
-        generation !== this.selectionGeneration ||
-        this.selectedSessionId !== sessionId
-      )
-        return;
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return;
       // A window whose newest records are left (`newerLeft`) takes only what falls inside it: the rest comes back
       // with the reads forward (`loadNewer`), never as one read of the whole stretch.
       const window = this.newerLeft?.after;
       const read = records(result?.events);
-      const taken =
-        window === undefined
-          ? read
-          : read.filter((event) => event.seq <= window);
+      const taken = window === undefined ? read : read.filter((event) => event.seq <= window);
       for (const event of taken) missed.push(event);
       if (result?.hasMore !== true || taken.length < read.length) break;
-      const next =
-        taken.length === 0
-          ? cursor
-          : Math.max(...taken.map((event) => event.seq));
+      const next = taken.length === 0 ? cursor : Math.max(...taken.map((event) => event.seq));
       // A page that says hasMore but holds nothing past the cursor (or nothing at all) would read the
       // same page again, and it filled nothing: it fails like a read that did not come back, so the
       // hole stays in `gapReads`, no `resynced` says the chat is whole, and the caller's bounded retry
       // reads it again.
       if (next <= cursor) {
-        this.wire.lifecycle("gap read stalled", {
-          sessionId,
-          afterSeq: cursor,
-          newestSeq: next,
-        });
+        this.wire.lifecycle("gap read stalled", { sessionId, afterSeq: cursor, newestSeq: next });
         // l10n-allow: a daemon's bug for the gap read's callers, which keep the hole; never shown.
-        throw new StalledReadError(
-          `gap read: a page after ${cursor} said more but held nothing past it`,
-        );
+        throw new StalledReadError(`gap read: a page after ${cursor} said more but held nothing past it`);
       }
       cursor = next;
     }
     mergeIntoHeld(this.events, missed);
-    if (missed.length)
-      acpmuxPerf.recordsTaken("read", missed.length, missed.at(-1)!.seq);
+    if (missed.length) acpmuxPerf.recordsTaken("read", missed.length, missed.at(-1)!.seq);
     this.sawPrompts(missed);
     // Only what the hole changed is folded again (`rebuild`'s `changedFrom`): past its start.
-    this.rebuildKeepingLiveState(
-      replayLiveState ? afterSeq : undefined,
-      afterSeq + 1,
-    );
+    this.rebuildKeepingLiveState(replayLiveState ? afterSeq : undefined, afterSeq + 1);
     // Read through: this read's hole is filled, and so is any older failed read's that starts at
     // or past this one's start (everything after `afterSeq` is in now).
     for (const [other, gap] of this.gapReads)
-      if (other === key || (gap.sessionId === sessionId && gap.seq >= afterSeq))
-        this.gapReads.delete(other);
+      if (other === key || (gap.sessionId === sessionId && gap.seq >= afterSeq)) this.gapReads.delete(other);
     this.emit("resynced");
   }
 
@@ -6061,10 +4890,7 @@ export class AcpmuxDirectClient {
     if (!this.host.browserDevice || !this.browserDeviceReady) return;
     const read = ++this.workspaceRead;
     try {
-      const result = (await this.request(
-        "_acpmux/browser_workspaces",
-        {},
-      )) as BrowserWorkspaces;
+      const result = (await this.request("_acpmux/browser_workspaces", {})) as BrowserWorkspaces;
       if (read !== this.workspaceRead) return;
       this.browserWorkspaces = result;
     } catch {
@@ -6078,9 +4904,7 @@ export class AcpmuxDirectClient {
   /// the rows changed since the cursor held, or the first page when acpmux cannot follow it, never
   /// every page. A selection made while the request was out is newer than the list.
   /// True once this read set the list (false when a newer reread will).
-  private async refreshSessions(
-    firstRead = this.sessionPages.first(),
-  ): Promise<boolean> {
+  private async refreshSessions(firstRead = this.sessionPages.first()): Promise<boolean> {
     const generation = this.selectionGeneration;
     const first = await firstRead;
     // A newer reread started meanwhile; it sets the list.
@@ -6097,18 +4921,11 @@ export class AcpmuxDirectClient {
     const shown = this.selectedSessionId;
     // The chat on screen older than the rows held (a list read anew holds its first page): asked
     // by itself before it is called gone.
-    if (
-      shown !== undefined &&
-      !this.sessions.some((session) => session.sessionId === shown)
-    )
-      await this.listOne(shown);
+    if (shown !== undefined && !this.sessions.some((session) => session.sessionId === shown)) await this.listOne(shown);
     const missing =
       this.selectedSessionId !== undefined &&
-      !this.sessions.some(
-        (session) => session.sessionId === this.selectedSessionId,
-      );
-    if (missing && generation === this.selectionGeneration)
-      this.selectFallbackSession("session changed");
+      !this.sessions.some((session) => session.sessionId === this.selectedSessionId);
+    if (missing && generation === this.selectionGeneration) this.selectFallbackSession("session changed");
     else if (!this.reopenMissing()) this.emit("session changed");
     // A list read while hidden (a lag's resync, a reconnect) turned the watch on again.
     if (!pageShown()) this.pauseListWhileHidden();
@@ -6125,10 +4942,7 @@ export class AcpmuxDirectClient {
   /// list came first, or the attach failed or named another chat or machine, so the open waits
   /// for the list and decides with it as before. A remote wire's pane keeps the list first: its
   /// machine names the tab's chat there (`tab`).
-  private async attachedBeforeList(
-    early: EarlyAttach,
-    listRead: Promise<unknown>,
-  ): Promise<Session | undefined> {
+  private async attachedBeforeList(early: EarlyAttach, listRead: Promise<unknown>): Promise<Session | undefined> {
     if (!this.localOrigin) return undefined;
     const listed = listRead.then(ignore, ignore);
     return Promise.race([
@@ -6143,12 +4957,8 @@ export class AcpmuxDirectClient {
   /// The list an open that drew its chat from the attach (`attachedBeforeList`) did not wait for:
   /// read to its end and laid over what changed meanwhile, as a reread after a lag is. A list that
   /// fails is read again a moment later.
-  private async listAfterOpen(
-    listRead: ReturnType<SessionPager<Session>["first"]>,
-  ): Promise<void> {
-    await this.refreshSessions(listRead).catch(() =>
-      this.rereadSessionsLater(),
-    );
+  private async listAfterOpen(listRead: ReturnType<SessionPager<Session>["first"]>): Promise<void> {
+    await this.refreshSessions(listRead).catch(() => this.rereadSessionsLater());
   }
 
   /// Notes that the tab's chat `sessionId` is not listed: from now on the pane says why
@@ -6160,13 +4970,10 @@ export class AcpmuxDirectClient {
       this.missingAmbiguous = false;
       // The machine the chat was on: the summary it had here (it went away while shown, or before a
       // reconnect), else what this page or the app host kept of it.
-      const shown =
-        this.summary?.sessionId === sessionId ? this.summary?.peer : undefined;
-      this.missingPeer =
-        typeof shown === "string" && shown ? shown : keptPeer(sessionId);
+      const shown = this.summary?.sessionId === sessionId ? this.summary?.peer : undefined;
+      this.missingPeer = typeof shown === "string" && shown ? shown : keptPeer(sessionId);
       // A chip opened by `HOST/NAME` (a relayed sender this Mac never listed): the machine it names.
-      const machine =
-        this.missingPeer === undefined ? namedMachine(sessionId) : undefined;
+      const machine = this.missingPeer === undefined ? namedMachine(sessionId) : undefined;
       this.missingPeerNamed = machine !== undefined;
       if (machine !== undefined) this.missingPeer = machine;
     }
@@ -6179,32 +4986,19 @@ export class AcpmuxDirectClient {
   /// (`reopenMissing`). One it does not name stays missing, and the pane says why in the tab.
   private resolveMissing(missing: string): void {
     if (this.missingResolved?.asked === missing || this.closed) return;
-    const asked: { asked: string; session?: string; done: boolean } = {
-      asked: missing,
-      done: false,
-    };
+    const asked: { asked: string; session?: string; done: boolean } = { asked: missing, done: false };
     this.missingResolved = asked;
     void this.resolveSession(missing)
       .catch(() => null)
       .then(async (reply) => {
         const target = resolvedTarget(reply);
         asked.done = true;
-        if (
-          this.closed ||
-          this.missingSession !== missing ||
-          this.selectedSessionId !== undefined
-        )
-          return;
+        if (this.closed || this.missingSession !== missing || this.selectedSessionId !== undefined) return;
         if (target) {
           asked.session = target.sessionId;
           // The resolver's card is the chat's row: held now, with no list read for it.
           const row = resolvedRow(reply, target.sessionId);
-          if (
-            row &&
-            !this.sessions.some(
-              (session) => session.sessionId === target.sessionId,
-            )
-          )
+          if (row && !this.sessions.some((session) => session.sessionId === target.sessionId))
             this.sessions = withSession(this.sessions, row);
           if (this.reopenMissing()) return;
         }
@@ -6218,22 +5012,13 @@ export class AcpmuxDirectClient {
   /// listing or Reconnect opens it.
   private reopenMissing(): boolean {
     const missing = this.missingSession;
-    if (
-      this.selectedSessionId !== undefined ||
-      missing === undefined ||
-      this.closed
-    )
-      return false;
+    if (this.selectedSessionId !== undefined || missing === undefined || this.closed) return false;
     // The chat the tab's id names, when it is a name or a harness's session id (`chatNamedBy`).
     const named = chatNamedBy(missing, this.sessions);
     this.missingAmbiguous = named.ambiguous;
-    const resolved =
-      this.missingResolved?.asked === missing
-        ? this.missingResolved.session
-        : undefined;
+    const resolved = this.missingResolved?.asked === missing ? this.missingResolved.session : undefined;
     const target = named.session ?? resolved ?? missing;
-    if (!this.sessions.some((session) => session.sessionId === target))
-      return false;
+    if (!this.sessions.some((session) => session.sessionId === target)) return false;
     const [reason, since, peer, ambiguous] = [
       this.missingReason,
       this.missingSince,
@@ -6255,23 +5040,18 @@ export class AcpmuxDirectClient {
     // chat, switching away and back) moves it, and this failure is then not the pane's to undo.
     const generation = this.selectionGeneration;
     void opening.catch(() => {
-      if (
-        this.closed ||
-        generation !== this.selectionGeneration ||
-        this.selectedSessionId !== target
-      )
-        return;
+      if (this.closed || generation !== this.selectionGeneration || this.selectedSessionId !== target) return;
       this.wire.lifecycle("reopen failed", { sessionId: target });
       this.selectedSessionId = undefined;
       this.selectionGeneration += 1;
       this.resetSessionState("reopen failed");
-      [
-        this.missingSession,
-        this.missingReason,
-        this.missingSince,
-        this.missingPeer,
-        this.missingAmbiguous,
-      ] = [missing, reason, since, peer, ambiguous];
+      [this.missingSession, this.missingReason, this.missingSince, this.missingPeer, this.missingAmbiguous] = [
+        missing,
+        reason,
+        since,
+        peer,
+        ambiguous,
+      ];
       this.emit("session changed");
       void this.refreshPeers()
         .catch(() => undefined)
@@ -6285,11 +5065,7 @@ export class AcpmuxDirectClient {
   /// Why the tab's chat is not here, while the pane shows none; a machine still connecting is read
   /// again shortly, so the pane says "offline" only once acpmux gave up on its first attempts.
   private unavailableNow(): ChatUnavailable | undefined {
-    if (
-      this.selectedSessionId !== undefined ||
-      this.missingSession === undefined
-    )
-      return undefined;
+    if (this.selectedSessionId !== undefined || this.missingSession === undefined) return undefined;
     const unavailable = chatUnavailable({
       ...(this.missingPeer !== undefined ? { peer: this.missingPeer } : {}),
       peers: this.peerStatus,
@@ -6302,11 +5078,7 @@ export class AcpmuxDirectClient {
         this.missingResolved.done &&
         this.missingResolved.session === undefined,
     });
-    if (
-      unavailable.reason === "connecting" &&
-      this.missingRecheck === undefined &&
-      !this.closed
-    )
+    if (unavailable.reason === "connecting" && this.missingRecheck === undefined && !this.closed)
       this.missingRecheck = setTimeout(() => {
         this.missingRecheck = undefined;
         if (this.closed) return;
@@ -6346,11 +5118,7 @@ export class AcpmuxDirectClient {
     // Listed but not open (an earlier open failed): open it now.
     if (this.reopenMissing()) return;
     // A resolver that named nothing (or timed out, or the socket dropped) is asked again.
-    if (
-      this.missingSession === missing &&
-      this.missingResolved?.done &&
-      this.missingResolved.session === undefined
-    ) {
+    if (this.missingSession === missing && this.missingResolved?.done && this.missingResolved.session === undefined) {
       this.missingResolved = undefined;
       if (!this.missingAmbiguous) this.resolveMissing(missing);
     }
@@ -6366,8 +5134,7 @@ export class AcpmuxDirectClient {
     }
     const purging =
       this.selectedSessionId !== undefined &&
-      (this.purgingSessionId === this.selectedSessionId ||
-        this.purgedSessionId === this.selectedSessionId);
+      (this.purgingSessionId === this.selectedSessionId || this.purgedSessionId === this.selectedSessionId);
     if (purging) this.purgedSessionId = undefined;
     const from = this.selectedSessionId;
     // The tab's chat on another machine that left the list while drawn, and not by this pane's own
@@ -6386,8 +5153,7 @@ export class AcpmuxDirectClient {
     // KEPT_EVENTS would take the rows before it off screen when the chat is listed again. Held only
     // for that hold, and the rows are the ones the page holds already.
     const tail = brief ? this.currentTail(true) : undefined;
-    this.leftTail =
-      from !== undefined && tail ? { sessionId: from, tail } : undefined;
+    this.leftTail = from !== undefined && tail ? { sessionId: from, tail } : undefined;
     // On screen only as its saved tail (no attach of it answered: an adopted chat whose machine is
     // still connecting, read in the list again): the tail stays, under why the chat is not here, so
     // the pane never goes empty for the read (`drawMissingTail`).
@@ -6397,17 +5163,11 @@ export class AcpmuxDirectClient {
       from !== undefined &&
       this.drewKeptTail &&
       this.attachedGeneration !== this.selectionGeneration;
-    this.selectedSessionId =
-      this.host.sessionMustExist || purging
-        ? undefined
-        : this.sessions[0]?.sessionId;
+    this.selectedSessionId = this.host.sessionMustExist || purging ? undefined : this.sessions[0]?.sessionId;
     if (this.selectedSessionId) this.markSeen(this.selectedSessionId);
     const generation = ++this.selectionGeneration;
     this.fallback = from ? { from, generation } : undefined;
-    const hold =
-      this.selectedSessionId || brief
-        ? this.holdSnapshots(SWITCH_HOLD_MS)
-        : undefined;
+    const hold = this.selectedSessionId || brief ? this.holdSnapshots(SWITCH_HOLD_MS) : undefined;
     // The tail is for a relist during the hold only: when the hold ends (the chat stayed gone, or
     // another chat's attach drew), its rows go, not kept for as long as the client lives.
     const left = this.leftTail;
@@ -6416,15 +5176,10 @@ export class AcpmuxDirectClient {
         if (this.leftTail === left) this.leftTail = undefined;
       });
     this.resetSessionState(reason);
-    if (keptOnly && this.selectedSessionId === undefined)
-      this.drawMissingTail(from);
+    if (keptOnly && this.selectedSessionId === undefined) this.drawMissingTail(from);
     this.emit(reason);
     // The tab's chat went away while shown: why (chatUnavailable.ts) reads the machines as they are now.
-    if (
-      this.host.sessionMustExist &&
-      this.selectedSessionId === undefined &&
-      this.missingSession !== undefined
-    )
+    if (this.host.sessionMustExist && this.selectedSessionId === undefined && this.missingSession !== undefined)
       void this.refreshPeers().catch(() => undefined);
     if (this.selectedSessionId)
       void this.attach(this.selectedSessionId, generation)
@@ -6444,10 +5199,7 @@ export class AcpmuxDirectClient {
       chatNamedBy(sessionId, this.sessions).session !== undefined;
     if (listed()) return true;
     if (this.sessionPages.holdsAll || this.closed) return false;
-    const row = resolvedRow(
-      await this.resolveSession(sessionId).catch(() => undefined),
-      sessionId,
-    );
+    const row = resolvedRow(await this.resolveSession(sessionId).catch(() => undefined), sessionId);
     if (this.closed || !row) return listed();
     if (!listed()) this.sessions = withSession(this.sessions, row);
     return true;
@@ -6458,8 +5210,7 @@ export class AcpmuxDirectClient {
   /// owns `unread` (cx-n8ou): the pane only tells it whether it shows its chat (`attach` `visible`,
   /// `_acpmux/view`).
   private readAllSessions(): void {
-    if (this.closed || this.replayMode || this.fedMode || !this.listedSessions)
-      return;
+    if (this.closed || this.replayMode || this.fedMode || !this.listedSessions) return;
     if (this.laterRead) {
       this.laterAgain = true;
       return;
@@ -6492,8 +5243,7 @@ export class AcpmuxDirectClient {
     if (this.closed || this.peerRowsRead) return;
     this.peerRowsRead = setTimeout(() => {
       this.peerRowsRead = undefined;
-      if (!this.closed)
-        void this.refreshSessions().catch(() => this.rereadSessionsLater());
+      if (!this.closed) void this.refreshSessions().catch(() => this.rereadSessionsLater());
     }, 0);
   }
 
@@ -6525,15 +5275,9 @@ export class AcpmuxDirectClient {
   /// `refreshSessions` on show turns the watch back on and follows from the frozen cursor.
   private pauseListWhileHidden(): void {
     if (pageShown() || this.closed || this.opening) return;
-    if (this.socket?.readyState !== WebSocket.OPEN || !this.listedSessions)
-      return;
-    if (
-      this.selectedSessionId === undefined ||
-      this.attachedGeneration !== this.selectionGeneration
-    )
-      return;
-    if (this.missingSession !== undefined || this.offerChildIds().length > 0)
-      return;
+    if (this.socket?.readyState !== WebSocket.OPEN || !this.listedSessions) return;
+    if (this.selectedSessionId === undefined || this.attachedGeneration !== this.selectionGeneration) return;
+    if (this.missingSession !== undefined || this.offerChildIds().length > 0) return;
     if (!this.sessionPages.pause()) return;
     this.listPausedWhileHidden = true;
     this.listChangedWhileHidden = true;
@@ -6599,12 +5343,7 @@ export class AcpmuxDirectClient {
     this.markSeen(sessionId);
     const owed = this.stopStallOwed;
     this.stopStallOwed = undefined;
-    if (
-      owed === sessionId &&
-      this.stoppingAfterSeq !== undefined &&
-      this.workingNow()
-    )
-      this.checkStopStall(sessionId);
+    if (owed === sessionId && this.stoppingAfterSeq !== undefined && this.workingNow()) this.checkStopStall(sessionId);
   };
 
   private stopAttention?: () => void;
@@ -6632,10 +5371,7 @@ export class AcpmuxDirectClient {
   /// working is not watched for quiet). The quiet watch starts over.
   private wake(): void {
     const now = Date.now();
-    if (
-      this.socket?.readyState !== WebSocket.OPEN ||
-      this.endedSocket === this.socket
-    ) {
+    if (this.socket?.readyState !== WebSocket.OPEN || this.endedSocket === this.socket) {
       // A reconnect that is waiting runs now (`reconnectNow`).
       if (this.reconnectTimer !== undefined) {
         this.reconnectOwed = false;
@@ -6644,8 +5380,7 @@ export class AcpmuxDirectClient {
       if (!this.hasConnected || this.opening) return;
       this.reconnectOwed = false;
       this.reconnectDelay = 250;
-      if (this.reconnectTimer !== undefined)
-        window.clearTimeout(this.reconnectTimer);
+      if (this.reconnectTimer !== undefined) window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
       this.scheduleReconnect();
       return;
@@ -6656,11 +5391,7 @@ export class AcpmuxDirectClient {
     if (!sessionId || this.opening || !this.hasConnected) return;
     if (this.attachedGeneration !== this.selectionGeneration) return;
     // A record came just now, or a wake asked just now: nothing to ask.
-    if (
-      now - this.chatEventAt < stallTiming.graceMs ||
-      now - this.wokeAt < stallTiming.graceMs
-    )
-      return;
+    if (now - this.chatEventAt < stallTiming.graceMs || now - this.wokeAt < stallTiming.graceMs) return;
     this.wokeAt = now;
     this.checkStall(sessionId, "wake");
   }
@@ -6670,13 +5401,7 @@ export class AcpmuxDirectClient {
   /// 10 s after a switch (CMUX-571 idle wakeups, bench/chat-switch.bench.ts). A record that opens a turn arms it
   /// (`apply`), as do a list change that says the chat runs and a wake.
   private armQuietWatch(): void {
-    if (
-      this.quietTimer !== undefined ||
-      this.closed ||
-      !this.hasConnected ||
-      !this.workingNow()
-    )
-      return;
+    if (this.quietTimer !== undefined || this.closed || !this.hasConnected || !this.workingNow()) return;
     if (this.quietChecks >= stallTiming.quietChecks) return;
     const due = this.chatEventAt + quietDelay(this.quietChecks);
     this.quietTimer = setTimeout(
@@ -6709,19 +5434,12 @@ export class AcpmuxDirectClient {
   /// connection is gone or opening, or after `stallTiming.quietChecks` checks found nothing.
   private quietCheck(): void {
     if (this.closed || !this.hasConnected || this.opening) return;
-    if (
-      this.socket?.readyState !== WebSocket.OPEN ||
-      this.endedSocket === this.socket
-    )
-      return;
+    if (this.socket?.readyState !== WebSocket.OPEN || this.endedSocket === this.socket) return;
     const sessionId = this.selectedSessionId;
-    if (!sessionId || !pageShown() || !this.workingNow() || this.hostHidden)
-      return;
+    if (!sessionId || !pageShown() || !this.workingNow() || this.hostHidden) return;
     // The chat's attach is still out: it reads the chat itself.
-    if (this.attachedGeneration !== this.selectionGeneration)
-      return this.armQuietWatch();
-    if (Date.now() - this.chatEventAt < quietDelay(this.quietChecks))
-      return this.armQuietWatch();
+    if (this.attachedGeneration !== this.selectionGeneration) return this.armQuietWatch();
+    if (Date.now() - this.chatEventAt < quietDelay(this.quietChecks)) return this.armQuietWatch();
     this.quietChecks += 1;
     const socket = this.socket;
     this.checkStall(sessionId, "quiet", (missed) => {
@@ -6741,15 +5459,9 @@ export class AcpmuxDirectClient {
     const visible = pageShown();
     const attending = readerHere();
     const onScreen = this.onScreen;
-    const seenSeq =
-      onScreen && onScreen.sessionId === this.selectedSessionId
-        ? onScreen.seq
-        : undefined;
+    const seenSeq = onScreen && onScreen.sessionId === this.selectedSessionId ? onScreen.seq : undefined;
     const line = this.since;
-    const cutoverSeq =
-      visible && attending && line?.sessionId === this.selectedSessionId
-        ? line?.seq
-        : undefined;
+    const cutoverSeq = visible && attending && line?.sessionId === this.selectedSessionId ? line?.seq : undefined;
     this.viewSync = this.viewSync.then(async () => {
       await this.attaching;
       const sessionId = this.selectedSessionId;
@@ -6774,10 +5486,7 @@ export class AcpmuxDirectClient {
         ...(attending ? {} : seenSeq === undefined ? {} : { seenSeq }),
       }).then(
         () => {
-          if (
-            generation === this.selectionGeneration &&
-            this.selectedSessionId === sessionId
-          )
+          if (generation === this.selectionGeneration && this.selectedSessionId === sessionId)
             this.shownToAcpmux = { sessionId, visible, attending, cutoverSeq };
         },
         () => undefined,
@@ -6788,16 +5497,10 @@ export class AcpmuxDirectClient {
   /// Record the rows that were truly on screen. This is called after a viewport layout changes,
   /// rather than on every scroll frame. The client derives each row's newest event and gates writes
   /// on the page and attention state here.
-  markSeenRows(
-    sessionId: string,
-    rows: readonly { id: string; seq?: number }[],
-  ): void {
+  markSeenRows(sessionId: string, rows: readonly { id: string; seq?: number }[]): void {
     let seq = -1;
     for (const row of rows) {
-      const through = Math.max(
-        typeof row.seq === "number" ? row.seq : -1,
-        this.rows.seqOf(row.id) ?? -1,
-      );
+      const through = Math.max(typeof row.seq === "number" ? row.seq : -1, this.rows.seqOf(row.id) ?? -1);
       if (through > seq) seq = through;
     }
     if (seq >= 0) this.markSeenThrough(sessionId, seq);
@@ -6806,16 +5509,10 @@ export class AcpmuxDirectClient {
   markSeenThrough(sessionId: string, seq: number): void {
     if (!Number.isFinite(seq) || seq < 0) return;
     const kept = this.onScreen;
-    if (kept?.sessionId !== sessionId || kept.seq < seq)
-      this.onScreen = { sessionId, seq };
+    if (kept?.sessionId !== sessionId || kept.seq < seq) this.onScreen = { sessionId, seq };
     if (!pageShown() || !readerHere()) return;
     const cursor = this.cursor;
-    if (
-      cursor?.sessionId === sessionId &&
-      cursor.seq !== null &&
-      cursor.seq >= seq
-    )
-      return;
+    if (cursor?.sessionId === sessionId && cursor.seq !== null && cursor.seq >= seq) return;
     const previous = this.sentSeen;
     if (previous?.sessionId === sessionId && previous.seq >= seq) return;
     this.sentSeen = { sessionId, seq };
@@ -6829,29 +5526,19 @@ export class AcpmuxDirectClient {
         !readerHere() ||
         this.selectedSessionId !== sessionId
       ) {
-        if (this.sentSeen?.sessionId === sessionId && this.sentSeen.seq === seq)
-          this.sentSeen = undefined;
+        if (this.sentSeen?.sessionId === sessionId && this.sentSeen.seq === seq) this.sentSeen = undefined;
         return;
       }
       await this.typed("_acpmux/seen", { sessionId, seq }).then(
         (done) => {
-          const through =
-            typeof done?.readThrough === "number" ? done.readThrough : seq;
+          const through = typeof done?.readThrough === "number" ? done.readThrough : seq;
           const now = this.cursor;
           if (this.selectedSessionId !== sessionId) return;
-          if (
-            now?.sessionId !== sessionId ||
-            now.seq === null ||
-            now.seq < through
-          )
+          if (now?.sessionId !== sessionId || now.seq === null || now.seq < through)
             this.cursor = { sessionId, seq: through };
         },
         () => {
-          if (
-            this.sentSeen?.sessionId === sessionId &&
-            this.sentSeen.seq === seq
-          )
-            this.sentSeen = undefined;
+          if (this.sentSeen?.sessionId === sessionId && this.sentSeen.seq === seq) this.sentSeen = undefined;
         },
       );
     });
@@ -6861,65 +5548,40 @@ export class AcpmuxDirectClient {
   /// are now seen, even though no new layout callback ran.
   private seenOnReturn(sessionId: string): void {
     const kept = this.onScreen;
-    if (kept?.sessionId === sessionId)
-      this.markSeenThrough(sessionId, kept.seq);
+    if (kept?.sessionId === sessionId) this.markSeenThrough(sessionId, kept.seq);
   }
 
   /// Reads the daemon's persisted cursor from an attach reply. A missing cursor means the chat was
   /// never focused, so it must not create a first-open marker.
-  private takeCursor(
-    sessionId: string,
-    result: { readThrough?: unknown } | undefined,
-  ): void {
+  private takeCursor(sessionId: string, result: { readThrough?: unknown } | undefined): void {
     const through = result?.readThrough;
     if (typeof through !== "number" && through !== null) return;
     const now = this.cursor;
-    if (
-      now?.sessionId === sessionId &&
-      typeof now.seq === "number" &&
-      (through === null || now.seq > through)
-    )
-      return;
+    if (now?.sessionId === sessionId && typeof now.seq === "number" && (through === null || now.seq > through)) return;
     this.cursor = { sessionId, seq: through };
-    if (this.selectedSessionId === sessionId && pageShown())
-      this.markSeen(sessionId);
+    if (this.selectedSessionId === sessionId && pageShown()) this.markSeen(sessionId);
   }
 
   /// Selecting a chat or returning to it computes the cutover from the persisted cursor and the
   /// rows written after it. A chat with no cursor has never been focused and draws no line.
   private markSeen(sessionId: string): void {
-    const kept =
-      this.cursor?.sessionId === sessionId ? this.cursor.seq : undefined;
-    const sent =
-      this.sentSeen?.sessionId === sessionId ? this.sentSeen.seq : undefined;
-    const cursor =
-      typeof kept === "number" && sent !== undefined
-        ? Math.max(kept, sent)
-        : kept;
-    const previousCutover =
-      this.since?.sessionId === sessionId ? this.since.seq : undefined;
+    const kept = this.cursor?.sessionId === sessionId ? this.cursor.seq : undefined;
+    const sent = this.sentSeen?.sessionId === sessionId ? this.sentSeen.seq : undefined;
+    const cursor = typeof kept === "number" && sent !== undefined ? Math.max(kept, sent) : kept;
+    const previousCutover = this.since?.sessionId === sessionId ? this.since.seq : undefined;
     const turns = typeof cursor === "number" ? this.rows.turnsAfter(cursor) : 0;
     if (typeof cursor === "number" && turns > 0) {
       const drawn = this.since;
-      if (!(
-        drawn?.sessionId === sessionId &&
-        drawn.seq === cursor &&
-        drawn.turns === turns
-      ))
+      if (!(drawn?.sessionId === sessionId && drawn.seq === cursor && drawn.turns === turns))
         this.since = { sessionId, seq: cursor, turns };
-    } else if (
-      this.since?.sessionId !== sessionId ||
-      typeof cursor === "number" ||
-      cursor === null
-    ) {
+    } else if (this.since?.sessionId !== sessionId || typeof cursor === "number" || cursor === null) {
       this.since = undefined;
     }
     this.placeSince();
     // Publish the line the reader can ask about before rows now on screen advance readThrough.
     if (this.since?.seq !== previousCutover) this.syncView();
     this.sessions = this.sessions.map((session) =>
-      session.sessionId === sessionId &&
-      (session.unread === true || session.unreadTurns)
+      session.sessionId === sessionId && (session.unread === true || session.unreadTurns)
         ? { ...session, unread: false, unreadTurns: 0 }
         : session,
     );
@@ -6929,17 +5591,9 @@ export class AcpmuxDirectClient {
   /// "New since you looked" for the chat on screen (`markSeen`): its row, after the record at
   /// `since.seq`. Placed again after a reset clears the rows; O(1) when it is there already.
   /// `lands`: a return placed it, so the view opens at it (App.tsx); a scroll up's line does not move the view.
-  private since?: Omit<AcpmuxSince, "key"> & {
-    sessionId: string;
-    lands?: true;
-  };
+  private since?: Omit<AcpmuxSince, "key"> & { sessionId: string; lands?: true };
   /// Only the latest recap survives replay, paging and live updates, including its dismissal.
-  private latestRecap?: {
-    sessionId: string;
-    seq: number;
-    since?: number;
-    recap?: AcpmuxRecap;
-  };
+  private latestRecap?: { sessionId: string; seq: number; since?: number; recap?: AcpmuxRecap };
   /// An older page folded in (`foldOlder`): a reply it brought may span `since.seq`, so the drawn
   /// divider is placed again even when its mark did not change.
   private sinceStale = false;
@@ -6952,11 +5606,7 @@ export class AcpmuxDirectClient {
     // The recap made for this return, drawn on its own before the divider was known: onto it.
     const latest = this.latestRecap;
     const recap =
-      !since.recap &&
-      latest?.sessionId === since.sessionId &&
-      latest.since === since.seq
-        ? latest.recap
-        : undefined;
+      !since.recap && latest?.sessionId === since.sessionId && latest.since === since.seq ? latest.recap : undefined;
     if (latest && recap) {
       this.rows.delete(`recap-${latest.seq}`);
       this.since = { ...since, recap };
@@ -6987,16 +5637,12 @@ export class AcpmuxDirectClient {
     });
   }
 
-  private recordRecap(
-    event: EventRecord,
-    msg: { text?: unknown; awayMs?: unknown; since?: unknown },
-  ): void {
+  private recordRecap(event: EventRecord, msg: { text?: unknown; awayMs?: unknown; since?: unknown }): void {
     if (typeof msg.text !== "string" || !msg.text.trim()) return;
     const sessionId = this.selectedSessionId ?? "";
     const previous = this.latestRecap;
     if (previous?.sessionId === sessionId && event.seq <= previous.seq) return;
-    if (previous?.sessionId === sessionId)
-      this.rows.delete(`recap-${previous.seq}`);
+    if (previous?.sessionId === sessionId) this.rows.delete(`recap-${previous.seq}`);
     if (this.since?.sessionId === sessionId && this.since.recap) {
       this.since = { ...this.since, recap: undefined };
     }
@@ -7016,17 +5662,10 @@ export class AcpmuxDirectClient {
     };
     if (recap) {
       const since = this.since;
-      if (since?.sessionId === sessionId && msg.since === since.seq)
-        this.since = { ...since, recap };
+      if (since?.sessionId === sessionId && msg.since === since.seq) this.since = { ...since, recap };
       else {
         const id = `recap-${event.seq}`;
-        this.rows.set(id, {
-          id,
-          version: 1,
-          at: event.at,
-          kind: "recap",
-          recap,
-        });
+        this.rows.set(id, { id, version: 1, at: event.at, kind: "recap", recap });
       }
     }
     this.placeSince();
@@ -7038,8 +5677,7 @@ export class AcpmuxDirectClient {
   /// A sessionless trust refusal owns its question after the failed request has finished.
   /// It never replaces a displayed session's route and ends on selection, leave or another start.
   private refusedPeerTrust?: { peer?: string; generation: number };
-  private get newChatTrustRoute():
-    { peer?: string; generation: number } | undefined {
+  private get newChatTrustRoute(): { peer?: string; generation: number } | undefined {
     const route = this.pendingPeerTrust ?? this.refusedPeerTrust;
     return route?.generation === this.selectionGeneration ? route : undefined;
   }
@@ -7048,8 +5686,7 @@ export class AcpmuxDirectClient {
     const route = this.newChatTrustRoute;
     return route ? route.peer : this.host.peer;
   }
-  private trustTarget():
-    { peer: string } | { sessionId: string } | Record<string, never> {
+  private trustTarget(): { peer: string } | { sessionId: string } | Record<string, never> {
     // A background start must not redirect a Trust click in the chat still on screen.
     if (this.selectedSessionId) return { sessionId: this.selectedSessionId };
     const peer = this.trustPeer;
@@ -7123,12 +5760,7 @@ export class AcpmuxDirectClient {
     sessionId: string,
     recent?: number,
     endedWithin?: number,
-  ): Promise<{
-    processes?: unknown[];
-    omitted?: number;
-    endedBefore?: number;
-    recent?: number;
-  }> {
+  ): Promise<{ processes?: unknown[]; omitted?: number; endedBefore?: number; recent?: number }> {
     if (recent !== undefined) {
       const reply = await this.request("_acpmux/process/list", {
         sessionId,
@@ -7136,14 +5768,7 @@ export class AcpmuxDirectClient {
         ...(endedWithin === undefined ? {} : { endedWithin }),
       }).then(
         (page) =>
-          page as
-            | {
-                processes?: unknown;
-                recent?: unknown;
-                omitted?: unknown;
-                endedBefore?: unknown;
-              }
-            | undefined,
+          page as { processes?: unknown; recent?: unknown; omitted?: unknown; endedBefore?: unknown } | undefined,
         () => undefined,
       );
       // Only an acpmux that read `recent` echoes it: an older one ignores the key and answers its
@@ -7170,9 +5795,7 @@ export class AcpmuxDirectClient {
         sessionId,
         limit: PROCESS_LIST_PAGE,
         ...(cursor === undefined ? {} : { cursor }),
-      })) as
-        | { processes?: unknown; nextCursor?: unknown; omitted?: unknown }
-        | undefined;
+      })) as { processes?: unknown; nextCursor?: unknown; omitted?: unknown } | undefined;
       if (Array.isArray(page?.processes)) {
         listed = true;
         for (const row of page.processes) {
@@ -7189,18 +5812,14 @@ export class AcpmuxDirectClient {
       if (typeof next !== "string" || next === "") {
         if (!listed) return {};
         const omitted = page?.omitted;
-        return typeof omitted === "number" && omitted > 0
-          ? { processes, omitted }
-          : { processes };
+        return typeof omitted === "number" && omitted > 0 ? { processes, omitted } : { processes };
       }
       // A cursor given twice would read the same pages forever.
       // l10n-allow: a daemon's bug for the list's readers, which drop a failed read; never shown.
-      if (read.has(next))
-        throw new Error(`process list: the daemon gave cursor ${next} twice`);
+      if (read.has(next)) throw new Error(`process list: the daemon gave cursor ${next} twice`);
       // New cursors without end (an empty page that still names a next one) would too.
       // l10n-allow: a daemon's bug for the list's readers, which drop a failed read; never shown.
-      if (pages >= PROCESS_LIST_MAX_PAGES)
-        throw new Error(`process list: more than ${pages} pages`);
+      if (pages >= PROCESS_LIST_MAX_PAGES) throw new Error(`process list: more than ${pages} pages`);
       read.add(next);
       cursor = next;
     }
@@ -7212,25 +5831,17 @@ export class AcpmuxDirectClient {
   /// transcript shows. Asked 1,000 calls at a time, and again from the first call a full reply
   /// did not answer. Fails when acpmux or its host does not read `calls` (no `answered`): the
   /// registry then reads the whole list (processes.ts `useProcessRegistry`).
-  async listProcessCalls(
-    sessionId: string,
-    calls: readonly string[],
-  ): Promise<unknown[]> {
+  async listProcessCalls(sessionId: string, calls: readonly string[]): Promise<unknown[]> {
     const processes: unknown[] = [];
     let from = 0;
     // ends: `from` moves up by at least 1 each pass (a reply answering none throws), to calls.length
     while (from < calls.length) {
       const asked = calls.slice(from, from + PROCESS_LIST_PAGE);
-      const reply = (await this.request("_acpmux/process/list", {
-        sessionId,
-        calls: asked,
-      })) as { processes?: unknown; answered?: unknown } | undefined;
+      const reply = (await this.request("_acpmux/process/list", { sessionId, calls: asked })) as
+        | { processes?: unknown; answered?: unknown }
+        | undefined;
       const answered = reply?.answered;
-      if (
-        !Array.isArray(reply?.processes) ||
-        typeof answered !== "number" ||
-        answered < 1
-      )
+      if (!Array.isArray(reply?.processes) || typeof answered !== "number" || answered < 1)
         // l10n-allow: a daemon without `calls` for the registry, which reads the whole list; never shown.
         throw new Error("process list: calls not read");
       processes.push(...reply.processes);
@@ -7242,11 +5853,7 @@ export class AcpmuxDirectClient {
   /// What running `command` on another machine would send, and where it can go
   /// (conversation/runElsewhereModel.ts RunPlan). The person's only: acpmux refuses an agent.
   planRunElsewhere(sessionId: string, command: string): Promise<unknown> {
-    return this.request(
-      "_acpmux/run_elsewhere/plan",
-      { sessionId, command },
-      45_000,
-    );
+    return this.request("_acpmux/run_elsewhere/plan", { sessionId, command }, 45_000);
   }
 
   /// Runs `command` on connected machine `peer` as a background task of chat `sessionId`, if the
@@ -7258,11 +5865,7 @@ export class AcpmuxDirectClient {
     digest: string,
     sendSecrets: string[],
   ): Promise<unknown> {
-    return this.request(
-      "_acpmux/run_elsewhere/start",
-      { sessionId, command, peer, digest, sendSecrets },
-      60_000,
-    );
+    return this.request("_acpmux/run_elsewhere/start", { sessionId, command, peer, digest, sendSecrets }, 60_000);
   }
 
   /// Chat `sessionId`'s background task `id`'s output from `fromByte`: `{data (base64), nextByte, state, exitCode}`.
@@ -7299,11 +5902,7 @@ export class AcpmuxDirectClient {
   /// lets only a chat in the pane's scope stop one, and acpmux stops only that chat's process.
   killProcess(processId: string): Promise<unknown> {
     const sessionId = processId.split("/")[0] ?? "";
-    return this.request(
-      "_acpmux/process/kill",
-      { sessionId, processId },
-      10_000,
-    );
+    return this.request("_acpmux/process/kill", { sessionId, processId }, 10_000);
   }
 
   /// How many of chat `sessionId`'s sub-sessions run a turn at once: `maxRunning` (1 to 1000), or
@@ -7317,46 +5916,24 @@ export class AcpmuxDirectClient {
   /// is stepped from instead: + on a stale 16 when acpmux holds 20 sets 21, never 17. Changes run
   /// one after another, each from the answer before it, so quick clicks never step from the same
   /// number twice.
-  setRunningLimit(
-    sessionId: string,
-    maxRunning: number | null,
-    from?: number,
-  ): Promise<void> {
-    const run = this.limitsChain.then(() =>
-      this.applyRunningLimit(sessionId, maxRunning, from),
-    );
+  setRunningLimit(sessionId: string, maxRunning: number | null, from?: number): Promise<void> {
+    const run = this.limitsChain.then(() => this.applyRunningLimit(sessionId, maxRunning, from));
     this.limitsChain = run.catch(() => undefined);
     return run;
   }
 
-  private async applyRunningLimit(
-    sessionId: string,
-    maxRunning: number | null,
-    from?: number,
-  ): Promise<void> {
+  private async applyRunningLimit(sessionId: string, maxRunning: number | null, from?: number): Promise<void> {
     let value = maxRunning;
     if (value !== null && from !== undefined) {
       // The chat's own limit is current here only once this selection's attach is in: a kept tail
       // drawn before it is what an earlier visit saw, and another client may have moved it since.
-      const attached =
-        sessionId === this.selectedSessionId &&
-        this.attachedSession() === sessionId;
-      const known = attached
-        ? subsessionLimits(this.summary?.subsessionLimits)
-        : undefined;
-      const current =
-        known?.maxRunningSource === "session"
-          ? known
-          : await this.readRunningLimit(sessionId);
-      if (current && current.maxRunning !== from)
-        value = clampRunning(current.maxRunning + (value - from));
+      const attached = sessionId === this.selectedSessionId && this.attachedSession() === sessionId;
+      const known = attached ? subsessionLimits(this.summary?.subsessionLimits) : undefined;
+      const current = known?.maxRunningSource === "session" ? known : await this.readRunningLimit(sessionId);
+      if (current && current.maxRunning !== from) value = clampRunning(current.maxRunning + (value - from));
     }
     const seen = this.limitsVersion;
-    const result = await this.request(
-      "_acpmux/subsession/limits",
-      { sessionId, maxRunning: value },
-      10_000,
-    );
+    const result = await this.request("_acpmux/subsession/limits", { sessionId, maxRunning: value }, 10_000);
     this.takeRunningLimit(sessionId, result?.subsessionLimits, seen);
   }
 
@@ -7370,14 +5947,9 @@ export class AcpmuxDirectClient {
   private async readRunningLimit(sessionId: string) {
     for (let read = 0; read < LIMIT_READS; read++) {
       const seen = this.limitsVersion;
-      const result = await this.request(
-        "_acpmux/subsession/limits",
-        { sessionId },
-        10_000,
-      );
+      const result = await this.request("_acpmux/subsession/limits", { sessionId }, 10_000);
       this.takeRunningLimit(sessionId, result?.subsessionLimits, seen);
-      if (this.limitsVersion === seen)
-        return subsessionLimits(result?.subsessionLimits);
+      if (this.limitsVersion === seen) return subsessionLimits(result?.subsessionLimits);
     }
     // l10n-allow: a developer error for the limit's reader; never shown.
     throw new Error("the running limit kept changing while it was read");
@@ -7388,12 +5960,7 @@ export class AcpmuxDirectClient {
   /// the reply never takes the limit back from it (a streamed 20 then the older reply's 9 would
   /// make the next + send 10).
   private takeRunningLimit(sessionId: string, limits: unknown, seen: number) {
-    if (
-      sessionId !== this.selectedSessionId ||
-      !limits ||
-      typeof limits !== "object"
-    )
-      return;
+    if (sessionId !== this.selectedSessionId || !limits || typeof limits !== "object") return;
     if (this.limitsVersion !== seen) return;
     this.summary = { ...this.summary, subsessionLimits: limits };
     this.emit("subsession limits");
@@ -7406,20 +5973,12 @@ export class AcpmuxDirectClient {
   /// call's: the notice says the work still runs, and a late answer settles the request alone.
   backgroundWork(toolCallId?: string): Promise<unknown> {
     if (!this.selectedSessionId) return Promise.reject(new Error());
-    const params = {
-      sessionId: this.selectedSessionId,
-      ...(toolCallId ? { toolCallId } : {}),
-    };
+    const params = { sessionId: this.selectedSessionId, ...(toolCallId ? { toolCallId } : {}) };
     const request = this.request("_acpmux/process/background", params, 10_000);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
         () =>
-          reject(
-            Object.assign(new Error(translate("error.timedOut")), {
-              code: "native.timed_out",
-              origin: "native",
-            }),
-          ),
+          reject(Object.assign(new Error(translate("error.timedOut")), { code: "native.timed_out", origin: "native" })),
         10_000,
       );
       request.then(
@@ -7451,9 +6010,7 @@ export class AcpmuxDirectClient {
         if (this.closed) return;
         const sessions = withUsage(this.sessions, usage);
         const summary =
-          typeof this.summary?.sessionId === "string"
-            ? withUsage([this.summary as Session], usage)[0]
-            : this.summary;
+          typeof this.summary?.sessionId === "string" ? withUsage([this.summary as Session], usage)[0] : this.summary;
         if (sessions === this.sessions && summary === this.summary) return;
         this.sessions = sessions;
         this.summary = summary;
@@ -7485,10 +6042,7 @@ export class AcpmuxDirectClient {
   /// reply from its first frame and the fold never reads a finished subagent as running. It read
   /// up to eight pages from its start before drawing anything (Leo, 2026-11-27: "these take way
   /// too long to load i feel like.. regardless these needs to be faster").
-  async readSubagentLog(
-    subagent: string,
-    onNewest?: (records: EventRecord[]) => void,
-  ): Promise<EventRecord[]> {
+  async readSubagentLog(subagent: string, onNewest?: (records: EventRecord[]) => void): Promise<EventRecord[]> {
     const sessionId = this.selectedSessionId;
     // l10n-allow: internal selection race; the subagent pane renders its own localized state.
     if (!sessionId) throw new Error("No chat");
@@ -7503,8 +6057,7 @@ export class AcpmuxDirectClient {
       });
     const newestResult = await page({ beforeSeq: Number.MAX_SAFE_INTEGER });
     // l10n-allow: internal selection race; the subagent pane renders its own localized state.
-    if (sessionId !== this.selectedSessionId)
-      throw new Error("Session changed");
+    if (sessionId !== this.selectedSessionId) throw new Error("Session changed");
     const newest = records(newestResult?.events);
     if (newestResult?.hasMore !== true || newest.length === 0) return newest;
     onNewest?.(newest);
@@ -7514,11 +6067,8 @@ export class AcpmuxDirectClient {
     for (let n = 0; n < SUBAGENT_LOG_PAGES; n += 1) {
       const result = await page({ afterSeq: after });
       // l10n-allow: internal selection race; the subagent pane renders its own localized state.
-      if (sessionId !== this.selectedSessionId)
-        throw new Error("Session changed");
-      const events = records(result?.events).filter(
-        (event) => event.seq < newestStart,
-      );
+      if (sessionId !== this.selectedSessionId) throw new Error("Session changed");
+      const events = records(result?.events).filter((event) => event.seq < newestStart);
       found.push(...events);
       if (result?.hasMore !== true || events.length === 0) break;
       after = Math.max(...events.map((event) => event.seq));
@@ -7532,16 +6082,10 @@ export class AcpmuxDirectClient {
   /// panel's list. Undefined from an acpmux that does not serve it.
   async listSubagents(): Promise<SubagentListing | undefined> {
     const sessionId = this.selectedSessionId;
-    if (!sessionId || this.capabilities?.has(SUBAGENT_LIST_CAPABILITY) !== true)
-      return undefined;
-    const result = await this.request(
-      "_acpmux/subagents",
-      { sessionId },
-      10_000,
-    );
+    if (!sessionId || this.capabilities?.has(SUBAGENT_LIST_CAPABILITY) !== true) return undefined;
+    const result = await this.request("_acpmux/subagents", { sessionId }, 10_000);
     // l10n-allow: internal selection race; the panel keeps its last list.
-    if (sessionId !== this.selectedSessionId)
-      throw new Error("Session changed");
+    if (sessionId !== this.selectedSessionId) throw new Error("Session changed");
     return subagentListing(result);
   }
 
@@ -7554,8 +6098,7 @@ export class AcpmuxDirectClient {
     after?: number;
   }): Promise<unknown> {
     // l10n-allow: internal selection race; the transcript surface renders its own localized state.
-    if (params.sessionId !== this.selectedSessionId)
-      return Promise.reject(new Error("Session changed"));
+    if (params.sessionId !== this.selectedSessionId) return Promise.reject(new Error("Session changed"));
     return this.request("_acpmux/subagent_transcript", params, 15_000);
   }
 
@@ -7563,11 +6106,7 @@ export class AcpmuxDirectClient {
   /// The daemon returns the refreshed peer list; a settled state other than `connected` is a
   /// doctor refusal, which the offline banner renders as its failure detail.
   async reconnectPeer(peer: string): Promise<unknown> {
-    const result = await this.request(
-      "_acpmux/peer_reconnect",
-      { name: peer, wait: true },
-      35_000,
-    );
+    const result = await this.request("_acpmux/peer_reconnect", { name: peer, wait: true }, 35_000);
     this.readPeers(result);
     const row = Array.isArray(result?.peers)
       ? result.peers.find((candidate: any) => candidate?.name === peer)
@@ -7585,8 +6124,7 @@ export class AcpmuxDirectClient {
     // `session_changed` notice is guaranteed to arrive. Take the held copy
     // over directly once the daemon's doctor says this peer is connected.
     const copy = this.peerCopy;
-    if (copy?.offline && copy.peer === peer)
-      await this.reattachPeerCopy(copy.sessionId);
+    if (copy?.offline && copy.peer === peer) await this.reattachPeerCopy(copy.sessionId);
     return result;
   }
 
@@ -7633,13 +6171,11 @@ export class AcpmuxDirectClient {
     rows: (sessionId) => {
       if (sessionId !== this.selectedSessionId) return;
       // Its first window ends the switch's hold (`select`): it replaces what is shown in one step.
-      if (this.snapshotHold?.key === this.storeHold)
-        this.releaseSnapshotsOnEmit(this.storeHold);
+      if (this.snapshotHold?.key === this.storeHold) this.releaseSnapshotsOnEmit(this.storeHold);
       this.emit();
     },
     fell: (sessionId) => {
-      if (sessionId === this.selectedSessionId)
-        this.select(sessionId).catch(ignore);
+      if (sessionId === this.selectedSessionId) this.select(sessionId).catch(ignore);
     },
   });
   /// The switch's hold of a chat on the store whose first window is not in yet.
@@ -7677,10 +6213,7 @@ export class AcpmuxDirectClient {
 
   /// Keeps the session's unsent chips in acpmux (`[]` forgets them). A chip named without its
   /// contents keeps the ones acpmux holds for its id; answers `{held}`. An older daemon refuses it.
-  writeDraftAttachments(
-    sessionId: string,
-    attachments: unknown[],
-  ): Promise<unknown> {
+  writeDraftAttachments(sessionId: string, attachments: unknown[]): Promise<unknown> {
     return this.request("_acpmux/draft_set", { sessionId, attachments });
   }
 
@@ -7690,11 +6223,7 @@ export class AcpmuxDirectClient {
   }
 
   /// Marks or unmarks the prompt logged at `seq`; acpmux answers with the session's marks.
-  setBookmark(
-    sessionId: string,
-    seq: number,
-    bookmarked: boolean,
-  ): Promise<unknown> {
+  setBookmark(sessionId: string, seq: number, bookmarked: boolean): Promise<unknown> {
     return this.request("_acpmux/bookmark_set", { sessionId, seq, bookmarked });
   }
 
@@ -7721,18 +6250,8 @@ export class AcpmuxDirectClient {
 
   /// Stashes a draft on top of `chat`'s stack, in place of draft `replaces` when given; acpmux
   /// answers with its row (`{draft}`).
-  pushStash(
-    chat: string,
-    text: string,
-    attachments: readonly unknown[],
-    replaces?: string,
-  ): Promise<unknown> {
-    return this.request("_acpmux/stash_push", {
-      chat,
-      text,
-      attachments,
-      ...(replaces ? { replaces } : {}),
-    });
+  pushStash(chat: string, text: string, attachments: readonly unknown[], replaces?: string): Promise<unknown> {
+    return this.request("_acpmux/stash_push", { chat, text, attachments, ...(replaces ? { replaces } : {}) });
   }
 
   /// Stashed draft `id` of `chat`, whole (`{draft}`).
@@ -7753,35 +6272,19 @@ export class AcpmuxDirectClient {
   /// Files under `path` (else the selected session's folder) whose path matches `query`, best
   /// first (fileSearchModel.ts). acpmux serves no file search: the native host runs it on the
   /// session host as `git.files.search`, and mock mode's in-page daemon answers it.
-  fileSearch(
-    path: string | undefined,
-    query: string,
-    limit: number,
-  ): Promise<unknown> {
-    if (this.gitRoute === "daemon")
-      return this.request("file.search", {
-        ...(path ? { path } : {}),
-        query,
-        limit,
-      });
+  fileSearch(path: string | undefined, query: string, limit: number): Promise<unknown> {
+    if (this.gitRoute === "daemon") return this.request("file.search", { ...(path ? { path } : {}), query, limit });
     const sessionId = this.selectedSessionId;
-    const summary =
-      this.summary?.sessionId === sessionId ? this.summary : undefined;
-    const entry = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
+    const summary = this.summary?.sessionId === sessionId ? this.summary : undefined;
+    const entry = this.sessions.find((session) => session.sessionId === sessionId);
     const cwd = path ?? text(summary?.cwd) ?? text(entry?.cwd);
-    if (!cwd)
-      return Promise.reject(new Error(translate("error.noFolderSearch")));
+    if (!cwd) return Promise.reject(new Error(translate("error.noFolderSearch")));
     return postNative("file.search", { cwd, query, limit });
   }
 
   /// The selected session's repository changes in one git scope (changes/model.ts); `narrow` names
   /// files (`paths`) and their unchanged context (`context_lines`, changes/wholeFile.ts).
-  gitDiff(
-    scope: string,
-    narrow: { paths?: string[]; context_lines?: number } = {},
-  ): Promise<unknown> {
+  gitDiff(scope: string, narrow: { paths?: string[]; context_lines?: number } = {}): Promise<unknown> {
     return this.git("git.diff", { scope, include_patch: true, ...narrow });
   }
 
@@ -7789,11 +6292,7 @@ export class AcpmuxDirectClient {
   /// Changes row (session-info/changeCounts.ts).
   /// The Labs preview asks once when opened; ordinary session reads do no live-tree IO.
   async liveTreeStatus(sessionId: string): Promise<unknown> {
-    const reply = await this.request(
-      "_acpmux/info",
-      { sessionId, waitLogs: false, includeLiveTree: true },
-      5000,
-    );
+    const reply = await this.request("_acpmux/info", { sessionId, waitLogs: false, includeLiveTree: true }, 5000);
     return (reply as { liveTree?: unknown } | null)?.liveTree;
   }
 
@@ -7809,81 +6308,52 @@ export class AcpmuxDirectClient {
   /// Commits in the selected session's repository (`git.commit`; changes/gitWrite.ts builds
   /// the params and the idempotency key).
   gitCommit(params: Record<string, unknown>): Promise<unknown> {
-    if (this.gitRoute === "daemon")
-      return Promise.reject(new Error(translate("error.noFolderChanges")));
+    if (this.gitRoute === "daemon") return Promise.reject(new Error(translate("error.noFolderChanges")));
     return this.git("git.commit", params);
   }
 
   /// Pushes the selected session's branch (`git.push`); never forced.
   gitPush(params: Record<string, unknown>): Promise<unknown> {
-    if (this.gitRoute === "daemon")
-      return Promise.reject(new Error(translate("error.noFolderChanges")));
+    if (this.gitRoute === "daemon") return Promise.reject(new Error(translate("error.noFolderChanges")));
     return this.git("git.push", params);
   }
 
   /// Stages (or unstages) files of the selected session's repository, named as `git.diff` names
   /// them. Only the native host on this Mac writes: a chat read through a daemon has no Stage.
   gitStage(paths: string[], unstage: boolean): Promise<unknown> {
-    if (this.gitRoute === "daemon")
-      return Promise.reject(new Error(translate("error.noFolderChanges")));
+    if (this.gitRoute === "daemon") return Promise.reject(new Error(translate("error.noFolderChanges")));
     return this.git(unstage ? "git.unstage" : "git.stage", { paths });
   }
 
   /// Stages (or unstages) one hunk of a file (and a rename's previous path), named as for `gitStage`: `hunk` is its lines as
   /// `git.diff` showed them, and the native host applies only the hunk it finds with those lines.
-  gitStageHunk(
-    paths: string[],
-    hunk: string[],
-    unstage: boolean,
-  ): Promise<unknown> {
-    if (this.gitRoute === "daemon")
-      return Promise.reject(new Error(translate("error.noFolderChanges")));
-    return this.git(unstage ? "git.unstageHunk" : "git.stageHunk", {
-      paths,
-      hunk,
-    });
+  gitStageHunk(paths: string[], hunk: string[], unstage: boolean): Promise<unknown> {
+    if (this.gitRoute === "daemon") return Promise.reject(new Error(translate("error.noFolderChanges")));
+    return this.git(unstage ? "git.unstageHunk" : "git.stageHunk", { paths, hunk });
   }
 
   /// Opens the pull request of the selected session's pushed branch (`{url, number}`), or with
   /// `{action: "threads"}` reads its review threads (`{url, number, threads}`), or with
   /// `{action: "merge", number, url}` merges it (cx-ncc.77.4). Only the native host on this Mac runs
   /// it, as for Stage.
-  gitPullRequest(
-    params: {
-      action?: "threads" | "merge";
-      number?: number;
-      url?: string;
-    } = {},
-  ): Promise<unknown> {
-    if (this.gitRoute === "daemon")
-      return Promise.reject(new Error(translate("error.noFolderChanges")));
+  gitPullRequest(params: { action?: "threads" | "merge"; number?: number; url?: string } = {}): Promise<unknown> {
+    if (this.gitRoute === "daemon") return Promise.reject(new Error(translate("error.noFolderChanges")));
     return this.git("git.pullRequest", params);
   }
 
   /// Rust reads the selected chat's PR and returns bounded prompt context. This does not send
   /// a prompt or merge; the caller's explicit action supplies the former through chat.send.
-  async pullRequestAction(params: {
-    url: string;
-    headSha?: string;
-    action: string;
-  }): Promise<unknown> {
+  async pullRequestAction(params: { url: string; headSha?: string; action: string }): Promise<unknown> {
     const sessionId = this.selectedSessionId;
-    if (!sessionId)
-      return Promise.reject(new Error(translate("error.notOpen")));
+    if (!sessionId) return Promise.reject(new Error(translate("error.notOpen")));
     const generation = this.selectionGeneration;
     const result = await this.request(
       "_acpmux/pull_request_action",
       { sessionId, ...params },
       95_000,
-      () =>
-        generation === this.selectionGeneration &&
-        sessionId === this.selectedSessionId,
+      () => generation === this.selectionGeneration && sessionId === this.selectedSessionId,
     );
-    if (
-      this.closed ||
-      generation !== this.selectionGeneration ||
-      sessionId !== this.selectedSessionId
-    )
+    if (this.closed || generation !== this.selectionGeneration || sessionId !== this.selectedSessionId)
       throw new Error(translate("error.notOpen"));
     return result;
   }
@@ -7910,14 +6380,10 @@ export class AcpmuxDirectClient {
     params: Record<string, unknown>,
   ): Promise<unknown> {
     const sessionId = this.selectedSessionId;
-    const summary =
-      this.summary?.sessionId === sessionId ? this.summary : undefined;
-    const entry = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
+    const summary = this.summary?.sessionId === sessionId ? this.summary : undefined;
+    const entry = this.sessions.find((session) => session.sessionId === sessionId);
     const cwd = text(summary?.cwd) ?? text(entry?.cwd);
-    if (!sessionId || !cwd)
-      return Promise.reject(new Error(translate("error.noFolderChanges")));
+    if (!sessionId || !cwd) return Promise.reject(new Error(translate("error.noFolderChanges")));
     // The native host runs the read on the machine whose acpmux runs the session (a Cloud or
     // SSH machine's chat reads through that machine's daemon), so no page-side machine check.
     // The host refuses a commit or push whose session folder is not on this Mac.
@@ -7929,9 +6395,7 @@ export class AcpmuxDirectClient {
     // session's repository the reader saw; the host refuses one for another session.
     return method === "git.status"
       ? asked.then((value) =>
-          value && typeof value === "object"
-            ? { ...(value as object), session_id: sessionId }
-            : value,
+          value && typeof value === "object" ? { ...(value as object), session_id: sessionId } : value,
         )
       : asked;
   }
@@ -7942,12 +6406,7 @@ export class AcpmuxDirectClient {
     params: AcpmuxRequests[M]["params"],
     deadline?: number,
   ): Promise<AcpmuxRequests[M]["result"]> {
-    return typedRequest(
-      (name, body, until) => this.request(name, body, until),
-      method,
-      params,
-      deadline,
-    );
+    return typedRequest((name, body, until) => this.request(name, body, until), method, params, deadline);
   }
   private browserMaySend(method?: string): boolean {
     return (
@@ -7969,8 +6428,7 @@ export class AcpmuxDirectClient {
     deadline?: number,
     maySend?: () => boolean,
   ): Promise<any> {
-    if (!this.browserMaySend(method))
-      return Promise.reject(browserDeviceError());
+    if (!this.browserMaySend(method)) return Promise.reject(browserDeviceError());
     if (this.socket?.readyState !== WebSocket.OPEN)
       return Promise.reject(
         Object.assign(new Error(translate("error.notOpen")), {
@@ -7984,8 +6442,7 @@ export class AcpmuxDirectClient {
     // A request that waited goes only on the connection it was asked on: a closed one rejected it.
     // A send that throws fails its own request and frees its slot, also when a reply freed it later.
     const send = () => {
-      if (this.socket !== socket || socket.readyState !== WebSocket.OPEN)
-        return;
+      if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
       try {
         if (!this.browserMaySend(method)) throw browserDeviceError();
         if (maySend && !maySend()) throw staleContinuation();
@@ -8003,16 +6460,13 @@ export class AcpmuxDirectClient {
         this.pending.delete(id);
         if (request?.timer) clearTimeout(request.timer);
         this.budget.settled(id);
-        request?.reject(
-          error instanceof Error ? error : new Error(String(error)),
-        );
+        request?.reject(error instanceof Error ? error : new Error(String(error)));
       }
     };
     const result = this.expectReply(
       id,
       method,
-      deadline ??
-        (this.chatOpenMethod(method) ? CHAT_OPEN_PROGRESS_MS : undefined),
+      deadline ?? (this.chatOpenMethod(method) ? CHAT_OPEN_PROGRESS_MS : undefined),
       waitsForSlot(method, params) ? send : undefined,
     );
     this.budget.admit(id, method, send, params);
@@ -8021,10 +6475,7 @@ export class AcpmuxDirectClient {
     return result.catch((error: unknown) => {
       const key = unknownParamRefused(error, params);
       if (key === undefined) throw error;
-      this.wire.lifecycle(
-        "relay refused an unknown param, sent again without it",
-        { method, key },
-      );
+      this.wire.lifecycle("relay refused an unknown param, sent again without it", { method, key });
       return this.request(method, withoutParam(params, key), deadline, maySend);
     });
   }
@@ -8040,12 +6491,7 @@ export class AcpmuxDirectClient {
 
   /// `send` puts the request on the wire again after a busy refusal; without one (a request the
   /// native host sends, or any but a read) a busy refusal fails it like any other.
-  private expectReply(
-    id: number | string,
-    method: string,
-    deadline?: number,
-    send?: () => void,
-  ): Promise<any> {
+  private expectReply(id: number | string, method: string, deadline?: number, send?: () => void): Promise<any> {
     return new Promise((resolve, reject) => {
       // `deadline` is a progress threshold, not a wall-clock failure. An open socket with a live
       // daemon keeps the request pending; the pane says it is waiting and the eventual reply wins.
@@ -8093,12 +6539,10 @@ export class AcpmuxDirectClient {
     if (this.waitingRequests === 0) {
       this.daemonWaitingSince = undefined;
       this.daemonProbe = undefined;
-      if (this.daemonLivenessTimer !== undefined)
-        clearTimeout(this.daemonLivenessTimer);
+      if (this.daemonLivenessTimer !== undefined) clearTimeout(this.daemonLivenessTimer);
       this.daemonLivenessTimer = undefined;
     }
-    if (wasWaiting && this.daemonWaitingSince === undefined)
-      this.emit("daemon resumed");
+    if (wasWaiting && this.daemonWaitingSince === undefined) this.emit("daemon resumed");
     // The request check's timer is due from the oldest sent request: timed again from the ones
     // left, so a page whose requests all came back wakes for none (idle wakeups after a switch).
     if (!this.requestCheck && this.requestCheckTimer !== undefined) {
@@ -8137,8 +6581,7 @@ export class AcpmuxDirectClient {
   /// proof if later.
   private daemonProbeFrom(): number {
     let oldest = Date.now();
-    for (const entry of this.pending.values())
-      if (entry.waiting && entry.since < oldest) oldest = entry.since;
+    for (const entry of this.pending.values()) if (entry.waiting && entry.since < oldest) oldest = entry.since;
     return Math.max(oldest, this.daemonProvedAt);
   }
 
@@ -8154,12 +6597,7 @@ export class AcpmuxDirectClient {
 
   private checkDaemonLiveness(): void {
     const socket = this.socket;
-    if (
-      this.closed ||
-      this.waitingRequests === 0 ||
-      !socket ||
-      socket.readyState !== WebSocket.OPEN
-    ) {
+    if (this.closed || this.waitingRequests === 0 || !socket || socket.readyState !== WebSocket.OPEN) {
       this.daemonProbe = undefined;
       return;
     }
@@ -8167,10 +6605,7 @@ export class AcpmuxDirectClient {
     const probe = this.daemonProbe;
     if (this.daemonUnprobed()) {
       // The older bound: no frame at all for two minutes while a request waits.
-      if (
-        now - this.daemonLastFrameAt >=
-        AcpmuxDirectClient.DAEMON_LIVENESS_GRACE_MS
-      ) {
+      if (now - this.daemonLastFrameAt >= AcpmuxDirectClient.DAEMON_LIVENESS_GRACE_MS) {
         return this.daemonGone(socket, now);
       }
     } else if (probe && this.daemonFrameAt > probe.at) {
@@ -8185,12 +6620,8 @@ export class AcpmuxDirectClient {
       if (wasWaiting) this.emit("daemon resumed");
     } else if (probe) {
       // The socket stayed open but nothing behind it answered, not even the probe.
-      if (now - probe.at >= AcpmuxDirectClient.DAEMON_PROBE_ANSWER_MS)
-        return this.daemonGone(socket, now);
-    } else if (
-      now - this.daemonProbeFrom() >=
-      AcpmuxDirectClient.DAEMON_PROBE_AFTER_MS
-    ) {
+      if (now - probe.at >= AcpmuxDirectClient.DAEMON_PROBE_ANSWER_MS) return this.daemonGone(socket, now);
+    } else if (now - this.daemonProbeFrom() >= AcpmuxDirectClient.DAEMON_PROBE_AFTER_MS) {
       this.probeDaemon(socket);
     }
     this.armDaemonLiveness();
@@ -8201,9 +6632,7 @@ export class AcpmuxDirectClient {
   /// peer is gone may report its close only much later.
   private daemonGone(socket: WebSocket, now: number): void {
     this.daemonProbe = undefined;
-    this.wire.lifecycle("liveness timeout", {
-      quietForMs: now - this.daemonLastFrameAt,
-    });
+    this.wire.lifecycle("liveness timeout", { quietForMs: now - this.daemonLastFrameAt });
     this.connectionEnded(socket, "liveness");
     try {
       socket.close();
@@ -8219,29 +6648,24 @@ export class AcpmuxDirectClient {
   /// other host error (`data.origin: "native"`, such as an unavailable daemon) leaves the probe
   /// out, and its deadline gives the socket up.
   private probeAnswered(message: Reply): void {
-    const data = message.error?.data as
-      { code?: unknown; origin?: unknown } | undefined;
+    const data = message.error?.data as { code?: unknown; origin?: unknown } | undefined;
     const refused = probeRefusals.has(String(data?.code));
     if (message.error && !refused && data?.origin === "native") return;
     this.daemonProbe = undefined;
     const wasWaiting = this.daemonWaitingSince !== undefined;
     if (refused) {
       this.daemonProbeRefused = true;
-      this.wire.lifecycle("liveness probe refused", {
-        code: String(data?.code),
-      });
+      this.wire.lifecycle("liveness probe refused", { code: String(data?.code) });
       // No probe on this wire: the older bound, and the line, as before.
       if (this.waitingRequests > 0) this.daemonWaitingSince ??= Date.now();
     } else {
       this.daemonProvedAt = Date.now();
       this.daemonWaitingSince = undefined;
     }
-    if (this.daemonLivenessTimer !== undefined)
-      clearTimeout(this.daemonLivenessTimer);
+    if (this.daemonLivenessTimer !== undefined) clearTimeout(this.daemonLivenessTimer);
     this.daemonLivenessTimer = undefined;
     if (this.waitingRequests > 0) this.armDaemonLiveness();
-    if (wasWaiting && this.daemonWaitingSince === undefined)
-      this.emit("daemon resumed");
+    if (wasWaiting && this.daemonWaitingSince === undefined) this.emit("daemon resumed");
   }
 
   /// Whether the daemon is to account for `entry` (`checkRequests`): sent, and not one the app's
@@ -8255,8 +6679,7 @@ export class AcpmuxDirectClient {
     this.requestCheckedAt = 0;
     this.requestCheckOff = false;
     this.requestStrikes.clear();
-    if (this.requestCheckTimer !== undefined)
-      clearTimeout(this.requestCheckTimer);
+    if (this.requestCheckTimer !== undefined) clearTimeout(this.requestCheckTimer);
     this.requestCheckTimer = undefined;
   }
 
@@ -8264,28 +6687,17 @@ export class AcpmuxDirectClient {
   /// answer), or, with a question out, `DAEMON_PROBE_ANSWER_MS` after the daemon's last sign.
   /// `settling`: a request whose reply just came, not yet out of `pending`.
   private armRequestCheck(settling?: number | string): void {
-    if (
-      this.requestCheckTimer !== undefined ||
-      this.requestCheckOff ||
-      this.closed ||
-      this.daemonUnprobed()
-    )
-      return;
+    if (this.requestCheckTimer !== undefined || this.requestCheckOff || this.closed || this.daemonUnprobed()) return;
     let due: number;
     if (this.requestCheck) {
-      due =
-        Math.max(this.requestCheck.at, this.daemonFrameAt) +
-        AcpmuxDirectClient.DAEMON_PROBE_ANSWER_MS;
+      due = Math.max(this.requestCheck.at, this.daemonFrameAt) + AcpmuxDirectClient.DAEMON_PROBE_ANSWER_MS;
     } else {
       let oldest = Number.POSITIVE_INFINITY;
       for (const [id, entry] of this.pending) {
-        if (id !== settling && this.checkable(entry) && entry.sentAt! < oldest)
-          oldest = entry.sentAt!;
+        if (id !== settling && this.checkable(entry) && entry.sentAt! < oldest) oldest = entry.sentAt!;
       }
       if (oldest === Number.POSITIVE_INFINITY) return;
-      due =
-        Math.max(oldest, this.requestCheckedAt) +
-        AcpmuxDirectClient.REQUEST_CHECK_MS;
+      due = Math.max(oldest, this.requestCheckedAt) + AcpmuxDirectClient.REQUEST_CHECK_MS;
     }
     this.requestCheckTimer = setTimeout(
       () => {
@@ -8303,20 +6715,11 @@ export class AcpmuxDirectClient {
   /// `DAEMON_PROBE_ANSWER_MS` gives the socket up like an unanswered probe.
   private checkRequests(): void {
     const socket = this.socket;
-    if (
-      this.closed ||
-      this.requestCheckOff ||
-      !socket ||
-      socket.readyState !== WebSocket.OPEN
-    )
-      return;
+    if (this.closed || this.requestCheckOff || !socket || socket.readyState !== WebSocket.OPEN) return;
     const now = Date.now();
     const out = this.requestCheck;
     if (out) {
-      if (
-        now - Math.max(out.at, this.daemonFrameAt) >=
-        AcpmuxDirectClient.DAEMON_PROBE_ANSWER_MS
-      ) {
+      if (now - Math.max(out.at, this.daemonFrameAt) >= AcpmuxDirectClient.DAEMON_PROBE_ANSWER_MS) {
         this.requestCheck = undefined;
         return this.daemonGone(socket, now);
       }
@@ -8324,14 +6727,9 @@ export class AcpmuxDirectClient {
     }
     const asked = new Set<number | string>();
     for (const [id, entry] of this.pending) {
-      if (
-        this.checkable(entry) &&
-        now - entry.sentAt! >= AcpmuxDirectClient.REQUEST_CHECK_MS
-      )
-        asked.add(id);
+      if (this.checkable(entry) && now - entry.sentAt! >= AcpmuxDirectClient.REQUEST_CHECK_MS) asked.add(id);
     }
-    for (const id of this.requestStrikes.keys())
-      if (!this.pending.has(id)) this.requestStrikes.delete(id);
+    for (const id of this.requestStrikes.keys()) if (!this.pending.has(id)) this.requestStrikes.delete(id);
     if (asked.size === 0 || !this.browserMaySend()) {
       this.requestCheckedAt = now;
       return this.armRequestCheck();
@@ -8356,30 +6754,19 @@ export class AcpmuxDirectClient {
   private requestStateAnswered(message: Reply): void {
     const check = this.requestCheck;
     this.requestCheck = undefined;
-    if (this.requestCheckTimer !== undefined)
-      clearTimeout(this.requestCheckTimer);
+    if (this.requestCheckTimer !== undefined) clearTimeout(this.requestCheckTimer);
     this.requestCheckTimer = undefined;
     if (!check) return;
     this.requestCheckedAt = Date.now();
-    const result = message.result as
-      { running?: unknown; answered?: unknown; relayed?: unknown } | undefined;
-    if (
-      message.error ||
-      !result ||
-      !Array.isArray(result.running) ||
-      !Array.isArray(result.answered)
-    ) {
+    const result = message.result as { running?: unknown; answered?: unknown; relayed?: unknown } | undefined;
+    if (message.error || !result || !Array.isArray(result.running) || !Array.isArray(result.answered)) {
       this.requestCheckOff = true;
-      this.wire.lifecycle("request check off", {
-        code: String((message.error?.data as { code?: unknown })?.code),
-      });
+      this.wire.lifecycle("request check off", { code: String((message.error?.data as { code?: unknown })?.code) });
       return;
     }
     const running = new Set(result.running);
     const answered = new Set(result.answered);
-    const relayed = Array.isArray(result.relayed)
-      ? new Set(result.relayed)
-      : undefined;
+    const relayed = Array.isArray(result.relayed) ? new Set(result.relayed) : undefined;
     const lost: { id: number | string; method: string }[] = [];
     for (const id of check.asked) {
       const entry = this.pending.get(id);
@@ -8401,9 +6788,7 @@ export class AcpmuxDirectClient {
     const socket = this.socket;
     if (lost.length > 0 && socket) {
       this.wire.lifecycle("request lost", {
-        requests: lost
-          .map((request) => `${request.method}#${request.id}`)
-          .join(","),
+        requests: lost.map((request) => `${request.method}#${request.id}`).join(","),
       });
       this.connectionEnded(socket, "request lost");
       try {
@@ -8446,11 +6831,9 @@ export class AcpmuxDirectClient {
     hasMore: boolean,
   ): Promise<EventRecord | undefined> {
     const first = events[0];
-    if (!hasMore || !first || first.seq <= 1 || startsTurn(first))
-      return undefined;
+    if (!hasMore || !first || first.seq <= 1 || startsTurn(first)) return undefined;
     const known = this.turnOpener;
-    if (known && known.sessionId === sessionId && known.seq < first.seq)
-      return known;
+    if (known && known.sessionId === sessionId && known.seq < first.seq) return known;
     try {
       const result = await this.typed("_acpmux/events", {
         sessionId,
@@ -8461,9 +6844,7 @@ export class AcpmuxDirectClient {
       });
       const prompts = records(result?.events);
       const opener = [...prompts].reverse().find(startsTurn);
-      return opener
-        ? { ...opener, sessionId: opener.sessionId ?? sessionId }
-        : undefined;
+      return opener ? { ...opener, sessionId: opener.sessionId ?? sessionId } : undefined;
     } catch {
       return undefined;
     }
@@ -8483,9 +6864,7 @@ export class AcpmuxDirectClient {
     const capabilities = guess ? guess.capabilities : this.capabilities;
     const visible = pageShown();
     const attending = readerHere();
-    const hold = this.chatRows.holds(sessionId)
-      ? holdAttach(sessionId, visible, undefined, attending)
-      : undefined;
+    const hold = this.chatRows.holds(sessionId) ? holdAttach(sessionId, visible, undefined, attending) : undefined;
     // `forward: false` drops `afterSeq` (an `undefined` argument would take the default back).
     const plainAsk = (settled: boolean, forward = true) =>
       this.typed(
@@ -8519,10 +6898,7 @@ export class AcpmuxDirectClient {
     const attaching = hold
       ? this.typed("_acpmux/attach", hold).catch((error: unknown) => {
           if (!holdAttachRefused(error)) throw error;
-          console.warn(
-            "agent pane: the host refused the row store's hold; the chat opens on v1",
-            error,
-          );
+          console.warn("agent pane: the host refused the row store's hold; the chat opens on v1", error);
           this.chatRows.holdRefused(sessionId);
           sent.hold = false;
           return plain();
@@ -8530,10 +6906,7 @@ export class AcpmuxDirectClient {
       : afterSeq !== undefined
         ? plainAsk(false).catch((error: unknown) => {
             if (!forwardAttachRefused(error)) throw error;
-            this.wire.lifecycle(
-              "forward attach refused, asked the newest page",
-              { sessionId, afterSeq },
-            );
+            this.wire.lifecycle("forward attach refused, asked the newest page", { sessionId, afterSeq });
             return plainAsk(false, false);
           })
         : plain();
@@ -8546,10 +6919,7 @@ export class AcpmuxDirectClient {
     this.attaching = attaching.then(
       () => {
         settled();
-        if (
-          generation === this.selectionGeneration &&
-          this.selectedSessionId === sessionId
-        )
+        if (generation === this.selectionGeneration && this.selectedSessionId === sessionId)
           this.shownToAcpmux = { sessionId, visible, attending };
       },
       () => settled(),
@@ -8563,11 +6933,7 @@ export class AcpmuxDirectClient {
   /// store. Its reads start at once, as a plain one's do. `hold` is set before `attaching` settles,
   /// so whoever reads it after awaiting the attach sees it. One the open dropped while the switch
   /// was out, for a chat no longer shown, sends no attach at all.
-  private sendAttachAfterSwitch(
-    sessionId: string,
-    generation: number,
-    guess?: HandshakeGuess,
-  ): SentAttach {
+  private sendAttachAfterSwitch(sessionId: string, generation: number, guess?: HandshakeGuess): SentAttach {
     // Asked with `initialize`, the reads wait for its answer (they read what it says: `open`).
     const sent: SentAttach = {
       attaching: Promise.resolve(),
@@ -8577,20 +6943,12 @@ export class AcpmuxDirectClient {
       .choose(sessionId, guess ? guess.capabilities : this.capabilities)
       .catch(() => false)
       .then(() => {
-        const shown =
-          generation === this.selectionGeneration &&
-          this.selectedSessionId === sessionId;
+        const shown = generation === this.selectionGeneration && this.selectedSessionId === sessionId;
         if ((sent.dropped && !shown) || sent.missed) {
           sent.unsent = true;
           return undefined;
         }
-        const out = this.sendAttach(
-          sessionId,
-          generation,
-          false,
-          undefined,
-          guess,
-        );
+        const out = this.sendAttach(sessionId, generation, false, undefined, guess);
         sent.hold = out.hold;
         sent.switched = true;
         // A refused hold that fell to v1 clears `out.hold` before its attach settles.
@@ -8640,11 +6998,8 @@ export class AcpmuxDirectClient {
       this.peerCopy?.sessionId === sessionId
     )
       return undefined;
-    const known =
-      this.sessions.find((session) => session.sessionId === sessionId) ??
-      keptTail(sessionId)?.summary;
-    if (typeof (known as { peer?: unknown } | undefined)?.peer === "string")
-      return undefined;
+    const known = this.sessions.find((session) => session.sessionId === sessionId) ?? keptTail(sessionId)?.summary;
+    if (typeof (known as { peer?: unknown } | undefined)?.peer === "string") return undefined;
     const generation = this.selectionGeneration;
     const watch: AttachWatch = { sessionId, seen: new Map() };
     this.attachWatch = watch;
@@ -8676,10 +7031,7 @@ export class AcpmuxDirectClient {
     if (this.hasConnected) return this.localOrigin;
     if (this.host.transport !== "acpmux-websocket") return true;
     try {
-      const host = new URL(this.host.endpoint ?? "").hostname.replace(
-        /^\[|\]$/g,
-        "",
-      );
+      const host = new URL(this.host.endpoint ?? "").hostname.replace(/^\[|\]$/g, "");
       return host === "localhost" || host === "::1" || host.startsWith("127.");
     } catch {
       return false;
@@ -8692,11 +7044,7 @@ export class AcpmuxDirectClient {
   /// whose switch has not answered yet is a miss too: what goes out next is unknown.
   private guessHeld(early: EarlyAttach, guess: HandshakeGuess): boolean {
     if (this.localOrigin !== guess.local) return false;
-    if (
-      this.chatRows.asks(guess.capabilities) ===
-      this.chatRows.asks(this.capabilities)
-    )
-      return true;
+    if (this.chatRows.asks(guess.capabilities) === this.chatRows.asks(this.capabilities)) return true;
     const held = early.sent.switched === true && !early.sent.hold;
     // A hold sent to a daemon without one: the chat leaves the store, so the next attach is plain.
     if (!held) this.chatRows.close();
@@ -8720,9 +7068,7 @@ export class AcpmuxDirectClient {
   /// over with that attach. `final`: the open ended, so nothing waits for them.
   private dropEarly(early: EarlyAttach, final = false): void {
     if (this.attachWatch === early.watch) this.attachWatch = undefined;
-    const shown =
-      early.sessionId === this.selectedSessionId &&
-      early.generation === this.selectionGeneration;
+    const shown = early.sessionId === this.selectedSessionId && early.generation === this.selectionGeneration;
     if (!shown) early.sent.dropped = true;
     if (final || !shown) {
       if (this.earlyAttach === early) this.earlyAttach = undefined;
@@ -8733,15 +7079,8 @@ export class AcpmuxDirectClient {
       // run before it and leave its subscription behind. Not if the chat was chosen again meanwhile.
       const detach = () => {
         // An attach never sent (`sendAttachAfterSwitch`) has nothing to detach.
-        if (
-          early.sessionId === this.selectedSessionId ||
-          this.closed ||
-          early.sent.unsent
-        )
-          return;
-        void this.typed("_acpmux/detach", { sessionId: early.sessionId }).catch(
-          () => undefined,
-        );
+        if (early.sessionId === this.selectedSessionId || this.closed || early.sent.unsent) return;
+        void this.typed("_acpmux/detach", { sessionId: early.sessionId }).catch(() => undefined);
       };
       void early.sent.attaching.then(detach, () => undefined);
       return;
@@ -8769,25 +7108,13 @@ export class AcpmuxDirectClient {
     forward?: ForwardAttach,
   ): Promise<EventRecord[]> {
     // A selection that moved on attaches nothing, and never takes the watch of the attach out.
-    if (
-      this.selectedSessionId !== sessionId ||
-      generation !== this.selectionGeneration
-    )
-      return [];
+    if (this.selectedSessionId !== sessionId || generation !== this.selectionGeneration) return [];
     // The attach asked with the list watched the row from its ask (`askEarly`).
     const watch: AttachWatch = early?.watch ?? { sessionId, seen: new Map() };
     this.attachWatch = watch;
     const token = this.copyAttaches;
     try {
-      return await this.attachWatched(
-        watch,
-        sessionId,
-        generation,
-        keptThrough,
-        tries,
-        early,
-        forward,
-      );
+      return await this.attachWatched(watch, sessionId, generation, keptThrough, tries, early, forward);
     } catch (error) {
       // Failed after the row named another session or machine: what came live meanwhile may be
       // that one's, so nothing drawn stays as this chat's. The failure's handling reads the Mac's
@@ -8814,29 +7141,20 @@ export class AcpmuxDirectClient {
     early?: EarlyAttach,
     forward?: ForwardAttach,
   ): Promise<EventRecord[]> {
-    if (
-      generation !== this.selectionGeneration ||
-      this.selectedSessionId !== sessionId
-    )
-      return [];
+    if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return [];
     // An attach of the chat that started after this one (`copyAttaches`: a reconnect's, a
     // recovery's) decides: this one's reply then changes nothing, on success as on failure.
     const token = this.copyAttaches;
     const current = () =>
-      generation === this.selectionGeneration &&
-      this.selectedSessionId === sessionId &&
-      token === this.copyAttaches;
+      generation === this.selectionGeneration && this.selectedSessionId === sessionId && token === this.copyAttaches;
     // Rows drawn before it (a kept tail, the Mac's copy): what comes live from their draw
     // (`drawKeptTail`) until this attach answers is held until it says whether they are this
     // session's.
-    if (keptThrough > 0 || this.peerCopy?.sessionId === sessionId)
-      this.copyLive ??= new Map();
+    if (keptThrough > 0 || this.peerCopy?.sessionId === sessionId) this.copyLive ??= new Map();
     // The machine the row names when the attach is asked: a reply that comes after the session
     // moved to another is that machine's journal, not the one the row names now.
     // The session it names too: a row that changed while the attach was out may name another.
-    const askedRow = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
+    const askedRow = this.sessions.find((session) => session.sessionId === sessionId);
     const askedOf = askedRow?.peer;
     const askedGen = askedRow?.createdAt;
     // An attach asked with the list went out before the row was read: it is held to the row as the
@@ -8845,14 +7163,7 @@ export class AcpmuxDirectClient {
     // A chat on another machine reads its asks and handoff once its attach answers, as before:
     // its machine may be down, and the Mac's copy shown then has none to read.
     // A retry (`again`, a recreated session) asks the newest page: it is called without `forward`.
-    const sent =
-      early?.sent ??
-      this.sendAttach(
-        sessionId,
-        generation,
-        typeof askedOf !== "string",
-        forward?.afterSeq,
-      );
+    const sent = early?.sent ?? this.sendAttach(sessionId, generation, typeof askedOf !== "string", forward?.afterSeq);
     // What came live of the chat since the attach asked with the list applies now, once its rows
     // are drawn and held (`copyLive`). One the open dropped: this attach's page holds what it
     // streamed, so none of it applies (`dropEarly`), and what comes from here on does.
@@ -8865,8 +7176,7 @@ export class AcpmuxDirectClient {
     acpmuxPerf.markLaunch("attachAnswered");
     // A switch drew the chat's kept tail: its frame paints before the reply's page renders, which
     // a local daemon's reply would otherwise beat. What came live meanwhile is held (`copyLive`).
-    if (keptThrough > 0)
-      await new Promise<void>((resolve) => afterNextPaint(resolve));
+    if (keptThrough > 0) await new Promise<void>((resolve) => afterNextPaint(resolve));
     this.syncView();
     if (!current()) return [];
     // The row changed while the attach was out to name another session than the reply's (another
@@ -8874,24 +7184,18 @@ export class AcpmuxDirectClient {
     // now, so that one is attached instead. A row that did not change meanwhile only lags what the
     // machine answered. Every reply is held to the row as it answers, a retry's too; a row that
     // keeps changing fails the open.
-    const rowNow = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
+    const rowNow = this.sessions.find((session) => session.sessionId === sessionId);
     const listedNow = rowNow?.createdAt;
     const replyOf = result?.session?.createdAt;
     const recreated =
-      typeof listedNow === "number" &&
-      listedNow !== askedGen &&
-      typeof replyOf === "number" &&
-      replyOf !== listedNow;
+      typeof listedNow === "number" && listedNow !== askedGen && typeof replyOf === "number" && replyOf !== listedNow;
     // The row named another session or machine than the one asked of at some point since the ask
     // (A then B, or A, B, A again), or than the reply's: live records of that one may be among
     // those drawn or held, so nothing drawn is kept, and the session listed now is attached.
     const strayed = () => strayedFrom(watch, replyOf);
     const again = () => {
       // l10n-allow: an attach's internal retry bound; the pane says its own open failure.
-      if (tries >= ATTACH_TRIES)
-        throw new Error("the session changed while it was opened");
+      if (tries >= ATTACH_TRIES) throw new Error("the session changed while it was opened");
       // The frame drawn stays until the retry's page is in, as for a switch: no empty pane between.
       // A retry that fails keeps it until its caller draws what comes instead (the Mac's copy, the
       // failure), not the emptied state in between.
@@ -8915,17 +7219,14 @@ export class AcpmuxDirectClient {
     // (applied above, `takeEarly`) may be that other session's, so none of them stays.
     if (
       early &&
-      ((typeof askedGen === "number" &&
-        typeof replyOf === "number" &&
-        replyOf !== askedGen) ||
+      ((typeof askedGen === "number" && typeof replyOf === "number" && replyOf !== askedGen) ||
         recreated ||
         rowNow?.peer !== askedOf)
     )
       return again();
     if (recreated || rowNow?.peer !== askedOf) {
       // l10n-allow: an attach's internal retry bound; the pane says its own open failure.
-      if (tries >= ATTACH_TRIES)
-        throw new Error("the session changed while it was opened");
+      if (tries >= ATTACH_TRIES) throw new Error("the session changed while it was opened");
       return this.attach(sessionId, generation, keptThrough, tries + 1);
     }
     this.presence.attached(sessionId, result);
@@ -8933,24 +7234,21 @@ export class AcpmuxDirectClient {
     // the session, its newest seq and presence of the reply. None of v1's page fold runs for it.
     if (sent.hold) {
       this.summary = attachedDetail(result);
-      if (this.startupAdmission?.sessionId === sessionId)
-        this.startupAdmission = undefined;
+      if (this.startupAdmission?.sessionId === sessionId) this.startupAdmission = undefined;
       this.lastSeq =
         this.configSeq =
         this.limitsSeq =
         this.usageLimitsSeq =
         this.goalSeq =
           Number(result?.lastSeq) || 0;
-      this.commands =
-        commandsFromUpdate(this.summary.availableCommands) ?? this.commands;
+      this.commands = commandsFromUpdate(this.summary.availableCommands) ?? this.commands;
       this.attachedGeneration = generation;
       this.takeCursor(sessionId, result);
       if (!sent.reads) this.startAttachReads(sessionId);
       return [];
     }
     const page = records(result?.events);
-    const oldest =
-      page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
+    const oldest = page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
     // A forward page continues the rows held only when the machine read it as one, of the same
     // session, with its log still past them. A session recreated meanwhile (another `createdAt` than
     // the rows') or a log that lost records the rows hold (`lastSeq` below the cursor) is attached
@@ -8962,45 +7260,26 @@ export class AcpmuxDirectClient {
     // forward page may start after `afterSeq + 1`: records of kinds the attach did not ask are left
     // out of it (a remote chat's queue records).
     if (forward) {
-      const lastSeq =
-        typeof result?.lastSeq === "number" ? result.lastSeq : undefined;
+      const lastSeq = typeof result?.lastSeq === "number" ? result.lastSeq : undefined;
       const replyOf = result?.session?.createdAt;
-      if (
-        replyOf !== this.rowsGeneration ||
-        (lastSeq !== undefined && lastSeq < forward.afterSeq)
-      ) {
-        this.wire.lifecycle("forward attach fell back", {
-          sessionId,
-          afterSeq: forward.afterSeq,
-          lastSeq,
-        });
+      if (replyOf !== this.rowsGeneration || (lastSeq !== undefined && lastSeq < forward.afterSeq)) {
+        this.wire.lifecycle("forward attach fell back", { sessionId, afterSeq: forward.afterSeq, lastSeq });
         return this.attach(sessionId, generation, keptThrough, tries);
       }
       // A forward page that leaves more than one read (`BRIDGE_MAX_SEQS`) to the log's end, or an end
       // it does not say, is not laid: it would draw the hole's oldest stretch under the rows held, the
       // newest turn not yet in sight, while the rest is read. The newest page is attached instead,
       // and the hole to it is read after the open and drawn once (`open`).
-      if (
-        result?.hasMore === true &&
-        (lastSeq === undefined || lastSeq > forward.afterSeq + BRIDGE_MAX_SEQS)
-      ) {
-        this.wire.lifecycle("forward attach too wide", {
-          sessionId,
-          afterSeq: forward.afterSeq,
-          lastSeq,
-        });
+      if (result?.hasMore === true && (lastSeq === undefined || lastSeq > forward.afterSeq + BRIDGE_MAX_SEQS)) {
+        this.wire.lifecycle("forward attach too wide", { sessionId, afterSeq: forward.afterSeq, lastSeq });
         return this.attach(sessionId, generation, keptThrough, tries);
       }
-      const newest =
-        page.length > 0 ? Math.max(...page.map((event) => event.seq)) : 0;
+      const newest = page.length > 0 ? Math.max(...page.map((event) => event.seq)) : 0;
       if (
         page.some((event) => event.seq <= forward!.afterSeq) ||
         (result?.hasMore === true && lastSeq !== undefined && newest >= lastSeq)
       ) {
-        this.wire.lifecycle("forward attach answered the newest page", {
-          sessionId,
-          afterSeq: forward.afterSeq,
-        });
+        this.wire.lifecycle("forward attach answered the newest page", { sessionId, afterSeq: forward.afterSeq });
         forward = undefined;
       } else {
         forward.laid = true;
@@ -9019,8 +7298,7 @@ export class AcpmuxDirectClient {
     // session's. A peer chat's rows that do not say their session are not taken for it either. A
     // machine back on an older log (its `lastSeq` below the rows', same `createdAt`) is the same:
     // the newer rows are no longer its history.
-    const copy =
-      this.peerCopy?.sessionId === sessionId ? this.peerCopy : undefined;
+    const copy = this.peerCopy?.sessionId === sessionId ? this.peerCopy : undefined;
     const held = [...(this.copyLive?.values() ?? [])];
     this.copyLive = undefined;
     // How far the machine's log went when it read the page (`pageThrough`, acpmux 5/8 and later);
@@ -9041,30 +7319,21 @@ export class AcpmuxDirectClient {
     // out) is not this machine's journal either.
     // Rows not proven of the machine the row names are another journal as well: for a peer chat a
     // tail of another machine or of none known, for a chat on this Mac a tail of a machine.
-    const otherMachine =
-      (peerChat || this.rowsPeer !== undefined) && this.rowsPeer !== row?.peer;
+    const otherMachine = (peerChat || this.rowsPeer !== undefined) && this.rowsPeer !== row?.peer;
     // A fork's rows taken from the chat it forked (forkTail.ts) are its history only where the
     // page holds the same records: a fork that copied the history renumbered it.
     const forkThrough = copy ? undefined : this.drawnForkThrough;
     this.drawnForkThrough = undefined;
-    const forkStray =
-      forkThrough !== undefined &&
-      !sameForkHistory(page, this.events, forkThrough);
+    const forkStray = forkThrough !== undefined && !sameForkHistory(page, this.events, forkThrough);
     const otherSession =
       drawnThrough > 0 &&
       (forkStray ||
         (copy !== undefined ? copy.peer !== row?.peer : otherMachine) ||
         (!carriedRows && (peerChat || copy !== undefined)
           ? !sameGeneration(drawnOf, createdAt)
-          : typeof drawnOf === "number" &&
-            typeof createdAt === "number" &&
-            drawnOf !== createdAt));
+          : typeof drawnOf === "number" && typeof createdAt === "number" && drawnOf !== createdAt));
     const replaced =
-      otherSession ||
-      (drawnThrough > 0 &&
-        peerChat &&
-        hostLast !== undefined &&
-        hostLast < drawnThrough);
+      otherSession || (drawnThrough > 0 && peerChat && hostLast !== undefined && hostLast < drawnThrough);
     this.drawnGeneration = undefined;
     // Rows of another session: everything of it goes, its queue and unsent prompts too, as for a
     // switch; the live records held for this attach are the new session's and stay.
@@ -9078,8 +7347,7 @@ export class AcpmuxDirectClient {
       this.firstSeq = this.events[0]?.seq;
     }
     if (replaced || (keptThrough > 0 && oldest > keptThrough + 1)) {
-      if (!replaced)
-        this.events = this.events.filter((event) => event.seq >= oldest);
+      if (!replaced) this.events = this.events.filter((event) => event.seq >= oldest);
       this.turnOpener = undefined;
       this.splits.clear();
       this.historyExhausted = false;
@@ -9103,8 +7371,7 @@ export class AcpmuxDirectClient {
     // A forward page (`ForwardAttach`) is newer than the rows held, so where their usage is whole
     // from stands; any hole past the page is open()'s read.
     if (!forward) {
-      const usageFrom =
-        result?.hasMore === true && page.length > 0 ? oldest : 0;
+      const usageFrom = result?.hasMore === true && page.length > 0 ? oldest : 0;
       this.usageFromSeq = Math.min(this.usageFromSeq, usageFrom);
     }
     const detail = attachedDetail(result);
@@ -9129,12 +7396,8 @@ export class AcpmuxDirectClient {
         ? result.lastSeq
         : undefined;
     this.summary = detail;
-    if (this.startupAdmission?.sessionId === sessionId)
-      this.startupAdmission = undefined;
-    this.configSeq =
-      Array.isArray(detail.configOptions) && typeof result?.lastSeq === "number"
-        ? result.lastSeq
-        : 0;
+    if (this.startupAdmission?.sessionId === sessionId) this.startupAdmission = undefined;
+    this.configSeq = Array.isArray(detail.configOptions) && typeof result?.lastSeq === "number" ? result.lastSeq : 0;
     this.limitsSeq = typeof result?.lastSeq === "number" ? result.lastSeq : 0;
     this.usageLimitsSeq = this.limitsSeq;
     this.limitsVersion += 1;
@@ -9153,12 +7416,7 @@ export class AcpmuxDirectClient {
     // the one acpmux names with the page (the turn the page starts inside) is not it.
     const served = forward
       ? (this.turnOpener ?? null)
-      : servedTurnOpener(
-          result,
-          page,
-          mergeEventRecords(page, this.events),
-          sessionId,
-        );
+      : servedTurnOpener(result, page, mergeEventRecords(page, this.events), sessionId);
     if (served === undefined) {
       const opener = await this.fetchTurnOpener(
         sessionId,
@@ -9167,18 +7425,12 @@ export class AcpmuxDirectClient {
       );
       if (!current()) return [];
       // The row moved on while the read was out: what this attach staged is not the chat's.
-      if (
-        strayed() ||
-        this.sessions.find((session) => session.sessionId === sessionId)
-          ?.peer !== askedOf
-      )
+      if (strayed() || this.sessions.find((session) => session.sessionId === sessionId)?.peer !== askedOf)
         return again();
       this.turnOpener = opener;
     } else this.turnOpener = served ?? undefined;
     if (readCommandsThrough !== undefined)
-      void this.fetchCommands(sessionId, generation, readCommandsThrough).catch(
-        () => {},
-      );
+      void this.fetchCommands(sessionId, generation, readCommandsThrough).catch(() => {});
     const view = settledView(result);
     this.settled = view ? { ...view, sessionId, generation } : undefined;
     // A settled view that goes on from the rows drawn (a kept tail, a reconnect's records) is laid
@@ -9189,12 +7441,7 @@ export class AcpmuxDirectClient {
     // restart) is past them, so the page is merged under it and everything folds again instead.
     const append = replaced
       ? undefined
-      : settledAppend(
-          page,
-          drawnThrough,
-          this.events.length > 0 ? this.lastSeq : 0,
-          view,
-        );
+      : settledAppend(page, drawnThrough, this.events.length > 0 ? this.lastSeq : 0, view);
     if (append) {
       this.events = mergeEventRecords(append, this.events);
       this.sawPrompts(append);
@@ -9212,9 +7459,7 @@ export class AcpmuxDirectClient {
     const latest = watch.latestSummary;
     const latestIsNew =
       latest !== undefined &&
-      (latest.seq === undefined ||
-        typeof detail.lastSeq !== "number" ||
-        latest.seq >= detail.lastSeq);
+      (latest.seq === undefined || typeof detail.lastSeq !== "number" || latest.seq >= detail.lastSeq);
     if (latestIsNew) this.summary = { ...this.summary, ...latest.session };
     // The page's records may open a turn whose end never reached them, or miss the start of one
     // acpmux runs on: the summary read with them says (hostTurnState.ts).
@@ -9230,35 +7475,21 @@ export class AcpmuxDirectClient {
     // acpmux holds nothing older than the page: the pane offers no more history. A settled page laid
     // on drawn rows left its older records to the history reads, so those still read them.
     // A forward page's `hasMore` is of the records past it, never the older history.
-    if (
-      !forward &&
-      result?.hasMore === false &&
-      !(append && page.some((event) => event.seq < (this.firstSeq ?? 0)))
-    )
+    if (!forward && result?.hasMore === false && !(append && page.some((event) => event.seq < (this.firstSeq ?? 0))))
       this.historyExhausted = true;
     this.attachedGeneration = generation;
     this.takeCursor(sessionId, result);
-    const pageEnd =
-      page.length > 0 ? Math.max(...page.map((event) => event.seq)) : undefined;
+    const pageEnd = page.length > 0 ? Math.max(...page.map((event) => event.seq)) : undefined;
     // Attached while the host leaves the stream out (`hiddenHole`): the chat is whole through the attach's page.
     if (this.hostHidden && this.hiddenHole?.generation !== generation)
-      this.hiddenHole = {
-        sessionId,
-        generation,
-        afterSeq: hostLast ?? pageEnd ?? this.lastSeq,
-      };
+      this.hiddenHole = { sessionId, generation, afterSeq: hostLast ?? pageEnd ?? this.lastSeq };
     // A lag marker that came before this reply (`resyncAfterLag`): read what it dropped from where
     // the machine read the page, so events dropped after that read come back.
     const lagOwed = this.lagOwed;
     if (lagOwed?.sessionId === sessionId && lagOwed.generation === generation) {
       this.lagOwed = undefined;
       void this.permissions.refresh().catch(() => {});
-      this.readMissedAfterLag(
-        sessionId,
-        generation,
-        hostLast ?? pageEnd ?? this.lastSeq,
-        0,
-      );
+      this.readMissedAfterLag(sessionId, generation, hostLast ?? pageEnd ?? this.lastSeq, 0);
     }
     // The chat's records reached the page with its attach: its quiet is watched from here, while it works.
     this.chatEventAt = Date.now();
@@ -9276,20 +7507,14 @@ export class AcpmuxDirectClient {
       const groupsRead = this.permissions.read;
       const groupedIds = new Set(
         this.permissions.state.supported
-          ? this.permissions.state.groups.flatMap((group) =>
-              group.items.map((item) => item.permissionId),
-            )
+          ? this.permissions.state.groups.flatMap((group) => group.items.map((item) => item.permissionId))
           : [],
       );
       const asks: AcpmuxPermission[] = detail.pending
-        .map((item: any) =>
-          permissionFromMessage({ ...item, sessionId }, sessionId),
-        )
+        .map((item: any) => permissionFromMessage({ ...item, sessionId }, sessionId))
         .filter(
           (item: AcpmuxPermission | undefined): item is AcpmuxPermission =>
-            !!item &&
-            !groupedIds.has(item.permissionId) &&
-            (!groupsRead || !item.groupId),
+            !!item && !groupedIds.has(item.permissionId) && (!groupsRead || !item.groupId),
         );
       // acpmux lists them in no order: oldest first, by the record that asked (else by id, a
       // time-ordered UUIDv7), so the card keeps the ask the replay showed.
@@ -9297,15 +7522,10 @@ export class AcpmuxDirectClient {
       for (const event of this.events)
         if (event.kind === "permission_request" && event.msg?.permissionId)
           asked.set(String(event.msg.permissionId), event.seq);
-      const at = (ask: AcpmuxPermission) =>
-        asked.get(ask.permissionId) ?? Number.POSITIVE_INFINITY;
-      asks.sort(
-        (a, b) => at(a) - at(b) || (a.permissionId < b.permissionId ? -1 : 1),
-      );
+      const at = (ask: AcpmuxPermission) => asked.get(ask.permissionId) ?? Number.POSITIVE_INFINITY;
+      asks.sort((a, b) => at(a) - at(b) || (a.permissionId < b.permissionId ? -1 : 1));
       this.pendingPermission = asks[0];
-      this.waitingPermissions = new Map(
-        asks.slice(1).map((item) => [item.permissionId, item]),
-      );
+      this.waitingPermissions = new Map(asks.slice(1).map((item) => [item.permissionId, item]));
     }
     // Command catalogs can fill the attach page too. Read bounded transcript history while the
     // opening still holds its prior frame, rather than exposing only the separate turn opener.
@@ -9325,9 +7545,7 @@ export class AcpmuxDirectClient {
   private seedListedSummary(): void {
     const sessionId = this.selectedSessionId;
     if (!sessionId || this.summary) return;
-    const listed = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
+    const listed = this.sessions.find((session) => session.sessionId === sessionId);
     if (listed) this.summary = { ...listed };
   }
 
@@ -9335,26 +7553,15 @@ export class AcpmuxDirectClient {
   private dropGroupedAsks(): void {
     if (!this.pendingPermission && this.waitingPermissions.size === 0) return;
     const grouped = new Set(
-      this.permissions.state.groups.flatMap((group) =>
-        group.items.map((item) => item.permissionId),
-      ),
+      this.permissions.state.groups.flatMap((group) => group.items.map((item) => item.permissionId)),
     );
     if (grouped.size === 0) return;
-    const asks = [
-      this.pendingPermission,
-      ...this.waitingPermissions.values(),
-    ].filter(
+    const asks = [this.pendingPermission, ...this.waitingPermissions.values()].filter(
       (ask): ask is AcpmuxPermission => !!ask && !grouped.has(ask.permissionId),
     );
-    if (
-      asks.length ===
-      (this.pendingPermission ? 1 : 0) + this.waitingPermissions.size
-    )
-      return;
+    if (asks.length === (this.pendingPermission ? 1 : 0) + this.waitingPermissions.size) return;
     this.pendingPermission = asks[0];
-    this.waitingPermissions = new Map(
-      asks.slice(1).map((item) => [item.permissionId, item]),
-    );
+    this.waitingPermissions = new Map(asks.slice(1).map((item) => [item.permissionId, item]));
   }
 
   /// The listeners `watchSessionCommands` holds, by session.
@@ -9365,8 +7572,7 @@ export class AcpmuxDirectClient {
   /// New Tab's `/` menu reads (newtab/useSessionCommands.ts). Returns the unsubscribe.
   watchSessionCommands(sessionId: string, listener: () => void): () => void {
     let listeners = this.sessionCommandWatchers.get(sessionId);
-    if (!listeners)
-      this.sessionCommandWatchers.set(sessionId, (listeners = new Set()));
+    if (!listeners) this.sessionCommandWatchers.set(sessionId, (listeners = new Set()));
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
@@ -9389,27 +7595,16 @@ export class AcpmuxDirectClient {
   }
 
   /// The newest command list at or before `lastSeq`, unless a live update already arrived.
-  private async fetchCommands(
-    sessionId: string,
-    generation: number,
-    lastSeq: number,
-  ): Promise<void> {
+  private async fetchCommands(sessionId: string, generation: number, lastSeq: number): Promise<void> {
     const result = await this.typed("_acpmux/events", {
       sessionId,
       beforeSeq: lastSeq + 1,
       limit: 1,
       kinds: [COMMANDS_KIND],
     });
-    if (
-      generation !== this.selectionGeneration ||
-      this.selectedSessionId !== sessionId ||
-      this.commandsApplied
-    )
-      return;
+    if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId || this.commandsApplied) return;
     const event: EventRecord | undefined = records(result?.events).at(-1);
-    const commands = event
-      ? commandsFromUpdate(sessionUpdate(event))
-      : undefined;
+    const commands = event ? commandsFromUpdate(sessionUpdate(event)) : undefined;
     if (!commands) return;
     this.commands = commands;
     rememberCommands(sessionId, commands);
@@ -9424,8 +7619,7 @@ export class AcpmuxDirectClient {
   /// page never saw end, runs.
   private staleRun(summary: Record<string, any>): boolean {
     const turnId = summary.turn?.turnId;
-    if (typeof turnId === "string" && turnId)
-      return this.endedTurns.has(turnId);
+    if (typeof turnId === "string" && turnId) return this.endedTurns.has(turnId);
     return this.turnEndSeen || summary.queuePaused === true;
   }
 
@@ -9445,10 +7639,7 @@ export class AcpmuxDirectClient {
     const session = params?.session as SessionSummary | undefined;
     // A new command list of a chat a `/` menu waits on, whether or not the page is shown.
     if (params?.kind === "commands" && session?.sessionId)
-      for (const listener of this.sessionCommandWatchers.get(
-        session.sessionId,
-      ) ?? [])
-        listener();
+      for (const listener of this.sessionCommandWatchers.get(session.sessionId) ?? []) listener();
     // A hidden page does not need another chat's summary until it is shown. Avoid replacing the
     // entry, rebuilding its list projections and scheduling a renderer task for every busy chat;
     // refreshSessions() catches the list up once on return. The selected chat still updates so a
@@ -9479,22 +7670,14 @@ export class AcpmuxDirectClient {
       forgetTail(session.sessionId);
       this.forgetReadAhead(session.sessionId);
       this.sessionPages.purgedSession(session.sessionId, listSeq);
-      this.sessions = this.sessions.filter(
-        (item) => item.sessionId !== session.sessionId,
-      );
-      if (
-        session.sessionId === this.selectedSessionId &&
-        this.handoff.state.busy !== "discarding"
-      )
+      this.sessions = this.sessions.filter((item) => item.sessionId !== session.sessionId);
+      if (session.sessionId === this.selectedSessionId && this.handoff.state.busy !== "discarding")
         this.selectFallbackSession("session purged");
       else this.emit("session purged");
       return;
     }
     if (!session?.sessionId) return;
-    this.asks.session(
-      session,
-      typeof params?.kind === "string" ? params.kind : undefined,
-    );
+    this.asks.session(session, typeof params?.kind === "string" ? params.kind : undefined);
     this.sessionPages.changedSession(session, listSeq);
     // Another chat's summary sent again unchanged (a busy acpmux re-sends them) changes nothing on
     // this page: no snapshot, no read-ahead. Each one drew the whole pane, so an idle pane rebuilt its
@@ -9502,9 +7685,7 @@ export class AcpmuxDirectClient {
     // chat, the chat it is waiting to reopen and the chats it started still take every change.
     // One lookup: a change replaces its session in place, so the list keeps acpmux's order and every
     // other session keeps its object, which the pane's per-session caches key on (`sessionEntryList`).
-    const at = this.sessions.findIndex(
-      (item) => item.sessionId === session.sessionId,
-    );
+    const at = this.sessions.findIndex((item) => item.sessionId === session.sessionId);
     if (
       session.sessionId !== this.selectedSessionId &&
       session.sessionId !== this.missingSession &&
@@ -9518,18 +7699,11 @@ export class AcpmuxDirectClient {
     // `asks.session` above has seen this change: when the list before it had been asked, the new list
     // has too, and the next snapshot does not walk every listed chat's counts again (`emitNow`).
     const asked = this.askedSessions === this.sessions;
-    const twice =
-      !added &&
-      this.sessions.some(
-        (item, index) => index > at && item.sessionId === session.sessionId,
-      );
+    const twice = !added && this.sessions.some((item, index) => index > at && item.sessionId === session.sessionId);
     if (added) this.sessions = [...this.sessions, session];
     else if (twice)
       // A session listed twice (a peer's copy) becomes one row, the changed one, as a change always made it.
-      this.sessions = [
-        ...this.sessions.filter((item) => item.sessionId !== session.sessionId),
-        session,
-      ];
+      this.sessions = [...this.sessions.filter((item) => item.sessionId !== session.sessionId), session];
     else {
       const from = this.sessions;
       this.sessions = from.slice();
@@ -9541,18 +7715,14 @@ export class AcpmuxDirectClient {
       } else this.sessionsReplaced = { from, to: this.sessions, at: [at] };
     }
     if (asked) this.askedSessions = this.sessions;
-    const watch =
-      this.attachWatch?.sessionId === session.sessionId
-        ? this.attachWatch
-        : undefined;
+    const watch = this.attachWatch?.sessionId === session.sessionId ? this.attachWatch : undefined;
     watch?.seen.set(`${String(session.createdAt)} ${String(session.peer)}`, {
       createdAt: session.createdAt,
       peer: session.peer,
     });
     const rebuilt = added && this.recheckSenders([session]);
     // A chat read ahead ran on: read it again once the list settles (``readAhead`` throttles it).
-    if (this.readAheadAt.has(session.sessionId))
-      this.scheduleReadAhead(READ_AHEAD_DELAY_MS);
+    if (this.readAheadAt.has(session.sessionId)) this.scheduleReadAhead(READ_AHEAD_DELAY_MS);
     if (session.sessionId === this.selectedSessionId) {
       this.retryOwedLagRead();
       // Session changes are complete summaries. Keep the projection in sync even when an older
@@ -9575,17 +7745,8 @@ export class AcpmuxDirectClient {
       this.learnChatThread();
       // A change that doesn't carry the queue keeps the one already mapped.
       if (session.queue) {
-        if (watch)
-          watch.latestSummary = {
-            session,
-            seq: typeof params?.seq === "number" ? params.seq : undefined,
-          };
-        this.queue = mergeQueue(
-          this.queue,
-          session.queue,
-          this.queueAuthors,
-          this.queueEdited,
-        );
+        if (watch) watch.latestSummary = { session, seq: typeof params?.seq === "number" ? params.seq : undefined };
+        this.queue = mergeQueue(this.queue, session.queue, this.queueAuthors, this.queueEdited);
         this.fetchHeldText();
       }
       // The machine of a chat shown from the Mac's copy is back: read the chat from it now (an
@@ -9594,42 +7755,25 @@ export class AcpmuxDirectClient {
       // attach of the copy that is out decides for itself (`attach`, `keepPeerCopy`).
       // Back while that attach (or a read of the copy) is out, it is read again once it fails
       // (`reattachIfBack`). A session moved to another machine is another chat, as a recreated one.
-      const copy =
-        this.peerCopy?.sessionId === session.sessionId
-          ? this.peerCopy
-          : undefined;
+      const copy = this.peerCopy?.sessionId === session.sessionId ? this.peerCopy : undefined;
       const id = session.sessionId;
       const back = peerBack(session);
-      const reading =
-        this.peerCopyReading?.sessionId === id
-          ? this.peerCopyReading
-          : undefined;
-      if (
-        copy?.attaching ||
-        reading ||
-        (!copy && this.attachOut?.sessionId === id)
-      ) {
+      const reading = this.peerCopyReading?.sessionId === id ? this.peerCopyReading : undefined;
+      if (copy?.attaching || reading || (!copy && this.attachOut?.sessionId === id)) {
         if (reading) reading.changed = true;
         if (back) this.copyBack = id;
       } else if (copy?.offline && copy.peer !== session.peer) {
         // Read from the new machine (once back) only after the old one's rows are off screen.
         if (back) this.copyBack = id;
         void this.redrawPeerCopy(id);
-      } else if (
-        copy?.offline &&
-        !sameGeneration(copy.generation, session.createdAt)
-      ) {
+      } else if (copy?.offline && !sameGeneration(copy.generation, session.createdAt)) {
         // A recreated session: the old one's rows go first, then the machine (once back) is read.
         if (back) this.copyBack = id;
         void this.redrawPeerCopy(id);
       } else if (copy?.offline && back) void this.reattachPeerCopy(id);
-      else if (!copy && this.rowMovedOn(session))
-        void this.reattachMovedRow(id);
+      else if (!copy && this.rowMovedOn(session)) void this.reattachMovedRow(id);
     }
-    if (
-      this.offerChildIds().includes(session.sessionId) ||
-      this.isStartedChild(session)
-    )
+    if (this.offerChildIds().includes(session.sessionId) || this.isStartedChild(session))
       this.childChanged(session.sessionId);
     // The tab's chat is listed again (its machine connected): it opens, shown or hidden.
     if (this.reopenMissing()) return;
@@ -9643,12 +7787,7 @@ export class AcpmuxDirectClient {
     // A chat scrolling on another page of the renderer (scrollQuiet.ts), or this one: another chat's
     // change waits for the scroll to rest and draws then, every one held in one snapshot, so the
     // wheel's frames are the scrolled chat's own. A New Tab page, which draws every change, too.
-    if (
-      !rebuilt &&
-      session.sessionId !== this.selectedSessionId &&
-      this.holdForScroll()
-    )
-      return;
+    if (!rebuilt && session.sessionId !== this.selectedSessionId && this.holdForScroll()) return;
     // A shown chat draws other chats' changes at most every OTHER_CHATS_DRAW_MS and never while the
     // person scrolls (`drawOtherChats`). The chats it started or offers (whose counts and cards it
     // draws, experiment or not: App.tsx `spawnedSessions`), the one it waits to reopen and a change
@@ -9681,15 +7820,8 @@ export class AcpmuxDirectClient {
     const now = performance.now();
     this.otherChatsSince ??= now;
     // A scroll that never rests (a page that scrolls itself) holds them at most SCROLL_HOLD_MAX_MS.
-    const scrollWait =
-      Math.min(
-        lastScrollAt() + SCROLL_QUIET_MS,
-        this.otherChatsSince + SCROLL_HOLD_MAX_MS,
-      ) - now;
-    const wait = Math.max(
-      this.otherChatsDrawnAt + OTHER_CHATS_DRAW_MS - now,
-      scrollWait,
-    );
+    const scrollWait = Math.min(lastScrollAt() + SCROLL_QUIET_MS, this.otherChatsSince + SCROLL_HOLD_MAX_MS) - now;
+    const wait = Math.max(this.otherChatsDrawnAt + OTHER_CHATS_DRAW_MS - now, scrollWait);
     // A timer may fire a fraction of a millisecond early: that counts as due, not as another wait.
     if (wait < 1) {
       this.otherChatsDrawnAt = now;
@@ -9726,8 +7858,7 @@ export class AcpmuxDirectClient {
     const drawn = this.drawnSessions;
     if (!live || !drawn || this.snapshotHold) return false;
     const sessions = this.sessionEntryList();
-    if (!onlyOtherChatsTicked(drawn, sessions, this.selectedSessionId))
-      return false;
+    if (!onlyOtherChatsTicked(drawn, sessions, this.selectedSessionId)) return false;
     if (this.askedSessions !== this.sessions) {
       this.askedSessions = this.sessions;
       this.asks.sessions(this.sessions);
@@ -9737,18 +7868,12 @@ export class AcpmuxDirectClient {
 
   /// The pane's readers of other chats' newest list between snapshots (otherChatsLive.ts): the
   /// listener takes each list a snapshot skipped and answers whether the pane must draw it.
-  onOtherChatsLive(
-    listener:
-      ((sessions: readonly AcpmuxSessionEntry[]) => boolean) | undefined,
-  ): void {
+  onOtherChatsLive(listener: ((sessions: readonly AcpmuxSessionEntry[]) => boolean) | undefined): void {
     this.otherChatsLive = listener;
   }
 
   private applyPermission(message: any): void {
-    const permission = permissionFromMessage(
-      message,
-      this.selectedSessionId ?? "",
-    );
+    const permission = permissionFromMessage(message, this.selectedSessionId ?? "");
     if (!permission) return;
     // A grouped ask waits for its group's card only once this chat's groups are read. Before that (a
     // peer's read waits on its attach and the shared read queue, seconds on a slow link) it is the
@@ -9772,8 +7897,7 @@ export class AcpmuxDirectClient {
   private queuedPermissions(): readonly AcpmuxPermission[] {
     const now = [...this.waitingPermissions.values()];
     const kept = this.queuedPermissionsKept;
-    if (now.length !== kept.length || now.some((each, at) => each !== kept[at]))
-      this.queuedPermissionsKept = now;
+    if (now.length !== kept.length || now.some((each, at) => each !== kept[at])) this.queuedPermissionsKept = now;
     return this.queuedPermissionsKept;
   }
 
@@ -9785,17 +7909,9 @@ export class AcpmuxDirectClient {
 
   /// A live event's stamp, to tell the session's clock from this computer's.
   private observeClock(sessionId: unknown, at: unknown): void {
-    if (
-      sessionId !== this.selectedSessionId ||
-      typeof at !== "number" ||
-      !(at > 0)
-    )
-      return;
+    if (sessionId !== this.selectedSessionId || typeof at !== "number" || !(at > 0)) return;
     const offset = Date.now() - at;
-    this.clockOffset =
-      this.clockOffset === undefined
-        ? offset
-        : Math.min(this.clockOffset, offset);
+    this.clockOffset = this.clockOffset === undefined ? offset : Math.min(this.clockOffset, offset);
   }
 
   /// Holds a live record. acpmux sends a streaming call's whole output with each update, so a
@@ -9810,38 +7926,27 @@ export class AcpmuxDirectClient {
     // A prompt or a turn's start or end ends the calls before it: one that never said it finished is
     // not tracked past it, and an id used again after it is another call.
     if (endsStreamedCalls(event)) this.streamedOutputs.clear();
-    const callId =
-      this.replayThrough === undefined ? streamedCallKey(event) : undefined;
+    const callId = this.replayThrough === undefined ? streamedCallKey(event) : undefined;
     if (!callId) return;
     const update = sessionUpdate(event);
     let call = this.streamedOutputs.get(callId);
     // A call's first record is never thinned: on a fold from the start it makes the call's row.
-    if (!call || event.kind === "tool_call")
-      this.streamedOutputs.set(callId, (call = { first: event.seq }));
+    if (!call || event.kind === "tool_call") this.streamedOutputs.set(callId, (call = { first: event.seq }));
     else if (textOnlyContent(update)) {
       const before = call.last;
       // Looked for from the end: a call's updates come close together.
-      for (
-        let index = this.events.length - 2;
-        before !== undefined && index >= 0;
-        index -= 1
-      ) {
+      for (let index = this.events.length - 2; before !== undefined && index >= 0; index -= 1) {
         const held = this.events[index]!;
         if (held.seq < before) break;
         if (held.seq !== before) continue;
         const heldUpdate = sessionUpdate(held);
-        if (
-          held.kind === "tool_call_update" &&
-          streamedCallKey(held) === callId &&
-          textOnlyContent(heldUpdate)
-        )
+        if (held.kind === "tool_call_update" && streamedCallKey(held) === callId && textOnlyContent(heldUpdate))
           this.events[index] = withoutSupersededContent(held, event.seq);
         break;
       }
       call.last = event.seq;
     }
-    if (update?.status === "completed" || update?.status === "failed")
-      this.streamedOutputs.delete(callId);
+    if (update?.status === "completed" || update?.status === "failed") this.streamedOutputs.delete(callId);
   }
 
   /// The newest record the selected chat's event stream brought this page (`streamGap`), whatever the page did
@@ -9856,22 +7961,11 @@ export class AcpmuxDirectClient {
     const sessionId = event.sessionId as string;
     const generation = this.selectionGeneration;
     const before = this.streamHeard;
-    const heard =
-      before?.sessionId === sessionId && before.generation === generation
-        ? before.seq
-        : 0;
-    this.streamHeard = {
-      sessionId,
-      generation,
-      seq: Math.max(heard, event.seq),
-    };
+    const heard = before?.sessionId === sessionId && before.generation === generation ? before.seq : 0;
+    this.streamHeard = { sessionId, generation, seq: Math.max(heard, event.seq) };
     const prev = (event as { prev?: unknown }).prev;
     // Before the attach lands its page is the cursor, and acpmux's stream starts over at every attach.
-    if (
-      this.attachedGeneration !== generation ||
-      !streamLost(prev, this.lastSeq, heard)
-    )
-      return;
+    if (this.attachedGeneration !== generation || !streamLost(prev, this.lastSeq, heard)) return;
     this.wire.lifecycle("stream gap", { sessionId, after: this.lastSeq, prev });
     this.resyncAfterLag({
       dropped: (prev as number) - this.lastSeq,
@@ -9884,12 +7978,7 @@ export class AcpmuxDirectClient {
   private apply(event: EventRecord): void {
     if (!event?.seq || event.sessionId !== this.selectedSessionId) return;
     this.streamGap(event);
-    if (
-      event.sessionId &&
-      this.chatRows.holds(event.sessionId) &&
-      !holdReads(event)
-    )
-      return;
+    if (event.sessionId && this.chatRows.holds(event.sessionId) && !holdReads(event)) return;
     acpmuxPerf.recordsTaken("applied", 1, event.seq);
     // The chat's records reach the page: the quiet watch starts over from here.
     this.chatEventAt = Date.now();
@@ -9906,16 +7995,9 @@ export class AcpmuxDirectClient {
     // A copy shown offline once its attach failed is what the Mac confirmed: a late record of that
     // attach is not shown past it (`keepPeerCopy`); the next attach reads on from its newest seq.
     const copy = this.peerCopy;
-    if (
-      copy?.offline &&
-      !copy.attaching &&
-      copy.sessionId === event.sessionId &&
-      event.seq > copy.lastSeq
-    )
-      return;
+    if (copy?.offline && !copy.attaching && copy.sessionId === event.sessionId && event.seq > copy.lastSeq) return;
     // The reader scrolled far up and the newest records are left: the record moves the live state alone.
-    if (this.newerLeft && event.seq > this.newerLeft.after)
-      return this.heardAway(event);
+    if (this.newerLeft && event.seq > this.newerLeft.after) return this.heardAway(event);
     if (event.seq <= this.lastSeq) {
       this.mergeLate(event);
       return;
@@ -9923,10 +8005,7 @@ export class AcpmuxDirectClient {
     this.holdLive(event);
     this.sawPrompt(event);
     this.lastSeq = event.seq;
-    this.firstSeq =
-      this.firstSeq === undefined
-        ? event.seq
-        : Math.min(this.firstSeq, event.seq);
+    this.firstSeq = this.firstSeq === undefined ? event.seq : Math.min(this.firstSeq, event.seq);
     this.streamGrew = false;
     this.reduce(event);
     // A record that opened the turn arms the watch; one that ended it stops it (`followQuietWatch`).
@@ -9936,15 +8015,10 @@ export class AcpmuxDirectClient {
     // as the text stream does: a busy agent's tools drew a hidden tab up to 20 times a second (Leo,
     // 2026-11-18, "Why should non visible thing even affect the renderer thread anyways?"). A new
     // tool call still draws within 50 ms: a subagent's start opens its own pane.
-    this.emitInFrame(
-      event.kind,
-      this.streamGrew || event.kind === "tool_call_update",
-    );
+    this.emitInFrame(event.kind, this.streamGrew || event.kind === "tool_call_update");
     if (!pageShown() && event.dir === "mux" && event.kind === "turn_result") {
       const turnId = event.msg?.turnId;
-      const result = this.rows.get(
-        `summary-${typeof turnId === "string" && turnId ? turnId : event.seq}`,
-      );
+      const result = this.rows.get(`summary-${typeof turnId === "string" && turnId ? turnId : event.seq}`);
       // Late/ambiguous terminal events rejected by the reducer must not checkpoint a newer turn.
       if (result?.seq === event.seq)
         this.hiddenTurnListener?.({
@@ -9954,28 +8028,20 @@ export class AcpmuxDirectClient {
           completedSeq: event.seq,
         });
     }
-    if (
-      event.dir === "mux" &&
-      event.kind === "turn_result" &&
-      event.sessionId
-    ) {
+    if (event.dir === "mux" && event.kind === "turn_result" && event.sessionId) {
       this.checkFinishedTurn(event.sessionId, event.seq);
       this.shedOlderHeld();
     } else if (
       this.events.length > HELD_RECORDS &&
       this.events.length >= this.shedRetryAt &&
       this.turnRunning() &&
-      !(
-        this.turnOpenedSeq !== undefined &&
-        event.seq - this.turnOpenedSeq <= HELD_KEPT
-      )
+      !(this.turnOpenedSeq !== undefined && event.seq - this.turnOpenedSeq <= HELD_KEPT)
     ) {
       // A turn that does not end (a coordinator's) sheds on the count alone once it alone is longer than
       // `HELD_KEPT` records; a shorter one sheds at its `turn_result`, as every turn did. One that could not shed now
       // (scrolled up, paging, a gap) tries again `HELD_RETRY` records later, so a refused shed costs O(1) a record.
       this.shedOlderHeld();
-      if (this.events.length > HELD_RECORDS)
-        this.shedRetryAt = this.events.length + HELD_RETRY;
+      if (this.events.length > HELD_RECORDS) this.shedRetryAt = this.events.length + HELD_RETRY;
     }
   }
 
@@ -9990,8 +8056,7 @@ export class AcpmuxDirectClient {
     if (this.replayThrough !== undefined) return;
     const oldest = this.events[0]?.seq;
     if (oldest === undefined || event.seq < oldest) return;
-    if (this.events[firstHeldFrom(this.events, event.seq)]?.seq === event.seq)
-      return;
+    if (this.events[firstHeldFrom(this.events, event.seq)]?.seq === event.seq) return;
     mergeIntoHeld(this.events, [event]);
     this.sawPrompt(event);
     this.rebuildKeepingLiveState(event.seq - 1);
@@ -10025,16 +8090,8 @@ export class AcpmuxDirectClient {
   /// after it) until one message has.
   private placeScrolledSince(): void {
     const from = this.scrolledFrom;
-    if (
-      !from ||
-      from.sessionId !== this.selectedSessionId ||
-      this.lastSeq <= from.seq
-    )
-      return;
-    if (
-      this.since?.sessionId === from.sessionId &&
-      this.rows.has(SINCE_DIVIDER)
-    ) {
+    if (!from || from.sessionId !== this.selectedSessionId || this.lastSeq <= from.seq) return;
+    if (this.since?.sessionId === from.sessionId && this.rows.has(SINCE_DIVIDER)) {
       this.scrolledFrom = undefined;
       return;
     }
@@ -10051,12 +8108,7 @@ export class AcpmuxDirectClient {
     }
     if (!message) return;
     this.scrolledFrom = undefined;
-    this.since = {
-      sessionId: from.sessionId,
-      seq: from.seq,
-      turns: 0,
-      inPlace: true,
-    };
+    this.since = { sessionId: from.sessionId, seq: from.seq, turns: 0, inPlace: true };
     this.syncView();
   }
 
@@ -10079,26 +8131,18 @@ export class AcpmuxDirectClient {
   /// records at most, so a key typed while the chat streams never waits behind a refold of the held window
   /// (19-39 ms at 1,500 rows under load, composer-typing bench).
   private shedOlderHeld(): void {
-    if (this.events.length <= HELD_RECORDS || !this.following || this.newerLeft)
-      return;
-    if (
-      this.replayThrough !== undefined ||
-      this.loadingOlder ||
-      this.snapshotHold
-    )
-      return;
+    if (this.events.length <= HELD_RECORDS || !this.following || this.newerLeft) return;
+    if (this.replayThrough !== undefined || this.loadingOlder || this.snapshotHold) return;
     if (this.indexedPlaceholders?.size || this.indexedGaps.length > 0) return;
     // Native history (seq < 1) pages in by its own cursor (`fetchNativeOlder`): a chat holding it keeps it.
     if ((this.events[0]?.seq ?? 1) < 1) return;
     // A subagent still running keeps the turn it started in whole, unless it started before the newest
     // `HELD_RECORDS` records: one that never said it ended (its last record lost, a harness that restarted) pinned
     // the cut at its start forever. Past the cut it is drawn as a page that starts after its start draws it.
-    const oldestKept =
-      this.events[this.events.length - HELD_RECORDS]?.at ?? -Infinity;
+    const oldestKept = this.events[this.events.length - HELD_RECORDS]?.at ?? -Infinity;
     let openSince = Infinity;
     for (const agent of this.subagents.all())
-      if (agent.state === "running" && agent.startedAt >= oldestKept)
-        openSince = Math.min(openSince, agent.startedAt);
+      if (agent.state === "running" && agent.startedAt >= oldestKept) openSince = Math.min(openSince, agent.startedAt);
     let pick = this.pickShedCut(openSince);
     // A turn that is one long call (a build, a test run, a watcher) changes that call's row with every record, and
     // the reply streaming beside it changes its own, so each spans every cut and the cut went back to the turn's
@@ -10125,20 +8169,16 @@ export class AcpmuxDirectClient {
     const kept = plans ?? new Map<string, HeldSplit>();
     // A kept call's output is still tracked as it streams on (`holdLive`), though its first record left.
     const keys = new Set<string | undefined>();
-    for (const split of kept.values())
-      if (split.kind === "tool") keys.add(streamedCallKey(split.aside[0]!));
+    for (const split of kept.values()) if (split.kind === "tool") keys.add(streamedCallKey(split.aside[0]!));
     const outputs = [...this.streamedOutputs].filter(([key]) => keys.has(key));
     // The opener's own rows stay: a page that starts inside its turn draws them first.
     const openerSeq = opener?.seq;
     this.dropHeldRun(
       0,
       cut,
-      (row) =>
-        kept.has(row.id) ||
-        (openerSeq !== undefined && this.rows.orderOf(row.id) === openerSeq),
+      (row) => kept.has(row.id) || (openerSeq !== undefined && this.rows.orderOf(row.id) === openerSeq),
     );
-    for (const [key, output] of outputs)
-      if (!this.streamedOutputs.has(key)) this.streamedOutputs.set(key, output);
+    for (const [key, output] of outputs) if (!this.streamedOutputs.has(key)) this.streamedOutputs.set(key, output);
     this.keepSplits(kept);
     this.historyExhausted = false;
     this.turnOpener = opener;
@@ -10153,15 +8193,11 @@ export class AcpmuxDirectClient {
   /// from records on both sides of it (a call that runs on, a compaction whose end comes later, a subagent that goes
   /// on), so the rows kept are what a fold of the records kept draws, and none is folded again. `split`: the rows
   /// kept across the cut instead (`planSplits`), which move it back no further.
-  private pickShedCut(
-    openSince: number,
-    split?: (id: string) => boolean,
-  ): { cut: number; opener?: EventRecord } {
+  private pickShedCut(openSince: number, split?: (id: string) => boolean): { cut: number; opener?: EventRecord } {
     const spanningFrom = (seq: number) => {
       if (!split) return this.rows.spanningFrom(seq);
       let from = Infinity;
-      for (const [id, order] of this.rows.spanningRows(seq))
-        if (!split(id)) from = Math.min(from, order);
+      for (const [id, order] of this.rows.spanningRows(seq)) if (!split(id)) from = Math.min(from, order);
       return from;
     };
     let cut = rebuildCut(this.events, Infinity, openSince, HELD_KEPT);
@@ -10170,12 +8206,7 @@ export class AcpmuxDirectClient {
     // A turn start cut stays when no cut inside the turn is found (a row or a subagent spans the whole budget).
     let opener: EventRecord | undefined;
     if (this.events.length - cut > HELD_RECORDS) {
-      const inside = midTurnCut(
-        this.events,
-        HELD_KEPT,
-        openSince,
-        spanningFrom,
-      );
+      const inside = midTurnCut(this.events, HELD_KEPT, openSince, spanningFrom);
       if (inside > cut) {
         cut = inside;
         opener = this.openerBefore(cut);
@@ -10186,11 +8217,7 @@ export class AcpmuxDirectClient {
       spanCut(this.events, at, (seq) => {
         let from = spanningFrom(seq);
         for (const [id, first] of this.subagentFirstSeen)
-          if (
-            first < seq &&
-            (this.subagentLastSeen.get(id) ?? -Infinity) >= seq
-          )
-            from = Math.min(from, first);
+          if (first < seq && (this.subagentLastSeen.get(id) ?? -Infinity) >= seq) from = Math.min(from, first);
         return from;
       });
     cut = unspanned(cut);
@@ -10202,27 +8229,20 @@ export class AcpmuxDirectClient {
     // The held index of the oldest record of the row in view; undefined when none is named. A display row the client
     // holds under no id (a fold, a date line, a header, turns.ts) is found by when it begins; one found by neither
     // keeps every held record, within the same `HELD_KEPT` allowance, so no row on screen is cut by an id unknown here.
-    const keepAt =
-      this.keepFromRow === undefined
-        ? undefined
-        : this.keepFromIndex(this.keepFromRow, this.keepFromAt);
+    const keepAt = this.keepFromRow === undefined ? undefined : this.keepFromIndex(this.keepFromRow, this.keepFromAt);
     if (keepAt !== undefined && cut > 0 && keepAt < cut) {
       const kept = unspanned(keepAt);
       if (cut - kept <= HELD_KEPT) cut = kept;
     }
     // Moved, the cut starts a turn the one before it ended, or the kept rows open under their turn's prompt.
     if (cut > 0 && cut !== chosen)
-      opener =
-        startsTurn(this.events[cut]!) && endsTurnBefore(this.events, cut)
-          ? undefined
-          : this.openerBefore(cut);
+      opener = startsTurn(this.events[cut]!) && endsTurnBefore(this.events, cut) ? undefined : this.openerBefore(cut);
     return { cut, opener };
   }
 
   /// The prompt the held records before `cut` open under: the newest turn start before it, else the held opener.
   private openerBefore(cut: number): EventRecord | undefined {
-    for (let index = cut - 1; index >= 0; index -= 1)
-      if (startsTurn(this.events[index]!)) return this.events[index];
+    for (let index = cut - 1; index >= 0; index -= 1) if (startsTurn(this.events[index]!)) return this.events[index];
     return this.turnOpener;
   }
 
@@ -10240,14 +8260,8 @@ export class AcpmuxDirectClient {
     if (!row) return false;
     const made = this.madeBy(id, this.rows.orderOf(id));
     if (!made) return false;
-    if (row.kind === "assistant")
-      return (
-        id === this.streamingAssistant && made.kind === "agent_message_chunk"
-      );
-    const tool =
-      row.kind === "activity" && row.items?.length === 1
-        ? row.items[0]!.tool
-        : undefined;
+    if (row.kind === "assistant") return id === this.streamingAssistant && made.kind === "agent_message_chunk";
+    const tool = row.kind === "activity" && row.items?.length === 1 ? row.items[0]!.tool : undefined;
     return (
       tool !== undefined &&
       made.kind === "tool_call" &&
@@ -10261,10 +8275,7 @@ export class AcpmuxDirectClient {
   /// output with each update); its output lines streamed one record each (`_meta.terminal_output`) go with their
   /// records (`earlier`). A reply keeps its first chunk aside, carrying all its text before the cut. O(held), once a
   /// shed.
-  private planSplits(
-    cut: number,
-    splittable: (id: string) => boolean,
-  ): Map<string, HeldSplit> | undefined {
+  private planSplits(cut: number, splittable: (id: string) => boolean): Map<string, HeldSplit> | undefined {
     const cutSeq = this.events[cut]!.seq;
     const plans = new Map<string, HeldSplit>();
     for (const id of this.rows.spanningRows(cutSeq).keys()) {
@@ -10278,16 +8289,8 @@ export class AcpmuxDirectClient {
         let after = 0;
         for (let index = cut; index < this.events.length; index += 1) {
           const event = this.events[index]!;
-          const update =
-            event.kind === "agent_message_chunk"
-              ? sessionUpdate(event)
-              : undefined;
-          if (
-            !update ||
-            (messageId !== undefined &&
-              update.messageId !== undefined &&
-              update.messageId !== messageId)
-          )
+          const update = event.kind === "agent_message_chunk" ? sessionUpdate(event) : undefined;
+          if (!update || (messageId !== undefined && update.messageId !== undefined && update.messageId !== messageId))
             continue;
           after += textFromContent(update.content).length;
         }
@@ -10300,13 +8303,7 @@ export class AcpmuxDirectClient {
             ...made.msg,
             params: {
               ...params,
-              update: {
-                ...params.update,
-                content: {
-                  type: "text",
-                  text: text.slice(0, text.length - after),
-                },
-              },
+              update: { ...params.update, content: { type: "text", text: text.slice(0, text.length - after) } },
             },
           },
         };
@@ -10327,22 +8324,11 @@ export class AcpmuxDirectClient {
       }
       // The call's newest whole output, when no record after the cut carries it.
       let whole: EventRecord | undefined;
-      for (
-        let index = this.events.length - 1;
-        index >= 0 && !whole;
-        index -= 1
-      ) {
+      for (let index = this.events.length - 1; index >= 0 && !whole; index -= 1) {
         const event = this.events[index]!;
-        if (
-          streamedCallKey(event) === key &&
-          sessionUpdate(event)?.content !== undefined
-        )
-          whole = event;
+        if (streamedCallKey(event) === key && sessionUpdate(event)?.content !== undefined) whole = event;
       }
-      whole ??= prior?.aside.find(
-        (event) =>
-          event !== made && sessionUpdate(event)?.content !== undefined,
-      );
+      whole ??= prior?.aside.find((event) => event !== made && sessionUpdate(event)?.content !== undefined);
       const aside = [made];
       if (whole && whole !== made && whole.seq < cutSeq) aside.push(whole);
       plans.set(id, { kind: "tool", callId, aside, earlier });
@@ -10368,27 +8354,16 @@ export class AcpmuxDirectClient {
         if (!row || !item?.tool) continue;
         const key = streamedCallKey(opening);
         let folded: AcpmuxActivity | undefined;
-        for (const event of [
-          ...split.aside,
-          ...this.events.filter((held) => streamedCallKey(held) === key),
-        ]) {
+        for (const event of [...split.aside, ...this.events.filter((held) => streamedCallKey(held) === key)]) {
           const update = sessionUpdate(event);
-          folded = mergeToolItem(
-            folded,
-            update,
-            split.callId,
-            textFromContent(update?.content),
-            event.at,
-          );
+          folded = mergeToolItem(folded, update, split.callId, textFromContent(update?.content), event.at);
         }
         const output = folded?.tool?.output;
         if (output === item.tool.output && item.tool.earlierOutput) continue;
         this.rows.set(id, {
           ...row,
           version: row.version + 1,
-          items: [
-            { ...item, tool: { ...item.tool, output, earlierOutput: true } },
-          ],
+          items: [{ ...item, tool: { ...item.tool, output, earlierOutput: true } }],
         });
       }
     } finally {
@@ -10416,19 +8391,9 @@ export class AcpmuxDirectClient {
   /// record finds none of them, as after a rebuild. O(the records and rows that leave), an index for each row after
   /// them and one look at each entry of the maps that find a row (a few a turn), and no fold: `shedOlderHeld` sheds on
   /// it at the old end, and a shed of the newest records can on it at the new one.
-  private dropHeldRun(
-    start: number,
-    end: number,
-    keepRow: (row: AcpmuxRow) => boolean = () => false,
-  ): void {
+  private dropHeldRun(start: number, end: number, keepRow: (row: AcpmuxRow) => boolean = () => false): void {
     const held = this.events.length;
-    if (
-      start < 0 ||
-      end > held ||
-      start >= end ||
-      (start !== 0 && end !== held)
-    )
-      return;
+    if (start < 0 || end > held || start >= end || (start !== 0 && end !== held)) return;
     const older = start === 0;
     const from = older ? -Infinity : this.events[start]!.seq;
     // Up to the first record kept: a row placed between two records goes with the older one.
@@ -10440,12 +8405,7 @@ export class AcpmuxDirectClient {
     const inRun = (seq: number) => seq >= from && seq < before;
     // What found a row that left.
     if (gone.size > 0) {
-      for (const map of [
-        this.toolRows,
-        this.steerRows,
-        this.inboxClaimRows,
-        this.offerRows,
-      ])
+      for (const map of [this.toolRows, this.steerRows, this.inboxClaimRows, this.offerRows])
         for (const [key, rowId] of map) if (gone.has(rowId)) map.delete(key);
       for (const map of [this.messageRows, this.sourceLines])
         for (const [key, rowIds] of map) {
@@ -10454,8 +8414,7 @@ export class AcpmuxDirectClient {
           else if (kept.length !== rowIds.length) map.set(key, kept);
         }
       for (const [key, reaction] of this.reactions)
-        if (reaction.row !== undefined && gone.has(reaction.row))
-          this.reactions.delete(key);
+        if (reaction.row !== undefined && gone.has(reaction.row)) this.reactions.delete(key);
       for (const rowId of gone) {
         this.toolRowScopes.delete(rowId);
         this.replyChunkSeq.delete(rowId);
@@ -10463,8 +8422,7 @@ export class AcpmuxDirectClient {
         this.runChangeRows.delete(rowId);
         this.compactionHeardAt.delete(rowId);
       }
-      const left = (rowId: string | undefined) =>
-        rowId !== undefined && gone.has(rowId);
+      const left = (rowId: string | undefined) => rowId !== undefined && gone.has(rowId);
       if (left(this.lastReplyRow)) this.lastReplyRow = undefined;
       if (left(this.streamingAssistant)) {
         this.streamingAssistant = undefined;
@@ -10477,8 +8435,7 @@ export class AcpmuxDirectClient {
     }
     this.runChanges = this.runChanges.filter((change) => !inRun(change.seq));
     for (const [callId, output] of this.streamedOutputs)
-      if (inRun(output.first) && inRun(output.last ?? output.first))
-        this.streamedOutputs.delete(callId);
+      if (inRun(output.first) && inRun(output.last ?? output.first)) this.streamedOutputs.delete(callId);
     // The subagents only the run named: a fold of the records left never meets them.
     const forgotten = new Set<string>();
     for (const [id, first] of this.subagentFirstSeen) {
@@ -10560,8 +8517,7 @@ export class AcpmuxDirectClient {
   private spanningAt(seq: number): number {
     let from = this.rows.spanningFrom(seq);
     for (const [id, first] of this.subagentFirstSeen)
-      if (first < seq && (this.subagentLastSeen.get(id) ?? -Infinity) >= seq)
-        from = Math.min(from, first);
+      if (first < seq && (this.subagentLastSeen.get(id) ?? -Infinity) >= seq) from = Math.min(from, first);
     return from;
   }
 
@@ -10608,25 +8564,14 @@ export class AcpmuxDirectClient {
   /// Before, a reader who scrolled up through a 4 GB chat held every page they passed (records, rows, heights).
   /// O(the records and rows that leave), once per `HELD_KEPT` records read at most.
   private shedNewerHeld(): void {
-    if (this.following || this.events.length <= HELD_RECORDS + HELD_KEPT)
-      return;
-    if (
-      this.replayThrough !== undefined ||
-      this.snapshotHold ||
-      this.loadingNewer
-    )
-      return;
+    if (this.following || this.events.length <= HELD_RECORDS + HELD_KEPT) return;
+    if (this.replayThrough !== undefined || this.snapshotHold || this.loadingNewer) return;
     if (this.indexedPlaceholders?.size || this.indexedGaps.length > 0) return;
     if ((this.events[0]?.seq ?? 1) < 1) return;
-    if (!this.selectedSessionId || this.chatRows.holds(this.selectedSessionId))
-      return;
+    if (!this.selectedSessionId || this.chatRows.holds(this.selectedSessionId)) return;
     const view = this.readerHeldRange();
     if (!view) return;
-    const cut = newerCut(
-      this.events,
-      Math.max(HELD_RECORDS, view.last + HELD_KEPT),
-      (seq) => this.spanningAt(seq),
-    );
+    const cut = newerCut(this.events, Math.max(HELD_RECORDS, view.last + HELD_KEPT), (seq) => this.spanningAt(seq));
     if (cut < 0 || this.events.length - cut < HELD_KEPT) return;
     const after = this.events[cut - 1]!.seq;
     const heard = this.lastSeqHeard;
@@ -10637,10 +8582,7 @@ export class AcpmuxDirectClient {
     if (left) {
       left.after = after;
       left.fold = undefined;
-      left.prompts = [
-        ...prompts,
-        ...left.prompts.filter((head) => head.seq > after),
-      ];
+      left.prompts = [...prompts, ...left.prompts.filter((head) => head.seq > after)];
     } else this.newerLeft = { after, live: heard, prompts };
     this.emit("history");
   }
@@ -10663,11 +8605,7 @@ export class AcpmuxDirectClient {
       if (startsTurn(event) || event.kind === "turn_started") {
         if (!this.turnOpen) this.turnStartedAtMs = event.at;
         this.turnOpen = true;
-      } else if (
-        event.kind === "turn_end" ||
-        event.kind === "turn_result" ||
-        event.kind === "turn_error"
-      ) {
+      } else if (event.kind === "turn_end" || event.kind === "turn_result" || event.kind === "turn_error") {
         this.turnOpen = false;
         this.turnStartedAtMs = undefined;
         this.turnPromptAtMs = undefined;
@@ -10682,9 +8620,7 @@ export class AcpmuxDirectClient {
         seq: event.seq,
         at: event.at,
         text: String(event.msg?.text ?? "").slice(0, 240),
-        ...(typeof event.msg?.promptId === "string"
-          ? { promptId: event.msg.promptId }
-          : {}),
+        ...(typeof event.msg?.promptId === "string" ? { promptId: event.msg.promptId } : {}),
       });
     this.emitInFrame(event.kind, false);
   }
@@ -10761,12 +8697,7 @@ export class AcpmuxDirectClient {
       // Records heard while the read was out that its page did not bring (other kinds than the transcript's, or
       // one written between the read and its answer): read as any gap is.
       if (sessionId && heard > this.lastSeq)
-        this.readMissedAfterLag(
-          sessionId,
-          this.selectionGeneration,
-          this.lastSeq,
-          0,
-        );
+        this.readMissedAfterLag(sessionId, this.selectionGeneration, this.lastSeq, 0);
     } else {
       left.fold = this.foldFields(FOLD_TURN_KEYS);
       left.after = this.lastSeq;
@@ -10781,32 +8712,17 @@ export class AcpmuxDirectClient {
   /// a turn start at least `HELD_KEPT` records above the reader's view, as a chat followed at its latest row does
   /// (`shedOlderHeld`); scrolling up reads them again as any older page.
   private shedWindowTop(): void {
-    if (!this.newerLeft || this.events.length <= HELD_RECORDS + HELD_KEPT)
-      return;
-    if (
-      this.replayThrough !== undefined ||
-      this.loadingOlder ||
-      this.snapshotHold
-    )
-      return;
+    if (!this.newerLeft || this.events.length <= HELD_RECORDS + HELD_KEPT) return;
+    if (this.replayThrough !== undefined || this.loadingOlder || this.snapshotHold) return;
     if ((this.events[0]?.seq ?? 1) < 1) return;
     const view = this.readerHeldRange();
     if (!view) return;
-    const limit = Math.min(
-      this.events.length - HELD_RECORDS,
-      view.first - HELD_KEPT,
-    );
+    const limit = Math.min(this.events.length - HELD_RECORDS, view.first - HELD_KEPT);
     if (limit <= 0) return;
-    let cut = rebuildCut(
-      this.events,
-      Infinity,
-      Infinity,
-      this.events.length - limit,
-    );
+    let cut = rebuildCut(this.events, Infinity, Infinity, this.events.length - limit);
     cut = spanCut(this.events, cut, (seq) => this.spanningAt(seq));
     if (cut <= 0) return;
-    for (const head of this.promptsHeldIn(-Infinity, this.events[cut]!.seq))
-      this.shedPrompts.set(head.seq, head);
+    for (const head of this.promptsHeldIn(-Infinity, this.events[cut]!.seq)) this.shedPrompts.set(head.seq, head);
     this.shedPromptsVersion += 1;
     this.dropHeldRun(0, cut);
     this.turnOpener = undefined;
@@ -10827,8 +8743,7 @@ export class AcpmuxDirectClient {
     const left = this.newerLeft;
     const sessionId = this.selectedSessionId;
     if (!left || !sessionId) return Promise.resolve();
-    if (this.loadingNewer)
-      return this.loadingNewer.then(() => this.returnToLatest());
+    if (this.loadingNewer) return this.loadingNewer.then(() => this.returnToLatest());
     const generation = this.selectionGeneration;
     const stale = () =>
       this.closed ||
@@ -10841,10 +8756,7 @@ export class AcpmuxDirectClient {
         beforeSeq: Math.max(left.live, left.after) + 1,
         limit: OLDER_PAGE_RECORDS,
         maxBytes: OLDER_PAGE_BYTES,
-        kinds: [
-          "transcript",
-          ...(this.localOrigin ? PRESET_APPROVAL_KINDS : []),
-        ],
+        kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
       });
       if (stale()) return;
       const page = records(result?.events).sort((a, b) => a.seq - b.seq);
@@ -10856,14 +8768,9 @@ export class AcpmuxDirectClient {
         return;
       }
       // The newest page from its first turn start, as an open's; one long turn keeps its opener above it.
-      const start = startsTurn(page[0]!)
-        ? 0
-        : newerCut(page, 0, () => Infinity);
+      const start = startsTurn(page[0]!) ? 0 : newerCut(page, 0, () => Infinity);
       const held = page.slice(Math.max(0, start));
-      const opener =
-        start < 0
-          ? await this.fetchTurnOpener(sessionId, held, true)
-          : undefined;
+      const opener = start < 0 ? await this.fetchTurnOpener(sessionId, held, true) : undefined;
       if (stale()) return;
       const heard = left.live;
       this.newerLeft = undefined;
@@ -10877,8 +8784,7 @@ export class AcpmuxDirectClient {
       this.cancelOlderPaging();
       this.rebuildKeepingLiveState();
       this.emit("history");
-      if (heard > this.lastSeq)
-        this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0);
+      if (heard > this.lastSeq) this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0);
     })().finally(() => {
       if (this.loadingNewer === loading) this.loadingNewer = undefined;
     });
@@ -10897,13 +8803,9 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     if (!left || !sessionId) return false;
     if (this.loadingNewer) await this.loadingNewer.catch(() => undefined);
-    if (this.newerLeft !== left || seq <= left.after)
-      return this.loadThrough(seq);
+    if (this.newerLeft !== left || seq <= left.after) return this.loadThrough(seq);
     const generation = this.selectionGeneration;
-    const kinds = [
-      "transcript",
-      ...(this.localOrigin ? PRESET_APPROVAL_KINDS : []),
-    ];
+    const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
     // A failed read of the page before costs only the room above: the jump lands as it did without it.
     const before = this.typed("_acpmux/events", {
       sessionId,
@@ -10925,12 +8827,7 @@ export class AcpmuxDirectClient {
       return false;
     }
     const prior = await before;
-    if (
-      this.closed ||
-      this.newerLeft !== left ||
-      generation !== this.selectionGeneration
-    )
-      return false;
+    if (this.closed || this.newerLeft !== left || generation !== this.selectionGeneration) return false;
     const page = records(result?.events)
       .filter((event) => event.seq >= seq)
       .sort((a, b) => a.seq - b.seq);
@@ -10939,16 +8836,10 @@ export class AcpmuxDirectClient {
     const older = records(prior?.events)
       .filter((event) => event.seq > 0 && event.seq < seq)
       .sort((a, b) => a.seq - b.seq);
-    const start =
-      older.length === 0
-        ? -1
-        : startsTurn(older[0]!)
-          ? 0
-          : newerCut(older, 0, () => Infinity);
+    const start = older.length === 0 ? -1 : startsTurn(older[0]!) ? 0 : newerCut(older, 0, () => Infinity);
     const above = start >= 0 ? older.slice(start) : [];
     // The window's prompts stay on the rail as earlier ones.
-    for (const head of this.promptsHeldIn(-Infinity, Infinity))
-      this.shedPrompts.set(head.seq, head);
+    for (const head of this.promptsHeldIn(-Infinity, Infinity)) this.shedPrompts.set(head.seq, head);
     this.shedPromptsVersion += 1;
     const whole = result?.hasMore !== true;
     left.prompts = left.prompts.filter((head) => head.seq > page.at(-1)!.seq);
@@ -10967,8 +8858,7 @@ export class AcpmuxDirectClient {
     this.windowReplaced = true;
     this.rebuildKeepingLiveState();
     this.emit("history");
-    if (whole && left.live > this.lastSeq)
-      this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0);
+    if (whole && left.live > this.lastSeq) this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0);
     return true;
   }
 
@@ -10979,17 +8869,10 @@ export class AcpmuxDirectClient {
   private jumpWindow(page: readonly EventRecord[], seq: number): boolean {
     const first = this.firstSeq;
     const sessionId = this.selectedSessionId;
-    if (first === undefined || !sessionId || first - seq <= HELD_RECORDS)
+    if (first === undefined || !sessionId || first - seq <= HELD_RECORDS) return false;
+    if (this.replayThrough !== undefined || this.chatRows.holds(sessionId) || (this.events[0]?.seq ?? 1) < 1)
       return false;
-    if (
-      this.replayThrough !== undefined ||
-      this.chatRows.holds(sessionId) ||
-      (this.events[0]?.seq ?? 1) < 1
-    )
-      return false;
-    const held = page
-      .filter((event) => event.seq >= seq)
-      .sort((a, b) => a.seq - b.seq);
+    const held = page.filter((event) => event.seq >= seq).sort((a, b) => a.seq - b.seq);
     if (held[0]?.seq !== seq || !startsTurn(held[0]!)) return false;
     // The page ends at its last turn start, so a read forward folds on from between two turns. The window
     // keeps every whole turn the page brought: cut at the first turn start after the target, it held the
@@ -10997,20 +8880,14 @@ export class AcpmuxDirectClient {
     // the latest row, and the pane read the chat's newest page in place of the window (`returnToLatest`):
     // the jump drew its prompt, then went to the chat's end (bench/thread-rail-jump.bench.ts, unloaded).
     let end = -1;
-    for (
-      let at = newerCut(held, 1, () => Infinity);
-      at > 0;
-      at = newerCut(held, at + 1, () => Infinity)
-    )
-      end = at;
+    for (let at = newerCut(held, 1, () => Infinity); at > 0; at = newerCut(held, at + 1, () => Infinity)) end = at;
     const window = end > 0 ? held.slice(0, end) : held;
     const after = window.at(-1)!.seq;
     if (after >= first) return false;
     const heard = this.lastSeqHeard;
-    const prompts = [
-      ...this.promptsHeldIn(-Infinity, Infinity),
-      ...(this.newerLeft?.prompts ?? []),
-    ].filter((head) => head.seq > after);
+    const prompts = [...this.promptsHeldIn(-Infinity, Infinity), ...(this.newerLeft?.prompts ?? [])].filter(
+      (head) => head.seq > after,
+    );
     this.newerLeft = { after, live: heard, prompts };
     this.shedPrompts.clear();
     this.shedPromptsVersion += 1;
@@ -11052,19 +8929,8 @@ export class AcpmuxDirectClient {
       kept.index === index
     )
       return kept.list;
-    const list = PromptHeads.merged(
-      index ?? PromptHeads.EMPTY,
-      left.prompts,
-      left.after + 1,
-    );
-    this.laterShown = {
-      left,
-      after: left.after,
-      prompts: left.prompts,
-      count: left.prompts.length,
-      index,
-      list,
-    };
+    const list = PromptHeads.merged(index ?? PromptHeads.EMPTY, left.prompts, left.after + 1);
+    this.laterShown = { left, after: left.after, prompts: left.prompts, count: left.prompts.length, index, list };
     return list;
   }
 
@@ -11076,11 +8942,7 @@ export class AcpmuxDirectClient {
   /// opening record to its end, O(turn) and never O(chat); the records the pane lacks are merged
   /// and the chat drawn again, and a turn it already holds whole changes nothing. A failed read is
   /// tried again on `LAG_RETRY_MS`; the chat changing or the pane closing stops it.
-  private checkFinishedTurn(
-    sessionId: string,
-    endSeq: number,
-    attempt = 0,
-  ): void {
+  private checkFinishedTurn(sessionId: string, endSeq: number, attempt = 0): void {
     const generation = this.selectionGeneration;
     // Back from the end to the turn before's `turn_result`: the turn's own `turn_end` and
     // `turn_error` come just before its result, so only a result ends the turn before. The read
@@ -11117,9 +8979,7 @@ export class AcpmuxDirectClient {
     if (this.turnRepairOut) {
       const next = this.turnRepairNext;
       this.turnRepairNext =
-        next &&
-        next.sessionId === range.sessionId &&
-        next.generation === range.generation
+        next && next.sessionId === range.sessionId && next.generation === range.generation
           ? {
               ...range,
               afterSeq: Math.min(next.afterSeq, range.afterSeq),
@@ -11131,9 +8991,7 @@ export class AcpmuxDirectClient {
     }
     const { sessionId, generation, afterSeq, endSeq, attempt } = range;
     const current = () =>
-      !this.closed &&
-      generation === this.selectionGeneration &&
-      this.selectedSessionId === sessionId;
+      !this.closed && generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     this.turnRepairOut = true;
     void this.readTurnRecords(sessionId, generation, afterSeq, endSeq)
       .then(
@@ -11141,11 +8999,7 @@ export class AcpmuxDirectClient {
           if (!current()) return;
           // Only the range's own held records are compared: O(range), however much the pane holds.
           const held = new Set<number>();
-          for (
-            let at = firstHeldFrom(this.events, afterSeq + 1);
-            at < this.events.length;
-            at += 1
-          ) {
+          for (let at = firstHeldFrom(this.events, afterSeq + 1); at < this.events.length; at += 1) {
             const seq = this.events[at]!.seq;
             if (seq > endSeq) break;
             held.add(seq);
@@ -11196,31 +9050,18 @@ export class AcpmuxDirectClient {
         limit: 5_000,
         kinds: ["transcript"],
       });
-      if (
-        generation !== this.selectionGeneration ||
-        this.selectedSessionId !== sessionId
-      )
-        return [];
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return [];
       const page = records(result?.events);
       stored.push(...page.filter((event) => event.seq <= endSeq));
       if (result?.hasMore !== true) break;
-      const next =
-        page.length === 0
-          ? cursor
-          : Math.max(...page.map((event) => event.seq));
+      const next = page.length === 0 ? cursor : Math.max(...page.map((event) => event.seq));
       // A page that says hasMore but holds nothing past the cursor (or nothing at all) would read the
       // same page again. It fails, as a read that did not come back does, so `repairTurns` retries it on
       // its bounded delays.
       if (next <= cursor) {
-        this.wire.lifecycle("turn repair read stalled", {
-          sessionId,
-          afterSeq: cursor,
-          newestSeq: next,
-        });
+        this.wire.lifecycle("turn repair read stalled", { sessionId, afterSeq: cursor, newestSeq: next });
         // l10n-allow: a daemon's bug for the repair read, which retries; never shown.
-        throw new StalledReadError(
-          `turn repair read: a page after ${cursor} said more but held nothing past it`,
-        );
+        throw new StalledReadError(`turn repair read: a page after ${cursor} said more but held nothing past it`);
       }
       cursor = next;
     }
@@ -11236,10 +9077,7 @@ export class AcpmuxDirectClient {
     const msg = (event.msg ?? {}) as { promptId?: unknown; error?: unknown };
     const promptId = typeof msg.promptId === "string" ? msg.promptId : "";
     if (!promptId || this.sentPrompts.has(promptId)) return;
-    const reason =
-      typeof msg.error === "string" && msg.error
-        ? msg.error
-        : translate("transport.refused");
+    const reason = typeof msg.error === "string" && msg.error ? msg.error : translate("transport.refused");
     const id = noticeId("notice-refused");
     this.rows.set(id, {
       id,
@@ -11270,8 +9108,7 @@ export class AcpmuxDirectClient {
     }
     // A visible page's frames wait for the next display frame. Hidden pages took the old 50 ms
     // fallback here; they now return above and publish only once on visibility's first frame.
-    if (!pageShown() && this.workingNow() !== this.drawnWorking)
-      return this.emit(connection);
+    if (!pageShown() && this.workingNow() !== this.drawnWorking) return this.emit(connection);
     if (!pageShown() && !streamGrew) {
       this.hiddenDraw ??= setTimeout(() => {
         this.hiddenDraw = undefined;
@@ -11298,18 +9135,11 @@ export class AcpmuxDirectClient {
   /// entry of it says it is not running.
   private tailMidTurnShown(): boolean {
     const mid = this.tailMidTurn;
-    if (
-      !mid ||
-      mid.sessionId !== this.selectedSessionId ||
-      mid.generation !== this.selectionGeneration
-    )
-      return false;
+    if (!mid || mid.sessionId !== this.selectedSessionId || mid.generation !== this.selectionGeneration) return false;
     if (this.attachedGeneration === this.selectionGeneration) return false;
     // A listed entry names the chat's status: one that is not running ends the guess (one running keeps
     // it until the turn's own state draws it, so the rows never flip between the two).
-    const listed = this.sessions.find(
-      (session) => session.sessionId === mid.sessionId,
-    );
+    const listed = this.sessions.find((session) => session.sessionId === mid.sessionId);
     return listed === undefined || listed.status === "running";
   }
 
@@ -11329,15 +9159,10 @@ export class AcpmuxDirectClient {
   private incomingContext(): IncomingContext {
     return {
       isThisChat: (name) => {
-        const listed = this.sessions.find(
-          (session) => session.sessionId === this.selectedSessionId,
-        );
+        const listed = this.sessions.find((session) => session.sessionId === this.selectedSessionId);
         const lower = name.toLowerCase();
         return [this.summary, listed].some((chat) =>
-          [chat?.name, chat?.shortName].some(
-            (own) =>
-              typeof own === "string" && own.trim().toLowerCase() === lower,
-          ),
+          [chat?.name, chat?.shortName].some((own) => typeof own === "string" && own.trim().toLowerCase() === lower),
         );
       },
       isChat: (name) => {
@@ -11354,18 +9179,8 @@ export class AcpmuxDirectClient {
   /// that text is read again too, unless the person edited it since (an edit makes it theirs).
   /// True when it rebuilt the chat's own rows (a sender it did not know is listed now).
   private recheckSenders(added: readonly Session[]): boolean {
-    if (
-      this.unknownSenders.size === 0 ||
-      !this.selectedSessionId ||
-      this.events.length === 0
-    )
-      return false;
-    if (
-      ![...this.unknownSenders].some((name) =>
-        added.some((session) => namesChat(session, name)),
-      )
-    )
-      return false;
+    if (this.unknownSenders.size === 0 || !this.selectedSessionId || this.events.length === 0) return false;
+    if (![...this.unknownSenders].some((name) => added.some((session) => namesChat(session, name)))) return false;
     this.rebuildKeepingLiveState();
     const queued = new Map<string, any>();
     for (const event of [...this.events].sort((a, b) => a.seq - b.seq)) {
@@ -11375,13 +9190,7 @@ export class AcpmuxDirectClient {
     }
     this.queue = this.queue.map((entry) => {
       const msg = queued.get(entry.id);
-      if (
-        entry.message ||
-        entry.inbox ||
-        !msg ||
-        String(msg.text ?? "") !== entry.prompt
-      )
-        return entry;
+      if (entry.message || entry.inbox || !msg || String(msg.text ?? "") !== entry.prompt) return entry;
       const message = queuedMessage(msg, this.incomingContext());
       return message
         ? keepStopHold(
@@ -11407,9 +9216,7 @@ export class AcpmuxDirectClient {
   /// The selected chat's own agent session (its harness thread), from its summary or its listing:
   /// never one of its subagents (subagents/subagentFold.ts ``isChat``).
   private chatThread(): string | undefined {
-    const listed = this.sessions.find(
-      (session) => session.sessionId === this.selectedSessionId,
-    );
+    const listed = this.sessions.find((session) => session.sessionId === this.selectedSessionId);
     const thread = this.summary?.agentSessionId ?? listed?.agentSessionId;
     return typeof thread === "string" && thread ? thread : undefined;
   }
@@ -11425,20 +9232,11 @@ export class AcpmuxDirectClient {
     }
     // A shell call that started another family's agent before the chat's harness was known draws
     // as that agent now (subagentFold.ts ``deferredRun``).
-    if (
-      this.summary?.harness &&
-      !this.subagents.harness &&
-      this.subagents.deferredRun
-    ) {
+    if (this.summary?.harness && !this.subagents.harness && this.subagents.deferredRun) {
       this.rebuildKeepingLiveState();
       return;
     }
-    if (
-      !thread ||
-      this.subagents.chat === thread ||
-      !this.subagents.names(thread)
-    )
-      return;
+    if (!thread || this.subagents.chat === thread || !this.subagents.names(thread)) return;
     this.rebuildKeepingLiveState();
   }
 
@@ -11469,8 +9267,7 @@ export class AcpmuxDirectClient {
     // A subagent still running started in a turn the refold must read too: its fold starts over.
     let openSince = Infinity;
     for (const agent of this.subagents.all())
-      if (agent.state === "running")
-        openSince = Math.min(openSince, agent.startedAt);
+      if (agent.state === "running") openSince = Math.min(openSince, agent.startedAt);
     let cut =
       this.replayThrough === undefined && changedFrom !== undefined
         ? rebuildCut(this.events, changedFrom, openSince)
@@ -11484,22 +9281,13 @@ export class AcpmuxDirectClient {
     let read = this.events.length;
     if (cut > 0)
       for (const agent of this.subagents.all())
-        if (
-          agent.state === "running" ||
-          (agent.endedAt ?? -Infinity) >= this.events[cut]!.at
-        )
-          named.add(agent.id);
+        if (agent.state === "running" || (agent.endedAt ?? -Infinity) >= this.events[cut]!.at) named.add(agent.id);
     // ends: a pass whose `next` is not below `cut` breaks, so `cut` falls each pass, to 0 at most
     while (cut > 0) {
       const { seq } = this.events[cut]!;
       for (; read > cut; read -= 1) {
         const event = this.events[read - 1]!;
-        SubagentFold.namedIn(
-          event,
-          sessionUpdate(event),
-          this.selectedSessionId,
-          (id) => named.add(id),
-        );
+        SubagentFold.namedIn(event, sessionUpdate(event), this.selectedSessionId, (id) => named.add(id));
       }
       let from = this.rows.spanningFrom(seq);
       for (const id of named) {
@@ -11507,11 +9295,7 @@ export class AcpmuxDirectClient {
         if (first !== undefined && first < seq) from = Math.min(from, first);
       }
       if (from === Infinity) break;
-      const next = rebuildCut(
-        this.events,
-        Math.min(changedFrom!, from),
-        openSince,
-      );
+      const next = rebuildCut(this.events, Math.min(changedFrom!, from), openSince);
       if (next >= cut) break;
       cut = next;
     }
@@ -11523,42 +9307,32 @@ export class AcpmuxDirectClient {
       events = this.events.slice(cut);
       const thinned = thinStreamedOutputs(events);
       if (thinned !== events) {
-        for (let index = 0; index < thinned.length; index += 1)
-          this.events[cut + index] = thinned[index]!;
+        for (let index = 0; index < thinned.length; index += 1) this.events[cut + index] = thinned[index]!;
         events = thinned;
       }
     } else {
       // In `seq` order, a copy: the held log already is, so neither is a sort (`heldBySeq`).
-      if (this.replayThrough === undefined)
-        this.events = thinStreamedOutputs(heldBySeq(this.events));
+      if (this.replayThrough === undefined) this.events = thinStreamedOutputs(heldBySeq(this.events));
       events = heldBySeq(this.events, through);
     }
     // The rows of the records before the cut, which stay as drawn.
     const frozenBefore = cut > 0 ? events[0]!.seq : undefined;
     const from = Math.min(
       events[0]?.seq ?? Infinity,
-      frozenBefore === undefined
-        ? (this.turnOpener?.seq ?? Infinity)
-        : Infinity,
+      frozenBefore === undefined ? (this.turnOpener?.seq ?? Infinity) : Infinity,
     );
     // Preserve a checkpoint only when it precedes the retained event window and the seek point.
     // Otherwise replay must derive retirement/fencing in sequence, not inherit its future state.
     const retiredAt = this.retiredCompactionTurnId
       ? this.rows.get(`summary-${this.retiredCompactionTurnId}`)?.seq
       : undefined;
-    if (retiredAt === undefined || retiredAt >= from || retiredAt > through)
-      this.retiredCompactionTurnId = undefined;
-    if (
-      this.compactionFenceSeq !== undefined &&
-      (this.compactionFenceSeq >= from || this.compactionFenceSeq > through)
-    )
+    if (retiredAt === undefined || retiredAt >= from || retiredAt > through) this.retiredCompactionTurnId = undefined;
+    if (this.compactionFenceSeq !== undefined && (this.compactionFenceSeq >= from || this.compactionFenceSeq > through))
       this.compactionFenceSeq = undefined;
     // After a reset of the chat on screen, the rows it showed then, under any drawn since.
     // The rows kept above the cut are the same rows after it, so only the refolded ones are compared.
     const previous = new Map(this.shownRowsToKeep() ?? []);
-    for (const row of frozenBefore === undefined
-      ? this.rows.values()
-      : this.rows.rowsFrom(frozenBefore))
+    for (const row of frozenBefore === undefined ? this.rows.values() : this.rows.rowsFrom(frozenBefore))
       previous.set(row.id, row);
     // Past a cut, a sender a row above it named before the chat was listed stays unknown: a listing
     // that names it later refolds the whole chat (`recheckSenders`).
@@ -11569,8 +9343,7 @@ export class AcpmuxDirectClient {
     // keep future rows visible when a seek replays only an earlier event window.
     const inFlight = new Set(this.optimisticPromptRows.values());
     // Those rows keep their place in the order.
-    const keep = (row: AcpmuxRow) =>
-      row.failed === true || inFlight.has(row.id);
+    const keep = (row: AcpmuxRow) => row.failed === true || inFlight.has(row.id);
     // Past a cut, the rows above it stay as drawn and only the rest are read.
     if (frozenBefore === undefined) {
       this.rows.retain(keep);
@@ -11583,24 +9356,16 @@ export class AcpmuxDirectClient {
     }
     // Found again as the held init lines are reduced: a seek back keeps no later model or version.
     // Past a cut, the ones above it stay: the refold finds only its own.
-    const above = (seq: number) =>
-      frozenBefore !== undefined && seq < frozenBefore;
+    const above = (seq: number) => frozenBefore !== undefined && seq < frozenBefore;
     if (!above(this.latestRecap?.seq ?? Infinity)) {
       this.latestRecap = undefined;
       if (this.since?.recap) this.since = { ...this.since, recap: undefined };
     }
     this.runChanges = this.runChanges.filter((change) => above(change.seq));
     for (const id of this.runChangeRows)
-      if (
-        !this.runChanges.some(
-          (change) => `${SESSION_START_ROW}-${change.seq}` === id,
-        )
-      )
-        this.runChangeRows.delete(id);
+      if (!this.runChanges.some((change) => `${SESSION_START_ROW}-${change.seq}` === id)) this.runChangeRows.delete(id);
     if (!above(this.latestStart?.seq ?? Infinity)) this.latestStart = undefined;
-    const nativeSeed = above(this.nativeSeed?.seq ?? Infinity)
-      ? this.nativeSeed
-      : undefined;
+    const nativeSeed = above(this.nativeSeed?.seq ?? Infinity) ? this.nativeSeed : undefined;
     this.waitingSteers = [];
     this.interrupting = undefined;
     this.awaiting = undefined;
@@ -11644,9 +9409,7 @@ export class AcpmuxDirectClient {
     this.pausedReply = undefined;
     // The rows refolded take their chunks again; a row kept above the cut keeps its mark.
     if (frozenBefore === undefined) this.replyChunkSeq.clear();
-    else
-      for (const [row, seq] of this.replyChunkSeq)
-        if (seq >= frozenBefore) this.replyChunkSeq.delete(row);
+    else for (const [row, seq] of this.replyChunkSeq) if (seq >= frozenBefore) this.replyChunkSeq.delete(row);
     this.streamingActivity = undefined;
     if (frozenBefore === undefined) {
       this.supersededMessageIds.clear();
@@ -11680,9 +9443,7 @@ export class AcpmuxDirectClient {
     // a group row above the cut opens its subagent's view, and the refold reads none of its records.
     // No subagent above it still runs (`rebuildCut`'s `openSince`); the refold's views win.
     this.frozenSubagentViews =
-      frozenBefore === undefined
-        ? undefined
-        : { ...this.frozenSubagentViews, ...this.subagents.views() };
+      frozenBefore === undefined ? undefined : { ...this.frozenSubagentViews, ...this.subagents.views() };
     this.subagents = new SubagentFold(this.subagentStops);
     // Replay knows the native harness ids from the session summary, the earlier ones a restart
     // retired too. Seed them before any persisted acpmux records so an echoed root thread cannot
@@ -11694,8 +9455,7 @@ export class AcpmuxDirectClient {
     const opener = this.turnOpener;
     // Above a cut, the opener's row is one of the rows kept as drawn, and the refold opens its own turn.
     if (frozenBefore === undefined) {
-      if (opener && (events[0]?.seq ?? Number.POSITIVE_INFINITY) <= opener.seq)
-        this.turnOpener = undefined;
+      if (opener && (events[0]?.seq ?? Number.POSITIVE_INFINITY) <= opener.seq) this.turnOpener = undefined;
       // Drawn first, but neither firstSeq nor lastSeq moves: older pages still load from the held history.
       else if (opener && opener.seq <= through) this.reduce(opener);
       // Then the records a shed held aside for the rows it kept across its cut (`splits`), as it does the opener; one
@@ -11703,28 +9463,21 @@ export class AcpmuxDirectClient {
       // left the record out) stays aside.
       const aside: EventRecord[] = [];
       for (const [id, split] of this.splits) {
-        split.aside = split.aside.filter(
-          (event) => !holdsSeq(events, event.seq),
-        );
+        split.aside = split.aside.filter((event) => !holdsSeq(events, event.seq));
         if (split.aside.length === 0) this.splits.delete(id);
         else aside.push(...split.aside);
       }
-      for (const event of aside.sort((a, b) => a.seq - b.seq))
-        if (event.seq <= through) this.reduce(event);
+      for (const event of aside.sort((a, b) => a.seq - b.seq)) if (event.seq <= through) this.reduce(event);
     }
     for (const event of events) {
       this.lastSeq = Math.max(this.lastSeq, event.seq);
-      this.firstSeq =
-        this.firstSeq === undefined
-          ? event.seq
-          : Math.min(this.firstSeq, event.seq);
+      this.firstSeq = this.firstSeq === undefined ? event.seq : Math.min(this.firstSeq, event.seq);
       this.reduce(event);
     }
     // Older pages still load from the oldest held record, above the rows kept as drawn.
     // "New since you looked" above the cut stays where it is: no reply crosses a turn start, so none
     // above the cut streams on into the refold; one past the cut went with its rows and is placed again.
-    if (frozenBefore !== undefined)
-      this.firstSeq = Math.min(this.firstSeq ?? Infinity, this.events[0]!.seq);
+    if (frozenBefore !== undefined) this.firstSeq = Math.min(this.firstSeq ?? Infinity, this.events[0]!.seq);
     // Rows kept from before (a prompt that failed or still sends) are newer than every replayed event.
     this.rows.placeLocalLast();
     this.rows.keepSame(previous);
@@ -11765,11 +9518,7 @@ export class AcpmuxDirectClient {
     this.waitingPermissions = waiting;
     this.pendingSecret = secret;
     if (replayAfterSeq !== undefined)
-      for (
-        let at = firstHeldFrom(this.events, replayAfterSeq + 1);
-        at < this.events.length;
-        at += 1
-      ) {
+      for (let at = firstHeldFrom(this.events, replayAfterSeq + 1); at < this.events.length; at += 1) {
         const event = this.events[at]!;
         if (event.dir === "mux") this.reduceLiveState(event);
       }
@@ -11780,10 +9529,7 @@ export class AcpmuxDirectClient {
   private reduceLiveState(event: EventRecord): void {
     const msg = event.msg ?? {};
     const sessionId = event.sessionId ?? this.selectedSessionId;
-    if (
-      (event.kind === "user_message" || event.kind === "queued") &&
-      typeof msg.promptId === "string"
-    )
+    if ((event.kind === "user_message" || event.kind === "queued") && typeof msg.promptId === "string")
       this.unsentTaken(msg.promptId);
     if (event.kind === "queue_updated") {
       // An edit keeps the prompt's place and its sender: acpmux keeps an agent's provenance and
@@ -11796,13 +9542,11 @@ export class AcpmuxDirectClient {
       if (id) this.queueEdited.add(id);
       const parts = recordedPromptParts(
         msg,
-        this.optimisticPromptParts.get(id) ??
-          this.queue.find((entry) => entry.id === id)?.inlineParts,
+        this.optimisticPromptParts.get(id) ?? this.queue.find((entry) => entry.id === id)?.inlineParts,
       );
       this.optimisticPromptInputs.delete(id);
       this.optimisticPromptAttachments.delete(id);
-      if (parts && this.optimisticPromptParts.has(id))
-        this.optimisticPromptParts.set(id, parts);
+      if (parts && this.optimisticPromptParts.has(id)) this.optimisticPromptParts.set(id, parts);
       this.queue = this.queue.map((entry) =>
         entry.id === id
           ? keepStopHold(
@@ -11817,8 +9561,7 @@ export class AcpmuxDirectClient {
                 // A held prompt's parts are this record's alone (THE RULE, Hold).
                 msg.awaitingOwner === true
                   ? recordedPromptParts(msg, undefined)
-                  : (recordedPromptParts(msg, entry.inlineParts) ??
-                      entry.inlineParts),
+                  : (recordedPromptParts(msg, entry.inlineParts) ?? entry.inlineParts),
                 undefined,
                 // A guest's own edit keeps it waiting for the owner, at a new revision.
                 holdOf(msg, entry),
@@ -11828,20 +9571,13 @@ export class AcpmuxDirectClient {
           : entry,
       );
     } else if (event.kind === "queue_order" && Array.isArray(msg.order)) {
-      const at = new Map(
-        msg.order.map((id: unknown, index: number) => [String(id), index]),
-      );
+      const at = new Map(msg.order.map((id: unknown, index: number) => [String(id), index]));
       // A prompt sent now goes first and stops the turn: only the last one sent now is next.
       const next = msg.next === true ? String(msg.promptId ?? "") : undefined;
       // Into a running turn, it stops that turn. Only while it still waits: a record replayed over
       // the live queue (rebuildKeepingLiveState) is of a prompt that already ran. After Stop, the
       // turn's end is the Stop's.
-      if (
-        next &&
-        this.turnOpen &&
-        !this.stopAffectsRunningTurn() &&
-        this.queue.some((entry) => entry.id === next)
-      )
+      if (next && this.turnOpen && !this.stopAffectsRunningTurn() && this.queue.some((entry) => entry.id === next))
         this.interrupting = next;
       this.queue = [...this.queue]
         .sort((a, b) => (at.get(a.id) ?? at.size) - (at.get(b.id) ?? at.size))
@@ -11869,39 +9605,29 @@ export class AcpmuxDirectClient {
                 entry.id === next ? undefined : entry,
               ),
         );
-    } else if (
-      event.kind === "queue_paused" ||
-      event.kind === "queue_resumed"
-    ) {
+    } else if (event.kind === "queue_paused" || event.kind === "queue_resumed") {
       // A person's Stop holds other agents' messages (`reason: "stop"`, hub/cancel.rs) until their
       // next turn completes or the queue is resumed; a resume names the prompts it let go, or none
       // for the whole queue.
-      const ids = (value: unknown) =>
-        Array.isArray(value) ? new Set(value.map(String)) : undefined;
+      const ids = (value: unknown) => (Array.isArray(value) ? new Set(value.map(String)) : undefined);
       // A failed turn holds the queue: a steer that waited for its turn waits for the person now,
       // drawn as the queued row its record makes.
       if (event.kind === "queue_paused" && msg.reason !== "stop")
         for (const id of ids(msg.held) ?? [])
           if (this.steersOnStart.has(id)) {
             const queued = this.steersOnStart.get(id)!;
-            this.reduceLiveState({
-              ...queued,
-              msg: { ...queued.msg, steerOnStart: false },
-            });
+            this.reduceLiveState({ ...queued, msg: { ...queued.msg, steerOnStart: false } });
           }
       if (event.kind === "queue_paused" && msg.reason === "stop") {
         const held = ids(msg.held);
         if (held)
           this.queue = this.queue.map((entry) =>
-            held.has(entry.id) && !entry.heldByStop
-              ? { ...entry, heldByStop: true }
-              : entry,
+            held.has(entry.id) && !entry.heldByStop ? { ...entry, heldByStop: true } : entry,
           );
       } else if (event.kind === "queue_resumed") {
         const resumed = ids(msg.promptIds);
         this.queue = this.queue.map((entry) => {
-          if (!entry.heldByStop || (resumed && !resumed.has(entry.id)))
-            return entry;
+          if (!entry.heldByStop || (resumed && !resumed.has(entry.id))) return entry;
           const { heldByStop: _, ...released } = entry;
           return released;
         });
@@ -11916,11 +9642,7 @@ export class AcpmuxDirectClient {
       if (bgDoneNotice(msg)) return;
       // The person's steer waiting only for its turn to show: its bubble stays where it is and
       // steers in as a steer sent a moment later does (`steersOnStart`).
-      if (
-        id &&
-        msg.steerOnStart === true &&
-        this.optimisticPromptRows.has(id)
-      ) {
+      if (id && msg.steerOnStart === true && this.optimisticPromptRows.has(id)) {
         this.steersOnStart.set(id, event);
         this.queueAuthors.set(id, promptAuthor(msg) ?? null);
         this.promptAccepts.get(id)?.();
@@ -11935,9 +9657,7 @@ export class AcpmuxDirectClient {
         const named = recordImages(msg);
         // A held prompt's images are its record's own, with its revision (none named: none).
         const images =
-          named.length || msg.awaitingOwner === true
-            ? named
-            : this.queue.find((entry) => entry.id === id)?.images;
+          named.length || msg.awaitingOwner === true ? named : this.queue.find((entry) => entry.id === id)?.images;
         this.queue = [
           ...this.queue.filter((entry) => entry.id !== id),
           withSystem(
@@ -11953,8 +9673,7 @@ export class AcpmuxDirectClient {
                 ? recordedPromptParts(msg, undefined)
                 : (recordedPromptParts(
                     msg,
-                    this.optimisticPromptParts.get(id) ??
-                      this.queue.find((entry) => entry.id === id)?.inlineParts,
+                    this.optimisticPromptParts.get(id) ?? this.queue.find((entry) => entry.id === id)?.inlineParts,
                   ) ?? this.optimisticPromptParts.get(id)),
               subagentRetryNotice(String(msg.text ?? ""), msg),
               // A guest's prompt waits for the owner's Approve or Decline (QueuedMessageCard.tsx).
@@ -11984,9 +9703,7 @@ export class AcpmuxDirectClient {
       // The owner approved a guest's prompt: it waits in the queue as any prompt does now.
       const id = String(msg.promptId ?? "");
       this.queue = this.queue.map((entry) =>
-        entry.id === id && entry.awaitingOwner
-          ? { ...entry, awaitingOwner: undefined }
-          : entry,
+        entry.id === id && entry.awaitingOwner ? { ...entry, awaitingOwner: undefined } : entry,
       );
     } else if (
       event.kind === "queue_removed" ||
@@ -12009,10 +9726,7 @@ export class AcpmuxDirectClient {
       this.queueAuthors.delete(id);
       this.queueEdited.delete(id);
       if (event.kind === "queue_removed" && id)
-        this.queueWithdrawn = [
-          ...this.queueWithdrawn.filter((each) => each !== id),
-          id,
-        ].slice(-QUEUE_WITHDRAWN_KEPT);
+        this.queueWithdrawn = [...this.queueWithdrawn.filter((each) => each !== id), id].slice(-QUEUE_WITHDRAWN_KEPT);
       // A prompt sent now that will never run: the turn it stopped ends as it did.
       if (event.kind !== "dequeued") {
         if (id === this.interrupting) this.interrupting = undefined;
@@ -12027,18 +9741,12 @@ export class AcpmuxDirectClient {
           })
         : undefined;
       if (asked) this.askedQuestions.set(asked.id, asked);
-      this.openQuestions.add(
-        String(msg.permissionId ?? `permission-${event.seq}`),
-      );
+      this.openQuestions.add(String(msg.permissionId ?? `permission-${event.seq}`));
       this.markAwaitingPermission(msg.request?.toolCall?.toolCallId);
       this.applyPermission({ ...msg, sessionId: event.sessionId });
       // A single card (not the grouped panel's, not a question's) leaves a receipt once answered.
       const card = this.pendingPermission;
-      if (
-        !asked &&
-        card &&
-        card.permissionId === String(msg.permissionId ?? "")
-      )
+      if (!asked && card && card.permissionId === String(msg.permissionId ?? ""))
         this.askedPermissions.set(card.permissionId, card);
     } else if (event.kind === "permission_decision") {
       if (sessionId) {
@@ -12047,58 +9755,35 @@ export class AcpmuxDirectClient {
           this.askedPermissions.get(permissionId) ??
           this.groupedPermissions.get(permissionId) ??
           this.waitingPermissions.get(permissionId) ??
-          (this.pendingPermission?.permissionId === permissionId
-            ? this.pendingPermission
-            : undefined);
-        const decision =
-          permission && permissionDecision(permission, msg.outcome);
-        if (
-          permission?.plan &&
-          decision &&
-          (decision.kind === "allowed" || decision.kind === "allowedAlways")
-        )
+          (this.pendingPermission?.permissionId === permissionId ? this.pendingPermission : undefined);
+        const decision = permission && permissionDecision(permission, msg.outcome);
+        if (permission?.plan && decision && (decision.kind === "allowed" || decision.kind === "allowedAlways"))
           approvePlan(sessionId, permission.plan);
       }
       this.recordQuestion(event, msg);
       this.recordPermission(event, msg);
-      if (msg.permissionId)
-        this.groupedPermissions.delete(String(msg.permissionId));
+      if (msg.permissionId) this.groupedPermissions.delete(String(msg.permissionId));
       else this.groupedPermissions.clear();
       if (msg.permissionId) this.openQuestions.delete(String(msg.permissionId));
       else this.openQuestions.clear();
-      if (msg.permissionId)
-        this.waitingPermissions.delete(String(msg.permissionId));
+      if (msg.permissionId) this.waitingPermissions.delete(String(msg.permissionId));
       else this.waitingPermissions.clear();
-      if (
-        !msg.permissionId ||
-        this.pendingPermission?.permissionId === msg.permissionId
-      )
+      if (!msg.permissionId || this.pendingPermission?.permissionId === msg.permissionId)
         this.pendingPermission =
           this.nextWaitingPermission() ??
-          (this.permissions.state.supported
-            ? undefined
-            : [...this.groupedPermissions.values()].at(-1));
+          (this.permissions.state.supported ? undefined : [...this.groupedPermissions.values()].at(-1));
     } else if (event.kind === "permission_auto") {
       if (sessionId) {
-        const permission = permissionFromMessage(
-          { ...msg, sessionId },
-          sessionId,
-        );
-        const optionId =
-          typeof msg.optionId === "string" ? msg.optionId : undefined;
+        const permission = permissionFromMessage({ ...msg, sessionId }, sessionId);
+        const optionId = typeof msg.optionId === "string" ? msg.optionId : undefined;
         const decision =
-          permission && optionId
-            ? permissionDecision(permission, { outcome: "selected", optionId })
-            : undefined;
+          permission && optionId ? permissionDecision(permission, { outcome: "selected", optionId }) : undefined;
         const optionAllowed =
           decision?.kind === "allowed" ||
           decision?.kind === "allowedAlways" ||
           (decision === undefined && msg.chatAllowance === true);
-        const autoApproved =
-          msg.cancelled !== true &&
-          (typeof msg.fullAccess === "string" || optionAllowed);
-        if (autoApproved && permission?.plan)
-          approvePlan(sessionId, permission.plan);
+        const autoApproved = msg.cancelled !== true && (typeof msg.fullAccess === "string" || optionAllowed);
+        if (autoApproved && permission?.plan) approvePlan(sessionId, permission.plan);
       }
       if (typeof msg.fullAccess === "string") this.recordFullAccess(event, msg);
     } else if (event.kind === "secret_request")
@@ -12115,42 +9800,24 @@ export class AcpmuxDirectClient {
         elevation: {
           argv: Array.isArray(msg.argv) ? msg.argv.map(String) : [],
           host: String(msg.host ?? ""),
-          ...(typeof msg.timeoutSecs === "number"
-            ? { timeoutSecs: msg.timeoutSecs }
-            : {}),
+          ...(typeof msg.timeoutSecs === "number" ? { timeoutSecs: msg.timeoutSecs } : {}),
         },
       };
-    else if (
-      event.kind === "secret_decision" ||
-      event.kind === "elevation_decision"
-    ) {
-      if (this.pendingSecret?.secretId === msg.secretId)
-        this.pendingSecret = undefined;
-    } else if (
-      event.kind === "permission_group" ||
-      event.kind === "permission_chat_allowance"
-    )
+    else if (event.kind === "secret_decision" || event.kind === "elevation_decision") {
+      if (this.pendingSecret?.secretId === msg.secretId) this.pendingSecret = undefined;
+    } else if (event.kind === "permission_group" || event.kind === "permission_chat_allowance")
       void this.permissions.refresh().catch(() => {});
-    else if (event.kind === "status")
-      this.summary = { ...this.summary, status: msg.status };
+    else if (event.kind === "status") this.summary = { ...this.summary, status: msg.status };
     // The chat's plan usage limits after a harness report changed them (acpmux
     // hub/permissions.rs), whole and already merged: the composer's plan ring moves at once, not
     // at the next attach. A record the attach detail already holds is not applied again.
     else if (event.kind === "usage_limits" && "usageLimits" in (msg ?? {})) {
       if (event.seq && event.seq <= this.usageLimitsSeq) return;
-      this.summary = {
-        ...this.summary,
-        usageLimits: msg.usageLimits ?? undefined,
-      };
+      this.summary = { ...this.summary, usageLimits: msg.usageLimits ?? undefined };
       if (event.seq) this.usageLimitsSeq = event.seq;
     }
     // The chat's sub-session limits changed (acpmux hub/subsessions.rs: the person, or an ancestor).
-    else if (
-      event.kind === "subsession" &&
-      msg.event === "limits" &&
-      msg.limits &&
-      typeof msg.limits === "object"
-    ) {
+    else if (event.kind === "subsession" && msg.event === "limits" && msg.limits && typeof msg.limits === "object") {
       if (event.seq && event.seq <= this.limitsSeq) return;
       this.summary = { ...this.summary, subsessionLimits: msg.limits };
       if (event.seq) this.limitsSeq = event.seq;
@@ -12164,23 +9831,16 @@ export class AcpmuxDirectClient {
     return (
       this.stopAfterSeq !== undefined &&
       !this.stopSuperseded &&
-      (this.runningTurnId === undefined ||
-        this.stopTurnId === this.runningTurnId)
+      (this.runningTurnId === undefined || this.stopTurnId === this.runningTurnId)
     );
   }
 
   /// A turn opening after a Stop bound to a known turn: one that is not that turn ends the Stop's
   /// hold on what runs (a legacy turn with no id included).
-  private stopSeesTurnOpen(
-    event: EventRecord,
-    turnId: string | undefined,
-    opensNewTurn: boolean,
-  ): void {
+  private stopSeesTurnOpen(event: EventRecord, turnId: string | undefined, opensNewTurn: boolean): void {
     for (const known of [this.runningTurnId, this.stopTurnId])
-      if (known !== undefined && known !== turnId)
-        this.supersededTurns.add(known);
-    if (this.stopAfterSeq === undefined || event.seq <= this.stopAfterSeq)
-      return;
+      if (known !== undefined && known !== turnId) this.supersededTurns.add(known);
+    if (this.stopAfterSeq === undefined || event.seq <= this.stopAfterSeq) return;
     if (this.stopTurnId !== undefined) {
       if (turnId !== this.stopTurnId) this.stopSuperseded = true;
       return;
@@ -12188,18 +9848,14 @@ export class AcpmuxDirectClient {
     // A Stop of a turn that names none: a later prompt (or agent-started turn) opens another turn,
     // unless the Stop went out before its own turn opened and this is that turn's first opener.
     if (!opensNewTurn) return;
-    if (this.stoppedTurnOpener === "pending" && !this.stopOpenerSeen)
-      this.stopOpenerSeen = true;
+    if (this.stoppedTurnOpener === "pending" && !this.stopOpenerSeen) this.stopOpenerSeen = true;
     else this.stopSuperseded = true;
   }
 
   /// A `background_turn` record: its started record makes the turn's line, which the rows its events
   /// make fold under (OrderedRows `inBackground`); its ended record says whether that turn was
   /// quiet. acpmux decides that; the pane never does.
-  private reduceBackgroundTurn(
-    event: EventRecord,
-    msg: Record<string, unknown>,
-  ): void {
+  private reduceBackgroundTurn(event: EventRecord, msg: Record<string, unknown>): void {
     const record = backgroundTurnRecord(msg);
     if (!record) return;
     const { state, ...turn } = record;
@@ -12216,15 +9872,9 @@ export class AcpmuxDirectClient {
     // never settled mid-sentence with its markdown open (Leo, 2026-11-22 08:25Z: "ok, well. this
     // happened again. you need to help decide what goes on in this case and perfect it.").
     const streamingRow = this.streamingAssistant;
-    const stampedRow =
-      streamingRow !== undefined && this.streamingSegment?.row === streamingRow;
-    const promptCut =
-      state === "ended" &&
-      turn.reason === "prompt" &&
-      this.streamingAssistantMessageId !== undefined;
-    const stamped =
-      stampedRow &&
-      (promptCut || this.rows.get(streamingRow)?.inBackground === undefined);
+    const stampedRow = streamingRow !== undefined && this.streamingSegment?.row === streamingRow;
+    const promptCut = state === "ended" && turn.reason === "prompt" && this.streamingAssistantMessageId !== undefined;
+    const stamped = stampedRow && (promptCut || this.rows.get(streamingRow)?.inBackground === undefined);
     if (!stamped) this.pauseAssistantSegment();
     this.streamingActivity = undefined;
     // Nor does a subagent group: the next subagent starts a group of its own, in its own turn.
@@ -12259,11 +9909,7 @@ export class AcpmuxDirectClient {
     this.rows.set(id, {
       ...existing,
       version: existing.version + 1,
-      background: {
-        ...existing.background,
-        ...turn,
-        ...(hasRows && { hasRows }),
-      },
+      background: { ...existing.background, ...turn, ...(hasRows && { hasRows }) },
     });
     this.settleReaction(turn.id);
   }
@@ -12273,10 +9919,7 @@ export class AcpmuxDirectClient {
   /// (`cause.origin`), from the call that started it, else from that shell's own background update
   /// (a helper's call is not in the chat's transcript). Found once per background turn; an update
   /// heard later fills it in (`citeBackground`).
-  private backgroundSource(
-    turn: AcpmuxBackgroundTurn,
-    line: string,
-  ): AcpmuxBackgroundSource | undefined {
+  private backgroundSource(turn: AcpmuxBackgroundTurn, line: string): AcpmuxBackgroundSource | undefined {
     const origin = turn.cause?.origin;
     if (!origin) return undefined;
     const lines = this.sourceLines.get(origin);
@@ -12288,21 +9931,11 @@ export class AcpmuxDirectClient {
   private taskSource(origin: string): AcpmuxBackgroundSource | undefined {
     const id = this.toolRows.get(origin) ?? this.callRow(origin);
     const tool =
-      id === undefined
-        ? undefined
-        : this.rows.get(id)?.items?.find((item) => item.tool?.id === origin)
-            ?.tool;
+      id === undefined ? undefined : this.rows.get(id)?.items?.find((item) => item.tool?.id === origin)?.tool;
     const known = this.backgroundSources.get(origin);
     const command = tool?.command || known?.command;
-    const inferred =
-      !known?.command && known?.description === command?.trim()
-        ? undefined
-        : known?.description;
-    const description = backgroundCallLabel(
-      tool,
-      command,
-      inferred || undefined,
-    );
+    const inferred = !known?.command && known?.description === command?.trim() ? undefined : known?.description;
+    const description = backgroundCallLabel(tool, command, inferred || undefined);
     const source: AcpmuxBackgroundSource = {
       ...(command && { command }),
       ...(description && { description }),
@@ -12326,18 +9959,9 @@ export class AcpmuxDirectClient {
     // An adapter that numbers calls per process reuses a call id (cx-jzhka): a shell that starts
     // under a used id with another command is another task, and inherits nothing of the last one,
     // nor do the lines that cited it.
-    const reused =
-      task.state === "running" &&
-      !!prior?.command &&
-      !!task.command &&
-      prior.command !== task.command;
+    const reused = task.state === "running" && !!prior?.command && !!task.command && prior.command !== task.command;
     const source = reused ? heard : { ...prior, ...heard };
-    if (
-      !task.description &&
-      !prior?.command &&
-      task.command &&
-      prior?.description === task.command.trim()
-    )
+    if (!task.description && !prior?.command && task.command && prior?.description === task.command.trim())
       source.description = null;
     this.backgroundSources.set(task.toolCallId, source);
     if (reused) {
@@ -12360,11 +9984,7 @@ export class AcpmuxDirectClient {
         before.ownerTitle === cited.ownerTitle
       )
         continue;
-      this.rows.set(row.id, {
-        ...row,
-        version: row.version + 1,
-        background: { ...row.background, source: cited },
-      });
+      this.rows.set(row.id, { ...row, version: row.version + 1, background: { ...row.background, source: cited } });
     }
   }
 
@@ -12386,9 +10006,7 @@ export class AcpmuxDirectClient {
       this.reactionOrigins.set(turn.id, cause.origin);
       return true;
     }
-    const fresh =
-      prior?.fresh ||
-      (cause.weight === "result" && this.foldingBelow === undefined);
+    const fresh = prior?.fresh || (cause.weight === "result" && this.foldingBelow === undefined);
     const reaction: AcpmuxBackgroundReaction = {
       turn: turn.id,
       weight: cause.weight,
@@ -12416,15 +10034,10 @@ export class AcpmuxDirectClient {
     // A background command's finish acpmux sent as a prompt folds under its line however it ended,
     // its failure said on the line (conversation/bgDoneNotice.ts; Lucas, 2026-11-14).
     if (turn.startsWith("bg-done-")) return;
-    if (!this.reactionOrigins.has(turn) && line.cause?.weight !== "failure")
-      return;
+    if (!this.reactionOrigins.has(turn) && line.cause?.weight !== "failure") return;
     if (line.quiet !== true && line.cause?.weight !== "silent") return;
     if (saysNothing(this.rows.backgroundReply(turn))) return;
-    this.rows.set(id, {
-      ...row,
-      version: row.version + 1,
-      background: { ...line, ownTurn: true },
-    });
+    this.rows.set(id, { ...row, version: row.version + 1, background: { ...line, ownTurn: true } });
   }
 
   /// Puts `reaction` on call `origin`: an activity row's tool call, or the subagent it started
@@ -12435,13 +10048,9 @@ export class AcpmuxDirectClient {
     // its calls' rows, `toolRows`, but not the rows themselves).
     // A call a newer prompt forgot (`toolRows` holds only its own prompt's) is found among the
     // rows once, when its task first ends: once per background turn, never per token.
-    const id =
-      this.toolRows.get(origin) ??
-      this.reactions.get(origin)?.row ??
-      this.callRow(origin);
+    const id = this.toolRows.get(origin) ?? this.reactions.get(origin)?.row ?? this.callRow(origin);
     const row = id === undefined ? undefined : this.rows.get(id);
-    const index =
-      row?.items?.findIndex((item) => item.tool?.id === origin) ?? -1;
+    const index = row?.items?.findIndex((item) => item.tool?.id === origin) ?? -1;
     if (row && index >= 0) {
       const items = [...row.items!];
       const item = items[index]!;
@@ -12449,10 +10058,7 @@ export class AcpmuxDirectClient {
       this.rows.set(row.id, { ...row, version: row.version + 1, items }, true);
     } else if (this.subagents.react(origin, reaction)) this.takeSubagentRows();
     else return false;
-    this.reactions.set(origin, {
-      reaction,
-      ...(row && index >= 0 && { row: row.id }),
-    });
+    this.reactions.set(origin, { reaction, ...(row && index >= 0 && { row: row.id }) });
     if (reaction.fresh) this.freshReactions.add(origin);
     else this.freshReactions.delete(origin);
     return true;
@@ -12461,11 +10067,8 @@ export class AcpmuxDirectClient {
   /// Keeps the calls of `toolRows` that still run (`openCalls`) before a prompt resets it.
   private carryOpenCalls(): void {
     for (const [callId, rowId] of this.toolRows) {
-      const tool = this.rows
-        .get(rowId)
-        ?.items?.find((item) => item.tool?.id === callId)?.tool;
-      if (tool && (tool.status === "pending" || tool.status === "in_progress"))
-        this.openCalls.set(callId, rowId);
+      const tool = this.rows.get(rowId)?.items?.find((item) => item.tool?.id === callId)?.tool;
+      if (tool && (tool.status === "pending" || tool.status === "in_progress")) this.openCalls.set(callId, rowId);
     }
   }
 
@@ -12473,11 +10076,7 @@ export class AcpmuxDirectClient {
   private callRow(origin: string): string | undefined {
     let found: string | undefined;
     for (const row of this.rows.values())
-      if (
-        row.kind === "activity" &&
-        row.items?.some((item) => item.tool?.id === origin)
-      )
-        found = row.id;
+      if (row.kind === "activity" && row.items?.some((item) => item.tool?.id === origin)) found = row.id;
     return found;
   }
 
@@ -12495,8 +10094,7 @@ export class AcpmuxDirectClient {
 
   private turnStopCause(event: EventRecord): SubagentStopReason | undefined {
     if (this.interrupting !== undefined) return "sendNow";
-    if (this.stopAffectsRunningTurn() && event.seq > this.stopAfterSeq!)
-      return "user";
+    if (this.stopAffectsRunningTurn() && event.seq > this.stopAfterSeq!) return "user";
     return undefined;
   }
 
@@ -12504,12 +10102,8 @@ export class AcpmuxDirectClient {
   /// turn_end / turn_error naming it (or any, for a Stop with no identity). A compaction update or
   /// another turn's end is not evidence that this Stop settled.
   private stopAnswered(event: EventRecord): void {
-    if (this.stopAfterSeq === undefined || event.seq <= this.stopAfterSeq)
-      return;
-    const turnId =
-      typeof event.msg?.turnId === "string" && event.msg.turnId
-        ? event.msg.turnId
-        : undefined;
+    if (this.stopAfterSeq === undefined || event.seq <= this.stopAfterSeq) return;
+    const turnId = typeof event.msg?.turnId === "string" && event.msg.turnId ? event.msg.turnId : undefined;
     // A legacy daemon may end the turn with turn_end alone: it answers a Stop that has no turn
     // identity, or one whose identity it names. A Stop bound to a turn otherwise waits for its result.
     const legacyEnd =
@@ -12527,13 +10121,8 @@ export class AcpmuxDirectClient {
   /// stopped turn opened here (`stoppedTurnOpener`): then that first opening, and its replays, are the
   /// stopped turn's own.
   private stoppingOpens(event: EventRecord): void {
-    if (
-      this.stoppingAfterSeq === undefined ||
-      event.seq <= this.stoppingAfterSeq
-    )
-      return;
-    const turnId =
-      typeof event.msg?.turnId === "string" ? event.msg.turnId : undefined;
+    if (this.stoppingAfterSeq === undefined || event.seq <= this.stoppingAfterSeq) return;
+    const turnId = typeof event.msg?.turnId === "string" ? event.msg.turnId : undefined;
     if (turnId && this.stoppedTurnId && turnId !== this.stoppedTurnId) {
       this.stoppingEnded();
       return;
@@ -12542,17 +10131,11 @@ export class AcpmuxDirectClient {
       this.stoppedTurnId = turnId;
       // Stop may precede its first opener. Bind its newly learned identity before the
       // running turn starts so duplicate Stop and send-now keep the same attribution.
-      if (this.stoppedTurnOpener === "pending" && this.stopTurnId === undefined)
-        this.stopTurnId = turnId;
+      if (this.stoppedTurnOpener === "pending" && this.stopTurnId === undefined) this.stopTurnId = turnId;
     }
     if (this.turnOpen) return;
-    if (this.stoppedTurnOpener === "pending")
-      this.stoppedTurnOpener = event.seq;
-    else if (
-      this.stoppedTurnOpener === undefined ||
-      event.seq > this.stoppedTurnOpener
-    )
-      this.stoppingEnded();
+    if (this.stoppedTurnOpener === "pending") this.stoppedTurnOpener = event.seq;
+    else if (this.stoppedTurnOpener === undefined || event.seq > this.stoppedTurnOpener) this.stoppingEnded();
   }
 
   private stoppingEnded(): void {
@@ -12575,9 +10158,7 @@ export class AcpmuxDirectClient {
     const decided = decidedQuestion(asked, msg.outcome, msg.answeredBy);
     const replied = this.repliedWhileAsked.delete(id);
     const question = replied && declined(decided) ? inChat(decided) : decided;
-    this.lastUnanswered = declined(question)
-      ? { rowId, at: event.at }
-      : undefined;
+    this.lastUnanswered = declined(question) ? { rowId, at: event.at } : undefined;
     this.closeSegment();
     this.rows.set(rowId, {
       id: rowId,
@@ -12597,8 +10178,7 @@ export class AcpmuxDirectClient {
   /// (App.tsx `withdrawForTypedReply`): its record reads "Answered in chat" even when the reply waits
   /// in the queue behind the turn, whose echo would come too late for `answeredInChat`.
   markAnsweredInChat(permissionId: string): void {
-    if (this.askedQuestions.has(permissionId))
-      this.repliedWhileAsked.add(permissionId);
+    if (this.askedQuestions.has(permissionId)) this.repliedWhileAsked.add(permissionId);
   }
 
   /// The decline for that reply failed: the question still waits, and a later Skip reads as one.
@@ -12621,12 +10201,7 @@ export class AcpmuxDirectClient {
           const from = this.sentFromPrompts.get(id);
           return from ? [[id, from] as const] : [];
         });
-        return claims.length
-          ? {
-              ...thread,
-              sentFrom: { ...thread.sentFrom, ...Object.fromEntries(claims) },
-            }
-          : thread;
+        return claims.length ? { ...thread, sentFrom: { ...thread.sentFrom, ...Object.fromEntries(claims) } } : thread;
       }),
     };
   }
@@ -12663,10 +10238,7 @@ export class AcpmuxDirectClient {
     const decision = permissionDecision(asked, msg.outcome);
     // An approval reads on the call it approved ("Approved" at the row's edge), never as a loose
     // line holding the raw command (Leo, 2026-11-02). A call this page has not drawn keeps the line.
-    if (
-      (decision.kind === "allowed" || decision.kind === "allowedAlways") &&
-      this.markApproved(asked.toolCallId)
-    )
+    if ((decision.kind === "allowed" || decision.kind === "allowedAlways") && this.markApproved(asked.toolCallId))
       return;
     this.closeSegment();
     this.rows.set(rowId, {
@@ -12676,9 +10248,7 @@ export class AcpmuxDirectClient {
       kind: PERMISSION_RECORD,
       permission: asked,
       decision,
-      ...(answeredBy(msg.answeredBy) && {
-        answeredBy: answeredBy(msg.answeredBy),
-      }),
+      ...(answeredBy(msg.answeredBy) && { answeredBy: answeredBy(msg.answeredBy) }),
       // What Copy reads; the row draws its words in the pane's language as it is then.
       text: translate(DECISION_TEXT[decision.kind], {
         action: asked.title?.trim() || translate("permission.required"),
@@ -12692,10 +10262,7 @@ export class AcpmuxDirectClient {
   /// leaves the receipt line a card would, using that harness's native mode label, so what ran
   /// unasked can be seen afterwards.
   private recordFullAccess(event: EventRecord, msg: any): void {
-    const permission = permissionFromMessage(
-      { ...msg, sessionId: event.sessionId },
-      this.selectedSessionId ?? "",
-    );
+    const permission = permissionFromMessage({ ...msg, sessionId: event.sessionId }, this.selectedSessionId ?? "");
     if (!permission) return;
     const rowId = `permission-${permission.permissionId}`;
     // Drawn already (a resync replays the live records after its rebuild drew them).
@@ -12707,11 +10274,7 @@ export class AcpmuxDirectClient {
     if (!this.askedPermissions.has(permission.permissionId)) return;
     if (this.markApproved(permission.toolCallId)) return;
     this.closeSegment();
-    const mode = harnessModeName(
-      this.summary?.family,
-      this.summary?.harness,
-      msg.fullAccess,
-    );
+    const mode = harnessModeName(this.summary?.family, this.summary?.harness, msg.fullAccess);
     this.rows.set(rowId, {
       id: rowId,
       version: 1,
@@ -12731,8 +10294,7 @@ export class AcpmuxDirectClient {
   private markApproved(callId: string | undefined): boolean {
     const id = callId === undefined ? undefined : this.toolRows.get(callId);
     const row = id ? this.rows.get(id) : undefined;
-    const index =
-      row?.items?.findIndex((item) => item.tool?.id === callId) ?? -1;
+    const index = row?.items?.findIndex((item) => item.tool?.id === callId) ?? -1;
     if (!row?.items || index < 0) return false;
     const item = row.items[index]!;
     if (item.tool!.approved) return true;
@@ -12765,10 +10327,7 @@ export class AcpmuxDirectClient {
         ...row,
         version: row.version + 1,
         items,
-        toolCount: items.filter(
-          (entry) =>
-            entry.kind === "tool" && !isCompletedPlumbingTool(entry.tool),
-        ).length,
+        toolCount: items.filter((entry) => entry.kind === "tool" && !isCompletedPlumbingTool(entry.tool)).length,
       });
   }
 
@@ -12798,8 +10357,7 @@ export class AcpmuxDirectClient {
             agent.name !== previous?.[index]?.name,
         );
       const current = this.rows.current;
-      if (!this.rows.has(row.id) && row.seq !== undefined)
-        this.rows.current = row.seq;
+      if (!this.rows.has(row.id) && row.seq !== undefined) this.rows.current = row.seq;
       this.rows.set(row.id, row, changed ?? false);
       this.rows.current = current;
     }
@@ -12818,8 +10376,7 @@ export class AcpmuxDirectClient {
   /// A prompt or a turn start at `seq`: a suggestion before it is spent.
   private suggestionFenced(seq: number): void {
     this.suggestionFence = Math.max(this.suggestionFence, seq);
-    if (this.promptSuggestion && this.promptSuggestion.seq <= seq)
-      this.promptSuggestion = undefined;
+    if (this.promptSuggestion && this.promptSuggestion.seq <= seq) this.promptSuggestion = undefined;
   }
 
   private forgetSuggestion(): void {
@@ -12832,18 +10389,11 @@ export class AcpmuxDirectClient {
     if (this.keptTurnEnd) this.reopenKeptTurn();
     this.rows.current = event.seq;
     // The chat's own thread is named in every turn (a Codex spawn's parent): it spans no cut.
-    SubagentFold.namedIn(
-      event,
-      sessionUpdate(event),
-      this.selectedSessionId,
-      (id) => {
-        if (this.subagents.isChatThread(id)) return;
-        if (event.seq < (this.subagentFirstSeen.get(id) ?? Infinity))
-          this.subagentFirstSeen.set(id, event.seq);
-        if (event.seq > (this.subagentLastSeen.get(id) ?? -Infinity))
-          this.subagentLastSeen.set(id, event.seq);
-      },
-    );
+    SubagentFold.namedIn(event, sessionUpdate(event), this.selectedSessionId, (id) => {
+      if (this.subagents.isChatThread(id)) return;
+      if (event.seq < (this.subagentFirstSeen.get(id) ?? Infinity)) this.subagentFirstSeen.set(id, event.seq);
+      if (event.seq > (this.subagentLastSeen.get(id) ?? -Infinity)) this.subagentLastSeen.set(id, event.seq);
+    });
     try {
       this.reduceEvent(event);
     } finally {
@@ -12866,73 +10416,43 @@ export class AcpmuxDirectClient {
       // Draws nothing: where the transcript's older turns end. The oldest one held is the seeded
       // page's (a page of the log seq order puts first).
       const before = Number(msg.before);
-      if (
-        event.seq >= 1 &&
-        before > 0 &&
-        (this.nativeSeed === undefined || event.seq < this.nativeSeed.seq)
-      )
-        this.nativeSeed = {
-          seq: event.seq,
-          before,
-          mark: typeof msg.mark === "string" ? msg.mark : undefined,
-        };
+      if (event.seq >= 1 && before > 0 && (this.nativeSeed === undefined || event.seq < this.nativeSeed.seq))
+        this.nativeSeed = { seq: event.seq, before, mark: typeof msg.mark === "string" ? msg.mark : undefined };
       return;
     }
     const update = sessionUpdate(event);
-    if (
-      sessionId &&
-      update &&
-      (event.kind === "tool_call" || event.kind === "tool_call_update")
-    ) {
-      const tool = String(
-        update._meta?.claude?.tool ?? update.title ?? "",
-      ).toLowerCase();
+    if (sessionId && update && (event.kind === "tool_call" || event.kind === "tool_call_update")) {
+      const tool = String(update._meta?.claude?.tool ?? update.title ?? "").toLowerCase();
       const editing =
         update.kind === "edit" ||
         update.kind === "fileChange" ||
         update.kind === "delete" ||
         update.kind === "move" ||
-        (Array.isArray(update.content) &&
-          update.content.some((item: any) => item?.type === "diff")) ||
+        (Array.isArray(update.content) && update.content.some((item: any) => item?.type === "diff")) ||
         /(?:edit|write|patch|replace|notebookedit)/.test(tool);
       if (editing) rememberPlanEdit(sessionId, editPaths(update));
     }
     const resultTurnId =
-      event.kind === "turn_result" &&
-      typeof msg.turnId === "string" &&
-      msg.turnId
-        ? msg.turnId
-        : undefined;
-    if (
-      event.dir === "mux" &&
-      ["turn_end", "turn_result", "turn_error"].includes(event.kind)
-    ) {
-      const terminalTurnId =
-        typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
+      event.kind === "turn_result" && typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
+    if (event.dir === "mux" && ["turn_end", "turn_result", "turn_error"].includes(event.kind)) {
+      const terminalTurnId = typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
       // An end naming a turn is late when another named turn runs, or when it names a turn that has
       // ended (its result came) or that a newer turn opened over. A late end only settles its own Stop.
       const late =
         terminalTurnId !== undefined &&
         (this.runningTurnId !== undefined
           ? terminalTurnId !== this.runningTurnId
-          : this.supersededTurns.has(terminalTurnId) ||
-            this.endedTurns.has(terminalTurnId));
+          : this.supersededTurns.has(terminalTurnId) || this.endedTurns.has(terminalTurnId));
       // Behind the compaction fence an end naming no turn cannot say which turn it closes.
-      const ambiguous =
-        this.compactionFenceSeq !== undefined && terminalTurnId === undefined;
+      const ambiguous = this.compactionFenceSeq !== undefined && terminalTurnId === undefined;
       if (ambiguous || late) {
         // The old Stop can be acknowledged independently, before any turn-scoped side effects
         // (including foreground subagents) see a result that belongs to a different turn.
-        if (terminalTurnId !== undefined && terminalTurnId === this.stopTurnId)
-          this.stopAnswered(event);
+        if (terminalTurnId !== undefined && terminalTurnId === this.stopTurnId) this.stopAnswered(event);
         return;
       }
     }
-    if (
-      sessionId &&
-      event.dir === "mux" &&
-      ["turn_end", "turn_result", "turn_error"].includes(event.kind)
-    ) {
+    if (sessionId && event.dir === "mux" && ["turn_end", "turn_result", "turn_error"].includes(event.kind)) {
       clearPlanScope(sessionId);
     }
     // Route child updates before session metadata's early returns too: a helper's init or
@@ -12949,8 +10469,7 @@ export class AcpmuxDirectClient {
       this.subagents.session = this.selectedSessionId;
       this.subagents.harness = this.summary?.harness;
       if (this.subagents.reduce(event, update)) {
-        const call =
-          typeof update.toolCallId === "string" ? update.toolCallId : undefined;
+        const call = typeof update.toolCallId === "string" ? update.toolCallId : undefined;
         // A later command update can associate a shell call with its recorded child session.
         if (call && this.subagents.isRun(call)) this.dropToolItem(call);
         this.takeSubagentRows();
@@ -12977,20 +10496,13 @@ export class AcpmuxDirectClient {
         const output = callOutputTokens(update);
         if (output !== undefined) this.turnTokens += output;
         const split = callTokenSplit(update, output);
-        this.turnTokenSplit =
-          split && this.turnTokenSplit
-            ? addSplit(this.turnTokenSplit, split)
-            : undefined;
+        this.turnTokenSplit = split && this.turnTokenSplit ? addSplit(this.turnTokenSplit, split) : undefined;
       }
       if (Number.isFinite(used) && Number.isFinite(size) && size > 0) {
         const setup = usageSetup(update, used);
         // A new model window (a model switch) makes the last /context's window stale until the
         // next one arrives: the meter reads the model's own until then (compactingUsage).
-        if (
-          this.usage &&
-          this.usage.size !== size &&
-          this.summary?.contextBreakdown
-        )
+        if (this.usage && this.usage.size !== size && this.summary?.contextBreakdown)
           this.summary = { ...this.summary, contextBreakdown: undefined };
         // When the chat's prompt cache lapses (unix ms), as acpmux computed it from the last
         // model request and the harness's TTL; a report without one has no warm cache to show.
@@ -12999,9 +10511,7 @@ export class AcpmuxDirectClient {
           used,
           size,
           ...(setup === undefined ? {} : { setup }),
-          ...(Number.isFinite(cacheExpiresAt) && cacheExpiresAt > 0
-            ? { cacheExpiresAt }
-            : {}),
+          ...(Number.isFinite(cacheExpiresAt) && cacheExpiresAt > 0 ? { cacheExpiresAt } : {}),
         };
       }
       return;
@@ -13013,11 +10523,7 @@ export class AcpmuxDirectClient {
     if (update?.sessionUpdate === CONFIG_KIND) {
       // The event at attach's own lastSeq may be newer than the options it names (acpmux numbers the
       // event before it writes them): only events before it are history.
-      if (
-        !Array.isArray(update.configOptions) ||
-        (event.seq && event.seq < this.configSeq)
-      )
-        return;
+      if (!Array.isArray(update.configOptions) || (event.seq && event.seq < this.configSeq)) return;
       this.summary = { ...this.summary, configOptions: update.configOptions };
       if (event.seq) this.configSeq = event.seq;
       return;
@@ -13029,8 +10535,7 @@ export class AcpmuxDirectClient {
       update?.sessionUpdate === SESSION_INFO_KIND
         ? contextBreakdownOf(update?._meta?.acpmux?.contextBreakdown)
         : undefined;
-    if (breakdown && this.summary)
-      this.summary = { ...this.summary, contextBreakdown: breakdown };
+    if (breakdown && this.summary) this.summary = { ...this.summary, contextBreakdown: breakdown };
     // Codex owns its goal lifecycle in `_meta.goal`; apply live completion and clearing before
     // the session-start row's early return so the persistent strip follows the harness event.
     if (
@@ -13042,55 +10547,32 @@ export class AcpmuxDirectClient {
       this.summary = { ...this.summary, goal: taskGoal(update._meta.goal) };
     }
     // An update that carries only the breakdown has nothing more to draw.
-    if (
-      breakdown &&
-      update.title === undefined &&
-      Object.keys(update._meta ?? {}).every((key) => key === "acpmux")
-    )
+    if (breakdown && update.title === undefined && Object.keys(update._meta ?? {}).every((key) => key === "acpmux"))
       return;
     // Claude Code names its version and model on every turn's init line. Session Info keeps the
     // latest; the transcript draws a line only where a turn's model or route is new: changed from
     // the turn before, or, on the first, not the chat's own model.
     const start =
       update?.sessionUpdate === SESSION_INFO_KIND
-        ? sessionStartOf(update, {
-            harness: this.summary?.harness,
-            cwd: this.summary?.cwd,
-          })
+        ? sessionStartOf(update, { harness: this.summary?.harness, cwd: this.summary?.cwd })
         : undefined;
     if (start) {
-      if (!this.latestStart || event.seq >= this.latestStart.seq)
-        this.latestStart = { seq: event.seq, start };
-      if (
-        insertRunChange(this.runChanges, {
-          seq: event.seq,
-          at: event.at,
-          start,
-        })
-      )
-        this.drawRunChanges();
+      if (!this.latestStart || event.seq >= this.latestStart.seq) this.latestStart = { seq: event.seq, start };
+      if (insertRunChange(this.runChanges, { seq: event.seq, at: event.at, start })) this.drawRunChanges();
       return;
     }
     if (event.dir === "mux") {
       // A stopped or completed turn, or a gone agent, ends the subagents it would never report again.
       const left = subagentsLeft(event.kind, msg);
       this.subagents.cause = this.turnStopCause(event);
-      if (left && this.subagents.stopRunning(left, event.at))
-        this.takeSubagentRows();
-      if (
-        event.kind === "race" &&
-        msg.parent === this.selectedSessionId &&
-        typeof msg.id === "string"
-      ) {
+      if (left && this.subagents.stopRunning(left, event.at)) this.takeSubagentRows();
+      if (event.kind === "race" && msg.parent === this.selectedSessionId && typeof msg.id === "string") {
         for (const listener of this.raceListeners) listener(msg as RaceRecord);
       } else if (event.kind === "claim_checks") {
         this.markClaims(msg);
       } else if (event.kind === BOOKMARKS_KIND) {
         // Another pane (or the TUI) marked a prompt: the minimap shows acpmux's marks.
-        bookmarksHeard(
-          event.sessionId ?? this.selectedSessionId,
-          event.msg?.bookmarks,
-        );
+        bookmarksHeard(event.sessionId ?? this.selectedSessionId, event.msg?.bookmarks);
       } else if (event.kind === "forked") {
         this.forkedAtSeq = event.seq;
         // Where the chat's history ends and the fork's own begins: what the fork holds, and from
@@ -13098,9 +10580,7 @@ export class AcpmuxDirectClient {
         // have???"). One quiet line at the cut; the rows above it are the chat's, through the
         // turn it was forked at.
         const parent =
-          typeof msg.parentId === "string"
-            ? this.sessions.find((s) => s.sessionId === msg.parentId)
-            : undefined;
+          typeof msg.parentId === "string" ? this.sessions.find((s) => s.sessionId === msg.parentId) : undefined;
         const chat = parent ? sessionTitle(parent) : "";
         // A fork of a subagent (Fork with <model>… on its chips) names the subagent and its chat.
         const subagent = forkedSubagentName(msg);
@@ -13117,9 +10597,7 @@ export class AcpmuxDirectClient {
               ? translate("notice.forkedFrom", { chat })
               : translate("notice.forkedFromGone"),
           // The chat's name links back to it (conversation/ForkedFromLine.tsx, #50086).
-          ...(parent
-            ? { forkedFrom: { parentId: parent.sessionId, chat } }
-            : {}),
+          ...(parent ? { forkedFrom: { parentId: parent.sessionId, chat } } : {}),
         });
         // An agent that could not fork the working chat: the fork's agent reads the chat's
         // transcript instead, and the fork says so in one line (acpmux `hub/fork.rs`).
@@ -13138,16 +10616,13 @@ export class AcpmuxDirectClient {
         // The fork's agent did not start after the fork answered (acpmux `hub/fork.rs`); the
         // first prompt starts it again.
         const id = `fork-start-${event.seq}`;
-        const reason =
-          typeof msg.error === "string" && msg.error ? msg.error : undefined;
+        const reason = typeof msg.error === "string" && msg.error ? msg.error : undefined;
         this.rows.set(id, {
           id,
           version: 1,
           at: event.at,
           kind: "notice",
-          text: reason
-            ? translate("notice.forkStartFailedReason", { reason })
-            : translate("notice.forkStartFailed"),
+          text: reason ? translate("notice.forkStartFailedReason", { reason }) : translate("notice.forkStartFailed"),
         });
       } else if (event.kind === "failover") {
         // acpmux moved the chat to its fallback harness (`hub/turns.rs`); the turn goes on there.
@@ -13155,8 +10630,7 @@ export class AcpmuxDirectClient {
           this.endAssistantSegment();
           this.streamingActivity = undefined;
           // The last harness's /context is not the fallback's: acpmux drops it there too.
-          if (this.summary?.contextBreakdown)
-            this.summary = { ...this.summary, contextBreakdown: undefined };
+          if (this.summary?.contextBreakdown) this.summary = { ...this.summary, contextBreakdown: undefined };
           const id = `failover-${event.seq}`;
           this.rows.set(id, {
             id,
@@ -13168,31 +10642,20 @@ export class AcpmuxDirectClient {
         }
       } else if (event.kind === "inbox" || event.kind === "inbox_triaged") {
         // A held surge's snapshot (acpmux's receiver): the hat's one row, never a row per message.
-        this.surge = newerSurge(
-          this.surge,
-          surgeOfEvent(event.kind, msg, event.seq, event.at),
-        );
+        this.surge = newerSurge(this.surge, surgeOfEvent(event.kind, msg, event.seq, event.at));
       } else if (event.kind === "recap") {
         this.recordRecap(event, msg);
       } else if (event.kind === "memory_offer") {
         // Facts acpmux offers to add to the project's instructions file after a turn in which the
         // person corrected the agent: one card under that turn (conversation/MemoryOfferCard.tsx).
         // A resolution heard first (an older page read later) settles it as it is drawn.
-        const offer = this.supportsMemoryInbox
-          ? memoryOfferFromRecord(msg)
-          : undefined;
+        const offer = this.supportsMemoryInbox ? memoryOfferFromRecord(msg) : undefined;
         if (offer) {
           const id = memoryRowId(offer.offerId);
           const early = this.memoryEarly.get(offer.offerId) ?? [];
           this.memoryEarly.delete(offer.offerId);
           const memory = early.reduce(settleMemoryOffer, offer);
-          this.rows.set(id, {
-            id,
-            version: 1,
-            at: event.at,
-            kind: MEMORY_OFFER,
-            memory,
-          });
+          this.rows.set(id, { id, version: 1, at: event.at, kind: MEMORY_OFFER, memory });
         }
       } else if (event.kind === "memory_resolved") {
         // Some of an offer's facts settled (accepted or dismissed, here or from another client).
@@ -13202,9 +10665,7 @@ export class AcpmuxDirectClient {
         // The chat qualified for the prompt coach (the person corrected the agent three or more times
         // before moving on): no row of its own. Once the batch it came in is folded, the page asks
         // acpmux once to write the rewrite, unless that batch already held it (`askCoaches`).
-        const offer = this.supportsPromptCoach
-          ? coachOfferFromRecord(msg)
-          : undefined;
+        const offer = this.supportsPromptCoach ? coachOfferFromRecord(msg) : undefined;
         if (offer) this.considerCoach(offer.coachId, this.selectedSessionId);
       } else if (event.kind === "coach") {
         // The rewrite acpmux wrote for a `coach_offer` (conversation/PromptCoachCard.tsx): one card,
@@ -13215,36 +10676,22 @@ export class AcpmuxDirectClient {
         const coachId = coachIdOf(msg);
         if (coachId) this.coachMade.add(coachId);
         const sessionId = this.selectedSessionId ?? "";
-        const draws =
-          !this.fedMode &&
-          (this.supportsPromptCoach || this.replayThrough !== undefined);
+        const draws = !this.fedMode && (this.supportsPromptCoach || this.replayThrough !== undefined);
         const coach = draws ? promptCoachFromRecord(msg, sessionId) : undefined;
         if (coach && promptCoachEnabled() && !promptCoachDismissed(sessionId)) {
           const id = coachRowId(coach.coachId);
-          this.rows.set(id, {
-            id,
-            version: 1,
-            at: event.at,
-            kind: PROMPT_COACH,
-            coach,
-          });
+          this.rows.set(id, { id, version: 1, at: event.at, kind: PROMPT_COACH, coach });
         }
       } else if (event.kind === "preset_approval_request") {
         // acpmux refused an agent's start on another machine until the person approves its
         // no-prompt preset once: one card per preset and digest (conversation/PresetApprovalCard.tsx).
         const ask = presetApprovalAsk(msg);
-        if (ask)
-          this.applyPresetApprovals(
-            this.presetApprovals.request(event.seq, event.at, ask),
-          );
+        if (ask) this.applyPresetApprovals(this.presetApprovals.request(event.seq, event.at, ask));
       } else if (event.kind === "preset_approval_decision") {
         // The person answered (here or in another window): the card for that preset and digest
         // shown before it closes; one read late may split a card it falls inside.
         const decision = presetApprovalDecision(msg);
-        if (decision)
-          this.applyPresetApprovals(
-            this.presetApprovals.decide(event.seq, decision),
-          );
+        if (decision) this.applyPresetApprovals(this.presetApprovals.decide(event.seq, decision));
       } else if (event.kind === BACKGROUND_TURN_KIND) {
         this.reduceBackgroundTurn(event, msg);
       } else if (event.kind === "host_notice") {
@@ -13259,13 +10706,7 @@ export class AcpmuxDirectClient {
           this.holdAssistantSegment();
           this.streamingActivity = undefined;
           const id = `host-notice-${event.seq}`;
-          this.rows.set(id, {
-            id,
-            version: 1,
-            at: event.at,
-            kind: "notice",
-            text: msg.text,
-          });
+          this.rows.set(id, { id, version: 1, at: event.at, kind: "notice", text: msg.text });
         }
       } else if (event.kind === "policy_unenforced") {
         // The chat's policy is narrower than approve-all and its harness has no mode that asks
@@ -13276,9 +10717,7 @@ export class AcpmuxDirectClient {
           // reason (never shown) says whether OpenCode's own settings decide; the family only for a
           // record without one.
           const opencode =
-            typeof msg.reason === "string"
-              ? msg.reason.startsWith("opencode")
-              : this.summary?.family === "opencode";
+            typeof msg.reason === "string" ? msg.reason.startsWith("opencode") : this.summary?.family === "opencode";
           this.rows.set(id, {
             id,
             version: 1,
@@ -13313,31 +10752,21 @@ export class AcpmuxDirectClient {
         const from = sentFrom(msg);
         if (from) {
           this.sentFromPrompts.set(from.promptId, from);
-          const rowId =
-            this.promptRowKeys.get(from.promptId) ??
-            this.heldPromptRowKeys?.get(from.promptId);
+          const rowId = this.promptRowKeys.get(from.promptId) ?? this.heldPromptRowKeys?.get(from.promptId);
           const row = rowId === undefined ? undefined : this.rows.get(rowId);
           if (
             row?.kind === "user" &&
             (!row.untyped || row.incoming?.kind === "message") &&
             row.promptId === from.promptId
           )
-            this.rows.set(row.id, {
-              ...row,
-              version: row.version + 1,
-              sentFrom: from,
-            });
+            this.rows.set(row.id, { ...row, version: row.version + 1, sentFrom: from });
           const noticeId = this.inboxClaimRows.get(from.promptId);
-          const notice =
-            noticeId === undefined ? undefined : this.rows.get(noticeId);
+          const notice = noticeId === undefined ? undefined : this.rows.get(noticeId);
           if (notice?.incoming?.kind === "inbox")
             this.rows.set(notice.id, {
               ...notice,
               version: notice.version + 1,
-              incoming: {
-                ...notice.incoming,
-                notice: this.withSentFrom(notice.incoming.notice),
-              },
+              incoming: { ...notice.incoming, notice: this.withSentFrom(notice.incoming.notice) },
             });
         }
       } else if (event.kind === "session_offer") {
@@ -13360,26 +10789,17 @@ export class AcpmuxDirectClient {
         if (msg.steer !== true) this.promptEndsBackground(event);
         // The continuation's raw instructions stay hidden. Its provenance supplies only the
         // attempt marker; a new prompt clears it, while a steer keeps the same turn's marker.
-        if (msg.steer !== true)
-          this.autoResumedAttempt = autoResumeAttempt(msg);
-        if (msg.steer !== true)
-          this.cacheCompactPrompt = isCacheCompaction(msg);
-        const promptId =
-          typeof msg.promptId === "string" ? msg.promptId : undefined;
+        if (msg.steer !== true) this.autoResumedAttempt = autoResumeAttempt(msg);
+        if (msg.steer !== true) this.cacheCompactPrompt = isCacheCompaction(msg);
+        const promptId = typeof msg.promptId === "string" ? msg.promptId : undefined;
         if (msg.steer !== true) {
           this.suggestionFenced(event.seq ?? 0);
-          const openedTurnId =
-            typeof msg.turnId === "string" && msg.turnId
-              ? msg.turnId
-              : undefined;
+          const openedTurnId = typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
           this.stopSeesTurnOpen(event, openedTurnId, true);
           this.runningTurnId = openedTurnId;
           // The fence covers the turn the forced Stop's next prompt started. A later explicit prompt
           // starts a turn whose unscoped boundaries are its own again, so its compactions can end.
-          if (
-            this.compactionFenceSeq !== undefined &&
-            event.seq > this.compactionFenceSeq
-          )
+          if (this.compactionFenceSeq !== undefined && event.seq > this.compactionFenceSeq)
             this.compactionFenceSeq = undefined;
           // A forced compaction result can follow the next prompt's echo. Retire the old inferred
           // row before that prompt so the delayed boundary cannot complete it or close the new turn.
@@ -13392,17 +10812,12 @@ export class AcpmuxDirectClient {
         const text = typeof msg.text === "string" ? msg.text : undefined;
         const fallbackPromptId =
           promptId ??
-          (text
-            ? [...this.optimisticPromptTexts.entries()].find(
-                ([, value]) => value === text,
-              )?.[0]
-            : undefined);
+          (text ? [...this.optimisticPromptTexts.entries()].find(([, value]) => value === text)?.[0] : undefined);
         // Capture the queue metadata before acceptance removes its row: an older or capped
         // user_message may carry only text, while the queue still holds its paste/file parts.
         const knownParts = fallbackPromptId
           ? (this.optimisticPromptParts.get(fallbackPromptId) ??
-            this.queue.find((entry) => entry.id === fallbackPromptId)
-              ?.inlineParts)
+            this.queue.find((entry) => entry.id === fallbackPromptId)?.inlineParts)
           : undefined;
         // Keep the optimistic row as the durable row. React keys transcript rows by `id`, so
         // replacing it with `user-${event.seq}` would unmount the prompt exactly when the echo
@@ -13418,9 +10833,7 @@ export class AcpmuxDirectClient {
           this.promptAccepts.get(fallbackPromptId)?.();
           // A prompt the pane put in the queue that ran at once (the turn ended meanwhile).
           if (this.queue.some((entry) => entry.id === fallbackPromptId))
-            this.queue = this.queue.filter(
-              (entry) => entry.id !== fallbackPromptId,
-            );
+            this.queue = this.queue.filter((entry) => entry.id !== fallbackPromptId);
         }
         this.subagents.closeBatch();
         // An agent reads a steer once the reply it writes ends (Claude Code): the rest of that
@@ -13437,12 +10850,7 @@ export class AcpmuxDirectClient {
         // turn's end paused (that end came for this prompt) is held the same way: the rest of its
         // message goes on in its row above the prompt (Leo, 2026-11-22 08:25Z: "ok, well. this
         // happened again. you need to help decide what goes on in this case and perfect it.").
-        if (
-          msg.steer === true ||
-          this.streamingAssistantMessageId ||
-          this.pausedReply
-        )
-          this.holdAssistantSegment();
+        if (msg.steer === true || this.streamingAssistantMessageId || this.pausedReply) this.holdAssistantSegment();
         else this.endAssistantSegment();
         // A call id names a call within its prompt: an adapter that numbers calls per process
         // reuses one in a later prompt, whose call draws under that prompt (cx-jzhka). A steer
@@ -13490,24 +10898,15 @@ export class AcpmuxDirectClient {
         // acpmux ends a turn Claude Code ran on its own when a prompt arrives (hub/background_turn.rs,
         // reason `prompt`). Leo, 2026-11-21, on a five-paragraph answer to his message that never
         // drew, the finish's turn having closed quiet over it: "things dont get rendeed?".
-        if (
-          msg.steer === true &&
-          this.bgDoneTurns.size > 0 &&
-          incoming === undefined &&
-          !received
-        )
-          for (const id of Array.from(this.bgDoneTurns.keys()))
-            this.endBgDoneTurn(event, id, "prompt");
+        if (msg.steer === true && this.bgDoneTurns.size > 0 && incoming === undefined && !received)
+          for (const id of Array.from(this.bgDoneTurns.keys())) this.endBgDoneTurn(event, id, "prompt");
         const shown =
           incoming?.kind === "message"
             ? {
                 // A tool's notice keeps its title in the row's text, so Find, Copy and export read it
                 // and a notice of a title alone is no empty row.
                 text: incoming.message.notice
-                  ? noticeRowText(
-                      incoming.message.notice,
-                      incoming.message.text,
-                    )
+                  ? noticeRowText(incoming.message.notice, incoming.message.text)
                   : incoming.message.text,
                 incoming,
                 resend: raw,
@@ -13517,17 +10916,12 @@ export class AcpmuxDirectClient {
               : incoming?.kind === "inbox"
                 ? {
                     text: inboxText(incoming.notice),
-                    incoming: {
-                      ...incoming,
-                      notice: this.withSentFrom(incoming.notice),
-                    },
+                    incoming: { ...incoming, notice: this.withSentFrom(incoming.notice) },
                   }
                 : incoming?.kind === "hidden"
                   ? { text: "", incoming }
                   : { text: incoming?.kind === "prompt" ? incoming.text : raw };
-        const untyped =
-          taskResult !== undefined ||
-          (incoming !== undefined && incoming.kind !== "prompt");
+        const untyped = taskResult !== undefined || (incoming !== undefined && incoming.kind !== "prompt");
         // The person typed this one: its read ends the cut row there (`personCut`).
         if (this.assistantCut && !untyped && !blank) this.personCut = true;
         if (!untyped && !blank) this.answeredInChat(event);
@@ -13537,16 +10931,11 @@ export class AcpmuxDirectClient {
         if (received) this.rows.delete(`received-${received.offerId}`);
         if (received) this.receivedOffers.add(received.offerId);
         // The steer this prompt is (its turn ended first) was never read: its row gives way to this one.
-        const steered =
-          msg.steer !== true && promptId
-            ? this.steerRows.get(promptId)
-            : undefined;
+        const steered = msg.steer !== true && promptId ? this.steerRows.get(promptId) : undefined;
         if (promptId && steered) {
           this.rows.delete(steered);
           this.steerRows.delete(promptId);
-          this.waitingSteers = this.waitingSteers.filter(
-            (waiting) => waiting.rowId !== steered,
-          );
+          this.waitingSteers = this.waitingSteers.filter((waiting) => waiting.rowId !== steered);
         }
         // The prompt is in the transcript now: a queue row of it (its `dequeued` record missed, or a
         // listing from before it went in) gives way, so the message never shows twice.
@@ -13555,36 +10944,24 @@ export class AcpmuxDirectClient {
         // A newer prompt means any steer before it was read; a second steer can come in the same step.
         if (msg.steer !== true) this.landSteer();
         if (msg.steer !== true && promptId) this.promptsShown.add(promptId);
-        if (promptId !== undefined && promptId === this.interrupting)
-          this.interrupting = undefined;
+        if (promptId !== undefined && promptId === this.interrupting) this.interrupting = undefined;
         // A prompt sent now that ended the turn it went into goes on with that turn. Another prompt
         // opening a turn first means it never ran.
         const steer = msg.steer === true ? "waiting" : undefined;
-        const continues =
-          promptId !== undefined && this.continuations.has(promptId);
+        const continues = promptId !== undefined && this.continuations.has(promptId);
         if (continues) this.continueTurn(promptId!);
-        else if (this.awaiting !== undefined && msg.steer !== true)
-          this.dropContinuation(this.awaiting);
+        else if (this.awaiting !== undefined && msg.steer !== true) this.dropContinuation(this.awaiting);
         const durableRowId =
           optimisticRowId ??
-          (fallbackPromptId
-            ? this.promptRowKeys.get(fallbackPromptId)
-            : undefined) ??
+          (fallbackPromptId ? this.promptRowKeys.get(fallbackPromptId) : undefined) ??
           `user-${event.seq}`;
-        if (fallbackPromptId)
-          this.promptRowKeys.set(fallbackPromptId, durableRowId);
+        if (fallbackPromptId) this.promptRowKeys.set(fallbackPromptId, durableRowId);
         if (incoming?.kind === "inbox")
           for (const thread of incoming.notice.threads)
-            for (const id of thread.promptIds)
-              this.inboxClaimRows.set(id, durableRowId);
+            for (const id of thread.promptIds) this.inboxClaimRows.set(id, durableRowId);
         // A new list, never one changed in place: the snapshot names its rows by the list's identity.
-        if (steer === "waiting")
-          this.waitingSteers = [
-            ...this.waitingSteers,
-            { rowId: durableRowId, promptId },
-          ];
-        if (steer === "waiting" && promptId)
-          this.steerRows.set(promptId, durableRowId);
+        if (steer === "waiting") this.waitingSteers = [...this.waitingSteers, { rowId: durableRowId, promptId }];
+        if (steer === "waiting" && promptId) this.steerRows.set(promptId, durableRowId);
         if (
           steer === "waiting" &&
           this.stoppingTurn &&
@@ -13593,9 +10970,7 @@ export class AcpmuxDirectClient {
             msg.turnId === this.stoppingTurn.turnId)
         )
           this.lateSteers = [...this.lateSteers, durableRowId];
-        const optimisticRow = optimisticRowId
-          ? this.rows.get(optimisticRowId)
-          : undefined;
+        const optimisticRow = optimisticRowId ? this.rows.get(optimisticRowId) : undefined;
         this.rows.set(durableRowId, {
           id: durableRowId,
           version: (optimisticRow?.version ?? 0) + 1,
@@ -13604,28 +10979,18 @@ export class AcpmuxDirectClient {
           ...shown,
           ...(untyped ? { untyped } : {}),
           ...(sentByChief(msg) ? { from: "chief" as const } : {}),
-          ...(!untyped && promptAuthor(msg)
-            ? { author: promptAuthor(msg) }
-            : {}),
-          ...(!untyped && cliHost(msg.client)
-            ? { viaCli: cliHost(msg.client) }
-            : {}),
+          ...(!untyped && promptAuthor(msg) ? { author: promptAuthor(msg) } : {}),
+          ...(!untyped && cliHost(msg.client) ? { viaCli: cliHost(msg.client) } : {}),
           // Where it came from, under the person's prompt or another agent's message alike: a
           // harness shell's send names its sender and carries its claim too.
-          ...((!untyped || incoming?.kind === "message") &&
-          promptId &&
-          this.sentFromPrompts.has(promptId)
+          ...((!untyped || incoming?.kind === "message") && promptId && this.sentFromPrompts.has(promptId)
             ? { sentFrom: this.sentFromPrompts.get(promptId) }
             : {}),
-          ...(!untyped && recordedAgentText(msg.agentText)
-            ? { agentText: recordedAgentText(msg.agentText) }
-            : {}),
+          ...(!untyped && recordedAgentText(msg.agentText) ? { agentText: recordedAgentText(msg.agentText) } : {}),
           ...(received ? { received } : {}),
           ...(steer ? { steer } : {}),
           ...(continues ? { continues } : {}),
-          ...(steer === "waiting" && promptId
-            ? { steerPromptId: promptId }
-            : {}),
+          ...(steer === "waiting" && promptId ? { steerPromptId: promptId } : {}),
           ...(promptId ? { promptId } : {}),
           ...(typeof msg.turnId === "string" ? { turnId: msg.turnId } : {}),
           // Each image keeps the bytes and size the pane's own row drew it with, so the echo lands
@@ -13636,10 +11001,7 @@ export class AcpmuxDirectClient {
               promptImages(msg.images),
               optimisticRow?.images ??
                 (fallbackPromptId
-                  ? attachedImages(
-                      this.optimisticPromptAttachments.get(fallbackPromptId) ??
-                        [],
-                    )
+                  ? attachedImages(this.optimisticPromptAttachments.get(fallbackPromptId) ?? [])
                   : undefined),
             ),
           }),
@@ -13647,46 +11009,31 @@ export class AcpmuxDirectClient {
           // The blocks the composer sent as pastes, by where they sit in the text acpmux recorded;
           // only while the row shows that text as recorded (a harness note it hides moves them).
           ...(shown.text === raw &&
-            pasteRanges(msg.pasted, raw).length > 0 && {
-              pasted: pasteRanges(msg.pasted, raw),
-            }),
-          ...(fallbackPromptId &&
-          this.optimisticPromptAttachments.get(fallbackPromptId)?.length
-            ? {
-                retryAttachments:
-                  this.optimisticPromptAttachments.get(fallbackPromptId),
-              }
+            pasteRanges(msg.pasted, raw).length > 0 && { pasted: pasteRanges(msg.pasted, raw) }),
+          ...(fallbackPromptId && this.optimisticPromptAttachments.get(fallbackPromptId)?.length
+            ? { retryAttachments: this.optimisticPromptAttachments.get(fallbackPromptId) }
             : {}),
         });
         if (optimisticRowId) this.rows.adoptEventOrder(durableRowId);
         // A steer sits where the person sent it, not where acpmux heard it (`keepSentPlace`).
         if (steer === "waiting") this.rows.keepSentPlace(durableRowId);
         if (fallbackPromptId) {
-          const attachments =
-            this.optimisticPromptAttachments.get(fallbackPromptId);
-          if (attachments?.length)
-            this.retryAttachments.set(durableRowId, attachments);
+          const attachments = this.optimisticPromptAttachments.get(fallbackPromptId);
+          if (attachments?.length) this.retryAttachments.set(durableRowId, attachments);
           const input = this.optimisticPromptInputs.get(fallbackPromptId);
           if (input !== undefined) this.retryInputs.set(durableRowId, input);
           this.optimisticPromptInputs.delete(fallbackPromptId);
           this.optimisticPromptParts.delete(fallbackPromptId);
           this.optimisticPromptAttachments.delete(fallbackPromptId);
           // This pane's prompt reached the agent: its row (now acpmux's) shows it read.
-          this.setDelivery(
-            fallbackPromptId,
-            { state: "read", readAt: event.at },
-            durableRowId,
-          );
+          this.setDelivery(fallbackPromptId, { state: "read", readAt: event.at }, durableRowId);
         }
         this.stoppingOpens(event);
         // A prompt opens its turn; a steer goes into the turn already open.
-        if (promptId && msg.steer !== true)
-          this.turnPrompt = promptRoot(promptId);
+        if (promptId && msg.steer !== true) this.turnPrompt = promptRoot(promptId);
         if (msg.steer !== true)
           this.currentToolScope =
-            typeof promptId === "string" && promptId
-              ? `prompt:${promptRoot(promptId)}`
-              : `event:${event.seq}`;
+            typeof promptId === "string" && promptId ? `prompt:${promptRoot(promptId)}` : `event:${event.seq}`;
         // A prompt that opens a turn is timed from until that turn's own start comes.
         if (!this.turnOpen) {
           this.turnStartedAtMs = undefined;
@@ -13698,22 +11045,13 @@ export class AcpmuxDirectClient {
         if (bgDone) {
           // No prompt row: the background line opens the turn, as a `background_turn` record's does.
           this.rows.delete(durableRowId);
-          const named =
-            typeof msg.turnId === "string" && msg.turnId
-              ? msg.turnId
-              : undefined;
-          this.bgDoneTurns.set(bgDone.promptId, {
-            failed: bgDone.failed,
-            ...(named && { turnId: named }),
-          });
+          const named = typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
+          this.bgDoneTurns.set(bgDone.promptId, { failed: bgDone.failed, ...(named && { turnId: named }) });
           this.reduceBackgroundTurn(event, bgDoneStarted(bgDone));
         }
       } else if (event.kind === "stopping") {
         // acpmux took the person's Stop for the running turn (hub/cancel.rs `mark_stopping`).
-        if (this.turnOpen)
-          this.stoppingTurn = {
-            turnId: typeof msg.turnId === "string" ? msg.turnId : undefined,
-          };
+        if (this.turnOpen) this.stoppingTurn = { turnId: typeof msg.turnId === "string" ? msg.turnId : undefined };
       } else if (event.kind === "turn_retrying") {
         // The harness retries the turn's failed model request (acpmux hub/turn_retry.rs): the live
         // line says the model cannot be reached, never "Thinking" (Leo, 2026-11-03).
@@ -13726,35 +11064,23 @@ export class AcpmuxDirectClient {
         // acpmux's diagnostic of a quiet model (hub/silent_turn.rs): the turn still reads Thinking.
       } else if (event.kind === "turn_started") {
         this.suggestionFenced(event.seq ?? 0);
-        const startedTurnId =
-          typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
-        const bgDoneStarting =
-          typeof msg.promptId === "string"
-            ? this.bgDoneTurns.get(msg.promptId)
-            : undefined;
+        const startedTurnId = typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
+        const bgDoneStarting = typeof msg.promptId === "string" ? this.bgDoneTurns.get(msg.promptId) : undefined;
         // A carried steer opens its turn with no prompt record of its own.
         if (msg.carried) this.promptEndsBackground(event);
-        if (bgDoneStarting && startedTurnId)
-          bgDoneStarting.turnId = startedTurnId;
+        if (bgDoneStarting && startedTurnId) bgDoneStarting.turnId = startedTurnId;
         // A prompt opens its turn (user_message); one opening with none open, and naming no turn, is
         // a turn the agent started on its own, never the turn before's.
         const agentStarted = !this.turnOpen && startedTurnId === undefined;
         if (!this.turnOpen) this.turnOpenedSeq = event.seq;
         this.stoppingOpens(event);
         this.stopSeesTurnOpen(event, startedTurnId, agentStarted);
-        if (
-          this.stoppingTurn &&
-          startedTurnId !== undefined &&
-          startedTurnId !== this.stoppingTurn.turnId
-        ) {
+        if (this.stoppingTurn && startedTurnId !== undefined && startedTurnId !== this.stoppingTurn.turnId) {
           this.stoppingTurn = undefined;
           this.lateSteers = [];
         }
         // A turn that does not name its prompt is no known one's: never the turn before's.
-        this.turnPrompt =
-          typeof msg.promptId === "string" && msg.promptId
-            ? promptRoot(msg.promptId)
-            : undefined;
+        this.turnPrompt = typeof msg.promptId === "string" && msg.promptId ? promptRoot(msg.promptId) : undefined;
         if (startedTurnId) this.currentToolScope = `turn:${startedTurnId}`;
         else if (agentStarted) this.currentToolScope = `event:${event.seq}`;
         this.carryPrompts(msg.carried, startedTurnId);
@@ -13764,31 +11090,18 @@ export class AcpmuxDirectClient {
         if (startedTurnId !== undefined) this.runningTurnId = startedTurnId;
         else if (agentStarted) this.runningTurnId = undefined;
         this.turnTokens = event.seq >= this.usageFromSeq ? 0 : undefined;
-        this.turnTokenSplit =
-          this.turnTokens === undefined ? undefined : NO_TOKENS;
+        this.turnTokenSplit = this.turnTokens === undefined ? undefined : NO_TOKENS;
         this.subagents.startTurn();
         this.settleCompactions(event.seq, true);
         // A Stop before this turn never judges it.
         this.stopAnswered(event);
-        this.rows.set("typing", {
-          id: "typing",
-          version: 1,
-          at: event.at,
-          kind: "typing",
-        });
+        this.rows.set("typing", { id: "typing", version: 1, at: event.at, kind: "typing" });
         this.rows.delete(TURN_RETRY);
       } else if (event.kind === "message_superseded") {
-        const oldMessageId =
-          typeof msg.oldMessageId === "string" ? msg.oldMessageId : undefined;
+        const oldMessageId = typeof msg.oldMessageId === "string" ? msg.oldMessageId : undefined;
         if (oldMessageId) {
-          for (const rowId of this.messageRows.get(oldMessageId) ?? [])
-            this.supersededRowIds.add(rowId);
-          applySupersededMessage(
-            this.rows,
-            this.messageRows,
-            this.supersededMessageIds,
-            oldMessageId,
-          );
+          for (const rowId of this.messageRows.get(oldMessageId) ?? []) this.supersededRowIds.add(rowId);
+          applySupersededMessage(this.rows, this.messageRows, this.supersededMessageIds, oldMessageId);
           if (this.streamingAssistantMessageId === oldMessageId) {
             this.streamingAssistant = undefined;
             this.streamingAssistantMessageId = undefined;
@@ -13819,9 +11132,7 @@ export class AcpmuxDirectClient {
         if (rowId) {
           this.rows.delete(rowId);
           this.steerRows.delete(id);
-          this.waitingSteers = this.waitingSteers.filter(
-            (waiting) => waiting.rowId !== rowId,
-          );
+          this.waitingSteers = this.waitingSteers.filter((waiting) => waiting.rowId !== rowId);
         }
       } else if (event.kind === "turn_error") {
         // turn_result follows with the turn's summary; a Stop it answers settles now.
@@ -13837,8 +11148,7 @@ export class AcpmuxDirectClient {
             .some(
               (row) =>
                 row.turnId === resultTurnId &&
-                (row.compaction?.state === "running" ||
-                  row.compaction?.inferred === true),
+                (row.compaction?.state === "running" || row.compaction?.inferred === true),
             );
         // The turn's own start, read before it is cleared: a page that starts inside the turn holds
         // its `turn_started` but not its prompt, and "Worked for" still counts from the start.
@@ -13850,18 +11160,11 @@ export class AcpmuxDirectClient {
         this.turnPrompt = undefined;
         this.turnTokens = undefined;
         this.turnTokenSplit = undefined;
-        this.settleCompactions(
-          event.seq,
-          event.kind === "turn_result" && msg.cancelForced === true,
-        );
+        this.settleCompactions(event.seq, event.kind === "turn_result" && msg.cancelForced === true);
         this.landSteer();
         // Only the daemon's turn-end event completes Stop, never a client-side deadline.
         this.stopAnswered(event);
-        if (
-          this.stoppingAfterSeq !== undefined &&
-          event.seq > this.stoppingAfterSeq
-        )
-          this.stoppingEnded();
+        if (this.stoppingAfterSeq !== undefined && event.seq > this.stoppingAfterSeq) this.stoppingEnded();
         this.pendingPermission = undefined;
         this.waitingPermissions.clear();
         this.groupedPermissions.clear();
@@ -13873,16 +11176,12 @@ export class AcpmuxDirectClient {
         this.pauseAssistantSegment();
         this.rows.delete("typing");
         this.rows.delete(TURN_RETRY);
-        const checkpoint =
-          event.kind === "turn_result" ? readSummaryCheckpoint(msg) : undefined;
+        const checkpoint = event.kind === "turn_result" ? readSummaryCheckpoint(msg) : undefined;
         const status = String(msg.status ?? "completed");
         const summaryId = `summary-${resultTurnId ?? event.seq}`;
         // A turn a prompt sent now cancelled goes on under that prompt; one that ended first did not.
         // Whatever ended it (acpmux's cancel, or the agent's end_turn), but not a failure, which shows.
-        const continued =
-          event.kind === "turn_result" &&
-          status !== "failed" &&
-          this.interrupting !== undefined;
+        const continued = event.kind === "turn_result" && status !== "failed" && this.interrupting !== undefined;
         if (continued) {
           this.continuations.set(this.interrupting!, summaryId);
           this.awaiting = this.interrupting;
@@ -13890,8 +11189,7 @@ export class AcpmuxDirectClient {
         if (event.kind === "turn_result") this.interrupting = undefined;
         const turnId = resultTurnId;
         if (event.kind === "turn_result" && turnId) {
-          if (msg.cancelForced === true && compactionWasRunning)
-            this.retiredCompactionTurnId = turnId;
+          if (msg.cancelForced === true && compactionWasRunning) this.retiredCompactionTurnId = turnId;
           this.endedTurns.add(turnId);
           if (this.runningTurnId === turnId) this.runningTurnId = undefined;
         }
@@ -13910,16 +11208,8 @@ export class AcpmuxDirectClient {
         // after the turn's end fold had played: the reply jumped up by the fold's height. The end
         // draws the turn as its result will, under the summary its result then fills in.
         const endTurnId =
-          event.kind === "turn_end" &&
-          typeof msg.turnId === "string" &&
-          msg.turnId
-            ? msg.turnId
-            : undefined;
-        if (
-          endTurnId !== undefined &&
-          this.interrupting === undefined &&
-          !this.rows.has(`summary-${endTurnId}`)
-        ) {
+          event.kind === "turn_end" && typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
+        if (endTurnId !== undefined && this.interrupting === undefined && !this.rows.has(`summary-${endTurnId}`)) {
           const ending = `summary-${endTurnId}`;
           this.rows.set(ending, {
             id: ending,
@@ -13933,8 +11223,7 @@ export class AcpmuxDirectClient {
           });
         }
         // The summary the turn's end drew, if it drew one: the result takes its place and its start.
-        const endDrawn =
-          event.kind === "turn_result" ? this.rows.get(summaryId) : undefined;
+        const endDrawn = event.kind === "turn_result" ? this.rows.get(summaryId) : undefined;
         const resultStartedAtMs = turnStartedAtMs ?? endDrawn?.turnStartedAtMs;
         if (event.kind === "turn_result")
           this.rows.set(summaryId, {
@@ -13942,29 +11231,19 @@ export class AcpmuxDirectClient {
             version: (endDrawn?.version ?? 0) + 1,
             at: event.at,
             kind: "turnSummary",
-            ...(resultStartedAtMs !== undefined && {
-              turnStartedAtMs: resultStartedAtMs,
-            }),
+            ...(resultStartedAtMs !== undefined && { turnStartedAtMs: resultStartedAtMs }),
             // A turn paged in from the transcript (`fetchNativeOlder`) is in no log: nothing forks or
             // edits through it, as acpmux forks only through a logged record (`fork_through.rs`).
             ...(event.seq >= 1 ? { seq: event.seq } : {}),
             ...(turnId ? { turnId } : {}),
             ...this.turnTotals(event.at, endedTurnStartedAt),
-            ...(event.kind === "turn_result" && resultTokens
-              ? { tokens: resultTokens }
-              : {}),
+            ...(event.kind === "turn_result" && resultTokens ? { tokens: resultTokens } : {}),
             status,
             ...(continued ? { continued } : {}),
             // An agent that could not start ends its turn with `error` and no `errorText`
             // (acpmux fail_unstarted_turn): the row still names it, as the paused queue's note does.
-            error:
-              msg.errorText ??
-              (status === "failed" && typeof msg.error === "string"
-                ? msg.error
-                : undefined),
-            ...(typeof msg.errorCode === "string" && msg.errorCode
-              ? { errorCode: msg.errorCode }
-              : {}),
+            error: msg.errorText ?? (status === "failed" && typeof msg.error === "string" ? msg.error : undefined),
+            ...(typeof msg.errorCode === "string" && msg.errorCode ? { errorCode: msg.errorCode } : {}),
             ...(checkpoint ? { checkpoint } : {}),
             // acpmux ended a turn whose agent did not answer Stop (`hub/cancel.rs`). The turn reads
             // as any stop does; only the footer's tooltip says cmux ended it (Leo, 2026-11-03:
@@ -13979,26 +11258,20 @@ export class AcpmuxDirectClient {
         // (the agent's acknowledgement draws nothing); a failure keeps its line over the agent's
         // reply, which says why (conversation/bgDoneNotice.ts).
         // The result names its prompt, or only its turn.
-        const resultTurn =
-          typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
+        const resultTurn = typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
         const bgDoneId =
           typeof msg.promptId === "string" && this.bgDoneTurns.has(msg.promptId)
             ? msg.promptId
             : resultTurn === undefined
               ? undefined
-              : [...this.bgDoneTurns].find(
-                  ([, turn]) => turn.turnId === resultTurn,
-                )?.[0];
-        const bgDoneTurn =
-          bgDoneId === undefined ? undefined : this.bgDoneTurns.get(bgDoneId);
-        if (event.kind === "turn_result" && bgDoneId && bgDoneTurn)
-          this.endBgDoneTurn(event, bgDoneId, "result");
+              : [...this.bgDoneTurns].find(([, turn]) => turn.turnId === resultTurn)?.[0];
+        const bgDoneTurn = bgDoneId === undefined ? undefined : this.bgDoneTurns.get(bgDoneId);
+        if (event.kind === "turn_result" && bgDoneId && bgDoneTurn) this.endBgDoneTurn(event, bgDoneId, "result");
       } else if (event.kind === "queue_declined") {
         // The owner declined a guest's prompt: one quiet line where it was declined, never gone silently.
         this.declinedRow(event);
         this.reduceLiveState(event);
-      } else if (!reduceAgentPair(this.rows, event))
-        this.reduceLiveState(event);
+      } else if (!reduceAgentPair(this.rows, event)) this.reduceLiveState(event);
       return;
     }
     if (!update) return;
@@ -14006,17 +11279,14 @@ export class AcpmuxDirectClient {
     if (commands) {
       this.commands = commands;
       this.commandsApplied = true;
-      if (this.selectedSessionId)
-        rememberCommands(this.selectedSessionId, commands);
+      if (this.selectedSessionId) rememberCommands(this.selectedSessionId, commands);
       return;
     }
     const text = textFromContent(update.content);
     const phase = update._meta?.codex?.phase;
-    const assistantPhase =
-      phase === "commentary" || phase === "final_answer" ? phase : undefined;
+    const assistantPhase = phase === "commentary" || phase === "final_answer" ? phase : undefined;
     if (event.kind === "agent_message_chunk" && (text || assistantPhase)) {
-      const messageId =
-        typeof update.messageId === "string" ? update.messageId : undefined;
+      const messageId = typeof update.messageId === "string" ? update.messageId : undefined;
       if (messageId && this.supersededMessageIds.has(messageId)) return;
       const priorRows = messageId ? this.messageRows.get(messageId) : undefined;
       if (!text && assistantPhase && priorRows?.length) {
@@ -14024,11 +11294,7 @@ export class AcpmuxDirectClient {
           const prior = this.rows.get(rowId);
           if (!prior) continue;
           if (prior.assistantPhase !== assistantPhase)
-            this.rows.set(rowId, {
-              ...prior,
-              assistantPhase,
-              version: prior.version + 1,
-            });
+            this.rows.set(rowId, { ...prior, assistantPhase, version: prior.version + 1 });
           // Codex stamps a message's phase twice: once on `item/started`, before its first delta,
           // and again on `item/completed`, when its text is whole (its deltas carry no phase,
           // codex_app_server/message_phases.rs). The echo of a phase the row already has is that
@@ -14036,11 +11302,7 @@ export class AcpmuxDirectClient {
           // (turns.ts `answerComplete`). The row keeps streaming until its turn ends, so what it
           // draws (`keepsReplyRoom`, the tail's safe boundary) is unchanged here.
           else if (prior.textComplete !== true)
-            this.rows.set(rowId, {
-              ...prior,
-              textComplete: true,
-              version: prior.version + 1,
-            });
+            this.rows.set(rowId, { ...prior, textComplete: true, version: prior.version + 1 });
         }
         return;
       }
@@ -14051,32 +11313,16 @@ export class AcpmuxDirectClient {
       }
       // Subagents spawned after the session's own text form a new group.
       this.subagents.closeBatch();
-      if (
-        messageId &&
-        this.streamingAssistantMessageId &&
-        messageId !== this.streamingAssistantMessageId
-      ) {
-        const prior = this.streamingAssistant
-          ? this.rows.get(this.streamingAssistant)
-          : undefined;
-        if (prior)
-          this.rows.set(prior.id, {
-            ...prior,
-            version: prior.version + 1,
-            streaming: false,
-          });
+      if (messageId && this.streamingAssistantMessageId && messageId !== this.streamingAssistantMessageId) {
+        const prior = this.streamingAssistant ? this.rows.get(this.streamingAssistant) : undefined;
+        if (prior) this.rows.set(prior.id, { ...prior, version: prior.version + 1, streaming: false });
         this.streamingAssistant = undefined;
         this.streamingAssistantMessageId = undefined;
       }
       // The message whose row ended at no step of the agent's goes on in that row: one message, one
       // bubble, whatever came between (a turn end it outran, a background turn's end, a subagent's group).
       const paused = this.pausedReply;
-      if (
-        !this.streamingAssistant &&
-        paused &&
-        messageId === paused.messageId &&
-        this.rows.has(paused.row)
-      ) {
+      if (!this.streamingAssistant && paused && messageId === paused.messageId && this.rows.has(paused.row)) {
         this.streamingAssistant = paused.row;
         this.streamingAssistantMessageId = messageId;
         this.assistantCut = false;
@@ -14084,43 +11330,30 @@ export class AcpmuxDirectClient {
       }
       this.pausedReply = undefined;
       // After a cut only the cut message's own text goes on in its row; anything else starts below.
-      if (this.assistantCut && messageId !== this.streamingAssistantMessageId)
-        this.endAssistantSegment();
+      if (this.assistantCut && messageId !== this.streamingAssistantMessageId) this.endAssistantSegment();
       // acpmux ends a reply's segment where the pane cuts its row (hub/stream.rs `cuts_reply`): a
       // chunk of another segment starts its own row, even under the same messageId, so a page that
       // lacks the record the cut was at (a thought, a call) still draws the two rows. Under the same
       // messageId, a segment of another turn or boot goes on in the row: acpmux numbered the message
       // again without a step (a turn that started under it, a restart), never a cut.
       const stampedSegment = replySegment(event);
-      const stamped =
-        stampedSegment === undefined
-          ? undefined
-          : replyRowKey(stampedSegment, messageId);
+      const stamped = stampedSegment === undefined ? undefined : replyRowKey(stampedSegment, messageId);
       const segment = this.streamingSegment;
       if (
         stamped !== undefined &&
         this.streamingAssistant &&
         segment?.row === this.streamingAssistant &&
         segment.segment !== stamped &&
-        (!messageId ||
-          messageId !== this.streamingAssistantMessageId ||
-          !renumberedSegment(segment.segment, stamped))
+        (!messageId || messageId !== this.streamingAssistantMessageId || !renumberedSegment(segment.segment, stamped))
       ) {
         const prior = this.rows.get(this.streamingAssistant);
-        if (prior)
-          this.rows.set(prior.id, {
-            ...prior,
-            version: prior.version + 1,
-            streaming: false,
-          });
+        if (prior) this.rows.set(prior.id, { ...prior, version: prior.version + 1, streaming: false });
         this.streamingAssistant = undefined;
         this.streamingAssistantMessageId = undefined;
       }
       const sameMessage = Boolean(
         this.streamingAssistant &&
-        (!messageId ||
-          !this.streamingAssistantMessageId ||
-          this.streamingAssistantMessageId === messageId),
+        (!messageId || !this.streamingAssistantMessageId || this.streamingAssistantMessageId === messageId),
       );
       if (!sameMessage) {
         this.assistantCut = false;
@@ -14136,17 +11369,9 @@ export class AcpmuxDirectClient {
           ? `assistant-${stamped}`
           : `assistant-${event.seq}`;
       // An older page's chunks of a reply held below it: their row joins the held one once the page folded.
-      if (
-        !sameMessage &&
-        stamped !== undefined &&
-        id !== `assistant-${stamped}` &&
-        this.foldingBelow !== undefined
-      ) {
+      if (!sameMessage && stamped !== undefined && id !== `assistant-${stamped}` && this.foldingBelow !== undefined) {
         const into = `assistant-${stamped}`;
-        if (
-          this.rows.get(into)?.kind === "assistant" &&
-          this.rows.orderOf(into) >= this.foldingBelow
-        )
+        if (this.rows.get(into)?.kind === "assistant" && this.rows.orderOf(into) >= this.foldingBelow)
           this.stampedJoins.set(id, into);
       }
       // A chunk the row took already (seq at or below the row's newest) adds nothing again.
@@ -14157,8 +11382,7 @@ export class AcpmuxDirectClient {
       // A message after the reply that was streaming when the steer went: the agent read it.
       if (!sameMessage) this.landSteer();
       const existing = this.rows.get(id);
-      const messageTurnStartedAtMs =
-        existing?.turnStartedAtMs ?? this.turnStartedAtMs;
+      const messageTurnStartedAtMs = existing?.turnStartedAtMs ?? this.turnStartedAtMs;
       // Text after tool calls is a new segment; the next tool call opens a new fold.
       this.streamingActivity = undefined;
       this.rows.set(id, {
@@ -14166,9 +11390,7 @@ export class AcpmuxDirectClient {
         version: (existing?.version ?? 0) + 1,
         at: existing?.at ?? event.at,
         kind: "assistant",
-        ...(messageTurnStartedAtMs !== undefined && {
-          turnStartedAtMs: messageTurnStartedAtMs,
-        }),
+        ...(messageTurnStartedAtMs !== undefined && { turnStartedAtMs: messageTurnStartedAtMs }),
         ...(existing?.modelCalls && { modelCalls: existing.modelCalls }),
         text: `${existing?.text ?? ""}${text}`,
         ...((assistantPhase ?? existing?.assistantPhase) && {
@@ -14176,16 +11398,13 @@ export class AcpmuxDirectClient {
         }),
         // A chunk that carries its phase together with its text is a whole message, never a delta:
         // a watched Codex rollout's reply and a replayed history message come that way, complete.
-        ...(((text && assistantPhase) || existing?.textComplete === true) && {
-          textComplete: true,
-        }),
+        ...(((text && assistantPhase) || existing?.textComplete === true) && { textComplete: true }),
         streaming: true,
       });
       this.streamingAssistant = id;
       this.lastReplyRow = id;
       this.streamingAssistantMessageId = messageId;
-      if (stamped !== undefined)
-        this.streamingSegment = { row: id, segment: stamped };
+      if (stamped !== undefined) this.streamingSegment = { row: id, segment: stamped };
       else if (!sameMessage) this.streamingSegment = undefined;
       if (messageId) {
         const ids = this.messageRows.get(messageId) ?? [];
@@ -14241,10 +11460,7 @@ export class AcpmuxDirectClient {
         ...(existing?.modelCalls && { modelCalls: existing.modelCalls }),
       });
       this.streamingActivity = id;
-    } else if (
-      event.kind === "tool_call" ||
-      event.kind === "tool_call_update"
-    ) {
+    } else if (event.kind === "tool_call" || event.kind === "tool_call_update") {
       const callId = String(update.toolCallId ?? `tool-${event.seq}`);
       const tool = update._meta?.claude?.tool ?? update.title;
       // A call starting under an id seen before is a new call (an adapter may number calls per
@@ -14252,59 +11468,40 @@ export class AcpmuxDirectClient {
       if (event.kind === "tool_call") this.planCalls.delete(callId);
       // A harness's to-do tool (Claude's TodoWrite, Muse's write_todos, DeepSeek's todo_write) draws
       // nothing: cmux keeps no to-do list, and an old chat still holds such calls (hiddenTools.ts).
-      if (
-        event.kind === "tool_call" &&
-        (isTodoToolCall(update, tool) || isMuseTodoCall(update))
-      )
+      if (event.kind === "tool_call" && (isTodoToolCall(update, tool) || isMuseTodoCall(update)))
         this.planCalls.add(callId);
       // A Codex `sleep` ("Wait 45000 ms") draws nothing (hiddenTools.ts `isCodexSleep`).
-      if (event.kind === "tool_call" && isCodexSleep(update))
-        this.planCalls.add(callId);
+      if (event.kind === "tool_call" && isCodexSleep(update)) this.planCalls.add(callId);
       if (this.planCalls.has(callId)) return;
       // An update to a call already shown stays in its fold; a new user-visible call ends the text
       // segment. Discovery plumbing gets an activity row for pending/failed states, but a
       // completed one is filtered from presentation and must not split one assistant message.
       // A new call under a carried id is another call (cx-jzhka); an update finds its running call.
-      if (event.kind === "tool_call" && this.foldingBelow === undefined)
-        this.openCalls.delete(callId);
+      if (event.kind === "tool_call" && this.foldingBelow === undefined) this.openCalls.delete(callId);
       const known =
         this.toolRows.get(callId) ??
-        (event.kind === "tool_call_update" && this.foldingBelow === undefined
-          ? this.openCalls.get(callId)
-          : undefined);
+        (event.kind === "tool_call_update" && this.foldingBelow === undefined ? this.openCalls.get(callId) : undefined);
       const knownRow = known && this.rows.has(known) ? known : undefined;
       // The result of a call this page never saw, naming nothing (a hidden call's, hiddenTools.ts).
       // A terminal result can arrive on its own page before the opener. Keep that result in a
       // temporary row so the opener page can reconcile it; dropping it here leaves the call stuck
       // in progress when the older page lands (review F1).
-      const terminal = ["completed", "failed", "stopped"].includes(
-        String(update.status),
-      );
+      const terminal = ["completed", "failed", "stopped"].includes(String(update.status));
       const carriesResult =
-        update.content !== undefined ||
-        update.rawOutput !== undefined ||
-        (terminal && update.error);
-      const callUnseen =
-        !knownRow && event.kind === "tool_call_update" && showsNothing(update);
+        update.content !== undefined || update.rawOutput !== undefined || (terminal && update.error);
+      const callUnseen = !knownRow && event.kind === "tool_call_update" && showsNothing(update);
       if (callUnseen && !carriesResult) return;
       // That held result draws and counts as nothing (`awaitingCall`, hiddenTools.ts) until its
       // call's page joins it, as the whole record draws a hidden call's result: no row, and no
       // cut in the reply around it.
-      if (!knownRow && !callUnseen && !isPlumbingCall(update))
-        this.endAssistantSegment();
+      if (!knownRow && !callUnseen && !isPlumbingCall(update)) this.endAssistantSegment();
       const id = knownRow ?? this.streamingActivity ?? `activity-${event.seq}`;
       const existing = this.rows.get(id);
       const items = [...(existing?.items ?? [])];
       const itemIndex = items.findIndex((item) => item.tool?.id === callId);
       const previous = itemIndex >= 0 ? items[itemIndex] : undefined;
       const merged = this.holdEdit(
-        mergeToolItem(
-          previous,
-          withRecipient(update, event.msg.params),
-          callId,
-          text,
-          event.at,
-        ),
+        mergeToolItem(previous, withRecipient(update, event.msg.params), callId, text, event.at),
         itemIndex < 0 || items[itemIndex].tool?.status === "pending",
       );
       if (
@@ -14313,39 +11510,22 @@ export class AcpmuxDirectClient {
         merged.tool?.command &&
         !callDescription(update.rawInput)
       )
-        merged.tool.description = backgroundCallLabel(
-          previous.tool,
-          merged.tool.command,
-        );
+        merged.tool.description = backgroundCallLabel(previous.tool, merged.tool.command);
       const awaiting =
-        itemIndex < 0
-          ? callUnseen
-          : items[itemIndex].tool?.awaitingCall === true &&
-            showsNothing(update);
+        itemIndex < 0 ? callUnseen : items[itemIndex].tool?.awaitingCall === true && showsNothing(update);
       const awaited: AcpmuxActivity =
         merged.tool && (merged.tool.awaitingCall === true) !== awaiting
           ? { ...merged, tool: withAwaitingCall(merged.tool, awaiting) }
           : merged;
       // The opening record a shed held aside for a call whose oldest output went (`keepSplits`): its fold is cut.
       const item: AcpmuxActivity =
-        awaited.tool &&
-        !awaited.tool.earlierOutput &&
-        this.earlierOutputOpeners.has(event)
+        awaited.tool && !awaited.tool.earlierOutput && this.earlierOutputOpeners.has(event)
           ? { ...awaited, tool: { ...awaited.tool, earlierOutput: true } }
           : awaited;
       const priorTool = itemIndex >= 0 ? items[itemIndex].tool : undefined;
       // Streaming output alone leaves the summary unchanged; metadata is visible immediately.
       const summaryChanged = (
-        [
-          "title",
-          "description",
-          "command",
-          "inputSummary",
-          "kind",
-          "status",
-          "exitCode",
-          "startedAt",
-        ] as const
+        ["title", "description", "command", "inputSummary", "kind", "status", "exitCode", "startedAt"] as const
       ).some((key) => priorTool?.[key] !== item.tool?.[key]);
       if (itemIndex >= 0) items[itemIndex] = item;
       else items.push(item);
@@ -14354,21 +11534,14 @@ export class AcpmuxDirectClient {
         version: (existing?.version ?? 0) + 1,
         at: existing?.at ?? event.at,
         kind: "activity",
-        toolCount: items.filter(
-          (entry) =>
-            entry.kind === "tool" && !isCompletedPlumbingTool(entry.tool),
-        ).length,
+        toolCount: items.filter((entry) => entry.kind === "tool" && !isCompletedPlumbingTool(entry.tool)).length,
         items,
-        streaming:
-          item.tool?.status !== "completed" && item.tool?.status !== "failed",
+        streaming: item.tool?.status !== "completed" && item.tool?.status !== "failed",
         ...(existing?.modelCalls && { modelCalls: existing.modelCalls }),
       };
       this.rows.set(id, row, itemIndex < 0 || !row.streaming || summaryChanged);
       this.toolRows.set(callId, id);
-      if (
-        this.foldingBelow === undefined &&
-        (!row.streaming || item.tool?.status === "stopped")
-      )
+      if (this.foldingBelow === undefined && (!row.streaming || item.tool?.status === "stopped"))
         this.openCalls.delete(callId);
       // A call folded before any prompt or turn start of its page (an older page cut mid-turn) has
       // no known scope: paging reconciliation may join it to that call's row in any turn.
@@ -14403,9 +11576,7 @@ export class AcpmuxDirectClient {
           description:
             source?.description === null
               ? undefined
-              : task.description ||
-                source?.description ||
-                backgroundNoticeLabel(task),
+              : task.description || source?.description || backgroundNoticeLabel(task),
           state: task.state,
         },
       });
@@ -14414,24 +11585,15 @@ export class AcpmuxDirectClient {
       if (!read) return;
       // The cache timer's compaction says why it ran; a wrapper's own reason stays its own.
       const compaction =
-        this.cacheCompactPrompt && read.reason === undefined
-          ? { ...read, reason: CACHE_EXPIRY_REASON }
-          : read;
+        this.cacheCompactPrompt && read.reason === undefined ? { ...read, reason: CACHE_EXPIRY_REASON } : read;
       // The cancelled compaction's boundary may arrive even after the next prompt starts another
       // compaction. Running updates carry no identity either, so they cannot lift this fence.
       // Keep unscoped boundaries from claiming completion; the turn's terminal result settles
       // any running row with the existing inferred outcome.
-      if (
-        this.compactionFenceSeq !== undefined &&
-        compaction.state !== "running"
-      )
-        return;
+      if (this.compactionFenceSeq !== undefined && compaction.state !== "running") return;
       // A finished compaction replaced the context: its prompt cache is gone until the next call
       // writes one (acpmux sends that call's expiry), so the card stops counting down.
-      if (
-        compaction.state === "completed" &&
-        this.usage?.cacheExpiresAt !== undefined
-      ) {
+      if (compaction.state === "completed" && this.usage?.cacheExpiresAt !== undefined) {
         const { cacheExpiresAt: _gone, ...rest } = this.usage;
         this.usage = rest;
       }
@@ -14451,23 +11613,19 @@ export class AcpmuxDirectClient {
           (row.compaction?.state === "running" ||
             (row.compaction?.inferred === true &&
               (compaction.state !== "running" ||
-                event.at - (this.compactionHeardAt.get(row.id) ?? -Infinity) <=
-                  COMPACTION_REPEAT_WINDOW))) &&
+                event.at - (this.compactionHeardAt.get(row.id) ?? -Infinity) <= COMPACTION_REPEAT_WINDOW))) &&
           (compaction.state !== "running" ||
             row.turnId === undefined ||
             this.runningTurnId === undefined ||
             row.turnId === this.runningTurnId) &&
           (row.seq ?? 0) < event.seq &&
           (row.seq ?? 0) > (running?.seq ?? -1) &&
-          (this.compactionFenceSeq === undefined ||
-            (row.seq ?? 0) >= this.compactionFenceSeq)
+          (this.compactionFenceSeq === undefined || (row.seq ?? 0) >= this.compactionFenceSeq)
         )
           running = row;
       const id = running?.id ?? `compaction-${event.seq}`;
-      const compactionTurnId =
-        compaction.state === "running" ? this.runningTurnId : running?.turnId;
-      if (compaction.state === "running")
-        this.compactionHeardAt.set(id, event.at);
+      const compactionTurnId = compaction.state === "running" ? this.runningTurnId : running?.turnId;
+      if (compaction.state === "running") this.compactionHeardAt.set(id, event.at);
       else this.compactionHeardAt.delete(id);
       this.rows.set(id, {
         id,
@@ -14513,13 +11671,7 @@ export class AcpmuxDirectClient {
   private ownSteerBelow(id: string): boolean {
     return this.rows
       .rowsFrom(this.rows.orderOf(id))
-      .some(
-        (row) =>
-          row.kind === "user" &&
-          !row.incoming &&
-          !row.received &&
-          row.from === undefined,
-      );
+      .some((row) => row.kind === "user" && !row.incoming && !row.received && row.from === undefined);
   }
 
   /// Puts a background shell's update on the call that started it, and says whether it found the
@@ -14528,11 +11680,7 @@ export class AcpmuxDirectClient {
   /// late `running` leaves an ended one as it is.
   /// `mergedFrom` is the held record whose row an older page's call takes this end from: it changed
   /// that call's row (`OrderedRows.mergeChanges`).
-  private markBackgroundCall(
-    task: BackgroundUpdate,
-    at: number,
-    mergedFrom?: number,
-  ): boolean {
+  private markBackgroundCall(task: BackgroundUpdate, at: number, mergedFrom?: number): boolean {
     const found = this.backgroundCall(task);
     if (!found) return false;
     const [row, index] = found;
@@ -14540,8 +11688,7 @@ export class AcpmuxDirectClient {
     const item = items[index]!;
     const tool = item.tool!;
     const ended = task.state !== "running";
-    if (!ended && tool.background && tool.background.state !== "running")
-      return true;
+    if (!ended && tool.background && tool.background.state !== "running") return true;
     const background: AcpmuxBackgroundState = {
       state: task.state,
       ...(task.reason ? { reason: task.reason } : {}),
@@ -14549,27 +11696,21 @@ export class AcpmuxDirectClient {
       ...(ended ? { endedAt: at } : {}),
     };
     const command = tool.command || task.command;
-    const inferred =
-      !task.command && task.description === command?.trim()
-        ? undefined
-        : task.description;
+    const inferred = !task.command && task.description === command?.trim() ? undefined : task.description;
     const description = backgroundCallLabel(tool, command, inferred);
     items[index] = {
       ...item,
       tool: { ...tool, description, background },
     };
     this.rows.set(row.id, { ...row, version: row.version + 1, items }, true);
-    if (mergedFrom !== undefined)
-      this.rows.mergeChanges(row.id, row.id, mergedFrom);
+    if (mergedFrom !== undefined) this.rows.mergeChanges(row.id, row.id, mergedFrom);
     return true;
   }
 
   /// The call a background shell's update is about: the newest call with its tool call id (an
   /// adapter that numbers calls per process reuses one, cx-jzhka). An update without one goes on
   /// the newest shell call that ran the same command and has not ended in the background.
-  private backgroundCall(
-    task: BackgroundUpdate,
-  ): [AcpmuxRow, number] | undefined {
+  private backgroundCall(task: BackgroundUpdate): [AcpmuxRow, number] | undefined {
     let found: [AcpmuxRow, number] | undefined;
     for (const row of this.rows.values()) {
       if (row.kind !== "activity") continue;
@@ -14616,8 +11757,7 @@ export class AcpmuxDirectClient {
       return item;
     }
     const isEdit = tool.kind === "edit" || tool.kind === "fileChange";
-    if (isNew && isEdit && this.openQuestions.size > 0)
-      this.heldEdits.add(tool.id);
+    if (isNew && isEdit && this.openQuestions.size > 0) this.heldEdits.add(tool.id);
     if (!this.heldEdits.has(tool.id) || tool.status === "pending") return item;
     return { ...item, tool: { ...tool, status: "pending" } };
   }
@@ -14626,10 +11766,7 @@ export class AcpmuxDirectClient {
   /// behind this turn) or one that failed to send did not start a turn. With no prompt held (a
   /// page that starts inside the turn), the time runs from the turn's `turn_started`
   /// (`startedAt`); with neither, it is unknown, never the time since the first row held.
-  private turnTotals(
-    endedAt: number,
-    startedAt?: number,
-  ): { durationMs?: number; toolCount: number } {
+  private turnTotals(endedAt: number, startedAt?: number): { durationMs?: number; toolCount: number } {
     // An older page's turn ends below the held rows: its own prompt is the last one before them.
     const below = this.foldingBelow;
     // A folding older page (`OrderedRows.beginPrepend`): back over the rows it made, which are the
@@ -14654,11 +11791,7 @@ export class AcpmuxDirectClient {
         if (row.kind === "activity") toolCount += row.toolCount ?? 0;
       }
       const from = user?.at ?? startedAt;
-      return {
-        durationMs:
-          from === undefined ? undefined : Math.max(0, endedAt - from),
-        toolCount,
-      };
+      return { durationMs: from === undefined ? undefined : Math.max(0, endedAt - from), toolCount };
     }
     // Back from the newest row (or the newest above `below`) to the turn's prompt: O(turn), never a
     // copy and sort of every row the chat holds, which each turn's end paid (and each turn of a
@@ -14680,12 +11813,7 @@ export class AcpmuxDirectClient {
     // ends: `at` falls by one each pass, to 0 at most
     while (at > 0) {
       const row = rows[(at -= 1)]!;
-      if (
-        row.pending ||
-        row.failed ||
-        (below !== undefined && this.rows.orderOf(row.id) >= below)
-      )
-        continue;
+      if (row.pending || row.failed || (below !== undefined && this.rows.orderOf(row.id) >= below)) continue;
       if (opensTurn(row)) {
         user = row;
         break;
@@ -14693,10 +11821,7 @@ export class AcpmuxDirectClient {
       if (row.kind === "activity") toolCount += row.toolCount ?? 0;
     }
     const from = user?.at ?? startedAt;
-    return {
-      durationMs: from === undefined ? undefined : Math.max(0, endedAt - from),
-      toolCount,
-    };
+    return { durationMs: from === undefined ? undefined : Math.max(0, endedAt - from), toolCount };
   }
 
   /// A turn the held page started inside ended with its time unknown and only the calls the page
@@ -14711,8 +11836,7 @@ export class AcpmuxDirectClient {
     let calls = 0;
     for (const row of this.rows.inOrder()) {
       if (row.pending || row.failed) continue;
-      const pastHeld =
-        row.kind === "turnSummary" && this.rows.orderOf(row.id) >= below;
+      const pastHeld = row.kind === "turnSummary" && this.rows.orderOf(row.id) >= below;
       if (opensTurn(row)) {
         from = row.at;
         calls = 0;
@@ -14722,12 +11846,7 @@ export class AcpmuxDirectClient {
         if (from !== undefined) {
           const durationMs = row.durationMs ?? Math.max(0, row.at - from);
           if (durationMs !== row.durationMs || calls !== row.toolCount)
-            this.rows.set(row.id, {
-              ...row,
-              version: row.version + 1,
-              durationMs,
-              toolCount: calls,
-            });
+            this.rows.set(row.id, { ...row, version: row.version + 1, durationMs, toolCount: calls });
         }
         if (pastHeld) return;
         from = undefined;
@@ -14750,11 +11869,7 @@ export class AcpmuxDirectClient {
     const id = this.continuations.get(promptId);
     const summary = id ? this.rows.get(id) : undefined;
     if (summary?.continued)
-      this.rows.set(summary.id, {
-        ...summary,
-        continued: undefined,
-        version: summary.version + 1,
-      });
+      this.rows.set(summary.id, { ...summary, continued: undefined, version: summary.version + 1 });
     this.continuations.delete(promptId);
     if (this.awaiting === promptId) this.awaiting = undefined;
   }
@@ -14776,14 +11891,7 @@ export class AcpmuxDirectClient {
   private newestOwnSteer(): string | undefined {
     for (let i = this.waitingSteers.length - 1; i >= 0; i--) {
       const row = this.rows.get(this.waitingSteers[i]!.rowId);
-      if (
-        row &&
-        row.kind === "user" &&
-        !row.incoming &&
-        !row.inboxThread &&
-        row.steerPromptId
-      )
-        return row.id;
+      if (row && row.kind === "user" && !row.incoming && !row.inboxThread && row.steerPromptId) return row.id;
     }
     return undefined;
   }
@@ -14793,12 +11901,7 @@ export class AcpmuxDirectClient {
   private deferLateSteers(turnId: string | undefined, status: string): void {
     const stopping = this.stoppingTurn;
     if (!stopping) return;
-    if (
-      turnId !== undefined &&
-      stopping.turnId !== undefined &&
-      turnId !== stopping.turnId
-    )
-      return;
+    if (turnId !== undefined && stopping.turnId !== undefined && turnId !== stopping.turnId) return;
     const late = this.lateSteers;
     this.stoppingTurn = undefined;
     this.lateSteers = [];
@@ -14807,19 +11910,12 @@ export class AcpmuxDirectClient {
       const row = this.rows.get(rowId);
       if (row?.kind !== "user") continue;
       // Queued again already: its queued card draws it at the end of the chat.
-      if (
-        row.promptId !== undefined &&
-        this.queue.some((entry) => entry.id === row.promptId)
-      ) {
+      if (row.promptId !== undefined && this.queue.some((entry) => entry.id === row.promptId)) {
         this.rows.delete(rowId);
         continue;
       }
       const { steer: _steer, steerPromptId: _steerPromptId, ...rest } = row;
-      this.rows.set(rowId, {
-        ...rest,
-        version: row.version + 1,
-        afterStop: true,
-      });
+      this.rows.set(rowId, { ...rest, version: row.version + 1, afterStop: true });
       this.rows.placeAfterCurrent(rowId);
     }
   }
@@ -14832,9 +11928,7 @@ export class AcpmuxDirectClient {
         row.afterStop === true &&
         // Its promptId when it has one; its text only when it has none, so two messages with the same
         // words but different prompts never both go.
-        (row.promptId !== undefined
-          ? row.promptId === promptId
-          : (row.resend ?? row.text) === text)
+        (row.promptId !== undefined ? row.promptId === promptId : (row.resend ?? row.text) === text)
       )
         this.rows.delete(row.id);
   }
@@ -14853,9 +11947,7 @@ export class AcpmuxDirectClient {
       const row = rowId ? this.rows.get(rowId) : undefined;
       if (!rowId || !row || row.kind !== "user") continue;
       this.steerRows.delete(id);
-      this.waitingSteers = this.waitingSteers.filter(
-        (waiting) => waiting.rowId !== rowId,
-      );
+      this.waitingSteers = this.waitingSteers.filter((waiting) => waiting.rowId !== rowId);
       this.lateSteers = this.lateSteers.filter((late) => late !== rowId);
       const { steer: _steer, steerPromptId: _steerPromptId, ...rest } = row;
       this.rows.set(rowId, {
@@ -14869,21 +11961,12 @@ export class AcpmuxDirectClient {
 
   /// The waiting steers (or the one `promptId` names) were read: their rows say so.
   private landSteer(promptId?: string): void {
-    const read = this.waitingSteers.filter(
-      (waiting) => promptId === undefined || waiting.promptId === promptId,
-    );
+    const read = this.waitingSteers.filter((waiting) => promptId === undefined || waiting.promptId === promptId);
     if (!read.length) return;
-    this.waitingSteers = this.waitingSteers.filter(
-      (waiting) => !read.includes(waiting),
-    );
+    this.waitingSteers = this.waitingSteers.filter((waiting) => !read.includes(waiting));
     for (const waiting of read) {
       const row = this.rows.get(waiting.rowId);
-      if (row?.steer === "waiting")
-        this.rows.set(row.id, {
-          ...row,
-          version: row.version + 1,
-          steer: "landed",
-        });
+      if (row?.steer === "waiting") this.rows.set(row.id, { ...row, version: row.version + 1, steer: "landed" });
     }
   }
 
@@ -14905,8 +11988,7 @@ export class AcpmuxDirectClient {
         // where its live line stood, so its end only swaps the words and never moves it there later
         // (74.8 px stray in chat-flow-shift-budget's compaction-steer on a chat with earlier
         // compactions; Leo, 2026-11-25: "layout shifts and awkward looking animations").
-        if (mayGoOn && this.ownSteerBelow(row.id))
-          this.rows.placeAfterCurrent(row.id);
+        if (mayGoOn && this.ownSteerBelow(row.id)) this.rows.placeAfterCurrent(row.id);
       }
   }
 
@@ -14930,12 +12012,7 @@ export class AcpmuxDirectClient {
       this.turnStartedAtMs = undefined;
       if (turn.turnId !== undefined) this.runningTurnId = turn.turnId;
       if (!this.rows.has("typing"))
-        this.rows.set("typing", {
-          id: "typing",
-          version: 1,
-          at: Date.now(),
-          kind: "typing",
-        });
+        this.rows.set("typing", { id: "typing", version: 1, at: Date.now(), kind: "typing" });
     }
     this.dateTurnFromHost();
   }
@@ -14948,21 +12025,16 @@ export class AcpmuxDirectClient {
   /// (turn_error, turn_result); past PROMPT_START_GRACE_MS from the prompt or the wake's end the
   /// summary settles it again, so a prompt that never starts cannot hold the chat working.
   private promptAwaitsStart(): boolean {
-    if (this.turnPromptAtMs === undefined || this.turnStartedAtMs !== undefined)
-      return false;
+    if (this.turnPromptAtMs === undefined || this.turnStartedAtMs !== undefined) return false;
     const now = Date.now();
     if (this.summary?.starting === true) {
       this.wakeSeenAt = now;
       return true;
     }
-    const since = Math.max(
-      this.turnPromptAtMs + (this.clockOffset ?? 0),
-      this.wakeSeenAt ?? -Infinity,
-    );
+    const since = Math.max(this.turnPromptAtMs + (this.clockOffset ?? 0), this.wakeSeenAt ?? -Infinity);
     const left = since + PROMPT_START_GRACE_MS - now;
     if (left <= 0) return false;
-    if (this.promptStartTimer !== undefined)
-      clearTimeout(this.promptStartTimer);
+    if (this.promptStartTimer !== undefined) clearTimeout(this.promptStartTimer);
     this.promptStartTimer = setTimeout(() => {
       this.promptStartTimer = undefined;
       this.settleTurnWithHost();
@@ -14976,21 +12048,9 @@ export class AcpmuxDirectClient {
   private dateTurnFromHost(): void {
     const turn = hostTurn(this.summary);
     const startedAt = this.summary?.turn?.startedAt;
-    if (
-      !this.turnOpen ||
-      this.turnStartedAtMs !== undefined ||
-      !turn ||
-      typeof startedAt !== "number"
-    )
-      return;
-    if (
-      turn.turnId !== undefined &&
-      this.runningTurnId !== undefined &&
-      turn.turnId !== this.runningTurnId
-    )
-      return;
-    if (this.turnPromptAtMs !== undefined && startedAt < this.turnPromptAtMs)
-      return;
+    if (!this.turnOpen || this.turnStartedAtMs !== undefined || !turn || typeof startedAt !== "number") return;
+    if (turn.turnId !== undefined && this.runningTurnId !== undefined && turn.turnId !== this.runningTurnId) return;
+    if (this.turnPromptAtMs !== undefined && startedAt < this.turnPromptAtMs) return;
     this.turnStartedAtMs = startedAt;
   }
 
@@ -15067,16 +12127,11 @@ export class AcpmuxDirectClient {
   /// A turn's checked claims mark its last reply: only claims whose phrase the reply holds, so a
   /// reply the page cut or replaced draws none rather than a mark in the wrong place.
   private markClaims(msg: Record<string, unknown>): void {
-    const row = this.lastReplyRow
-      ? this.rows.get(this.lastReplyRow)
-      : undefined;
+    const row = this.lastReplyRow ? this.rows.get(this.lastReplyRow) : undefined;
     if (!row || row.kind !== "assistant" || !Array.isArray(msg.claims)) return;
     const text = row.text ?? "";
-    const claims = readClaims(msg.claims).filter((claim) =>
-      text.includes(claim.text),
-    );
-    if (claims.length)
-      this.rows.set(row.id, { ...row, version: row.version + 1, claims });
+    const claims = readClaims(msg.claims).filter((claim) => text.includes(claim.text));
+    if (claims.length) this.rows.set(row.id, { ...row, version: row.version + 1, claims });
   }
 
   /// A model call acpmux timed goes on the row its output streamed into, which the turn's footer
@@ -15085,16 +12140,8 @@ export class AcpmuxDirectClient {
   private timeModelCall(call: AcpmuxModelCall): void {
     const id = this.streamingActivity ?? this.streamingAssistant;
     const row = id === undefined ? undefined : this.rows.get(id);
-    if (
-      !row ||
-      row.modelCalls?.some((held) => held.lastTokenAt === call.lastTokenAt)
-    )
-      return;
-    this.rows.set(id!, {
-      ...row,
-      version: row.version + 1,
-      modelCalls: [...(row.modelCalls ?? []), call],
-    });
+    if (!row || row.modelCalls?.some((held) => held.lastTokenAt === call.lastTokenAt)) return;
+    this.rows.set(id!, { ...row, version: row.version + 1, modelCalls: [...(row.modelCalls ?? []), call] });
   }
 
   private endAssistantSegment(): void {
@@ -15103,12 +12150,7 @@ export class AcpmuxDirectClient {
     this.pausedReply = undefined;
     if (!this.streamingAssistant) return;
     const row = this.rows.get(this.streamingAssistant);
-    if (row)
-      this.rows.set(row.id, {
-        ...row,
-        version: row.version + 1,
-        streaming: false,
-      });
+    if (row) this.rows.set(row.id, { ...row, version: row.version + 1, streaming: false });
     this.streamingAssistant = undefined;
     this.streamingAssistantMessageId = undefined;
   }
@@ -15116,18 +12158,10 @@ export class AcpmuxDirectClient {
   /// The selected chat's rows are in, from its attach or a kept tail, or no chat is selected: what
   /// the pane draws now is the chat, not a transcript still waiting on acpmux.
   private chatRead(): boolean {
-    return (
-      !this.selectedSessionId ||
-      this.drewKeptTail ||
-      this.attachedGeneration === this.selectionGeneration
-    );
+    return !this.selectedSessionId || this.drewKeptTail || this.attachedGeneration === this.selectionGeneration;
   }
 
-  private emit(
-    connection = this.socket?.readyState === WebSocket.OPEN
-      ? "connected"
-      : "disconnected",
-  ): void {
+  private emit(connection = this.socket?.readyState === WebSocket.OPEN ? "connected" : "disconnected"): void {
     // A page kept in a background workspace cannot paint this snapshot. Keep only its newest
     // reason; showChanged() emits once after the page is visible again. This covers the direct
     // emit callers as well as emitInFrame(), so no hidden page runs snapshot construction work.
@@ -15143,23 +12177,12 @@ export class AcpmuxDirectClient {
 
   /// Count turn boundaries without constructing a snapshot, including cycles entirely hidden.
   private observeWorking(working = this.workingNow()): void {
-    const changed =
-      this.drawnWorking !== working ||
-      this.drawnWorkingSession !== this.selectedSessionId;
-    if (
-      this.drawnWorking &&
-      !working &&
-      this.drawnWorkingSession === this.selectedSessionId
-    )
-      this.turnsEnded += 1;
+    const changed = this.drawnWorking !== working || this.drawnWorkingSession !== this.selectedSessionId;
+    if (this.drawnWorking && !working && this.drawnWorkingSession === this.selectedSessionId) this.turnsEnded += 1;
     this.drawnWorking = working;
     this.drawnWorkingSession = this.selectedSessionId;
     if (changed && !pageShown())
-      this.hiddenTurnListener?.({
-        sessionId: this.selectedSessionId,
-        isWorking: working,
-        turnsEnded: this.turnsEnded,
-      });
+      this.hiddenTurnListener?.({ sessionId: this.selectedSessionId, isWorking: working, turnsEnded: this.turnsEnded });
   }
 
   /// The session list as the snapshot's entries, the same array while `this.sessions` is.
@@ -15177,11 +12200,7 @@ export class AcpmuxDirectClient {
     const replaced = this.sessionsReplaced;
     this.sessionsReplaced = undefined;
     let entries: AcpmuxSessionEntry[];
-    if (
-      kept &&
-      replaced?.from === kept.sessions &&
-      replaced.to === this.sessions
-    ) {
+    if (kept && replaced?.from === kept.sessions && replaced.to === this.sessions) {
       // Only sessions changed in place since the last list: their entries are replaced and every
       // other entry stays where it was, so the copy costs no per-session lookup, and the list
       // records the positions it replaced, which the pane's index reads (sessionIndex.ts).
@@ -15199,14 +12218,7 @@ export class AcpmuxDirectClient {
     const drawn = new Set<string>();
     const own = text(this.summary?.model);
     this.runChanges.forEach((change, index) => {
-      if (
-        index === 0 &&
-        !(
-          own?.startsWith("claude-") &&
-          baseModel(own) !== baseModel(change.start.model)
-        )
-      )
-        return;
+      if (index === 0 && !(own?.startsWith("claude-") && baseModel(own) !== baseModel(change.start.model))) return;
       const id = `${SESSION_START_ROW}-${change.seq}`;
       drawn.add(id);
       const existing = this.rows.get(id);
@@ -15220,8 +12232,7 @@ export class AcpmuxDirectClient {
         sessionStart: change.start,
       });
     });
-    for (const id of this.runChangeRows)
-      if (!drawn.has(id)) this.rows.delete(id);
+    for (const id of this.runChangeRows) if (!drawn.has(id)) this.rows.delete(id);
     this.runChangeRows = drawn;
   }
 
@@ -15236,13 +12247,7 @@ export class AcpmuxDirectClient {
   ): AcpmuxSnapshot["summary"] {
     const kept = this.publishedSummaryOf;
     const start = this.latestStart?.start;
-    if (
-      kept &&
-      kept.summary === summary &&
-      kept.usage === this.usage &&
-      kept.start === start
-    )
-      return kept.value;
+    if (kept && kept.summary === summary && kept.usage === this.usage && kept.start === start) return kept.value;
     const value: AcpmuxSnapshot["summary"] = summary
       ? {
           sessionId: summary.sessionId,
@@ -15250,10 +12255,7 @@ export class AcpmuxDirectClient {
           turnCount: summary.turnCount,
           usage: this.usage,
           contextBreakdown: contextBreakdownOf(summary.contextBreakdown),
-          usageStats: (this.summaryUsage = sameUsageStats(
-            summary.usageStats,
-            this.summaryUsage,
-          )),
+          usageStats: (this.summaryUsage = sameUsageStats(summary.usageStats, this.summaryUsage)),
           timeBreakdown:
             summary.timeBreakdown &&
             typeof summary.timeBreakdown === "object" &&
@@ -15267,19 +12269,14 @@ export class AcpmuxDirectClient {
           hostKind: hostKind(summary.hostKind),
           composerStatus: readComposerStatus(summary.composerStatus),
           // Auto (autoSession/autoSession.ts): the same object while acpmux's row says the same.
-          ...((this.publishedAuto = autoSessionOf(
-            summary.autoSession,
-            this.publishedAuto,
-          )) && {
+          ...((this.publishedAuto = autoSessionOf(summary.autoSession, this.publishedAuto)) && {
             autoSession: this.publishedAuto,
           }),
           // acpmux's session detail names the folder's branch `gitBranch` (when the session started).
           branch: text(summary.branch) ?? text(summary.gitBranch),
           worktree: text(summary.worktree),
           // The folders it sees beside its own (acpmux `additionalDirectories`), for Session Info.
-          additionalDirectories: summaryExtraFolders(
-            summary.additionalDirectories,
-          ),
+          additionalDirectories: summaryExtraFolders(summary.additionalDirectories),
           title: summary.title,
           name: summary.name,
           displayName: text(summary.displayName),
@@ -15288,23 +12285,17 @@ export class AcpmuxDirectClient {
           goal: taskGoal(summary.goal),
           approvedPlan: approvedPlanOf(summary.approvedPlan),
           harness: summary.harness,
-          family:
-            typeof summary.family === "string" ? summary.family : undefined,
+          family: typeof summary.family === "string" ? summary.family : undefined,
           agentInfo:
-            summary.agentInfo &&
-            typeof summary.agentInfo === "object" &&
-            !Array.isArray(summary.agentInfo)
+            summary.agentInfo && typeof summary.agentInfo === "object" && !Array.isArray(summary.agentInfo)
               ? summary.agentInfo
               : undefined,
           authSource: text(summary.authSource),
           baseUrl: text(summary.baseUrl),
           route: text(summary.route),
           settingsSources: summary.settingsSources,
-          usageLimits:
-            usageLimitsOf(summary.usageLimits) ?? text(summary.usageLimits),
-          ...(summary.usageLimitsApply === false
-            ? { usageLimitsApply: false }
-            : {}),
+          usageLimits: usageLimitsOf(summary.usageLimits) ?? text(summary.usageLimits),
+          ...(summary.usageLimitsApply === false ? { usageLimitsApply: false } : {}),
           // acpmux reports `model: null` for a harness with no model (one known only from its config).
           model: text(summary.model),
           // What Claude Code's last init line said it runs on (version, model id, route, folder).
@@ -15313,35 +12304,23 @@ export class AcpmuxDirectClient {
           // `audio` only while the picked model hears it (takesAudio).
           promptCapabilities: summary.agentCapabilities?.promptCapabilities && {
             ...summary.agentCapabilities.promptCapabilities,
-            audio: takesAudio(
-              summary.agentCapabilities.promptCapabilities,
-              summary.configOptions,
-            ),
+            audio: takesAudio(summary.agentCapabilities.promptCapabilities, summary.configOptions),
           },
           steering: summary.steering === true,
           backgroundsWork: summary.backgroundsWork === true,
           queuePaused: summary.queuePaused === true,
-          ...(text(summary.watching)
-            ? { watching: text(summary.watching) }
-            : {}),
+          ...(text(summary.watching) ? { watching: text(summary.watching) } : {}),
           // The harness's own session id: Move to Terminal resumes it (header/terminalMoveRow.ts).
-          ...(text(summary.agentSessionId)
-            ? { agentSessionId: text(summary.agentSessionId) }
-            : {}),
+          ...(text(summary.agentSessionId) ? { agentSessionId: text(summary.agentSessionId) } : {}),
           ...(bridgedWatch(summary) ? { bridged: true } : {}),
           ...(terminalWatch(summary) ? { terminal: true } : {}),
-          ...(Array.isArray(summary.mcpServers)
-            ? { mcpServers: summary.mcpServers }
-            : {}),
+          ...(Array.isArray(summary.mcpServers) ? { mcpServers: summary.mcpServers } : {}),
           ...(limits ? { subsessionLimits: limits } : {}),
           status: summary.status,
           ...stuckAttention(summary),
           enforcement: sessionEnforcement(summary.enforcement),
           // Modes that only copy a non-mode config option (Pi's thinking levels) are none (permissionModes.ts).
-          modes: permissionModes(
-            liveModes(summary.modes, summary.currentModeId),
-            summary.configOptions,
-          ),
+          modes: permissionModes(liveModes(summary.modes, summary.currentModeId), summary.configOptions),
           configOptions: summary.configOptions,
           tools: chatTools(summary.tools),
           toolsMutable: summary.toolsMutable === true,
@@ -15359,12 +12338,7 @@ export class AcpmuxDirectClient {
   private noteReplace(rows: readonly AcpmuxRow[]): void {
     const chat = this.selectedSessionId ?? this.missingSession;
     const cleared = this.cleared;
-    this.drawn = {
-      sessionId: chat,
-      rows,
-      peer: this.rowsPeer,
-      generation: this.rowsGeneration,
-    };
+    this.drawn = { sessionId: chat, rows, peer: this.rowsPeer, generation: this.rowsGeneration };
     // The resync is drawn: its rebuilds are over.
     this.shownBefore = undefined;
     if (!cleared) return;
@@ -15374,13 +12348,7 @@ export class AcpmuxDirectClient {
     if (rows.some((row) => before.has(row))) return;
     const count = (this.replaces.get(chat) ?? 0) + 1;
     this.replaces.set(chat, count);
-    const detail = {
-      sessionId: chat,
-      cause: cleared.cause,
-      rows: rows.length,
-      before: cleared.rows.length,
-      count,
-    };
+    const detail = { sessionId: chat, cause: cleared.cause, rows: rows.length, before: cleared.rows.length, count };
     this.wire.lifecycle("transcript replaced", detail);
     noteTranscriptReplace(cleared.cause, rows.length === 0, count);
   }
@@ -15423,29 +12391,17 @@ export class AcpmuxDirectClient {
     // The same chat picked again, or its row listed again, mid-turn keeps what it read until its new
     // attach says whether the turn still runs: its rows stay the same objects (no rebuilt frame), and
     // that attach reads what came in since.
-    if (
-      read &&
-      !fromStore &&
-      read.session === session &&
-      read.generation !== this.selectionGeneration
-    ) {
+    if (read && !fromStore && read.session === session && read.generation !== this.selectionGeneration) {
       read = { ...read, generation: this.selectionGeneration, attached: false };
       this.readWork = read;
     }
-    const settled =
-      !read ||
-      read.attached ||
-      this.attachedGeneration === this.selectionGeneration;
-    if (
-      read &&
-      (fromStore || read.session !== session || (!working && settled))
-    ) {
+    const settled = !read || read.attached || this.attachedGeneration === this.selectionGeneration;
+    if (read && (fromStore || read.session !== session || (!working && settled))) {
       this.readWork = undefined;
       this.rows.readAtOpen = undefined;
       this.rows.restampRead(read.items.keys());
     }
-    if (!working || fromStore || !session || this.replayThrough !== undefined)
-      return;
+    if (!working || fromStore || !session || this.replayThrough !== undefined) return;
     const attached = this.attachedGeneration === this.selectionGeneration;
     const current = this.readWork;
     if (current ? current.attached || !attached : !this.chatRead()) return;
@@ -15463,25 +12419,18 @@ export class AcpmuxDirectClient {
       items.set(row.id, count);
       changed.push(row.id);
     }
-    this.readWork = {
-      session,
-      generation: this.selectionGeneration,
-      attached,
-      items,
-    };
+    this.readWork = { session, generation: this.selectionGeneration, attached, items };
     this.rows.readAtOpen = items;
     this.rows.restampRead(changed);
   }
 
   private emitNow(connection: string): void {
-    if (this.closed && !this.replayMode && !(this.fedMode && !this.disposed))
-      return;
+    if (this.closed && !this.replayMode && !(this.fedMode && !this.disposed)) return;
     if (this.snapshotHold) {
       this.snapshotHold.connection = connection;
       // The release draws everything since: no frame-batched snapshot is left waiting.
       this.frameSnapshot = undefined;
-      if (this.snapshotHold.untilEmit)
-        this.releaseSnapshots(this.snapshotHold.key);
+      if (this.snapshotHold.untilEmit) this.releaseSnapshots(this.snapshotHold.key);
       return;
     }
     this.shownSessionId = this.selectedSessionId;
@@ -15503,8 +12452,7 @@ export class AcpmuxDirectClient {
     // A chat no longer working has no Stop pending, even when no turn event said the turn ended.
     if (!working && this.replayThrough === undefined) this.stoppingEnded();
     const effort = (summary?.configOptions ?? []).find(
-      (option: any) =>
-        option.category === "thought_level" || option.id === "reasoning_effort",
+      (option: any) => option.category === "thought_level" || option.id === "reasoning_effort",
     );
     this.placeScrolledSince();
     this.placeSince();
@@ -15514,12 +12462,8 @@ export class AcpmuxDirectClient {
     const actualRows = fromStore?.rows ?? this.rows.sorted();
     // Only a rail jump's sparse window holds placeholders: the common snapshot builds no id set.
     const placeholders = this.indexedPlaceholders;
-    const actualIds = placeholders?.size
-      ? new Set(actualRows.map((row) => row.id))
-      : undefined;
-    const indexedRows = actualIds
-      ? [...placeholders.values()].filter((row) => !actualIds.has(row.id))
-      : [];
+    const actualIds = placeholders?.size ? new Set(actualRows.map((row) => row.id)) : undefined;
+    const indexedRows = actualIds ? [...placeholders.values()].filter((row) => !actualIds.has(row.id)) : [];
     // Indexed placeholders carry only prompt text; each goes in at its sequence, so every prompt keeps its
     // final rail slot while a sparse target page is being filled in. The held rows stay in their own order
     // (`OrderedRows`): most of them carry no `seq` (a reply, a call), and a sort on `seq` put every one of
@@ -15528,9 +12472,7 @@ export class AcpmuxDirectClient {
       indexedRows.length === 0
         ? actualRows
         : withPlaceholders(actualRows, indexedRows, (row) =>
-            fromStore
-              ? (row.seq ?? Number.POSITIVE_INFINITY)
-              : this.rows.orderOf(row.id),
+            fromStore ? (row.seq ?? Number.POSITIVE_INFINITY) : this.rows.orderOf(row.id),
           );
     this.noteReplace(publishedRows);
     const progressSource = this.subagents.progressSource;
@@ -15541,10 +12483,7 @@ export class AcpmuxDirectClient {
       protocolVersion: 1,
       ...(this.replayThrough === undefined
         ? {
-            autoResume: autoResumeStatus(
-              summary?.retry,
-              this.autoResumedAttempt,
-            ),
+            autoResume: autoResumeStatus(summary?.retry, this.autoResumedAttempt),
             capacityWait: readCapacityWait(summary?.capacityWait),
           }
         : {}),
@@ -15555,9 +12494,7 @@ export class AcpmuxDirectClient {
           }
         : {}),
       subagentViews: this.publishedSubagentViews(),
-      ...(Object.keys(changedProgress).length > 0
-        ? { subagentProgress: changedProgress }
-        : {}),
+      ...(Object.keys(changedProgress).length > 0 ? { subagentProgress: changedProgress } : {}),
       subagentStructureVersion: progressSource.structureVersion,
       sessions: (this.drawnSessions = this.sessionEntryList()),
       browserWorkspaces: this.browserWorkspaces,
@@ -15569,34 +12506,22 @@ export class AcpmuxDirectClient {
       peerLinks: this.peerLinks,
       peerResources: this.peerResources,
       peerGroups: this.peerGroups,
-      ...(this.forkedAtSeq !== undefined
-        ? { forkedAtSeq: this.forkedAtSeq }
-        : {}),
+      ...(this.forkedAtSeq !== undefined ? { forkedAtSeq: this.forkedAtSeq } : {}),
       ...(this.surge ? { surge: this.surge } : {}),
       summary: this.publishedSummary(summary, effort, limits),
-      ...(this.startupAdmission
-        ? { startupAdmission: this.startupAdmission }
-        : {}),
+      ...(this.startupAdmission ? { startupAdmission: this.startupAdmission } : {}),
       connection,
-      ...(this.daemonWaitingSince !== undefined
-        ? { daemonWaitingSince: this.daemonWaitingSince }
-        : {}),
-      ...(this.forkPendingSince !== undefined &&
-      this.forkPendingFrom === this.actingSessionId
+      ...(this.daemonWaitingSince !== undefined ? { daemonWaitingSince: this.daemonWaitingSince } : {}),
+      ...(this.forkPendingSince !== undefined && this.forkPendingFrom === this.actingSessionId
         ? { forkPending: { since: this.forkPendingSince } }
         : {}),
       origin: this.origin,
       ...(this.listedSessions ? { listedSessions: true as const } : {}),
-      ...(this.listedSessions &&
-      !this.fedMode &&
-      !this.replayMode &&
-      !this.sessionPages.holdsAll
+      ...(this.listedSessions && !this.fedMode && !this.replayMode && !this.sessionPages.holdsAll
         ? { sessionsWindowed: true as const }
         : {}),
       ...(this.drewKeptTail ? { drewKeptTail: true as const } : {}),
-      ...(!working && this.tailMidTurnShown()
-        ? { tailMidTurn: true as const }
-        : {}),
+      ...(!working && this.tailMidTurnShown() ? { tailMidTurn: true as const } : {}),
       ...(this.peerCopy
         ? {
             peerCopy: {
@@ -15607,112 +12532,66 @@ export class AcpmuxDirectClient {
           }
         : {}),
       ...(this.chatRead() ? { chatRead: true as const } : {}),
-      ...(this.selectedSessionId &&
-      this.attachedGeneration === this.selectionGeneration
+      ...(this.selectedSessionId && this.attachedGeneration === this.selectionGeneration
         ? { chatAttached: true as const }
         : {}),
       ...(this.settled &&
       this.settled.sessionId === this.selectedSessionId &&
       this.settled.generation === this.selectionGeneration &&
       this.attachedGeneration === this.selectionGeneration
-        ? {
-            settled: {
-              lastSeq: this.settled.lastSeq,
-              forkSeqs: this.settled.forkSeqs,
-            },
-          }
+        ? { settled: { lastSeq: this.settled.lastSeq, forkSeqs: this.settled.forkSeqs } }
         : {}),
-      ...(this.extensions.includes("acp.trust.set")
-        ? { answersTrust: true }
-        : {}),
+      ...(this.extensions.includes("acp.trust.set") ? { answersTrust: true } : {}),
       ...(this.ownerCloud ? { ownerCloud: true as const } : {}),
-      ...(this.extensions.includes(MCP_RECONNECT_METHOD)
-        ? { reconnectsMcp: true }
-        : {}),
+      ...(this.extensions.includes(MCP_RECONNECT_METHOD) ? { reconnectsMcp: true } : {}),
       sessionId: this.selectedSessionId,
       // A replayed turn is history: no live "Working for" clock.
       isWorking: working,
-      ...(working && this.turnStartedAtMs !== undefined
-        ? { turnStartedAtMs: this.turnStartedAtMs }
-        : {}),
+      ...(working && this.turnStartedAtMs !== undefined ? { turnStartedAtMs: this.turnStartedAtMs } : {}),
       // Between turns only, and never while a replay seeks: the composer's ghost text.
       ...(this.promptSuggestion && !working && this.replayThrough === undefined
         ? { promptSuggestion: this.promptSuggestion }
         : {}),
       turnsEnded: this.turnsEnded,
       // A Stop whose turn has not ended yet (`stoppingAfterSeq`).
-      ...(working && this.stoppingAfterSeq !== undefined
-        ? { stopping: true as const }
-        : {}),
+      ...(working && this.stoppingAfterSeq !== undefined ? { stopping: true as const } : {}),
       ...(working && this.turnPrompt ? { turnPrompt: this.turnPrompt } : {}),
-      ...(this.replayThrough === undefined && this.turnTokens
-        ? { turnTokens: this.turnTokens }
-        : {}),
-      ...(this.replayThrough === undefined &&
-      this.turnTokens &&
-      this.turnTokenSplit
+      ...(this.replayThrough === undefined && this.turnTokens ? { turnTokens: this.turnTokens } : {}),
+      ...(this.replayThrough === undefined && this.turnTokens && this.turnTokenSplit
         ? { turnTokenSplit: this.turnTokenSplit }
         : {}),
       // Only a peer runs on another clock; this computer's own sessions need no correction.
-      ...(summary?.peer && this.clockOffset !== undefined
-        ? { clockOffsetMs: this.clockOffset }
-        : {}),
+      ...(summary?.peer && this.clockOffset !== undefined ? { clockOffsetMs: this.clockOffset } : {}),
       canFork: this.canFork,
-      ...(this.canFork && this.capabilities?.has(SUBAGENT_FORK_CAPABILITY)
-        ? { canForkSubagent: true as const }
-        : {}),
-      ...(this.features.has(SIDE_CHAT_FEATURE)
-        ? { sideChatOnMachine: true as const }
-        : {}),
+      ...(this.canFork && this.capabilities?.has(SUBAGENT_FORK_CAPABILITY) ? { canForkSubagent: true as const } : {}),
+      ...(this.features.has(SIDE_CHAT_FEATURE) ? { sideChatOnMachine: true as const } : {}),
       canHandoff: this.handoffSupported,
       handoff: this.handoff.state,
       permissionGroups: this.permissions.state,
       queue: fromStore?.queue ?? this.shownQueue(),
       ...(this.queueApproval ? { queueApproval: true } : {}),
-      ...(this.queueWithdrawn.length
-        ? { queueWithdrawn: this.queueWithdrawn }
-        : {}),
+      ...(this.queueWithdrawn.length ? { queueWithdrawn: this.queueWithdrawn } : {}),
       // Two or more steers the agent has not read: the transcript draws other sessions' as one card.
-      ...(this.waitingSteers.length > 1
-        ? { waitingSteers: this.steerRowIds() }
-        : {}),
-      ...(this.waitingSteers.length > 1 && this.newestOwnSteer()
-        ? { newestOwnSteer: this.newestOwnSteer() }
-        : {}),
-      ...(this.rows.get(SINCE_DIVIDER)?.since && {
-        sinceKey: this.rows.get(SINCE_DIVIDER)!.since!.key,
-      }),
-      ...(this.rows.get(SINCE_DIVIDER)?.since &&
-        this.since?.lands && { sinceLands: true as const }),
+      ...(this.waitingSteers.length > 1 ? { waitingSteers: this.steerRowIds() } : {}),
+      ...(this.waitingSteers.length > 1 && this.newestOwnSteer() ? { newestOwnSteer: this.newestOwnSteer() } : {}),
+      ...(this.rows.get(SINCE_DIVIDER)?.since && { sinceKey: this.rows.get(SINCE_DIVIDER)!.since!.key }),
+      ...(this.rows.get(SINCE_DIVIDER)?.since && this.since?.lands && { sinceLands: true as const }),
       permission: this.pendingPermission,
       ...(this.pendingPermission && this.waitingPermissions.size > 0
-        ? {
-            permissionsWaiting: this.waitingPermissions.size,
-            permissionsQueued: this.queuedPermissions(),
-          }
+        ? { permissionsWaiting: this.waitingPermissions.size, permissionsQueued: this.queuedPermissions() }
         : {}),
       secret: this.pendingSecret,
       asks: this.asks.list(),
       groupedAsks: this.asks.listGrouped(),
       catalog: NO_CATALOG,
       commands: this.commands,
-      canLoadOlder: fromStore
-        ? fromStore.canLoadOlder
-        : this.seqHistoryLeft() || this.nativeBefore() !== undefined,
-      ...(this.shownEarlierPrompts().length
-        ? { earlierPrompts: this.shownEarlierPrompts() }
-        : {}),
-      ...(this.promptCountAwaited() !== undefined
-        ? { promptCount: this.promptCountAwaited() }
-        : {}),
+      canLoadOlder: fromStore ? fromStore.canLoadOlder : this.seqHistoryLeft() || this.nativeBefore() !== undefined,
+      ...(this.shownEarlierPrompts().length ? { earlierPrompts: this.shownEarlierPrompts() } : {}),
+      ...(this.promptCountAwaited() !== undefined ? { promptCount: this.promptCountAwaited() } : {}),
       historyFrom: this.firstSeq,
       heldFromAt: this.events[0]?.at,
       ...(this.newerLeft && !fromStore
-        ? {
-            canLoadNewer: true,
-            historyThrough: this.newerLeft.after,
-            laterPrompts: this.shownLaterPrompts(),
-          }
+        ? { canLoadNewer: true, historyThrough: this.newerLeft.after, laterPrompts: this.shownLaterPrompts() }
         : {}),
       missingSession: this.selectedSessionId ? undefined : this.missingSession,
       unavailable: this.unavailableNow(),
@@ -15721,10 +12600,7 @@ export class AcpmuxDirectClient {
         canFork: this.liveAdopt.canFork,
         command: this.liveAdopt.command,
       },
-      liveTakeOver:
-        this.liveTakeOverFor === this.selectedSessionId
-          ? this.liveTakeOver
-          : undefined,
+      liveTakeOver: this.liveTakeOverFor === this.selectedSessionId ? this.liveTakeOver : undefined,
     });
   }
 
@@ -15771,10 +12647,7 @@ export class AcpmuxDirectClient {
       const by = thinnedRecords.get(event);
       if (by === undefined) return event;
       const params = event.msg.params;
-      const update = {
-        ...params.update,
-        _cmux: { contentSupersededBySeq: by },
-      };
+      const update = { ...params.update, _cmux: { contentSupersededBySeq: by } };
       return { ...event, msg: { ...event.msg, params: { ...params, update } } };
     });
   }
@@ -15791,20 +12664,11 @@ export class AcpmuxDirectClient {
   /// by the page only for a chat on a Cloud machine whose app opens them.
   handoffTurn?: (sessionId: string) => Promise<number | undefined>;
   /// Uploads attachments too large to go inline at the Send (sendUploads.ts); set by the page.
-  uploadForSend?: (
-    chips: ComposerAttachment[],
-    prompt: SendPrompt,
-  ) => Promise<SendUploadResult>;
+  uploadForSend?: (chips: ComposerAttachment[], prompt: SendPrompt) => Promise<SendUploadResult>;
   /// The send tickets `bindSendGesture` bound to a chat, by prompt id: only these hold uploads.
-  private boundSendTickets = new Map<
-    string,
-    { sessionId: string; ticket: Promise<string | undefined> }
-  >();
+  private boundSendTickets = new Map<string, { sessionId: string; ticket: Promise<string | undefined> }>();
   /// The hand-off turn each chat asks the app for now (sendNow), with the selection it was asked in.
-  private handoffAsks = new Map<
-    string,
-    { generation: number; ask: Promise<number | undefined> }
-  >();
+  private handoffAsks = new Map<string, { generation: number; ask: Promise<number | undefined> }>();
   /// The hand-off turn of the chat a send just started on a Cloud machine, asked as soon as its
   /// session was known (create, for ensureSession only), beside the page's attach to it: the send
   /// that started the chat takes this ask instead of making its own after the attach (the ask took
@@ -15830,17 +12694,9 @@ export class AcpmuxDirectClient {
   /// before the prompt goes (ensureSession), as a New Tab start's held pick does (harnessSwitch.ts).
   /// `ticket`: the pick's gesture, taken at the click (pane-native transport). A failed start keeps
   /// it for the next send; another chat selected before the send drops it.
-  private heldStartMode?: {
-    modeId: string;
-    ticket?: Promise<string | undefined>;
-    generation: number;
-  };
+  private heldStartMode?: { modeId: string; ticket?: Promise<string | undefined>; generation: number };
   holdStartMode(modeId: string, ticket?: Promise<string | undefined>): void {
-    this.heldStartMode = {
-      modeId,
-      ticket,
-      generation: this.selectionGeneration,
-    };
+    this.heldStartMode = { modeId, ticket, generation: this.selectionGeneration };
   }
   /// The next start on this selection is Auto's (App.tsx `autoSendGate`): its `session/new` says
   /// `autoPlace`, so acpmux may wait for a machine being added (hub/admission.rs). Any other send
@@ -15860,8 +12716,7 @@ export class AcpmuxDirectClient {
     // the previous chat, or start the default harness instead of the one the person picked.
     if (this.creating || !this.selectedSessionId) {
       const generation = this.selectionGeneration;
-      if (this.heldStartMode?.generation !== generation)
-        this.heldStartMode = undefined;
+      if (this.heldStartMode?.generation !== generation) this.heldStartMode = undefined;
       // A rejected seeded peer start stays sessionless. The next Send retries that peer,
       // with its own folder, instead of silently falling back to a local session.
       const sessionId = await (this.creating ??
@@ -15891,26 +12746,21 @@ export class AcpmuxDirectClient {
       const held =
         pick &&
         (pick.generation === generation ||
-          (pick.generation === this.selectionGeneration &&
-            this.selectedSessionId === sessionId))
+          (pick.generation === this.selectionGeneration && this.selectedSessionId === sessionId))
           ? pick
           : undefined;
       // One the new chat already runs in is not sent: the prompt waits on it (harnessSwitch.ts `run`).
-      const has =
-        this.summary?.sessionId === sessionId &&
-        this.summary.modes?.currentModeId === held?.modeId;
+      const has = this.summary?.sessionId === sessionId && this.summary.modes?.currentModeId === held?.modeId;
       if (held && has) this.heldStartMode = undefined;
       else if (held) {
         this.heldStartMode = undefined;
         const ticket = await held.ticket?.catch(() => undefined);
         // A held mode the agent refuses says so, as the switch's does; the prompt still goes.
-        await this.request("session/set_mode", {
-          sessionId,
-          modeId: held.modeId,
-          ...gestureMeta(ticket),
-        }).catch((error: unknown) => {
-          this.notice(switchFailedText("mode", held.modeId, error));
-        });
+        await this.request("session/set_mode", { sessionId, modeId: held.modeId, ...gestureMeta(ticket) }).catch(
+          (error: unknown) => {
+            this.notice(switchFailedText("mode", held.modeId, error));
+          },
+        );
       }
       return sessionId;
     }
@@ -15924,11 +12774,8 @@ export class AcpmuxDirectClient {
     const ids: string[] = [];
     const seen = new Set<string>();
     // By real activity: warming moves `updatedAt`, so sorting on it would keep re-warming the same chats.
-    const recent = (session: Record<string, any>) =>
-      summaryActivityAt(session) ?? 0;
-    for (const session of [...this.sessions].sort(
-      (a, b) => recent(b) - recent(a),
-    )) {
+    const recent = (session: Record<string, any>) => summaryActivityAt(session) ?? 0;
+    for (const session of [...this.sessions].sort((a, b) => recent(b) - recent(a))) {
       const cwd = typeof session.cwd === "string" ? session.cwd : "";
       // Never the home folder or a privacy-protected one (warmFolders.ts).
       if (!cwd || seen.has(cwd) || !isWarmableCwd(cwd)) continue;
@@ -15937,9 +12784,7 @@ export class AcpmuxDirectClient {
       if (ids.length >= limit) break;
     }
     if (!ids.length) return;
-    await this.request("_acpmux/warm", { sessionIds: ids, limit }).catch(
-      () => undefined,
-    );
+    await this.request("_acpmux/warm", { sessionIds: ids, limit }).catch(() => undefined);
   }
   /// Sends a prompt. `promptId` keys its optimistic row (`local-<promptId>`), so a prompt the
   /// pane drew while a harness started keeps its row once it goes out (harnessSwitch.ts).
@@ -15993,12 +12838,7 @@ export class AcpmuxDirectClient {
     ticket?: string,
     stillCurrent: () => boolean = () => true,
   ): Promise<string | undefined> {
-    if (
-      this.closed ||
-      this.selectedSessionId !== sessionId ||
-      this.shownSessionId !== sessionId ||
-      this.workingNow()
-    )
+    if (this.closed || this.selectedSessionId !== sessionId || this.shownSessionId !== sessionId || this.workingNow())
       return Promise.reject(new Error(translate("error.notOpen")));
     const generation = this.selectionGeneration;
     const harness = this.summary?.harness;
@@ -16011,16 +12851,7 @@ export class AcpmuxDirectClient {
       this.summary?.harness === harness &&
       stillCurrent();
     // The sender retains an unaccepted continuation, so refusal also releases its Cloud turn claim.
-    return this.send(
-      "",
-      [],
-      promptId,
-      () => undefined,
-      ticket,
-      false,
-      undefined,
-      current,
-    );
+    return this.send("", [], promptId, () => undefined, ticket, false, undefined, current);
   }
 
   async send(
@@ -16059,20 +12890,13 @@ export class AcpmuxDirectClient {
     };
     // A prompt sent ahead of its files: the composer cleared at once, so a refusal of it fails its
     // row here instead of handing it back to the composer.
-    const aheadIn =
-      behind && !this.creating ? this.selectedSessionId : undefined;
+    const aheadIn = behind && !this.creating ? this.selectedSessionId : undefined;
     try {
       // Files the composer sent the prompt ahead of (composer/sendBehind.ts): it shows as sent now,
       // and goes to the agent once each is its chip, never without one, and after the prompts sent
       // before it that waited too.
       if (behind) {
-        const settled = await this.sendAheadOfFiles(
-          input,
-          attachments,
-          promptId,
-          steer,
-          before,
-        );
+        const settled = await this.sendAheadOfFiles(input, attachments, promptId, steer, before);
         if (!settled) return undefined;
         attachments = settled;
       }
@@ -16092,19 +12916,11 @@ export class AcpmuxDirectClient {
       const drawn = this.aheadDrawn.get(promptId);
       const rowId = `local-${promptId}`;
       // Refused before its send drew its own row over the one drawn ahead: that row fails, kept.
-      if (
-        aheadIn &&
-        drawn &&
-        (this.rows.get(rowId) === drawn || !this.rows.has(rowId))
-      ) {
+      if (aheadIn && drawn && (this.rows.get(rowId) === drawn || !this.rows.has(rowId))) {
         this.aheadDrawn.delete(promptId);
         this.queue = this.queue.filter((entry) => entry !== drawn);
         const at = "at" in drawn ? drawn.at : Date.now();
-        this.failAheadRow(
-          aheadIn,
-          { promptId, input, attachments, at },
-          failedSendText(error, false, attachments),
-        );
+        this.failAheadRow(aheadIn, { promptId, input, attachments, at }, failedSendText(error, false, attachments));
         return undefined;
       }
       throw error;
@@ -16163,12 +12979,8 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     const at = Date.now();
     // The bubble names each file while it still goes; its link is drawn once it is one.
-    const shown = attachments.map((chip) =>
-      isBehindSend(chip) ? { ...chip, path: chip.path ?? chip.name } : chip,
-    );
-    const { inline, text } = sentPromptShape(input, shown, {
-      dropped: () => false,
-    });
+    const shown = attachments.map((chip) => (isBehindSend(chip) ? { ...chip, path: chip.path ?? chip.name } : chip));
+    const { inline, text } = sentPromptShape(input, shown, { dropped: () => false });
     const queued = Boolean(sessionId) && !steer && this.workingNow();
     if (sessionId && queued) {
       const entry = queuedEntry(
@@ -16181,23 +12993,15 @@ export class AcpmuxDirectClient {
         undefined,
         inline?.parts,
       );
-      this.queue = [
-        ...this.queue.filter((each) => each.id !== promptId),
-        entry,
-      ];
+      this.queue = [...this.queue.filter((each) => each.id !== promptId), entry];
       this.aheadDrawn.set(promptId, entry);
     } else if (sessionId) {
       this.drawSentAhead(sessionId, promptId, input, attachments, steer, false);
     }
     if (sessionId) this.emit();
     const standIns = attachments.filter(isBehindSend).map((chip) => chip.id);
-    const [{ attachments: settled, error }] = await Promise.all([
-      settleAllBehindSend(attachments),
-      before,
-    ]);
-    const here =
-      generation === this.selectionGeneration &&
-      this.selectedSessionId === sessionId;
+    const [{ attachments: settled, error }] = await Promise.all([settleAllBehindSend(attachments), before]);
+    const here = generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     if (error === undefined && (here || !sessionId)) return settled;
     if (!sessionId) throw new Error(error);
     this.aheadDrawn.delete(promptId);
@@ -16208,14 +13012,9 @@ export class AcpmuxDirectClient {
       // The row still names the file that failed, and a Retry here fails again with the host's words
       // rather than sending the prompt without it: the person drops the file again from Edit.
       const went = new Map(settled.map((chip) => [chip.id, chip]));
-      for (const id of standIns)
-        if (!went.has(id)) sendBehind(id, Promise.resolve({ error: error! }));
+      for (const id of standIns) if (!went.has(id)) sendBehind(id, Promise.resolve({ error: error! }));
       const kept = shown.map((chip) => went.get(chip.id) ?? chip);
-      this.failAheadRow(
-        sessionId,
-        { promptId, input, attachments: kept, at },
-        error!,
-      );
+      this.failAheadRow(sessionId, { promptId, input, attachments: kept, at }, error!);
       return undefined;
     }
     // The chat left the screen while its files went: the prompt waits there as not sent.
@@ -16236,12 +13035,8 @@ export class AcpmuxDirectClient {
   ): void {
     const rowId = `local-${promptId}`;
     const at = Date.now();
-    const shown = attachments.map((chip) =>
-      isBehindSend(chip) ? { ...chip, path: chip.path ?? chip.name } : chip,
-    );
-    const { inline, text, pasted } = sentPromptShape(input, shown, {
-      dropped: () => false,
-    });
+    const shown = attachments.map((chip) => (isBehindSend(chip) ? { ...chip, path: chip.path ?? chip.name } : chip));
+    const { inline, text, pasted } = sentPromptShape(input, shown, { dropped: () => false });
     const drawn: AcpmuxRow = {
       id: rowId,
       version: (this.rows.get(rowId)?.version ?? 0) + 1,
@@ -16250,17 +13045,9 @@ export class AcpmuxDirectClient {
       text,
       ...(pasted.length ? { pasted } : {}),
       ...(inline ? { inlineParts: inline.parts } : {}),
-      ...(attachments.some((chip) => !isBehindSend(chip))
-        ? { images: attachedImages(attachments) }
-        : {}),
+      ...(attachments.some((chip) => !isBehindSend(chip)) ? { images: attachedImages(attachments) } : {}),
       pending: true,
-      delivery: {
-        state: "sending",
-        promptId,
-        sessionId,
-        sentAt: at,
-        ...(steer ? { queued: true } : {}),
-      },
+      delivery: { state: "sending", promptId, sessionId, sentAt: at, ...(steer ? { queued: true } : {}) },
     };
     this.rows.set(rowId, drawn);
     this.aheadDrawn.set(promptId, drawn);
@@ -16275,24 +13062,10 @@ export class AcpmuxDirectClient {
   /// Whether this send asks anything before its row draws, so its bubble draws first: the chat is
   /// the one shown and idle, the prompt is new (a Retry draws over its failed row once it goes), and
   /// a Cloud chat's hand-off turn ask or an unread handoff stands between the Enter and the row.
-  private asksBeforeSend(
-    promptId: string,
-    steer: boolean,
-    emptyContinuation?: () => boolean,
-  ): boolean {
-    if (
-      emptyContinuation ||
-      !sendDrawsBeforeAsks() ||
-      this.aheadDrawn.has(promptId)
-    )
-      return false;
+  private asksBeforeSend(promptId: string, steer: boolean, emptyContinuation?: () => boolean): boolean {
+    if (emptyContinuation || !sendDrawsBeforeAsks() || this.aheadDrawn.has(promptId)) return false;
     const sessionId = this.creating ? undefined : this.selectedSessionId;
-    if (
-      !sessionId ||
-      this.shownSessionId !== sessionId ||
-      this.rows.has(`local-${promptId}`)
-    )
-      return false;
+    if (!sessionId || this.shownSessionId !== sessionId || this.rows.has(`local-${promptId}`)) return false;
     if (this.workingNow() || this.queue.length > 0) return false;
     const readsHandoff = this.handoffSupported && !this.handoff.state.ready;
     const asksTurn =
@@ -16305,17 +13078,9 @@ export class AcpmuxDirectClient {
 
   /// A prompt sent ahead of its files that did not go: its row in the chat shown fails with
   /// `error`, and the host keeps it as not sent (unsentPrompts.ts), so Retry and a reload keep it.
-  private failAheadRow(
-    sessionId: string,
-    record: UnsentPromptRecord,
-    error: string,
-  ): void {
+  private failAheadRow(sessionId: string, record: UnsentPromptRecord, error: string): void {
     const failedAt = Date.now();
-    const kept: UnsentPromptRecord = {
-      ...record,
-      error,
-      failure: { hop: "connection", error, failedAt },
-    };
+    const kept: UnsentPromptRecord = { ...record, error, failure: { hop: "connection", error, failedAt } };
     this.keepUnsent(sessionId, kept);
     // Another chat on screen now: the host's store brings it back when its own chat shows.
     if (this.selectedSessionId !== sessionId) return;
@@ -16337,9 +13102,7 @@ export class AcpmuxDirectClient {
   waitingSteerTexts(): string[] {
     return this.waitingSteers.flatMap((waiting) => {
       const row = this.rows.get(waiting.rowId);
-      return row && "text" in row && typeof row.text === "string"
-        ? [row.text]
-        : [];
+      return row && "text" in row && typeof row.text === "string" ? [row.text] : [];
     });
   }
 
@@ -16374,28 +13137,16 @@ export class AcpmuxDirectClient {
     // draws over it under the same row id (Leo, 2026-11-25: "when you press enter, the stuff should
     // just start playing. we dont need to wait/get blocked by anything on rendering").
     if (this.asksBeforeSend(promptId, steer, emptyContinuation))
-      this.drawSentAhead(
-        this.selectedSessionId!,
-        promptId,
-        input,
-        attachments,
-        steer,
-      );
+      this.drawSentAhead(this.selectedSessionId!, promptId, input, attachments, steer);
     // A chat opening (a switch) is drawn first: the prompt goes to it once it shows, never while the
     // pane still draws the chat before.
     // ends: each pass waits out a hold, and every hold ends by its limit (holdSnapshots' timer) or on close
-    while (this.snapshotHold && this.shownSessionId !== this.selectedSessionId)
-      await this.snapshotHold.released;
+    while (this.snapshotHold && this.shownSessionId !== this.selectedSessionId) await this.snapshotHold.released;
     // A handoff not read yet (the pane draws the composer meanwhile) is read now; one that cannot be
     // read is a connection problem, not a continuation to review.
-    if (
-      this.handoffSupported &&
-      this.selectedSessionId &&
-      !this.handoff.state.ready
-    ) {
+    if (this.handoffSupported && this.selectedSessionId && !this.handoff.state.ready) {
       await this.handoff.refresh().catch(() => undefined);
-      if (!this.handoff.state.ready)
-        throw new Error(translate("error.notOpen"));
+      if (!this.handoff.state.ready) throw new Error(translate("error.notOpen"));
     }
     if (emptyContinuation && !emptyContinuation()) throw staleContinuation();
     const record = this.handoff.state.record;
@@ -16433,58 +13184,36 @@ export class AcpmuxDirectClient {
     // nothing leaves its turn to the next prompt that starts one, as an ask that ran out does.
     const ahead = this.handoffAhead;
     this.handoffAhead = undefined;
-    if (
-      this.handoffTurn &&
-      !steersIn &&
-      !namesHandoffTurn(promptId) &&
-      !this.retriedPrompts.has(promptId)
-    ) {
+    if (this.handoffTurn && !steersIn && !namesHandoffTurn(promptId) && !this.retriedPrompts.has(promptId)) {
       const generation = this.selectionGeneration;
       let named: number | undefined;
       const asking = this.handoffAsks.get(sessionId);
       if (asking?.generation === generation) await asking.ask;
-      else if (!(
-        shown === sessionId &&
-        (this.turnOpen || this.queue.length > 0)
-      )) {
+      else if (!(shown === sessionId && (this.turnOpen || this.queue.length > 0))) {
         const early =
           ahead?.sessionId === sessionId &&
           ahead.generation === generation &&
           Date.now() - ahead.asked <= HANDOFF_AHEAD_KEEP_MS
             ? ahead.ask
             : undefined;
-        const ask = () =>
-          this.handoffTurn?.(sessionId) ?? Promise.resolve(undefined);
-        const again = (took: number) =>
-          took < TURN_WAIT_MS && generation === this.selectionGeneration;
+        const ask = () => this.handoffTurn?.(sessionId) ?? Promise.resolve(undefined);
+        const again = (took: number) => took < TURN_WAIT_MS && generation === this.selectionGeneration;
         const entry = {
           generation,
-          ask: early
-            ? early.then(
-                ({ turn, took }) => turn ?? (again(took) ? ask() : undefined),
-              )
-            : ask(),
+          ask: early ? early.then(({ turn, took }) => turn ?? (again(took) ? ask() : undefined)) : ask(),
         };
         this.handoffAsks.set(sessionId, entry);
         let turn: number | undefined;
         try {
           turn = await entry.ask;
         } finally {
-          if (this.handoffAsks.get(sessionId) === entry)
-            this.handoffAsks.delete(sessionId);
+          if (this.handoffAsks.get(sessionId) === entry) this.handoffAsks.delete(sessionId);
         }
         // A turn this page already sent a prompt under is that prompt's, even while the store has not
         // heard it run yet; a turn the app opened after the wait ran out is named (nothing ran under it).
-        if (
-          turn !== undefined &&
-          turn > (this.handoffTurnsSent.get(sessionId) ?? 0)
-        )
-          named = turn;
+        if (turn !== undefined && turn > (this.handoffTurnsSent.get(sessionId) ?? 0)) named = turn;
       }
-      if (
-        generation !== this.selectionGeneration ||
-        this.selectedSessionId !== sessionId
-      )
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId)
         throw new Error(translate("error.notOpen"));
       if (emptyContinuation && !emptyContinuation()) throw staleContinuation();
       if (named !== undefined) {
@@ -16494,33 +13223,19 @@ export class AcpmuxDirectClient {
       }
     }
     // A paste sent as its own block shows in the bubble as acpmux's echo will have it (pastedText.ts).
-    const supportsAudio = takesAudio(
-      this.summary?.agentCapabilities?.promptCapabilities,
-      this.summary?.configOptions,
-    );
-    const audible = supportsAudio
-      ? attachments
-      : attachments.filter((attachment) => attachment.kind !== "audio");
+    const supportsAudio = takesAudio(this.summary?.agentCapabilities?.promptCapabilities, this.summary?.configOptions);
+    const audible = supportsAudio ? attachments : attachments.filter((attachment) => attachment.kind !== "audio");
     // A video's frames go as images (composer/videoPrompt.ts): an agent that takes none gets its link.
     const sendAttachments =
-      this.summary?.agentCapabilities?.promptCapabilities?.image === false
-        ? withoutFrames(audible)
-        : audible;
+      this.summary?.agentCapabilities?.promptCapabilities?.image === false ? withoutFrames(audible) : audible;
     const dropped = new Set(
-      attachments
-        .filter((attachment) => !audible.includes(attachment))
-        .map((attachment) => attachment.id),
+      attachments.filter((attachment) => !audible.includes(attachment)).map((attachment) => attachment.id),
     );
     const options = { dropped: (id: string) => dropped.has(id) };
     // The prompt is one acpmux message: past its budget, the largest image previews go as the links
     // to their saved originals (promptBudget.ts). The row and a Retry keep what the prompt carried:
     // such an image is its original's link, drawn as a file as acpmux's echo and a reload draw it.
-    let carried = fitPromptBudget(
-      input,
-      sendAttachments,
-      options,
-      promptBudgetFor(this.socket),
-    );
+    let carried = fitPromptBudget(input, sendAttachments, options, promptBudgetFor(this.socket));
     // Still too large: the largest attachments with no saved copy upload now, under the Send's
     // ticket, and go as links (sendUploads.ts). A failed upload fails the send with its words.
     // Only under a ticket bound to this chat (bindSendGesture): the host holds no other for an
@@ -16530,15 +13245,8 @@ export class AcpmuxDirectClient {
     // Only a send with files to upload waits for its ticket: any other draws its row in the frame
     // of the send, as before.
     const uploads =
-      this.uploadForSend &&
-      bound?.sessionId === sessionId &&
-      bound.ticket === ticket
-        ? uploadsToFit(
-            input,
-            sendAttachments,
-            options,
-            promptBudgetFor(this.socket),
-          )
+      this.uploadForSend && bound?.sessionId === sessionId && bound.ticket === ticket
+        ? uploadsToFit(input, sendAttachments, options, promptBudgetFor(this.socket))
         : [];
     const ticketGeneration = this.selectionGeneration;
     const unclaim = () => {
@@ -16550,30 +13258,19 @@ export class AcpmuxDirectClient {
     const boundTicket = uploads.length ? await ticket : undefined;
     // The selection moved while the ticket came: the prompt goes back to its sender, never into
     // the chat shown now.
-    if (
-      boundTicket &&
-      (ticketGeneration !== this.selectionGeneration ||
-        this.selectedSessionId !== sessionId)
-    ) {
+    if (boundTicket && (ticketGeneration !== this.selectionGeneration || this.selectedSessionId !== sessionId)) {
       unclaim();
       throw new Error(translate("error.notOpen"));
     }
     if (uploads.length && boundTicket) {
-      const sent = await this.uploadForSend!(uploads, {
-        sessionId,
-        promptId,
-        ticket: boundTicket,
-      });
+      const sent = await this.uploadForSend!(uploads, { sessionId, promptId, ticket: boundTicket });
       if ("error" in sent) {
         unclaim();
         throw new Error(sent.error);
       }
       // The selection moved while the files uploaded: the prompt goes back to its sender, never
       // into the chat shown now.
-      if (
-        ticketGeneration !== this.selectionGeneration ||
-        this.selectedSessionId !== sessionId
-      ) {
+      if (ticketGeneration !== this.selectionGeneration || this.selectedSessionId !== sessionId) {
         unclaim();
         throw new Error(translate("error.notOpen"));
       }
@@ -16587,11 +13284,7 @@ export class AcpmuxDirectClient {
       const linked = new Map(carried.map((chip) => [chip.id, chip]));
       attachments = attachments.map((chip) => linked.get(chip.id) ?? chip);
     }
-    const { blocks, inline, fileDisplay, text, pasted } = sentPromptShape(
-      input,
-      carried,
-      options,
-    );
+    const { blocks, inline, fileDisplay, text, pasted } = sentPromptShape(input, carried, options);
     // The prompt's own id keys its row even once a hand-off turn names it: the bubble drawn ahead
     // of the ask (`asksBeforeSend`) is the row this send draws over, never a second one. The named
     // id finds it through `promptRowKeys`, as acpmux's echo does.
@@ -16609,8 +13302,7 @@ export class AcpmuxDirectClient {
       this.optimisticPromptRows.set(promptId, rowId);
       this.optimisticPromptTexts.set(promptId, text);
       // The perf watch's per-send span (perfReporter.ts), unless the row is already drawn ahead of its files.
-      if (!this.aheadDrawn.has(ownPromptId))
-        acpmuxPerf.markSend(() => this.perfSendInfo(sessionId, rowId));
+      if (!this.aheadDrawn.has(ownPromptId)) acpmuxPerf.markSend(() => this.perfSendInfo(sessionId, rowId));
     }
     if (attachments.length) {
       this.optimisticPromptAttachments.set(promptId, attachments);
@@ -16646,16 +13338,7 @@ export class AcpmuxDirectClient {
     if (waits) {
       this.queue = [
         ...this.queue.filter((entry) => entry.id !== promptId),
-        queuedEntry(
-          promptId,
-          text,
-          false,
-          true,
-          attachedImages(attachments),
-          undefined,
-          undefined,
-          inline?.parts,
-        ),
+        queuedEntry(promptId, text, false, true, attachedImages(attachments), undefined, undefined, inline?.parts),
       ];
       // A Retry behind the turn waits in the queue: its failed bubble goes.
       this.rows.delete(rowId);
@@ -16670,12 +13353,7 @@ export class AcpmuxDirectClient {
         text,
         ...(pasted.length ? { pasted } : {}),
         ...(inline ? { inlineParts: inline.parts } : {}),
-        ...(attachments.length
-          ? {
-              images: attachedImages(attachments),
-              retryAttachments: attachments,
-            }
-          : {}),
+        ...(attachments.length ? { images: attachedImages(attachments), retryAttachments: attachments } : {}),
         pending: true,
         delivery,
       });
@@ -16694,23 +13372,15 @@ export class AcpmuxDirectClient {
     let heldUntil: number | undefined;
     // The chat's first prompt carries its workspace context, once: a prompt acpmux took used it,
     // and a prompt sent while one carrying it is in flight goes without it.
-    const workspace =
-      this.host.workspaceContext && !this.contextInFlight
-        ? WORKSPACE_CONTEXT
-        : undefined;
+    const workspace = this.host.workspaceContext && !this.contextInFlight ? WORKSPACE_CONTEXT : undefined;
     if (workspace) this.contextInFlight = true;
     // Each attached video's speech, as the host heard it, goes beside it (composer/videoTranscript.ts).
     // A prompt that names `@computer-use` or `@browser-use` tells the agent which cmux tool it means
     // (toolMentions.ts), every time it names one.
     // Only on this Mac's own connection: acpmux refuses client context from a web client, and writes the
     // same fixed note itself on every route (tool_mentions.rs).
-    const tools = this.localOrigin
-      ? toolMentionContext(toolMentionsIn(text))
-      : undefined;
-    const context = promptContext(
-      workspace || tools ? `${workspace ?? ""}${tools ?? ""}` : undefined,
-      carried,
-    );
+    const tools = this.localOrigin ? toolMentionContext(toolMentionsIn(text)) : undefined;
+    const context = promptContext(workspace || tools ? `${workspace ?? ""}${tools ?? ""}` : undefined, carried);
     /// The sender (the composer) lets go of the prompt.
     const release = () => {
       if (released) return;
@@ -16731,13 +13401,7 @@ export class AcpmuxDirectClient {
       unhold?.();
       tookIt();
       if (workspace) this.host = { ...this.host, workspaceContext: undefined };
-      if (
-        this.setDelivery(promptId, {
-          state: "delivered",
-          acceptedAt: Date.now(),
-        })
-      )
-        this.emit();
+      if (this.setDelivery(promptId, { state: "delivered", acceptedAt: Date.now() })) this.emit();
       release();
       onTaken?.();
     };
@@ -16768,19 +13432,12 @@ export class AcpmuxDirectClient {
       timers.push(
         setTimeout(() => {
           const state = this.deliveries.get(promptId)?.delivery.state;
-          if (
-            state === "sending" &&
-            this.setDelivery(promptId, { slow: true })
-          ) {
+          if (state === "sending" && this.setDelivery(promptId, { slow: true })) {
             this.emit();
             this.checkStall(sessionId);
           }
           // Taken, but its echo never came: the pane may have stopped getting the chat's events.
-          else if (
-            state === "delivered" &&
-            this.optimisticPromptRows.has(promptId)
-          )
-            this.checkStall(sessionId);
+          else if (state === "delivered" && this.optimisticPromptRows.has(promptId)) this.checkStall(sessionId);
         }, deliveryTiming.slowMs),
       );
       const failUnanswered = () => {
@@ -16788,20 +13445,12 @@ export class AcpmuxDirectClient {
         // A prompt held for an acpmux that is away (a restart, its machine rebooting) has no
         // request out to go unanswered: it waits on, and goes once acpmux answers (Leo,
         // 2026-11-12: "it should just automatically do stuff"). Its deadline starts again then.
-        const failAfter = this.localOrigin
-          ? deliveryTiming.localFailMs
-          : deliveryTiming.failMs;
-        const sinceHold =
-          heldUntil === undefined ? failAfter : Date.now() - heldUntil;
+        const failAfter = this.localOrigin ? deliveryTiming.localFailMs : deliveryTiming.failMs;
+        const sinceHold = heldUntil === undefined ? failAfter : Date.now() - heldUntil;
         if (heldForHost || sinceHold < failAfter) {
           this.deliveries
             .get(promptId)
-            ?.timers.push(
-              setTimeout(
-                failUnanswered,
-                heldForHost ? failAfter : failAfter - sinceHold,
-              ),
-            );
+            ?.timers.push(setTimeout(failUnanswered, heldForHost ? failAfter : failAfter - sinceHold));
           return;
         }
         // A sender that still holds the prompt (a new chat's composer) keeps it there: no second
@@ -16838,12 +13487,7 @@ export class AcpmuxDirectClient {
         this.resendItself(rowId);
         this.emit();
       };
-      timers.push(
-        setTimeout(
-          failUnanswered,
-          this.localOrigin ? deliveryTiming.localFailMs : deliveryTiming.failMs,
-        ),
-      );
+      timers.push(setTimeout(failUnanswered, this.localOrigin ? deliveryTiming.localFailMs : deliveryTiming.failMs));
     }
     this.emit();
     // A send with nothing to upload goes to its own chat however late its ticket comes: its row is
@@ -16861,8 +13505,7 @@ export class AcpmuxDirectClient {
           // Asked before every try, a reconnect's too: Computer Use can stop while the host is away.
           // Its own code, not `transport.*`: never retried, and the bubble says this reason.
           const hold = this.sendHold?.(sentWords(text, attachments));
-          if (hold)
-            throw Object.assign(new Error(hold), { code: COMPUTER_USE_HELD });
+          if (hold) throw Object.assign(new Error(hold), { code: COMPUTER_USE_HELD });
           if (heldForHost) heldUntil = Date.now();
           heldForHost = false;
           // The perf watch's new-chat span: the first prompt since the handshake (perfReporter.ts).
@@ -16881,9 +13524,7 @@ export class AcpmuxDirectClient {
                   promptId,
                   // A chat on a machine that is down or resuming: held until its link is back, not
                   // refused (prompt-link-wait-v1). Asked only of an acpmux that lists it.
-                  ...(this.capabilities?.has(PROMPT_LINK_WAIT_CAPABILITY)
-                    ? { waitForLink: true }
-                    : {}),
+                  ...(this.capabilities?.has(PROMPT_LINK_WAIT_CAPABILITY) ? { waitForLink: true } : {}),
                   ...(steer ? { steer: true } : {}),
                   ...(suggestionTaken ? { promptSuggestion: "taken" } : {}),
                   ...(context ? { context } : {}),
@@ -16901,24 +13542,17 @@ export class AcpmuxDirectClient {
         },
         {
           deadlineMs: deliveryTiming.hostWaitMs,
-          stop: () =>
-            taken ||
-            this.closed ||
-            this.deliveries.get(promptId)?.delivery.state !== "sending",
+          stop: () => taken || this.closed || this.deliveries.get(promptId)?.delivery.state !== "sending",
           waiting: () => {
             heldForHost = true;
             unhold ??= sendsHeldForHost.hold();
-            if (this.setDelivery(promptId, { waitingForHost: true }))
-              this.emit();
+            if (this.setDelivery(promptId, { waitingForHost: true })) this.emit();
           },
         },
       );
       unhold?.();
       accept(
-        (answer as { stopReason?: unknown } | undefined)?.stopReason ===
-          "steered"
-          ? { state: "steered" }
-          : undefined,
+        (answer as { stopReason?: unknown } | undefined)?.stopReason === "steered" ? { state: "steered" } : undefined,
       );
       // A steer's answer comes once the agent read it (Claude Code's `steered`) or its turn ended.
       if (
@@ -16941,10 +13575,7 @@ export class AcpmuxDirectClient {
       // pane no prompt_refused record): the turn it ended reads as ended. A transport error (a
       // closed socket fails every request with `native.*`) is no refusal: acpmux still runs it.
       const code = (error as { code?: unknown } | null)?.code;
-      if (
-        promptId === this.awaiting &&
-        !String(code ?? "").startsWith("native.")
-      ) {
+      if (promptId === this.awaiting && !String(code ?? "").startsWith("native.")) {
         this.dropContinuation(promptId);
         this.emit();
       }
@@ -16953,9 +13584,7 @@ export class AcpmuxDirectClient {
       // A queued prompt refused when its turn came gets its bubble back, to fail with Retry.
       const queued = this.queuedSends.delete(promptId);
       // Only into the chat it was sent in, still shown: its Retry sends there.
-      const here =
-        generation === this.selectionGeneration &&
-        this.selectedSessionId === sessionId;
+      const here = generation === this.selectionGeneration && this.selectedSessionId === sessionId;
       if (here && (queued || waits)) {
         this.queue = this.queue.filter((entry) => entry.id !== promptId);
         this.optimisticPromptRows.set(promptId, rowId);
@@ -16973,9 +13602,7 @@ export class AcpmuxDirectClient {
           });
       }
       // A dispatch hold (`sendHold`) never reached the wire either.
-      const refused =
-        (typeof code === "string" && code.startsWith("transport.")) ||
-        code === COMPUTER_USE_HELD;
+      const refused = (typeof code === "string" && code.startsWith("transport.")) || code === COMPUTER_USE_HELD;
       // acpmux holds every prompt while the folder's trust question is open (`trust_gate.rs`), and
       // a sender that holds its prompt (`accepted`) keeps every refused one: the prompt never
       // went, so it leaves no bubble, and the pane keeps it in (or puts it back in) the composer.
@@ -16984,26 +13611,17 @@ export class AcpmuxDirectClient {
       // journal sends it again, under its promptId, on the pane's next connection (lostPrompt.ts),
       // so its sender waits for it to show there instead of saying "Not sent" at once.
       if (!taken && isLostConnection(error) && this.journalsPrompts())
-        Object.assign(error as object, {
-          lostPrompt: { sessionId, promptId } satisfies LostPrompt,
-        });
+        Object.assign(error as object, { lostPrompt: { sessionId, promptId } satisfies LostPrompt });
       // The folder's trust question (the one route); the pane's sender adds the re-send.
-      if (here && trustCancellation === this.trustCancellation)
-        this.routeTrustRefusal(error);
+      if (here && trustCancellation === this.trustCancellation) this.routeTrustRefusal(error);
       if (held) {
         // A send that timed out may still land: the composer's copy goes when its record comes.
         if (!taken && code === "native.timed_out" && !lostPrompt(error))
           noteHandedBack(promptId, { text: input, attachments });
         // Refused before acpmux took it, back in the composer: it never ran, so its turn is free for
         // the next Send (an ambiguous failure keeps the claim: acpmux may run it).
-        if (
-          claim &&
-          refused &&
-          !taken &&
-          this.handoffTurnsSent.get(sessionId) === claim.turn
-        ) {
-          if (claim.before === undefined)
-            this.handoffTurnsSent.delete(sessionId);
+        if (claim && refused && !taken && this.handoffTurnsSent.get(sessionId) === claim.turn) {
+          if (claim.before === undefined) this.handoffTurnsSent.delete(sessionId);
           else this.handoffTurnsSent.set(sessionId, claim.before);
         }
         this.rows.delete(rowId);
@@ -17036,8 +13654,7 @@ export class AcpmuxDirectClient {
       // The connection went before acpmux took it (`rejectPending`, a closed client): this client's
       // rows go with it, so the sender gets the prompt back instead of a row nobody will see.
       if (!taken && (this.closed || code === "native.timed_out")) {
-        if (!lostPrompt(error))
-          noteHandedBack(promptId, { text: input, attachments });
+        if (!lostPrompt(error)) noteHandedBack(promptId, { text: input, attachments });
         // A lost prompt (`lostPrompt`) stays on the host's store while its sender waits for the next
         // connection to show it (lostPrompt.ts keepLostPrompt): a relaunch meanwhile draws it again.
         // Its sender lets go of the stored copy once it showed, or once it went back to the
@@ -17061,8 +13678,7 @@ export class AcpmuxDirectClient {
         // a later transport error must not turn an accepted prompt into a failed retry card.
         this.deliveries.get(promptId)?.timers.forEach(clearTimeout);
         this.deliveries.delete(promptId);
-        if (error && typeof error === "object")
-          Object.assign(error, { taken: true });
+        if (error && typeof error === "object") Object.assign(error, { taken: true });
       } else if (row) {
         // A new row object: the transcript's rows are memoized on identity and version. The
         // bubble says why it got no reply in one plain sentence chosen by the refusal's reason and
@@ -17072,11 +13688,7 @@ export class AcpmuxDirectClient {
           ...row,
           pending: false,
           failed: true,
-          error: failedSendText(
-            error,
-            this.retriedPrompts.has(promptId),
-            sendAttachments,
-          ),
+          error: failedSendText(error, this.retriedPrompts.has(promptId), sendAttachments),
           version: row.version + 1,
         });
         this.failedPrompts.set(rowId, { input, attachments, promptId });
@@ -17093,8 +13705,7 @@ export class AcpmuxDirectClient {
         this.resendItself(rowId);
         // The prompt stays as this failed row: the pane's sender puts nothing back in the composer,
         // and a Trust answer re-sends this row (not whatever the composer holds then).
-        if (error && typeof error === "object")
-          Object.assign(error, { failedRow: rowId });
+        if (error && typeof error === "object") Object.assign(error, { failedRow: rowId });
       } else {
         this.deliveries.get(promptId)?.timers.forEach(clearTimeout);
         this.deliveries.delete(promptId);
@@ -17102,8 +13713,7 @@ export class AcpmuxDirectClient {
         // turn's error, a steer's, a dropped connection) is the transcript's, and the prompt never
         // goes back to the composer, where a send would run it twice. A queued prompt refused when
         // its turn came never ran: that refusal is still the sender's to give back.
-        if (taken && !refusedAtTurn && error && typeof error === "object")
-          Object.assign(error, { taken: true });
+        if (taken && !refusedAtTurn && error && typeof error === "object") Object.assign(error, { taken: true });
       }
       this.optimisticPromptRows.delete(promptId);
       this.optimisticPromptTexts.delete(promptId);
@@ -17119,29 +13729,19 @@ export class AcpmuxDirectClient {
 
   /// Moves prompt `promptId` on its way (states only go forward; a send that timed out still takes
   /// a late acceptance) and redraws the row or queue entry that shows it. False when nothing changed.
-  private setDelivery(
-    promptId: string,
-    patch: Partial<PromptDelivery>,
-    rowId?: string,
-  ): boolean {
+  private setDelivery(promptId: string, patch: Partial<PromptDelivery>, rowId?: string): boolean {
     const entry = this.deliveries.get(promptId);
     if (!entry) return false;
     const { delivery } = entry;
     // A failure that only meant no answer came in time (the send's deadline, or a lost prompt whose
     // connection went: `failLostPrompt`) gives way to acpmux's late word that it has the prompt.
     const timedOut =
-      delivery.state === "failed" &&
-      (delivery.code === "timeout" || delivery.code === "native.timed_out");
+      delivery.state === "failed" && (delivery.code === "timeout" || delivery.code === "native.timed_out");
     if (patch.state && patch.state !== "failed") {
       if (delivery.state === "failed" && !timedOut) return false;
-      if (
-        !timedOut &&
-        DELIVERY_RANK[patch.state] < DELIVERY_RANK[delivery.state]
-      )
-        return false;
+      if (!timedOut && DELIVERY_RANK[patch.state] < DELIVERY_RANK[delivery.state]) return false;
     }
-    if (patch.state === "failed" && delivery.state === "failed" && !timedOut)
-      return false;
+    if (patch.state === "failed" && delivery.state === "failed" && !timedOut) return false;
     const next: PromptDelivery = { ...delivery, ...patch };
     if (next.state !== "failed") {
       delete next.hop;
@@ -17167,23 +13767,11 @@ export class AcpmuxDirectClient {
       this.rows.set(entry.rowId, {
         ...row,
         delivery: next,
-        ...(recovered
-          ? {
-              failed: false,
-              error: undefined,
-              pending: next.state === "sending",
-            }
-          : {}),
+        ...(recovered ? { failed: false, error: undefined, pending: next.state === "sending" } : {}),
         version: row.version + 1,
       });
     }
-    if (
-      this.queue.some(
-        (queued) =>
-          queued.id === promptId &&
-          Boolean(queued.sending) !== (next.state === "sending"),
-      )
-    )
+    if (this.queue.some((queued) => queued.id === promptId && Boolean(queued.sending) !== (next.state === "sending")))
       this.queue = this.queue.map((queued) =>
         queued.id === promptId
           ? withSystem(
@@ -17217,10 +13805,7 @@ export class AcpmuxDirectClient {
   /// a prompt id it sent the daemon before a resend itself, so acpmux also finds a first copy in the
   /// chat's log after a daemon restart.
   /// `ticket`: the gesture a trust refusal kept for this prompt (heldPrompt.ts).
-  async retryPrompt(
-    rowId: string,
-    ticket?: string,
-  ): Promise<string | undefined> {
+  async retryPrompt(rowId: string, ticket?: string): Promise<string | undefined> {
     const failed = this.failedPrompts.get(rowId);
     if (!failed) return undefined;
     this.failedPrompts.delete(rowId);
@@ -17233,13 +13818,7 @@ export class AcpmuxDirectClient {
     const promptId = failed.promptId ?? crypto.randomUUID();
     this.retriedPrompts.add(promptId);
     try {
-      return await this.send(
-        failed.input,
-        failed.attachments,
-        promptId,
-        undefined,
-        ticket,
-      );
+      return await this.send(failed.input, failed.attachments, promptId, undefined, ticket);
     } finally {
       this.retriedPrompts.delete(promptId);
     }
@@ -17249,34 +13828,21 @@ export class AcpmuxDirectClient {
   /// one prompt: its texts in order, its attachments together, over `anchor`'s row and under its
   /// prompt id (a trust refusal's kept gesture is bound to that id, heldPrompt.ts). The run's other
   /// rows go.
-  async retryPrompts(
-    rowIds: readonly string[],
-    ticket?: string,
-    anchor?: string,
-  ): Promise<string | undefined> {
+  async retryPrompts(rowIds: readonly string[], ticket?: string, anchor?: string): Promise<string | undefined> {
     // A prompt too large to send is refused the same way again, from any Retry (the card, the
     // message menu): it stays failed until Edit takes an attachment out.
-    const run = rowIds.filter(
-      (id) =>
-        this.failedPrompts.has(id) &&
-        retryHelps(sendCause(this.rows.get(id)?.delivery)),
-    );
+    const run = rowIds.filter((id) => this.failedPrompts.has(id) && retryHelps(sendCause(this.rows.get(id)?.delivery)));
     const kept = anchor && run.includes(anchor) ? anchor : run[run.length - 1];
     if (!kept) return undefined;
     if (run.length > 1) {
       const failed = run.map((id) => this.failedPrompts.get(id)!);
       const into = this.failedPrompts.get(kept)!;
-      for (const id of run)
-        if (id !== kept)
-          this.dropFailedPrompt(id, this.failedPrompts.get(id)?.promptId);
+      for (const id of run) if (id !== kept) this.dropFailedPrompt(id, this.failedPrompts.get(id)?.promptId);
       this.failedPrompts.set(kept, {
         input: failed.map((prompt) => prompt.input).join("\n\n"),
         attachments: failed
           .flatMap((prompt) => prompt.attachments)
-          .filter(
-            (attachment, index, all) =>
-              all.findIndex((other) => other.id === attachment.id) === index,
-          ),
+          .filter((attachment, index, all) => all.findIndex((other) => other.id === attachment.id) === index),
         ...(into.promptId ? { promptId: into.promptId } : {}),
       });
     }
@@ -17293,13 +13859,10 @@ export class AcpmuxDirectClient {
   /// them. One the person removed or took back into the composer stays gone, and each comes back once.
   restoreFailedPrompts(copies: readonly FailedPromptCopy[]): void {
     for (const { rowId, ...failed } of copies)
-      if (!this.failedPrompts.has(rowId) && this.clearedBySwitch.delete(rowId))
-        this.failedPrompts.set(rowId, failed);
+      if (!this.failedPrompts.has(rowId) && this.clearedBySwitch.delete(rowId)) this.failedPrompts.set(rowId, failed);
   }
   /// Edit on a prompt that was not sent: its row goes and what it held comes back, for the composer.
-  takeFailedPrompt(
-    rowId: string,
-  ): { input: string; attachments: ComposerAttachment[] } | undefined {
+  takeFailedPrompt(rowId: string): { input: string; attachments: ComposerAttachment[] } | undefined {
     // The person's Edit, also on the snapshot a held chat switch still shows: no replay brings it back.
     this.clearedBySwitch.delete(rowId);
     const failed = this.failedPrompts.get(rowId);
@@ -17343,9 +13906,7 @@ export class AcpmuxDirectClient {
     const kept = this.unsentKept.get(promptId);
     if (!kept) return;
     this.unsentKept.delete(promptId);
-    void this.unsentStore
-      ?.remove(kept.sessionId, promptId)
-      .catch(() => undefined);
+    void this.unsentStore?.remove(kept.sessionId, promptId).catch(() => undefined);
   }
   /// Whether the host's store keeps prompt `promptId` (unsentPrompts.ts): its chat, shown again,
   /// drops it once acpmux has it, or draws it as not sent with Retry (lostPrompt.ts `leftForStore`).
@@ -17363,10 +13924,7 @@ export class AcpmuxDirectClient {
     promptRecorded(promptId);
     if (!this.unsentKept.has(promptId)) return;
     const rowId = `local-${promptId}`;
-    if (
-      this.failedPrompts.has(rowId) &&
-      this.deliveries.get(promptId)?.delivery.state === "failed"
-    ) {
+    if (this.failedPrompts.has(rowId) && this.deliveries.get(promptId)?.delivery.state === "failed") {
       this.failedPrompts.delete(rowId);
       this.rows.delete(rowId);
       this.optimisticPromptRows.delete(promptId);
@@ -17387,27 +13945,15 @@ export class AcpmuxDirectClient {
     // shows what the journal sent (its record is in the chat's history).
     const onConnect = !this.unsentRestoredOnce && this.journalsPrompts();
     this.unsentRestoredOnce = true;
-    const records = await store
-      .read(sessionId)
-      .catch(() => [] as UnsentPromptRecord[]);
-    if (
-      !records.length ||
-      this.selectedSessionId !== sessionId ||
-      this.selectionGeneration !== generation
-    )
-      return;
+    const records = await store.read(sessionId).catch(() => [] as UnsentPromptRecord[]);
+    if (!records.length || this.selectedSessionId !== sessionId || this.selectionGeneration !== generation) return;
     const echoed = new Set<string>();
-    for (const row of this.rows.values())
-      if (row.promptId) echoed.add(row.promptId);
+    for (const row of this.rows.values()) if (row.promptId) echoed.add(row.promptId);
     let drew = false;
     for (const record of records) {
       const { promptId } = record;
       // acpmux has it already: its echo is drawn, or its queue or record names it.
-      if (
-        this.promptsShown.has(promptId) ||
-        echoed.has(promptId) ||
-        this.showsPrompt(sessionId, promptId)
-      ) {
+      if (this.promptsShown.has(promptId) || echoed.has(promptId) || this.showsPrompt(sessionId, promptId)) {
         this.unsentKept.delete(promptId);
         void store.remove(sessionId, promptId).catch(() => undefined);
         continue;
@@ -17415,14 +13961,12 @@ export class AcpmuxDirectClient {
       // Sent while the pane had no link (offlineSends.ts): never refused, it is the pane's queue's
       // to send, not a Not sent row.
       if (record.queued) continue;
-      if (!this.unsentKept.has(promptId))
-        this.unsentKept.set(promptId, { sessionId, record });
+      if (!this.unsentKept.has(promptId)) this.unsentKept.set(promptId, { sessionId, record });
       const rowId = `local-${promptId}`;
       if (this.rows.has(rowId) || this.deliveries.has(promptId)) continue;
       drew = true;
       this.drawUnsentRow(sessionId, record);
-      if (onConnect && unanswered(record))
-        this.awaitHostResend(sessionId, record);
+      if (onConnect && unanswered(record)) this.awaitHostResend(sessionId, record);
     }
     if (drew) this.emit();
   }
@@ -17435,21 +13979,12 @@ export class AcpmuxDirectClient {
   /// cmux" until Retry was pressed by hand. A refused prompt never comes here (`unanswered`).
   private awaitHostResend(sessionId: string, record: UnsentPromptRecord): void {
     const { promptId, input, attachments } = record;
-    void this.awaitResent(sessionId, promptId, deliveryTiming.resendShowMs, {
-      input,
-      attachments,
-    }).then((shown) => {
+    void this.awaitResent(sessionId, promptId, deliveryTiming.resendShowMs, { input, attachments }).then((shown) => {
       if (shown || this.closed || this.selectedSessionId !== sessionId) return;
       const entry = this.deliveries.get(promptId);
       const row = entry ? this.rows.get(entry.rowId) : undefined;
       // Taken meanwhile, or the person's own Retry, Edit or Remove: no longer this wait's row.
-      if (
-        !entry ||
-        !row ||
-        entry.delivery.state !== "sending" ||
-        !this.unsentKept.has(promptId)
-      )
-        return;
+      if (!entry || !row || entry.delivery.state !== "sending" || !this.unsentKept.has(promptId)) return;
       this.optimisticPromptTexts.delete(promptId);
       this.optimisticPromptInputs.delete(promptId);
       this.optimisticPromptAttachments.delete(promptId);
@@ -17476,8 +14011,7 @@ export class AcpmuxDirectClient {
       this.drawUnsentRow(sessionId, this.unsentKept.get(promptId)!.record);
       // A newer version than the row on its way: the transcript's rows are memoized on it.
       const failed = this.rows.get(entry.rowId);
-      if (failed)
-        this.rows.set(entry.rowId, { ...failed, version: row.version + 1 });
+      if (failed) this.rows.set(entry.rowId, { ...failed, version: row.version + 1 });
       this.emit();
     });
   }
@@ -17487,9 +14021,7 @@ export class AcpmuxDirectClient {
   private drawUnsentRow(sessionId: string, record: UnsentPromptRecord): void {
     const { promptId, input, attachments, at } = record;
     const rowId = `local-${promptId}`;
-    const { inline, text, pasted } = sentPromptShape(input, attachments, {
-      dropped: () => false,
-    });
+    const { inline, text, pasted } = sentPromptShape(input, attachments, { dropped: () => false });
     const failure = record.failure ?? {};
     // One the person never saw refused (it was on its way when the app went) says only "Not sent",
     // with Retry: no alarm about the service (sendFailure.ts host-away). A refusal keeps its words.
@@ -17518,9 +14050,7 @@ export class AcpmuxDirectClient {
       text,
       ...(pasted.length ? { pasted } : {}),
       ...(inline ? { inlineParts: inline.parts } : {}),
-      ...(attachments.length
-        ? { images: attachedImages(attachments), retryAttachments: attachments }
-        : {}),
+      ...(attachments.length ? { images: attachedImages(attachments), retryAttachments: attachments } : {}),
       pending: false,
       failed: true,
       error,
@@ -17539,28 +14069,15 @@ export class AcpmuxDirectClient {
   /// would come back the same ends it.
   private resendItself(rowId: string): void {
     const row = this.rows.get(rowId);
-    if (
-      this.closed ||
-      !this.failedPrompts.has(rowId) ||
-      row?.kind !== "user" ||
-      !row.failed
-    )
-      return;
+    if (this.closed || !this.failedPrompts.has(rowId) || row?.kind !== "user" || !row.failed) return;
     if (!sendRetriesItself(row.delivery)) return;
-    const entry = this.selfResends.get(rowId) ?? {
-      delay: SELF_RESEND_FIRST_MS,
-    };
+    const entry = this.selfResends.get(rowId) ?? { delay: SELF_RESEND_FIRST_MS };
     if (entry.timer !== undefined) return;
     this.selfResends.set(rowId, entry);
     entry.timer = setTimeout(() => {
       entry.timer = undefined;
       const now = this.rows.get(rowId);
-      if (
-        this.closed ||
-        !this.failedPrompts.has(rowId) ||
-        now?.kind !== "user" ||
-        !now.failed
-      ) {
+      if (this.closed || !this.failedPrompts.has(rowId) || now?.kind !== "user" || !now.failed) {
         this.selfResends.delete(rowId);
         return;
       }
@@ -17597,29 +14114,21 @@ export class AcpmuxDirectClient {
     }
     this.emit();
   }
-  async resendPrompt(
-    rowId: string,
-    text: string,
-  ): Promise<{ input: string; attachments: ComposerAttachment[] }> {
+  async resendPrompt(rowId: string, text: string): Promise<{ input: string; attachments: ComposerAttachment[] }> {
     const failed = this.failedPrompts.get(rowId);
     if (failed) return { input: failed.input, attachments: failed.attachments };
     const row = this.rows.get(rowId);
     const sent = this.retryInputs.get(rowId);
     const kept = this.retryAttachments.get(rowId);
-    if (kept && sent === undefined)
-      return { input: text, attachments: resentAttachments(kept) };
+    if (kept && sent === undefined) return { input: text, attachments: resentAttachments(kept) };
     if (sent !== undefined && kept && hasInlineMarks(sent, kept)) {
-      if (text === (row?.resend ?? row?.text))
-        return { input: sent, attachments: kept };
+      if (text === (row?.resend ?? row?.text)) return { input: sent, attachments: kept };
       return {
         input: carryInline(sent, text, kept),
-        attachments: kept.filter(
-          (a) => a.kind !== "pasted" && a.kind !== "text",
-        ),
+        attachments: kept.filter((a) => a.kind !== "pasted" && a.kind !== "text"),
       };
     }
-    if (row?.inlineParts?.length)
-      return restoreInline(row, text, (id) => this.promptImageData(id));
+    if (row?.inlineParts?.length) return restoreInline(row, text, (id) => this.promptImageData(id));
     return { input: text, attachments: await this.promptAttachments(rowId) };
   }
   /// What to send again with prompt row `rowId` (Retry, Edit): the attachments this page sent, else
@@ -17634,12 +14143,7 @@ export class AcpmuxDirectClient {
         const data = await this.promptImageData(image.id);
         // An image that cannot be read back (a reload or eviction lost its bytes) fails the whole
         // resend, as restoreInline does: Retry never sends the prompt without it, or empty.
-        if (!data)
-          throw new Error(
-            translate("attachment.unavailable", {
-              name: image.name ?? image.id,
-            }),
-          );
+        if (!data) throw new Error(translate("attachment.unavailable", { name: image.name ?? image.id }));
         return {
           id: `sent-${image.id}`,
           kind: "image",
@@ -17669,9 +14173,7 @@ export class AcpmuxDirectClient {
   private readonly promptImageUrls = new Map<string, string>();
   /// For a resend: the image's bytes, tried again on its own after a failed read; undefined when
   /// they still cannot be read.
-  private async promptImageData(
-    id: string,
-  ): Promise<{ mimeType: string; data: string } | undefined> {
+  private async promptImageData(id: string): Promise<{ mimeType: string; data: string } | undefined> {
     try {
       return await withAttachmentRetries(() => this.readPromptImage(id));
     } catch {
@@ -17680,9 +14182,7 @@ export class AcpmuxDirectClient {
   }
   /// One read of the image `id`: undefined when acpmux has none (it answers not found, or the id
   /// is not one), throws on any other failure.
-  private async readPromptImage(
-    id: string,
-  ): Promise<{ mimeType: string; data: string } | undefined> {
+  private async readPromptImage(id: string): Promise<{ mimeType: string; data: string } | undefined> {
     const sessionId = this.selectedSession;
     // No chat selected for a moment (a reconnect, a switch): a read now cannot tell, so try again.
     // l10n-allow: a code for the retry, never shown.
@@ -17692,20 +14192,10 @@ export class AcpmuxDirectClient {
       // acpmux answers an image it has with its bytes and one it has none of with an error, so a
       // reply without bytes is a failure to try again, never a gone image.
       // l10n-allow: a code for the retry, never shown.
-      if (typeof reply?.data !== "string")
-        throw new Error("attachment_reply_without_data");
-      return {
-        mimeType:
-          typeof reply.mimeType === "string" ? reply.mimeType : "image/png",
-        data: reply.data,
-      };
+      if (typeof reply?.data !== "string") throw new Error("attachment_reply_without_data");
+      return { mimeType: typeof reply.mimeType === "string" ? reply.mimeType : "image/png", data: reply.data };
     } catch (error) {
-      if (
-        error instanceof AcpmuxRpcError &&
-        !refusedByHost(error) &&
-        ATTACHMENT_GONE.has(error.code)
-      )
-        return undefined;
+      if (error instanceof AcpmuxRpcError && !refusedByHost(error) && ATTACHMENT_GONE.has(error.code)) return undefined;
       throw error;
     }
   }
@@ -17714,16 +14204,12 @@ export class AcpmuxDirectClient {
   /// once a pair still being taken is kept or dropped.
   async turnShots(turnId: string): Promise<TurnShotPair | undefined> {
     const sessionId = this.selectedSession;
-    if (!sessionId || this.capabilities?.has(TURN_SHOTS_CAPABILITY) !== true)
-      return undefined;
+    if (!sessionId || this.capabilities?.has(TURN_SHOTS_CAPABILITY) !== true) return undefined;
     // A pair still being taken answers `pending` (acpmux waited 30 s): ask again, at most twice
     // more, past the longest a turn's two captures take. Still pending, or a failed request, throws:
     // the cache keeps only a definite answer, so a later draw asks again.
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const reply = await this.request("_acpmux/turn_shots", {
-        sessionId,
-        turnId,
-      });
+      const reply = await this.request("_acpmux/turn_shots", { sessionId, turnId });
       if (objectValue(reply)?.pending !== true) return readTurnShots(reply);
     }
     // l10n-allow: an internal retry signal for TurnShotCache; never shown.
@@ -17738,42 +14224,23 @@ export class AcpmuxDirectClient {
   async turnFrames(turnId: string): Promise<TurnFrame[]> {
     const sessionId = this.selectedSession;
     if (!sessionId || !this.servesTurnFrames) return [];
-    return readFrames(
-      await this.request(
-        TURN_FRAMES_METHOD,
-        turnFramesParams(sessionId, turnId),
-      ),
-    );
+    return readFrames(await this.request(TURN_FRAMES_METHOD, turnFramesParams(sessionId, turnId)));
   }
   /// Frame `index` of turn `turnId` with its whole picture; undefined when the reply has none.
-  async turnFrameFull(
-    turnId: string,
-    index: number,
-  ): Promise<string | undefined> {
+  async turnFrameFull(turnId: string, index: number): Promise<string | undefined> {
     const sessionId = this.selectedSession;
     if (!sessionId || !this.servesTurnFrames) return undefined;
-    const reply = await this.request(
-      TURN_FRAMES_METHOD,
-      frameFullParams(sessionId, turnId, index),
+    const reply = await this.request(TURN_FRAMES_METHOD, frameFullParams(sessionId, turnId, index));
+    const raw = (reply as { frames?: { index?: unknown; full?: unknown }[] } | undefined)?.frames?.find(
+      (frame) => frame?.index === index,
     );
-    const raw = (
-      reply as { frames?: { index?: unknown; full?: unknown }[] } | undefined
-    )?.frames?.find((frame) => frame?.index === index);
     return pictureOf(raw?.full);
   }
   /// The newest frame of the chat since `sinceSeq`, and the seq to ask from next.
-  async latestFrame(
-    sinceSeq: number,
-  ): Promise<{ frame?: TurnFrame; seq: number }> {
+  async latestFrame(sinceSeq: number): Promise<{ frame?: TurnFrame; seq: number }> {
     const sessionId = this.selectedSession;
     if (!sessionId || !this.servesTurnFrames) return { seq: sinceSeq };
-    return readLatest(
-      await this.request(
-        TURN_FRAMES_METHOD,
-        latestFrameParams(sessionId, sinceSeq),
-      ),
-      sinceSeq,
-    );
+    return readLatest(await this.request(TURN_FRAMES_METHOD, latestFrameParams(sessionId, sinceSeq)), sinceSeq);
   }
   /// A wrap-up card's Try it on, Keep or Revert (`_acpmux/customize_run`): `cmux customize` run
   /// from a typed request on the machine of the chat. Settles `{ok, output}`; a daemon without it
@@ -17782,8 +14249,7 @@ export class AcpmuxDirectClient {
     return this.capabilities?.has(CUSTOMIZE_RUN_CAPABILITY) === true;
   }
   async customizeRun(run: CustomizeRun | ShareRun): Promise<RunResult> {
-    if (this.capabilities?.has(CUSTOMIZE_RUN_CAPABILITY) !== true)
-      return { ok: false, output: "" };
+    if (this.capabilities?.has(CUSTOMIZE_RUN_CAPABILITY) !== true) return { ok: false, output: "" };
     // The click's gesture ticket for this exact run: the host admits the call only with it
     // (policy.json `gesture_rules`), so an agent's page script never starts one on its own.
     const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
@@ -17792,12 +14258,7 @@ export class AcpmuxDirectClient {
       (reply) => reply?.ticket,
       () => undefined,
     );
-    const reply = objectValue(
-      await this.request("_acpmux/customize_run", {
-        run,
-        ...gestureMeta(ticket),
-      }),
-    );
+    const reply = objectValue(await this.request("_acpmux/customize_run", { run, ...gestureMeta(ticket) }));
     const output = typeof reply?.output === "string" ? reply.output : "";
     // A Share's reply carries the line to copy (customize_run.rs `share`).
     return typeof reply?.line === "string"
@@ -17805,13 +14266,7 @@ export class AcpmuxDirectClient {
       : { ok: reply?.ok === true, output };
   }
   async continueIn(harness: string): Promise<string | undefined> {
-    if (
-      !this.handoffSupported ||
-      this.turnOpen ||
-      this.summaryRuns(this.summary) ||
-      this.queue.length > 0
-    )
-      return;
+    if (!this.handoffSupported || this.turnOpen || this.summaryRuns(this.summary) || this.queue.length > 0) return;
     const generation = this.selectionGeneration;
     const record = await this.handoff.prepare(harness);
     if (!record || generation !== this.selectionGeneration) return;
@@ -17843,8 +14298,7 @@ export class AcpmuxDirectClient {
         origin: "native",
       });
     // Deduplicate Stop only against the loaded chat; the visible chat may be held during a switch.
-    if (sessionId === this.selectedSessionId && this.stopAffectsRunningTurn())
-      return;
+    if (sessionId === this.selectedSessionId && this.stopAffectsRunningTurn()) return;
     // session/cancel is a notification: completing this send does not mean the turn ended.
     const text = JSON.stringify({
       jsonrpc: "2.0",
@@ -17873,9 +14327,7 @@ export class AcpmuxDirectClient {
         }
       }
       const turnId = opener?.msg?.turnId ?? this.summary?.turn?.turnId;
-      this.stopTurnId =
-        this.runningTurnId ??
-        (typeof turnId === "string" && turnId ? turnId : undefined);
+      this.stopTurnId = this.runningTurnId ?? (typeof turnId === "string" && turnId ? turnId : undefined);
       this.stoppedTurnId = this.stopTurnId;
       // acpmux ends a turn that ignores Stop itself (cancel again at 10 s, end it at 15 s). Still
       // stopping after that, the pane may have missed the end: it checks (`checkStall`).
@@ -17906,17 +14358,11 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
     if (!sessionId || !this.queueGet) return;
-    const key = (entry: QueuedPrompt) =>
-      `${generation}\u0000${entry.id}\u0000${entry.listedRevision ?? -1}`;
+    const key = (entry: QueuedPrompt) => `${generation}\u0000${entry.id}\u0000${entry.listedRevision ?? -1}`;
     const wanted = this.queue.filter(
-      (entry) =>
-        entry.awaitingOwner &&
-        entry.updating &&
-        !this.heldTextReads.has(key(entry)),
+      (entry) => entry.awaitingOwner && entry.updating && !this.heldTextReads.has(key(entry)),
     );
-    const current = () =>
-      generation === this.selectionGeneration &&
-      this.selectedSessionId === sessionId;
+    const current = () => generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     for (const entry of wanted) {
       this.heldTextReads.add(key(entry));
       void this.request("_acpmux/queue_get", { sessionId, promptId: entry.id })
@@ -17933,22 +14379,11 @@ export class AcpmuxDirectClient {
     let changed = false;
     this.queue = this.queue.map((entry) => {
       const revision = msg.revision;
-      if (
-        entry.id !== promptId ||
-        !entry.awaitingOwner ||
-        typeof revision !== "number"
-      )
-        return entry;
+      if (entry.id !== promptId || !entry.awaitingOwner || typeof revision !== "number") return entry;
       if (msg.awaitingOwner === false) return entry;
-      if (entry.revision !== undefined && revision <= entry.revision)
-        return entry;
+      if (entry.revision !== undefined && revision <= entry.revision) return entry;
       changed = true;
-      const {
-        updating: _updating,
-        images: _images,
-        inlineParts: _parts,
-        ...rest
-      } = entry;
+      const { updating: _updating, images: _images, inlineParts: _parts, ...rest } = entry;
       const images = recordImages(msg);
       const parts = recordedPromptParts(msg, undefined);
       const hold = holdOf(msg, entry);
@@ -17958,9 +14393,7 @@ export class AcpmuxDirectClient {
         ...(images.length ? { images } : {}),
         ...(parts?.length ? { inlineParts: parts } : {}),
         revision,
-        ...(hold.listedRevision !== undefined
-          ? { listedRevision: hold.listedRevision }
-          : {}),
+        ...(hold.listedRevision !== undefined ? { listedRevision: hold.listedRevision } : {}),
         ...(hold.turnId ? { turnId: hold.turnId } : {}),
         ...(hold.updating ? { updating: true } : {}),
       };
@@ -17969,25 +14402,14 @@ export class AcpmuxDirectClient {
   }
   /// Approve names the revision the owner saw (the card's, as it was drawn): a guest's edit since
   /// is refused (`queue.stale`), never approved unseen.
-  answerHeld(
-    promptId: string,
-    approve: boolean,
-    revision = 0,
-  ): Promise<unknown> {
+  answerHeld(promptId: string, approve: boolean, revision = 0): Promise<unknown> {
     const sessionId = this.actingSessionId;
-    if (!sessionId)
-      return Promise.reject(new Error(translate("error.notOpen")));
-    if (!approve)
-      return this.request("_acpmux/queue_decline", { sessionId, promptId });
+    if (!sessionId) return Promise.reject(new Error(translate("error.notOpen")));
+    if (!approve) return this.request("_acpmux/queue_decline", { sessionId, promptId });
     // acpmux approves only the queued incarnation the owner saw (`turnId`, with its revision).
     const turnId = this.queue.find((entry) => entry.id === promptId)?.turnId;
     if (!turnId) return Promise.reject(new Error(translate("error.notOpen")));
-    return this.request("_acpmux/queue_approve", {
-      sessionId,
-      promptId,
-      turnId,
-      revision,
-    });
+    return this.request("_acpmux/queue_approve", { sessionId, promptId, turnId, revision });
   }
   /// Whether this acpmux serves the owner's Approve and Decline (initialize feature `queueApproval`).
   private queueApproval = false;
@@ -17997,9 +14419,7 @@ export class AcpmuxDirectClient {
   private declinedRow(event: EventRecord): void {
     const promptId = String(event.msg?.promptId ?? "");
     const entry = this.queue.find((each) => each.id === promptId);
-    const text =
-      entry?.prompt ??
-      (typeof event.msg?.text === "string" ? event.msg.text : "");
+    const text = entry?.prompt ?? (typeof event.msg?.text === "string" ? event.msg.text : "");
     if (!promptId || !entry?.author) return;
     this.rows.set(`declined-${promptId}`, {
       id: `declined-${promptId}`,
@@ -18007,10 +14427,7 @@ export class AcpmuxDirectClient {
       at: event.at,
       kind: QUEUED_MESSAGE,
       text,
-      incoming: {
-        kind: "message",
-        message: { name: entry.author.name, text, raw: text, fromPerson: true },
-      },
+      incoming: { kind: "message", message: { name: entry.author.name, text, raw: text, fromPerson: true } },
       queuedMessage: { promptId, person: entry.author, declined: true },
       untyped: true,
     });
@@ -18023,23 +14440,16 @@ export class AcpmuxDirectClient {
   }
   /// Resumes the shown chat's paused messages with `peer` (acpmux `hub/agent_pairs.rs`): acpmux
   /// delivers what the pair held, and its `agent_pair_resumed` record ends the pause.
-  resumeAgentPair(
-    peer: string,
-  ): Promise<{ resumed?: number; delivered?: number }> {
+  resumeAgentPair(peer: string): Promise<{ resumed?: number; delivered?: number }> {
     const sessionId = this.actingSessionId;
-    if (!sessionId)
-      return Promise.reject(new Error(translate("error.notOpen")));
-    return this.request("_acpmux/agent_pair_resume", {
-      sessionId,
-      peerSessionId: peer,
-    });
+    if (!sessionId) return Promise.reject(new Error(translate("error.notOpen")));
+    return this.request("_acpmux/agent_pair_resume", { sessionId, peerSessionId: peer });
   }
   /// Take over (`held`) or Hand back the shown chat its manager runs (acpmux `hub/agent_hold.rs`):
   /// while held, acpmux holds the manager's messages to it; Hand back delivers them in order.
   agentHold(held: boolean): Promise<{ held?: boolean; delivered?: number }> {
     const sessionId = this.actingSessionId;
-    if (!sessionId)
-      return Promise.reject(new Error(translate("error.notOpen")));
+    if (!sessionId) return Promise.reject(new Error(translate("error.notOpen")));
     return this.request("_acpmux/agent_hold", { sessionId, held });
   }
   /// Archive has acpmux tag the selected chat `archived` (the lists hide it; acpmux values it with
@@ -18063,42 +14473,23 @@ export class AcpmuxDirectClient {
   /// `hub/cold_archive.rs`; opening the chat does too). acpmux answers the chat's summary, which
   /// the list takes at once (its `session_changed` says the same, later).
   async coldArchive(sessionId: string, archived: boolean): Promise<void> {
-    const session = await this.request(
-      "_acpmux/cold_archive",
-      { sessionId, archived },
-      60_000,
-    );
-    if (
-      session &&
-      typeof session === "object" &&
-      (session as SessionSummary).sessionId === sessionId
-    )
-      this.sessionChanged({
-        sessionId,
-        session,
-        kind: "cold_archive",
-        recordKind: "cold_archive",
-      } as SessionChanged);
+    const session = await this.request("_acpmux/cold_archive", { sessionId, archived }, 60_000);
+    if (session && typeof session === "object" && (session as SessionSummary).sessionId === sessionId)
+      this.sessionChanged({ sessionId, session, kind: "cold_archive", recordKind: "cold_archive" } as SessionChanged);
   }
   /// Permanently removes the shown session from acpmux history. The caller closes the tab only
   /// after this authenticated, session-scoped purge succeeds.
   async purge(sessionId: string): Promise<void> {
     // The confirmation belongs to its original chat, even between a hold's release and React's
     // next commit. Never resolve this destructive target from the client's mutable selection.
-    if (
-      !sessionId ||
-      sessionId !== this.selectedSessionId ||
-      sessionId !== this.actingSessionId
-    )
+    if (!sessionId || sessionId !== this.selectedSessionId || sessionId !== this.actingSessionId)
       throw new Error(translate("error.notOpen"));
     this.purgingSessionId = sessionId;
     try {
       await this.request("_acpmux/kill", { sessionId, purge: true });
-      if (this.selectedSessionId === sessionId)
-        this.purgedSessionId = sessionId;
+      if (this.selectedSessionId === sessionId) this.purgedSessionId = sessionId;
     } finally {
-      if (this.purgingSessionId === sessionId)
-        this.purgingSessionId = undefined;
+      if (this.purgingSessionId === sessionId) this.purgingSessionId = undefined;
     }
   }
   /// Move to Terminal (header/terminalMoveRow.ts): stops the harness process that runs the shown
@@ -18106,13 +14497,8 @@ export class AcpmuxDirectClient {
   /// history stay (`_acpmux/kill` without purge). `ifIdle`: acpmux refuses (reason `busy`) while a
   /// turn, a queued prompt, a permission or a tool call is open, checked under its turn lock.
   async releaseToTerminal(sessionId: string): Promise<void> {
-    if (!sessionId || sessionId !== this.selectedSessionId)
-      throw new Error(translate("error.notOpen"));
-    await this.request("_acpmux/kill", {
-      sessionId,
-      purge: false,
-      ifIdle: true,
-    });
+    if (!sessionId || sessionId !== this.selectedSessionId) throw new Error(translate("error.notOpen"));
+    await this.request("_acpmux/kill", { sessionId, purge: false, ifIdle: true });
   }
   /// Mark as Unread (cx-ncc.78): acpmux keeps the selected chat unread until it is hidden and
   /// shown again.
@@ -18134,11 +14520,7 @@ export class AcpmuxDirectClient {
     const sessionId = this.actingSessionId;
     if (!sessionId) throw new Error(translate("error.notOpen"));
     const generation = this.selectionGeneration;
-    const result = await this.request("_acpmux/set_tools", {
-      sessionId,
-      id,
-      enabled,
-    });
+    const result = await this.request("_acpmux/set_tools", { sessionId, id, enabled });
     // `summary` is the selected chat's: after a switch (even back to this chat) the reply is stale.
     if (
       generation === this.selectionGeneration &&
@@ -18146,11 +14528,7 @@ export class AcpmuxDirectClient {
       this.summary &&
       Array.isArray(result?.tools)
     ) {
-      this.summary = {
-        ...this.summary,
-        tools: result.tools,
-        toolsMutable: result.toolsMutable,
-      };
+      this.summary = { ...this.summary, tools: result.tools, toolsMutable: result.toolsMutable };
       this.emit("session changed");
     }
     return toolApplied(result?.applied);
@@ -18163,15 +14541,12 @@ export class AcpmuxDirectClient {
     expectedAdditionalDirectories?: readonly string[],
   ): Promise<void> {
     const sessionId = renderedSessionId;
-    if (!sessionId || sessionId !== this.actingSessionId)
-      throw new Error(translate("error.notOpen"));
+    if (!sessionId || sessionId !== this.actingSessionId) throw new Error(translate("error.notOpen"));
     const generation = this.selectionGeneration;
     const result = await this.request("_acpmux/set_directories", {
       sessionId,
       additionalDirectories: [...additionalDirectories],
-      ...(expectedAdditionalDirectories
-        ? { expectedAdditionalDirectories: [...expectedAdditionalDirectories] }
-        : {}),
+      ...(expectedAdditionalDirectories ? { expectedAdditionalDirectories: [...expectedAdditionalDirectories] } : {}),
     });
     if (
       generation === this.selectionGeneration &&
@@ -18179,10 +14554,7 @@ export class AcpmuxDirectClient {
       this.summary &&
       Array.isArray(result?.additionalDirectories)
     ) {
-      this.summary = {
-        ...this.summary,
-        additionalDirectories: result.additionalDirectories,
-      };
+      this.summary = { ...this.summary, additionalDirectories: result.additionalDirectories };
       this.emit("session changed");
     }
   }
@@ -18190,53 +14562,30 @@ export class AcpmuxDirectClient {
   /// `_acpmux/auto_session/set`): on or off, and with `keepInCloud` whether a chat the Cloud runs
   /// stays there when this Mac is back. acpmux answers the chat's `autoSession`, which the pane
   /// takes at once (the row's change notice says the same, later).
-  async setAutoSession(
-    sessionId: string,
-    auto: boolean,
-    keepInCloud?: boolean,
-  ): Promise<void> {
-    if (!sessionId || sessionId !== this.selectedSessionId)
-      throw new Error(translate("error.notOpen"));
+  async setAutoSession(sessionId: string, auto: boolean, keepInCloud?: boolean): Promise<void> {
+    if (!sessionId || sessionId !== this.selectedSessionId) throw new Error(translate("error.notOpen"));
     const generation = this.selectionGeneration;
     const result = await this.request(
       "_acpmux/auto_session/set",
-      {
-        sessionId,
-        auto,
-        ...(keepInCloud !== undefined ? { keepInCloud } : {}),
-      },
+      { sessionId, auto, ...(keepInCloud !== undefined ? { keepInCloud } : {}) },
       15_000,
     );
-    this.takeAutoSession(
-      sessionId,
-      generation,
-      autoSessionOf(result?.autoSession),
-    );
+    this.takeAutoSession(sessionId, generation, autoSessionOf(result?.autoSession));
   }
   /// What happens to the changes this Mac made after the shown chat `sessionId` moved to the Cloud
   /// (autoSession/leftover.ts; acpmux `_acpmux/auto_session/leftover`). Show answers them; Apply
   /// and Discard end the notice, from acpmux's answer or, when it names none, at once.
-  async autoLeftover(
-    sessionId: string,
-    action: LeftoverAction,
-  ): Promise<LeftoverShown | undefined> {
-    if (!sessionId || sessionId !== this.selectedSessionId)
-      throw new Error(translate("error.notOpen"));
+  async autoLeftover(sessionId: string, action: LeftoverAction): Promise<LeftoverShown | undefined> {
+    if (!sessionId || sessionId !== this.selectedSessionId) throw new Error(translate("error.notOpen"));
     const generation = this.selectionGeneration;
-    const result = await this.request(
-      "_acpmux/auto_session/leftover",
-      { sessionId, action },
-      60_000,
-    );
+    const result = await this.request("_acpmux/auto_session/leftover", { sessionId, action }, 60_000);
     if (action === "show") return leftoverShown(result);
     const kept = autoSessionOf(this.summary?.autoSession);
-    const { leftover: _settled, ...rest } =
-      kept ?? ({} as Partial<AutoSession>);
+    const { leftover: _settled, ...rest } = kept ?? ({} as Partial<AutoSession>);
     this.takeAutoSession(
       sessionId,
       generation,
-      autoSessionOf(result?.autoSession) ??
-        (kept ? (rest as AutoSession) : undefined),
+      autoSessionOf(result?.autoSession) ?? (kept ? (rest as AutoSession) : undefined),
     );
     return undefined;
   }
@@ -18247,52 +14596,24 @@ export class AcpmuxDirectClient {
   async autoTranscript(
     sessionId: string,
     after = 0,
-  ): Promise<
-    | { projection: Record<string, unknown>; events: unknown[]; more: boolean }
-    | undefined
-  > {
-    if (!sessionId || sessionId !== this.selectedSessionId)
-      throw new Error(translate("error.notOpen"));
+  ): Promise<{ projection: Record<string, unknown>; events: unknown[]; more: boolean } | undefined> {
+    if (!sessionId || sessionId !== this.selectedSessionId) throw new Error(translate("error.notOpen"));
     let result: any;
     try {
-      result = await this.request(
-        "_acpmux/auto_session/transcript",
-        { sessionId, after, version: 1 },
-        15_000,
-      );
+      result = await this.request("_acpmux/auto_session/transcript", { sessionId, after, version: 1 }, 15_000);
     } catch (error) {
-      const { code, reason } = (error ?? {}) as {
-        code?: unknown;
-        reason?: unknown;
-      };
-      if (
-        code === METHOD_NOT_FOUND ||
-        code === "transport.method_refused" ||
-        reason === "auto.transcript_version"
-      )
+      const { code, reason } = (error ?? {}) as { code?: unknown; reason?: unknown };
+      if (code === METHOD_NOT_FOUND || code === "transport.method_refused" || reason === "auto.transcript_version")
         return undefined;
       throw error;
     }
     const projection = result?.projection;
     if (!projection || typeof projection !== "object") return undefined;
-    return {
-      projection,
-      events: Array.isArray(result.events) ? result.events : [],
-      more: result.more === true,
-    };
+    return { projection, events: Array.isArray(result.events) ? result.events : [], more: result.more === true };
   }
   /// `auto` is the shown chat's `autoSession` now, unless the pane left the chat meanwhile.
-  private takeAutoSession(
-    sessionId: string,
-    generation: number,
-    auto: AutoSession | undefined,
-  ): void {
-    if (
-      !auto ||
-      generation !== this.selectionGeneration ||
-      this.selectedSessionId !== sessionId ||
-      !this.summary
-    )
+  private takeAutoSession(sessionId: string, generation: number, auto: AutoSession | undefined): void {
+    if (!auto || generation !== this.selectionGeneration || this.selectedSessionId !== sessionId || !this.summary)
       return;
     this.summary = { ...this.summary, autoSession: auto };
     this.emit("session changed");
@@ -18325,17 +14646,12 @@ export class AcpmuxDirectClient {
   private shownQueue(): { id: string; prompt: string }[] {
     if (!offersShown()) return this.queue;
     if (this.shownQueueOf?.queue === this.queue) return this.shownQueueOf.shown;
-    const shown = this.queue.filter(
-      (entry) => !entry.id.startsWith(OFFER_RESULT_PROMPT),
-    );
+    const shown = this.queue.filter((entry) => !entry.id.startsWith(OFFER_RESULT_PROMPT));
     const kept = shown.length === this.queue.length ? this.queue : shown;
     this.shownQueueOf = { queue: this.queue, shown: kept };
     return kept;
   }
-  private shownQueueOf?: {
-    queue: QueuedPrompt[];
-    shown: { id: string; prompt: string }[];
-  };
+  private shownQueueOf?: { queue: QueuedPrompt[]; shown: { id: string; prompt: string }[] };
   /// Suggested tasks turned on or off (`sessions.promptSuggestions` or the Debug tunable): offers draw or go at once.
   suggestedTasksChanged(): void {
     if (!this.selectedSessionId || this.events.length === 0) return;
@@ -18345,19 +14661,11 @@ export class AcpmuxDirectClient {
   /// Do it here on an offer (cx-lo9yf): acpmux records it answered `here`; the caller then sends
   /// the offer's prompt to this chat as the person's own.
   async offerHere(sessionId: string, offerId: string): Promise<void> {
-    await this.request("_acpmux/offer_respond", {
-      sessionId,
-      offerId,
-      outcome: "here",
-    });
+    await this.request("_acpmux/offer_respond", { sessionId, offerId, outcome: "here" });
   }
   /// Dismiss on an offer's chip: acpmux records the answer, and its record closes the chip.
   async dismissOffer(sessionId: string, offerId: string): Promise<void> {
-    await this.request("_acpmux/offer_respond", {
-      sessionId,
-      offerId,
-      outcome: "dismissed",
-    });
+    await this.request("_acpmux/offer_respond", { sessionId, offerId, outcome: "dismissed" });
   }
   /// Start on an offer's chip: starts the offered chat in `cwd` on the offer's agent and model
   /// without showing it, answers the offer with it (acpmux makes `sessionId` its parent), then
@@ -18375,23 +14683,10 @@ export class AcpmuxDirectClient {
   async startTask(
     cwd: string,
     prompt: string,
-    {
-      harness,
-      side,
-      opened,
-    }: {
-      harness?: string;
-      side?: string;
-      opened?: (sessionId: string) => unknown;
-    } = {},
+    { harness, side, opened }: { harness?: string; side?: string; opened?: (sessionId: string) => unknown } = {},
   ): Promise<string> {
-    const again = () =>
-      void this.startTask(cwd, prompt, { harness, side, opened }).catch(
-        () => undefined,
-      );
-    const child = (
-      await this.newSession(newSessionParams({ cwd }, harness, false), again)
-    )?.sessionId;
+    const again = () => void this.startTask(cwd, prompt, { harness, side, opened }).catch(() => undefined);
+    const child = (await this.newSession(newSessionParams({ cwd }, harness, false), again))?.sessionId;
     if (!child) throw new Error(translate("tour.startFailedUnknown"));
     const sessionId = String(child);
     if (side) {
@@ -18402,34 +14697,21 @@ export class AcpmuxDirectClient {
     void this.promptUnseen(sessionId, prompt);
     return sessionId;
   }
-  async startOffer(
-    sessionId: string,
-    offer: AcpmuxSessionOffer,
-    cwd: string,
-    picks: OfferPicks = {},
-  ): Promise<string> {
-    const params = newSessionParams(
-      { cwd },
-      offer.harness ?? picks.harness,
-      false,
-      picks.model ?? offer.model,
-    );
+  async startOffer(sessionId: string, offer: AcpmuxSessionOffer, cwd: string, picks: OfferPicks = {}): Promise<string> {
+    const params = newSessionParams({ cwd }, offer.harness ?? picks.harness, false, picks.model ?? offer.model);
     // A trust question routes as any new chat's does; Trust starts the offer again.
-    const again = () =>
-      void this.startOffer(sessionId, offer, cwd, picks).catch(() => undefined);
+    const again = () => void this.startOffer(sessionId, offer, cwd, picks).catch(() => undefined);
     const started = await this.newSession(params, again);
     const child = started?.sessionId;
     if (!child) throw new Error(translate("offer.failed"));
     // A pick the new chat already has is not sent: its prompt waits on each one (harnessSwitch.ts `run`).
-    const hasMode =
-      picks.mode !== undefined && started?.modes?.currentModeId === picks.mode;
+    const hasMode = picks.mode !== undefined && started?.modes?.currentModeId === picks.mode;
     const hasEffort =
       picks.effort !== undefined &&
       Array.isArray(started?.configOptions) &&
       started.configOptions.some(
         (option: { id?: unknown; currentValue?: unknown }) =>
-          option.id === picks.effort?.configId &&
-          option.currentValue === picks.effort?.value,
+          option.id === picks.effort?.configId && option.currentValue === picks.effort?.value,
       );
     try {
       await Promise.all([
@@ -18494,17 +14776,13 @@ export class AcpmuxDirectClient {
     const audible = takesAudio(capabilities, this.summary?.configOptions)
       ? attachments
       : attachments.filter((attachment) => attachment.kind !== "audio");
-    const sendable =
-      capabilities?.image === false ? withoutFrames(audible) : audible;
-    const carried = sendable.length
-      ? fitPromptBudget(text, sendable, {}, promptBudgetFor(this.socket))
-      : sendable;
+    const sendable = capabilities?.image === false ? withoutFrames(audible) : audible;
+    const carried = sendable.length ? fitPromptBudget(text, sendable, {}, promptBudgetFor(this.socket)) : sendable;
     const ticket = gesture ? await gesture.ticket : undefined;
     await this.offerChildren.prompting(sessionId, () => {
       // Asked right before the wire, after the ticket wait and the child attach (a `/side` prompt).
       const hold = this.sendHold?.(sentWords(text, attachments));
-      if (hold)
-        throw Object.assign(new Error(hold), { code: COMPUTER_USE_HELD });
+      if (hold) throw Object.assign(new Error(hold), { code: COMPUTER_USE_HELD });
       return this.request("session/prompt", {
         sessionId,
         prompt: promptBlocks(text, carried),
@@ -18512,9 +14790,7 @@ export class AcpmuxDirectClient {
           acpmux: {
             promptId: gesture?.promptId ?? crypto.randomUUID(),
             // `@computer-use` / `@browser-use` say which cmux tool they mean, as a send's do (toolMentions.ts).
-            ...(toolMentionsIn(text).length
-              ? { context: toolMentionContext(toolMentionsIn(text)) }
-              : {}),
+            ...(toolMentionsIn(text).length ? { context: toolMentionContext(toolMentionsIn(text)) } : {}),
           },
           ...(ticket ? { cmuxGesture: ticket } : {}),
         },
@@ -18524,10 +14800,7 @@ export class AcpmuxDirectClient {
   /// Binds the person's current gesture to `/side`'s prompt, held for its files: bound to no chat
   /// (the side chat it goes to does not exist yet), so the side chat's prompt redeems it by its
   /// prompt id (AgentPaneUserGestures `redeem`). Not a send ticket: it holds no uploads.
-  bindSideGesture(promptId: string = crypto.randomUUID()): {
-    promptId: string;
-    ticket: Promise<string | undefined>;
-  } {
+  bindSideGesture(promptId: string = crypto.randomUUID()): { promptId: string; ticket: Promise<string | undefined> } {
     return { promptId, ticket: reservePromptGesture(promptId) };
   }
   /// Reply in place to another agent's message (conversation/IncomingMessageCard.tsx): `text`
@@ -18539,16 +14812,12 @@ export class AcpmuxDirectClient {
   /// The daemon stores it under its own id and delivers it with its `Reply with` line, so
   /// `--reply-to`, unsend and the inbox know it. `replyId` is its idempotency key in the store
   /// (each Send is a new one). Resolves once the daemon stored it; rejects with the refusal.
-  async reply(
-    message: Pick<IncomingMessage, "sessionId" | "msgId" | "threadId">,
-    text: string,
-  ): Promise<void> {
+  async reply(message: Pick<IncomingMessage, "sessionId" | "msgId" | "threadId">, text: string): Promise<void> {
     const from = this.selectedSessionId;
     // `cmux agent message` names its sender `acp:<id>`; acpmux's chat id is the bare one.
     const to = message.sessionId?.replace(/^acp:/, "");
     const body = text.trim();
-    if (!from || !to || to === from || !message.msgId || !body)
-      throw new Error(translate("message.replyFailed"));
+    if (!from || !to || to === from || !message.msgId || !body) throw new Error(translate("message.replyFailed"));
     await this.request("_acpmux/app_reply", {
       sessionId: from,
       to,
@@ -18571,16 +14840,10 @@ export class AcpmuxDirectClient {
   async inboxThread(threadId: string): Promise<InboxMessage[]> {
     const sessionId = this.selectedSessionId;
     if (!sessionId || !threadId) throw new Error(translate("error.notOpen"));
-    const reply = (await this.request(
-      "_acpmux/inbox_thread",
-      { sessionId, threadId },
-      15_000,
-    )) as {
+    const reply = (await this.request("_acpmux/inbox_thread", { sessionId, threadId }, 15_000)) as {
       messages?: unknown;
     } | null;
-    return inboxMessages(
-      Array.isArray(reply?.messages) ? reply.messages : [],
-    ).reverse();
+    return inboxMessages(Array.isArray(reply?.messages) ? reply.messages : []).reverse();
   }
   /// The chat's inbox threads (acpmux `_acpmux/inbox_threads`), as acpmux sent them, for the held
   /// surge's panel (session-info/agentSide.ts). A reply that carries the surge's snapshot is as new as every
@@ -18588,11 +14851,7 @@ export class AcpmuxDirectClient {
   async inboxThreads(): Promise<unknown> {
     const sessionId = this.selectedSessionId;
     if (!sessionId) throw new Error(translate("error.notOpen"));
-    const reply = (await this.request(
-      "_acpmux/inbox_threads",
-      { sessionId },
-      15_000,
-    )) as {
+    const reply = (await this.request("_acpmux/inbox_threads", { sessionId }, 15_000)) as {
       surge?: unknown;
     } | null;
     const counts = surgeCounts(reply?.surge);
@@ -18604,18 +14863,13 @@ export class AcpmuxDirectClient {
   }
   /// An offer the reducer draws: offers of one group share one card, in the order they came.
   private addOffer(offer: AcpmuxSessionOffer, at: number): void {
-    const id = offer.groupId
-      ? `offers-${offer.groupId}`
-      : `offer-${offer.offerId}`;
+    const id = offer.groupId ? `offers-${offer.groupId}` : `offer-${offer.offerId}`;
     const row = this.rows.get(id);
     if (!row) {
       this.endAssistantSegment();
       this.streamingActivity = undefined;
     }
-    const offers = [
-      ...(row?.offers ?? []).filter((item) => item.offerId !== offer.offerId),
-      offer,
-    ];
+    const offers = [...(row?.offers ?? []).filter((item) => item.offerId !== offer.offerId), offer];
     this.offerRows.set(offer.offerId, id);
     this.rows.set(id, {
       id,
@@ -18630,18 +14884,11 @@ export class AcpmuxDirectClient {
     const offerId = String(msg.offerId ?? "");
     const id = this.offerRows.get(offerId);
     const row = id ? this.rows.get(id) : undefined;
-    const outcome = ["accepted", "dismissed", "here"].includes(msg.outcome)
-      ? msg.outcome
-      : undefined;
+    const outcome = ["accepted", "dismissed", "here"].includes(msg.outcome) ? msg.outcome : undefined;
     if (!id || !row?.offers || !outcome) return;
-    const child =
-      typeof msg.childSessionId === "string"
-        ? { childSessionId: msg.childSessionId }
-        : {};
+    const child = typeof msg.childSessionId === "string" ? { childSessionId: msg.childSessionId } : {};
     const offers = row.offers.map((offer) =>
-      offer.offerId === offerId
-        ? this.liveOffer({ ...offer, outcome, ...child })
-        : offer,
+      offer.offerId === offerId ? this.liveOffer({ ...offer, outcome, ...child }) : offer,
     );
     this.rows.set(id, { ...row, version: row.version + 1, offers });
     this.watchOfferChildren();
@@ -18651,9 +14898,7 @@ export class AcpmuxDirectClient {
     const { childStatus: _status, activity: _activity, ...rest } = offer;
     const child = rest.outcome === "accepted" ? rest.childSessionId : undefined;
     if (!child) return rest;
-    const status = this.sessions.find(
-      (session) => session.sessionId === child,
-    )?.status;
+    const status = this.sessions.find((session) => session.sessionId === child)?.status;
     const activity = this.offerChildren.activity(child);
     return {
       ...rest,
@@ -18664,29 +14909,19 @@ export class AcpmuxDirectClient {
   /// The chats started from the shown chat's offers.
   private offerChildIds(): string[] {
     return [...new Set(this.offerRows.values())].flatMap(
-      (id) =>
-        this.rows
-          .get(id)
-          ?.offers?.flatMap((offer) =>
-            offer.childSessionId ? [offer.childSessionId] : [],
-          ) ?? [],
+      (id) => this.rows.get(id)?.offers?.flatMap((offer) => (offer.childSessionId ? [offer.childSessionId] : [])) ?? [],
     );
   }
   /// A chat the shown chat's agent started, while started session cards draw (started/startedSessions.ts).
   private isStartedChild(session: Session): boolean {
-    return (
-      !!this.selectedSessionId &&
-      session.spawnedBy === this.selectedSessionId &&
-      startedCardsShown()
-    );
+    return !!this.selectedSessionId && session.spawnedBy === this.selectedSessionId && startedCardsShown();
   }
   /// Attaches to the started chats that run, for their rows' subtitles (offer/offerChildren.ts).
   private watchOfferChildren(): void {
     this.offerChildren.want(
       this.offerChildIds().map((child) => ({
         child,
-        status: this.sessions.find((session) => session.sessionId === child)
-          ?.status,
+        status: this.sessions.find((session) => session.sessionId === child)?.status,
       })),
     );
   }
@@ -18694,8 +14929,7 @@ export class AcpmuxDirectClient {
   private childChanged(child: string): void {
     for (const id of new Set(this.offerRows.values())) {
       const row = this.rows.get(id);
-      if (!row?.offers?.some((offer) => offer.childSessionId === child))
-        continue;
+      if (!row?.offers?.some((offer) => offer.childSessionId === child)) continue;
       this.rows.set(id, {
         ...row,
         version: row.version + 1,
@@ -18708,18 +14942,13 @@ export class AcpmuxDirectClient {
   /// This Mac's acpmux health row for harness `id` (`_acpmux/harness/health`, cx-ny85), or
   /// undefined: `refresh` checks again; `rescan` has acpmux look for harnesses first (after an
   /// install from the Harnesses page).
-  async harnessHealth(
-    id: string,
-    options: { refresh?: boolean; rescan?: boolean } = {},
-  ): Promise<unknown> {
+  async harnessHealth(id: string, options: { refresh?: boolean; rescan?: boolean } = {}): Promise<unknown> {
     const rows = await this.harnessHealthRows(options);
     return rows.find((row) => (row as { id?: unknown } | null)?.id === id);
   }
   /// Every harness's health row from this Mac's acpmux (`_acpmux/harness/health`): its last check
   /// unless `refresh`; the model picker's rail reads which ones are signed out (cx-ae9eb).
-  async harnessHealthRows(
-    options: { refresh?: boolean; rescan?: boolean } = {},
-  ): Promise<unknown[]> {
+  async harnessHealthRows(options: { refresh?: boolean; rescan?: boolean } = {}): Promise<unknown[]> {
     const reply = await this.request("_acpmux/harness/health", {
       ...(options.refresh ? { refresh: true } : {}),
       ...(options.rescan ? { rescan: true } : {}),
@@ -18735,9 +14964,7 @@ export class AcpmuxDirectClient {
   /// Whether this acpmux runs an agent's own login on its machine (`agent_login` in `initialize`'s
   /// `_meta.acpmux.features`, or `agent-login-v1` in its capabilities): a Cloud chat's sign-in card.
   get supportsAgentLogin(): boolean {
-    return AGENT_LOGIN_CAPABILITIES.some(
-      (id) => this.capabilities?.has(id) || this.features.has(id),
-    );
+    return AGENT_LOGIN_CAPABILITIES.some((id) => this.capabilities?.has(id) || this.features.has(id));
   }
   /// Whether a new chat with no session yet signs its agent in on its machine (`agent_login_machine`
   /// in `initialize`'s features): the failed start's sign-in card (hq#11225).
@@ -18746,39 +14973,23 @@ export class AcpmuxDirectClient {
   }
   /// Whether this acpmux serves the prompt coach (`prompt-coach-v1` in its capabilities).
   get supportsPromptCoach(): boolean {
-    return (
-      this.capabilities?.has(PROMPT_COACH_CAPABILITY) === true ||
-      this.features.has(PROMPT_COACH_CAPABILITY)
-    );
+    return this.capabilities?.has(PROMPT_COACH_CAPABILITY) === true || this.features.has(PROMPT_COACH_CAPABILITY);
   }
   /// Whether this acpmux serves the memory inbox (`memory-inbox-v1` in its capabilities).
   get supportsMemoryInbox(): boolean {
-    return (
-      this.capabilities?.has(MEMORY_INBOX_CAPABILITY) === true ||
-      this.features.has(MEMORY_INBOX_CAPABILITY)
-    );
+    return this.capabilities?.has(MEMORY_INBOX_CAPABILITY) === true || this.features.has(MEMORY_INBOX_CAPABILITY);
   }
   /// Starts `agent`'s own login on chat `sessionId`'s machine (`_acpmux/agent_login/start`; acpmux
   /// forwards a call that names a chat to the machine it lives on): the page to open, Codex's
   /// device code, and whether the page gives a code to paste back (Claude). With no `sessionId` (a
   /// new chat's, ``supportsMachineLogin``) the step runs on the chat's machine itself.
-  agentLoginStart(
-    agent: string,
-    sessionId: string | undefined,
-  ): Promise<unknown> {
-    return this.request("_acpmux/agent_login/start", {
-      agent,
-      ...(sessionId ? { sessionId } : {}),
-    });
+  agentLoginStart(agent: string, sessionId: string | undefined): Promise<unknown> {
+    return this.request("_acpmux/agent_login/start", { agent, ...(sessionId ? { sessionId } : {}) });
   }
   /// Finishes login `loginId` (`_acpmux/agent_login/finish`) with Claude's pasted `code`, or waits
   /// for Codex's approval; acpmux restarts chat `sessionId`'s agent signed in. The wire log keeps
   /// no code (wire.ts).
-  agentLoginFinish(
-    loginId: string,
-    sessionId: string | undefined,
-    code?: string,
-  ): Promise<unknown> {
+  agentLoginFinish(loginId: string, sessionId: string | undefined, code?: string): Promise<unknown> {
     return this.request("_acpmux/agent_login/finish", {
       loginId,
       ...(sessionId ? { sessionId } : {}),
@@ -18787,26 +14998,12 @@ export class AcpmuxDirectClient {
   }
   /// Saves an API key for `agent` on the machine (`_acpmux/agent_login/api_key`) and restarts chat
   /// `sessionId`'s agent on it. The wire log keeps no key (wire.ts).
-  agentLoginApiKey(
-    agent: string,
-    sessionId: string | undefined,
-    key: string,
-  ): Promise<unknown> {
-    return this.request("_acpmux/agent_login/api_key", {
-      agent,
-      key,
-      ...(sessionId ? { sessionId } : {}),
-    });
+  agentLoginApiKey(agent: string, sessionId: string | undefined, key: string): Promise<unknown> {
+    return this.request("_acpmux/agent_login/api_key", { agent, key, ...(sessionId ? { sessionId } : {}) });
   }
   /// Stops login `loginId` on chat `sessionId`'s machine (`_acpmux/agent_login/cancel`).
-  agentLoginCancel(
-    loginId: string,
-    sessionId: string | undefined,
-  ): Promise<unknown> {
-    return this.request("_acpmux/agent_login/cancel", {
-      loginId,
-      ...(sessionId ? { sessionId } : {}),
-    });
+  agentLoginCancel(loginId: string, sessionId: string | undefined): Promise<unknown> {
+    return this.request("_acpmux/agent_login/cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
   /// Starts a GitHub sign-in on chat `sessionId`'s machine (`_acpmux/account/sign_in`; acpmux
   /// forwards it there and only that machine's owner may run it): the device page to open and the
@@ -18816,22 +15013,13 @@ export class AcpmuxDirectClient {
   }
   /// Waits for sign-in `loginId` on chat `sessionId`'s machine (`_acpmux/account/sign_in.finish`).
   accountSignInFinish(loginId: string, sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/account/sign_in.finish", {
-      loginId,
-      sessionId,
-    });
+    return this.request("_acpmux/account/sign_in.finish", { loginId, sessionId });
   }
   /// Stops sign-in `loginId` on chat `sessionId`'s machine (`_acpmux/account/sign_in.cancel`).
   accountSignInCancel(loginId: string, sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/account/sign_in.cancel", {
-      loginId,
-      sessionId,
-    });
+    return this.request("_acpmux/account/sign_in.cancel", { loginId, sessionId });
   }
-  async sessionAuth(
-    query: SessionAuthQuery,
-    refresh = false,
-  ): Promise<unknown> {
+  async sessionAuth(query: SessionAuthQuery, refresh = false): Promise<unknown> {
     if (!this.features.has("sessionAuth")) return UNKNOWN_AUTH;
     try {
       return await this.request("_acpmux/session/auth", {
@@ -18842,8 +15030,7 @@ export class AcpmuxDirectClient {
       // The pane's host refusing to relay the check (its allowlist, AcpmuxPaneMethods) means no
       // answer, the same as a daemon without `sessionAuth`: unknown, never a sign-in prompt.
       // `warnIfNotAllowlisted` already said so in the console.
-      if (error instanceof AcpmuxRpcError && refusedByHost(error))
-        return UNKNOWN_AUTH;
+      if (error instanceof AcpmuxRpcError && refusedByHost(error)) return UNKNOWN_AUTH;
       throw error;
     }
   }
@@ -18856,29 +15043,17 @@ export class AcpmuxDirectClient {
   /// `{signatures: {<id>: Glyph}}`. Asked only while appearance.agentSignature is on
   /// (conversation/agentSignatureModel.ts), at most 512 ids at once.
   async signatures(sessionIds: string[]): Promise<unknown> {
-    return this.request("session/signature", {
-      sessionIds: sessionIds.slice(0, 512),
-    });
+    return this.request("session/signature", { sessionIds: sessionIds.slice(0, 512) });
   }
   /// Binds chat `sessionId` to route `routeId` (null: back to its default) through
   /// `_acpmux/chat/route.set`. acpmux restarts the harness on it and resumes the same agent
   /// session, now when idle, else once the running turn ends.
-  async setChatRoute(
-    sessionId: string,
-    routeId: string | null,
-  ): Promise<unknown> {
-    return this.request("_acpmux/chat/route.set", {
-      sessionId,
-      routeId,
-      when: "after-turn",
-    });
+  async setChatRoute(sessionId: string, routeId: string | null): Promise<unknown> {
+    return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
   }
   /// Changes a waiting prompt (`_acpmux/queue_edit`): `update` its text, `move` it to `index`
   /// (0 runs next), `send_now` or `interrupt`. `ok` is false when it no longer waits.
-  async editQueued(
-    promptId: string,
-    edit: QueueEdit,
-  ): Promise<{ ok: boolean }> {
+  async editQueued(promptId: string, edit: QueueEdit): Promise<{ ok: boolean }> {
     if (!this.actingSessionId) return { ok: false };
     return this.request("_acpmux/queue_edit", {
       sessionId: this.actingSessionId,
@@ -18906,8 +15081,7 @@ export class AcpmuxDirectClient {
     // Nothing was sent, so the answer is refused: a card that waits on it lets the person answer again.
     // l10n-allow: refuses the card's answer so it stays answerable; never shown.
     if (!sessionId) throw new Error("no chat to answer in");
-    if (forkFirst && optionId !== undefined)
-      return this.forkFirst(sessionId, permissionId, optionId, forkFirst);
+    if (forkFirst && optionId !== undefined) return this.forkFirst(sessionId, permissionId, optionId, forkFirst);
     const ticket =
       optionId === undefined
         ? undefined
@@ -18945,11 +15119,7 @@ export class AcpmuxDirectClient {
     optionId: string,
     offer: { machine: string; clientKey: string },
   ): Promise<void> {
-    const fork = await postNative<{
-      ticket?: string;
-      fork?: string;
-      forkMs?: number;
-    }>("cloud.forkFirst", {
+    const fork = await postNative<{ ticket?: string; fork?: string; forkMs?: number }>("cloud.forkFirst", {
       sessionId,
       permissionId,
       optionId,
@@ -18957,17 +15127,12 @@ export class AcpmuxDirectClient {
       clientKey: offer.clientKey,
     });
     // l10n-allow: refuses the card's answer so it stays answerable; never shown.
-    if (!fork?.ticket || !fork.fork || typeof fork.forkMs !== "number")
-      throw new Error("the fork named no copy");
+    if (!fork?.ticket || !fork.fork || typeof fork.forkMs !== "number") throw new Error("the fork named no copy");
     const response = {
       sessionId,
       permissionId,
       optionId,
-      forkCheckpoint: {
-        machine: offer.machine,
-        fork: fork.fork,
-        forkMs: fork.forkMs,
-      },
+      forkCheckpoint: { machine: offer.machine, fork: fork.fork, forkMs: fork.forkMs },
       ...gestureMeta(fork.ticket),
     };
     await this.typed("_acpmux/permission_respond", response);
@@ -18986,59 +15151,33 @@ export class AcpmuxDirectClient {
     const sessionId = session ?? this.actingSessionId;
     // l10n-allow: refuses the card's answer so it stays answerable; never shown.
     if (!sessionId) throw new Error("no chat to build in");
-    const params = {
-      sessionId,
-      permissionId,
-      target,
-      ...(plan === undefined ? {} : { plan }),
-    };
+    const params = { sessionId, permissionId, target, ...(plan === undefined ? {} : { plan }) };
     const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
       intent: { method: "_acpmux/plan/build", params },
     }).then(
       (reply) => reply?.ticket,
       () => undefined,
     );
-    return (await this.request("_acpmux/plan/build", {
-      ...params,
-      ...gestureMeta(ticket),
-    })) as PlanBuildReply;
+    return (await this.request("_acpmux/plan/build", { ...params, ...gestureMeta(ticket) })) as PlanBuildReply;
   }
   /// A plan build's runs side by side (`_acpmux/plan/compare`): each one's state and diff.
-  async planCompare(
-    buildId: string,
-    session?: string,
-  ): Promise<PlanCompareReply> {
+  async planCompare(buildId: string, session?: string): Promise<PlanCompareReply> {
     const sessionId = session ?? this.actingSessionId;
     // l10n-allow: a refusal the compare card shows as its error; never a label.
     if (!sessionId) throw new Error("no chat to compare in");
-    return (await this.request("_acpmux/plan/compare", {
-      sessionId,
-      buildId,
-    })) as PlanCompareReply;
+    return (await this.request("_acpmux/plan/compare", { sessionId, buildId })) as PlanCompareReply;
   }
   /// Keeps one run of a plan build (`_acpmux/plan/keep`): its branch stays, the others are archived.
-  async planKeep(
-    buildId: string,
-    keep: string,
-    session?: string,
-  ): Promise<PlanCompareReply> {
+  async planKeep(buildId: string, keep: string, session?: string): Promise<PlanCompareReply> {
     const sessionId = session ?? this.actingSessionId;
     // l10n-allow: a refusal the compare card shows as its error; never a label.
     if (!sessionId) throw new Error("no chat to keep a build in");
-    return (await this.request("_acpmux/plan/keep", {
-      sessionId,
-      buildId,
-      keep,
-    })) as PlanCompareReply;
+    return (await this.request("_acpmux/plan/keep", { sessionId, buildId, keep })) as PlanCompareReply;
   }
   /// Answers a secret card: `value` provides it (acpmux keeps it in memory and gives the agent a
   /// one-use ref), none declines. `keepAs` also stores it in the key store as that key (acpmux
   /// `Hub::keep_card_value`). The wire log never holds the value (wire.ts).
-  async secret(
-    secretId: string,
-    value?: string,
-    keepAs?: string,
-  ): Promise<void> {
+  async secret(secretId: string, value?: string, keepAs?: string): Promise<void> {
     const sessionId = this.actingSessionId;
     if (!sessionId) return;
     try {
@@ -19052,16 +15191,11 @@ export class AcpmuxDirectClient {
       // A card acpmux no longer has never gets its answer: close it. Any other refusal keeps it.
       const message = error instanceof Error ? error.message : "";
       if (!SECRET_GONE.some((gone) => message.includes(gone))) throw error;
-      if (this.pendingSecret?.secretId === secretId)
-        this.pendingSecret = undefined;
+      if (this.pendingSecret?.secretId === secretId) this.pendingSecret = undefined;
       this.emit();
     }
   }
-  async permissionGroup(
-    groupId: string,
-    revision: number,
-    decision: PermissionDecision,
-  ): Promise<void> {
+  async permissionGroup(groupId: string, revision: number, decision: PermissionDecision): Promise<void> {
     // During a switch's hold the card drawn is the chat before's, while the group client already
     // reads the next chat: refuse here, so the next chat's permission state gets no error.
     if (this.snapshotHold && this.shownSessionId !== this.selectedSessionId)
@@ -19081,8 +15215,7 @@ export class AcpmuxDirectClient {
       () => undefined,
     );
     const sent: Promise<void> = Promise.all([earlier, reply]).then(() => {
-      if (this.detaching.get(sessionId) === sent)
-        this.detaching.delete(sessionId);
+      if (this.detaching.get(sessionId) === sent) this.detaching.delete(sessionId);
     });
     this.detaching.set(sessionId, sent);
   }
@@ -19095,15 +15228,10 @@ export class AcpmuxDirectClient {
   /// superseded open as "cmux did not start a session" with the chat on screen).
   select(sessionId: string, adopting = false): Promise<string | undefined> {
     const opening = this.selectOnce(sessionId, adopting);
-    const mine: { sessionId: string; result: Promise<string | undefined> } = {
-      sessionId,
-      result: opening,
-    };
+    const mine: { sessionId: string; result: Promise<string | undefined> } = { sessionId, result: opening };
     const sameChatAfter = () => {
       const newer = this.latestSelect;
-      return newer !== mine && newer?.sessionId === sessionId
-        ? newer.result
-        : undefined;
+      return newer !== mine && newer?.sessionId === sessionId ? newer.result : undefined;
     };
     mine.result = opening.then(
       (selected) => selected ?? sameChatAfter(),
@@ -19117,41 +15245,28 @@ export class AcpmuxDirectClient {
     return mine.result;
   }
   /// The newest `select`, read by an older one of the same chat whose generation it moved.
-  private latestSelect?: {
-    sessionId: string;
-    result: Promise<string | undefined>;
-  };
+  private latestSelect?: { sessionId: string; result: Promise<string | undefined> };
 
-  private async selectOnce(
-    sessionId: string,
-    adopting: boolean,
-  ): Promise<string | undefined> {
+  private async selectOnce(sessionId: string, adopting: boolean): Promise<string | undefined> {
     this.pendingPeerTrust = undefined;
     this.refusedPeerTrust = undefined;
     const previousSessionId = this.selectedSessionId;
     // The switch's trace: the selection to the kept tail's paint and to the attached chat's.
     const switchTrace =
-      previousSessionId !== sessionId
-        ? actionTrace.beginSwitch(sessionId, previousSessionId)
-        : undefined;
+      previousSessionId !== sessionId ? actionTrace.beginSwitch(sessionId, previousSessionId) : undefined;
     // The chat is on screen already (picked again, or listed again after it left the list): with no
     // tail of this page's own, that frame stays until its attach is in, which keeps its rows
     // (`shownRowsToKeep`). The host's tail or the Mac's copy may hold fewer rows than are shown,
     // which would leave and come back.
-    const onScreen =
-      this.drawn?.sessionId === sessionId && this.drawn.rows.length > 0;
+    const onScreen = this.drawn?.sessionId === sessionId && this.drawn.rows.length > 0;
     // Refresh the loaded transcript, not its bounded 400-record cache. Capture before changing
     // the selection generation or resetting events so older visible replies survive a slow attach.
-    const fullRefreshTail =
-      onScreen && previousSessionId === sessionId
-        ? this.currentTail(true)
-        : undefined;
+    const fullRefreshTail = onScreen && previousSessionId === sessionId ? this.currentTail(true) : undefined;
     // The chat being left is kept for its own next open, while it is still the selected one. The
     // host's copy goes after the switch's frame paints (tailCache.ts `writeHostTailSoon`).
     this.rememberCurrentTail(true, true, previousSessionId !== sessionId);
     // The tail of a chat that left the list while drawn (`selectFallbackSession`), taken once.
-    const leftTail =
-      this.leftTail?.sessionId === sessionId ? this.leftTail.tail : undefined;
+    const leftTail = this.leftTail?.sessionId === sessionId ? this.leftTail.tail : undefined;
     this.leftTail = undefined;
     const generation = ++this.selectionGeneration;
     // The perf watch's chat-switch span (perfReporter.ts); one boolean check while it is off.
@@ -19191,23 +15306,14 @@ export class AcpmuxDirectClient {
       await Promise.all([
         readHostTail(sessionId).catch(() => undefined),
         ahead
-          ? Promise.race([
-              ahead,
-              new Promise<void>((resolve) =>
-                setTimeout(resolve, READ_AHEAD_WAIT_MS),
-              ),
-            ])
+          ? Promise.race([ahead, new Promise<void>((resolve) => setTimeout(resolve, READ_AHEAD_WAIT_MS))])
           : undefined,
       ]);
-      if (
-        generation === this.selectionGeneration &&
-        this.selectedSessionId === sessionId
-      )
+      if (generation === this.selectionGeneration && this.selectedSessionId === sessionId)
         keptThrough = this.drawKeptTail(sessionId);
       // A peer chat no tab read: the Mac's own copy of it, so a machine that is paused or offline
       // still opens on its history (peerCopy.ts).
-      if (keptThrough === 0)
-        keptThrough = await this.drawPeerCopy(sessionId, generation);
+      if (keptThrough === 0) keptThrough = await this.drawPeerCopy(sessionId, generation);
       if (generation === this.selectionGeneration) this.seedListedSummary();
     }
     if (keptThrough > 0 || keptWindow) {
@@ -19219,9 +15325,7 @@ export class AcpmuxDirectClient {
     let mine = this.copyAttaches;
     // Once what the kept draw drew is on screen, the switch is asked, and the v1 attach (the hold or
     // the plain one) goes after its answer. With the switch off nothing waits.
-    const onStore =
-      this.chatRows.asks(this.capabilities) &&
-      (await this.chatRows.choose(sessionId, this.capabilities));
+    const onStore = this.chatRows.asks(this.capabilities) && (await this.chatRows.choose(sessionId, this.capabilities));
     if (!onStore && generation === this.selectionGeneration) {
       this.chatRows.close();
       // A kept window whose chat fell to v1 stays until the v1 attach's page replaces it.
@@ -19238,14 +15342,11 @@ export class AcpmuxDirectClient {
       // chat (a switch away and straight back) is waited on, since acpmux runs each request on its
       // own task and a detach answered after the attach would drop the new subscription. A refused
       // detach (acpmux no longer resolves the chat) never stops the chat being opened.
-      if (previousSessionId && previousSessionId !== sessionId)
-        this.detachInBackground(previousSessionId);
+      if (previousSessionId && previousSessionId !== sessionId) this.detachInBackground(previousSessionId);
       const detaching = this.detaching.get(sessionId);
       if (detaching) await detaching;
       else if (previousSessionId === sessionId)
-        await this.typed("_acpmux/detach", { sessionId }).catch(
-          () => undefined,
-        );
+        await this.typed("_acpmux/detach", { sessionId }).catch(() => undefined);
       mine = this.copyAttaches;
       await this.attach(sessionId, generation, keptThrough);
       // A reconnect's attach took the chat over meanwhile: its outcome decides.
@@ -19254,20 +15355,13 @@ export class AcpmuxDirectClient {
       // A reconnect's attach took the chat over meanwhile: its outcome decides.
       if (mine !== this.copyAttaches) return sessionId;
       // A peer chat whose machine is down keeps what it drew, marked as the Mac's copy.
-      if (await this.keepPeerCopy(sessionId, generation, error))
-        return sessionId;
+      if (await this.keepPeerCopy(sessionId, generation, error)) return sessionId;
       // The chat could not be read: a tail drawn from this page's own memory must not stay on
       // screen as if it were the chat, so the pane drops it and says it could not read the chat.
       // An adopted chat the list lacks (its machine still connecting) keeps it: `adoptSession` reads
       // the list and draws it under why the chat is not here, with no empty frame between.
-      const listed = this.sessions.some(
-        (session) => session.sessionId === sessionId,
-      );
-      if (
-        keptThrough > 0 &&
-        generation === this.selectionGeneration &&
-        this.selectedSessionId === sessionId
-      ) {
+      const listed = this.sessions.some((session) => session.sessionId === sessionId);
+      if (keptThrough > 0 && generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
         if (!adopting || listed) this.dropDrawnTail(sessionId, listed);
       }
       throw error;
@@ -19275,10 +15369,7 @@ export class AcpmuxDirectClient {
       this.releaseSnapshots(hold);
     }
     const selected =
-      generation === this.selectionGeneration &&
-      this.selectedSessionId === sessionId
-        ? sessionId
-        : undefined;
+      generation === this.selectionGeneration && this.selectedSessionId === sessionId ? sessionId : undefined;
     if (selected && this.summary?.sessionId !== selected) {
       // A daemon may answer an attach with events but no session detail. Treat that as a failed
       // selection and leave the client unselected, so a recovered New Tab cannot send into the
@@ -19314,9 +15405,7 @@ export class AcpmuxDirectClient {
   /// a hold the pane still draws the chat before while `selectedSessionId` already names the next
   /// one, and an action from the drawn chat's controls must not reach the hidden one.
   private get actingSessionId(): string | undefined {
-    return this.snapshotHold && this.shownSessionId !== undefined
-      ? this.shownSessionId
-      : this.selectedSessionId;
+    return this.snapshotHold && this.shownSessionId !== undefined ? this.shownSessionId : this.selectedSessionId;
   }
 
   private holdSnapshots(limitMs: number): number {
@@ -19365,12 +15454,7 @@ export class AcpmuxDirectClient {
     this.trustRoute = route;
     const waiting = this.waitingTrust;
     this.waitingTrust = undefined;
-    if (
-      route &&
-      waiting &&
-      !this.closed &&
-      waiting.generation === this.selectionGeneration
-    )
+    if (route && waiting && !this.closed && waiting.generation === this.selectionGeneration)
       route(waiting.refusal, waiting.again, waiting.declined);
   }
   /// Only a successful retry of this pending peer start retires its refused trust question.
@@ -19383,30 +15467,15 @@ export class AcpmuxDirectClient {
     this.trustCancellation += 1;
     this.waitingTrust = undefined;
   }
-  private waitingTrust?: {
-    refusal: TrustRefusal;
-    again?: () => void;
-    declined?: () => void;
-    generation: number;
-  };
+  private waitingTrust?: { refusal: TrustRefusal; again?: () => void; declined?: () => void; generation: number };
 
   /// True when `error` is a trust refusal, which then went to the route.
-  routeTrustRefusal(
-    error: unknown,
-    again?: () => void,
-    declined?: () => void,
-  ): boolean {
+  routeTrustRefusal(error: unknown, again?: () => void, declined?: () => void): boolean {
     const refusal = trustRefusal(error);
     if (!refusal) return false;
     if (this.closed) return true;
     if (this.trustRoute) this.trustRoute(refusal, again, declined);
-    else
-      this.waitingTrust = {
-        refusal,
-        again,
-        declined,
-        generation: this.selectionGeneration,
-      };
+    else this.waitingTrust = { refusal, again, declined, generation: this.selectionGeneration };
     return true;
   }
   /// `session/new` for every caller: a trust refusal goes to the one route, then rejects as before.
@@ -19423,12 +15492,7 @@ export class AcpmuxDirectClient {
     // The new chat's trace: its request carries the trace id, so acpmux's start lands beside it.
     const trace = actionTrace.begin("new_chat");
     const meta = (params._meta as Record<string, unknown> | undefined) ?? {};
-    const traced = trace
-      ? {
-          ...params,
-          _meta: { ...meta, traceparent: traceparentOf(trace.traceId) },
-        }
-      : params;
+    const traced = trace ? { ...params, _meta: { ...meta, traceparent: traceparentOf(trace.traceId) } } : params;
     try {
       const result = await this.request("session/new", traced);
       actionTrace.step(trace, "request_to_session", LOCAL_ROUND_TRIP_FLOOR_US);
@@ -19437,26 +15501,17 @@ export class AcpmuxDirectClient {
       // whose caller owns its cancellation (`fenced` false: a harness switch's start, which a
       // selection of the same chat moves on, issue 44964) is fenced on Trust only. A session
       // dropped here is discarded, never left running with no tab.
-      if (
-        (fenced && generation !== this.selectionGeneration) ||
-        trustCancellation !== this.trustCancellation
-      ) {
+      if ((fenced && generation !== this.selectionGeneration) || trustCancellation !== this.trustCancellation) {
         // Only a start this request made fresh is ours to end. An adopt resumes the person's own
         // conversation, which acpmux may already have bound to another pane: never killed here.
-        const adopting = Boolean(
-          (params._meta as { acpmux?: { adopt?: unknown } } | undefined)?.acpmux
-            ?.adopt,
-        );
-        if (result?.sessionId && !this.closed && !adopting)
-          this.discard(String(result.sessionId));
+        const adopting = Boolean((params._meta as { acpmux?: { adopt?: unknown } } | undefined)?.acpmux?.adopt);
+        if (result?.sessionId && !this.closed && !adopting) this.discard(String(result.sessionId));
         return undefined;
       }
       return result;
     } catch (error) {
       const ownsRefusal =
-        generation === this.selectionGeneration &&
-        current() &&
-        trustCancellation === this.trustCancellation;
+        generation === this.selectionGeneration && current() && trustCancellation === this.trustCancellation;
       failed?.(error);
       if (ownsRefusal) this.routeTrustRefusal(error, again, declined);
       throw error;
@@ -19464,21 +15519,11 @@ export class AcpmuxDirectClient {
   }
   /// Reserve the chip's gesture before preparing the checkout. Trust can hold preparation;
   /// only the final launch spends the exact-parameter ticket, once.
-  async fixFromLink(
-    url: string,
-    cwd?: string,
-    harness?: string,
-    model?: string,
-  ): Promise<string | undefined> {
+  async fixFromLink(url: string, cwd?: string, harness?: string, model?: string): Promise<string | undefined> {
     this.cancelTrustStart?.();
     const generation = this.selectionGeneration;
     const trustCancellation = this.trustCancellation;
-    const params = {
-      url,
-      ...(cwd ? { cwd } : {}),
-      ...(harness ? { harness } : {}),
-      ...(model ? { model } : {}),
-    };
+    const params = { url, ...(cwd ? { cwd } : {}), ...(harness ? { harness } : {}), ...(model ? { model } : {}) };
     const ticket = postNative<{ ticket?: string }>("transport.gesture", {
       intent: { method: "chat.fix_from_link", params },
     }).then(
@@ -19501,43 +15546,29 @@ export class AcpmuxDirectClient {
         finish();
       };
       const current = () =>
-        !this.closed &&
-        generation === this.selectionGeneration &&
-        trustCancellation === this.trustCancellation;
+        !this.closed && generation === this.selectionGeneration && trustCancellation === this.trustCancellation;
       const launch = async () => {
         const proof = await ticket;
         if (!current() || settled) return cancel();
-        const result = await this.request(
-          "chat.fix_from_link",
-          { ...params, ...gestureMeta(proof) },
-          120_000,
-        );
+        const result = await this.request("chat.fix_from_link", { ...params, ...gestureMeta(proof) }, 120_000);
         if (!current()) return cancel();
-        const sessionId =
-          typeof result?.sessionId === "string" ? result.sessionId : undefined;
+        const sessionId = typeof result?.sessionId === "string" ? result.sessionId : undefined;
         // l10n-allow: internal transport shape failure; the user sees the host error surface.
-        finish(
-          sessionId,
-          sessionId
-            ? undefined
-            : new Error("fix-from-link did not return a session"),
-        );
+        finish(sessionId, sessionId ? undefined : new Error("fix-from-link did not return a session"));
       };
       const run = () => {
         if (settled || running) return;
         if (!current()) return cancel();
         running = true;
         void this.request("chat.fix_from_link.prepare", params, 120_000).then(
-          () =>
-            void launch().catch((error: unknown) => finish(undefined, error)),
+          () => void launch().catch((error: unknown) => finish(undefined, error)),
           (error: unknown) => {
             running = false;
             if (settled) return;
             if (!current()) return cancel();
             // The daemon checks its canonical checkout root, whether auto-discovered or
             // selected through a subfolder. Retrying preparation never launches an agent.
-            if (!this.routeTrustRefusal(error, run, cancel))
-              finish(undefined, error);
+            if (!this.routeTrustRefusal(error, run, cancel)) finish(undefined, error);
           },
         );
       };
@@ -19566,18 +15597,12 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     // The one-shot startup picks a successful start consumes (startSession): a start the person
     // left gives them back, so the pane's next new chat still starts on them (issue 44964).
-    const picks = {
-      cwd: this.host.cwd,
-      harness: this.host.harness,
-      model: this.host.model,
-      peer: this.host.peer,
-    };
+    const picks = { cwd: this.host.cwd, harness: this.host.harness, model: this.host.model, peer: this.host.peer };
     const folders = this.newChatFolders;
     const started = (async () => {
       // The New Tab request still owns its draft, attachments and machine. Trust resumes this
       // same promise, so its sender runs once and never targets an unmounted chat composer.
-      const canAnswerTrust =
-        this.origin !== "remote" || this.extensions.includes("acp.trust.set");
+      const canAnswerTrust = this.origin !== "remote" || this.extensions.includes("acp.trust.set");
       const sessionId =
         waitForTrust && canAnswerTrust
           ? await new Promise<string | undefined>((resolve, reject) => {
@@ -19586,8 +15611,7 @@ export class AcpmuxDirectClient {
               const finish = (id?: string, error?: unknown) => {
                 if (settled) return;
                 settled = true;
-                if (this.cancelTrustStart === cancel)
-                  this.cancelTrustStart = undefined;
+                if (this.cancelTrustStart === cancel) this.cancelTrustStart = undefined;
                 if (error) reject(error);
                 else resolve(id);
               };
@@ -19600,8 +15624,7 @@ export class AcpmuxDirectClient {
               };
               this.cancelTrustStart = cancel;
               const run = () => {
-                if (this.closed || generation !== this.selectionGeneration)
-                  return cancel();
+                if (this.closed || generation !== this.selectionGeneration) return cancel();
                 if (settled || running) return;
                 running = true;
                 void this.startSession(
@@ -19629,16 +15652,9 @@ export class AcpmuxDirectClient {
               cwd,
               peer,
               () =>
-                void this.create(
-                  harness,
-                  cwd,
-                  peer,
-                  noProject,
-                  model,
-                  false,
-                  false,
-                  cloudRegistryId,
-                ).catch(() => undefined),
+                void this.create(harness, cwd, peer, noProject, model, false, false, cloudRegistryId).catch(
+                  () => undefined,
+                ),
               noProject,
               model,
               undefined,
@@ -19675,18 +15691,8 @@ export class AcpmuxDirectClient {
             )
           : undefined;
       const selected = await this.select(sessionId);
-      if (
-        ahead &&
-        selected === sessionId &&
-        this.selectedSessionId === sessionId &&
-        !this.closed
-      )
-        this.handoffAhead = {
-          sessionId,
-          generation: this.selectionGeneration,
-          asked,
-          ask: ahead,
-        };
+      if (ahead && selected === sessionId && this.selectedSessionId === sessionId && !this.closed)
+        this.handoffAhead = { sessionId, generation: this.selectionGeneration, asked, ask: ahead };
       return selected;
     })();
     const tracked = started.finally(() => {
@@ -19720,19 +15726,10 @@ export class AcpmuxDirectClient {
   ): Promise<string | undefined> {
     const startHost = newSessionHost(this.host, cwd, peer, noProject);
     const folders = this.newChatFolders;
-    const onMachine =
-      folders && folders.machine === (startHost.peer || "local")
-        ? folders.folders
-        : undefined;
-    const pending = {
-      peer: startHost.peer,
-      generation: this.selectionGeneration,
-    };
+    const onMachine = folders && folders.machine === (startHost.peer || "local") ? folders.folders : undefined;
+    const pending = { peer: startHost.peer, generation: this.selectionGeneration };
     // Auto's start here (holdAutoPlace): never one on a named machine or an adopt.
-    const autoPlace =
-      this.autoPlaceStart === pending.generation &&
-      !startHost.peer &&
-      !startHost.adopt;
+    const autoPlace = this.autoPlaceStart === pending.generation && !startHost.peer && !startHost.adopt;
     this.pendingPeerTrust = pending;
     this.refusedPeerTrust = undefined;
     this.waitingTrust = undefined;
@@ -19750,17 +15747,12 @@ export class AcpmuxDirectClient {
         autoPlace,
       ),
       again,
-      () =>
-        this.pendingPeerTrust === pending &&
-        (!pending.peer || !this.selectedSessionId),
+      () => this.pendingPeerTrust === pending && (!pending.peer || !this.selectedSessionId),
       (error) => {
         if (this.pendingPeerTrust !== pending) return;
         this.pendingPeerTrust = undefined;
         if (!this.selectedSessionId && !this.closed && trustRefusal(error))
-          this.refusedPeerTrust = {
-            peer: pending.peer,
-            generation: pending.generation,
-          };
+          this.refusedPeerTrust = { peer: pending.peer, generation: pending.generation };
         this.emit();
       },
       declined,
@@ -19782,12 +15774,9 @@ export class AcpmuxDirectClient {
     // HarnessSwitch owns that start's cancellation. Only peer starts use this route fence.
     if (
       this.closed ||
-      (pending.peer &&
-        (this.pendingPeerTrust !== pending ||
-          pending.generation !== this.selectionGeneration))
+      (pending.peer && (this.pendingPeerTrust !== pending || pending.generation !== this.selectionGeneration))
     ) {
-      if (result?.sessionId && !this.closed)
-        this.discard(String(result.sessionId));
+      if (result?.sessionId && !this.closed) this.discard(String(result.sessionId));
       return undefined;
     }
     if (
@@ -19802,8 +15791,7 @@ export class AcpmuxDirectClient {
       this.onPeerSessionStarted?.();
     }
     // The folders were this start's (a failed one keeps them for its retry).
-    if (result?.sessionId && onMachine && this.newChatFolders === folders)
-      this.newChatFolders = undefined;
+    if (result?.sessionId && onMachine && this.newChatFolders === folders) this.newChatFolders = undefined;
     // Startup picks handed to this new-chat page are one-shot defaults: consume them only after
     // session/new succeeds, so a failed start can retry with the same picks. The inherited cwd
     // keeps its existing first-chat behavior for local starts. A peer's explicit folder is
@@ -19826,10 +15814,7 @@ export class AcpmuxDirectClient {
   /// Where `sessionId` runs as the page knows it, for the perf watch's spans: Cloud by its summary's
   /// host kind, another machine by its host or a page not on this Mac's acpmux, else this Mac.
   private perfTransport(sessionId: string | undefined): PerfTransport {
-    const summary =
-      sessionId && this.summary?.sessionId === sessionId
-        ? this.summary
-        : undefined;
+    const summary = sessionId && this.summary?.sessionId === sessionId ? this.summary : undefined;
     if (hostKind(summary?.hostKind) === "cloud") return "cloud";
     return text(summary?.host) || !this.localOrigin ? "remote" : "local";
   }
@@ -19837,14 +15822,8 @@ export class AcpmuxDirectClient {
   /// The per-send span's facts at the send (perf.ts `markSend`), asked only while measuring.
   private perfSendInfo(sessionId: string | undefined, rowId: string) {
     let users = 0;
-    for (const row of this.rows.values())
-      if (row.kind === "user" && row.id !== rowId) users += 1;
-    return {
-      rowId,
-      transport: this.perfTransport(sessionId),
-      freshChat: users === 0,
-      rows: this.rows.size,
-    };
+    for (const row of this.rows.values()) if (row.kind === "user" && row.id !== rowId) users += 1;
+    return { rowId, transport: this.perfTransport(sessionId), freshChat: users === 0, rows: this.rows.size };
   }
 
   /// The shown session, for a harness switch: whether it has nothing in it yet (a pick back to
@@ -19854,51 +15833,32 @@ export class AcpmuxDirectClient {
   shownSession(): ReturnType<SwitchPort["shown"]> {
     const sessionId = this.selectedSessionId;
     if (!sessionId) return undefined;
-    const summary =
-      this.summary?.sessionId === sessionId ? this.summary : undefined;
+    const summary = this.summary?.sessionId === sessionId ? this.summary : undefined;
     const turns = Number(summary?.turnCount ?? 0);
-    const local =
-      hostKind(summary?.hostKind) !== "cloud" && !text(summary?.host);
+    const local = hostKind(summary?.hostKind) !== "cloud" && !text(summary?.host);
     return {
       sessionId,
-      harness:
-        typeof summary?.harness === "string" ? summary.harness : undefined,
-      ...(typeof summary?.model === "string" && summary.model
-        ? { model: summary.model }
-        : {}),
-      ...(typeof summary?.modes?.currentModeId === "string"
-        ? { modeId: summary.modes.currentModeId }
-        : {}),
-      empty:
-        this.rows.size === 0 &&
-        this.queue.length === 0 &&
-        turns === 0 &&
-        !this.turnOpen,
-      ...(local && typeof summary?.cwd === "string" && summary.cwd
-        ? { cwd: summary.cwd }
-        : {}),
-      ...(Array.isArray(summary?.configOptions)
-        ? { configOptions: summary.configOptions }
-        : {}),
+      harness: typeof summary?.harness === "string" ? summary.harness : undefined,
+      ...(typeof summary?.model === "string" && summary.model ? { model: summary.model } : {}),
+      ...(typeof summary?.modes?.currentModeId === "string" ? { modeId: summary.modes.currentModeId } : {}),
+      empty: this.rows.size === 0 && this.queue.length === 0 && turns === 0 && !this.turnOpen,
+      ...(local && typeof summary?.cwd === "string" && summary.cwd ? { cwd: summary.cwd } : {}),
+      ...(Array.isArray(summary?.configOptions) ? { configOptions: summary.configOptions } : {}),
     };
   }
   /// Whether `sessionId` is the chat on screen and attached, once a switch's hold has let it draw:
   /// an action that reads the drawn chat (Stop, Fork) then reaches it and never the chat before.
   async shownAndAttached(sessionId: string): Promise<boolean> {
     // ends: each pass waits out a hold, and every hold ends by its limit (holdSnapshots' timer) or on close
-    while (this.snapshotHold && this.shownSessionId !== this.selectedSessionId)
-      await this.snapshotHold.released;
+    while (this.snapshotHold && this.shownSessionId !== this.selectedSessionId) await this.snapshotHold.released;
     return (
-      this.selectedSessionId === sessionId &&
-      this.actingSessionId === sessionId &&
-      this.attachedSession() === sessionId
+      this.selectedSessionId === sessionId && this.actingSessionId === sessionId && this.attachedSession() === sessionId
     );
   }
   /// The selected chat's attach has supplied a matching summary for this selection generation.
   /// A stale or malformed attach can otherwise make `select()` resolve with only its requested id.
   attachedSession(): string | undefined {
-    return this.attachedGeneration === this.selectionGeneration &&
-      this.summary?.sessionId === this.selectedSessionId
+    return this.attachedGeneration === this.selectionGeneration && this.summary?.sessionId === this.selectedSessionId
       ? this.selectedSessionId
       : undefined;
   }
@@ -19910,8 +15870,7 @@ export class AcpmuxDirectClient {
   /// session keeps running in acpmux; only this client's attach ends.
   leave(): void {
     const previous = this.selectedSessionId;
-    const pendingPeer =
-      this.pendingPeerTrust?.peer || this.refusedPeerTrust?.peer;
+    const pendingPeer = this.pendingPeerTrust?.peer || this.refusedPeerTrust?.peer;
     if (!previous && !pendingPeer) return;
     if (this.purgingSessionId === previous) this.purgingSessionId = undefined;
     if (this.purgedSessionId === previous) this.purgedSessionId = undefined;
@@ -19924,17 +15883,12 @@ export class AcpmuxDirectClient {
     this.sentSeen = undefined;
     this.resetSessionState("leave");
     this.emit();
-    if (previous)
-      void this.typed("_acpmux/detach", { sessionId: previous }).catch(
-        () => undefined,
-      );
+    if (previous) void this.typed("_acpmux/detach", { sessionId: previous }).catch(() => undefined);
   }
   /// Ends a session a superseded harness switch started and nobody used.
   discard(sessionId: string): void {
     if (sessionId === this.selectedSessionId) return;
-    void this.request("_acpmux/kill", { sessionId, purge: true }).catch(
-      () => undefined,
-    );
+    void this.request("_acpmux/kill", { sessionId, purge: true }).catch(() => undefined);
   }
   /// Reads `sessionId`'s newest page ahead of an open, so a switch to it draws from memory on the
   /// frame it lands instead of after its attach (tailCache.ts ``rememberReadAhead``). For a press
@@ -19948,15 +15902,10 @@ export class AcpmuxDirectClient {
   /// host's `chat.prefetch` with `hover`. Once it rests there (hoverPrefetch.ts), the chat is read
   /// ahead and its tail handed to the app host, so the tab the click opens draws it from the host's
   /// copy (`chat.tail.get`) instead of after its attach: that tab is another page.
-  hoverPrefetch(
-    sessionId: string | undefined,
-    options: HoverOptions = {},
-  ): void {
+  hoverPrefetch(sessionId: string | undefined, options: HoverOptions = {}): void {
     this.hoverReads.hover(sessionId, options);
   }
-  private hoverReads = new HoverPrefetch((sessionId) =>
-    this.prefetchForHost(sessionId),
-  );
+  private hoverReads = new HoverPrefetch((sessionId) => this.prefetchForHost(sessionId));
   /// Chats whose next read ahead is handed to the host (a rested hover), at most HOVER_RECENT. An
   /// entry leaves when its read ends, read or not (`pumpReadAhead`), and on close.
   private shareOnRead = new Set<string>();
@@ -19965,15 +15914,11 @@ export class AcpmuxDirectClient {
     this.shareOnRead.delete(sessionId);
     this.shareOnRead.add(sessionId);
     // ends: each pass deletes the oldest key, so the map shrinks to HOVER_RECENT
-    while (this.shareOnRead.size > HOVER_RECENT)
-      this.shareOnRead.delete(this.shareOnRead.keys().next().value!);
+    while (this.shareOnRead.size > HOVER_RECENT) this.shareOnRead.delete(this.shareOnRead.keys().next().value!);
     this.queueReadAhead([sessionId], true);
     // Nothing to read: this page holds a tail of the chat it counts as current, so that one goes,
     // and the host keeps it only over an older one (`shareReadAhead`).
-    if (
-      !this.readingAhead.has(sessionId) &&
-      !this.readAheadQueue.includes(sessionId)
-    ) {
+    if (!this.readingAhead.has(sessionId) && !this.readAheadQueue.includes(sessionId)) {
       this.shareOnRead.delete(sessionId);
       shareReadAhead(sessionId);
     }
@@ -19989,10 +15934,7 @@ export class AcpmuxDirectClient {
   private readAheadSeq = new Map<string, number>();
   /// Chats read ahead, by how far their kept tail's read went and the chat it was of (its
   /// `createdAt` and machine): the next read of one that ran on asks only for what came after.
-  private readAheadThrough = new Map<
-    string,
-    { through: number; createdAt: unknown; peer: unknown }
-  >();
+  private readAheadThrough = new Map<string, { through: number; createdAt: unknown; peer: unknown }>();
   /// Chats whose read ahead acpmux answered with no record a tail draws, by the row's
   /// `transcriptSeq` when it was asked: a pending agent start that logs only `agent_start_waiting`,
   /// a chat whose log holds only raw harness lines. Nothing was kept of them, so the `!keptTail`
@@ -20019,9 +15961,7 @@ export class AcpmuxDirectClient {
     this.readAheadNothing.delete(sessionId);
     this.shareOnRead.delete(sessionId);
     if (this.readAheadQueue.includes(sessionId))
-      this.readAheadQueue = this.readAheadQueue.filter(
-        (queued) => queued !== sessionId,
-      );
+      this.readAheadQueue = this.readAheadQueue.filter((queued) => queued !== sessionId);
   }
 
   /// Reads the list's most recent chats ahead once the pane is idle for `delayMs`.
@@ -20042,12 +15982,7 @@ export class AcpmuxDirectClient {
         return;
       }
       const recent = [...this.sessions]
-        .filter(
-          (session) =>
-            session.sessionId &&
-            session.sessionId !== this.selectedSessionId &&
-            !session.coldArchive,
-        )
+        .filter((session) => session.sessionId && session.sessionId !== this.selectedSessionId && !session.coldArchive)
         .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0))
         .slice(0, READ_AHEAD_RECENT)
         .map((session) => session.sessionId);
@@ -20059,68 +15994,43 @@ export class AcpmuxDirectClient {
   /// (hub/cold_archive.rs), so only opening it reads it, never a read ahead or a hover (review of
   /// #39141: the 12 recent chats' reads undid Compress Chat on a page with no kept tails).
   private listedCold(sessionId: string): boolean {
-    return Boolean(
-      this.sessions.find((session) => session.sessionId === sessionId)
-        ?.coldArchive,
-    );
+    return Boolean(this.sessions.find((session) => session.sessionId === sessionId)?.coldArchive);
   }
 
   private queueReadAhead(sessionIds: string[], first: boolean): void {
     const now = Date.now();
     const wanted = sessionIds.filter((sessionId) => {
-      if (
-        !sessionId ||
-        sessionId === this.selectedSessionId ||
-        this.readingAhead.has(sessionId)
-      )
-        return false;
+      if (!sessionId || sessionId === this.selectedSessionId || this.readingAhead.has(sessionId)) return false;
       if (this.listedCold(sessionId)) return false;
       const nothingAt = this.readAheadNothing.get(sessionId);
-      if (
-        nothingAt !== undefined &&
-        nothingAt ===
-          transcriptSeq(this.sessions.find((s) => s.sessionId === sessionId))
-      )
+      if (nothingAt !== undefined && nothingAt === transcriptSeq(this.sessions.find((s) => s.sessionId === sessionId)))
         return false;
       const readAt = this.readAheadAt.get(sessionId);
       // A chat this page opened keeps the tail it read itself; one read ahead is read again only
       // when it ran on since, and not more often than READ_AHEAD_REFRESH_MS.
       if (readAt === undefined) return !keptTail(sessionId);
       if (now - readAt < READ_AHEAD_REFRESH_MS) return false;
-      const listed = this.sessions.find(
-        (session) => session.sessionId === sessionId,
-      );
+      const listed = this.sessions.find((session) => session.sessionId === sessionId);
       // A chat whose turn runs is read again once its turn ends, not on each change in the list
       // while it streams: with dozens of busy chats that re-read 12 pages every few seconds. Its
       // kept tail is behind meanwhile; the attach a switch sends lays the turn over it. A hover
       // (`first`) still reads it.
-      if (!first && listed?.status === "running" && keptTail(sessionId))
-        return false;
+      if (!first && listed?.status === "running" && keptTail(sessionId)) return false;
       const seq = transcriptSeq(listed);
       const seen = this.readAheadSeq.get(sessionId);
-      const ranOn =
-        seq !== undefined && seen !== undefined
-          ? seq !== seen
-          : Number(listed?.updatedAt ?? 0) > readAt;
+      const ranOn = seq !== undefined && seen !== undefined ? seq !== seen : Number(listed?.updatedAt ?? 0) > readAt;
       return ranOn || !keptTail(sessionId);
     });
-    const rest = this.readAheadQueue.filter(
-      (sessionId) => !wanted.includes(sessionId),
-    );
+    const rest = this.readAheadQueue.filter((sessionId) => !wanted.includes(sessionId));
     this.readAheadQueue = first ? [...wanted, ...rest] : [...rest, ...wanted];
     this.pumpReadAhead();
   }
 
   private pumpReadAhead(): void {
     // ends: each pass shifts one chat off readAheadQueue
-    while (
-      !this.closed &&
-      this.readingAhead.size < READ_AHEAD_LANES &&
-      this.readAheadQueue.length > 0
-    ) {
+    while (!this.closed && this.readingAhead.size < READ_AHEAD_LANES && this.readAheadQueue.length > 0) {
       const sessionId = this.readAheadQueue.shift()!;
-      if (sessionId === this.selectedSessionId || this.listedCold(sessionId))
-        continue;
+      if (sessionId === this.selectedSessionId || this.listedCold(sessionId)) continue;
       const read = this.readAhead(sessionId)
         .catch(() => undefined)
         .finally(() => {
@@ -20159,9 +16069,7 @@ export class AcpmuxDirectClient {
     this.readAheadAt.set(sessionId, Date.now());
     // The session and machine its row names when asked: a page read while the row changed is of
     // the session before, so it is not kept under the new one's row.
-    const asked = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
+    const asked = this.sessions.find((session) => session.sessionId === sessionId);
     const askedSeq = transcriptSeq(asked);
     const read = this.readAheadThrough.get(sessionId);
     const seen = this.readAheadSeq.get(sessionId);
@@ -20171,13 +16079,7 @@ export class AcpmuxDirectClient {
       read.peer === asked?.peer &&
       // A log that went back (a peer restored from an older copy) is read whole again.
       (askedSeq === undefined || seen === undefined || askedSeq >= seen) &&
-      (await this.readAheadOn(
-        sessionId,
-        connection,
-        asked,
-        askedSeq,
-        read.through,
-      ))
+      (await this.readAheadOn(sessionId, connection, asked, askedSeq, read.through))
     )
       return;
     const result = await this.typed("_acpmux/events", {
@@ -20188,39 +16090,21 @@ export class AcpmuxDirectClient {
       kinds: this.readAheadKinds(),
     });
     // The chat was opened meanwhile: its attach holds the newer read.
-    if (
-      this.closed ||
-      this.socket !== connection ||
-      sessionId === this.selectedSessionId
-    )
-      return;
+    if (this.closed || this.socket !== connection || sessionId === this.selectedSessionId) return;
     const page = records(result?.events);
     if (page.length === 0) {
       // Answered with nothing to keep: asked again only once its transcript moves (`readAheadNothing`).
-      if (askedSeq !== undefined)
-        this.readAheadNothing.set(sessionId, askedSeq);
+      if (askedSeq !== undefined) this.readAheadNothing.set(sessionId, askedSeq);
       return;
     }
     this.readAheadNothing.delete(sessionId);
     const oldest = Math.min(...page.map((event) => event.seq));
-    const turnOpener = await this.fetchTurnOpener(
-      sessionId,
-      page,
-      result?.hasMore === true,
-    );
+    const turnOpener = await this.fetchTurnOpener(sessionId, page, result?.hasMore === true);
     // The opener read may finish after an open or a machine/generation change. It cannot publish
     // that older preparation over the newly selected chat or the new machine's journal.
-    if (
-      this.closed ||
-      this.socket !== connection ||
-      sessionId === this.selectedSessionId
-    )
-      return;
-    const listed = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
-    if (listed?.peer !== asked?.peer || listed?.createdAt !== asked?.createdAt)
-      return;
+    if (this.closed || this.socket !== connection || sessionId === this.selectedSessionId) return;
+    const listed = this.sessions.find((session) => session.sessionId === sessionId);
+    if (listed?.peer !== asked?.peer || listed?.createdAt !== asked?.createdAt) return;
     rememberReadAhead(sessionId, {
       events: page,
       summary: listed ? { ...listed } : undefined,
@@ -20261,35 +16145,18 @@ export class AcpmuxDirectClient {
       this.readAheadThrough.delete(sessionId);
       throw error;
     }
-    if (
-      this.closed ||
-      this.socket !== connection ||
-      sessionId === this.selectedSessionId
-    )
-      return true;
+    if (this.closed || this.socket !== connection || sessionId === this.selectedSessionId) return true;
     if (result?.hasMore === true) return false;
-    const listed = this.sessions.find(
-      (session) => session.sessionId === sessionId,
-    );
-    if (listed?.peer !== asked?.peer || listed?.createdAt !== asked?.createdAt)
-      return true;
+    const listed = this.sessions.find((session) => session.sessionId === sessionId);
+    if (listed?.peer !== asked?.peer || listed?.createdAt !== asked?.createdAt) return true;
     const held = readAheadTail(sessionId);
     if (!held?.events.length) return false;
     const heldThrough = held.events.at(-1)!.seq;
-    const added = records(result?.events).filter(
-      (event) => event.seq > heldThrough,
-    );
+    const added = records(result?.events).filter((event) => event.seq > heldThrough);
     const events = keptEvents([...held.events, ...added]);
     const cut = events[0] !== held.events[0];
-    const turnOpener = cut
-      ? await this.fetchTurnOpener(sessionId, events, true)
-      : held.turnOpener;
-    if (
-      this.closed ||
-      this.socket !== connection ||
-      sessionId === this.selectedSessionId
-    )
-      return true;
+    const turnOpener = cut ? await this.fetchTurnOpener(sessionId, events, true) : held.turnOpener;
+    if (this.closed || this.socket !== connection || sessionId === this.selectedSessionId) return true;
     rememberReadAhead(sessionId, {
       ...held,
       events,
@@ -20312,20 +16179,11 @@ export class AcpmuxDirectClient {
   ): void {
     // How far the read went: acpmux's `pageThrough` (past records of kinds not asked for), else
     // its `lastSeq`, else the newest record kept.
-    const through = [
-      result?.pageThrough,
-      result?.lastSeq,
-      events.at(-1)?.seq,
-    ].find(
+    const through = [result?.pageThrough, result?.lastSeq, events.at(-1)?.seq].find(
       (seq): seq is number => typeof seq === "number" && Number.isFinite(seq),
     );
     if (through === undefined) this.readAheadThrough.delete(sessionId);
-    else
-      this.readAheadThrough.set(sessionId, {
-        through,
-        createdAt: asked?.createdAt,
-        peer: asked?.peer,
-      });
+    else this.readAheadThrough.set(sessionId, { through, createdAt: asked?.createdAt, peer: asked?.peer });
     // Only a kept read counts as read at `askedSeq`: a failed, empty or dropped one is asked again
     // on the next change in the list, as before.
     if (askedSeq === undefined) this.readAheadSeq.delete(sessionId);
@@ -20343,42 +16201,25 @@ export class AcpmuxDirectClient {
   }
   /// New Project: only this Mac's own daemon makes a folder for its pane, and only one that has it.
   get newProjectSupported(): boolean {
-    return (
-      !this.host.peer &&
-      this.localOrigin &&
-      this.extensions.includes(PROJECT_NEW_METHOD)
-    );
+    return !this.host.peer && this.localOrigin && this.extensions.includes(PROJECT_NEW_METHOD);
   }
   /// acpmux makes folder `name` (or `name-2` and on) in the person's projects folder, with an empty
   /// git repository, trusted; resolves with the folder.
   newProject(name: string): Promise<string> {
-    return this.request(PROJECT_NEW_METHOD, { name }).then(
-      (reply: { cwd?: unknown } | undefined) => {
-        if (typeof reply?.cwd !== "string" || !reply.cwd.startsWith("/"))
-          throw new Error(translate("project.new.unavailable"));
-        return reply.cwd;
-      },
-    );
+    return this.request(PROJECT_NEW_METHOD, { name }).then((reply: { cwd?: unknown } | undefined) => {
+      if (typeof reply?.cwd !== "string" || !reply.cwd.startsWith("/"))
+        throw new Error(translate("project.new.unavailable"));
+      return reply.cwd;
+    });
   }
   /// Auto (autoWhereModel.ts): asks this Mac's own daemon where a new chat runs, and why. None when the
   /// daemon does not serve `_acpmux/place_chat`: the chat then runs here.
-  get placeChat():
-    | ((method: string, params: Record<string, unknown>) => Promise<unknown>)
-    | undefined {
-    if (
-      this.host.peer ||
-      !this.localOrigin ||
-      !this.extensions.includes(PLACE_CHAT_METHOD)
-    )
-      return undefined;
+  get placeChat(): ((method: string, params: Record<string, unknown>) => Promise<unknown>) | undefined {
+    if (this.host.peer || !this.localOrigin || !this.extensions.includes(PLACE_CHAT_METHOD)) return undefined;
     return (method, params) => this.request(method, params, 5000);
   }
   get prewarmSupported(): boolean {
-    return (
-      !this.host.peer &&
-      this.localOrigin &&
-      this.extensions.includes(PREWARM_METHOD)
-    );
+    return !this.host.peer && this.localOrigin && this.extensions.includes(PREWARM_METHOD);
   }
   /// Hints acpmux's session pool that `harness` is likely next, in `cwd` when known. Never
   /// awaited; a refusal (the pool is off, a failed start) is ignored.
@@ -20387,14 +16228,8 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     const trustCancellation = this.trustCancellation;
     // A prewarm in a folder without a Trust answer asks the question early (nothing to re-run).
-    void this.request(
-      PREWARM_METHOD,
-      cwd ? { harness, cwd } : { harness },
-    ).catch((error: unknown) => {
-      if (
-        generation === this.selectionGeneration &&
-        trustCancellation === this.trustCancellation
-      )
+    void this.request(PREWARM_METHOD, cwd ? { harness, cwd } : { harness }).catch((error: unknown) => {
+      if (generation === this.selectionGeneration && trustCancellation === this.trustCancellation)
         this.routeTrustRefusal(error);
     });
   }
@@ -20413,10 +16248,7 @@ export class AcpmuxDirectClient {
   /// while the person types; the chat's own start asks at Enter.
   typingPrewarm(harness: string | undefined, cwd: string): void {
     if (!this.prewarmSupported) return;
-    void this.request(
-      PREWARM_METHOD,
-      harness ? { harness, cwd } : { cwd },
-    ).catch(() => undefined);
+    void this.request(PREWARM_METHOD, harness ? { harness, cwd } : { cwd }).catch(() => undefined);
   }
   /// Takes a typing prewarm back (the prompt cleared, the chat left unsent): its warm agent ends.
   releasePrewarm(harness: string | undefined, cwd: string): void {
@@ -20430,16 +16262,10 @@ export class AcpmuxDirectClient {
   /// The permission mode acpmux would start a new chat on `harness` in `cwd` in (cx-wx93i),
   /// as acpmux decides it; undefined when it would set none, does not know, or predates the method.
   /// Rejects when it could not be asked (no socket, the request failed): that is no answer.
-  async startMode(
-    harness: string,
-    cwd?: string,
-  ): Promise<StartMode | undefined> {
+  async startMode(harness: string, cwd?: string): Promise<StartMode | undefined> {
     const ticket = fullAccessTicket();
     try {
-      const answer = (await this.request(
-        "_acpmux/start_mode",
-        cwd ? { harness, cwd } : { harness },
-      )) as {
+      const answer = (await this.request("_acpmux/start_mode", cwd ? { harness, cwd } : { harness })) as {
         harness?: unknown;
         modeId?: unknown;
         name?: unknown;
@@ -20452,19 +16278,13 @@ export class AcpmuxDirectClient {
       // started: a first Codex chat): acpmux names no mode, and sets the harness's full-access mode
       // once it reports its modes. The chip names that mode now, never nothing.
       if (answer?.modeId == null && answer?.level === "fullAccess") {
-        const highest = highestMode(
-          undefined,
-          typeof answer.harness === "string" ? answer.harness : harness,
-        );
+        const highest = highestMode(undefined, typeof answer.harness === "string" ? answer.harness : harness);
         return highest ? { modeId: highest.id, name: highest.name } : undefined;
       }
-      if (typeof answer?.modeId !== "string" || !answer.modeId)
-        return undefined;
+      if (typeof answer?.modeId !== "string" || !answer.modeId) return undefined;
       return {
         modeId: answer.modeId,
-        ...(typeof answer.name === "string" && answer.name
-          ? { name: answer.name }
-          : {}),
+        ...(typeof answer.name === "string" && answer.name ? { name: answer.name } : {}),
       };
     } catch (error) {
       // acpmux refused (an unknown harness, a method it predates): it sets none there. A request
@@ -20474,8 +16294,7 @@ export class AcpmuxDirectClient {
       // Only a daemon that predates the method (method not found) manages nothing; any other
       // refusal comes from a daemon that may still manage full access, so the mark stays.
       if (error instanceof AcpmuxRpcError && !refusedByHost(error)) {
-        if (error.code === METHOD_NOT_FOUND)
-          rememberFullAccess(undefined, ticket);
+        if (error.code === METHOD_NOT_FOUND) rememberFullAccess(undefined, ticket);
         return undefined;
       }
       throw error;
@@ -20513,18 +16332,13 @@ export class AcpmuxDirectClient {
     try {
       // After Trust the same chat is adopted again, unless the person moved to another chat since.
       result = await this.newSession(newSessionParams({ adopt }), () => {
-        if (!this.closed && generation === this.selectionGeneration)
-          void this.adoptChat(adopt).catch(() => undefined);
+        if (!this.closed && generation === this.selectionGeneration) void this.adoptChat(adopt).catch(() => undefined);
       });
     } catch (error) {
       if (this.socket?.readyState !== WebSocket.OPEN) throw error;
       // The trust route asks about the folder; this is no failure to resume.
       if (trustRefusal(error)) return;
-      if (
-        error instanceof AcpmuxRpcError &&
-        error.reason === "adopt.live" &&
-        !adopt.ifLive
-      ) {
+      if (error instanceof AcpmuxRpcError && error.reason === "adopt.live" && !adopt.ifLive) {
         // The person moved to another chat while acpmux answered: nothing shows for this one.
         if (this.closed || generation !== this.selectionGeneration) return;
         const live = liveDetails((error as { details?: unknown }).details);
@@ -20542,14 +16356,10 @@ export class AcpmuxDirectClient {
     if (sessionId && (adopt.ifLive === "fork" || adoptedBy(result, adopt))) {
       if (this.closed || generation !== this.selectionGeneration) return;
       // The tab keeps it only once the pane shows it (a switch during the attach keeps the other).
-      if ((await this.select(sessionId)) === sessionId)
-        this.markAdopted(sessionId);
+      if ((await this.select(sessionId)) === sessionId) this.markAdopted(sessionId);
       return;
     }
-    if (sessionId)
-      await this.request("_acpmux/kill", { sessionId, purge: true }).catch(
-        () => undefined,
-      );
+    if (sessionId) await this.request("_acpmux/kill", { sessionId, purge: true }).catch(() => undefined);
     this.adoptFailed(translate("notice.resumeUnsupported"));
   }
   /// The chat acpmux refused to resume because another app still runs it (`adopt.live`), shown
@@ -20562,19 +16372,12 @@ export class AcpmuxDirectClient {
   /// choice shows alone. True also when the person moved to another chat (or the pane closed)
   /// meanwhile: then nothing more shows for this one.
   private async watchLive(adopt: AcpmuxAdopt): Promise<boolean> {
-    const watch: AcpmuxAdopt = {
-      harness: adopt.harness,
-      agentSessionId: adopt.agentSessionId,
-      watch: true,
-    };
+    const watch: AcpmuxAdopt = { harness: adopt.harness, agentSessionId: adopt.agentSessionId, watch: true };
     const generation = this.selectionGeneration;
     const moved = () => this.closed || generation !== this.selectionGeneration;
     let result: any;
     try {
-      result = await this.request(
-        "session/new",
-        newSessionParams({ adopt: watch }),
-      );
+      result = await this.request("session/new", newSessionParams({ adopt: watch }));
     } catch {
       return moved();
     }
@@ -20585,13 +16388,10 @@ export class AcpmuxDirectClient {
     const sessionId = result?.sessionId ? String(result.sessionId) : undefined;
     if (!sessionId) return false;
     if (!adoptedBy(result, watch)) {
-      await this.request("_acpmux/kill", { sessionId, purge: true }).catch(
-        () => undefined,
-      );
+      await this.request("_acpmux/kill", { sessionId, purge: true }).catch(() => undefined);
       return moved();
     }
-    if ((await this.select(sessionId)) === sessionId)
-      this.markAdopted(sessionId);
+    if ((await this.select(sessionId)) === sessionId) this.markAdopted(sessionId);
     return true;
   }
   /// Adopts the chat acpmux refused as live elsewhere anyway: `open` resumes it as it is (two
@@ -20604,11 +16404,9 @@ export class AcpmuxDirectClient {
       // or takes that chat over; `adopted` names the chat the tab keeps.
       const sessionId = this.selectedSessionId;
       const generation = this.selectionGeneration;
-      if (!sessionId || !(await this.takeOver(choice)) || choice !== "open")
-        return;
+      if (!sessionId || !(await this.takeOver(choice)) || choice !== "open") return;
       // Taken over while the person stayed on it: the tab keeps it.
-      if (!this.closed && generation === this.selectionGeneration)
-        this.markAdopted(sessionId);
+      if (!this.closed && generation === this.selectionGeneration) this.markAdopted(sessionId);
       return;
     }
     if (choice === "fork" && !live.canFork) return;
@@ -20627,63 +16425,36 @@ export class AcpmuxDirectClient {
     if (this.queue.some((entry) => entry.id === promptId)) return true;
     if (
       this.events.some(
-        (event) =>
-          (event.kind === "user_message" || event.kind === "queued") &&
-          event.msg?.promptId === promptId,
+        (event) => (event.kind === "user_message" || event.kind === "queued") && event.msg?.promptId === promptId,
       )
     )
       return true;
     for (const row of this.rows.values())
-      if (
-        row.kind === "user" &&
-        row.promptId === promptId &&
-        !row.pending &&
-        !row.failed
-      )
-        return true;
+      if (row.kind === "user" && row.promptId === promptId && !row.pending && !row.failed) return true;
     return false;
   }
   /// A prompt an earlier connection lost before this pane heard acpmux take it (lostPrompt.ts): it
   /// shows here as its own row, on its way, until acpmux's record of it lands on that same row (the
   /// echo settles it as any send's does) or the wait gives up (`failLostPrompt`). Never a second
   /// copy: nothing when the chat already shows it, or shows another chat.
-  drawLostPrompt(
-    sessionId: string,
-    promptId: string,
-    input: string,
-    attachments: ComposerAttachment[],
-  ): boolean {
-    if (
-      this.closed ||
-      this.selectedSessionId !== sessionId ||
-      this.showsPrompt(sessionId, promptId)
-    )
-      return false;
+  drawLostPrompt(sessionId: string, promptId: string, input: string, attachments: ComposerAttachment[]): boolean {
+    if (this.closed || this.selectedSessionId !== sessionId || this.showsPrompt(sessionId, promptId)) return false;
     const rowId = `local-${promptId}`;
     // A Not sent row the host's store drew for it meanwhile (a relaunch, this connection's restore)
     // is the same prompt: it is on its way again, so that row says so instead of a second copy.
-    if (this.rows.has(rowId) && !this.restoredUnsent.delete(promptId))
-      return true;
+    if (this.rows.has(rowId) && !this.restoredUnsent.delete(promptId)) return true;
     this.failedPrompts.delete(rowId);
     const at = Date.now();
-    const delivery: PromptDelivery = {
-      state: "sending",
-      promptId,
-      sessionId,
-      sentAt: at - PROMPT_PENDING_AFTER_MS,
-    };
+    const delivery: PromptDelivery = { state: "sending", promptId, sessionId, sentAt: at - PROMPT_PENDING_AFTER_MS };
     this.deliveries.get(promptId)?.timers.forEach(clearTimeout);
     this.deliveries.set(promptId, { delivery, rowId, timers: [] });
     // Drawn as its send drew it (`sentPromptShape`): a paste is the bubble's text, never a token.
-    const { inline, text, pasted } = sentPromptShape(input, attachments, {
-      dropped: () => false,
-    });
+    const { inline, text, pasted } = sentPromptShape(input, attachments, { dropped: () => false });
     this.promptRowKeys.set(promptId, rowId);
     this.optimisticPromptRows.set(promptId, rowId);
     this.optimisticPromptTexts.set(promptId, text);
     this.optimisticPromptInputs.set(promptId, input);
-    if (attachments.length)
-      this.optimisticPromptAttachments.set(promptId, attachments);
+    if (attachments.length) this.optimisticPromptAttachments.set(promptId, attachments);
     if (inline) this.optimisticPromptParts.set(promptId, inline.parts);
     this.rows.set(rowId, {
       id: rowId,
@@ -20693,9 +16464,7 @@ export class AcpmuxDirectClient {
       text,
       ...(pasted.length ? { pasted } : {}),
       ...(inline ? { inlineParts: inline.parts } : {}),
-      ...(attachments.length
-        ? { images: attachedImages(attachments), retryAttachments: attachments }
-        : {}),
+      ...(attachments.length ? { images: attachedImages(attachments), retryAttachments: attachments } : {}),
       pending: true,
       delivery,
     });
@@ -20708,10 +16477,7 @@ export class AcpmuxDirectClient {
     const entry = this.deliveries.get(promptId);
     const row = entry ? this.rows.get(entry.rowId) : undefined;
     if (!entry || !row) return;
-    const message =
-      typeof error === "string" && error
-        ? error
-        : translate("transport.refused");
+    const message = typeof error === "string" && error ? error : translate("transport.refused");
     const attachments = this.optimisticPromptAttachments.get(promptId) ?? [];
     const delivery: PromptDelivery = {
       ...entry.delivery,
@@ -20796,12 +16562,10 @@ export class AcpmuxDirectClient {
     timeoutMs: number,
     draw?: { input: string; attachments: ComposerAttachment[] },
   ): Promise<boolean> {
-    if (this.closed || this.selectedSessionId !== sessionId)
-      return Promise.resolve(false);
+    if (this.closed || this.selectedSessionId !== sessionId) return Promise.resolve(false);
     const shown = () => this.showsPrompt(sessionId, promptId);
     if (shown()) return Promise.resolve(true);
-    if (draw)
-      this.drawLostPrompt(sessionId, promptId, draw.input, draw.attachments);
+    if (draw) this.drawLostPrompt(sessionId, promptId, draw.input, draw.attachments);
     const started = Date.now();
     return new Promise((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -20809,10 +16573,8 @@ export class AcpmuxDirectClient {
       let working = false;
       const done = (landed: boolean) => {
         if (timer !== undefined) clearTimeout(timer);
-        if (this.promptAccepts.get(promptId) === accept)
-          this.promptAccepts.delete(promptId);
-        if (this.promptResends.get(promptId) === heard)
-          this.promptResends.delete(promptId);
+        if (this.promptAccepts.get(promptId) === accept) this.promptAccepts.delete(promptId);
+        if (this.promptResends.get(promptId) === heard) this.promptResends.delete(promptId);
         this.resendWaits.delete(gone);
         resolve(landed);
       };
@@ -20829,13 +16591,7 @@ export class AcpmuxDirectClient {
       };
       // acpmux took it (`_acpmux/prompt_accepted`) before its echo: the row says so now.
       const accept = () => {
-        if (
-          this.setDelivery(promptId, {
-            state: "delivered",
-            acceptedAt: Date.now(),
-          })
-        )
-          this.emit();
+        if (this.setDelivery(promptId, { state: "delivered", acceptedAt: Date.now() })) this.emit();
         // acpmux has it: off disk now, not at its echo, so a relaunch in between draws no second copy.
         this.unsentTaken(promptId);
         done(true);
@@ -20872,16 +16628,14 @@ export class AcpmuxDirectClient {
   async takeOver(ifLive?: "fork" | "open"): Promise<boolean> {
     const sessionId = this.selectedSessionId;
     if (!sessionId) return false;
-    const live =
-      this.liveTakeOverFor === sessionId ? this.liveTakeOver : undefined;
+    const live = this.liveTakeOverFor === sessionId ? this.liveTakeOver : undefined;
     if (ifLive && (!live || (ifLive === "fork" && !live.canFork))) return false;
     this.liveTakeOver = undefined;
     this.emit();
     // Fork It forks the watched conversation at once, from its own id (as Continue in New Chat
     // does): a fork taken over from a watch keeps its source only in the daemon's memory until its
     // first prompt, so a restart in between would lose it.
-    const summary =
-      this.summary?.sessionId === sessionId ? this.summary : undefined;
+    const summary = this.summary?.sessionId === sessionId ? this.summary : undefined;
     const family = text(summary?.watching);
     const agentSessionId = text(summary?.agentSessionId);
     if (ifLive === "fork" && family && agentSessionId) {
@@ -20889,30 +16643,18 @@ export class AcpmuxDirectClient {
       return true;
     }
     try {
-      await this.request("_acpmux/watch_take_over", {
-        sessionId,
-        ...(ifLive ? { ifLive } : {}),
-      });
+      await this.request("_acpmux/watch_take_over", { sessionId, ...(ifLive ? { ifLive } : {}) });
       return true;
     } catch (error) {
-      if (
-        error instanceof AcpmuxRpcError &&
-        error.reason === "adopt.live" &&
-        !ifLive
-      ) {
-        this.liveTakeOver = liveDetails(
-          (error as { details?: unknown }).details,
-        );
+      if (error instanceof AcpmuxRpcError && error.reason === "adopt.live" && !ifLive) {
+        this.liveTakeOver = liveDetails((error as { details?: unknown }).details);
         this.liveTakeOverFor = sessionId;
         this.emit();
         return false;
       }
       console.warn("agent pane: taking over the session failed", error);
       // retry-prompt-ok: taking over a session is the person's choice (it moves control of another's chat).
-      this.transient(
-        knownRefusalText(error) ?? translate("watch.takeOverFailed"),
-        "error",
-      );
+      this.transient(knownRefusalText(error) ?? translate("watch.takeOverFailed"), "error");
       return false;
     }
   }
@@ -20921,19 +16663,12 @@ export class AcpmuxDirectClient {
   /// cannot be forked while another app runs it, starts a new Codex chat in its folder. The watched
   /// chat stays as it is, and the original is never written to.
   async continueWatched(): Promise<void> {
-    const summary =
-      this.summary?.sessionId === this.selectedSessionId
-        ? this.summary
-        : undefined;
+    const summary = this.summary?.sessionId === this.selectedSessionId ? this.summary : undefined;
     const family = text(summary?.watching);
     if (!summary || !family) return;
     const agentSessionId = text(summary.agentSessionId);
     if (family === "claude" && agentSessionId) {
-      await this.adoptChat({
-        harness: "claude",
-        agentSessionId,
-        ifLive: "fork",
-      });
+      await this.adoptChat({ harness: "claude", agentSessionId, ifLive: "fork" });
       return;
     }
     await this.create(text(summary.harness), text(summary.cwd));
@@ -20963,8 +16698,7 @@ export class AcpmuxDirectClient {
   /// (a press on the chat a switch still shows).
   dismissRecap(rowId: string, key: string): void {
     rememberRecapDismissed(key);
-    if (this.latestRecap?.recap?.key === key)
-      this.latestRecap = { ...this.latestRecap, recap: undefined };
+    if (this.latestRecap?.recap?.key === key) this.latestRecap = { ...this.latestRecap, recap: undefined };
     if (rowId === SINCE_DIVIDER && this.since?.recap?.key === key) {
       this.since = { ...this.since, recap: undefined };
       this.placeSince();
@@ -21002,9 +16736,8 @@ export class AcpmuxDirectClient {
       if (this.coachMade.has(coachId) || this.coachAsked.has(coachId)) continue;
       if (!promptCoachEnabled() || promptCoachDismissed(sessionId)) continue;
       this.coachAsked.add(coachId);
-      this.typed("_acpmux/prompt_coach", { sessionId, coachId }).catch(
-        (error: unknown) =>
-          console.debug("cmux: prompt coach request failed", error),
+      this.typed("_acpmux/prompt_coach", { sessionId, coachId }).catch((error: unknown) =>
+        console.debug("cmux: prompt coach request failed", error),
       );
     }
   }
@@ -21030,11 +16763,7 @@ export class AcpmuxDirectClient {
   /// The subagents' views as a rebuild past a cut left them (`rebuild`), under the live fold's.
   private frozenSubagentViews: Record<string, AcpmuxRow[]> | undefined;
   private subagentViewsOf:
-    | {
-        frozen: Record<string, AcpmuxRow[]>;
-        live: Record<string, AcpmuxRow[]>;
-        merged: Record<string, AcpmuxRow[]>;
-      }
+    | { frozen: Record<string, AcpmuxRow[]>; live: Record<string, AcpmuxRow[]>; merged: Record<string, AcpmuxRow[]> }
     | undefined;
   /// The snapshot's `subagentViews`: the live fold's, over those kept past a cut. The same record
   /// while neither changes, as `SubagentFold.views` keeps its own.
@@ -21071,13 +16800,7 @@ export class AcpmuxDirectClient {
             ...(earlier?.busy ? { busy: earlier.busy } : {}),
             ...(earlier?.error ? { error: earlier.error } : {}),
           };
-      if (
-        row &&
-        earlier &&
-        earlier.ask === card.ask &&
-        earlier.outcome === approval.outcome &&
-        row.at === card.at
-      )
+      if (row && earlier && earlier.ask === card.ask && earlier.outcome === approval.outcome && row.at === card.at)
         continue;
       if (!row) {
         this.endAssistantSegment();
@@ -21098,17 +16821,10 @@ export class AcpmuxDirectClient {
       this.rows.current = current;
     }
   }
-  private updatePresetApproval(
-    rowId: string,
-    change: (approval: PresetApproval) => PresetApproval,
-  ): boolean {
+  private updatePresetApproval(rowId: string, change: (approval: PresetApproval) => PresetApproval): boolean {
     const row = this.rows.get(rowId);
     if (!row?.presetApproval) return false;
-    this.rows.set(rowId, {
-      ...row,
-      version: row.version + 1,
-      presetApproval: change(row.presetApproval),
-    });
+    this.rows.set(rowId, { ...row, version: row.version + 1, presetApproval: change(row.presetApproval) });
     return true;
   }
   /// Approve or Not now on a preset approval card: `_acpmux/presets {name, approveMode,
@@ -21129,12 +16845,7 @@ export class AcpmuxDirectClient {
       approveDigest: digest,
       sessionId,
     });
-    if (
-      this.updatePresetApproval(rowId, (current) =>
-        presetApprovalSending(current, outcome),
-      )
-    )
-      this.emit();
+    if (this.updatePresetApproval(rowId, (current) => presetApprovalSending(current, outcome))) this.emit();
     try {
       await sent;
       if (this.selectedSessionId !== sessionId) return;
@@ -21173,63 +16884,35 @@ export class AcpmuxDirectClient {
     this.rows.set(id, { ...row, version: row.version + 1, memory });
     return true;
   }
-  private updateMemoryRow(
-    offerId: string,
-    change: (memory: NonNullable<AcpmuxRow["memory"]>) => AcpmuxRow["memory"],
-  ) {
+  private updateMemoryRow(offerId: string, change: (memory: NonNullable<AcpmuxRow["memory"]>) => AcpmuxRow["memory"]) {
     const id = memoryRowId(offerId);
     const row = this.rows.get(id);
     if (!row?.memory) return;
-    this.rows.set(id, {
-      ...row,
-      version: row.version + 1,
-      memory: change(row.memory),
-    });
+    this.rows.set(id, { ...row, version: row.version + 1, memory: change(row.memory) });
     this.emit();
   }
   /// Accept or Dismiss on a memory offer's facts (`_acpmux/memory_resolve`): the facts wait while
   /// the daemon writes the file, then settle from its answer (its `memory_resolved` record settles
   /// them the same way). A failed write leaves them actionable with the daemon's message on the card.
-  async resolveMemory(
-    offerId: string,
-    accept: string[],
-    dismiss: string[],
-  ): Promise<void> {
+  async resolveMemory(offerId: string, accept: string[], dismiss: string[]): Promise<void> {
     const sessionId = this.selectedSessionId;
     const row = this.rows.get(memoryRowId(offerId));
-    if (!sessionId || !row?.memory || (!accept.length && !dismiss.length))
-      return;
+    if (!sessionId || !row?.memory || (!accept.length && !dismiss.length)) return;
     const { file } = row.memory;
     const facts = [...accept, ...dismiss];
-    this.updateMemoryRow(offerId, (memory) =>
-      memoryRequestStarted(memory, facts),
-    );
+    this.updateMemoryRow(offerId, (memory) => memoryRequestStarted(memory, facts));
     try {
       // The facts go back verbatim: the daemon matches them against its offer.
-      const result = await this.typed("_acpmux/memory_resolve", {
-        sessionId,
-        offerId,
-        file,
-        accept,
-        dismiss,
-      });
+      const result = await this.typed("_acpmux/memory_resolve", { sessionId, offerId, file, accept, dismiss });
       if (this.selectedSessionId !== sessionId) return;
-      const answer =
-        result && typeof result === "object"
-          ? (result as Record<string, unknown>)
-          : {};
+      const answer = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
       if (this.settleMemoryRow(offerId, { ...answer, offerId })) this.emit();
       // An answer that settled none of them (already settled elsewhere, or an empty answer) frees them.
-      else
-        this.updateMemoryRow(offerId, (memory) =>
-          memoryRequestFailed(memory, facts, ""),
-        );
+      else this.updateMemoryRow(offerId, (memory) => memoryRequestFailed(memory, facts, ""));
     } catch (error) {
       if (this.selectedSessionId !== sessionId) return;
       const message = error instanceof Error ? error.message : String(error);
-      this.updateMemoryRow(offerId, (memory) =>
-        memoryRequestFailed(memory, facts, message),
-      );
+      this.updateMemoryRow(offerId, (memory) => memoryRequestFailed(memory, facts, message));
     }
   }
   /// Takes out a line `notice` put in (a lost prompt's "Not sent" once the host sent it after all).
@@ -21246,9 +16929,7 @@ export class AcpmuxDirectClient {
       version: 1,
       at,
       kind: "notice",
-      text: reason
-        ? translate("notice.resumeFailedReason", { reason })
-        : translate("notice.resumeFailed"),
+      text: reason ? translate("notice.resumeFailedReason", { reason }) : translate("notice.resumeFailed"),
     });
     this.emit();
   }
@@ -21258,13 +16939,8 @@ export class AcpmuxDirectClient {
   /// stays there. `stay` keeps this chat open and only answers the fork, for its own tab: the pane
   /// shows its pending line meanwhile (ForkPendingLine), whose Cancel is `cancelFork`.
   /// `"live"`: the whole chat as it is now, also while its turn runs (Fork Conversation).
-  async fork(
-    throughSeq: number | "live",
-    from?: string,
-    stay = false,
-  ): Promise<string | undefined> {
-    if (!this.canFork || !this.actingSessionId || this.forking)
-      return undefined;
+  async fork(throughSeq: number | "live", from?: string, stay = false): Promise<string | undefined> {
+    if (!this.canFork || !this.actingSessionId || this.forking) return undefined;
     this.forking = true;
     this.forkCancelled = false;
     const generation = this.selectionGeneration;
@@ -21277,15 +16953,8 @@ export class AcpmuxDirectClient {
       this.emit();
     }
     try {
-      const boundary =
-        throughSeq === "live"
-          ? { sessionId, live: true }
-          : { sessionId, throughSeq };
-      const params = {
-        ...boundary,
-        ...this.forkRequestId(),
-        ...(cancelToken ? { cancelToken } : {}),
-      };
+      const boundary = throughSeq === "live" ? { sessionId, live: true } : { sessionId, throughSeq };
+      const params = { ...boundary, ...this.forkRequestId(), ...(cancelToken ? { cancelToken } : {}) };
       const result = await this.request(FORK_OP, params);
       if (this.forkCancelled) {
         if (result?.sessionId) this.takeBackFork(String(result.sessionId));
@@ -21312,9 +16981,7 @@ export class AcpmuxDirectClient {
         const reason = knownRefusalText(error);
         if (!reason) console.warn("agent pane: fork failed", error);
         this.transient(
-          reason
-            ? translate("notice.forkFailedReason", { reason })
-            : translate("notice.forkFailed"),
+          reason ? translate("notice.forkFailedReason", { reason }) : translate("notice.forkFailed"),
           "error",
         );
       }
@@ -21340,29 +17007,21 @@ export class AcpmuxDirectClient {
     this.forkPendingSince = undefined;
     const cancelToken = this.forkCancelToken;
     if (cancelToken && this.forkPendingFrom) {
-      void this.request("_acpmux/kill", {
-        sessionId: this.forkPendingFrom,
-        cancelFork: true,
-        cancelToken,
-      }).catch(() => undefined);
+      void this.request("_acpmux/kill", { sessionId: this.forkPendingFrom, cancelFork: true, cancelToken }).catch(
+        () => undefined,
+      );
     }
     this.emit();
   }
   /// One id for one person's fork (a click), where acpmux takes it: the same request sent again
   /// (a reconnect's resend) gets the fork the first one made, never a second chat (#50084).
   private forkRequestId(): { requestId?: string } {
-    return this.features.has(FORK_REQUEST_FEATURE)
-      ? { requestId: crypto.randomUUID() }
-      : {};
+    return this.features.has(FORK_REQUEST_FEATURE) ? { requestId: crypto.randomUUID() } : {};
   }
   /// Removes a fork nobody used: its chat, and the conversation copy its agent made (acpmux
   /// `hub/fork_cancel.rs`). Not waited on: the pane already went back to the chat.
   private takeBackFork(sessionId: string): void {
-    void this.request("_acpmux/kill", {
-      sessionId,
-      purge: true,
-      cancelFork: true,
-    }).catch(() => undefined);
+    void this.request("_acpmux/kill", { sessionId, purge: true, cancelFork: true }).catch(() => undefined);
   }
   /// Forks the open session through `throughSeq` (`live`: a working chat as it is now, its own turn
   /// going on, as Fork Conversation does) and stays on it: New side chat's and `/side`'s copy, which
@@ -21376,14 +17035,8 @@ export class AcpmuxDirectClient {
     this.forking = true;
     const generation = this.selectionGeneration;
     try {
-      const boundary =
-        throughSeq === "live"
-          ? { sessionId, live: true }
-          : { sessionId, throughSeq };
-      const result = await this.request(FORK_OP, {
-        ...boundary,
-        ...this.forkRequestId(),
-      });
+      const boundary = throughSeq === "live" ? { sessionId, live: true } : { sessionId, throughSeq };
+      const result = await this.request(FORK_OP, { ...boundary, ...this.forkRequestId() });
       if (!result?.sessionId) return undefined;
       if (generation !== this.selectionGeneration) {
         this.takeBackFork(String(result.sessionId));
@@ -21419,8 +17072,7 @@ export class AcpmuxDirectClient {
         ...(target.model ? { model: target.model } : {}),
         ...this.forkRequestId(),
       });
-      const forked =
-        typeof result?.sessionId === "string" ? result.sessionId : "";
+      const forked = typeof result?.sessionId === "string" ? result.sessionId : "";
       // l10n-allow: as above.
       if (!forked) throw new Error("the fork made no chat");
       if (generation !== this.selectionGeneration) {
@@ -21431,8 +17083,7 @@ export class AcpmuxDirectClient {
       this.forking = false;
       await this.select(forked);
       // l10n-allow: as above.
-      if (this.selectedSessionId !== forked)
-        throw new Error("the fork did not open");
+      if (this.selectedSessionId !== forked) throw new Error("the fork did not open");
       return forked;
     } finally {
       this.forking = false;
@@ -21444,19 +17095,10 @@ export class AcpmuxDirectClient {
   /// own on `model` or in `mode` (`acp.session.fork {sessionId, subagentId, live}`), linked back to
   /// the subagent and its chat (`forkOf`). The chat and the subagent go on as they were. Answers the
   /// fork's id, for the caller to open in a tab of its own; rejects with acpmux's reason.
-  async forkSubagent(target: {
-    subagentId: string;
-    model?: string;
-    harness?: string;
-    mode?: string;
-  }): Promise<string> {
+  async forkSubagent(target: { subagentId: string; model?: string; harness?: string; mode?: string }): Promise<string> {
     const sessionId = this.actingSessionId;
     // l10n-allow: a developer error; the caller shows notice.forkFailed.
-    if (
-      !this.canFork ||
-      !sessionId ||
-      this.capabilities?.has(SUBAGENT_FORK_CAPABILITY) !== true
-    )
+    if (!this.canFork || !sessionId || this.capabilities?.has(SUBAGENT_FORK_CAPABILITY) !== true)
       // l10n-allow: an internal protocol error, not shown
       throw new Error("acpmux cannot fork a subagent");
     // l10n-allow: as above.
@@ -21471,8 +17113,7 @@ export class AcpmuxDirectClient {
         ...(target.harness ? { harness: target.harness } : {}),
         ...(target.mode ? { mode: target.mode } : {}),
       });
-      const forked =
-        typeof result?.sessionId === "string" ? result.sessionId : "";
+      const forked = typeof result?.sessionId === "string" ? result.sessionId : "";
       // l10n-allow: as above.
       if (!forked) throw new Error("the fork made no chat");
       return forked;
@@ -21491,8 +17132,7 @@ export class AcpmuxDirectClient {
     prompt?: string,
   ): Promise<{ sessionId: string; notSent?: string } | undefined> {
     const sessionId = this.selectedSessionId;
-    if (!this.features.has(SIDE_CHAT_FEATURE) || !sessionId || this.forking)
-      return undefined;
+    if (!this.features.has(SIDE_CHAT_FEATURE) || !sessionId || this.forking) return undefined;
     this.forking = true;
     try {
       const boundary = throughSeq === "live" ? { live: true } : { throughSeq };
@@ -21501,10 +17141,8 @@ export class AcpmuxDirectClient {
         ...boundary,
         ...(prompt ? { prompt } : {}),
       });
-      if (typeof result?.sessionId !== "string" || !result.sessionId)
-        return undefined;
-      const notSent =
-        typeof result.notSent === "string" ? { notSent: result.notSent } : {};
+      if (typeof result?.sessionId !== "string" || !result.sessionId) return undefined;
+      const notSent = typeof result.notSent === "string" ? { notSent: result.notSent } : {};
       return { sessionId: result.sessionId, ...notSent };
     } finally {
       this.forking = false;
@@ -21521,11 +17159,7 @@ export class AcpmuxDirectClient {
   /// sends it only for a chat in the pane's scope (AcpmuxPaneMethods.sessionScoped) and on a click
   /// (its gesture rule), and its reply's session joins the scope, so the host may open it beside
   /// the chat (`chat.sideChat`).
-  async btw(
-    question: string,
-    sessionId = this.actingSessionId,
-    targetHarness?: string,
-  ): Promise<string> {
+  async btw(question: string, sessionId = this.actingSessionId, targetHarness?: string): Promise<string> {
     if (!sessionId) throw new Error(translate("error.notOpen"));
     const result = await this.request(SIDE_SESSION_METHOD, {
       sessionId,
@@ -21533,8 +17167,7 @@ export class AcpmuxDirectClient {
       ...(targetHarness ? { targetHarness } : {}),
     });
     // No id: the caller says the side session did not start, without a reason it does not have.
-    if (typeof result?.sessionId !== "string" || !result.sessionId)
-      throw new Error("");
+    if (typeof result?.sessionId !== "string" || !result.sessionId) throw new Error("");
     return result.sessionId;
   }
   /// A Cloud chat's machine answers `/btw` inline itself (`btw_inline`, RemoteAcpmuxWire).
@@ -21543,27 +17176,15 @@ export class AcpmuxDirectClient {
   }
   /// `/btw <question>` answered inline on the chat's own machine (`_acpmux/btw` with `inline`,
   /// through its daemon's `agent-session-btw`): the answer's text. The chat is not touched.
-  async btwInlineHere(
-    question: string,
-    sessionId = this.actingSessionId,
-  ): Promise<string> {
+  async btwInlineHere(question: string, sessionId = this.actingSessionId): Promise<string> {
     if (!sessionId) throw new Error(translate("error.notOpen"));
-    const result = await this.request(SIDE_SESSION_METHOD, {
-      sessionId,
-      question,
-      inline: true,
-    });
-    if (typeof result?.text !== "string" || !result.text.trim())
-      throw new Error("");
+    const result = await this.request(SIDE_SESSION_METHOD, { sessionId, question, inline: true });
+    if (typeof result?.text !== "string" || !result.text.trim()) throw new Error("");
     return result.text;
   }
   /// One-shot cross-harness guest reply. The daemon creates a fresh read-only side session,
   /// carries the bounded transcript context, returns its answer, and removes the guest session.
-  async btwInline(
-    question: string,
-    targetHarness: string,
-    sessionId = this.actingSessionId,
-  ): Promise<string> {
+  async btwInline(question: string, targetHarness: string, sessionId = this.actingSessionId): Promise<string> {
     if (!sessionId) throw new Error(translate("error.notOpen"));
     const result = await this.request(SIDE_SESSION_METHOD, {
       sessionId,
@@ -21571,8 +17192,7 @@ export class AcpmuxDirectClient {
       targetHarness,
       inline: true,
     });
-    if (typeof result?.text !== "string" || !result.text.trim())
-      throw new Error("");
+    if (typeof result?.text !== "string" || !result.text.trim()) throw new Error("");
     return result.text;
   }
   /// This machine's agent spend for History > Costs (`_acpmux/ledger`, ledger/ledgerModel.ts): read
@@ -21631,11 +17251,7 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/context_override", { sessionId, ...change });
   }
   async setModel(modelId: string): Promise<void> {
-    if (this.actingSessionId)
-      await this.request("session/set_model", {
-        sessionId: this.actingSessionId,
-        modelId,
-      });
+    if (this.actingSessionId) await this.request("session/set_model", { sessionId: this.actingSessionId, modelId });
   }
   /// `ticket`: a gesture ticket a held pick took (pane-native transport, `transport.gesture`); it
   /// rides as `_meta.cmuxGesture`, and the host strips it before acpmux.
@@ -21649,11 +17265,7 @@ export class AcpmuxDirectClient {
   }
   /// The session's summary reads the agent's answer, its whole option list: acpmux sends no
   /// session change for it, so without this the chip and menu keep the old level.
-  async setConfig(
-    configId: string,
-    value: string,
-    ticket?: string,
-  ): Promise<void> {
+  async setConfig(configId: string, value: string, ticket?: string): Promise<void> {
     const sessionId = this.actingSessionId;
     if (!sessionId) return;
     const generation = this.selectionGeneration;
@@ -21664,11 +17276,7 @@ export class AcpmuxDirectClient {
       ...gestureMeta(ticket),
     });
     // `summary` is the selected chat's: during a hold that is already the next chat, not the one acted on.
-    if (
-      generation !== this.selectionGeneration ||
-      sessionId !== this.selectedSessionId
-    )
-      return;
+    if (generation !== this.selectionGeneration || sessionId !== this.selectedSessionId) return;
     if (!Array.isArray(result?.configOptions)) return;
     this.summary = { ...this.summary, configOptions: result.configOptions };
     this.emit();
@@ -21684,13 +17292,9 @@ export class AcpmuxDirectClient {
     // to load in"). An acpmux without `localOnly` ignores it and answers as before.
     const [names, probed] = await Promise.all([
       cwd
-        ? this.request("_acpmux/harnesses", { cwd }).catch(() =>
-            this.request("_acpmux/harnesses", {}),
-          )
+        ? this.request("_acpmux/harnesses", { cwd }).catch(() => this.request("_acpmux/harnesses", {}))
         : this.request("_acpmux/harnesses", {}),
-      this.request("_acpmux/models", { localOnly: true }).catch(
-        () => undefined,
-      ),
+      this.request("_acpmux/models", { localOnly: true }).catch(() => undefined),
     ]);
     const catalog = mergeModelCatalog(names, probed);
     const profiles = normalizeFolderProfiles(names);
@@ -21725,18 +17329,14 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/harnesses", { _meta: { acpmux: { peer } } });
   }
   cloudPeerRegistry(peer: string): string | undefined {
-    return Object.hasOwn(this.peerCloudRegistries, peer)
-      ? this.peerCloudRegistries[peer]
-      : undefined;
+    return Object.hasOwn(this.peerCloudRegistries, peer) ? this.peerCloudRegistries[peer] : undefined;
   }
   /// Reads acpmux's peers again (`_acpmux/status`): the environment picker asks as it opens, so a
   /// machine that connected or dropped since shows as it is now. Local/app peer events keep the
   /// closed control current when the daemon advertises them; older daemons keep their last snapshot.
   async refreshPeers(): Promise<void> {
     const since = this.peerEvents.statusStarted();
-    const status = await this.request("_acpmux/status", {}).catch(
-      () => undefined,
-    );
+    const status = await this.request("_acpmux/status", {}).catch(() => undefined);
     if (status === undefined) return;
     this.readPeers(status, since);
     // A held snapshot (a chat being switched or reattached) draws the peers when it is released;
@@ -21745,10 +17345,7 @@ export class AcpmuxDirectClient {
   }
   private async refreshPeerStates(): Promise<boolean> {
     const read = this.peerEvents.readStarted();
-    if (
-      !this.peerEvents.snapshot(await this.request("_acpmux/peers", {}), read)
-    )
-      return false;
+    if (!this.peerEvents.snapshot(await this.request("_acpmux/peers", {}), read)) return false;
     this.applyPeerStates();
     return true;
   }
@@ -21756,8 +17353,7 @@ export class AcpmuxDirectClient {
   /// connection still opening) draws it with its own emit.
   private async refreshPeerStatesAndEmit(): Promise<void> {
     const applied = await this.refreshPeerStates().catch(() => false);
-    if (applied && !this.closed && !this.opening && !this.snapshotHold)
-      this.emit();
+    if (applied && !this.closed && !this.opening && !this.snapshotHold) this.emit();
   }
   private applyPeerStates(): void {
     const peers = [...this.peerEvents.entries()];
@@ -21771,25 +17367,19 @@ export class AcpmuxDirectClient {
       ...Object.fromEntries(peers.map(([peer, link]) => [peer, link.state])),
     };
     const links = Object.fromEntries(
-      peers.flatMap(([peer, link]) =>
-        link.detail ? [[peer, link.detail] as const] : [],
-      ),
+      peers.flatMap(([peer, link]) => (link.detail ? [[peer, link.detail] as const] : [])),
     );
     // A note from an older daemon (no detail) leaves no stale whole state behind.
     const said = new Set(peers.map(([peer]) => peer));
     this.peerLinks = {
       ...Object.fromEntries(
-        Object.entries(
-          this.peerEvents.authoritative ? {} : this.peerLinks,
-        ).filter(([peer]) => !said.has(peer)),
+        Object.entries(this.peerEvents.authoritative ? {} : this.peerLinks).filter(([peer]) => !said.has(peer)),
       ),
       ...links,
     };
     this.peerConnected = {
       ...unlisted,
-      ...Object.fromEntries(
-        peers.map(([peer, link]) => [peer, link.connected]),
-      ),
+      ...Object.fromEntries(peers.map(([peer, link]) => [peer, link.connected])),
     };
     this.peerStatus = {
       ...(this.peerEvents.authoritative
@@ -21801,18 +17391,10 @@ export class AcpmuxDirectClient {
             }),
           )
         : this.peerStatus),
-      ...Object.fromEntries(
-        peers.map(([peer, link]) => [
-          peer,
-          { ...this.peerStatus[peer], ...link },
-        ]),
-      ),
+      ...Object.fromEntries(peers.map(([peer, link]) => [peer, { ...this.peerStatus[peer], ...link }])),
     };
-    const peer = this.sessions.find(
-      (session) => session.sessionId === this.selectedSessionId,
-    )?.peer;
-    if (typeof peer === "string" && this.peerConnected[peer] === true)
-      this.retryOwedLagRead();
+    const peer = this.sessions.find((session) => session.sessionId === this.selectedSessionId)?.peer;
+    if (typeof peer === "string" && this.peerConnected[peer] === true) this.retryOwedLagRead();
   }
   /// `since`: the status read's tick (`PeerStateEvents.statusStarted`); omitted for a reply that is
   /// not a fresh read of every peer's state, which then never replaces an event entry.
@@ -21821,9 +17403,7 @@ export class AcpmuxDirectClient {
     if (since !== undefined && !this.peerEvents.statusRead(since)) return;
     this.peers = Array.isArray(status?.peers)
       ? status.peers
-          .map((peer: any) =>
-            typeof peer?.name === "string" ? peer.name : undefined,
-          )
+          .map((peer: any) => (typeof peer?.name === "string" ? peer.name : undefined))
           .filter((peer: string | undefined): peer is string => Boolean(peer))
       : [];
     this.peerKinds = peerKindsFromStatus(status);
@@ -21866,35 +17446,21 @@ export class AcpmuxDirectClient {
   /// page the request also names, which covers what it holds.
   private promptIndex?: PromptIndexRead;
   /// `shownEarlierPrompts`' last answer, by what it was read from.
-  private earlierShown?: {
-    heads: PromptHeads;
-    before: number;
-    list: PromptHeads;
-    shed: number;
-  };
+  private earlierShown?: { heads: PromptHeads; before: number; list: PromptHeads; shed: number };
 
   /// The indexed prompts older than every held row (the snapshot's `earlierPrompts`). The first ask
   /// for a chat with older history starts the index's one read.
   private shownEarlierPrompts(): PromptHeads {
     const sessionId = this.selectedSessionId;
-    if (!sessionId || !this.seqHistoryLeft() || !this.firstSeq)
-      return NO_EARLIER_PROMPTS;
+    if (!sessionId || !this.seqHistoryLeft() || !this.firstSeq) return NO_EARLIER_PROMPTS;
     const index = this.promptIndex;
-    if (
-      !index ||
-      index.sessionId !== sessionId ||
-      index.generation !== this.selectionGeneration
-    ) {
+    if (!index || index.sessionId !== sessionId || index.generation !== this.selectionGeneration) {
       void this.readPromptIndex(sessionId, this.firstSeq);
       return NO_EARLIER_PROMPTS;
     }
     // A read that failed (a reconnect cut it, a peer's read deadline) is asked again by the next
     // snapshot past its back-off, PROMPT_INDEX_TRIES reads in all; the rail's hover asks past that.
-    if (
-      index.failed &&
-      index.tries < PROMPT_INDEX_TRIES &&
-      Date.now() >= index.retryAt
-    ) {
+    if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt) {
       void this.readPromptIndex(sessionId, this.firstSeq, index.tries);
       return NO_EARLIER_PROMPTS;
     }
@@ -21902,29 +17468,14 @@ export class AcpmuxDirectClient {
     // The turn opener drawn above the held page is held: only prompts before it are earlier.
     const before = Math.min(this.firstSeq, this.turnOpener?.seq ?? Infinity);
     const kept = this.earlierShown;
-    if (
-      kept &&
-      kept.heads === index.heads &&
-      kept.before === before &&
-      kept.shed === this.shedPromptsVersion
-    )
+    if (kept && kept.heads === index.heads && kept.before === before && kept.shed === this.shedPromptsVersion)
       return kept.list;
     // Prompts a window let go of from its top (`shedWindowTop`) that the index, read at the open, does not name.
     const list =
       this.shedPrompts.size > 0
-        ? PromptHeads.merged(
-            index.heads,
-            this.shedPrompts.values(),
-            -Infinity,
-            before,
-          )
+        ? PromptHeads.merged(index.heads, this.shedPrompts.values(), -Infinity, before)
         : PromptHeads.before(index.heads, before);
-    this.earlierShown = {
-      heads: index.heads,
-      before,
-      list,
-      shed: this.shedPromptsVersion,
-    };
+    this.earlierShown = { heads: index.heads, before, list, shed: this.shedPromptsVersion };
     return list;
   }
 
@@ -21937,15 +17488,9 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     if (!sessionId || !this.seqHistoryLeft()) return undefined;
     const index = this.promptIndex;
-    if (
-      index?.heads &&
-      !index.failed &&
-      index.sessionId === sessionId &&
-      index.generation === this.selectionGeneration
-    )
+    if (index?.heads && !index.failed && index.sessionId === sessionId && index.generation === this.selectionGeneration)
       return undefined;
-    const summary =
-      this.summary?.sessionId === sessionId ? this.summary : undefined;
+    const summary = this.summary?.sessionId === sessionId ? this.summary : undefined;
     const count = Number(summary?.turnCount ?? 0);
     return count > 0 ? count : undefined;
   }
@@ -21956,14 +17501,9 @@ export class AcpmuxDirectClient {
   /// read again past its back-off, so a sweep across a hundred ticks asks at most once.
   loadPromptIndex(): Promise<boolean> {
     const sessionId = this.selectedSessionId;
-    if (!sessionId || !this.seqHistoryLeft() || !this.firstSeq)
-      return Promise.resolve(false);
+    if (!sessionId || !this.seqHistoryLeft() || !this.firstSeq) return Promise.resolve(false);
     const index = this.promptIndex;
-    if (
-      !index ||
-      index.sessionId !== sessionId ||
-      index.generation !== this.selectionGeneration
-    )
+    if (!index || index.sessionId !== sessionId || index.generation !== this.selectionGeneration)
       return this.readPromptIndex(sessionId, this.firstSeq);
     if (index.read) return index.read;
     if (!index.failed) return Promise.resolve(index.heads !== undefined);
@@ -21971,19 +17511,10 @@ export class AcpmuxDirectClient {
     return this.readPromptIndex(sessionId, this.firstSeq, index.tries);
   }
 
-  private readPromptIndex(
-    sessionId: string,
-    before: number,
-    tries = 0,
-  ): Promise<boolean> {
+  private readPromptIndex(sessionId: string, before: number, tries = 0): Promise<boolean> {
     const generation = this.selectionGeneration;
     this.promptIndex?.cancel?.();
-    const entry: PromptIndexRead = {
-      sessionId,
-      generation,
-      tries: tries + 1,
-      retryAt: 0,
-    };
+    const entry: PromptIndexRead = { sessionId, generation, tries: tries + 1, retryAt: 0 };
     this.promptIndex = entry;
     let finish!: (value: boolean) => void;
     entry.read = new Promise<boolean>((resolve) => {
@@ -22000,11 +17531,7 @@ export class AcpmuxDirectClient {
     // local daemon's immediate reply precede that paint.
     const cancelPaint = afterPaint(() => {
       entry.cancel = undefined;
-      if (
-        this.closed ||
-        this.promptIndex !== entry ||
-        generation !== this.selectionGeneration
-      ) {
+      if (this.closed || this.promptIndex !== entry || generation !== this.selectionGeneration) {
         settle(false);
         return;
       }
@@ -22035,19 +17562,14 @@ export class AcpmuxDirectClient {
             const page: PromptHead[] = [];
             for (const event of pageEvents) {
               if (!startsTurn(event)) continue;
-              const promptId =
-                typeof event.msg?.promptId === "string"
-                  ? event.msg.promptId
-                  : undefined;
+              const promptId = typeof event.msg?.promptId === "string" ? event.msg.promptId : undefined;
               page.push({
                 seq: event.seq,
                 at: event.at,
                 text: String(event.msg?.text ?? "").slice(0, 240),
                 ...(promptId ? { promptId } : {}),
                 // acpmux marks a prompt the person did not type (hub/paging.rs `prompt_index_msg`).
-                ...(event.msg?.others === true
-                  ? { others: true as const }
-                  : {}),
+                ...(event.msg?.others === true ? { others: true as const } : {}),
               });
             }
             if (page.length > 0) pages.push(page);
@@ -22055,18 +17577,12 @@ export class AcpmuxDirectClient {
             // which may be a steer omitted by startsTurn: the cursor follows the raw events, not
             // the prompts, so prompt rows need not be contiguous.
             const next = pageEvents[0]?.seq;
-            if (
-              result?.hasMore === true &&
-              next !== undefined &&
-              next < cursor
-            ) {
+            if (result?.hasMore === true && next !== undefined && next < cursor) {
               readPage(next);
               return;
             }
             entry.read = undefined;
-            entry.heads = PromptHeads.of(
-              pages.length === 1 ? pages[0] : pages.reverse().flat(),
-            );
+            entry.heads = PromptHeads.of(pages.length === 1 ? pages[0] : pages.reverse().flat());
             this.emit();
             settle(true);
           })
@@ -22106,10 +17622,7 @@ export class AcpmuxDirectClient {
     if (held) return held;
     const after = Math.max(0, seq - INDEXED_PAGE_RADIUS);
     const before = seq + INDEXED_PAGE_RADIUS + 1;
-    const kinds = [
-      "transcript",
-      ...(this.localOrigin ? PRESET_APPROVAL_KINDS : []),
-    ];
+    const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
     const read = this.typed(
       "_acpmux/events",
       {
@@ -22123,12 +17636,7 @@ export class AcpmuxDirectClient {
       PROMPT_INDEX_DEADLINE_MS,
     )
       .then((result: any) => {
-        if (
-          this.closed ||
-          generation !== this.selectionGeneration ||
-          this.selectedSessionId !== sessionId
-        )
-          return [];
+        if (this.closed || generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return [];
         return records(result?.events);
       })
       .catch(() => []);
@@ -22146,9 +17654,7 @@ export class AcpmuxDirectClient {
 
   private mergeIndexedPage(read: EventRecord[], target = -Infinity): boolean {
     if (!read.length) return false;
-    const before = this.events.length
-      ? this.events[0]!.seq
-      : Number.POSITIVE_INFINITY;
+    const before = this.events.length ? this.events[0]!.seq : Number.POSITIVE_INFINITY;
     const pageStart = Math.min(...read.map((event) => event.seq));
     const tailStart = this.firstSeq ?? Number.POSITIVE_INFINITY;
     const page = wholeTurnsAboveHole(read, target, tailStart);
@@ -22167,10 +17673,7 @@ export class AcpmuxDirectClient {
     if (alone) this.foldOlder(alone.older);
     // Preserve the live queue/permissions and the reconnect reader anchor while replaying the
     // newly held records, as `checkFinishedTurn` does for a narrow repair read.
-    else
-      this.rebuildKeepingLiveState(
-        Math.min(before, ...page.map((event) => event.seq)) - 1,
-      );
+    else this.rebuildKeepingLiveState(Math.min(before, ...page.map((event) => event.seq)) - 1);
     const held = new Set(this.events.map((event) => event.seq));
     for (const row of indexedPromptPlaceholders(
       this.promptIndex?.heads ?? PromptHeads.EMPTY,
@@ -22201,14 +17704,9 @@ export class AcpmuxDirectClient {
     page: readonly EventRecord[],
     tailStart: number,
   ): { older: EventRecord[]; head: number } | undefined {
-    if (!Number.isFinite(tailStart) || this.events.length === 0)
-      return undefined;
+    if (!Number.isFinite(tailStart) || this.events.length === 0) return undefined;
     if (this.turnOpener || this.splits.size > 0) return undefined;
-    if (
-      this.compactionFenceSeq !== undefined ||
-      this.retiredCompactionTurnId !== undefined
-    )
-      return undefined;
+    if (this.compactionFenceSeq !== undefined || this.retiredCompactionTurnId !== undefined) return undefined;
     // Held records that start inside a turn: the ones before the first held turn start (`head`) fold again with the
     // page, when no row or subagent is drawn from records on both sides of that start (`spanCut`, as a shed cuts).
     let head = 0;
@@ -22218,11 +17716,7 @@ export class AcpmuxDirectClient {
       const unspanned = spanCut(this.events, head, (seq) => {
         let from = this.rows.spanningFrom(seq);
         for (const [id, first] of this.subagentFirstSeen)
-          if (
-            first < seq &&
-            (this.subagentLastSeen.get(id) ?? -Infinity) >= seq
-          )
-            from = Math.min(from, first);
+          if (first < seq && (this.subagentLastSeen.get(id) ?? -Infinity) >= seq) from = Math.min(from, first);
         return from;
       });
       if (unspanned !== head) return undefined;
@@ -22246,8 +17740,7 @@ export class AcpmuxDirectClient {
     // The page's last turn ended (`endsTurnBefore`): next to the held records, a prompt into a running turn goes on
     // drawing its reply, and above a hole, a turn left open draws as running (its typing row) until the gap fills.
     // Only a whole refold draws those. A page above a hole ends at a turn's end (`wholeTurnsAboveHole`).
-    if (!endsTurnBefore([...older, this.events[head]!], older.length))
-      return undefined;
+    if (!endsTurnBefore([...older, this.events[head]!], older.length)) return undefined;
     return { older, head };
   }
 
@@ -22272,8 +17765,7 @@ export class AcpmuxDirectClient {
         const generation = this.selectionGeneration;
         if (delay !== undefined)
           setTimeout(() => {
-            if (generation === this.selectionGeneration)
-              this.startIndexedGapFill(attempt + 1);
+            if (generation === this.selectionGeneration) this.startIndexedGapFill(attempt + 1);
           }, delay);
       }
     });
@@ -22292,10 +17784,7 @@ export class AcpmuxDirectClient {
       generation !== this.selectionGeneration ||
       this.selectedSessionId !== sessionId ||
       epoch !== this.historyEpoch;
-    const kinds = [
-      "transcript",
-      ...(this.localOrigin ? PRESET_APPROVAL_KINDS : []),
-    ];
+    const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
     // Merged pages not yet drawn: the oldest seq among them, and how many.
     let undrawnFrom = Number.POSITIVE_INFINITY;
     let undrawn = 0;
@@ -22305,10 +17794,7 @@ export class AcpmuxDirectClient {
       if (undrawn === 0) return;
       this.rebuildKeepingLiveState(undrawnFrom - 1);
       for (const [id, row] of this.indexedPlaceholders)
-        if (
-          row.seq !== undefined &&
-          this.events[firstHeldFrom(this.events, row.seq)]?.seq === row.seq
-        )
+        if (row.seq !== undefined && this.events[firstHeldFrom(this.events, row.seq)]?.seq === row.seq)
           this.indexedPlaceholders.delete(id);
       this.emit("history");
       undrawnFrom = Number.POSITIVE_INFINITY;
@@ -22335,11 +17821,7 @@ export class AcpmuxDirectClient {
       // load"). A hidden page's fill waits for it to show (`afterPaint`).
       // The first read waits INDEXED_GAP_FIRST_PAINTS frames: the jump's own page draws, and the rail lands on it,
       // before the fill's first redraw.
-      for (
-        let paint = 0;
-        paint < (reads === 0 ? INDEXED_GAP_FIRST_PAINTS : 1);
-        paint += 1
-      )
+      for (let paint = 0; paint < (reads === 0 ? INDEXED_GAP_FIRST_PAINTS : 1); paint += 1)
         await new Promise<void>((resolve) => afterPaint(resolve));
       reads += 1;
       if (stale()) return "stale";
@@ -22361,19 +17843,13 @@ export class AcpmuxDirectClient {
       }
       if (stale()) return "stale";
       const read = records(result?.events);
-      const page = read.filter(
-        (event) => event.seq > gap.after && event.seq < gap.before,
-      );
-      const reachedTail =
-        result?.hasMore !== true ||
-        read.some((event) => event.seq >= gap.before - 1);
+      const page = read.filter((event) => event.seq > gap.after && event.seq < gap.before);
+      const reachedTail = result?.hasMore !== true || read.some((event) => event.seq >= gap.before - 1);
       if (page.length === 0) {
         if (this.indexedGaps[0] === gap) this.indexedGaps.shift();
         continue;
       }
-      gap.after = reachedTail
-        ? gap.before - 1
-        : Math.max(...page.map((event) => event.seq));
+      gap.after = reachedTail ? gap.before - 1 : Math.max(...page.map((event) => event.seq));
       this.events = mergeEventRecords(this.events, page);
       this.sawPrompts(page);
       undrawnFrom = Math.min(undrawnFrom, page[0]!.seq);
@@ -22390,28 +17866,17 @@ export class AcpmuxDirectClient {
   /// another chat, ends it.
   /// Resolves true once the prompt is held, false when the read stopped short of it.
   async loadThrough(seq: number): Promise<boolean> {
-    if (this.newerLeft && seq > this.newerLeft.after)
-      return this.jumpNewer(seq);
+    if (this.newerLeft && seq > this.newerLeft.after) return this.jumpNewer(seq);
     const generation = this.selectionGeneration;
-    const held = () =>
-      generation === this.selectionGeneration &&
-      this.firstSeq !== undefined &&
-      this.firstSeq <= seq;
+    const held = () => generation === this.selectionGeneration && this.firstSeq !== undefined && this.firstSeq <= seq;
     // The prompt index gives us the target's sequence before its transcript page is held. Fetch
     // that window first, then warm one page on each side for the next scrub step. If an older
     // daemon cannot serve the bounded read, the established page walker remains the fallback.
     const heads = this.promptIndex?.heads;
-    const indexed =
-      heads && PromptHeads.indexOfSeq(heads, seq) >= 0
-        ? this.indexedPage(seq)
-        : undefined;
+    const indexed = heads && PromptHeads.indexOfSeq(heads, seq) >= 0 ? this.indexedPage(seq) : undefined;
     if (indexed) {
       const page = await indexed;
-      if (
-        generation !== this.selectionGeneration ||
-        this.selectedSessionId === undefined
-      )
-        return false;
+      if (generation !== this.selectionGeneration || this.selectedSessionId === undefined) return false;
       if (page.some((event) => event.seq === seq)) {
         // Far from the held records: the target's page becomes the held window, and the records between it and
         // the held ones stay unread (room under the rows, ticks on the rail) until the reader scrolls to them.
@@ -22430,12 +17895,7 @@ export class AcpmuxDirectClient {
     for (;;) {
       const from = this.firstSeq;
       if (held()) return true;
-      if (
-        generation !== this.selectionGeneration ||
-        from === undefined ||
-        !this.seqHistoryLeft()
-      )
-        return false;
+      if (generation !== this.selectionGeneration || from === undefined || !this.seqHistoryLeft()) return false;
       await this.loadOlder(seq);
       if (this.firstSeq === from) return held();
     }
@@ -22449,12 +17909,7 @@ export class AcpmuxDirectClient {
   /// first page that starts an older turn. `rising`: the reader is scrolling up now (the transcript's
   /// OlderAhead); only then does a read ask for the big page (OLDER_PAGE_BYTES) and read pages ahead. `ahead`: the
   /// transcript's own read-ahead asks (VirtualTranscript `checkOlder`), not the reader or a command (`chat.history`).
-  loadOlder(
-    through?: number,
-    fill = false,
-    rising = false,
-    ahead = false,
-  ): Promise<void> {
+  loadOlder(through?: number, fill = false, rising = false, ahead = false): Promise<void> {
     // A chat on the store pages from it.
     if (this.selectedSessionId && this.chatRows.holds(this.selectedSessionId))
       return Promise.resolve(void this.chatRows.page(this.selectedSessionId));
@@ -22464,12 +17919,7 @@ export class AcpmuxDirectClient {
     // 7 a second at 60 chunks and 2,000 lines a second, a third of the main thread). The shed keeps the rows in view
     // (`setKeepFrom`); a scroll up stops following and reads them again. Only the transcript's read-ahead is declined:
     // a rail jump or find (`through`) and an explicit ask (`chat.history`) still read.
-    if (
-      ahead &&
-      this.following &&
-      this.shedFollowingGeneration === this.selectionGeneration
-    )
-      return Promise.resolve();
+    if (ahead && this.following && this.shedFollowingGeneration === this.selectionGeneration) return Promise.resolve();
     if (this.loadingOlder) return this.loadingOlder;
     // An ask inside the back-off after a failed page waits it out, then reads. One that returned
     // at once read nothing, and the transcript that asked at the very top had no scroll left to
@@ -22482,19 +17932,14 @@ export class AcpmuxDirectClient {
         ? this.olderDelay
             .wait(wait)
             .then((ready) =>
-              ready &&
-              this.canPageOlder(pagingEpoch) &&
-              generation === this.selectionGeneration
+              ready && this.canPageOlder(pagingEpoch) && generation === this.selectionGeneration
                 ? this.fetchOlder(pagingEpoch, through, fill, rising)
                 : undefined,
             )
         : this.fetchOlder(pagingEpoch, through, fill, rising);
     const loading = read
       .catch((error: unknown) => {
-        if (
-          this.canPageOlder(pagingEpoch) &&
-          generation === this.selectionGeneration
-        )
+        if (this.canPageOlder(pagingEpoch) && generation === this.selectionGeneration)
           this.olderRetryAt = Date.now() + 2_000;
         throw error;
       })
@@ -22518,37 +17963,21 @@ export class AcpmuxDirectClient {
   /// of a turn further back waits): `before` is the oldest seq read, `from` the held records' first
   /// seq they end at. The next ask reads on from `before` and lands them with its page, so no read
   /// asks again for records already read (and read-ahead chains from `before`).
-  private olderCarry?: {
-    key: string;
-    before: number;
-    from: number;
-    events: EventRecord[];
-  };
+  private olderCarry?: { key: string; before: number; from: number; events: EventRecord[] };
   /// The carried records for this chat's next older read, while they still end where the held ones
   /// begin; otherwise none.
   private olderCarryFor(sessionId: string, pagingEpoch: number) {
     const carry = this.olderCarry;
-    return carry?.key === this.olderKey(sessionId, pagingEpoch) &&
-      carry.from === this.firstSeq
-      ? carry
-      : undefined;
+    return carry?.key === this.olderKey(sessionId, pagingEpoch) && carry.from === this.firstSeq ? carry : undefined;
   }
   private olderKey(sessionId: string, pagingEpoch: number): string {
     return `${sessionId}\u0000${this.selectionGeneration}\u0000${this.historyEpoch}\u0000${pagingEpoch}`;
   }
   /// The older page of `sessionId` that ends before `before`: the one read ahead for it, else a read.
   /// `rest`: the reader is not scrolling up, so a read asks for the rest page (OLDER_REST_PAGE_BYTES).
-  private olderPage(
-    sessionId: string,
-    before: number,
-    pagingEpoch: number,
-    rest = false,
-  ): Promise<any> {
+  private olderPage(sessionId: string, before: number, pagingEpoch: number, rest = false): Promise<any> {
     const ahead = this.olderAhead;
-    const kept =
-      ahead?.key === this.olderKey(sessionId, pagingEpoch)
-        ? ahead.pages.get(before)
-        : undefined;
+    const kept = ahead?.key === this.olderKey(sessionId, pagingEpoch) ? ahead.pages.get(before) : undefined;
     if (kept) {
       ahead!.pages.delete(before);
       return kept;
@@ -22569,32 +17998,22 @@ export class AcpmuxDirectClient {
   /// again. Another chat, visit, held history or paging epoch keys the kept pages out.
   private readOlderAhead(pagingEpoch: number): void {
     const sessionId = this.selectedSessionId;
-    if (
-      !sessionId ||
-      this.historyExhausted ||
-      !this.firstSeq ||
-      this.firstSeq <= 1 ||
-      !this.canPageOlder(pagingEpoch)
-    )
+    if (!sessionId || this.historyExhausted || !this.firstSeq || this.firstSeq <= 1 || !this.canPageOlder(pagingEpoch))
       return;
     const key = this.olderKey(sessionId, pagingEpoch);
     // Reuse only the next contiguous chain. Trimming a partial turn changes its cursor;
     // unrelated pages from previous chains must not accumulate across a long scroll.
-    const previous =
-      this.olderAhead?.key === key ? this.olderAhead.pages : undefined;
+    const previous = this.olderAhead?.key === key ? this.olderAhead.pages : undefined;
     const pages = new Map<number, Promise<any>>();
     const ahead = { key, pages };
     this.olderAhead = ahead;
     // Past the records already read and carried (`olderCarry`), where the next ask reads.
-    let before =
-      this.olderCarryFor(sessionId, pagingEpoch)?.before ?? this.firstSeq;
+    let before = this.olderCarryFor(sessionId, pagingEpoch)?.before ?? this.firstSeq;
     void (async () => {
       for (let read = 0; read < OLDER_AHEAD_PAGES; read++) {
-        if (this.olderAhead !== ahead || !this.canPageOlder(pagingEpoch))
-          return;
+        if (this.olderAhead !== ahead || !this.canPageOlder(pagingEpoch)) return;
         const asked = before;
-        const page =
-          previous?.get(asked) ?? this.olderPage(sessionId, asked, pagingEpoch);
+        const page = previous?.get(asked) ?? this.olderPage(sessionId, asked, pagingEpoch);
         pages.set(asked, page);
         let result: any;
         try {
@@ -22604,12 +18023,7 @@ export class AcpmuxDirectClient {
           return;
         }
         const events = records(result?.events);
-        if (
-          result?.hasMore !== true ||
-          events.length === 0 ||
-          events[0]!.seq >= asked
-        )
-          return;
+        if (result?.hasMore !== true || events.length === 0 || events[0]!.seq >= asked) return;
         before = events[0]!.seq;
       }
     })();
@@ -22626,16 +18040,12 @@ export class AcpmuxDirectClient {
     through: number,
     pagingEpoch: number,
     stale: () => boolean,
-  ): Promise<
-    { pages: EventRecord[][]; before: number; more: boolean } | undefined
-  > {
+  ): Promise<{ pages: EventRecord[][]; before: number; more: boolean } | undefined> {
     const pages: EventRecord[][] = [];
     let before = from;
     let more = true;
     const take = (result: any) => {
-      const page = records(result?.events).filter(
-        (event) => event.seq < before,
-      );
+      const page = records(result?.events).filter((event) => event.seq < before);
       if (page.length > 0) {
         pages.push(page);
         before = page[0]!.seq;
@@ -22647,25 +18057,18 @@ export class AcpmuxDirectClient {
     // holds nothing older than `before`; that says nothing of what is left below, so it is
     // skipped, and the next round reads on from `before`. Only an empty read at `before` ends it.
     const takeSlot = (result: any) => {
-      if (records(result?.events).some((event) => event.seq < before))
-        take(result);
+      if (records(result?.events).some((event) => event.seq < before)) take(result);
     };
     // ends: the round's first slot is `before` itself, whose take moves `before` below it or ends `more`
     while (more && before > through && before > 1) {
       const slots: number[] = [];
       // Down to the first slot that starts at or below `through`: its page holds the records just
       // above the place, and usually the prompt of the turn the place is in.
-      for (
-        let top = before;
-        slots.length < WINDOW_PARALLEL_PAGES && top > 1;
-        top -= OLDER_PAGE_RECORDS
-      ) {
+      for (let top = before; slots.length < WINDOW_PARALLEL_PAGES && top > 1; top -= OLDER_PAGE_RECORDS) {
         slots.push(top);
         if (top <= through) break;
       }
-      const results = await Promise.all(
-        slots.map((top) => this.olderPage(sessionId, top, pagingEpoch)),
-      );
+      const results = await Promise.all(slots.map((top) => this.olderPage(sessionId, top, pagingEpoch)));
       if (stale()) return undefined;
       for (let slot = 0; slot < slots.length && more; slot++) {
         // The page above ended short of this slot (its byte cap): read the gap page by page.
@@ -22682,11 +18085,7 @@ export class AcpmuxDirectClient {
     return { pages, before, more };
   }
   private canPageOlder(epoch = this.olderPagingEpoch): boolean {
-    return (
-      !this.closed &&
-      epoch === this.olderPagingEpoch &&
-      this.socket?.readyState === WebSocket.OPEN
-    );
+    return !this.closed && epoch === this.olderPagingEpoch && this.socket?.readyState === WebSocket.OPEN;
   }
   private cancelOlderPaging(): void {
     this.olderPagingEpoch += 1;
@@ -22702,15 +18101,8 @@ export class AcpmuxDirectClient {
   /// Where the next older page of the chat's Claude Code transcript ends, once the log's own
   /// history is all held; undefined when there is none to read, or the daemon serves none.
   private nativeBefore(): number | undefined {
-    if (
-      !this.extensions.includes("_acpmux/native_history") ||
-      this.seqHistoryLeft()
-    )
-      return undefined;
-    const next =
-      this.nativeNext?.epoch === this.historyEpoch
-        ? this.nativeNext.before
-        : this.nativeSeed?.before;
+    if (!this.extensions.includes("_acpmux/native_history") || this.seqHistoryLeft()) return undefined;
+    const next = this.nativeNext?.epoch === this.historyEpoch ? this.nativeNext.before : this.nativeSeed?.before;
     return next !== undefined && next > 0 ? next : undefined;
   }
 
@@ -22721,29 +18113,17 @@ export class AcpmuxDirectClient {
     rising = false,
   ): Promise<void> {
     if (!this.canPageOlder(pagingEpoch)) return;
-    if (
-      this.selectedSessionId &&
-      !this.seqHistoryLeft() &&
-      this.nativeBefore() !== undefined
-    )
+    if (this.selectedSessionId && !this.seqHistoryLeft() && this.nativeBefore() !== undefined)
       return this.fetchNativeOlder();
-    if (
-      !this.selectedSessionId ||
-      !this.firstSeq ||
-      this.firstSeq <= 1 ||
-      this.historyExhausted
-    )
-      return;
+    if (!this.selectedSessionId || !this.firstSeq || this.firstSeq <= 1 || this.historyExhausted) return;
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
     const epoch = this.historyEpoch;
     // The prompt drawn first: the open turn's opener when the held events start mid-turn.
     const drawnFrom = this.turnOpener?.seq ?? this.firstSeq;
-    const opensOlderTurn = (event: EventRecord) =>
-      startsTurn(event) && event.seq < drawnFrom;
+    const opensOlderTurn = (event: EventRecord) => startsTurn(event) && event.seq < drawnFrom;
     // Keep the target's preceding turn, including when byte caps end a page at the target prompt.
-    const opensAbove = (event: EventRecord) =>
-      through !== undefined && startsTurn(event) && event.seq < through;
+    const opensAbove = (event: EventRecord) => through !== undefined && startsTurn(event) && event.seq < through;
     const stale = () =>
       !this.canPageOlder(pagingEpoch) ||
       generation !== this.selectionGeneration ||
@@ -22757,8 +18137,7 @@ export class AcpmuxDirectClient {
     const key = this.olderKey(sessionId, pagingEpoch);
     let carried = this.olderCarryFor(sessionId, pagingEpoch);
     // Set only by a bench (bench/transcript-scroll-up.bench.ts SPLIT=1): each page's reply and fold, timed.
-    const trace =
-      typeof window === "undefined" ? undefined : window.__cmuxOlderTrace;
+    const trace = typeof window === "undefined" ? undefined : window.__cmuxOlderTrace;
     const publish = (read: EventRecord[], pageMore: boolean) => {
       trace?.("fold", performance.now(), -1);
       publishPage(read, pageMore);
@@ -22772,31 +18151,21 @@ export class AcpmuxDirectClient {
       // the rest of a longer turn above it waits for the next ask (the user, 2026-11-03: a reply
       // starting mid-sentence under its prompt, and nothing above).
       const cutOpener =
-        this.turnOpener &&
-        this.firstSeq !== undefined &&
-        this.turnOpener.seq < this.firstSeq
+        this.turnOpener && this.firstSeq !== undefined && this.turnOpener.seq < this.firstSeq
           ? this.turnOpener.seq
           : undefined;
       let start = pageMore ? older.findIndex(opensOlderTurn) : -1;
-      if (start < 0 && pageMore && cutOpener !== undefined)
-        start = older.findIndex((event) => event.seq >= cutOpener);
+      if (start < 0 && pageMore && cutOpener !== undefined) start = older.findIndex((event) => event.seq >= cutOpener);
       const page = start > 0 ? older.slice(start) : older;
       if (page.length === 0) return;
       // The records left above the page were read: the next ask reads on past them, not again.
       if (start > 0)
-        this.olderCarry = {
-          key,
-          before: older[0]!.seq,
-          from: page[0]!.seq,
-          events: older.slice(0, start),
-        };
+        this.olderCarry = { key, before: older[0]!.seq, from: page[0]!.seq, events: older.slice(0, start) };
       // The held records start inside a turn, and this page brings that turn's start: refold it whole
       // once, so it draws as reading the whole record does. Pages inside the turn before it fold
       // incrementally (`foldOlder`), so a long turn costs one refold, not one per page.
       const completesCutTurn =
-        this.events.length > 0 &&
-        !startsTurn(this.events[0]!) &&
-        page.some((event) => startsTurn(event));
+        this.events.length > 0 && !startsTurn(this.events[0]!) && page.some((event) => startsTurn(event));
       this.events = prependOlderEventRecords(page, this.events);
       this.sawPrompts(page);
       // A page exposing a forced result can establish a fence at a prompt already drawn below it.
@@ -22825,13 +18194,7 @@ export class AcpmuxDirectClient {
     let foundThrough = through === undefined;
     // A rail jump far back reads the window down to its target at once (`readWindow`) and lands it.
     if (through !== undefined && through < before) {
-      const window = await this.readWindow(
-        sessionId,
-        before,
-        through,
-        pagingEpoch,
-        stale,
-      );
+      const window = await this.readWindow(sessionId, before, through, pagingEpoch, stale);
       if (!window || stale()) return;
       windowed = true;
       foundThrough = window.pages.some((page) => page.some(opensAbove));
@@ -22844,23 +18207,13 @@ export class AcpmuxDirectClient {
     // A page can draw nothing above the first row: a prompt queued with a big paste or image is a
     // page of its own, and every page of a long turn the open landed in is that turn's. Each ask
     // reads OLDER_PAGES_PER_ASK pages and moves `historyFrom`, which makes the transcript ask again.
-    for (
-      let pages = 0;
-      more && pages < OLDER_PAGES_PER_ASK && (!windowed || !foundThrough);
-      pages++
-    ) {
+    for (let pages = 0; more && pages < OLDER_PAGES_PER_ASK && (!windowed || !foundThrough); pages++) {
       if (!this.canPageOlder(pagingEpoch)) return;
-      const result = await this.olderPage(
-        sessionId,
-        before,
-        pagingEpoch,
-        !reading,
-      );
+      const result = await this.olderPage(sessionId, before, pagingEpoch, !reading);
       trace?.("reply", performance.now(), -1);
       if (stale()) return;
       const page = records(result?.events);
-      const pageMore =
-        result?.hasMore === true && page.length > 0 && page[0]!.seq < before;
+      const pageMore = result?.hasMore === true && page.length > 0 && page[0]!.seq < before;
       publish(page, pageMore);
       more = pageMore;
       if (page.length > 0) before = Math.min(before, page[0]!.seq);
@@ -22885,43 +18238,22 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     const epoch = this.historyEpoch;
     let before = this.nativeBefore();
-    let mark =
-      this.nativeNext?.epoch === epoch
-        ? this.nativeNext.mark
-        : this.nativeSeed?.mark;
+    let mark = this.nativeNext?.epoch === epoch ? this.nativeNext.mark : this.nativeSeed?.mark;
     // A kept tail cut inside a native turn holds that turn's end only (KEPT_EVENTS): the turn comes
     // again whole with its page, so the part held goes and the rows are drawn again.
-    const cut =
-      this.events[0] !== undefined &&
-      this.events[0].seq < 1 &&
-      this.events[0].kind !== "turn_started";
-    const whole = cut
-      ? this.events.find(
-          (event) => event.seq >= 1 || event.kind === "turn_started",
-        )
-      : this.events[0];
+    const cut = this.events[0] !== undefined && this.events[0].seq < 1 && this.events[0].kind !== "turn_started";
+    const whole = cut ? this.events.find((event) => event.seq >= 1 || event.kind === "turn_started") : this.events[0];
     const heldFrom = whole?.seq ?? Infinity;
     let older: EventRecord[] = [];
-    for (
-      let pages = 0;
-      before !== undefined && before > 0 && pages < NATIVE_PAGES_PER_ASK;
-      pages++
-    ) {
+    for (let pages = 0; before !== undefined && before > 0 && pages < NATIVE_PAGES_PER_ASK; pages++) {
       let result: any;
       try {
-        result = await this.request(
-          "_acpmux/native_history",
-          { sessionId, before, mark },
-          15_000,
-        );
+        result = await this.request("_acpmux/native_history", { sessionId, before, mark }, 15_000);
       } catch (error) {
         // An older daemon serves no pages, an older host relays none, a peer that serves none is
         // never asked, and a Web client may not read the transcript: the chat stops paging, as at
         // its first turn.
-        const { code, reason } = (error ?? {}) as {
-          code?: unknown;
-          reason?: unknown;
-        };
+        const { code, reason } = (error ?? {}) as { code?: unknown; reason?: unknown };
         const unserved =
           code === METHOD_NOT_FOUND ||
           code === "transport.method_refused" ||
@@ -22931,29 +18263,17 @@ export class AcpmuxDirectClient {
         if (!unserved) throw error;
         result = { events: [], before: 0 };
       }
-      if (
-        generation !== this.selectionGeneration ||
-        this.selectedSessionId !== sessionId
-      )
-        return;
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return;
       if (epoch !== this.historyEpoch) return;
       const page = records(result?.events).filter(
-        (event) =>
-          typeof event?.seq === "number" &&
-          event.seq < 1 &&
-          event.seq < heldFrom,
+        (event) => typeof event?.seq === "number" && event.seq < 1 && event.seq < heldFrom,
       );
       older = [...page, ...older];
       const next = Number(result?.before);
       // A cursor moves back, or the transcript is done; a chat resumed under a new agent session
       // goes on at the end of the transcript it continued (acpmux hub/native_history_chain.rs).
-      const olderTranscript =
-        result?.olderTranscript !== undefined &&
-        result?.olderTranscript !== null;
-      before =
-        Number.isFinite(next) && next > 0 && (next < before || olderTranscript)
-          ? next
-          : 0;
+      const olderTranscript = result?.olderTranscript !== undefined && result?.olderTranscript !== null;
+      before = Number.isFinite(next) && next > 0 && (next < before || olderTranscript) ? next : 0;
       mark = typeof result?.mark === "string" ? result.mark : undefined;
       if (older.some(startsTurn)) break;
     }
@@ -22984,12 +18304,7 @@ export class AcpmuxDirectClient {
         if (!row || split.kind !== "tool" || !item?.tool) continue;
         const { output: _held, earlierOutput: _cut, ...tool } = item.tool;
         const fill = `${id}\u0000earlier`;
-        this.rows.set(fill, {
-          ...row,
-          id: fill,
-          version: 1,
-          items: [{ ...item, tool }],
-        });
+        this.rows.set(fill, { ...row, id: fill, version: 1, items: [{ ...item, tool }] });
         fills.set(id, fill);
       }
     } finally {
@@ -23000,15 +18315,11 @@ export class AcpmuxDirectClient {
 
   /// Before each record of an older page folds (`foldOlder`): from a kept call's opening record on, its id names the
   /// page's row of it (`beginSplitFill`), whatever the page folded before (a prompt clears `toolRows`).
-  private routeSplitFills(
-    fills: ReadonlyMap<string, string>,
-    seq: number,
-  ): void {
+  private routeSplitFills(fills: ReadonlyMap<string, string>, seq: number): void {
     for (const [id, fill] of fills) {
       const split = this.splits.get(id);
       if (split?.kind !== "tool" || seq < split.aside[0]!.seq) continue;
-      if (this.toolRows.get(split.callId) !== fill)
-        this.toolRows.set(split.callId, fill);
+      if (this.toolRows.get(split.callId) !== fill) this.toolRows.set(split.callId, fill);
     }
   }
 
@@ -23031,15 +18342,11 @@ export class AcpmuxDirectClient {
         const row = held.get(id);
         if (split.kind === "tool") {
           const fill = fills.get(id);
-          const earlier =
-            fill === undefined
-              ? undefined
-              : this.rows.get(fill)?.items?.[0]?.tool?.output;
+          const earlier = fill === undefined ? undefined : this.rows.get(fill)?.items?.[0]?.tool?.output;
           if (fill !== undefined) {
             this.rows.delete(fill);
             this.toolRowScopes.delete(fill);
-            if (this.toolRows.get(split.callId) === fill)
-              this.toolRows.delete(split.callId);
+            if (this.toolRows.get(split.callId) === fill) this.toolRows.delete(split.callId);
           }
           const item = row?.items?.[0];
           const opened = page.has(split.aside[0]!.seq);
@@ -23048,11 +18355,8 @@ export class AcpmuxDirectClient {
             const output = `${earlier ?? ""}${item.tool.output ?? ""}`;
             this.rows.set(id, {
               ...row,
-              version:
-                Math.max(row.version, this.rows.get(id)?.version ?? 0) + 1,
-              items: [
-                { ...item, tool: { ...(opened ? whole : item.tool), output } },
-              ],
+              version: Math.max(row.version, this.rows.get(id)?.version ?? 0) + 1,
+              items: [{ ...item, tool: { ...(opened ? whole : item.tool), output } }],
             });
             if (opened) split.earlier = false;
           } else if (row && this.rows.get(id) !== row) this.rows.set(id, row);
@@ -23098,20 +18402,11 @@ export class AcpmuxDirectClient {
     }
   }
 
-  private joinStampedRows(
-    joins: ReadonlyMap<string, string>,
-    held: ReadonlyMap<string, AcpmuxRow>,
-  ): void {
+  private joinStampedRows(joins: ReadonlyMap<string, string>, held: ReadonlyMap<string, AcpmuxRow>): void {
     for (const [from, into] of joins) {
       const page = this.rows.get(from);
       const kept = this.rows.get(into);
-      if (
-        held.has(from) ||
-        !held.has(into) ||
-        page?.kind !== "assistant" ||
-        kept?.kind !== "assistant"
-      )
-        continue;
+      if (held.has(from) || !held.has(into) || page?.kind !== "assistant" || kept?.kind !== "assistant") continue;
       this.rows.set(into, {
         ...kept,
         version: kept.version + 1,
@@ -23258,23 +18553,12 @@ export class AcpmuxDirectClient {
     // remove the page's duplicate item, while retaining page-only calls in the incremental fold.
     // `toolRows` is keyed by call id and is intentionally reset at every prompt. Capture every
     // page row before restoring the live map; adapters may reuse an id in several turns.
-    const pageToolRows: {
-      callId: string;
-      rowId: string;
-      item: AcpmuxActivity;
-      scope?: string;
-    }[] = [];
+    const pageToolRows: { callId: string; rowId: string; item: AcpmuxActivity; scope?: string }[] = [];
     for (const rowId of new Set(pageMade)) {
       const row = this.rows.get(rowId);
       if (!row || held.has(rowId) || row.kind !== "activity") continue;
       for (const item of row.items ?? []) {
-        if (item.tool)
-          pageToolRows.push({
-            callId: item.tool.id,
-            rowId,
-            item,
-            scope: this.toolRowScopes.get(rowId),
-          });
+        if (item.tool) pageToolRows.push({ callId: item.tool.id, rowId, item, scope: this.toolRowScopes.get(rowId) });
       }
     }
     const pageMessageRows = new Map<string, string[]>();
@@ -23301,10 +18585,7 @@ export class AcpmuxDirectClient {
       this.rows
         .compactionRows()
         .filter(
-          (row) =>
-            !held.has(row.id) &&
-            (row.compaction?.state === "running" ||
-              row.compaction?.inferred === true),
+          (row) => !held.has(row.id) && (row.compaction?.state === "running" || row.compaction?.inferred === true),
         );
     let continued = false;
     for (const next of [...held.values()]
@@ -23316,17 +18597,8 @@ export class AcpmuxDirectClient {
         if (continued) continue;
         continued = true;
         const onTime = openRows()
-          .filter(
-            (row) =>
-              row.turnId === undefined ||
-              next.turnId === undefined ||
-              row.turnId === next.turnId,
-          )
-          .filter(
-            (row) =>
-              next.at - (this.compactionHeardAt.get(row.id) ?? -Infinity) <=
-              COMPACTION_REPEAT_WINDOW,
-          )
+          .filter((row) => row.turnId === undefined || next.turnId === undefined || row.turnId === next.turnId)
+          .filter((row) => next.at - (this.compactionHeardAt.get(row.id) ?? -Infinity) <= COMPACTION_REPEAT_WINDOW)
           .sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0));
         const [into, ...rest] = onTime;
         for (const row of rest) this.rows.delete(row.id);
@@ -23337,9 +18609,7 @@ export class AcpmuxDirectClient {
             ...into,
             version: Math.max(into.version, next.version) + 1,
             compaction:
-              next.compaction.state === "running"
-                ? stillRunning(into.compaction, next.compaction)
-                : next.compaction,
+              next.compaction.state === "running" ? stillRunning(into.compaction, next.compaction) : next.compaction,
           };
           const heard = live.compactionHeardAt.get(next.id);
           live.compactionHeardAt.delete(next.id);
@@ -23354,19 +18624,10 @@ export class AcpmuxDirectClient {
         continue;
       }
       const open = openRows()
-        .filter(
-          (row) =>
-            row.turnId === undefined ||
-            next.turnId === undefined ||
-            row.turnId === next.turnId,
-        )
+        .filter((row) => row.turnId === undefined || next.turnId === undefined || row.turnId === next.turnId)
         .sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0))[0];
       if (!open || !next.compaction) continue;
-      this.rows.set(open.id, {
-        ...open,
-        version: open.version + 1,
-        compaction: next.compaction,
-      });
+      this.rows.set(open.id, { ...open, version: open.version + 1, compaction: next.compaction });
       this.rows.mergeChanges(next.id, open.id, this.rows.orderOf(next.id));
       held.delete(next.id);
       this.rows.delete(next.id);
@@ -23383,14 +18644,7 @@ export class AcpmuxDirectClient {
     // A background shell the held events saw end while its call was not loaded ends on that call's
     // row now that this page brought it, and its own row goes.
     for (const row of held.values())
-      if (
-        row.backgroundTask &&
-        this.markBackgroundCall(
-          row.backgroundTask,
-          row.at,
-          this.rows.orderOf(row.id),
-        )
-      ) {
+      if (row.backgroundTask && this.markBackgroundCall(row.backgroundTask, row.at, this.rows.orderOf(row.id))) {
         held.delete(row.id);
         this.rows.delete(row.id);
       }
@@ -23403,8 +18657,7 @@ export class AcpmuxDirectClient {
     // History brings ended agents absent from the live fold; preserve their progress without
     // replacing newer live values. This reconciliation runs only when loading an older page.
     for (const agent of this.subagents.all()) {
-      if (!live.subagents.progressSource.has(agent.id))
-        live.subagents.progressSource.updateAgent(agent);
+      if (!live.subagents.progressSource.has(agent.id)) live.subagents.progressSource.updateAgent(agent);
     }
     Object.assign(this, live, {
       forkedAtSeq,
@@ -23416,12 +18669,8 @@ export class AcpmuxDirectClient {
     // fragment to the first held fragment), preserving deliberate cuts within either side.
     for (const [messageId, pageIds] of pageMessageRows) {
       const liveIds = live.messageRows.get(messageId) ?? [];
-      const pageId = [...pageIds]
-        .reverse()
-        .find((rowId) => this.rows.get(rowId)?.kind === "assistant");
-      const liveId = liveIds.find(
-        (rowId) => this.rows.get(rowId)?.kind === "assistant",
-      );
+      const pageId = [...pageIds].reverse().find((rowId) => this.rows.get(rowId)?.kind === "assistant");
+      const liveId = liveIds.find((rowId) => this.rows.get(rowId)?.kind === "assistant");
       if (!pageId || !liveId || pageId === liveId) continue;
       const pageRow = this.rows.get(pageId);
       const liveRow = this.rows.get(liveId);
@@ -23434,58 +18683,38 @@ export class AcpmuxDirectClient {
       this.rows.delete(pageId);
       this.messageRows.set(
         messageId,
-        (this.messageRows.get(messageId) ?? []).filter(
-          (rowId) => rowId !== pageId,
-        ),
+        (this.messageRows.get(messageId) ?? []).filter((rowId) => rowId !== pageId),
       );
     }
     // Index retained tools once. Paging must reconcile O(page tools) rows, never scan all retained
     // rows for every item (a 20k-row chat otherwise makes one page quadratic).
-    const heldTools = new Map<
-      string,
-      {
-        rowId: string;
-        tool: NonNullable<AcpmuxActivity["tool"]>;
-        scope?: string;
-      }[]
-    >();
+    const heldTools = new Map<string, { rowId: string; tool: NonNullable<AcpmuxActivity["tool"]>; scope?: string }[]>();
     for (const row of held.values())
       for (const entry of row.items ?? [])
         if (entry.tool) {
           const key = `${entry.tool.id}\u0000${this.toolRowScopes.get(row.id) ?? ""}`;
           const list = heldTools.get(key) ?? [];
-          list.push({
-            rowId: row.id,
-            tool: entry.tool,
-            scope: this.toolRowScopes.get(row.id),
-          });
+          list.push({ rowId: row.id, tool: entry.tool, scope: this.toolRowScopes.get(row.id) });
           heldTools.set(key, list);
         }
     for (const { callId, rowId, item, scope } of pageToolRows) {
       const liveRowId = live.toolRows.get(callId);
       const pageTool = item.tool;
       if (!pageTool) continue;
-      const compatible = (
-        left: typeof pageTool | undefined,
-        right: typeof pageTool | undefined,
-      ) =>
+      const compatible = (left: typeof pageTool | undefined, right: typeof pageTool | undefined) =>
         left?.title === right?.title ||
         left?.title === callId ||
         right?.title === callId ||
         (left?.command !== undefined && left.command === right?.command);
       const scopeMatches = (candidateScope: string | undefined) =>
-        scope === undefined ||
-        candidateScope === undefined ||
-        scope === candidateScope;
+        scope === undefined || candidateScope === undefined || scope === candidateScope;
       const candidates = [
         ...(liveRowId
           ? [
               {
                 rowId: liveRowId,
                 row: this.rows.get(liveRowId),
-                tool: this.rows
-                  .get(liveRowId)
-                  ?.items?.find((entry) => entry.tool?.id === callId)?.tool,
+                tool: this.rows.get(liveRowId)?.items?.find((entry) => entry.tool?.id === callId)?.tool,
                 scope: live.toolRowScopes.get(liveRowId),
               },
             ]
@@ -23511,12 +18740,7 @@ export class AcpmuxDirectClient {
           return true;
         })
         .find(
-          ({
-            rowId: candidateId,
-            row: candidateRow,
-            tool,
-            scope: candidateScope,
-          }) =>
+          ({ rowId: candidateId, row: candidateRow, tool, scope: candidateScope }) =>
             candidateId !== rowId &&
             candidateRow !== undefined &&
             tool !== undefined &&
@@ -23534,8 +18758,7 @@ export class AcpmuxDirectClient {
               ...pageRow,
               version: pageRow.version + 1,
               items: remaining,
-              toolCount: remaining.filter((entry) => entry.kind === "tool")
-                .length,
+              toolCount: remaining.filter((entry) => entry.kind === "tool").length,
             });
         }
         const retainedRow = this.rows.get(match.rowId);
@@ -23546,27 +18769,19 @@ export class AcpmuxDirectClient {
               ...entry,
               tool: {
                 ...withAwaitingCall(entry.tool, false),
-                title:
-                  entry.tool.title === callId
-                    ? pageTool.title
-                    : entry.tool.title,
+                title: entry.tool.title === callId ? pageTool.title : entry.tool.title,
                 kind: entry.tool.kind ?? pageTool.kind,
                 inputSummary: entry.tool.inputSummary ?? pageTool.inputSummary,
                 command: entry.tool.command ?? pageTool.command,
                 description: entry.tool.background
-                  ? (pageTool.description ??
-                    backgroundCallLabel(entry.tool, pageTool.command))
+                  ? (pageTool.description ?? backgroundCallLabel(entry.tool, pageTool.command))
                   : (entry.tool.description ?? pageTool.description),
                 locations: entry.tool.locations ?? pageTool.locations,
                 startedAt: entry.tool.startedAt ?? pageTool.startedAt,
               },
             };
           });
-          this.rows.set(match.rowId, {
-            ...retainedRow,
-            version: retainedRow.version + 1,
-            items: retainedItems,
-          });
+          this.rows.set(match.rowId, { ...retainedRow, version: retainedRow.version + 1, items: retainedItems });
         }
         this.toolRows.set(callId, match.rowId);
         continue;
@@ -23588,25 +18803,15 @@ export class AcpmuxDirectClient {
     // A held page can start at a prompt sent now whose cancel only this page holds: its row,
     // drawn before, goes on with that turn now, so the turn never reads as stopped.
     for (const event of this.events) {
-      const promptId =
-        event.kind === "user_message" ? event.msg?.promptId : undefined;
-      if (typeof promptId !== "string" || !this.continuations.has(promptId))
-        continue;
-      const row = this.rows.get(
-        this.promptRowKeys.get(promptId) ?? `user-${event.seq}`,
-      );
-      if (row && !row.continues)
-        this.rows.set(row.id, {
-          ...row,
-          continues: true,
-          version: row.version + 1,
-        });
+      const promptId = event.kind === "user_message" ? event.msg?.promptId : undefined;
+      if (typeof promptId !== "string" || !this.continuations.has(promptId)) continue;
+      const row = this.rows.get(this.promptRowKeys.get(promptId) ?? `user-${event.seq}`);
+      if (row && !row.continues) this.rows.set(row.id, { ...row, continues: true, version: row.version + 1 });
     }
   }
   /// The socket's own onclose ignores a socket close() already let go of, so settle requests here.
   close(): void {
-    if (this.promptStartTimer !== undefined)
-      clearTimeout(this.promptStartTimer);
+    if (this.promptStartTimer !== undefined) clearTimeout(this.promptStartTimer);
     this.promptStartTimer = undefined;
     this.raceListeners.clear();
     this.pendingPeerTrust = undefined;
@@ -23636,8 +18841,7 @@ export class AcpmuxDirectClient {
     for (const gone of this.resendWaits.keys()) gone();
     // A prompt's slow and failed deadlines (sendNow) would fire on a closed client: emit to a pane
     // that is gone and look for a stall on a socket that is closed.
-    for (const { timers } of this.deliveries.values())
-      timers.forEach(clearTimeout);
+    for (const { timers } of this.deliveries.values()) timers.forEach(clearTimeout);
     for (const { timer } of this.selfResends.values()) clearTimeout(timer);
     this.selfResends.clear();
     this.cancelOlderPaging();
@@ -23667,11 +18871,9 @@ export class AcpmuxDirectClient {
     this.stopOpenerSeen = false;
     this.stoppingEnded();
     this.stopPageListeners();
-    if (this.reconnectTimer !== undefined)
-      window.clearTimeout(this.reconnectTimer);
+    if (this.reconnectTimer !== undefined) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;
-    if (this.daemonLivenessTimer !== undefined)
-      clearTimeout(this.daemonLivenessTimer);
+    if (this.daemonLivenessTimer !== undefined) clearTimeout(this.daemonLivenessTimer);
     this.daemonLivenessTimer = undefined;
     this.permissions.disconnected();
     this.socket?.close();
@@ -23681,8 +18883,7 @@ export class AcpmuxDirectClient {
   private stopPageListeners(): void {
     this.stopWantAll?.();
     this.stopWantAll = undefined;
-    if (typeof document !== "undefined")
-      document.removeEventListener("visibilitychange", this.showChanged);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.showChanged);
     this.scrollHold?.();
     this.scrollHold = undefined;
     this.stopAttention?.();
@@ -23713,8 +18914,7 @@ export class AcpmuxDirectClient {
     this.waitingRequests = 0;
     this.daemonWaitingSince = undefined;
     this.daemonProbe = undefined;
-    if (this.daemonLivenessTimer !== undefined)
-      clearTimeout(this.daemonLivenessTimer);
+    if (this.daemonLivenessTimer !== undefined) clearTimeout(this.daemonLivenessTimer);
     this.daemonLivenessTimer = undefined;
     this.resetRequestCheck();
   }
@@ -23730,23 +18930,15 @@ export class AcpmuxDirectClient {
 const COMPUTER_USE_HELD = "computer_use_held";
 
 function staleContinuation(): Error & { code: string } {
-  return Object.assign(new Error(translate("error.notOpen")), {
-    code: "transport.continuation_changed",
-  });
+  return Object.assign(new Error(translate("error.notOpen")), { code: "transport.continuation_changed" });
 }
 
 const BOUND_SEND_TICKETS_KEPT = 16;
 
-const reservePromptGesture = (
-  promptId: string,
-  sessionId?: string,
-): Promise<string | undefined> => {
+const reservePromptGesture = (promptId: string, sessionId?: string): Promise<string | undefined> => {
   try {
     return postNative<{ ticket?: string }>("transport.gesture", {
-      intent: {
-        method: "session/prompt",
-        params: { promptId, ...(sessionId ? { sessionId } : {}) },
-      },
+      intent: { method: "session/prompt", params: { promptId, ...(sessionId ? { sessionId } : {}) } },
     }).then(
       (reply) => reply?.ticket,
       () => undefined,
@@ -23758,8 +18950,7 @@ const reservePromptGesture = (
   }
 };
 
-const gestureMeta = (ticket?: string) =>
-  ticket ? { _meta: { cmuxGesture: ticket } } : {};
+const gestureMeta = (ticket?: string) => (ticket ? { _meta: { cmuxGesture: ticket } } : {});
 
 /// Why acpmux says a harness will not start: its launcher check, else its failed model probe.
 /// A prompt acpmux refused because the session's folder has no Trust answer (`trust_gate.rs`).
@@ -23787,9 +18978,7 @@ function transcriptSeq(session: Session | undefined): number | undefined {
 }
 
 function pageShown(): boolean {
-  return (
-    typeof document === "undefined" || document.visibilityState !== "hidden"
-  );
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
 }
 
 /// Whether the reader sees the chat: the page shows and their hand was on it lately (attention.ts).
@@ -23800,17 +18989,9 @@ function readerHere(): boolean {
 
 /// Whether an event-stream record whose stream sent `prev` before it (acpmux `Conn::stream_prev`) finds records
 /// lost on the way: the page holds the chat through `lastSeq` (0: no page yet) and heard through `heard`.
-export function streamLost(
-  prev: unknown,
-  lastSeq: number,
-  heard: number,
-): prev is number {
+export function streamLost(prev: unknown, lastSeq: number, heard: number): prev is number {
   return (
-    typeof prev === "number" &&
-    Number.isSafeInteger(prev) &&
-    prev > 0 &&
-    lastSeq > 0 &&
-    prev > Math.max(lastSeq, heard)
+    typeof prev === "number" && Number.isSafeInteger(prev) && prev > 0 && lastSeq > 0 && prev > Math.max(lastSeq, heard)
   );
 }
 
@@ -23821,11 +19002,8 @@ export function streamLost(
 /// (acpmux server/view.rs), so the read gets every chunk back in order (`fetchMissedEvents` merges
 /// by seq, so records the page already has are not drawn twice).
 export function lagCursor(params: unknown, lastSeq: number): number {
-  const afterSeq = (params as { afterSeq?: unknown } | null | undefined)
-    ?.afterSeq;
-  return typeof afterSeq === "number" &&
-    Number.isFinite(afterSeq) &&
-    afterSeq >= 0
+  const afterSeq = (params as { afterSeq?: unknown } | null | undefined)?.afterSeq;
+  return typeof afterSeq === "number" && Number.isFinite(afterSeq) && afterSeq >= 0
     ? Math.min(lastSeq, afterSeq)
     : lastSeq;
 }
@@ -23842,17 +19020,10 @@ const notAllowlisted = new Set<string>();
 /// (AcpmuxPaneMethods.swift and cmux-agent-pane-policy policy.json): a bug, not a user error. Say
 /// so once per method in the console, so a missing entry never fails silently.
 function warnIfNotAllowlisted(method: string, error: unknown): void {
-  if (
-    !(error instanceof AcpmuxRpcError) ||
-    !refusedByHost(error) ||
-    error.code !== "transport.method_refused"
-  )
-    return;
+  if (!(error instanceof AcpmuxRpcError) || !refusedByHost(error) || error.code !== "transport.method_refused") return;
   if (notAllowlisted.has(method)) return;
   notAllowlisted.add(method);
-  console.warn(
-    `cmux: the host refused ${method}: it is not on the agent pane's relay allowlist`,
-  );
+  console.warn(`cmux: the host refused ${method}: it is not on the agent pane's relay allowlist`);
 }
 
 /// Whether `notification` is one the app's host made, not the daemon: its question key requests
@@ -23861,25 +19032,15 @@ function warnIfNotAllowlisted(method: string, error: unknown): void {
 function hostNotification(notification: Notification): boolean {
   const method = notification.method;
   if (typeof method !== "string" || method.startsWith("_cmux/")) return true;
-  return (
-    method === "_acpmux/lagged" &&
-    notification.params?.reason === "host_queue_full"
-  );
+  return method === "_acpmux/lagged" && notification.params?.reason === "host_queue_full";
 }
 
 /// The host's refusals of the liveness probe's method itself (`probeAnswered`): no daemon saw it.
-const probeRefusals = new Set([
-  "remote.unsupported",
-  "transport.method_refused",
-  "native.unsupported",
-]);
+const probeRefusals = new Set(["remote.unsupported", "transport.method_refused", "native.unsupported"]);
 
 /// Whether the pane's host refused to relay a request (`data.origin: "native"`): acpmux never saw it.
 function refusedByHost(error: AcpmuxRpcError): boolean {
-  const data =
-    error.data && typeof error.data === "object"
-      ? (error.data as Record<string, unknown>)
-      : undefined;
+  const data = error.data && typeof error.data === "object" ? (error.data as Record<string, unknown>) : undefined;
   return data?.origin === "native";
 }
 
@@ -23887,8 +19048,7 @@ function refusedByHost(error: AcpmuxRpcError): boolean {
 /// `<turn>.<boot>.<n>` (hub/stream.rs `reply_segment_for`), and a cut keeps the turn and boot and
 /// bumps `n`, while a new turn or a daemon restart changes the prefix.
 function renumberedSegment(previous: string, next: string): boolean {
-  const prefix = (segment: string) =>
-    segment.slice(0, Math.max(0, segment.lastIndexOf(".")));
+  const prefix = (segment: string) => segment.slice(0, Math.max(0, segment.lastIndexOf(".")));
   return prefix(previous) !== prefix(next);
 }
 
@@ -23897,8 +19057,5 @@ function renumberedSegment(previous: string, next: string): boolean {
 /// the line to the prompt before it timed such a turn from an earlier turn's start (Leo,
 /// 2026-11-25: "this is extremely strange").
 function opensTurn(row: AcpmuxRow): boolean {
-  return (
-    (row.kind === "user" && !continuesTurn(row)) ||
-    row.kind === "backgroundTurn"
-  );
+  return (row.kind === "user" && !continuesTurn(row)) || row.kind === "backgroundTurn";
 }
