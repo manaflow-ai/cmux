@@ -148,18 +148,13 @@ enum PersonalSidebar {
     /// `reconcileMembership` (cmuxterm-hq#40729).
     static func order(_ workspaces: [WorkspaceModel], ranks: [String: Int]) -> [WorkspaceModel] {
         guard !workspaces.isEmpty else { return [] }
-        var seen = Set<String>()
-        var rowed: [(rank: Int, workspace: WorkspaceModel)] = []
-        var rest: [WorkspaceModel] = []
+        var seen = Set<String>(), rowed: [(rank: Int, workspace: WorkspaceModel)] = [], rest: [WorkspaceModel] = []
         for workspace in workspaces {
             let key = rowKey(workspace)
+            // A second workspace with a placed key lists once, as before; unranked rows keep the daemon's order.
             if let rank = ranks[key] {
-                // A second workspace with a placed key lists once, as before.
                 if seen.insert(key).inserted { rowed.append((rank, workspace)) }
-            } else {
-                // Rows with no personal position retain the daemon's order.
-                rest.append(workspace)
-            }
+            } else { rest.append(workspace) }
         }
         rowed.sort { $0.rank < $1.rank } // one rank per key: no ties
         return rowed.map(\.workspace) + rest
