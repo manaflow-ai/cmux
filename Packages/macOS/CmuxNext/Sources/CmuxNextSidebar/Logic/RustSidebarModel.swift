@@ -62,10 +62,12 @@ nonisolated enum RustSidebarModel {
         return (Set(reply.selection.map { WorkspaceID($0) }), reply.active.map { WorkspaceID($0) }, reply.moved)
     }
 
-    static func listMachines(_ listed: [SidebarMachine], groupsByComputer: Bool, showsLocalMachine: Bool) -> Machines? {
-        let machines = listed.map {
-            Machine(id: $0.id.rawValue, kind: $0.kind.rawValue, holdsStatusLabel: $0.holdsStatusLabel,
-                    attention: Strings.attentionStatus($0.status) != nil)
+    /// `attention`: per listed machine, whether `Strings.attentionStatus` has a label for it (read on the main actor).
+    static func listMachines(_ listed: [SidebarMachine], attention: [Bool], groupsByComputer: Bool, showsLocalMachine: Bool)
+        -> Machines? {
+        let machines = zip(listed, attention).map { machine, attention in
+            Machine(id: machine.id.rawValue, kind: machine.kind.rawValue, holdsStatusLabel: machine.holdsStatusLabel,
+                    attention: attention)
         }
         return call(ListMachines(machines: machines, groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine),
                     as: Machines.self)

@@ -882,7 +882,8 @@ public final class SidebarModel {
         (o.showsColors, o.colorIndicator) = (showsColors, colorIndicator)
         o.flattensMachines = !groupsByComputer
         let listed = sections.compactMap(\.machine)
-        if let machines = RustSidebarModel.listMachines(listed, groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine) {
+        if let machines = RustSidebarModel.listMachines(listed, attention: listed.map { Strings.attentionStatus($0.status) != nil },
+                                                         groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine) {
             for at in machines.statusLabelsAt where listed.indices.contains(at) {
                 o.machineStatusLabels[listed[at].id] = Strings.attentionStatus(listed[at].status)
             }

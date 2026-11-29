@@ -5,7 +5,7 @@ import Testing
 
 /// Parity: the Swift `SidebarModel` rules as they were before they called Rust (copied below, test-only) against the
 /// `sidebar_model` op, on the same generated inputs. Any difference is a behavior change.
-@Suite struct SidebarModelRustParityTests {
+@MainActor @Suite struct SidebarModelRustParityTests {
     // MARK: The Swift rules as they were (SidebarModel.swift before step B)
 
     private func oldOrderedSelection(_ selection: Set<WorkspaceID>, listed: [WorkspaceID], drawn: [WorkspaceID]) -> [WorkspaceID] {
@@ -97,7 +97,8 @@ import Testing
             }
             let (groups, local) = (r.bool(), r.bool())
             let old = oldListMachines(listed, groupsByComputer: groups, showsLocalMachine: local)
-            guard let reply = RustSidebarModel.listMachines(listed, groupsByComputer: groups, showsLocalMachine: local) else {
+            guard let reply = RustSidebarModel.listMachines(listed, attention: listed.map { Strings.attentionStatus($0.status) != nil },
+                                                                groupsByComputer: groups, showsLocalMachine: local) else {
                 Issue.record("sidebar_model listMachines answered nothing"); continue
             }
             var labels: [MachineID: String] = [:], machines: [MachineID: SidebarMachine] = [:]
