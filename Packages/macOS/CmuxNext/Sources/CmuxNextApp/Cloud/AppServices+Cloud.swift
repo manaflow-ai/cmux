@@ -264,7 +264,7 @@ extension AppServices {
         let supportsLogin: @MainActor @Sendable () -> Bool = { daemon.liveIdentity?.supports(capability) == true }
         return SettingsCloudClaudeMachineLink(
             candidate: .init(record: session.machine, status: session.effectiveStatus,
-                             linked: daemon.liveIdentity != nil, supportsLogin: supportsLogin()),
+                             linked: daemon.isLive, supportsLogin: supportsLogin()),
             ownerLink: CloudMachineLinks(appLink: session.appLink).ownerLink,
             endpoint: AgentTabRemoteHost.endpoint(on: daemon), linkHeld: { session.linkHeld() }, supportsLogin: supportsLogin,
             connect: { [weak self] check in
