@@ -243,6 +243,43 @@ fn a_point_that_names_another_record_is_not_read() {
     assert!(hub.read_inbox_point(&s).is_none());
 }
 
+/// A daemon's hub (one in a runtime) reads a chat's inbox lazily, on its first reader, under the
+/// chat's `inbox_load` lock (`Session::inbox`). Its restore read the inbox again through
+/// `archive_aged_inbox` and waited on that lock forever: the daemon at start wedged every runtime
+/// worker behind the chat's inbox (cmux#64241; Leo, 2026-11-28: "anyways it mostly just doesnt
+/// load"). Hubs built outside a runtime restore inside the log load, so no test took this path.
+#[test]
+fn a_daemons_first_inbox_read_restores_it_and_returns() {
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let _inside = runtime.enter();
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    history(&hub, &s);
+    hub.save_meta(&s);
+    drop((hub, s));
+    // The restart: a runtime-backed hub, so the log load leaves the inbox to its first reader.
+    let (hub, s) = store.start();
+    assert!(s.hub_ref.get().is_some(), "a hub in a runtime reads inboxes lazily");
+    hub.load_session_log(&s);
+    let (done, read) = std::sync::mpsc::channel();
+    let reader = s.clone();
+    std::thread::spawn(move || {
+        let held = reader.inbox().items.len();
+        let _ = done.send(held);
+    });
+    let Ok(held) = read.recv_timeout(std::time::Duration::from_secs(30)) else {
+        // The wedge leaves blocking tasks waiting on the lock; dropping the runtime would wait for
+        // them, so the test would hang instead of failing.
+        std::mem::forget((hub, s, _inside));
+        std::mem::forget(runtime);
+        panic!("the first read of a chat's inbox returns (its restore re-read it under its lock)");
+    };
+    assert_eq!(held, KEEP, "the read sees the restored inbox");
+    assert!(s.inbox_loaded.load(Ordering::Acquire));
+    drop(hub);
+}
+
 /// cmux#65717: NIGHTLY 4614691423701 shipped a daemon whose first read of a chat's inbox after a
 /// start never returned. `Session::inbox` restores the inbox under `inbox_load` (a std mutex,
 /// not reentrant), and the restore aged the inbox through `session.inbox()` again, which waited
