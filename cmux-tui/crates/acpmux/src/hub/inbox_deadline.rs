@@ -62,11 +62,7 @@ pub(in crate::hub) fn review_after_restore(session: &Session) {
 pub(in crate::hub) fn grace_ms(session: &Session) -> u64 {
     let meta = session.meta();
     let folder_gone = !meta.cwd.as_os_str().is_empty() && !meta.cwd.exists();
-    if meta.status == SessionStatus::Closed || folder_gone {
-        0
-    } else {
-        EXPIRE_AFTER_MS
-    }
+    if meta.status == SessionStatus::Closed || folder_gone { 0 } else { EXPIRE_AFTER_MS }
 }
 
 /// The new messages of `items` that expire at `now`: past their deadline by `grace` ms
@@ -119,7 +115,15 @@ impl Hub {
         let meta = session.meta();
         let receiver = if meta.name.is_empty() { &session.id } else { &meta.name };
         let lapsed = super::super::cold_wake::coldness(&meta, now).is_some();
-        let due = |i: &Item| due_for(i, quiet(&session.id, &meta, lapsed, i));
+        // A program's FYI rides along with no wake deadline (`Item::rides_along`), and expires
+        // from its class's.
+        let due = |i: &Item| {
+            if i.rides_along() {
+                i.expiry_due()
+            } else {
+                due_for(i, quiet(&session.id, &meta, lapsed, i))
+            }
+        };
         let grace = grace_ms(session);
         let (expired, why) = {
             let mut inbox = session.inbox();
@@ -172,7 +176,7 @@ impl Hub {
         }
         tracing::warn!(session = %session.id, expired = expired.len(), why, "inbox messages expired past their deadline");
         for (from, items) in by_sender {
-            self.inbox_bounce(&from, &receiver, why, grace, &items);
+            self.inbox_bounce(&from, receiver, why, grace, &items);
         }
         expired.len()
     }
@@ -189,7 +193,7 @@ impl Hub {
         items: &[&Item],
     ) {
         let Some(sender) = self.session_get(from) else { return };
-        if sender.meta().status == SessionStatus::Closed {
+        if sender.read_meta(|m| m.status) == SessionStatus::Closed {
             return;
         }
         let late = if grace == 0 {
@@ -261,7 +265,7 @@ impl Hub {
             if self.shutting_down() {
                 break;
             }
-            if session.meta().status == SessionStatus::Closed {
+            if session.read_meta(|m| m.status) == SessionStatus::Closed {
                 continue;
             }
             self.inbox_review(&session);
