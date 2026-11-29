@@ -3,7 +3,8 @@
 
     cmux ios verify [--pr N] [--workers cmux22,cmux23] [--pair-e2e auto|always|never] [--no-merge-base] [--plan]
 
-1. Base first. When the PR's base has moved past the head, merge it (no conflicts) and push, so the verified head
+1. Base first. When the PR's base has moved past the head, merge it (no conflicts) through GitHub's update-branch
+   (`gh pr update-branch N --needs-newer-base cmux/ios-fast`; a pushed base-only merge is held), so the verified head
    holds the base: a merge-combination break (iOS regressions rows 4, 5, 7) fails here, not after landing.
    --no-merge-base skips it. A conflict stops with the files to resolve.
 2. Select. cmux-next-ios/FlowSuite/select_flows.py picks the flows the diff can affect (flows.json).
@@ -72,7 +73,7 @@ REEXEC_HEAD = "CMUX_IOS_VERIFY_MERGED_HEAD"
 # OF THEM"). It refused with "this checkout is at X, the PR head is Y" from any other worktree, and a --no-merge-base or
 # --plan run there read a head it had never fetched and ran the flows' scripts from the wrong tree. Now the head is
 # fetched (refs/pull/N/head) into a detached worktree this loop owns, under the checkout's git dir; the merge-base run
-# re-executes there (it merges and pushes from that tree), and the others run the flows' scripts there (--scripts-at).
+# re-executes there (it merges from that tree), and the others run the flows' scripts there (--scripts-at).
 # HEAD_TREE marks the re-executed run, so a tree that still is not at the head stops instead of looping.
 HEAD_TREE = "CMUX_IOS_VERIFY_HEAD_TREE"
 
@@ -605,7 +606,7 @@ def head_tree(view: dict) -> Path:
 
 
 def run_in_head_tree(view: dict, argv: list[str]) -> None:
-    """Re-execute the loop from a worktree at the PR's head, so it merges, pushes and verifies that head."""
+    """Re-execute the loop from a worktree at the PR's head, so it merges the base in and verifies that head."""
     if os.environ.get(HEAD_TREE):
         raise SystemExit(f"ios verify: the head worktree {REPO_ROOT} is not at {view['headRefOid'][:10]}")
     tree = head_tree(view)
@@ -619,8 +620,8 @@ def run_in_head_tree(view: dict, argv: list[str]) -> None:
 
 
 def merge_base_first(view: dict, argv: list[str] | None = None) -> tuple[str, bool]:
-    """Merge the moved base into the checked-out head and push; returns (head, merged). A checkout at another commit
-    re-executes the loop from a worktree at the head (run_in_head_tree)."""
+    """Merge the moved base into the checked-out head, then into the PR on GitHub (base_update); returns (head,
+    merged). A checkout at another commit re-executes the loop from a worktree at the head (run_in_head_tree)."""
     fetch_head(view)
     git("fetch", "-q", "origin", view["headRefName"], check=False)
     head = git("rev-parse", "HEAD")
@@ -635,8 +636,55 @@ def merge_base_first(view: dict, argv: list[str] | None = None) -> tuple[str, bo
         git("merge", "--abort", check=False)
         raise SystemExit(f"ios verify: merging {base} conflicts in:\n{files}\nresolve, push, rerun "
                          "(or --no-merge-base to verify the head as it is)")
-    git("push", "-q", "origin", f"HEAD:{view['headRefName']}")
-    return git("rev-parse", "HEAD"), True
+    new = base_update(view, head)
+    git("reset", "-q", "--keep", new)  # the local merge's tree, as GitHub made it: the head this run verifies
+    return new, True
+
+
+# The base merge goes up through GitHub's update-branch, not a push from here (web-react-checks-reds, 2026-11-29, on
+# cmux#66243). The wt-push hook holds a push that adds only a clean base merge ("all this push adds ... is 1 clean
+# merge(s) of feat-cmux-next ... keep the merge local"), so the default run stopped with exit 1, and the way around it,
+# --no-merge-base, refuses with STALE_TOOLING_EXIT once the base has changed ios_verify.py: neither form could run. The
+# hook names the base merge a check may ask for: `gh pr update-branch N --needs-newer-base CHECK`, pinned to the head.
+# The local merge still runs first, so a conflict stops with its files and the merged loop is on disk for reexec; then
+# GitHub merges the base and this checkout moves to the head it made. Detector: tests/test_ci_ios_verify_base_update.py
+BASE_UPDATE_NEED = "cmux/ios-fast"
+BASE_UPDATE_WAIT_S = 180
+
+
+def run_gh(*args: str) -> tuple[int, str]:
+    p = subprocess.run(["gh", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def base_update(view: dict, head: str) -> str:
+    """Merge the base into the PR on GitHub, pinned to HEAD, and return the head it makes. A gh without lane-gh's
+    flags (GitHub's own, no gh-quota shim in front) gets the REST update-branch with expected_head_sha."""
+    repo = view["url"].split("github.com/")[1].rsplit("/pull/", 1)[0]
+    number = str(view["number"])
+    code, out = run_gh("pr", "update-branch", number, "-R", repo, "--needs-newer-base", BASE_UPDATE_NEED,
+                       "--match-head-commit", head)
+    if code and "unknown flag" in out:
+        code, out = run_gh("api", "-X", "PUT", f"repos/{repo}/pulls/{number}/update-branch",
+                           "-f", f"expected_head_sha={head}")
+    if code:
+        git("reset", "-q", "--keep", head, check=False)  # drop the local merge: none of it went up
+        raise SystemExit(f"ios verify: the base merge was refused ({' '.join(out.split())[-400:]}); nothing ran and "
+                         "nothing was posted. Merge the base into the PR another way, or run with --no-merge-base "
+                         "--stale-tooling-ok to verify the head as it is")
+    deadline = time.monotonic() + BASE_UPDATE_WAIT_S
+    while (new := pr_view(number, repo)["headRefOid"]) == head:
+        if time.monotonic() > deadline:
+            raise SystemExit(f"ios verify: GitHub took the base merge but #{number}'s head is still {head[:10]} after "
+                             f"{BASE_UPDATE_WAIT_S} s; rerun once it moves")
+        time.sleep(5)
+    git("fetch", "-q", "origin", f"refs/pull/{number}/head", check=False)
+    if not git("cat-file", "-t", f"{new}^{{commit}}", check=False):
+        git("fetch", "-q", "origin", new)
+    if subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", head, new]).returncode:
+        raise SystemExit(f"ios verify: #{number}'s head moved to {new[:10]}, which does not hold {head[:10]}; "
+                         "someone pushed meanwhile, rerun")
+    return new
 
 
 def pushed_at(repo: str, sha: str) -> str:
