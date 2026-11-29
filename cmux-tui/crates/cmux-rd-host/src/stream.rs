@@ -139,6 +139,9 @@ pub struct MediaSession {
     /// The cursor as metadata, when the viewer draws it (cap `cursor`) and the desktop
     /// reports it: the pictures leave it out.
     cursor: Option<CursorChannel>,
+    /// A Mac viewer's Command as Control (cap `keys.mac`, Linux hosts; `mac_keys`).
+    #[cfg(target_os = "linux")]
+    mac_keys: Option<crate::mac_keys::MacKeys>,
     /// Clipboard text both ways (cap `clipboard.text`), only while the viewer holds control.
     clipboard: Option<crate::clipboard::ClipboardChannel>,
     /// Spreads each frame's datagrams over part of its frame interval (`None` with
@@ -598,6 +601,11 @@ impl MediaSession {
             settle_ns: cfg.settle_us * 1000,
             timing: Timing::from_env(),
             cursor: wants_cursor(negotiated_caps).then(CursorChannel::new),
+            #[cfg(target_os = "linux")]
+            mac_keys: negotiated_caps
+                .iter()
+                .any(|c| c == cmux_rd_core::service::caps::KEYS_MAC)
+                .then(Default::default),
             clipboard: crate::clipboard::open(negotiated_caps, &cfg.display, now_us()),
             pacer,
             frame_interval_us: 1_000_000 / u64::from(cfg.max_fps.max(1)),
@@ -1160,6 +1168,21 @@ impl MediaSession {
             return;
         }
         trace(&format!("inject {event:?}"));
+        #[cfg(target_os = "linux")]
+        if let (cmux_rd_proto::InputEvent::Key { usage, down }, Some(keys)) =
+            (event, self.mac_keys.as_mut())
+        {
+            for (usage, down) in keys.map(*usage, *down) {
+                if let Err(e) = self.desktop.inject(&cmux_rd_proto::InputEvent::Key { usage, down })
+                {
+                    eprintln!("inject failed: {e}");
+                }
+            }
+            if let Some(timing) = self.timing.as_mut() {
+                timing.injected(now_us());
+            }
+            return;
+        }
         if let Err(e) = self.desktop.inject(event) {
             eprintln!("inject failed: {e}");
         }

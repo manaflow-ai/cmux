@@ -168,6 +168,8 @@ pub struct Injector {
     last_input: Option<Instant>,
     /// Where the person's pointer was last sent, restored when the master is made again.
     last_pointer: Option<(i32, i32)>,
+    /// Trackpad and wheel scroll as whole wheel clicks, the remainder carried.
+    wheel: crate::scroll_steps::WheelSteps,
     hold: HoldGuard,
     /// The core keyboard's focus at the person's last key press: a key follows the core
     /// focus only once it moved (see [`Injector::follow_core_focus`]).
@@ -231,6 +233,7 @@ impl Injector {
             hold: HoldGuard::default(),
             core_focus_seen: None,
             text_keys: TextKeys::default(),
+            wheel: Default::default(),
             unsupported: 0,
         })
     }
@@ -671,12 +674,14 @@ impl Injector {
                 }
                 always = true;
             }
-            InputEvent::Scroll { dx, dy, .. } => {
-                // X scrolls in wheel clicks: buttons 4/5 vertical, 6/7 horizontal, one per 100 units.
-                for (amount, neg, pos) in [(*dy, 4u8, 5u8), (*dx, 6u8, 7u8)] {
-                    let clicks = (amount.unsigned_abs() / 100).min(20);
-                    let button = if amount < 0 { neg } else { pos };
-                    for _ in 0..clicks {
+            InputEvent::Scroll { dx, dy, precise } => {
+                // X scrolls in wheel clicks: buttons 4/5 vertical, 6/7 horizontal
+                // (`scroll_steps`: a trackpad's points carried into clicks, AppKit's sign
+                // turned into X's).
+                let (sx, sy) = self.wheel.add(*dx, *dy, *precise);
+                for (steps, neg, pos) in [(sy, 4u8, 5u8), (sx, 6u8, 7u8)] {
+                    let button = if steps < 0 { neg } else { pos };
+                    for _ in 0..steps.unsigned_abs() {
                         self.fake(BUTTON_PRESS_EVENT, button, 0, 0)?;
                         self.fake(BUTTON_RELEASE_EVENT, button, 0, 0)?;
                     }

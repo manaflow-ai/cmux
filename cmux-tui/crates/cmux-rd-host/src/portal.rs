@@ -513,8 +513,12 @@ fn evdev_button(button: u8) -> Option<i32> {
 
 /// The Notify calls of one viewer event. `scale` maps the stream's pixels to the logical
 /// pixels pointer motion takes (a scaled HiDPI monitor streams more pixels than its logical
-/// size). Scroll uses wheel steps, one per 100 units, as the X11 path does.
-pub fn input_calls(event: &InputEvent, scale: (f64, f64)) -> Vec<InputCall> {
+/// size). Scroll uses wheel steps from `wheel` (`scroll_steps`), as the X11 path does.
+pub fn input_calls(
+    event: &InputEvent,
+    scale: (f64, f64),
+    wheel: &mut crate::scroll_steps::WheelSteps,
+) -> Vec<InputCall> {
     match event {
         InputEvent::Key { usage, down } => crate::keymap::hid_to_evdev(*usage)
             .map(|code| InputCall::Key { code: code.into(), down: *down })
@@ -527,13 +531,14 @@ pub fn input_calls(event: &InputEvent, scale: (f64, f64)) -> Vec<InputCall> {
             .map(|code| InputCall::Button { code, down: *down })
             .into_iter()
             .collect(),
-        InputEvent::Scroll { dx, dy, .. } => [(AXIS_VERTICAL, *dy), (AXIS_HORIZONTAL, *dx)]
-            .into_iter()
-            .filter_map(|(axis, amount)| {
-                let steps = (amount / 100).clamp(-20, 20);
-                (steps != 0).then_some(InputCall::Axis { axis, steps })
-            })
-            .collect(),
+        InputEvent::Scroll { dx, dy, precise } => {
+            let (sx, sy) = wheel.add(*dx, *dy, *precise);
+            [(AXIS_VERTICAL, sy), (AXIS_HORIZONTAL, sx)]
+                .into_iter()
+                .filter(|&(_, steps)| steps != 0)
+                .map(|(axis, steps)| InputCall::Axis { axis, steps })
+                .collect()
+        }
         // Desktop sessions do not offer the input.service cap.
         InputEvent::Text(_) | InputEvent::Service { .. } => Vec::new(),
     }
@@ -1003,6 +1008,7 @@ pub struct PortalDesktop {
     damage: Vec<DamageEvent>,
     warned_input: bool,
     scale: (f64, f64),
+    wheel: crate::scroll_steps::WheelSteps,
     /// Keys and buttons the viewer holds (evdev codes), released when control ends.
     keys: std::collections::BTreeSet<i32>,
     buttons: std::collections::BTreeSet<i32>,
@@ -1052,6 +1058,7 @@ pub fn open_desktop(
         cap,
         damage: Vec::new(),
         warned_input: false,
+        wheel: Default::default(),
         scale,
         keys: Default::default(),
         buttons: Default::default(),
@@ -1091,7 +1098,7 @@ impl crate::desktop::Desktop for PortalDesktop {
             }
             return Ok(());
         }
-        for call in input_calls(event, self.scale) {
+        for call in input_calls(event, self.scale, &mut self.wheel) {
             self.cap.notify(&call)?;
             match call {
                 InputCall::Key { code, down: true } => drop(self.keys.insert(code)),
