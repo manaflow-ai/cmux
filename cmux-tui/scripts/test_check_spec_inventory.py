@@ -935,6 +935,26 @@ fn send(activity: Value) -> Value {
                 where = CHECKER.modules_that_build_events({"thing-changed", "gone-event"})
             self.assertEqual(where, {"thing-changed": ["crates/cmux-tui-core/src/moved/worker.rs"]})
 
+    def test_a_tolerant_readers_unknown_variant_is_not_a_wire_name(self) -> None:
+        # cmux#67458 gave ProviderEvent a unit `Unknown` (a newer provider's event this
+        # client skips); the inventory then said "machine-provider event drift, missing
+        # from inventory: unknown" and refused every feat-cmux-next push. A variant with a
+        # payload named Unknown is still a wire name.
+        source = """\
+pub enum ProviderEvent {
+    SnapshotChanged(SnapshotChangedEvent),
+    Notice(ProviderNotice),
+    /// An event a newer provider sends that this client doesn't know.
+    Unknown,
+}
+pub enum Kind {
+    Known,
+    Unknown(String),
+}
+"""
+        self.assertEqual(CHECKER.wire_enum_variants(source, "ProviderEvent"), {"SnapshotChanged", "Notice"})
+        self.assertEqual(CHECKER.wire_enum_variants(source, "Kind"), {"Known", "Unknown"})
+
     def test_event_discovery_ignores_event_shaped_comments(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
