@@ -292,6 +292,8 @@ fn harness_catalog_json(curated: &CatalogHarness) -> Value {
 impl Hub {
     /// Every configured harness with the models known for it, and the catalog in use.
     pub async fn models_catalog(&self) -> Value {
+        // Someone reads the lists: kept lists' deferred probes may start (`wait_kept_list_probe`).
+        self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let efforts = self.known_efforts.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let refused = self.refused_models.lock().unwrap_or_else(PoisonError::into_inner).clone();

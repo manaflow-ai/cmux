@@ -123,6 +123,7 @@ jobs:
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -239,6 +240,7 @@ jobs:
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -482,6 +484,7 @@ jobs:
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -823,7 +826,7 @@ jobs:
           name: gallery-reds-${{ matrix.shard }}
           path: ${{ runner.temp }}/reds
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
 
       - name: Fail past the case budget
         if: ${{ !cancelled() && steps.cap.outcome == 'failure' }}

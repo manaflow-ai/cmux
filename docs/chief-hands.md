@@ -37,7 +37,7 @@ curl -fsSL https://<api>/hand/install.sh | sh -s -- --pair <code> [--profile mac
 
 ## Sandboxes and providers
 
-`hand-providers.ts` defines the provider interface: create, exec, pause, remove and list. Freestyle is the first implementation, with the hands-only key `HAND_FREESTYLE_API_KEY` and the image `cmuxnp-<env>-hand-vN` baked by `backend/apps/api/scripts/bake-hand-sandbox.ts`. E2B, Daytona, Modal, Blaxel, a Docker host, a Kubernetes pod and an SSH host are stubs that answer "no key configured". The bring-your-own path works on any machine: run the install line there with a `sandbox` code.
+`hand-providers.ts` defines the provider interface: create, exec, pause, remove and list. Freestyle is the first implementation, with the hands-only key `HAND_FREESTYLE_API_KEY` and the image `cmuxnp-<env>-hand-vN` baked by `backend/apps/api/scripts/bake-hand-sandbox.ts`. E2B (`HAND_E2B_API_KEY`, template `HAND_E2B_TEMPLATE`, default `base`) and Daytona (`HAND_DAYTONA_API_KEY`, optional `HAND_DAYTONA_SNAPSHOT`) are written too; neither key is set on a deployment yet. Modal, Blaxel, a Docker host, a Kubernetes pod and an SSH host are stubs that answer "no key configured". The bring-your-own path works on any machine: run the install line there with a `sandbox` code.
 
 Hand sandboxes are separate from the cmux Cloud VM product. Cloud VMs run on Freestyle only, with no fallback provider. A hand sandbox runs on a provider that the person chooses.
 
