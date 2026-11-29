@@ -26,11 +26,51 @@ let serial = 0;
 /// event wrote), so `keptPrefix` answers without walking the chat. A tool call arriving in a chat
 /// of 35,000 rows walked them once per pass that asked (bench/transcript-replay.bench.ts, god log).
 /// `count` may be less than the true prefix, never more.
-export function noteKeptPrefix(rows: readonly unknown[], previous: readonly unknown[], count: number): void {
+/// `chain`: `rows` and `previous` are one maker's snapshots of the same list (direct.ts
+/// `OrderedRows.sorted`), so notes several apart compose (`chained`); a pass's items noted against
+/// another list's rows do not.
+export function noteKeptPrefix(
+  rows: readonly unknown[],
+  previous: readonly unknown[],
+  count: number,
+  chain = false,
+): void {
   if (rows === previous) return;
   let from = serials.get(previous);
   if (from === undefined) serials.set(previous, (from = serial += 1));
-  told.set(rows, { from, count: Math.max(0, Math.min(count, rows.length, previous.length)) });
+  const said = { from, count: Math.max(0, Math.min(count, rows.length, previous.length)) };
+  told.set(rows, said);
+  if (!chain) return;
+  let own = serials.get(rows);
+  if (own === undefined) serials.set(rows, (own = serial += 1));
+  hops.delete(own);
+  hops.set(own, said);
+  if (hops.size > CHAIN_KEPT) hops.delete(hops.keys().next().value!);
+}
+
+/// What each noted array's maker said, by the array's number, for the newest CHAIN_KEPT arrays: so
+/// `keptPrefix` can answer for two snapshots a few apart (the pane's drawn rows and the client's
+/// newest, while streamed tokens skip the pane: streamingRow.ts) by the notes between them, the
+/// least count along the way, not by walking the chat. Numbers only: no row or array is held.
+const hops = new Map<number, { from: number; count: number }>();
+const CHAIN_KEPT = 256;
+/// The most notes `keptPrefix` follows back from `rows` to `previous`.
+const CHAIN_HOPS = 64;
+
+/// The kept prefix the notes say from `previous` to `rows` along the chain between them, or -1.
+function chained(previous: readonly unknown[], rows: readonly unknown[]): number {
+  const own = serials.get(rows);
+  let at = own === undefined ? undefined : hops.get(own);
+  const target = serials.get(previous);
+  if (!at || at !== told.get(rows) || target === undefined) return -1;
+  let count = at.count;
+  for (let hop = 0; at.from !== target; hop += 1) {
+    if (hop >= CHAIN_HOPS) return -1;
+    at = hops.get(at.from);
+    if (!at) return -1;
+    count = Math.min(count, at.count);
+  }
+  return Math.min(count, rows.length, previous.length);
 }
 
 /// The rows `keptPrefix` has walked since the page loaded: a test reads it to see that an update's
@@ -47,6 +87,8 @@ export function keptPrefix(previous: readonly unknown[], rows: readonly unknown[
   if (previous === rows) return rows.length;
   const said = told.get(rows);
   if (said && serials.get(previous) === said.from) return said.count;
+  const noted = chained(previous, rows);
+  if (noted >= 0) return noted;
   const lengths = previous.length * 2 ** 26 + rows.length;
   let after = kept.get(rows);
   const known = after?.get(previous);

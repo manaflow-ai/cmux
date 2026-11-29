@@ -40,6 +40,9 @@ fn a_plain_cloud_start_is_the_hybrid_ones_and_every_cloud_only_option_is_not() {
         &["--timings"],
         &["--attach", "f.txt"],
         &["--allow-large"],
+        &["--account", "team:t1"],
+        &["--make-room"],
+        &["--no-focus"],
     ] {
         let mut list = vec!["--on", "vm:new"];
         list.extend_from_slice(extra);

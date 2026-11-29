@@ -108,11 +108,16 @@ pub(super) fn describe(fallback: String, reason: Option<&str>) -> String {
 
 /// Drain for the lifetime of the SSH tunnel, retaining at most 8 KiB. Drop aborts the
 /// reader on cancellation/replacement; finishing after a failed attempt has a short budget.
-pub(super) struct Capture(tokio::task::JoinHandle<Option<&'static str>>);
+pub(super) enum Capture {
+    /// The failure class in an ssh process's stderr.
+    Stderr(tokio::task::JoinHandle<Option<&'static str>>),
+    /// One the stream sets as it reads (a master channel's first byte, `peer_ssh_channel.rs`).
+    Set(tokio::sync::watch::Receiver<Option<Option<&'static str>>>),
+}
 
 impl Capture {
     pub(super) fn start(stderr: Option<tokio::process::ChildStderr>) -> Self {
-        Self(tokio::spawn(async move {
+        Self::Stderr(tokio::spawn(async move {
             let mut stderr = stderr?;
             let mut saved = Vec::with_capacity(LIMIT);
             let mut chunk = [0u8; 1024];
@@ -128,17 +133,24 @@ impl Capture {
     }
 
     pub(super) async fn finish(mut self) -> Option<&'static str> {
-        tokio::time::timeout(Duration::from_millis(250), &mut self.0)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .flatten()
+        let within = Duration::from_millis(250);
+        match &mut self {
+            Self::Stderr(task) => {
+                tokio::time::timeout(within, task).await.ok().and_then(Result::ok).flatten()
+            }
+            Self::Set(set) => {
+                let set = tokio::time::timeout(within, set.wait_for(Option::is_some)).await;
+                set.ok().and_then(Result::ok).and_then(|s| (*s).flatten())
+            }
+        }
     }
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        self.0.abort();
+        if let Self::Stderr(task) = self {
+            task.abort();
+        }
     }
 }
 
