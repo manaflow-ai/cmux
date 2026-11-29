@@ -68,6 +68,10 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
                                           scan: (() -> Void)? = nil) -> (XCUIElement, CGFloat)? {
         let barBottom = app.navigationBars["Feed"].frame.maxY
         let tabBarTop = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : list.frame.maxY
+        // The floating New Task button sits at the bottom trailing corner, above the tab bar: the list's
+        // usable bottom is its top (as #66553 has it), so a Show more under it is never the one tapped.
+        let newTask = app.buttons["workspaces.newTask"].firstMatch
+        let listBottom = newTask.exists ? min(tabBarTop, newTask.frame.minY) : tabBarTop
         let under: CGFloat = 30
         // One snapshot of the table per look (frames for every cell in one query).
         func pick() -> (id: String, top: CGFloat)? {
@@ -80,7 +84,7 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
                 }
                 guard let more = find(cell) else { continue }
                 let top = cell.frame.minY
-                if top > barBottom + 20, top - under + (more.frame.maxY - top) < tabBarTop - 40 { return (cell.identifier, top) }
+                if top > barBottom + 20, top - under + (more.frame.maxY - top) < listBottom - 40 { return (cell.identifier, top) }
             }
             return nil
         }
