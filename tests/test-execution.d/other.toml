@@ -588,6 +588,11 @@ lane = "manual"
 reason = "Run by the lane that changes scripts/live-code/lib/two-pass.sh (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_code_two_pass.py; needs only python3 and bash."
 
 [[test]]
+path = "tests/test_live_code_why_unexported.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_live_code_why_unexported.py"
+
+[[test]]
 path = "tests/test_live_frames.py"
 lane = "manual"
 reason = "Run by the lane that changes scripts/cmux-next/live_frames.py or a live loop that calls it (rust-live.py, chromium-live.py, live-code/live-mode.py): python3 tests/test_live_frames.py; under 1 s, no build, no app."
@@ -910,6 +915,10 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks that a Python script's line right before it stops a process never skips the kill on a closed stdout (BrokenPipeError): behaviour rows on three cmux-next cleanups and an AST scan of scripts/; run python3 -I tests/test_python_guard_logs_survive_closed_pipe.py yourself after adding or changing a script that prints right before it stops a process (about 20 s; python3 and ps)."
 
 [[test]]
+path = "tests/test_python_tests_reading_changes.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_r2_cache_prune.py"
 lane = "linux-guard"
 
@@ -923,6 +932,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_r2_upload_requests.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ratelimit_waits_honor_deadline.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1430,8 +1443,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_zsh_git_head_watch_no_fork.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_python_tests_reading_changes.py"
 lane = "linux-guard"
