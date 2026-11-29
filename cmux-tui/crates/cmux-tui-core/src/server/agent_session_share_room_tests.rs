@@ -697,7 +697,7 @@ fn a_create_without_sign_in_or_that_the_room_refuses_opens_nothing() {
 }
 
 fn shares_of(mux: &Mux) -> &LinkShares {
-    &mux.control_clients.agent_sessions.link_shares
+    &mux.control_clients().agent_sessions.link_shares
 }
 
 #[test]
@@ -1276,7 +1276,7 @@ fn closing_the_chat_closes_its_share_its_guests_and_its_room() {
     let (_, bearer, _) = room.request("DELETE");
     assert_eq!(bearer, "host-token-1");
     let deadline = Instant::now() + WAIT;
-    while !mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().is_empty() {
+    while !mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().is_empty() {
         assert!(Instant::now() < deadline, "the guest's connection is closed");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -1815,7 +1815,7 @@ fn a_guest_relay_frame_of_an_unknown_type_reaches_nothing() {
     while let Some(sent) = fake.next_frame(Duration::from_millis(300)) {
         assert_eq!(sent["method"], "_acpmux/typing", "{sent}");
     }
-    assert!(!mux.control_clients.agent_sessions.sides.contains("acp_side_1"));
+    assert!(!mux.control_clients().agent_sessions.sides.contains("acp_side_1"));
     // The relay still serves what it knows.
     room.send(json!({"v": 1, "t": "guest_prompt", "guest_id": ann, "client_id": "c1",
         "text": "hello"}));
