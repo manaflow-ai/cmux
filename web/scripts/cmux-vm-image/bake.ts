@@ -1432,34 +1432,51 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
   await L.step(vm, "inventory-tmp-clean", `rm -rf ${out} ${out}-syft`);
 }
 
-/** Every step of a full bake, from the provider base to the finalized tree (before the snapshot). */
+/**
+ * The phases of baseSteps, in order. A full bake runs all of them. A layered bake's system layer stops after
+ * configureRoles: the agents layer runs agent-tools and machine-health after it and the app layer runs the chief
+ * host, host config, daemon, model plane and finalize (overlaySteps), so a system snapshot is never a finished image.
+ * It once ran the whole recipe, and the agents layer's agent-tools-link then failed on that snapshot, whose desktop
+ * and daemon units were already running (rolls 46226656246, 46237335587, 46239711674, 46244589136).
+ */
+export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
+  const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
+  if (options.layered) return head;
+  return [...head, ...(options.agentTools ? ["installAgentTools"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
+}
+
+/** The system layer of a layered bake, or every step of a full bake, from the provider base (before the snapshot). */
 async function baseSteps(ctx: Ctx): Promise<void> {
-  const { options, L, result } = ctx;
-  await checkBase(ctx);
-  result.dfStart = (await L.step(ctx.vm, "df-start", "df -B1 --output=used / | tail -1")).trim();
-  await L.step(ctx.vm, "snapshot-clock", devboxSnapshotClockCommand);
-  await L.step(ctx.vm, "identity", devboxIdentityInstallCommand());
-  await L.step(ctx.vm, "work-user", devboxWorkUserSetupCommand());
-  result.npmStrip = await L.step(ctx.vm, "npm-strip", npmStripCommand(ctx.lock));
-  await installApt(ctx);
-  await installStore(ctx);
-  await wireCmuxTui(ctx);
-  await configureSystem(ctx);
-  await installMetadataGuard(ctx);
-  await configureSshd(ctx);
-  if (options.teamVm) ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim();
-  await configureRoles(ctx);
-  if (options.agentTools) await installAgentTools(ctx);
-  // A layered bake fills it in the agents layer (overlaySteps), not twice.
-  if (!options.layered) await installGraduated(ctx);
-  if (!options.layered) await prefillDepCaches(ctx);
-  if (options.devTree) await installDevTree(ctx);
-  await installMachineHealth(ctx);
-  await installChiefHost(ctx);
-  await installHostConfig(ctx);
-  await startDaemon(ctx);
-  await writeModelPlane(ctx);
-  await finalizeAndCollect(ctx);
+  const { options, L } = ctx;
+  const run: Record<string, () => Promise<unknown>> = {
+    checkBase: async () => {
+      await checkBase(ctx);
+      ctx.result.dfStart = (await L.step(ctx.vm, "df-start", "df -B1 --output=used / | tail -1")).trim();
+      await L.step(ctx.vm, "snapshot-clock", devboxSnapshotClockCommand);
+      await L.step(ctx.vm, "identity", devboxIdentityInstallCommand());
+      await L.step(ctx.vm, "work-user", devboxWorkUserSetupCommand());
+      ctx.result.npmStrip = await L.step(ctx.vm, "npm-strip", npmStripCommand(ctx.lock));
+    },
+    installApt: () => installApt(ctx),
+    installStore: () => installStore(ctx),
+    wireCmuxTui: () => wireCmuxTui(ctx),
+    configureSystem: () => configureSystem(ctx),
+    installMetadataGuard: () => installMetadataGuard(ctx),
+    configureSshd: () => configureSshd(ctx),
+    teamVmDirs: async () => { ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim(); },
+    configureRoles: () => configureRoles(ctx),
+    installAgentTools: () => installAgentTools(ctx),
+    installGraduated: () => installGraduated(ctx),
+    prefillDepCaches: () => prefillDepCaches(ctx),
+    installDevTree: () => installDevTree(ctx),
+    installMachineHealth: () => installMachineHealth(ctx),
+    installChiefHost: () => installChiefHost(ctx),
+    installHostConfig: () => installHostConfig(ctx),
+    startDaemon: () => startDaemon(ctx),
+    writeModelPlane: () => writeModelPlane(ctx),
+    finalizeAndCollect: () => finalizeAndCollect(ctx),
+  };
+  for (const phase of baseStepPlan(options)) await run[phase]();
 }
 
 /**
@@ -1478,6 +1495,7 @@ async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
   if (layer === "agents") {
     await configureRoles(ctx);
     if (ctx.options.agentTools) await installAgentTools(ctx);
+    await installMachineHealth(ctx);
     await installGraduated(ctx);
     await prefillDepCaches(ctx);
     await L.step(vm, "agents-done", "rm -rf /tmp/cmux-dl && echo agents-layer-ok");
