@@ -44,19 +44,22 @@ struct LaunchSnapshotKeepsModelsTests {
                 "panes": panes.map(ObjectIdentifier.init), "tabs": panes.flatMap(\.tabs).map(ObjectIdentifier.init)]
     }
 
+    /// `onChange` is `@Sendable`, so the flag it sets is a reference, not a captured `var`.
+    private nonisolated final class Woke: @unchecked Sendable { var value = false }
+
     /// Calls `body` and says whether any list a window's views observe (the workspaces, each one's screens, each
     /// screen's panes, each pane's tabs) or a tab's title changed while it ran.
     private static func observedChange(_ store: DaemonStore, during body: () -> Void) -> Bool {
-        var changed = false
+        let changed = Woke()
         withObservationTracking {
             for workspace in store.workspaces {
                 for screen in workspace.screens {
                     for pane in screen.panes { for tab in pane.tabs { _ = tab.titleText } }
                 }
             }
-        } onChange: { changed = true }
+        } onChange: { changed.value = true }
         body()
-        return changed
+        return changed.value
     }
 
     @Test func aLiveTreeEqualToTheSnapshotKeepsEveryModelAndChangesNothingObserved() {
