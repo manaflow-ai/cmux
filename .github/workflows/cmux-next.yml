@@ -2755,7 +2755,7 @@ jobs:
 
       # Why: note-185, note-385
       - name: Keep Swift package builds on this owned Mac
-        if: ${{ !contains(fromJSON('["pass","superseded"]'), needs.swift-canary-fleet.outputs.verdict) && (contains(runner.name, '-glaeda')) }}
+        if: ${{ !contains(fromJSON('["pass","superseded"]'), needs.swift-canary-fleet.outputs.verdict) && (contains(runner.name, '-glaeda') || contains(runner.name, '-cv2-')) }}
         continue-on-error: true
         env:
           # Why: 2026-11-26-mac-github-403.md
@@ -4075,7 +4075,7 @@ jobs:
 
       # Why: 2026-11-24-swift-test-3.md, note-223, note-385
       - name: Keep Swift package builds on this owned Mac
-        if: ${{ (contains(runner.name, '-glaeda')) && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (contains(runner.name, '-glaeda') || contains(runner.name, '-cv2-')) && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           # Why: 2026-11-26-mac-github-403.md
