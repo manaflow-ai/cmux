@@ -322,6 +322,10 @@ path = "tests/test_ci_fleet_test_products.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fleet_vs_base.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fork_runner_routing.py"
 lane = "linux-guard"
 
@@ -436,6 +440,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_hot_verify_gallery_read_capped.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_reads_pool.py"
 lane = "linux-guard"
 
 [[test]]

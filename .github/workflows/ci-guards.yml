@@ -198,6 +198,11 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fleet_test_products.py
 
+      # One fleet step at the base and the head at once, judged per test: only the head's new failures are its own.
+      - name: Test the fleet base-vs-head step comparer
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fleet_vs_base.py
+
       # The fleet iOS build client the Linux kit job calls: token, submit, poll, artifact.
       - name: Test the fleet iOS build client
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1850,6 +1855,10 @@ jobs:
       - name: Validate registered ci hot verify gallery read capped
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_hot_verify_gallery_read_capped.py
+
+      - name: Validate registered ci pr reads pool
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_pr_reads_pool.py
 
       - name: Validate registered ios sim bundles
         if: ${{ !cancelled() && matrix.group == 'ci' }}
