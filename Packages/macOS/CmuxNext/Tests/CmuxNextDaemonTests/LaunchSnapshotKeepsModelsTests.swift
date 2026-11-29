@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import Synchronization
 import Testing
 @testable import CmuxNextDaemon
 
@@ -37,6 +36,9 @@ struct LaunchSnapshotKeepsModelsTests {
         ])
     }
 
+    /// The `onChange` flag: written on this thread while `body` runs, read after it returns.
+    private nonisolated final class Changed: @unchecked Sendable { var value = false } // crash-allow: test-only box, one thread
+
     /// Every model object of the store, by kind, in tree order.
     private static func identities(_ store: DaemonStore) -> [String: [ObjectIdentifier]] {
         let screens = store.workspaces.flatMap(\.screens)
@@ -48,16 +50,16 @@ struct LaunchSnapshotKeepsModelsTests {
     /// Calls `body` and says whether any list a window's views observe (the workspaces, each one's screens, each
     /// screen's panes, each pane's tabs) or a tab's title changed while it ran.
     private static func observedChange(_ store: DaemonStore, during body: () -> Void) -> Bool {
-        let changed = Atomic<Bool>(false)
+        let changed = Changed()
         withObservationTracking {
             for workspace in store.workspaces {
                 for screen in workspace.screens {
                     for pane in screen.panes { for tab in pane.tabs { _ = tab.titleText } }
                 }
             }
-        } onChange: { changed.store(true, ordering: .relaxed) }
+        } onChange: { changed.value = true }
         body()
-        return changed.load(ordering: .relaxed)
+        return changed.value
     }
 
     @Test func aLiveTreeEqualToTheSnapshotKeepsEveryModelAndChangesNothingObserved() {
