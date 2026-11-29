@@ -2182,7 +2182,9 @@ class PipelineTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertTrue(web_jobs[job]["if"].endswith(
                     "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}"))
-        self.assertEqual(web_jobs["web-tests"]["strategy"]["matrix"]["shard"], ["1/4", "2/4", "3/4", "4/4"])
+        # #66350: a post-merge probe (inputs.only web-tests-N) runs one shard; every other run gets all four.
+        self.assertTrue(web_jobs["web-tests"]["strategy"]["matrix"]["shard"].endswith(
+            "|| '[\"1/4\",\"2/4\",\"3/4\",\"4/4\"]') }}"))
         pipeline = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         uploads = {s.get("with", {}).get("name"): s for s in pipeline["jobs"]["linux"]["steps"] if "uses" in s}
         for shard in range(1, 5):
