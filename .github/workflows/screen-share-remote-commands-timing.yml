@@ -279,9 +279,19 @@ jobs:
           set -euo pipefail
           # gh prints the new run's URL; older gh prints nothing, so fall back to the newest dispatch since.
           since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          said="$(gh workflow run machine-vault-e2e.yml --ref feat-cmux-next \
-            -f suite=machine-join -f share=true -f bench=remote-commands-hold -f name="$RCT_TARGET" 2>&1)"
-          echo "$said"
+          # Shown and retried: run 46287142762's dispatch failed with set -e eating gh's message.
+          said=""
+          for attempt in 1 2 3; do
+            if said="$(gh workflow run machine-vault-e2e.yml --ref feat-cmux-next \
+              -f suite=machine-join -f share=true -f bench=remote-commands-hold -f name="$RCT_TARGET" 2>&1)"; then
+              echo "$said"
+              break
+            fi
+            echo "::warning::dispatch attempt $attempt failed: $said"
+            said=""
+            sleep $((attempt * 10))
+          done
+          [ -n "$said" ] || { echo "::error::could not dispatch the target's machine-join run"; exit 1; }
           run_id="$(printf '%s\n' "$said" | grep -oE '/actions/runs/[0-9]+' | head -1 | grep -oE '[0-9]+$' || true)"
           for _ in $(seq 1 30); do
             [ -n "$run_id" ] && break
