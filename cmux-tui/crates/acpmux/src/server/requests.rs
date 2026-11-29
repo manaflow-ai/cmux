@@ -55,31 +55,9 @@ pub(super) use time_breakdown_gate::without as without_time_breakdown;
 mod turn_opener;
 mod workflow_dispatch;
 pub use workflow_dispatch::FEATURE as DURABLE_DISPATCH_FEATURE;
+mod disallowed_tools;
 #[path = "watches.rs"]
 mod watches;
-
-/// `_meta.acpmux.disallowedTools`: Claude Code built-in tools the new chat
-/// never gets (`acpmux new --worktree` sends `["AskUserQuestion"]`). Each is
-/// a tool's name, letters, digits and `_`, so none is a permission rule
-/// (`Bash(rm *)`) or a flag; it only takes tools away, from any origin.
-fn disallowed_tools(meta: Option<&Value>) -> Result<Vec<String>, RpcError> {
-    let refused = || RpcError::invalid_params("disallowedTools must be a list of tool names");
-    match meta.and_then(|m| m.get("disallowedTools")) {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(names)) => names
-            .iter()
-            .map(|n| {
-                n.as_str()
-                    .filter(|n| {
-                        !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    })
-                    .map(str::to_owned)
-                    .ok_or_else(refused)
-            })
-            .collect(),
-        Some(_) => Err(refused()),
-    }
-}
 
 /// Validate the read-free `_acpmux/attach {hold:true}` shape and return its exact-kind filter.
 fn hold_attach_filter(params: &Value) -> Result<crate::hub::EventFilter, RpcError> {
@@ -607,7 +585,11 @@ async fn dispatch_brief(
             &params,
         );
         crate::hub::cmux_tools_answer::stamp(&mut params, answer);
-        let mut result = match peer.request_on(method::MUX_DISPATCH, params, epoch).await {
+        let sent = peer.request_on(method::MUX_DISPATCH, params, epoch).await;
+        // As for a forwarded `session/new`: the dispatch's start there is refused by that
+        // machine's own remote chain, or worked (`start_refusals.rs`).
+        hub.start_refusals.note(&peer_name, &sent, crate::store::now_ms());
+        let mut result = match sent {
             Ok(result) => result,
             Err(e) => {
                 if !durable {
@@ -1004,16 +986,20 @@ async fn new_on_peer(
     // own chat, asking, as before the start level was carried (`Carried::Person`).
     let asking = (carried == crate::hub::full_access_children::Carried::Person)
         .then(|| crate::hub::full_access_children::without_carried_policy(&p));
-    let mut result = match super::remote_guard::hint::new_on(&peer, params, p).await {
+    let started = match super::remote_guard::hint::new_on(&peer, params, p).await {
         Err(e)
             if asking.is_some()
                 && e.data.as_ref().is_some_and(|d| d.get("fullAccessRefusedBy").is_some()) =>
         {
             let asking = asking.unwrap_or_default();
-            super::remote_guard::hint::new_on(&peer, params, asking).await?
+            super::remote_guard::hint::new_on(&peer, params, asking).await
         }
-        r => r?,
+        r => r,
     };
+    // A refusal by its own remote chain keeps the machine out of the automatic pick
+    // for a while; a start that works there clears it (`start_refusals.rs`).
+    hub.start_refusals.note(&peer.name, &started, crate::store::now_ms());
+    let mut result = started?;
     if let Some(approved) = &unattended {
         let id = result.get("sessionId").and_then(Value::as_str);
         hub.log_unattended_start(approved, &peer.name, conn.caller(), id);
@@ -1872,13 +1858,9 @@ async fn dispatch_method(
             };
             hub.person.enroll(key, verified)
         }
-        // Computer Use on another of the person's machines (`computer_use_relay.rs`).
-        method::MUX_COMPUTER_USE_CALL => super::computer_use_relay::call(hub, conn, &params).await,
-        method::MUX_COMPUTER_USE_MACHINES => super::computer_use_relay::machines(hub, conn).await,
-        method::MUX_COMPUTER_USE_STATE => super::computer_use_relay::state(hub, conn).await,
-        // A file or command action on another of the person's machines (`machine_files_relay.rs`).
-        method::MUX_MACHINE_FILES_CALL => {
-            super::machine_files_relay::call(hub, conn, &params).await
+        // Calls that reach another of the person's machines (`machine_relays.rs`).
+        m if super::machine_relays::handles(m) => {
+            super::machine_relays::dispatch(hub, conn, m, &params).await
         }
         // A scoped key from the machine that keeps its provider's bootstrap (`keys_relay.rs`).
         method::MUX_KEYS_MINT => super::keys_relay::mint(hub, conn, &params).await,
@@ -2022,7 +2004,7 @@ async fn dispatch_method(
             if claude_team_route {
                 env.insert(crate::claude_cloud_auth::REQUIRED_TEAM.into(), "1".into());
             }
-            let disallowed_tools = disallowed_tools(meta)?;
+            let disallowed_tools = disallowed_tools::disallowed_tools(meta)?;
             let additional_directories = crate::hub::additional_dirs::requested(&params).await?;
             let stop_condition = crate::hub::stop_condition::requested(meta)?;
             // Read-only work in a folder not trusted (`hub/restricted.rs`): review, or narrower.
@@ -3888,7 +3870,9 @@ async fn dispatch_method(
                 &s.id,
                 &s.meta().cwd,
             );
-            let hidden = params.get("visible") == Some(&Value::Bool(false));
+            // Only the person's own view shows it (`view::shows_person`): an agent's or a CLI's read
+            // holds it hidden, so it never reads a turn the person did not see (cmux#66105).
+            let hidden = !view::shows_person(conn, params.get("visible"));
             // The app's pane draws nothing of a chat it does not show: no stream while hidden.
             // Never a peer daemon's link, which attaches hidden for the people it carries.
             let quiet_hidden = params.get("quietHidden") == Some(&Value::Bool(true))
@@ -4193,13 +4177,25 @@ async fn dispatch_method(
         }
         // A read, for whoever may read the log; `look` captures the page now (the `look` tool).
         method::MUX_TURN_FRAMES => {
+            // A `cmux live` loop's build is in place (`acpmux frame @ --built SOURCE --tree PATH`):
+            // a frame in the loop's chat and each chat that worked in its tree. A loop started from
+            // a plain terminal names no chat, only its tree.
+            if let Some(source) = str_param(&params, "built") {
+                if conn.origin != Origin::Local {
+                    return Err(RpcError::new(-32003, "a build frame requires the local socket"));
+                }
+                let tree = str_param(&params, "tree").map(std::path::Path::new);
+                let s = match str_param(&params, "sessionId").filter(|k| !k.is_empty()) {
+                    Some(key) => Some(hub.resolve(key)?),
+                    None if tree.is_some() => None,
+                    None => Some(hub.resolve(session_key(&params)?)?),
+                };
+                let id = s.as_ref().map(|s| s.id.as_str());
+                return Ok(crate::hub::turn_frames::built(id, source, tree));
+            }
             let s = hub.resolve(session_key(&params)?)?;
             if params.get("look").and_then(Value::as_bool) == Some(true) {
                 return Ok(crate::hub::turn_frames::look(&s.id).await);
-            }
-            // A `cmux live` loop's build is in place (`acpmux frame @ --built SOURCE`): a frame.
-            if let Some(source) = str_param(&params, "built") {
-                return Ok(crate::hub::turn_frames::built(&s.id, source));
             }
             Ok(crate::hub::turn_frames::turn_frames(&s.id, &params).await)
         }
