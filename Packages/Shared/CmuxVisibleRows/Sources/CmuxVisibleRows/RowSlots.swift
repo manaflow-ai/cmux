@@ -61,7 +61,8 @@ public struct RowSlots: Sendable, Equatable {
 
 /// Which keyed rows a new snapshot of a list changed: only the `candidates` (the rows a list has views or
 /// measurements for) are compared, never the whole list.
-public enum RowKeyDiff {
+public struct RowKeyDiff {
+    public init() {}
     /// The candidates still in `index` whose item is the same in `old` and `items`; a candidate gone or changed is not.
     public static func unchanged<Item: Equatable>(_ candidates: some Sequence<String>, old: [String: Item],
                                                    index: [String: Int], items: [Item]) -> Set<String> {
