@@ -16,8 +16,13 @@ pub(crate) fn asset(path: &str) -> Option<(&str, &'static str)> {
         | "chat-snapshot.js"
         | "__snapshot/chat.js" => "text/javascript; charset=utf-8",
         _ => {
-            let (directory, name) = relative.split_once('/')?;
-            if !matches!(directory, "chunks" | "locales")
+            // `chunks/c/` holds a classic-script copy of each lazy chunk (bundle.mjs,
+            // `cmux.paneClassicChunks`): JavaScript only, one level, no further folders.
+            let (directory, name) = match relative.strip_prefix("chunks/c/") {
+                Some(name) => ("chunks/c", name),
+                None => relative.split_once('/')?,
+            };
+            if !matches!(directory, "chunks" | "chunks/c" | "locales")
                 || name.starts_with('.')
                 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
             {
