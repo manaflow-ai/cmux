@@ -116,6 +116,7 @@ jobs:
         run: |
           unset CARGO_TARGET_DIR
           export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p cmux-tui --test it --no-run
 
       # Dependencies only, as cloud-journey-pr.yml's seed saves them (scripts/ci/cargo_target_strip.py).
