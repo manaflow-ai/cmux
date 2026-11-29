@@ -11,8 +11,8 @@ nonisolated enum CEFPageSyncReason: Hashable, Sendable {
     case paneSpring
 }
 
-/// Page sync (fork API 27): every page window over this pane waits, up to a bounded deadline, for Chromium's frame at each
-/// new pane size, so the page shows that size in the same commit as its pane (`CEFLayerHosting.paneResizeDrag`).
+/// Page sync (fork API 27): every page window over this pane takes each new pane size in its pane's frame and trails it;
+/// it waits for Chromium's frame at that size only when `CMUX_CEF_*_RESIZE_SYNC_MS` gives it a deadline, a measured arm.
 ///
 /// FRAME OWNER REFACTOR S5 (cmux-ad m14, the only path since 2026-11-06): in a key resize and in a divider drag the page never
 /// keeps an old size (no hold, no anchored old frame). Its host view takes the pane's page area in every frame and the
