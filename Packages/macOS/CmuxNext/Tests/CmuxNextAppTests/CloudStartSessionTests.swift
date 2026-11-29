@@ -130,19 +130,19 @@ struct CloudStartSessionTests {
     }
 
     @Test func reportedRunnersRequireTheLiveCredentialCapability() {
-        #expect(CloudMachineSession.confirmedCredentialHarnesses(identity: nil, subscription: false) == nil)
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: nil, subscription: false) == nil)
         var identity = DaemonIdentity(capabilities: [
             "agent-session-start-endpoint-harness:gemini", "agent-session-start-endpoint-harness:opencode",
         ], generation: "runner-test")
-        #expect(CloudMachineSession.confirmedCredentialHarnesses(identity: identity, subscription: false) == nil)
-        #expect(CloudMachineSession.confirmedCredentialHarnesses(identity: identity, subscription: true) == nil)
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == nil)
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: true) == nil)
         identity.capabilities.append(AgentSessionAttachClient.startEndpointCredentialsCapability)
-        #expect(CloudMachineSession.confirmedCredentialHarnesses(identity: identity, subscription: false) == nil)
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == nil)
         identity.capabilities.append(AgentSessionAttachClient.boundCredentialsCapability)
-        #expect(CloudMachineSession.confirmedCredentialHarnesses(identity: identity, subscription: false) == ["gemini"])
-        #expect(CloudMachineSession.confirmedCredentialHarnesses(identity: identity, subscription: true) == nil)
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == ["gemini"])
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: true) == nil)
         identity.capabilities.append(AgentSessionAttachClient.startSubscriptionCredentialsCapability)
-        #expect(CloudMachineSession.confirmedCredentialHarnesses(identity: identity, subscription: true) == ["gemini", "opencode"])
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: true) == ["gemini", "opencode"])
     }
 
     @Test func itIsACLIVerbAndAnMCPToolThatWaitsForThePerson() throws {
@@ -306,6 +306,24 @@ struct CloudStartSessionTests {
             find: { name in machines.first { $0.title == name } }
         )
         #expect(machine?.id == "vm_b")
+    }
+
+    @Test func anUnreadListNamesItsFailureInsteadOfGuessingAMachineExists() async throws {
+        let request = CloudStartSession.Request(name: "lane-canary", agent: "claude")
+        do {
+            try await request.requireFreshNamedList(isFresh: { false }, refresh: {}, check: {}, failure: { "network timeout\n" })
+            Issue.record("a list that never read must refuse")
+        } catch let refusal as CloudStartSession.Request.Refusal {
+            #expect(refusal.message.contains("network timeout"), "\(refusal.message)")
+            #expect(!refusal.message.contains("may already exist"), "\(refusal.message)")
+            #expect(refusal.message.contains("lane-canary"), "\(refusal.message)")
+        }
+        do {
+            try await request.requireFreshNamedList(isFresh: { false }, refresh: {}, check: {}, failure: { "  " })
+            Issue.record("a list that never read must refuse")
+        } catch let refusal as CloudStartSession.Request.Refusal {
+            #expect(refusal.message == CloudStartSessionStrings.listUnread(request.asked(machine: "lane-canary")))
+        }
     }
 
     @Test func aNamedClaudeStartRefreshesBeforeRefusingMissingSetup() async throws {
@@ -636,6 +654,12 @@ struct CloudStartSessionTests {
         #expect(routerCLI.contains("the cmux router isn't available on that machine") && !routerCLI.contains("agent_session"), "\(routerCLI)")
         let route = refusal("agent_session.route_unavailable", ["reason": .string("route.not_found"), "harness": .string("cursor")])
         #expect(route.userMessage.hasPrefix("\("cursor".chiefHarnessName)'s model route isn't available on devbox-3."), "\(route.userMessage)")
+        // The check that refused (acpmux `data.gate`) goes with the start's words as its code; prose never does.
+        let gated = refusal("agent_session.route_unavailable", ["reason": .string("route.unavailable"), "gate": .string("claude.team.no_origin")])
+        #expect(gated.gate == "claude.team.no_origin")
+        let gatedCLI = CloudStartSession.startFailure(gated, name: "devbox-3", id: "vm-devbox3", agent: "claude")
+        #expect(gatedCLI.hasSuffix("(route.unavailable: claude.team.no_origin)"), "\(gatedCLI)")
+        #expect(refusal("agent_session.route_unavailable", ["reason": .string("route.unavailable"), "gate": .string("not a code")]).gate == nil)
     }
 
     /// The Cloud carrier drill (cmuxterm-hq run 43973035740): the machine refused the start with acpmux's reason in
@@ -718,7 +742,7 @@ struct CloudStartSessionTests {
         let messages = [
             CloudStartSessionStrings.needsMachine(agent: "claude"), CloudStartSessionStrings.noSuchMachine(id: "vm-x", agent: "claude"),
             CloudStartSessionStrings.agentInvalid, CloudStartSessionStrings.cwdInvalid, CloudStartSessionStrings.stillStarting(Self.asked),
-            CloudStartSessionStrings.listUnread(Self.asked),
+            CloudStartSessionStrings.listUnread(Self.asked), CloudStartSessionStrings.listFailed(Self.asked, reason: "x"),
             CloudStartSessionStrings.createFailed("dev", quoted: "dev", agent: "claude", reason: "x"), CloudStartSessionStrings.notConnected("dev", id: "vm-x", agent: "claude"),
             CloudStartSessionStrings.agentFailed("dev", id: "vm-x", agent: "claude", reason: "x"), CloudStartSessionStrings.needsFolder("dev", id: "vm-x", agent: "claude"),
             CloudStartSessionStrings.agentSignedOut("dev", id: "vm-x", agent: "cursor", agentName: "Cursor", expired: false),

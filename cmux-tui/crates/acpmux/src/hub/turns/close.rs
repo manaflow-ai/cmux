@@ -150,7 +150,10 @@ impl Hub {
             // ends the session: end it without its protocol (frozen path).
             self.end_unadopted_host(session).await;
         }
-        *session.turn.lock().unwrap() = None;
+        // What it slept on as it ended, for its death record (RFD 0179 idea 18): read before the
+        // turn's row goes.
+        let wchan = session.death_wchan();
+        session.clear_turn();
         // A turn its agent ran on its own ends with the chat, whatever its agent's exit said or
         // did not say (a direct agent, a host whose link was lost): no line spins in a closed chat.
         self.end_background_turn(session, "exit");
@@ -166,7 +169,7 @@ impl Hub {
         if let Some(record) = record
             && !session.replaced.load(Ordering::SeqCst)
         {
-            self.exit_record_soon(session, record);
+            self.exit_record_soon(session, record, wchan);
         }
         // Its inbox's timer stops and its senders are answered (`inbox.rs`).
         self.inbox_closed(session);
@@ -194,6 +197,12 @@ impl Hub {
         #[cfg(unix)]
         if !purge && !session.replaced.load(Ordering::SeqCst) {
             self.free_closed_tmp_soon(session);
+        }
+        // What it spent stays countable after it goes (`hub/purged_spend.rs`): an ephemeral run
+        // (`acpmux run --ephemeral`, `acpmux exec`) is purged as its reply ends, and its spend
+        // left every count with it. A chat an import replaces did not end.
+        if purge && !session.replaced.load(Ordering::SeqCst) {
+            self.keep_purged_spend(session).await;
         }
         if purge {
             super::watches::before_purge(self, &session.id).await?;
@@ -411,7 +420,7 @@ impl Hub {
         drop(slot);
         // Its next start runs the profile as it is now (`profile_respawn.rs`).
         self.settle_profile_respawn(session);
-        *session.turn.lock().unwrap() = None;
+        session.clear_turn();
         if session.status() != SessionStatus::Closed {
             self.set_status(session, NotWaiting::Idle);
         }
