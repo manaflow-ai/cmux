@@ -115,7 +115,7 @@ import UIKit
         let below = (1..<max(1, feed.numberOfSections)).flatMap { section in
             (0..<min(80, feed.numberOfRows(inSection: section))).map { IndexPath(row: $0, section: section) }
         }
-        #expect(below.count > 20, "the rows to prefetch were not in the table: \(rows()) rows")
+        try #require(below.count > 20, "the rows to prefetch were not in the table: \(rows()) rows")
         feed.prefetchDataSource?.tableView(feed, prefetchRowsAt: below)
         let deadline = Date().addingTimeInterval(8)
         // Until the warm-up has been idle a while: nothing queued, no snapshot, layout batch or
