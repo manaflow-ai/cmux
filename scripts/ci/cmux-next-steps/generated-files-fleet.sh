@@ -30,7 +30,7 @@ case "$mode" in
       --artifact "$ARTIFACT" --arg step --arg "event=$GITHUB_EVENT_NAME" --arg "base_pack=${BASE_PACK:-}" \
       --arg "pr_pack=${PR_PACK:-}" --arg "autofixed_ok=${AUTOFIXED_OK:-}" \
       --env "CMUX_CI_XCODE_APP=${CMUX_CI_XCODE_APP:-}" \
-      --env "CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:-}" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+      --env "CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=$(case "${CMUX_CI_XCODE_APP:-}" in *Xcode_27*) echo 27 ;; *) echo 26 ;; esac)" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
     step="$(grep -o -E '\b[0-9a-f]{24}\b' "$log" | head -1 || true)"
     if [[ "$status" == 75 && -n "$step" ]]; then
       "$client" cancel "$step" --reason "generated files: no fleet Mac within the queue timeout" || true

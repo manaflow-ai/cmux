@@ -5497,16 +5497,15 @@ jobs:
           PR_PACK: ${{ github.event_name == 'pull_request' && vars.CMUX_NEXT_PR_EXPORTS_PACK != '0' }}
           AUTOFIXED_OK: ${{ github.event.pull_request.base.ref == 'feat-cmux-next' && vars.CMUX_PR_AUTOFIX_PUSH == '1' }}
           CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
-          CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
         run: bash scripts/ci/cmux-next-steps/generated-files-fleet.sh submit
-      - if: ${{ always() && steps.fleet.outputs.patch == 'true' }}
+      - if: always() && steps.fleet.outputs.patch == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: *patch-up
-      - if: ${{ always() && steps.fleet.outputs.base_exports_name != '' }}
+      - if: always() && steps.fleet.outputs.base_exports_name != ''
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "${{ steps.fleet.outputs.base_exports_name }}", path: "${{ runner.temp }}/base-exports", if-no-files-found: error, retention-days: 1 }
-      - if: ${{ always() && steps.fleet.outputs.pr_exports_name != '' }}
+      - if: always() && steps.fleet.outputs.pr_exports_name != ''
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "${{ steps.fleet.outputs.pr_exports_name }}", path: "${{ runner.temp }}/pr-exports", if-no-files-found: error, retention-days: 1, overwrite: true }
