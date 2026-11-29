@@ -394,7 +394,8 @@ jobs:
     # 141193163998 60 min, aarch64 141193164034 82 min; 03:00Z x86 141207511991 40m02s, aarch64 141207511954
     # 47 min; 04:00Z both legs (141221334699, 141221334566) killed at 40 min mid group 5, no tui tree published,
     # and the nightly tick refused the window. 90 covers the slowest measured leg and still frees a hung slot
-    # before 120 (tests/test_ci_tui_build_first_attempt_cap.py).
+    # before 120 (tests/test_ci_tui_build_first_attempt_cap.py). #66725's 75 read only 40-47 min legs (run 46218316524);
+    # the 82-min 02:00Z aarch64 leg would still be killed at 75.
     timeout-minutes: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1) && 90 || 120 }}
     permissions:
       contents: read
