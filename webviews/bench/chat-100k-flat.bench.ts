@@ -1233,6 +1233,17 @@ try {
       const shownCdp = pages.at(-1)!.cdp;
       const streamWindows: number[] = [];
       let sent = 0;
+      // The shown page's commit batches while it streams (MutationObserver callbacks, one per batch of DOM writes): a
+      // page the renderer's shared main thread starves applies more chunks a batch, so it commits fewer and reads less CPU.
+      await pages.at(-1)!.page.evaluate(() => {
+        const w = globalThis as unknown as { benchBatches: number };
+        w.benchBatches = 0;
+        new MutationObserver(() => w.benchBatches++).observe(document.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+      });
       for (let round = 0; round < REPEAT; round++) {
         if (runGrow === 0) {
           emit(shown, "mux", "user_message", {
@@ -1285,6 +1296,12 @@ try {
         }
       }
       const streamPct = median(streamWindows);
+      const batches = await pages
+        .at(-1)!
+        .page.evaluate(() => (globalThis as unknown as { benchBatches: number }).benchBatches);
+      console.log(
+        `  ${name}: shown page committed ${batches} DOM batches over ${REPEAT} streaming windows (${sent} chunks)`,
+      );
       console.log(
         `  ${name}: idle windows ${idleWindows.map((v) => v.toFixed(2)).join(", ")}; streaming ${streamWindows.map((v) => v.toFixed(2)).join(", ")}`,
       );
