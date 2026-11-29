@@ -1853,7 +1853,11 @@ mod tests {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 4096];
                 let (head, mut body) = loop {
-                    let n = s.read(&mut chunk).await.unwrap();
+                    let n = s.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        // A liveness probe (the watchdog's connect) closes without a request.
+                        break (String::new(), Vec::new());
+                    }
                     buf.extend_from_slice(&chunk[..n]);
                     if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                         break (
@@ -1862,6 +1866,9 @@ mod tests {
                         );
                     }
                 };
+                if head.is_empty() {
+                    continue;
+                }
                 let len: usize = head
                     .lines()
                     .find_map(|l| {
