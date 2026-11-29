@@ -116,6 +116,8 @@ class WorkflowTests(unittest.TestCase):
         # Only when the compile runs: its own tree condition, word for word.
         compile_if = self.jobs["cmux-scheme-compile"]["if"]
         # The label guard (tests/test_ci_label_events_skip_full_ci.py) ends every if; the tree comes before it.
+        # The at-land skip (path_route's at_land output) sits between the tree and the label guard in both ifs.
+        compile_if = compile_if.replace(" && needs.path_route.outputs.at_land != 'true'", "")
         compile_if = compile_if[:compile_if.rindex(") && !(github.event_name == 'pull_request'")] + " }}"
         tree = compile_if[compile_if.index("((inputs.same_tree_sha == ''"):].rstrip(" }")[:-2]
         self.assertIn(tree, job["if"])

@@ -105,7 +105,7 @@ raise SystemExit
                    "STATE": str(state), "RECEIPT": json.dumps(receipt), "TRIGGER": trigger,
                    # The pane row carries what the Swift producer emits, never an invented carrier.
                    "PANE_TRANSPORT": json.dumps({} if transport is False else
-                                                {"transport": transport or sorted(produced_transports())[0]})}
+                                                {"transport": transport or sorted(produced_transports() - {"replay"})[0]})}
             argv = ["python3", str(LIVE), "--tag", "test", "--host", "host", "--viewer", "viewer",
                     "--out", str(out), "--source-readiness", str(readiness), "--seconds", "0"]
             if motion:
@@ -126,7 +126,11 @@ raise SystemExit
     def test_producer_emits_a_transport_the_rig_accepts(self):
         produced = produced_transports()
         self.assertTrue(produced, "MacScreenDebug.row must emit session.transportCarrier as `transport`")
-        self.assertLessEqual(produced, accepted_transports())
+        # A replay pane (#64138) plays a recording with no host peer: the session sets `replay`, which a live
+        # benchmark must never attest, so the rig keeps rejecting it and every live carrier must be accepted.
+        self.assertIn("replay", produced)
+        self.assertNotIn("replay", accepted_transports())
+        self.assertLessEqual(produced - {"replay"}, accepted_transports())
 
     def test_pane_without_transport_stays_unready(self):
         # A row with only the diagnostic `path` (no carrier) never passes the attestation.
