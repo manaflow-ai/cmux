@@ -98,6 +98,61 @@ class CloudClaimTokenWalkTests(unittest.TestCase):
         self.assertEqual(self.seen, ["job"])
 
 
+class GhRequest5xxTests(unittest.TestCase):
+    """2026-11-29, run 46267584195: one GitHub 502 Bad Gateway on github_busy's read failed perf cron plan and
+    opened a base red on feat-cmux-next. A read asks again on a 5xx; a write does not."""
+
+    def setUp(self):
+        cron.SPENT_TOKENS.clear()
+        self.addCleanup(cron.SPENT_TOKENS.clear)
+        for patcher in (mock.patch.dict(os.environ, {"GH_TOKEN": "job", "PERF_CRON_POOL_TOKENS": ""}),
+                        mock.patch.object(cron.time, "sleep", lambda s: None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def answers(self, codes):
+        calls = []
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def urlopen(req, timeout=None):
+            calls.append(req.get_method())
+            code = codes[len(calls) - 1]
+            if code != 200:
+                raise urllib.error.HTTPError(req.full_url, code, "boom", {}, io.BytesIO(b""))
+            return Resp(b'{"ok": 1}')
+        return calls, urlopen
+
+    def test_a_read_asks_again_after_a_502_and_a_503(self):
+        calls, urlopen = self.answers([502, 503, 200])
+        with mock.patch.object(cron.urllib.request, "urlopen", urlopen):
+            self.assertEqual(cron.gh_request("/repos/o/r/actions/runs"), {"ok": 1})
+        self.assertEqual(len(calls), 3)
+
+    def test_a_read_raises_after_its_last_try(self):
+        calls, urlopen = self.answers([502] * cron.GH_5XX_TRIES)
+        with mock.patch.object(cron.urllib.request, "urlopen", urlopen):
+            with self.assertRaises(urllib.error.HTTPError):
+                cron.gh_request("/repos/o/r/actions/runs")
+        self.assertEqual(len(calls), cron.GH_5XX_TRIES)
+
+    def test_a_write_and_a_404_are_not_asked_again(self):
+        calls, urlopen = self.answers([502])
+        with mock.patch.object(cron.urllib.request, "urlopen", urlopen):
+            with self.assertRaises(urllib.error.HTTPError):
+                cron.gh_request("/repos/o/r/issues", method="POST", body={})
+        calls2, urlopen2 = self.answers([404])
+        with mock.patch.object(cron.urllib.request, "urlopen", urlopen2):
+            with self.assertRaises(urllib.error.HTTPError):
+                cron.gh_request("/repos/o/r/issues/1")
+        self.assertEqual((len(calls), len(calls2)), (1, 1))
+
+
 class CloudClaimRowsTests(unittest.TestCase):
     """scripts/cmux-next/cloud-claim-rows.py: production journey probe rows to the cloud-claim part's rows."""
 

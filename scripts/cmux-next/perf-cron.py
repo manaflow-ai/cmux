@@ -2744,6 +2744,11 @@ def with_read_tokens(what, read):
     raise AssertionError("unreachable")
 
 
+GH_5XX_CODES = (500, 502, 503, 504)
+GH_5XX_TRIES = 3
+GH_5XX_BACKOFF_S = 2
+
+
 def gh_request(path, method="GET", body=None, raw=False, timeout=30):
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     url = path if path.startswith("http") else f"{api}{path}"
@@ -2754,9 +2759,21 @@ def gh_request(path, method="GET", body=None, raw=False, timeout=30):
         req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-perf-cron"})
-        GH_CALLS[what] += 1
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read()
+        for attempt in range(GH_5XX_TRIES):
+            GH_CALLS[what] += 1
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    return r.read()
+            except urllib.error.HTTPError as error:
+                # A GitHub 5xx on a read is GitHub's own blip (2026-11-29: one 502 Bad Gateway on github_busy's
+                # runs read failed the plan job and opened a base red, run 46267584195): a read is safe to ask
+                # again, so it is, briefly; a write is not retried (it may have landed).
+                if method != "GET" or error.code not in GH_5XX_CODES or attempt == GH_5XX_TRIES - 1:
+                    raise
+                print(f"perf-cron: {what} answered HTTP {error.code}; asking again ({attempt + 2} of "
+                      f"{GH_5XX_TRIES})", flush=True)
+                time.sleep(GH_5XX_BACKOFF_S * (attempt + 1))
+        raise AssertionError("unreachable")
 
     if method == "GET":
         payload = with_read_tokens(what, call)
