@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Darwin
 import Foundation
 import os
@@ -77,7 +78,7 @@ extension ControlSocketServer {
         case S_IFSOCK:
             return probe(link) == .refused
         case S_IFLNK:
-            guard (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) != target else { return false }
+            guard (try? FileManager.checked.destinationOfSymbolicLink(atPath: link)) != target else { return false }
             // `connect` follows the link: refused is a dead socket, ENOENT a link to nothing.
             switch probe(link) {
             case .refused, .inconclusive(ENOENT): return true
