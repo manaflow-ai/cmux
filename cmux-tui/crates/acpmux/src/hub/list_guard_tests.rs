@@ -148,13 +148,22 @@ fn list_of(hub: &Hub, with_tools: bool, own_only: bool) -> Vec<Value> {
 
 fn cached_rows_equal_uncached(hub: &Hub) {
     let mut uncached: Vec<Value> =
-        hub.sessions().iter().map(|session| hub.session_summary(session)).collect();
+        hub.sessions().iter().map(|session| hub.uncached_row(session, true)).collect();
     super::super::session_pages::sort_session_summaries(&mut uncached);
     assert_eq!(hub.all_session_summaries(), uncached);
 
     let mut uncached_list: Vec<Value> =
+        hub.sessions().iter().map(|session| hub.uncached_row(session, false)).collect();
+    // The kept row values (`Hub::live_row_value`) are the rows an uncached build gives too.
+    let mut kept: Vec<Value> =
+        hub.sessions().iter().map(|session| hub.session_summary(session)).collect();
+    super::super::session_pages::sort_session_summaries(&mut kept);
+    assert_eq!(kept, uncached);
+    let mut kept_list: Vec<Value> =
         hub.sessions().iter().map(|session| hub.session_list_summary(session)).collect();
+    super::super::session_pages::sort_session_summaries(&mut kept_list);
     super::super::session_pages::sort_session_summaries(&mut uncached_list);
+    assert_eq!(kept_list, uncached_list);
     let mut cached_list = Vec::new();
     hub.visit_session_summaries(false, |row| cached_list.push(row));
     assert_eq!(cached_list, uncached_list);

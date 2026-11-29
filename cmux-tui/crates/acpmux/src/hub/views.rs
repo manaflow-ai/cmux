@@ -1184,7 +1184,7 @@ impl Hub {
         with_tools: bool,
         change_row: Option<u64>,
     ) -> Value {
-        render_row(&self.row_inputs(session, with_tools, change_row))
+        self.live_row_value(session, with_tools, change_row)
     }
 
     pub fn session_detail(&self, session: &Session) -> Value {
