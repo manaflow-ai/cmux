@@ -1534,6 +1534,35 @@ run = '''
 scripts/ci/new_red_only.sh "Dev landing workflow" -- python3 tests/test_cmux_next_dev_landing_workflow.py
 '''
 
+# The cmux-next.yml checks job's "Checks job structure" step: the `[checks-structure]` commands of
+# scripts/ci/cmux-next-slow-checks.txt (test_cmux_next_checks_workflow.py and the workflow contract tests beside it),
+# read from that file so the two never drift. The checks job skips a feat-cmux-next pull request, so #61222 (runner
+# labels across 25 workflows, 11-27 17:47Z) merged green and the base tier went red on this step (run 46069210764:
+# the tests still named the old labels) until a fix-forward (retro r9360bd7c).
+[step.next-checks-structure]
+job = "linux"
+# The group took 6 min on a loaded 16 vCPU lane host (test_cmux_next_checks_workflow.py 274 s of it); a red re-runs on the base.
+timeout = 900
+title = "Checks job structure (cmux-next.yml workflow contract tests)"
+about = "the [checks-structure] commands of scripts/ci/cmux-next-slow-checks.txt (the cmux-next.yml checks step of the same name), red only when this change adds it"
+land_gate = true
+inputs = [
+  ".github/*",
+  ".github/workflows/*",
+  "scripts/ci/*",
+  "scripts/ci/cmux-next-steps/*",
+  "tests/test_cmux_next_*.py",
+  "tests/test_check_pool_whole_baseline.py",
+  "tests/test_run_checks_concurrently.py",
+  "tests/test_xcode_build_timeline.py",
+  "tests/test_dev_landing_place.py",
+  "tests/test_dev_build_stop.py",
+]
+run = '''
+group() { awk -v g=checks-structure '/^\[/ { on = ($0 == "[" g "]"); next } on' scripts/ci/cmux-next-slow-checks.txt; }
+scripts/ci/new_red_only.sh "Checks job structure" -- bash -c "$(declare -f group); group | scripts/ci/run-checks-concurrently.sh"
+'''
+
 [step.next-bundle-pin-tests]
 job = "linux"
 timeout = 180
@@ -2790,6 +2819,8 @@ inputs = [
   # web_subareas.py counts the react-apps-check fleet scripts in agent_pane too (REACT_EXACT).
   "scripts/ci/react-apps-check-fleet.sh",
   "scripts/ci/react_apps_fleet.py",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods.swift",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods+Params.swift",
   "webviews/**",
   "Resources/markdown-viewer/**",
   "config/vite-plus/**",
@@ -4757,6 +4788,8 @@ inputs = [
   "scripts/ci/ios_link_ffi.sh",
   "scripts/ci/ios_sim_udid.py",
   "scripts/ci/ios-sim-pool.sh",
+  # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
+  "scripts/ci/ios_sim_public.py",
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
   "cmux-tui/rust-toolchain.toml",
@@ -4895,9 +4928,15 @@ inputs = [
   "scripts/ci/ios_app_package_paths.py",
   "scripts/ci/ios_link_ffi_key.py",
   "scripts/ci/ios_link_ffi.sh",
+  # ios_link_ffi.sh fetches the FFI from the fleet by OIDC with it.
+  "scripts/ci/fleet_ios_build.py",
   "scripts/ci/ios_macos_leg.py",
   "scripts/ci/ios_sim_udid.py",
   "scripts/ci/ios-sim-pool.sh",
+  # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
+  "scripts/ci/ios_sim_public.py",
+  "scripts/ci/fleet_client_fetch.py",
+  "scripts/ci/fleet_ios_build.py",
   # The pool phone runs it at this commit (ios-sim-pool.sh submit).
   "scripts/ci/ios-sim-linux-test.sh",
   ".github/actions/setup-cmux-tui-rust/**",
@@ -5127,7 +5166,7 @@ python3 scripts/ci/ios_reliability_matrix.py --ios "$out/ios.log" --json "$out/m
 # fleet's pool already compiles and links the whole app (every production target the canary could name) in Debug at
 # every same-repository pull request head (scripts/ci/fleet_compile_result.py --phase app-debug, the record
 # cmux-next.yml's app-compile-fleet reads), so this step reads that one compile instead of compiling again on a Mac.
-# `alone`: it runs after the job's other steps, by when the fleet's compile (submitted at the push) has an answer.
+# `remote`: it waits on the fleet's compile (submitted at the push) beside the job's other steps, using no CPU here.
 # A fork's head is not compiled by the fleet; its Mac Release compile (cmux-next.yml release-compile) compiles it.
 # No pass (a fail, or no verdict in 25 min): the Mac fallback compiles it (Leo, 2026-11-25: "having our mac fleet be
 # able to like... exist as fallbacks if we fucked up logic for linux and whatnot is still fine").
@@ -5135,7 +5174,7 @@ python3 scripts/ci/ios_reliability_matrix.py --ios "$out/ios.log" --json "$out/m
 # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" and "we need to not only build, but use".
 job = "linux"
 timeout = 1800
-alone = true
+remote = true
 title = "Swift canary (build fleet)"
 about = "the build fleet's Debug compile of the app at the pull request's head, every target the change reaches (fleet_compile_result.py --phase app-debug)"
 inputs = ["Packages/macOS/CmuxNext/Sources/**.swift"]
@@ -5246,7 +5285,11 @@ if [ "$fork" = "1" ]; then
   exit 0
 fi
 [ "$head" = "-" ] && head="$(git rev-parse -q --verify 'HEAD^2' 2>/dev/null || git rev-parse HEAD)"
-args=(--repo "${GITHUB_REPOSITORY:-manaflow-ai/cmux}" --phase test-compile --packages "$packages" --wait 1500 --no-record 600)
+# --no-record 180: the controller answers 404 until a run's webhook names this head as the pull request's (its trust
+# check, cmux_next_app_debug_check.go appDebugTrustedLocked); a record seen still waits the full 1500 s. At 600 s a head
+# it never trusted held the linux job 10 min for this warning: #57830's job 141237165041, 05:12:41-05:22:51Z on
+# 2026-11-29, while that head's record came only after the job ended. 180 s covers the pull request runs' webhooks.
+args=(--repo "${GITHUB_REPOSITORY:-manaflow-ai/cmux}" --phase test-compile --packages "$packages" --wait 1500 --no-record 180)
 pr_args=()
 [ "$pr" = "-" ] || pr_args=(--pr "$pr")
 word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$head" ${pr_args[@]+"${pr_args[@]}"} "${args[@]}")" || word=none
@@ -5321,6 +5364,80 @@ if [ ${#selected[@]} -eq 0 ] && [ "${CI_FAST_TIER_PR_SCOPE:-1}" != 0 ] && [ -n "
 fi
 python3 -I scripts/cmux-next/fast-tier.py --root "${CMUX_MAC_ROOT:-$PWD}" --kind swift ${selected[@]+"${selected[@]}"} \
   --receipt "${RUNNER_TEMP:-$CI_TOOLS}/cmux-next-fast-tier.json"
+'''
+
+# Real Link input survives a lost route and a new UDP socket or TURN allocation.
+# Headless: no simulator boot, host network changes, or real device. The detector
+# itself has a 15-second setup bound and a 2-second recovery bound per case;
+# this step also allows compilation on a cold worker.
+[step.ios-roaming-headless]
+job = "linux"
+tier = "push"
+pr_scope = false
+alone = true
+timeout = 1200
+title = "iOS roaming: same-session input recovery"
+about = "direct rebind and TURN reallocation preserve every input on the production input lane within two seconds"
+needs = ["rust"]
+# Cargo closure from ios_link_ffi_key, rooted at mobile-link including test dependencies.
+# test_roaming_routes_its_cargo_closure keeps this list current.
+inputs = [
+  "ci/steps.toml",
+  "scripts/ci/ios_link_ffi_key.py",
+  "tests/test_ci_step_table.py",
+  "cmux-next-ios/rust/**",
+  "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/**",
+  "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+  "cmux-tui/crates/cmux-agent-pane-policy/**",
+  "cmux-tui/crates/cmux-api-compat/**",
+  "cmux-tui/crates/cmux-braid-carrier/**",
+  "cmux-tui/crates/cmux-braid-class/**",
+  "cmux-tui/crates/cmux-braid-path/**",
+  "cmux-tui/crates/cmux-build-space/**",
+  "cmux-tui/crates/cmux-bundle/**",
+  "cmux-tui/crates/cmux-cloud-phone-acp/**",
+  "cmux-tui/crates/cmux-cloud-wire/**",
+  "cmux-tui/crates/cmux-deadline/**",
+  "cmux-tui/crates/cmux-egress/**",
+  "cmux-tui/crates/cmux-fault/**",
+  "cmux-tui/crates/cmux-hop-relay/**",
+  "cmux-tui/crates/cmux-json/**",
+  "cmux-tui/crates/cmux-message-preview/**",
+  "cmux-tui/crates/cmux-mobile-core/**",
+  "cmux-tui/crates/cmux-output-paint/**",
+  "cmux-tui/crates/cmux-phone-page/**",
+  "cmux-tui/crates/cmux-proxy/**",
+  "cmux-tui/crates/cmux-rd-core/**",
+  "cmux-tui/crates/cmux-rd-engine/**",
+  "cmux-tui/crates/cmux-rd-link/**",
+  "cmux-tui/crates/cmux-rd-proto/**",
+  "cmux-tui/crates/cmux-relay-snapshot/**",
+  "cmux-tui/crates/cmux-remote-protocol/**",
+  "cmux-tui/crates/cmux-scope/**",
+  "cmux-tui/crates/cmux-tab-snapshots/**",
+  "cmux-tui/crates/cmux-terminal-projection/**",
+  "cmux-tui/crates/cmux-terminal-sizing/**",
+  "cmux-tui/crates/cmux-transport/**",
+  "cmux-tui/crates/cmux-transport-rewrite/**",
+  "cmux-tui/crates/cmux-unix-socket/**",
+  "cmux-tui/crates/cmux-wg/**",
+  "cmux-tui/crates/ghostty-vt/**",
+  "cmux-tui/crates/ghostty-vt-sys/**",
+  "cmux-tui/vendor/crossterm/**",
+  "cmux-tui/vendor/smoltcp/**",
+  "cmux-tui/vendor/terminput-crossterm/**",
+]
+
+run = '''
+cd cmux-next-ios/rust
+export CARGO_TERM_COLOR=never
+TIMEFORMAT='ROAMING_BUILD_AND_TEST wall_s=%R local_user_s=%U local_sys_s=%S'
+time cargo test --locked -p cmux-mobile-link --test roaming_gate -- --nocapture
 '''
 
 [step.phone-speed-icount]
