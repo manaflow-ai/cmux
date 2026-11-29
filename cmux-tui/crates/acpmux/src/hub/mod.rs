@@ -397,6 +397,8 @@ pub(crate) mod session_pages;
 mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
+mod shared;
+pub use shared::Shared;
 #[cfg(test)]
 mod shared_row_tests;
 mod shutdown;
@@ -797,12 +799,12 @@ pub struct HubEvent {
     /// origin but a peer daemon's), built by the first connection that sends it and shared by the
     /// rest (`server::deliver`). HOT PATH AUDIT area F, row A4: a streamed token is copied and
     /// encoded once, not once per attached connection.
-    pub update_line: Arc<std::sync::OnceLock<Option<Arc<str>>>>,
+    pub update_line: Arc<Shared<String>>,
     /// The record's `_acpmux/event` params (`server::event_value`) for an event stream of a chat
     /// of this daemon's own, built by the first connection that sends it and shared by the rest
     /// (`server::deliver`): a streamed token's message is copied and converted once, not once per
     /// attached connection, and a client that asked for compact chunks reads it in place.
-    pub event_params: Arc<std::sync::OnceLock<serde_json::Value>>,
+    pub event_params: Arc<Shared<serde_json::Value>>,
     /// The session's row as a watcher's `_acpmux/session_changed` carries it, without and with
     /// its tools, built by the first watching connection that sends it and shared by the rest
     /// (`server::deliver`): one build per record, not one per watching connection. The ring
