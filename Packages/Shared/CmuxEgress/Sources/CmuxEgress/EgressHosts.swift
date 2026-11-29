@@ -6,6 +6,7 @@ enum EgressHosts {
         "*.atlassian.net",
         "*.r2.cloudflarestorage.com",
         "accounts.google.com",
+        "aiplatform.googleapis.com",
         "api-staging.chatmux.dev",
         "api.*.wdev.cmux.dev",
         "api.anthropic.com",
