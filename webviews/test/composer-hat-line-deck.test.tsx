@@ -54,6 +54,7 @@ const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
 const { trayItems } = await import("../src/agent-session/acpmux/subagents/runningTray");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
 const { resetTrayOpenMemory } = await import("../src/agent-session/acpmux/subagents/trayFoldMemory");
+const { DECK_MARKS } = await import("../src/agent-session/acpmux/subagents/HatHeadDeck");
 type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
 type BackgroundCommand = import("../src/agent-session/acpmux/session-info/processes").BackgroundCommand;
 type StartedSession = import("../src/agent-session/acpmux/started/startedSessions").StartedSession;
@@ -103,7 +104,8 @@ async function mount(arm: string, props: Record<string, unknown> = {}) {
   );
   const head = () => host.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
   const title = () => host.querySelector(".acpmux-running-tray__title")?.textContent ?? "";
-  const marks = () => [...host.querySelectorAll<HTMLElement>(".acpmux-hat-deck__mark")];
+  // A line's marks; `trail` also keeps empty slots (`data-blank`, #61105), which are no line's.
+  const marks = () => [...host.querySelectorAll<HTMLElement>(".acpmux-hat-deck__mark:not([data-blank])")];
   // React's enter and leave come from pointerover and pointerout with the node the pointer came from.
   const enter = async (node: Element, from: Element | null = null) =>
     act(async () => {
@@ -126,11 +128,26 @@ describe("the one-line hat's marks", () => {
     try {
       expect(marks().length).toBe(3);
       const deck = host.querySelector(".acpmux-hat-deck")!;
+      // After the words a deck of marks keeps every slot, empty ones too, so the bar never re-lays out
+      // (#61105); one with a command's chip (cmux#65782), which has its own width, keeps none.
+      expect(deck.querySelectorAll(".acpmux-hat-deck__mark").length).toBe(3);
+      expect(deck.querySelectorAll("[data-command-chip]").length).toBe(1);
       expect(deck.getAttribute("data-at")).toBe("trail");
       const title = host.querySelector(".acpmux-running-tray__title")!;
       expect(title.compareDocumentPosition(deck) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(host.querySelector(".acpmux-hat-hide")).toBeNull();
       expect(host.querySelector(".acpmux-running-tray__tuck")).not.toBeNull();
+    } finally {
+      await done();
+    }
+  });
+
+  test("a deck of marks alone keeps every slot after the sentence (#61105)", async () => {
+    const { host, done } = await mount("trail", { items: trayItems([reviewer], [], [port], false) });
+    try {
+      const deck = host.querySelector(".acpmux-hat-deck")!;
+      expect(deck.querySelectorAll(".acpmux-hat-deck__mark").length).toBe(DECK_MARKS);
+      expect(deck.querySelectorAll("[data-command-chip]").length).toBe(0);
     } finally {
       await done();
     }

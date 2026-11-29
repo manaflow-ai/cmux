@@ -278,11 +278,11 @@ public final class UpdaterService {
     /// link counts as metered, so a launch check's update does not download on Low Data Mode before
     /// the monitor says which link this is (#39680 review F1).
     @ObservationIgnored var networkPending = false
-    /// `updates.downloadAutomatically` and `meteredNetwork` as last configured; nothing downloads
-    /// by itself until the settings load (``configure``).
+    /// `updates.downloadAutomatically` and `meteredNetwork` as last configured (none until ``configure``).
     @ObservationIgnored var downloadSetting: (enabled: Bool, metered: UpdateMeteredMode) = (false, .deferLowData)
-    /// ``configure`` applied the `updates.*` settings once: before that the fast check and the
-    /// release push read nothing (`updates.checkAutomatically` may be off).
+    /// Notify Only (or paused): a found update nobody asked for is the notice card, not the footer icon (cmux#66319).
+    var foundUpdateAsksOnCard = false
+    /// ``configure`` applied the `updates.*` settings once (before that the fast check and release push read nothing).
     @ObservationIgnored var settingsApplied = false
     /// The found update waiting on the update-found step: its build, and the dismiss that ends its
     /// Sparkle prompt without skipping it (a newer build replaces it, ``TipUpdateCheck``). Replaced by tests.
