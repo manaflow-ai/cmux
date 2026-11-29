@@ -1638,6 +1638,16 @@ fn checkout_of(cwd: &Path) -> Result<Option<Checkout>> {
     Ok(Some(Checkout { top, branch, origin, dirty: !status.is_empty(), default_branch }))
 }
 
+/// `before` (a [`checkout_of`] answer) with its branch and its uncommitted changes read again,
+/// the two that can change while a chat runs: two git calls in place of [`checkout_of`]'s six.
+fn checkout_refreshed(before: Checkout) -> Result<Checkout> {
+    let top = &before.top;
+    let branch = git(top, &["symbolic-ref", "-q", "--short", "HEAD"]).filter(|b| !b.is_empty());
+    let status = git(top, &["status", "--porcelain", "--untracked-files=normal"])
+        .ok_or_else(|| anyhow!("git status failed in {}", top.display()))?;
+    Ok(Checkout { branch, dirty: !status.is_empty(), ..before })
+}
+
 /// Pushes HEAD of `top` to the full ref `dest` on `origin` (`refs/heads/BRANCH`, or a
 /// [`SNAPSHOT_REFS`] one), never forced: a branch that moved on there refuses the move rather
 /// than losing either side. The push names the chat's lane `lane` ([`named`]). Returns the
