@@ -681,11 +681,14 @@ class TheRepository(unittest.TestCase):
         # cmux remote web wasm ran on every cmux-tui pull request (2026-11-27 00:30-01:30Z: 419 runs on 333 heads,
         # 327 job-min). It builds cmux-remote-web alone, so only that crate's dependency closure, the workspace
         # inputs, its apt script and its workflow run it; a router that failed or was skipped still runs it.
+        # `cargo build --target wasm32-unknown-unknown -p cmux-remote-web` builds the library only (binaries_only):
+        # its native dev-dependency cmux-remote (#66901's daemon interop test) and that crate's acpmux data never build.
         _, all_jobs = jobs.load_map((ROOT / jobs.MAP).read_text())
         job = next(j for j in all_jobs if j.id == "remote-web-wasm")
         with git_tree.GitTree(ROOT) as tree:
             inputs = jobs.Graph(tree, [], all_jobs).inputs(job)
-        for path in ["cmux-tui/crates/cmux-remote-web", "cmux-tui/crates/cmux-remote-protocol/src",
+        for path in ["cmux-tui/crates/cmux-remote-web/src", "cmux-tui/crates/cmux-remote-web/Cargo.toml",
+                     "cmux-tui/crates/cmux-remote-protocol/src",
                      "scripts/ci/apt-ensure.sh", ".github/workflows/cmux-tui-spec.yml"]:
             with self.subTest(path=path):
                 self.assertIn(path, inputs)

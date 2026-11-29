@@ -102,6 +102,7 @@ import hashlib
 import itertools
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -434,10 +435,19 @@ def no_link_at(entry: Path) -> None:
         entry.unlink()
 
 
+def owned_runner(runner: str) -> bool:
+    """A runner on an owned Mac: a standing glaeda runner, or the fleet scheduler's per-job runner
+    (<node>-cv2-<stamp>-<hex>, hq mini-ops/sched-mac-asker.py), which runs a trusted job in a reused
+    workspace (JOBS/ws-<k>) so a kept build matches its path. Before, only glaeda counted, and a scheduler job
+    built CmuxNext from nothing: the tip Swift suite ran 95 minutes on one and hit its 135-minute timeout on
+    another (runs 46228845392, 46233165323, 2026-11-29); 25-40 minutes on a glaeda runner."""
+    return "-glaeda" in runner or re.search(r"-cv2-\d", runner) is not None
+
+
 def link(workspace: Path, store: Path, runner: str, fingerprint: str | None = None,
          verdict: dict[str, object] | None = None) -> list[str]:
     """VERDICT, when given, gets the warm-start state, reason and kept bytes."""
-    if "-glaeda" not in runner or not store.is_dir():
+    if not owned_runner(runner) or not store.is_dir():
         return []
     scratch = store / SCRATCH
     scratch_existed = scratch.is_dir() and any(scratch.iterdir())
@@ -691,7 +701,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
     build in one root; glaeda-disk and prune see it held. Roots are numbered and a job takes the lowest free
     one, so the mini keeps as many as jobs ran at once, as far as free disk above the reserve allows.
     FINGERPRINTS (tests) names root k's directory instead of shared_fingerprint(..., k)."""
-    if "-glaeda" not in runner or not store.is_dir():
+    if not owned_runner(runner) or not store.is_dir():
         return None
     scratch = store / SCRATCH
     scratch_existed = scratch.is_dir() and any(scratch.iterdir())
@@ -970,7 +980,7 @@ def seed_lease(workspace: Path, seed_workspace: Path, runner: str,
     /Users/runner/_work/cmux and marks it with SEED_MARKER), another job holding it, or no room above
     glaeda's floor (seed_fits) even after make_seed_room dropped the idle SwiftPM scratch it may.
     The packages' .build stay real directories there: the job restores the seed into them."""
-    if "-glaeda" not in runner or os.path.realpath(workspace) == os.path.realpath(seed_workspace):
+    if not owned_runner(runner) or os.path.realpath(workspace) == os.path.realpath(seed_workspace):
         return None
     parent = seed_workspace.parent
     if (not parent.is_dir() or parent.is_symlink() or not os.access(parent, os.W_OK)
