@@ -71,12 +71,16 @@ else
 fi
 
 # swift build's compiler errors and its last lines: `tail -n 5` alone kept only "Failed frontend command" and hid the
-# error itself (ui shells build run 46275212249).
+# error itself (ui shells build run 46275212249). swift colors its diagnostics, so the grep reads the log without its
+# escape codes, with each error's source lines: the colored `error:` line was missed and only the quoted source
+# shown (run 46298684086).
 build_product() {
   local log="$out.build-$1.log" status=0
   mkdir -p "$(dirname "$log")"
   swift build --package-path "$package" --product "$1" > "$log" 2>&1 || status=$?
-  if [ "$status" -ne 0 ]; then grep -E '(^|: )error: ' "$log" | head -n 40 || true; fi
+  if [ "$status" -ne 0 ]; then
+    sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E -A4 '(^|: )error: ' | grep -v '^Failed frontend command' | head -n 80 || true
+  fi
   tail -n 5 "$log"
   return "$status"
 }
