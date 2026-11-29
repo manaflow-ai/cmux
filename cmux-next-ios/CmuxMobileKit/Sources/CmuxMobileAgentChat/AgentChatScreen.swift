@@ -845,10 +845,6 @@ public struct AgentChatBottomStack: View {
                     .transition(.opacity.combined(with: .offset(y: 8)))
                     .accessibilityHint("Dismiss")
                 }
-                if !store.outgoing.isEmpty {
-                    OutgoingMessagesView(store: store)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
                 if !store.queue.isEmpty {
                     QueuedPromptsView(store: store, text: $surface.text)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))

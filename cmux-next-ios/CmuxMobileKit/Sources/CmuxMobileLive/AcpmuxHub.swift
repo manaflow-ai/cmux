@@ -1146,10 +1146,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             sendTasks[promptID] = task
             return
         }
-        if case .cancelSend(let promptID) = intent {
-            sendTasks[promptID]?.cancel()
-            return
-        }
         let stoppedTurn = runningTurnID
         Task {
             // A call the link lost (a timeout, a dropped channel) waits for the link and goes once
@@ -1193,8 +1189,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     func perform(_ intent: AgentClientIntent, hub: AcpmuxHub, stoppedTurn: String?) async throws {
         let session = JSONValue.string(sessionID)
         switch intent {
-        case .prompt, .cancelSend:
-            break // handled above
+        case .prompt:
+            break // sent above
         case .retryFailedTurn:
             _ = try await hub.request("_acpmux/retry", .object(["sessionId": session]))
         case .cancel:
@@ -1297,7 +1293,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var chainedSendsPreparing = 0
     /// Each prompt the outbox holds, by its `promptId`: what to write when it goes.
     private var promptPayloads: [String: HeldPrompt] = [:]
-    /// Each message's send until it is written or held, by prompt id: Stop cancels its upload.
+    /// Each message's send until it is written or held, by prompt id: a prompt the outbox gives
+    /// back past the hold cancels its upload (``promptsGaveUp(_:)``).
     private var sendTasks: [String: Task<Void, Never>] = [:]
     /// The composer's files, uploading to the Mac since they were picked (``prestageAttachments(_:)``).
     private let prestager = AttachmentPrestager()
@@ -1350,7 +1347,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// acpmux docs/prompt-uploads.md) and goes as a reference, so the photo's bytes never sit in
     /// front of a later message on the link: the outbox writes a later prompt while this one's
     /// uploads are on their way (Rust `cmux_composer_send::chat`), and this one once they are
-    /// done. Stop cancels the upload; a failed one gives the draft back with why.
+    /// done. A prompt given back cancels the upload; a failed one gives the draft back with why.
     private func sendAtTap(text: String, attachments: [AgentAttachment], steer: Bool, promptID: String,
                            resend: Bool, hub: AcpmuxHub) {
         let sentAt = now()
@@ -1399,7 +1396,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                                    key: String, promptID: String, hub: AcpmuxHub) async throws -> JSONValue {
         let report: AttachmentPrestager.Report = { [weak self] step in
             guard let self, self.promptPayloads[promptID] != nil else { return }
-            self.emit(.promptUploading(promptID: promptID, step))
             self.promptOutbox.uploadProgressed(uploadId: key, nowMs: ChatPromptClock.milliseconds(self.now()))
         }
         try Task.checkCancellation()
@@ -1655,25 +1651,20 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     ///   `resource` block with its text when it is UTF-8 text up to 256 KiB, or
     ///   a `resource_link` to the uploaded path (the agent reads it there).
     /// A failed upload throws, so nothing is sent without its attachments.
-    /// Each upload shows on the message as it starts (``AgentSessionEvent/promptUploading(promptID:_:)``).
     /// Its bounds, resume and byte progress are the upload engine's (`AttachmentUploadClient`,
     /// lane/ios-attachment-send).
     func promptBlocks(text: String, attachments: [AgentAttachment], promptID: String, hub: AcpmuxHub, directory: String?,
                       prestaged: [String: AttachmentPrestager.Entry] = [:]) async throws -> [JSONValue] {
-        let progress: @Sendable (AgentUploadProgress) -> Void = { [weak self] step in
-            Task { @MainActor in self?.emit(.promptUploading(promptID: promptID, step)) }
-        }
-
         var promptUpload: (@Sendable (LinkUpload.Payload, String) async throws -> AttachmentPrestager.Result)?
         if hub.supportsPromptUploads, let connection = hub.connection {
             let session = sessionID
             promptUpload = { payload, name in
                 try await Self.uploadPrompt(payload, name: name, sessionID: session, over: connection,
-                                            report: { progress($0) })
+                                            report: { _ in })
             }
         }
         return try await Self.promptBlocks(text: text, attachments: attachments, link: hub.macLink, cwd: directory,
-                                           macName: summary.macName, progress: progress, prestaged: prestaged,
+                                           macName: summary.macName, prestaged: prestaged,
                                            promptUpload: promptUpload)
     }
 
