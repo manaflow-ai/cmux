@@ -214,7 +214,7 @@ pub(super) fn validate_effect_fields(
 
 /// `after` of a `tab.create_browser` or `tab.create_terminal` is a tab id.
 fn validate_public_after(fields: &Map<String, Value>) -> anyhow::Result<()> {
-    if let Some(after) = fields.get(crate::mux::browser_tab_create::PUBLIC_AFTER_FIELD) {
+    if let Some(after) = fields.get(browser_tab_create::PUBLIC_AFTER_FIELD) {
         anyhow::ensure!(
             after.as_str().is_some_and(|tab| !tab.is_empty()),
             "bad request: after must be a tab id"
