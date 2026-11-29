@@ -13,7 +13,7 @@
 //!   no recap: an agent's or a lane's chat is never read that way. A person
 //!   shows a chat by attaching to it with `visible: true` or viewing it
 //!   (`_acpmux/view`), here or through a peer daemon's link, from a
-//!   connection no agent may be behind (`server/view.rs` `shows_person`,
+//!   connection no agent may be behind (`server/view.rs` `recaps_person`,
 //!   #34075). An attach that says nothing about what it shows (a supervisor,
 //!   a script, an agent's CLI following the chat), the subscription a prompt,
 //!   `session/new` or a resume makes for whoever sent it, and a link's own
