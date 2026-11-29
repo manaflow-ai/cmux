@@ -6,7 +6,7 @@ fix this in the app". His NIGHTLY listed 649 machines whose links restarted a fe
 spent most of its time in the sidebar rows pass (SidebarSameTurn -> SidebarBridge.passSections), whose cost grew with
 the machine count.
 
-One tagged bench app (bench_launch.py) gets --machines fixture SSH machines (`debug.machine_churn {machines}`: one
+One tagged bench app (bench_launch.py) gets --machines fixture SSH machines (`debug.cloud_machine_fixture {churn: {machines}}`: one
 workspace each, connected, no link ever started), then two phases, each --seconds long:
   idle   nothing changes,
   churn  --flips-per-second links flip in turn (connected -> failed -> connected), each one change of one machine's
@@ -76,7 +76,7 @@ def rows_pass_share(path: str) -> dict:
 
 def phase(app, bench, name: str, seconds: float, flips_per_second: float, sample: bool, out: str) -> dict:
     app.call("debug.hangs", {"clear": True}, timeout=30)
-    app.call("debug.machine_churn", {"spans": True})
+    app.call("debug.cloud_machine_fixture", {"churn": {"spans": True}})
     pid = bench.process.pid
     cpu0, t0 = cpu_seconds(pid), time.monotonic()
     sampler = None
@@ -90,11 +90,11 @@ def phase(app, bench, name: str, seconds: float, flips_per_second: float, sample
         count = int(owed)
         owed -= count
         if count:
-            app.call("debug.machine_churn", {"flip": count, "from": phase.next})
+            app.call("debug.cloud_machine_fixture", {"churn": {"flip": count, "from": phase.next}})
             phase.next += count
             flips += count
         time.sleep(step)
-    spans = app.call("debug.machine_churn", {"spans": True})
+    spans = app.call("debug.cloud_machine_fixture", {"churn": {"spans": True}})
     elapsed = time.monotonic() - t0
     cpu1 = cpu_seconds(pid)
     watchdog = app.call("debug.hangs", {"limit": 3}, timeout=30)
@@ -141,7 +141,7 @@ def run(opts) -> dict:
         app = sfb.App(bench.socket)
         seeded = {}
         for _ in range(0, opts.machines, 50):
-            seeded = app.call("debug.machine_churn", {"machines": min(50, opts.machines - (seeded.get("machines") or 0))})
+            seeded = app.call("debug.cloud_machine_fixture", {"churn": {"machines": min(50, opts.machines - (seeded.get("machines") or 0))}})
         report["seed"] = seeded
         if (seeded.get("machines") or 0) < opts.machines:
             report["fixture_short"] = f"{seeded.get('machines')} of {opts.machines} machines seeded: {seeded}"

@@ -1,7 +1,7 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import Foundation
 
-/// `debug.machine_churn` (DEBUG and bench builds; scripts/cmux-next/machine-churn-bench.py): a remote machine whose link
+/// `debug.cloud_machine_fixture {churn}` (DEBUG builds; scripts/cmux-next/machine-churn-bench.py): a remote machine whose link
 /// drops and comes back. Leo's NIGHTLY of 2026-11-29 listed 649 machines whose links restarted a few times a minute
 /// ("cmux is chugging rn and has been for the past few hours"); each restart is one change of one machine's store.
 /// A fixture machine's store holds one workspace on one terminal and flips between connected and a failed link.
