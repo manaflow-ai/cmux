@@ -69,7 +69,7 @@ export function firstUseInstallPhases(manifest: RolesManifest, role: string): Ar
     `LC_ALL=C comm -13 ${APT_DIR}/before.tsv ${APT_DIR}/after.tsv | sed 's/^/ADDED\\t/'`,
   ].join(" && ");
   return [
-    { name: "apt-fetch", command: `{ ${aptDebFetchCommand(manifest.debs, pins, manifest.aptSnapshot, debs)}; }` },
+    { name: "apt-fetch", command: `{ ${aptDebFetchCommand(manifest.debs, pins, manifest.aptSnapshot, debs, Math.floor(EXEC_LIMIT_MS / 1000) - 10)}; }` },
     { name: "apt-install", command: apt },
     ...entry.programs.map((p) => ({ name: `program-${p.name}`, command: `{ ${programInstallCommand(p)}; } >/tmp/cmux-dl-${p.name}.log 2>&1 || { tail -20 /tmp/cmux-dl-${p.name}.log; false; }` })),
   ];
