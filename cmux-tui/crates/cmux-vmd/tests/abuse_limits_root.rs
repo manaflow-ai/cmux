@@ -120,8 +120,16 @@ fn throughput(ns: &str, log: &Log, secs: u64) -> f64 {
     });
     std::thread::sleep(Duration::from_millis(300));
     let g = log.lock().unwrap_or_else(|p| p.into_inner());
-    let c = g[before..].iter().find(|c| c.port == 80).expect("the sink saw the connection");
-    let span = c.last.unwrap().duration_since(c.first.unwrap()).as_secs_f64().max(0.001);
+    // The connection that carried data: a burst's late accepts (no bytes) can land after `before`.
+    let c = g[before..]
+        .iter()
+        .filter(|c| c.port == 80)
+        .max_by_key(|c| c.bytes)
+        .expect("the sink saw the connection");
+    let (Some(first), Some(last)) = (c.first, c.last) else {
+        panic!("the sink read no bytes on the throughput connection: {c:?}")
+    };
+    let span = last.duration_since(first).as_secs_f64().max(0.001);
     c.bytes as f64 / span
 }
 
