@@ -55,6 +55,18 @@ pub(super) fn program_notice(sender: &Value) -> bool {
         && sender.get("label").and_then(Value::as_str).is_some_and(|label| label != relay.name())
 }
 
+/// Whether a message of `class` from `sender` that waited for this machine
+/// (`prompt_provenance::waited`) still rides along instead of waking the chat: a program's FYI
+/// ([`program_notice`]). It says the same thing late as on time, and the lane-gh broker sends a
+/// program's line with no class, so `notice_waited` took each resend from a peer's outbox for a
+/// possible question and woke the chat at once. One lane VM, 24 h to 2026-11-29 09Z: 120 of the
+/// 224 program FYIs it took had waited (co-owner notes, a coordinator's program lines), each a
+/// wake with nothing to do. Leo, 2026-11-28: "us not getting fucking swamped by our own fucking
+/// wake-ups, our own tool calls". A program's question or block still wakes by its class.
+pub(super) fn program_fyi_waits_quiet(class: PromptClass, sender: &Value) -> bool {
+    class == PromptClass::Fyi && program_notice(sender)
+}
+
 /// Whether a tool's notice ([`Item::tool_notice`], `prompt_provenance::notice`) is an info one:
 /// a tool's line that asks nothing, so as an FYI it rides along ([`Item::rides_along`]).
 pub(super) fn tool_info_notice(notice: Option<&Value>) -> bool {
