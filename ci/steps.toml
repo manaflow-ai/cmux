@@ -3641,6 +3641,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/linux_sandbox/supervisor/*",
   "cmux-tui/crates/acpmux/src/live_models/*",
   "cmux-tui/crates/acpmux/src/login_env/*",
+  "cmux-tui/crates/acpmux/src/mcp_pool/*",
   "cmux-tui/crates/acpmux/src/memory_mount/*",
   "cmux-tui/crates/acpmux/src/pairing/*",
   "cmux-tui/crates/acpmux/src/place_mode/*",
