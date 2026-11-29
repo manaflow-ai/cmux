@@ -1253,6 +1253,13 @@ impl Hub {
         self.stop_auto_resume_by(session, None);
     }
 
+    /// A Stop's rate-limit park lifted itself (`rate_hold.rs` `park_lift`): the continuation
+    /// that Stop kept does not run, as at any other Stop; the queue goes on without it. Called
+    /// while the chat is still parked, so the continuation it wakes lifts nothing.
+    pub(super) fn stop_auto_resume_quietly(&self, session: &Session) {
+        self.stop_auto_resume_by(session, None);
+    }
+
     /// A plain log load's read of the chat's stop records (`log_load.rs`): those the restore
     /// point carries (`point_stops`, through `after`), and the ones past it. The first prompt
     /// after a restart then finds the set read, not a scan of every segment's kind copy under

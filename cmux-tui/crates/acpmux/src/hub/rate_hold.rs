@@ -206,9 +206,16 @@ struct HoldState {
     parked: Option<u64>,
     /// When the chat last told the session it reports to that it parked.
     noticed_at: Option<u64>,
-    /// The park is its strikes' ([`Hub::park_rate_hold`]), not a person's Stop: it lifts
-    /// itself once its backoff ran out ([`Hub::spawn_park_lift`]).
+    /// The park lifts itself once its backoff ran out ([`Hub::spawn_park_lift`]): a strikes'
+    /// park ([`Hub::park_rate_hold`]) and a Stop's ([`Hub::park_at_stop`]) both do. False once
+    /// a retry or the person's prompt took it back.
     lifts_itself: bool,
+    /// When the park lifts itself (Unix ms), once known: a retry that is not the person's
+    /// waits no longer than that for a Stop's park ([`RateHold::retry_at`]).
+    lifts_at: Option<u64>,
+    /// A Stop parked it, or stopped it while parked: its lift lets the queue go on, never the
+    /// cut turn's continuation (the Stop was of that work).
+    by_stop: bool,
     /// The agent process quit on the limit between turns ([`Hub::hold_at_exit`]): the chat's
     /// stop count then ([`Session::stops`]). The timer's lift at the reset starts the agent again.
     revive: Option<u64>,
@@ -241,7 +248,9 @@ impl RateHold {
     pub(crate) fn retry_at(&self) -> Option<u64> {
         let s = self.lock();
         let parked = s.parked?;
-        Some(parked.saturating_add(backoff_ms(s.strikes, MIN_HOLD_MS)))
+        let backoff = parked.saturating_add(backoff_ms(s.strikes, MIN_HOLD_MS));
+        // A Stop's park lifts itself at its own time (`park_at_stop`): no later than that.
+        Some(s.lifts_at.filter(|_| s.by_stop).map_or(backoff, |at| at.min(backoff)))
     }
 
     /// Whether the limit has the chat: held, parked, or with a strike. A Stop parks such a chat
@@ -541,8 +550,12 @@ impl Hub {
     ) {
         let (notice, parked_at) = {
             let mut s = session.rate_hold.lock();
+            if s.parked.is_none() {
+                s.by_stop = false;
+            }
             let parked_at = *s.parked.get_or_insert(now);
             s.lifts_itself = true;
+            s.lifts_at = None;
             s.until = Some(u64::MAX);
             s.turn = Some(turn.to_owned());
             let due = s.noticed_at.is_none_or(|at| now.saturating_sub(at) >= NOTICE_EVERY_MS);
@@ -552,7 +565,7 @@ impl Hub {
             (due, parked_at)
         };
         session.rate_hold.changed.notify_waiters();
-        self.spawn_park_lift(session, parked_at);
+        self.spawn_park_lift(session, parked_at, None);
         let context = self.usage_stats_of(session, &session.meta()).and_then(|s| s.context_tokens);
         self.append(
             session,
@@ -566,30 +579,50 @@ impl Hub {
     }
 
     /// A Stop of a chat the limit has ([`RateHold::limited`]) parks it instead of releasing it:
-    /// it starts nothing by itself, and what comes in queues until `acpmux retry` or the
-    /// person's own prompt. With `keeps_continuation`, the continuation that waits stays and
-    /// goes on with the retry; without, the Stop took it. Recorded once, with no notice: the
-    /// person stopped it.
+    /// it starts nothing by itself, and what comes in queues. With `keeps_continuation`, the
+    /// continuation that waits stays and goes on with `acpmux retry` or the person's own prompt;
+    /// without, the Stop took it. Recorded once, with no notice: the person stopped it.
+    ///
+    /// The park lifts itself, as a strikes' park does ([`Hub::spawn_park_lift`]): at the hold's
+    /// own deadline when the chat was held until one, else once the backoff of its strikes ran
+    /// out. A Stop never holds the chat longer than its limit did. Its lift lets what queued go
+    /// on as the next turn, without the cut turn's continuation. Before, a Stop's park waited for
+    /// the person alone: another agent's `cmux agents chat interrupt` of an idle chat held for 17
+    /// minutes parked it for good, and its `send` and `continue` queued behind the park with the
+    /// chat idle (https://github.com/manaflow-ai/cmux/issues/67900).
     pub(super) fn park_at_stop(&self, session: &Session, keeps_continuation: bool) {
-        let (turn, strikes) = {
+        let now = now_ms();
+        let (turn, strikes, parked_at, lifts_at) = {
             let mut s = session.rate_hold.lock();
             s.continuation &= keeps_continuation;
-            // The person stopped it: it waits for them, whatever parked it first.
-            s.lifts_itself = false;
+            s.by_stop = true;
             if s.parked.is_some() {
+                // Parked already (its strikes, or an earlier Stop): its lift stays as it was.
                 return;
             }
-            s.parked = Some(now_ms());
+            let held_until = s.until.filter(|until| *until != u64::MAX && *until > now);
+            let lifts_at = held_until.unwrap_or_else(|| {
+                let configured =
+                    self.config.try_read().ok().and_then(|c| c.auto_resume_delays_ms.clone());
+                let base = backoff_base(&super::auto_resume::effective_delays(configured));
+                now.saturating_add(backoff_ms(s.strikes.max(1), base))
+            });
+            s.parked = Some(now);
             s.until = Some(u64::MAX);
-            (s.turn.clone(), s.strikes)
+            s.lifts_itself = true;
+            s.lifts_at = Some(lifts_at);
+            (s.turn.clone(), s.strikes, now, lifts_at)
         };
         session.rate_hold.changed.notify_waiters();
         self.append(
             session,
             "mux",
             "rate_limit_parked",
-            json!({"turnId": turn, "strikes": strikes, "noticed": false, "why": "stopped", "host": hold_host()}),
+            json!({"turnId": turn, "strikes": strikes, "noticed": false, "why": "stopped", "liftsAt": lifts_at, "host": hold_host()}),
         );
+        if let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) {
+            hub.spawn_park_lift_of(session.id.clone(), parked_at, lifts_at);
+        }
     }
 
     /// The one line a parked chat sends the session it reports to (its lane's parent, else the
@@ -636,16 +669,18 @@ impl Hub {
     /// ([`Hub::rate_hold_due`]). With none waiting the hold ends, and when anything queued the
     /// queue's next turn carries the continuation's words. None when the chat is not parked.
     pub(super) fn unpark_rate_hold(&self, session: &Arc<Session>, why: &str) -> Option<Unparked> {
-        let (turn, waits, strikes) = {
+        let (turn, waits, strikes, by_stop) = {
             let mut s = session.rate_hold.lock();
             s.parked?;
             s.parked = None;
             s.lifts_itself = false;
+            s.lifts_at = None;
+            let by_stop = std::mem::take(&mut s.by_stop);
             s.strikes = s.strikes.min(PARK_AFTER - 1);
             if s.continuation {
                 s.until = Some(now_ms());
             }
-            (s.turn.clone(), s.continuation, s.strikes)
+            (s.turn.clone(), s.continuation, s.strikes, by_stop)
         };
         self.append(
             session,
@@ -662,7 +697,9 @@ impl Hub {
             return Some(Unparked::Continues(turn.unwrap_or_default()));
         }
         let queued = session.queue().iter().any(|q| !q.aside());
-        if queued {
+        // A Stop's park that lifted itself carries no continuation's words: the Stop was of
+        // that work, and only what queued since goes on.
+        if queued && !(by_stop && why == "backoff") {
             let error = session
                 .meta()
                 .last_turn
@@ -758,9 +795,13 @@ impl Hub {
                     s.noticed_at = Some(last.at);
                     s.until = Some(u64::MAX);
                     s.turn = turn;
-                    // Its strikes parked it, not a person's Stop: it lifts itself as before.
-                    s.lifts_itself = last.msg.get("why").and_then(Value::as_str) != Some("stopped");
-                    lift = s.lifts_itself.then_some(last.at);
+                    // Its strikes' park and a Stop's both lift themselves (`park_at_stop`); a
+                    // Stop's names its time, and one from before it did lifts at its backoff.
+                    s.lifts_itself = true;
+                    s.by_stop = last.msg.get("why").and_then(Value::as_str) == Some("stopped");
+                    let at = last.msg.get("liftsAt").and_then(Value::as_u64);
+                    s.lifts_at = at;
+                    lift = Some((last.at, at));
                     false
                 }
                 "rate_limit_held" => {
@@ -784,8 +825,8 @@ impl Hub {
         if spawn {
             self.spawn_rate_hold_timer(session);
         }
-        if let Some(parked_at) = lift {
-            self.spawn_park_lift(session, parked_at);
+        if let Some((parked_at, at)) = lift {
+            self.spawn_park_lift(session, parked_at, at);
         }
     }
 
@@ -797,24 +838,67 @@ impl Hub {
     /// per half hour, never a dead chat (Leo, 2026-11-24: "didn't we build auto retries for
     /// this? why do they fail instead of waiting it out?"). Until then the park stays: a person's
     /// Stop, retry or prompt, or a new park, ends this lift, and a closed chat is not lifted.
-    fn spawn_park_lift(self: &Arc<Self>, session: &Arc<Session>, parked_at: u64) {
+    ///
+    /// `at`: when it lifts, when the park named it (a Stop's, `park_at_stop`); else the backoff
+    /// of its strikes from `parked_at`.
+    fn spawn_park_lift(self: &Arc<Self>, session: &Arc<Session>, parked_at: u64, at: Option<u64>) {
         let hub = self.clone();
         let weak = Arc::downgrade(session);
+        // One per park; it ends at the lift, with the chat, or with the hub.
         self.scope.spawn_until_cancelled("rate-park-lift", async move {
-            let configured = hub.config.read().await.auto_resume_delays_ms.clone();
-            let base = backoff_base(&super::auto_resume::effective_delays(configured));
-            let Some(strikes) = weak.upgrade().map(|s| s.rate_hold.strikes()) else { return };
-            let at = parked_at.saturating_add(backoff_ms(strikes, base));
-            tokio::time::sleep(Duration::from_millis(at.saturating_sub(now_ms()))).await;
-            let Some(session) = weak.upgrade() else { return };
-            let ours = {
-                let s = session.rate_hold.lock();
-                s.parked == Some(parked_at) && s.lifts_itself
-            };
-            if ours && session.status() != SessionStatus::Closed {
-                hub.unpark_rate_hold(&session, "backoff");
-            }
+            hub.park_lift(weak, parked_at, at).await;
         });
+    }
+
+    /// [`Hub::spawn_park_lift`] for a chat known by its id (`park_at_stop` holds no `Arc`).
+    fn spawn_park_lift_of(self: &Arc<Self>, session: String, parked_at: u64, at: u64) {
+        let hub = self.clone();
+        self.scope.spawn_until_cancelled("rate-park-lift", async move {
+            let found =
+                hub.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&session).cloned();
+            let Some(found) = found else { return };
+            hub.park_lift(Arc::downgrade(&found), parked_at, Some(at)).await;
+        });
+    }
+
+    async fn park_lift(
+        self: &Arc<Self>,
+        weak: std::sync::Weak<Session>,
+        parked_at: u64,
+        at: Option<u64>,
+    ) {
+        let at = match at {
+            Some(at) => at,
+            None => {
+                let configured = self.config.read().await.auto_resume_delays_ms.clone();
+                let base = backoff_base(&super::auto_resume::effective_delays(configured));
+                let Some(session) = weak.upgrade() else { return };
+                let mut s = session.rate_hold.lock();
+                let at = parked_at.saturating_add(backoff_ms(s.strikes, base));
+                if s.parked == Some(parked_at) {
+                    s.lifts_at = Some(at);
+                }
+                at
+            }
+        };
+        tokio::time::sleep(Duration::from_millis(at.saturating_sub(now_ms()))).await;
+        let Some(session) = weak.upgrade() else { return };
+        let (ours, by_stop) = {
+            let mut s = session.rate_hold.lock();
+            let ours = s.parked == Some(parked_at) && s.lifts_itself;
+            // A Stop's park goes on without the cut turn's continuation: the Stop was of it.
+            if ours && s.by_stop {
+                s.continuation = false;
+            }
+            (ours, s.by_stop)
+        };
+        if !ours || session.status() == SessionStatus::Closed {
+            return;
+        }
+        if by_stop {
+            self.stop_auto_resume_quietly(&session);
+        }
+        self.unpark_rate_hold(&session, "backoff");
     }
 
     /// A `rate_limit` continuation of `turn` waits here for the hold's deadline `until`, or for

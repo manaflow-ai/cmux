@@ -177,6 +177,68 @@ async fn stop_parks_a_rate_limited_chat_until_a_retry() {
     assert!(row.get("rateLimitedUntil").is_none(), "{row}");
 }
 
+/// https://github.com/manaflow-ai/cmux/issues/67900: another agent's `chat interrupt` of an idle
+/// chat the limit held parked it for good, and its later `send`s and `continue`s waited
+/// "behind earlier prompts" with nothing running. A Stop's park now lifts itself at the hold's
+/// own reset: the idle chat starts its queue's head then, with no retry and no person's prompt,
+/// and the continuation the Stop was of does not run.
+#[tokio::test]
+async fn a_stopped_rate_limited_chat_drains_its_queue_at_the_reset() {
+    let (hub, mut c) = setup_queue(PermissionPolicy::ApproveAll).await;
+    hub.config.write().await.auto_resume_delays_ms = Some(vec![25]);
+    let id = new_session(&mut c, "interrupted").await;
+    let r = c.request(method::SESSION_PROMPT, json!({
+        "sessionId": id,
+        "prompt": [{"type": "text", "text": format!("recover-once: {LIMIT}; Retry-After: 2")}],
+        "_meta": {"acpmux": {"promptId": "p-interrupted"}}
+    })).await;
+    assert!(r.is_err());
+    until(&hub, &id, |k| k.iter().any(|k| k == "auto_resume_scheduled")).await;
+    let reset =
+        of_kind(&hub, &id, "rate_limit_held").last().unwrap().msg["until"].as_u64().unwrap();
+    // The idle chat's interrupt, as `cmux agents chat interrupt` sends it.
+    c.request(method::SESSION_CANCEL, json!({"sessionId": id})).await.unwrap();
+    let parked = of_kind(&hub, &id, "rate_limit_parked");
+    assert_eq!(parked.len(), 1, "{:?}", kinds(&hub, &id));
+    assert_eq!(parked[0].msg["why"], "stopped", "{parked:?}");
+    assert_eq!(
+        parked[0].msg["liftsAt"], reset,
+        "a Stop holds no longer than the limit: {parked:?}"
+    );
+    let _sent =
+        c.send(method::SESSION_PROMPT, from_agent(&id, "m-1", "Chief", "continue now")).await;
+    let _again = c.send(method::SESSION_PROMPT, from_agent(&id, "m-2", "Chief", "Continue.")).await;
+    // Parked until the reset: nothing starts before it.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(acpmux::store::now_ms() < reset, "the test reached the reset before it looked");
+    assert_eq!(of_kind(&hub, &id, "turn_started").len(), 1, "{:?}", kinds(&hub, &id));
+    let row = hub.session_summary(&hub.resolve(&id).unwrap());
+    assert_eq!(row["queued"], 2, "{row}");
+
+    // At the reset the park lifts itself and the queue's head starts a turn, carrying both.
+    let k = until(&hub, &id, |k| k.iter().filter(|k| *k == "turn_result").count() >= 2).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let started = of_kind(&hub, &id, "turn_started");
+    assert_eq!(started.len(), 2, "one turn after the reset: {k:?}");
+    assert!(started[1].at >= reset, "it waited for the reset: {} < {reset}", started[1].at);
+    let unparked = of_kind(&hub, &id, "rate_limit_unparked");
+    assert_eq!(unparked.len(), 1, "{k:?}");
+    assert_eq!(unparked[0].msg["why"], "backoff", "{unparked:?}");
+    let last = user_messages(&hub, &id).pop().unwrap().to_string();
+    for words in ["continue now", "Continue."] {
+        assert!(last.contains(words), "{words} missing from {last}");
+    }
+    // The Stop was of the cut turn's work: its continuation never runs, nor its words.
+    assert!(
+        user_messages(&hub, &id).iter().all(|m| m["promptId"] != "p-interrupted~resume-1"),
+        "{k:?}"
+    );
+    assert!(!last.contains("rate limit"), "no continuation's words: {last}");
+    let row = hub.session_summary(&hub.resolve(&id).unwrap());
+    assert_eq!(row["queued"], 0, "{row}");
+    assert!(row.get("rateLimitParked").is_none(), "{row}");
+}
+
 /// The person's own prompt resumes a chat Stop parked: it runs at once, long before the reset,
 /// carrying the continuation's words; the other agent's message goes in after it.
 #[tokio::test]

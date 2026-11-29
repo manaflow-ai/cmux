@@ -858,6 +858,10 @@ pub(in crate::cli) fn state(global: &GlobalArgs, target: &str) -> Result<Value, 
         // Other sessions' messages its Claude Code holds (acpmux `hub/native_messaging.rs`).
         ("heldMessages", "held_messages"),
         ("queued", "queued"),
+        // The account's rate limit holds or parks it: what is queued waits for that, not for
+        // earlier prompts (https://github.com/manaflow-ai/cmux/issues/67900).
+        ("rateLimitedUntil", "rate_limited_until"),
+        ("rateLimitParked", "rate_limit_parked"),
     ] {
         if let Some(value) = info.get(from).filter(|value| !value.is_null()) {
             state.insert(to.into(), value.clone());
