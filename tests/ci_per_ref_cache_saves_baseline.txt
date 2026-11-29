@@ -34,7 +34,6 @@ reload-build.yml: build: Save DerivedData cache
 # listed so the guard is green again and catches the next one. Each is a shrink target like the rest.
 cas-replay.yml: a1: Save the marker
 cas-replay.yml: u2: Save the marker
-chat-size-ladder.yml: ladder: Cache cargo build
 ci-web.yml: react-apps-check-shard: Save the React Compiler transform cache
 cmux-next-compile-preflight.yml: web: Cache the web bundles under this source key
 ios-link-ffi-cache-seed.yml: fleet: Save CmuxMobileLinkFFI.xcframework
