@@ -63,7 +63,10 @@ pub struct Transform {
 
 /// `EdgeTlsRule` as the platform sends it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Also takes the platform's flattened `OwnHostEdgeRule` (`{domain, destination, headers}`, no
+/// action: an allow).
 pub struct EdgeTlsRule {
+    #[serde(default = "allow")]
     pub action: String,
     pub domain: String,
     #[serde(default)]
@@ -71,6 +74,12 @@ pub struct EdgeTlsRule {
     pub destination: Destination,
     #[serde(default)]
     pub transform: Vec<Transform>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+}
+
+fn allow() -> String {
+    "allow".to_owned()
 }
 
 /// One checked rule: where `domain` goes and the headers added on the way.
@@ -98,7 +107,8 @@ impl Rule {
         if r.action != "allow" {
             bail!("edge rule action must be \"allow\"");
         }
-        let mut headers = BTreeMap::new();
+        let mut headers: BTreeMap<String, String> =
+            r.headers.iter().map(|(k, v)| (k.to_ascii_lowercase(), v.clone())).collect();
         for t in &r.transform {
             for (k, v) in &t.headers {
                 headers.insert(k.to_ascii_lowercase(), v.clone());
@@ -550,7 +560,24 @@ mod tests {
             transform: vec![Transform {
                 headers: headers.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
             }],
+            headers: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn flattened_own_host_rules_parse_and_check() {
+        let json = r#"[{"domain":"platform.cmux.internal",
+            "destination":{"host":"api.example.com","port":443},
+            "headers":{"Authorization":"Bearer abc","x-cmux-route":"platform"}}]"#;
+        let rules: Vec<EdgeTlsRule> = serde_json::from_str(json).unwrap();
+        let checked = check_rules(&rules).unwrap();
+        assert_eq!(checked[0].domain, "platform.cmux.internal");
+        assert_eq!(checked[0].destination.host, "api.example.com");
+        assert_eq!(checked[0].headers["authorization"], "Bearer abc");
+        assert_eq!(checked[0].headers["x-cmux-route"], "platform");
+        let bad = r#"[{"domain":"a.example.com","destination":{"host":"b.example.com","port":443},
+            "headers":{"x":"a\r\nb: c"}}]"#;
+        assert!(check_rules(&serde_json::from_str::<Vec<EdgeTlsRule>>(bad).unwrap()).is_err());
     }
 
     #[test]

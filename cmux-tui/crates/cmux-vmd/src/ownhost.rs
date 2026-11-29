@@ -16,7 +16,9 @@
 //! PUT    /v1/templates/{name}     {snapshot_id}
 //! GET    /v1/templates
 //! DELETE /v1/templates/{name}
+//! PUT    /v1/vms/{id}/edge-rules  {request_id, rule: {domain, destination, headers}}  (404: no such rule)
 //! PUT    /v1/vms/{id}/edge-rules/{domain}  {destination: {host, port}, headers}  (404: no such rule)
+//! GET    /v1/capabilities  {edge_rules, edge_rule_replace, max_edge_rules}
 //! ```
 //!
 //! `edge_rules` are cmux-platform's `EdgeTlsRule`s (action `allow`, destination port 443): the
@@ -416,7 +418,9 @@ pub fn routes<S: Clone + Send + Sync + 'static>(own: Arc<OwnHost>) -> Router<S> 
         .route("/v1/vms/{id}/snapshot", post(snapshot))
         .route("/v1/vms/{id}/files", put(write_file))
         .route("/v1/vms/{id}/exec", post(exec))
+        .route("/v1/vms/{id}/edge-rules", put(edge_api::replace_named_edge_rule))
         .route("/v1/vms/{id}/edge-rules/{domain}", put(edge_api::replace_edge_rule))
+        .route("/v1/capabilities", get(edge_api::get_capabilities))
         .route("/v1/capacity", get(capacity))
         .route("/v1/templates", get(templates))
         .route("/v1/templates/{name}", put(put_template).delete(delete_template))

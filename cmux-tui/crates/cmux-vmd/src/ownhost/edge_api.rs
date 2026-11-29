@@ -70,6 +70,42 @@ pub(super) struct EdgeRuleBody {
     headers: BTreeMap<String, String>,
 }
 
+/// The platform's replace (cmux-platform ownhost `replaceTlsRule`): the rule names its domain.
+/// `request_id` is accepted; a replace is idempotent on its own.
+#[derive(Deserialize)]
+pub(super) struct ReplaceBody {
+    #[serde(default, rename = "request_id")]
+    _request_id: Option<String>,
+    rule: NamedRule,
+}
+
+#[derive(Deserialize)]
+struct NamedRule {
+    domain: String,
+    destination: edge::Destination,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+}
+
+/// What this host can do, for the platform to read before it routes a feature here.
+pub(super) fn capabilities(edge_on: bool) -> serde_json::Value {
+    json!({"edge_rules": edge_on, "edge_rule_replace": edge_on, "max_edge_rules": edge::MAX_RULES})
+}
+
+pub(super) async fn get_capabilities(State(own): St) -> ApiResult {
+    Ok(Json(capabilities(own.edge.is_some())).into_response())
+}
+
+/// `PUT /v1/vms/{id}/edge-rules` with `{request_id, rule: {domain, destination, headers}}`.
+pub(super) async fn replace_named_edge_rule(
+    State(own): St,
+    Path(id): Path<String>,
+    Json(b): Json<ReplaceBody>,
+) -> ApiResult {
+    let NamedRule { domain, destination, headers } = b.rule;
+    replace(&own, id, domain, destination, headers)
+}
+
 /// Replace the VM's rule for `domain` (vmapi's PUT .../https-proxies/{hostname}): 404 when the VM
 /// has no rule for it.
 pub(super) async fn replace_edge_rule(
@@ -77,9 +113,18 @@ pub(super) async fn replace_edge_rule(
     Path((id, domain)): Path<(String, String)>,
     Json(b): Json<EdgeRuleBody>,
 ) -> ApiResult {
+    replace(&own, id, domain, b.destination, b.headers)
+}
+
+fn replace(
+    own: &OwnHost,
+    id: String,
+    domain: String,
+    destination: edge::Destination,
+    headers: BTreeMap<String, String>,
+) -> ApiResult {
     own.host.get(&id).map_err(|_| not_found())?;
-    let rule =
-        edge::Rule::new(&domain, b.destination, b.headers).map_err(|e| bad(format!("{e:#}")))?;
+    let rule = edge::Rule::new(&domain, destination, headers).map_err(|e| bad(format!("{e:#}")))?;
     let Some(e) = &own.edge else { return Err(bad("this host has no TLS edge")) };
     if !e.replace(&id, rule).map_err(backend)? {
         return Err(ApiError(
@@ -90,4 +135,31 @@ pub(super) async fn replace_edge_rule(
     }
     Ok(Json(json!({"vm_id": id, "domain": domain.to_ascii_lowercase(), "replaced": true}))
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capabilities_report_the_edge_only_when_it_runs() {
+        assert_eq!(capabilities(true)["edge_rules"], json!(true));
+        assert_eq!(capabilities(true)["edge_rule_replace"], json!(true));
+        assert_eq!(capabilities(false)["edge_rules"], json!(false));
+    }
+
+    #[test]
+    fn the_platforms_replace_body_parses() {
+        let b: ReplaceBody = serde_json::from_value(json!({
+            "request_id": "r-1",
+            "rule": {"domain": "platform.cmux.internal",
+                     "destination": {"host": "api.example.com", "port": 443},
+                     "headers": {"authorization": "Bearer x"}},
+        }))
+        .unwrap();
+        let rule = edge::Rule::new(&b.rule.domain, b.rule.destination, b.rule.headers).unwrap();
+        assert_eq!(rule.domain, "platform.cmux.internal");
+        assert_eq!(rule.headers["authorization"], "Bearer x");
+        assert!(serde_json::from_value::<ReplaceBody>(json!({"request_id": "r"})).is_err());
+    }
 }
