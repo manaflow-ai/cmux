@@ -187,6 +187,12 @@ fn lower(schema: &Value) -> (Value, bool) {
             return (lowered, nullable || inner);
         }
         let lowered: Vec<_> = rest.iter().map(|v| lower(v).0).collect();
+        // A union of enums and literals is one enum on the wire: schemars writes an enum with a
+        // `#[serde(other)]` catch-all as `oneOf[enum, const]`. #67458 gave HereDeviceKind one and
+        // the ABI check read `type enum -> untagged_union` (base autofix run 46267761313).
+        if let Some(values) = enum_values(&lowered) {
+            return (json!({ "kind": "enum", "values": values }), nullable);
+        }
         return (json!({ "kind": "untagged_union", "variants": lowered }), nullable);
     }
     let (ty, nullable) = match object.get("type") {
