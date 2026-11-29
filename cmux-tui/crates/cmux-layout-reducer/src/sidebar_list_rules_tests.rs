@@ -274,13 +274,22 @@ fn shelved_chats_fold_first_behind_working_and_open_below_it() {
     let open = FoldOptions { open: HashSet::from([FoldKind::Working]), ..o.clone() };
     assert_eq!(
         fold(&drawn, &workspaces, &[], &open),
-        entries(&[(3, 0), (4, 0), (WORKING_FOLD, 2), (1, 0), (1, 1), (SETTLED_FOLD, 1), (DONE_FOLD, 1)])
+        entries(&[
+            (3, 0),
+            (4, 0),
+            (WORKING_FOLD, 2),
+            (1, 0),
+            (1, 1),
+            (SETTLED_FOLD, 1),
+            (DONE_FOLD, 1)
+        ])
     );
     // A filter shows every match where it is.
     let filtering = FoldOptions { filtering: true, ..o.clone() };
     assert_eq!(fold(&drawn, &workspaces, &[], &filtering), drawn);
     // A drag of a shelved row unfolds every list.
-    let shelf_only = FoldOptions { shelved: HashSet::from(["waits".to_owned()]), ..FoldOptions::default() };
+    let shelf_only =
+        FoldOptions { shelved: HashSet::from(["waits".to_owned()]), ..FoldOptions::default() };
     let shelf_only = FoldOptions { folds_archived: false, archive_section: false, ..shelf_only };
     assert!(drag_unfolds(&[ws("waits")], &[], &shelf_only));
     assert!(!drag_unfolds(&[ws("live")], &[], &shelf_only));
