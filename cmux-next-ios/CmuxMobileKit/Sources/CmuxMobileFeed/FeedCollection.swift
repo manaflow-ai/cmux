@@ -204,6 +204,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var cellsConfigured = 0
     /// A snapshot or a layout batch is still on its way (tests wait for it).
     var hasPendingWork: Bool { applyScheduled || batchInFlight }
+    /// A prefetch is laying rows out off the main thread (tests wait for it).
+    var isPrefetching: Bool { !prefetching.isEmpty }
 
     init(context: FeedRowContext, swipe: FeedSwipeCoordinator, control: FeedListControl) {
         self.context = context
@@ -1390,13 +1392,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    var stored: [String] = []
                     for layout in built {
                         let id = layout.key.item.id
                         self.prefetching.remove(id)
                         // A row that changed meanwhile is laid out when it shows.
                         guard let item = self.items[id], self.key(for: item) == layout.key else { continue }
                         self.layouts.store(layout, for: layout.key)
+                        stored.append(id)
                     }
+                    // The rows about to scroll in: a shape none has drawn yet is drawn once at rest
+                    // (the warm-up), not in the frame the row first shows.
+                    if !stored.isEmpty { self.scheduleWarmUp(stored) }
                 }
             }
         }
