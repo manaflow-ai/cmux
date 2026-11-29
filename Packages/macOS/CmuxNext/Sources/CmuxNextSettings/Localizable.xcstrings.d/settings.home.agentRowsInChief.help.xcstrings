@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.home.agentRowsInChief.help" : {
+      "comment" : "Help under the Show Subagents in Chief toggle (home.agentRowsInChief).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subagents the Chief starts or messages show as rows among its messages."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يظهر الوكلاء الفرعيون الذين يبدؤهم Chief أو يراسلهم كصفوف بين رسائله."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podagenti koje Chief pokrene ili kojima piše prikazuju se kao redovi među njegovim porukama."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Underagenter, som Chief starter eller skriver til, vises som rækker blandt dens beskeder."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subagenten, die der Chief startet oder anschreibt, erscheinen als Zeilen zwischen seinen Nachrichten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los subagentes que Chief inicia o a los que escribe aparecen como filas entre sus mensajes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les sous-agents que Chief lance ou à qui il écrit apparaissent en lignes parmi ses messages."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I subagenti che Chief avvia o a cui scrive appaiono come righe tra i suoi messaggi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief が開始したりメッセージを送ったりしたサブエージェントが、メッセージの間に行として表示されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ភ្នាក់ងាររងដែល Chief ចាប់ផ្ដើម ឬផ្ញើសារទៅ បង្ហាញជាជួរនៅចន្លោះសាររបស់វា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief가 시작하거나 메시지를 보낸 하위 에이전트가 메시지 사이에 행으로 표시됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Underagenter som Chief starter eller skriver til, vises som rader blant meldingene."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podagenci, których Chief uruchamia lub do których pisze, są widoczni jako wiersze między jego wiadomościami."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os subagentes que o Chief inicia ou para quem escreve aparecem como linhas entre as mensagens dele."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Субагенты, которых Chief запускает или которым пишет, показываются строками среди его сообщений."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เอเจนต์ย่อยที่ Chief เริ่มหรือส่งข้อความถึงจะแสดงเป็นแถวระหว่างข้อความของ Chief"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief'in başlattığı veya mesaj gönderdiği alt ajanlar, mesajlarının arasında satır olarak görünür."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Субагенти, яких Chief запускає або яким пише, показуються рядками серед його повідомлень."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các tác tử con mà Chief khởi chạy hoặc nhắn tin hiển thị thành hàng giữa các tin nhắn của Chief."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief 启动或发消息的子代理会以行的形式显示在其消息之间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief 啟動或傳訊息的子代理會以列的形式顯示在其訊息之間。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

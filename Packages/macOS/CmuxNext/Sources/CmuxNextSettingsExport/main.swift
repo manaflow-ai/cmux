@@ -20,8 +20,13 @@ guard arguments.count == 2 else {
 let root = URL(fileURLWithPath: arguments[1], isDirectory: true)
 do {
     let export = SettingsSchemaExport()
-    let catalog = try export.catalogKeys(xcstrings: Data(blockingContentsOf: root.appending(
-        path: "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings")))
+    // The Localizable table is one `<key>.xcstrings` file per key (Localizable.xcstrings.d, #56351), as
+    // SettingsSchemaExportTests reads it; the one Localizable.xcstrings it replaced is gone from the tree.
+    let folder = root.appending(path: "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d")
+    var catalog = Set<String>()
+    for name in try FileManager.checked.contentsOfDirectory(atPath: folder.path) where name.hasSuffix(".xcstrings") {
+        catalog.formUnion(try export.catalogKeys(xcstrings: Data(blockingContentsOf: folder.appending(path: name))))
+    }
     let schema = root.appending(path: "schemas/settings/settings-schema.json")
     try FileManager.checked.createDirectory(at: schema.deletingLastPathComponent(), withIntermediateDirectories: true)
     try export.json(catalog: catalog).blockingWrite(to: schema, atomically: true, encoding: .utf8)

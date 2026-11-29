@@ -2,14 +2,15 @@
 // Mini & Pets, then the chat's Bubble Style (`home.chiefBubbleStyle`, which before stood alone below
 // as a one-row "Chief Chat" card) and the bubble colors every chat starts with (`home.bubbleColors.*`,
 // whose unset value is Bubble Style's color, so they sit under it), then Show the Feed in Chief
-// (`home.feedInChief`, the chat's other Chief Chat row, so no one-row Chief Chat card comes back). A preview of the pet over
+// (`home.feedInChief`) and Show Subagents in Chief (`home.agentRowsInChief`), the chat's other Chief Chat rows,
+// so no Chief Chat card of their own comes back. A preview of the pet over
 // its rail with Show Pet / Hide Pet, then every character (the Chief Dock's pixel mascots) as a
 // card with its name and a line about it. The character is the Chief's avatar on every Chief
 // surface (Home, the sidebar, message cards) whether or not the pet floats, so the chosen one is
 // always checked, and a click swaps it everywhere without showing or hiding the pet (that is Show
 // Pet / Hide Pet's job). Hovering or focusing a character previews it on the rail. It draws the category's
 // Look rows (`home.chiefPetEnabled`, `home.chiefPetMascot`, `home.chiefBubbleStyle`, the four
-// `home.bubbleColors.*` and `home.feedInChief`), so SectionView leaves them out of the group list; search, the palette and
+// `home.bubbleColors.*`, `home.feedInChief` and `home.agentRowsInChief`), so SectionView leaves them out of the group list; search, the palette and
 // `cmux settings` still reach them.
 import { useRef, useState } from "react";
 import { useRowState, useStore, type RowState } from "../context";
@@ -40,6 +41,7 @@ import {
   CHIEF_BUBBLE_STYLE,
   CHIEF_BUBBLE_COLORS,
   CHIEF_FEED_IN_CHIEF,
+  CHIEF_AGENT_ROWS,
   CHIEF_PET_ROWS,
 } from "../cardRows";
 
@@ -49,6 +51,7 @@ export {
   CHIEF_BUBBLE_STYLE,
   CHIEF_BUBBLE_COLORS,
   CHIEF_FEED_IN_CHIEF,
+  CHIEF_AGENT_ROWS,
   CHIEF_PET_ROWS,
 };
 
@@ -146,6 +149,8 @@ export function ChiefPetCard({
   const bubbleRow = showBubbleStyle ? bubbles : undefined;
   const feed = rowsByKey.get(CHIEF_FEED_IN_CHIEF);
   const feedRow = visibleRows === null || visibleRows.has(CHIEF_FEED_IN_CHIEF) ? feed : undefined;
+  const agents = rowsByKey.get(CHIEF_AGENT_ROWS);
+  const agentRow = visibleRows === null || visibleRows.has(CHIEF_AGENT_ROWS) ? agents : undefined;
   return (
     <section
       className="group chief-pet ui-glass ui-glass-content"
@@ -211,13 +216,14 @@ export function ChiefPetCard({
           </div>
         </>
       )}
-      {(bubbleRow || colors.length > 0 || feedRow) && (
+      {(bubbleRow || colors.length > 0 || feedRow || agentRow) && (
         <div className="rows">
           {bubbleRow && <SettingRow row={bubbleRow} query={query} focused={focus === CHIEF_BUBBLE_STYLE} />}
           {colors.map((row) => (
             <SettingRow key={row.key} row={row} query={query} focused={focus === row.key} />
           ))}
           {feedRow && <SettingRow row={feedRow} query={query} focused={focus === CHIEF_FEED_IN_CHIEF} />}
+          {agentRow && <SettingRow row={agentRow} query={query} focused={focus === CHIEF_AGENT_ROWS} />}
         </div>
       )}
     </section>

@@ -587,6 +587,7 @@ history.closed.maxAgeDays
 history.closed.maxGroups
 history.commandRetentionDays
 history.terminalCommands
+home.agentRowsInChief
 home.attachments.keepLocation
 home.bubbleColors.received
 home.bubbleColors.receivedText

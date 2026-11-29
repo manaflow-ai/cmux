@@ -1,6 +1,15 @@
 import Foundation
 
 extension HomeStore {
+    /// Shows or hides every Chief transcript's agents rows (Settings > Chief > Show Subagents in Chief,
+    /// `home.agentRowsInChief`; cmux#66633: "the reporter doesn't want them"). Hidden, the Chief's spawns and tells
+    /// still reach their agents and each agent's chat still lists them; only the rows among the Chief's messages go.
+    public func setShowsAgentRows(_ shown: Bool) {
+        guard showsAgentRows != shown else { return }
+        showsAgentRows = shown
+        for conversation in agentMessages.keys { bumpTranscript(conversation) }
+    }
+
     /// Expands the agent-message fold `group` in `conversation`, or collapses it when expanded: a
     /// click on its row (``HomeAgentMessageRow/toggleLink(group:)``). The transcript shows the change.
     public func toggleAgentMessages(_ group: String, in conversation: ConversationID) {

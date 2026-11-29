@@ -14,14 +14,16 @@ nonisolated enum HomeAgentRunMapping {
             if let spawned = spawned(step) {
                 // A spawn is the Chief's first message to each agent it started: its task (with the `Title:` line
                 // the agent's pill and chat are named by; user 2026-11-04, msg 21664).
-                return spawned.map { peer, task, queued in
+                return spawned.map { peer, task, queued, failed in
                     HomeAgentRun.Message(id: "\(step.id):\(peer)", sequence: step.seq ?? 0, revision: step.rev ?? 0, peer: peer,
-                                         outgoing: true, text: task, date: date, sender: step.tool?.input?.sender, queued: queued)
+                                         outgoing: true, text: task, date: date, sender: step.tool?.input?.sender, queued: queued,
+                                         failed: failed)
                 }
             }
             let peer: String, text: String, outgoing: Bool
             var sender: String?
             var queued = false
+            var failed = false
             if step.kind == "tool", let tool = step.tool,
                (["tell", "optchat.tell", "mcp__optchat__tell"].contains(tool.name) || tool.input?.isTellEnvelope == true),
                let id = tool.input?.id, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -30,8 +32,8 @@ nonisolated enum HomeAgentRunMapping {
                 let reason = tool.output?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 // A successful tool invocation can refuse delivery (cancelled agent, deleted VM).
                 let refused = reason == "outcome: refused" || reason.hasPrefix("outcome: refused.")
-                if (step.status == "failed" || tool.status == "failed" || refused),
-                   let failureLabel = StatusIndicatorState.error.shortLabel {
+                failed = step.status == "failed" || tool.status == "failed" || refused || Self.isToolError(reason)
+                if failed, let failureLabel = StatusIndicatorState.error.shortLabel {
                     body += reason.isEmpty ? "\n[\(failureLabel)]" : "\n[\(failureLabel): \(reason)]"
                 }
                 (peer, text, outgoing) = (id, body, true)
@@ -48,27 +50,35 @@ nonisolated enum HomeAgentRunMapping {
             }
             return [HomeAgentRun.Message(id: step.id, sequence: step.seq ?? 0, revision: step.rev ?? 0,
                                          peer: peer, outgoing: outgoing, text: text, date: date, sender: sender,
-                                         queued: queued)]
+                                         queued: queued, failed: failed)]
         })
     }
 
-    /// A finished `spawn` step's agents, their tasks and whether each waits in the Chief's queue: its answer has one
-    /// `- a<N>: …` line per task, in task order, whether it started, was queued (`- a<N>: queued (…)`) or failed
-    /// (optchat-chief subagents.rs). Nil for any other step, a spawn with
+    /// A tell's answer that is the Chief's tool error, though the harness ended the call `completed`: `error: …`
+    /// (optchat-chief fold.rs) or the brain's own refusal (`no subagent a12`, `tell: …`, brain/spawns.rs).
+    static func isToolError(_ output: String) -> Bool {
+        let lower = output.lowercased()
+        return lower.hasPrefix("error:") || lower.hasPrefix("no subagent ") || lower.hasPrefix("tell: ")
+    }
+
+    /// A finished `spawn` step's agents, their tasks, whether each waits in the Chief's queue and whether it failed
+    /// to start: its answer has one `- a<N>: …` line per task, in task order, whether it started, was queued
+    /// (`- a<N>: queued (…)`) or failed (`- a<N>: did not start (…)`, optchat-chief subagents.rs). Nil for any other step, a spawn with
     /// no answer yet, or an answer whose lines name a different count of agents than it had tasks (a wrong name is
     /// worse than none).
-    private static func spawned(_ step: ConversationRunRows.Step) -> [(peer: String, task: String, queued: Bool)]? {
+    private static func spawned(_ step: ConversationRunRows.Step) -> [(peer: String, task: String, queued: Bool, failed: Bool)]? {
         guard step.kind == "tool", let tool = step.tool, let tasks = tool.input?.tasks, !tasks.isEmpty,
               ["spawn", "optchat.spawn", "mcp__optchat__spawn"].contains(tool.name) || tool.input?.isSpawnEnvelope == true,
               let output = tool.output else { return nil }
-        let ids = output.split(separator: "\n").compactMap { line -> (id: String, queued: Bool)? in
+        let ids = output.split(separator: "\n").compactMap { line -> (id: String, queued: Bool, failed: Bool)? in
             guard line.hasPrefix("- a"), let colon = line.firstIndex(of: ":") else { return nil }
             let id = line[line.index(line.startIndex, offsetBy: 2)..<colon]
             guard id.count > 1, id.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
             let outcome = line[line.index(after: colon)...].drop { $0 == " " }
-            return (String(id), outcome == "queued" || outcome.hasPrefix("queued ") || outcome.hasPrefix("queued("))
+            return (String(id), outcome == "queued" || outcome.hasPrefix("queued ") || outcome.hasPrefix("queued("),
+                    outcome.hasPrefix("did not start"))
         }
         guard ids.count == tasks.count else { return nil }
-        return zip(ids, tasks).map { ($0.id, $1, $0.queued) }
+        return zip(ids, tasks).map { ($0.id, $1, $0.queued, $0.failed) }
     }
 }

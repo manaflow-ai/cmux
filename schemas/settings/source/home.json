@@ -124,6 +124,31 @@
           "swift_owner": "HomeFeedRowsSetting"
         },
         {
+          "key": "home.agentRowsInChief",
+          "note": "A row per subagent the Chief started or messaged (its pill, with how long it has worked) among a Chief's messages (cmux#66633: a person who does not want them turns them off). The agent pane still lists them.",
+          "title": {
+            "key": "settings.home.agentRowsInChief",
+            "text": "Show Subagents in Chief"
+          },
+          "help": {
+            "key": "settings.home.agentRowsInChief.help",
+            "text": "Subagents the Chief starts or messages show as rows among its messages."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "chief",
+            "subagents",
+            "agents",
+            "tell",
+            "pills",
+            "rows",
+            "hide",
+            "home"
+          ],
+          "swift_owner": "HomeAgentRowsSetting"
+        },
+        {
           "key": "home.bubbleColors.sent",
           "note": "The bubble colours every chat starts with (user 2026-10-28); a chat's Chat Colors go over them. Unset keeps the bubble style's colour.",
           "title": {

@@ -318,8 +318,9 @@ public final class HomeNativeFixture {
     /// With `ago` S, the run began S seconds ago, so its working agents' pills show how long they have worked; each
     /// agent's session began 2, 3, 4… minutes after it (as the Chief's lanes say), and its pill counts from there.
     public func debugAgentMessages(notes: Bool = false, open: Bool = false, group: Bool = false, step: Int = 0, pill: String? = nil,
-                                   queued: Bool = false, ago: TimeInterval = 0) -> Bool {
+                                   queued: Bool = false, ago: TimeInterval = 0, hidden: Bool? = nil) -> Bool {
         guard let shown else { return false }
+        if let hidden { store.setShowsAgentRows(!hidden); return true } // Show Subagents in Chief off/on (cmux#66633)
         if let pill {
             guard let view else { return false }
             // As a click on it: over its drawn pill when it shows. The pill's frame is MessagesLab's DEBUG-only
@@ -368,7 +369,7 @@ public final class HomeNativeFixture {
                 HomeAgentRun.Message(id: "step-\(index)", sequence: UInt64(index + 1), revision: 1, peer: m.peer,
                                      outgoing: m.outgoing, text: m.text, date: start.addingTimeInterval(Double(index)),
                                      // The queued run: every agent but the first waits for a slot.
-                                     queued: queued && m.outgoing && index > 0)
+                                     queued: queued && m.outgoing && index > 0, failed: m.outgoing && m.text.contains("\n[Error"))
             }
             // Each step is a newer revision of the run (one more message each).
             var revision: UInt64 = 0
@@ -450,7 +451,6 @@ public final class HomeNativeFixture {
         ("a1033", true, "Title: Swift new tab page\n\nBuild a native new tab page for browser tabs."),
         ("a1034", true, "Title: Custom sidebar JS backend\n\nA JS backend drives a native sidebar through declarative rows; example preset from the last 24h of PRs."),
     ]
-
     /// The notes fixture run: five status notes in the Chief producer's words, a real report.
     private static let agentNotes: [(peer: String, outgoing: Bool, text: String)] =
         ["a931", "a933", "a936", "a939", "a940"].map { ($0, false, "(stopped without a report: its session is Disconnected)") }
@@ -461,7 +461,7 @@ public final class HomeNativeFixture {
         ("a938", true, "Buttons respond first click: test every button with one click, active and inactive window; fix the causes; add a CI guard."),
         ("a917", true, "Default picked: reserve one Mac mini's nightly slot so PR jobs stay off it, then land slice 2 with a plain push."),
         ("a934", true, "Add auto-archive: off by default, 3 days idle, in the Tidy Up dialog and Settings."),
-        ("a929", true, "Hold the push until the fleet runs finish, then plain push to feat-cmux-next."),
+        ("a12", true, "Keep going without stopping\n[Error: no subagent a12]"), // a failed tell draws no pill (cmux#66633)
         ("a888", true, "Check Text Size in the app and post light and dark shots.\n[Error: outcome: refused: agent was cancelled]"),
         ("a891", false, "Fixed the stuck nightly feed: the feed and the installed NIGHTLY are on the same build. [run 41156389247](https://github.com/manaflow-ai/cmux/actions/runs/41156389247)"),
     ]

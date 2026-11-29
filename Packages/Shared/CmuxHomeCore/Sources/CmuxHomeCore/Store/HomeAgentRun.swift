@@ -16,9 +16,14 @@ public struct HomeAgentRun: Hashable, Sendable {
         /// True for a message to the agent that waits with it in the Chief's queue (the spawn answer's
         /// `- a<N>: queued` line, or a tell's `outcome: queued`): the agent has not started yet.
         public var queued: Bool
+        /// True for a message to the agent that never reached it: its tell failed (`no subagent a12`, a tool error)
+        /// or was refused (`outcome: refused.`). The agent's own chat keeps it, marked failed; the Chief chat draws no
+        /// row for it, and it never makes the agent's pill read as working (cmux#66633: two failed tells drew pills
+        /// whose time ran on forever).
+        public var failed: Bool
 
         public init(id: String, sequence: UInt64, revision: UInt64, peer: String, outgoing: Bool, text: String, date: Date,
-                    sender: String? = nil, queued: Bool = false) {
+                    sender: String? = nil, queued: Bool = false, failed: Bool = false) {
             self.id = id
             self.sequence = sequence
             self.revision = revision
@@ -28,6 +33,7 @@ public struct HomeAgentRun: Hashable, Sendable {
             self.date = date
             self.sender = sender
             self.queued = queued
+            self.failed = failed
         }
     }
 

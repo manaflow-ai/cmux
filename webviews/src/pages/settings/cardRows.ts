@@ -13,6 +13,8 @@ export const CHIEF_BUBBLE_COLORS: readonly string[] = ["sent", "sentText", "rece
 );
 /** Whether the main Chief's chat shows the Feed's notices (`HomeFeedRowsSetting`). */
 export const CHIEF_FEED_IN_CHIEF = "home.feedInChief";
+/** Whether a Chief's chat shows a row for each subagent it started or messaged (`HomeAgentRowsSetting`, cmux#66633). */
+export const CHIEF_AGENT_ROWS = "home.agentRowsInChief";
 /** The rows the Chief Pet card draws in place of their group. */
 export const CHIEF_PET_ROWS: ReadonlySet<string> = new Set([
   CHIEF_PET_ENABLED,
@@ -20,6 +22,7 @@ export const CHIEF_PET_ROWS: ReadonlySet<string> = new Set([
   CHIEF_BUBBLE_STYLE,
   ...CHIEF_BUBBLE_COLORS,
   CHIEF_FEED_IN_CHIEF,
+  CHIEF_AGENT_ROWS,
 ]);
 
 export const CHIEF_ENGINE = "home.chiefEngine";

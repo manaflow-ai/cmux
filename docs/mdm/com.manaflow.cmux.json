@@ -5282,6 +5282,12 @@
       "title" : "Record Terminal Commands",
       "type" : "boolean"
     },
+    "home.agentRowsInChief" : {
+      "default" : true,
+      "description" : "Subagents the Chief starts or messages show as rows among its messages.",
+      "title" : "Show Subagents in Chief",
+      "type" : "boolean"
+    },
     "home.attachments.keepLocation" : {
       "default" : false,
       "description" : "When off, location data is removed from photos and videos before they are attached.",
