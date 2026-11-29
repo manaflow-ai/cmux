@@ -4,7 +4,8 @@
 //! ```text
 //! POST   /v1/vms                  {request_id, template_id, vcpus, mem_mib, disk_gib, name, tag,
 //!                                  edge_rules?: [{domain, destination:{host,port}, headers}]}
-//! PUT    /v1/vms/{id}/edge-rules  {request_id, rule}   -> {vm_id, domain, replaced}
+//! PUT    /v1/vms/{id}/edge-rules  {request_id, rule}   -> {vm_id, domain, replaced: true}
+//!                                  (404 edge_rule_missing: it never adds a domain)
 //! GET    /v1/capabilities         {edge_rules, ...}
 //! GET    /v1/vms?name=N | ?label=KEY:VALUE&offset=&limit=
 //! GET    /v1/vms/{id}
@@ -863,17 +864,17 @@ async fn put_edge_rule(
     {
         return Ok(answer(&r.vm_id, e));
     }
-    let m = own.host.get(&id).map_err(|_| not_found())?;
-    let had_rules = !edge.rules(&id).is_empty();
+    own.host.get(&id).map_err(|_| not_found())?;
     let domain = b.rule.domain.clone();
-    let (replaced, domains) = edge.put(&id, b.rule).map_err(bad)?;
-    if !had_rules {
-        own.open_edge(&edge, &id, m.slot).await.map_err(backend)?;
-    }
-    if !replaced {
-        // A new domain: the guest resolves it to the proxy too.
-        let domains: Vec<&str> = domains.iter().map(String::as_str).collect();
-        own.guest_edge(&edge, &id, &domains).await?;
+    // Only a rule the create named is replaced (cmux-platform API.md "Edge rules"): the guest
+    // resolves only those domains to the proxy. A miss changes nothing and keeps no record, so
+    // its replay answers the same 404.
+    if !edge.put(&id, b.rule).map_err(bad)? {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "edge_rule_missing",
+            "this VM has no edge rule for that domain".into(),
+        ));
     }
     let r = Record {
         request_id: b.request_id,
@@ -882,10 +883,10 @@ async fn put_edge_rule(
         vm_id: id,
         at_ms: now_ms(),
         snapshot_id: None,
-        edge: Some((domain, replaced)),
+        edge: Some((domain, true)),
     };
     own.record(r.clone())?;
-    Ok(answer(&r.vm_id, r.edge.as_ref().unwrap_or(&(String::new(), replaced))))
+    Ok(answer(&r.vm_id, r.edge.as_ref().unwrap_or(&(String::new(), true))))
 }
 
 /// What this daemon serves beyond the base contract.

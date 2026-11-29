@@ -219,18 +219,16 @@ pub fn validate_rules(rules: &[EdgeRule]) -> Result<(), String> {
     Ok(())
 }
 
-/// Replace the rule for `rule.domain` in `rules`, or add it; `Ok(true)` when it replaced one.
-pub fn put_rule(rules: &mut Vec<EdgeRule>, rule: EdgeRule) -> Result<bool, String> {
+/// Replace the rule for `rule.domain` in `rules`: `Ok(false)`, changing nothing, when there is
+/// none. A PUT never adds a domain: a VM's domains are the ones its create named, which are the
+/// ones its guest resolves to the proxy.
+pub fn put_rule(rules: &mut [EdgeRule], rule: EdgeRule) -> Result<bool, String> {
     rule.validate()?;
-    if let Some(slot) = rules.iter_mut().find(|r| r.domain == rule.domain) {
-        *slot = rule;
-        return Ok(true);
-    }
-    if rules.len() >= MAX_RULES {
-        return Err(format!("at most {MAX_RULES} edge rules"));
-    }
-    rules.push(rule);
-    Ok(false)
+    let Some(slot) = rules.iter_mut().find(|r| r.domain == rule.domain) else {
+        return Ok(false);
+    };
+    *slot = rule;
+    Ok(true)
 }
 
 /// The guest's request as the destination gets it: every copy of the rule's header names the
@@ -452,15 +450,19 @@ impl Edge {
         Ok(())
     }
 
-    /// Replace or add one rule for `vm`: `(replaced, every domain now)`.
-    pub fn put(&self, vm: &str, rule: EdgeRule) -> Result<(bool, Vec<String>), String> {
+    /// Replace `vm`'s rule for `rule.domain`: `Ok(false)`, changing nothing, when it has none.
+    pub fn put(&self, vm: &str, rule: EdgeRule) -> Result<bool, String> {
         let mut all = self.lock_rules();
-        let mut list = all.get(vm).cloned().unwrap_or_default();
-        let replaced = put_rule(&mut list, rule)?;
+        let Some(mut list) = all.get(vm).cloned() else {
+            rule.validate()?;
+            return Ok(false);
+        };
+        if !put_rule(&mut list, rule)? {
+            return Ok(false);
+        }
         self.keep(vm, &list).map_err(|e| format!("keep the edge rules: {e}"))?;
-        let domains = list.iter().map(|r| r.domain.clone()).collect();
         all.insert(vm.to_owned(), list);
-        Ok((replaced, domains))
+        Ok(true)
     }
 
     /// Drop `vm`'s rules and listener (its VM is gone).

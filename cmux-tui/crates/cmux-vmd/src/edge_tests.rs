@@ -88,20 +88,38 @@ fn a_create_holds_at_most_eight_distinct_domains() {
 }
 
 #[test]
-fn a_put_replaces_its_domain_or_adds_it() {
+fn a_put_replaces_its_domain_and_never_adds_one() {
     let mut rules = vec![rule("a.example.com", "b", 443, &[("x-a", "old")])];
     assert_eq!(put_rule(&mut rules, rule("a.example.com", "b", 443, &[("x-a", "new")])), Ok(true));
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].headers["x-a"], "new");
+    // A domain the create did not name is a miss, and nothing changes.
     assert_eq!(put_rule(&mut rules, rule("c.example.com", "b", 443, &[])), Ok(false));
-    assert_eq!(rules.len(), 2);
-    for i in 0..6 {
-        put_rule(&mut rules, rule(&format!("d{i}.example.com"), "b", 443, &[])).unwrap();
-    }
-    assert!(put_rule(&mut rules, rule("full.example.com", "b", 443, &[])).is_err());
-    // A replace still fits at the cap.
-    assert_eq!(put_rule(&mut rules, rule("c.example.com", "z", 443, &[])), Ok(true));
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].headers["x-a"], "new");
+    // An invalid rule is refused before the lookup.
     assert!(put_rule(&mut rules, rule("BAD", "b", 443, &[])).is_err());
+}
+
+#[test]
+fn an_edge_put_misses_a_vm_or_domain_without_a_rule_and_keeps_nothing() {
+    let root = scratch("put-miss");
+    let upstream =
+        cmux_vault_egress::upstream_tls_with_roots(rustls::RootCertStore::empty()).unwrap();
+    let edge = Edge::open_with(&root, Arc::clone(&upstream)).unwrap();
+    // No rules at all for this VM.
+    assert_eq!(edge.put("vm-a", rule("a.example.com", "b", 443, &[])), Ok(false));
+    assert!(edge.rules("vm-a").is_empty());
+    assert!(!root.join("edge/rules/vm-a.json").exists());
+    edge.set_rules("vm-a", vec![rule("a.example.com", "b", 443, &[("x-a", "old")])]).unwrap();
+    assert_eq!(edge.put("vm-a", rule("c.example.com", "b", 443, &[])), Ok(false));
+    assert_eq!(edge.rules("vm-a").len(), 1);
+    assert_eq!(edge.put("vm-a", rule("a.example.com", "b", 443, &[("x-a", "new")])), Ok(true));
+    assert_eq!(edge.rules("vm-a")[0].headers["x-a"], "new");
+    // The replacement is what a restart reloads.
+    let again = Edge::open_with(&root, upstream).unwrap();
+    assert_eq!(again.rules("vm-a")[0].headers["x-a"], "new");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
