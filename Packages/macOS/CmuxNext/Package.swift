@@ -472,6 +472,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextHomeModel",
                 "CmuxNextHostPressure",
                 "CmuxNextHostPressureTunables",
+                "CmuxNextHostPressureUI",
                 "CmuxNextHostedChief",
                 "CmuxNextIcons",
                 "CmuxNextImportCards",
@@ -983,6 +984,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextImportSuggestions",
                 "CmuxNextOnboarding",
                 "CmuxNextSettings",
+                "CmuxNextWakeups",
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings
@@ -1607,6 +1609,19 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: daemonSwiftSettings
         ),
+        // Host pressure's gauges (RFD 0182 B10): the one view that draws every pressure the verdict
+        // carries (cmux-host-budget `gauges.rs` computes them), out of CmuxNextApp; the popover places it.
+        .target(
+            name: "CmuxNextHostPressureUI",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextDesign",
+                "CmuxNextHostPressure",
+                "CmuxNextHostPressureTunables",
+            ],
+            resources: [.process("Resources")],
+            swiftSettings: uiSwiftSettings
+        ),
         // VS Code (Inline): the one `serve-web` server on 127.0.0.1 behind Open Folder in VS Code
         // (Inline) and Stop/Restart VS Code Inline Server. The App opens its URL in a browser tab.
         .target(
@@ -2057,7 +2072,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWakeups",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
             ],
-            swiftSettings: daemonSwiftSettings
+            swiftSettings: daemonSwiftSettings,
+            plugins: ["DeviceGlyphGeneratorPlugin"]
         ),
         .testTarget(
             name: "CmuxNextDevicesTests",
@@ -2090,10 +2106,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
+        // CmuxScreenKit's rules are Rust (cmux-rd-core screen_kit); its
+        // Swift is thin wrappers over the C ABI, so its tests link
+        // CCmuxAppFFI here instead of running in their own package.
         .testTarget(
-            // CmuxScreenKit's rules are Rust (cmux-rd-core screen_kit); its
-            // Swift is thin wrappers over the C ABI, so its tests link
-            // CCmuxAppFFI here instead of running in their own package.
             name: "CmuxScreenKitTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
@@ -3237,7 +3253,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: ["CmuxNextActions"],
             swiftSettings: uiSwiftSettings
         ),
-    ] + [appFFI]
+    ] + [appFFI, .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin")]
 
 /// Targets in the Linux shape, each with every dependency it names also in it.
 let linuxTargetNames: Set<String> = [

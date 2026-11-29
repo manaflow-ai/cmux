@@ -237,8 +237,15 @@ const createFailureOf = (exit: Exit.Exit<unknown, unknown>, provider: UpstreamEr
   const error = failure.value;
   if (error instanceof UpstreamError) return { step: error.operation, status: error.status };
   const tag = typeof error === "object" && error !== null ? Reflect.get(error, "_tag") : undefined;
+  // A 503 after the provider call (the grow, the journal fence or the ownership write of a found VM) carries its
+  // dependency's name in its message (errors.ts unavailable). Staging 2026-11-29 06:25-06:28Z: 9 retries that found
+  // their cut create's VM failed in 0.4-17 s with failedStep "ServiceUnavailable" only, so no line said which step.
+  const dependency = tag === "ServiceUnavailable" ? FAILED_DEPENDENCY.exec(String(Reflect.get(Object(error), "message")))?.slice(1) : undefined;
+  if (dependency?.[0] !== undefined) return { step: dependency[0], status: dependency[1] === undefined ? null : Number(dependency[1]) };
   return { step: typeof tag === "string" ? tag : "unknown", status: null };
 };
+/** The dependency name and its HTTP status at the end of a ServiceUnavailable message (errors.ts dependencyOf). */
+const FAILED_DEPENDENCY = /\(([A-Za-z][A-Za-z0-9._-]{0,63})(?: \((?:HTTP (\d{3})|no response)\))?\)$/;
 
 /**
  * The vm_create line: one per create that reached the provider. A phase that made no provider call is null
