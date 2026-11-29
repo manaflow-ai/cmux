@@ -308,6 +308,8 @@ jobs:
           CMUX_TUI_BRANCH_ON_REQUEST: ${{ vars.CMUX_TUI_BRANCH_ON_REQUEST || '1' }}
           # A rate-limited (403/429) dispatch lookup is no request: the head builds nothing. '1' keeps it (scripts/ci/cmux_tui_superseded_push.py).
           CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN: ${{ vars.CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN }}
+          # A feat-cmux-next-* push no pull request reads builds nothing; '0' undoes it (scripts/ci/cmux_tui_superseded_push.py).
+          CMUX_TUI_INTEGRATION_ON_REQUEST: ${{ vars.CMUX_TUI_INTEGRATION_ON_REQUEST }}
         run: python3 scripts/ci/cmux_tui_superseded_push.py --event "$EVENT_NAME" --ref "$REF" --sha "$SHA"
       # BRANCH-INPUTS-GATE: a pull request head whose tree key equals its merge base's (it changes no
       # tree-key input) builds nothing: no musl, macOS or daemon-test leg (interim-coord, 2026-11-21:
@@ -573,6 +575,8 @@ jobs:
           CMUX_TUI_BRANCH_ON_REQUEST: ${{ vars.CMUX_TUI_BRANCH_ON_REQUEST || '1' }}
           # A rate-limited (403/429) dispatch lookup is no request: the head builds nothing. '1' keeps it (scripts/ci/cmux_tui_superseded_push.py).
           CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN: ${{ vars.CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN }}
+          # A feat-cmux-next-* push no pull request reads builds nothing; '0' undoes it (scripts/ci/cmux_tui_superseded_push.py).
+          CMUX_TUI_INTEGRATION_ON_REQUEST: ${{ vars.CMUX_TUI_INTEGRATION_ON_REQUEST }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           # Set (a sha or 'unknown') only when this push is its coalescing window's one build.
           COALESCE_BASE: ${{ needs.coalesce.outputs.base }}
@@ -2352,6 +2356,8 @@ jobs:
           CMUX_TUI_BRANCH_ON_REQUEST: ${{ vars.CMUX_TUI_BRANCH_ON_REQUEST || '1' }}
           # A rate-limited (403/429) dispatch lookup is no request: the head builds nothing. '1' keeps it (scripts/ci/cmux_tui_superseded_push.py).
           CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN: ${{ vars.CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN }}
+          # A feat-cmux-next-* push no pull request reads builds nothing; '0' undoes it (scripts/ci/cmux_tui_superseded_push.py).
+          CMUX_TUI_INTEGRATION_ON_REQUEST: ${{ vars.CMUX_TUI_INTEGRATION_ON_REQUEST }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
