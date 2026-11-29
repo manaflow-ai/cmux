@@ -416,6 +416,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
             recordItem.submenu = recordMenu()
             menu.addItem(recordItem)
         }
+        MacScreenRemoteTerminalMenu.add(to: menu, model: model, actions: actions, window: window)
         if pill {
             // The pill's More also holds what the bar shows as buttons: Full Screen.
             menu.addItem(.separator())
