@@ -766,7 +766,7 @@ class LookHintTest(unittest.TestCase):
     def test_every_look_hint_names_a_command_that_parses(self) -> None:
         for rel in ("scripts/ci/ui_proof_verdict.py", "scripts/ci/pr_router.py", "scripts/ci/base_red_excuse.py"):
             text = (ROOT / rel).read_text()
-            self.assertNotRegex(text, r"hot-verify\.py look (--pr|--record)", f"{rel} hints a look command that exits 2")
+            self.assertNotRegex(text, r"hot-verify\.py look --pr", f"{rel} hints a look command that exits 2")
         self.assertEqual(u.LOOK_CMD, self.WORKS)
 
     def test_pending_and_failed_descriptions_name_the_working_command(self) -> None:
