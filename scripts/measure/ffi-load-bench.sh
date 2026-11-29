@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
 # What the app FFI's load-time fixups cost (CMUX-631 dock-no-bounce, cmuxterm-hq#40694): builds
-# libcmux_app_ffi.dylib at this checkout (head) and with the FFI sources of base (default HEAD~1) restored,
+# libcmux_app_ffi.dylib at this checkout (head) and with the FFI sources of base restored,
 # counts each one's chained-fixup rebases (scripts/measure/ffi-fixups.py), then times dlopen of each in a
 # fresh process, interleaved, N times: once idle, once while one busy loop per CPU runs (the duress row).
 #   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/ffi-load-bench.sh \
-#     --ref <sha> [--arg=base=<sha>] [--arg=runs=15] --timeout 3600
+#     --ref <sha> --arg=base=<sha> [--arg=runs=15] --timeout 3600
 # Rows: FFI-FIXUPS side rebases=N binds=N; FFI-LOAD side load=idle|duress p50_us=N min_us=N n=N.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-base="HEAD~1"; runs=15
+base=""; runs=15
 for a in "$@"; do case "$a" in base=*) base="${a#base=}" ;; runs=*) runs="${a#runs=}" ;; esac; done
 work="$(mktemp -d "${TMPDIR:-/tmp}/ffi-load-bench.XXXXXX")"
 busy=()
 cleanup() { for p in "${busy[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null || true; done; rm -rf "$work"; }
 trap cleanup EXIT
 cd "$repo"
+# shellcheck source=scripts/measure/fetch-commit.sh
+source "$repo/scripts/measure/fetch-commit.sh"
+[[ -n "$base" ]] || { echo "ffi-load-bench: --arg=base=<sha> (the commit before the FFI change) is required" >&2; exit 2; }
+measure_fetch_commit "$repo" "$base"
 touched=(cmux-tui/crates/cmux-action-catalog/build.rs cmux-tui/crates/cmux-action-catalog/src/strings.rs)
 build() { # SIDE
   CMUX_APP_FFI_OUT="$work/$1-out" bash scripts/cmux-next/build-app-ffi.sh >&2
