@@ -538,12 +538,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         }
         // The hub's own reason goes in the message: "not listed" and "not read yet" need
         // different next steps, and `{}` of a context shows only the outer line.
-        Some(hub::resolve(&src, &args.host).await.map_err(|e| {
-            anyhow!(
-                "{} is neither an ssh peer of this daemon nor a machine the team hub lists ({e:#})",
-                args.host
-            )
-        })?)
+        Some(hub::resolve(&src, &args.host).await.map_err(|e| hub::unlisted(&args.host, &e))?)
     } else {
         None
     };
