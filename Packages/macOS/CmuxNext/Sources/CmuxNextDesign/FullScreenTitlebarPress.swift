@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesignTokens
 
 /// A click on a button of a full-screen window's top band that AppKit's full-screen titlebar window
 /// took instead (the person, 2026-11-23: "tapping the Chief > button does nothing").
@@ -30,55 +29,43 @@ public final class FullScreenTitlebarPress {
     /// The button the held press is for, and the titlebar window that has it.
     private weak var pressed: NSButton?
     private weak var source: NSWindow?
-    /// The rule's state (cmux-design-core `window::press::FullScreenTitlebarState`): the ids of ``pressed`` and ``source``.
-    private var state = StepState()
 
     public init() {}
 
     /// Takes `event`, delivered to `window`, when it is a press (or the release of one) this routes
     /// to a button of the covered window. True when it took the event: AppKit must not get it.
-    /// The rule is cmux-design-core's (`window.fullScreenTitlebarStep`); this reads the buttons and clicks.
     public func take(_ event: NSEvent, in window: NSWindow?) -> Bool {
         guard let window else { return false }
-        // The rule takes nothing but a press, or a drag or release while a press is held: every other event stays here.
-        guard event.type == .leftMouseDown || ([.leftMouseDragged, .leftMouseUp].contains(event.type) && state.pressed != nil)
-        else { return false }
-        // A freed button or window holds no press (the weak refs went nil).
-        if pressed == nil { state.pressed = nil }
-        if source == nil { state.source = nil }
-        let holds = source === window && pressed != nil
-        let under = event.type == .leftMouseDown || (event.type == .leftMouseUp && holds) ? button(under: event, in: window) : nil
-        let reply: StepReply = DesignCore().value("window.fullScreenTitlebarStep", StepRequest(
-            state: state, kind: event.type.pressKind, window: WindowPressRouter.id(window), buttonUnder: under.map(WindowPressRouter.id)),
-            else: StepReply(state: state, taken: false, click: nil))
-        state = reply.state
-        let held = pressed
-        if event.type == .leftMouseDown {
-            pressed = reply.taken ? under : nil
-            source = reply.taken ? window : nil
-        } else if event.type == .leftMouseUp, reply.taken {
+        switch event.type {
+        case .leftMouseDown:
             pressed = nil
             source = nil
+            guard let button = button(under: event, in: window) else { return false }
+            pressed = button
+            source = window
+            return true
+        case .leftMouseDragged:
+            return source === window && pressed != nil
+        case .leftMouseUp:
+            guard source === window, let button = pressed else { return false }
+            pressed = nil
+            source = nil
+            if self.button(under: event, in: window) === button { button.performClick(nil) }
+            return true
+        default:
+            return false
         }
-        if let click = reply.click, let held, WindowPressRouter.id(held) == click { held.performClick(nil) }
-        return reply.taken
     }
 
     /// The enabled, shown button of the covered window at `event`'s point, when the titlebar window
-    /// has no control of its own there (the rule: cmux-design-core `window.fullScreenTitlebarButton`).
+    /// has no control of its own there.
     private func button(under event: NSEvent, in window: NSWindow) -> NSButton? {
-        // The hit tests only for a covered window: the rule answers none without one.
-        guard let covered = coveredWindow(window) else { return nil }
-        let titlebarHasControl = Self.control(at: event.locationInWindow, in: window) != nil
-        var button: NSButton?
-        if !titlebarHasControl {
-            let screen = window.convertPoint(toScreen: event.locationInWindow)
-            button = Self.control(at: covered.convertPoint(fromScreen: screen), in: covered) as? NSButton
-        }
-        let shown = button.map { CoveredButton(id: WindowPressRouter.id($0), enabled: $0.isEnabled, hidden: $0.isHiddenOrHasHiddenAncestor) }
-        let id: UInt64? = DesignCore().value("window.fullScreenTitlebarButton", ButtonRequest(
-            covers: true, titlebarHasControl: titlebarHasControl, button: shown), else: nil)
-        return id == nil ? nil : button
+        guard let covered = coveredWindow(window), Self.control(at: event.locationInWindow, in: window) == nil else { return nil }
+        let screen = window.convertPoint(toScreen: event.locationInWindow)
+        let point = covered.convertPoint(fromScreen: screen)
+        guard let button = Self.control(at: point, in: covered) as? NSButton, button.isEnabled,
+              !button.isHiddenOrHasHiddenAncestor else { return nil }
+        return button
     }
 
     /// The control under `point` (window coordinates) in `window`: the hit view or its nearest
@@ -91,39 +78,5 @@ public final class FullScreenTitlebarPress {
             view = current.superview
         }
         return nil
-    }
-}
-
-// MARK: The ops' shapes (cmux-design-core `window::press`)
-
-extension FullScreenTitlebarPress {
-    struct StepState: Codable {
-        var pressed: UInt64?
-        var source: UInt64?
-    }
-
-    struct StepRequest: Encodable {
-        var state: StepState
-        var kind: String
-        var window: UInt64
-        var buttonUnder: UInt64?
-    }
-
-    struct StepReply: Decodable {
-        var state: StepState
-        var taken: Bool
-        var click: UInt64?
-    }
-
-    struct CoveredButton: Encodable {
-        var id: UInt64
-        var enabled: Bool
-        var hidden: Bool
-    }
-
-    struct ButtonRequest: Encodable {
-        var covers: Bool
-        var titlebarHasControl: Bool
-        var button: CoveredButton?
     }
 }

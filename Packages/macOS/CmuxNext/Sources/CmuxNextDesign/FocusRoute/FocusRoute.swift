@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesignTokens
 
 /// The one way cmux code moves the keyboard (plans/cmux-next/focus-loss-AUDIT.md, "Focus route").
 ///
@@ -30,9 +29,6 @@ public struct FocusRoute: Sendable, Hashable, CustomStringConvertible {
     public let reason: String
     /// The caller, `Module/File.swift:line`.
     public let caller: String
-    /// The caller's file and line, for the description (cmux-design-core `window.focusRouteDescription`).
-    private let file: String
-    private let line: UInt
 
     /// - Parameters:
     ///   - origin: Who started the move.
@@ -43,22 +39,9 @@ public struct FocusRoute: Sendable, Hashable, CustomStringConvertible {
         self.origin = origin
         self.reason = reason
         caller = "\(file):\(line)"
-        self.file = "\(file)"
-        self.line = line
     }
 
-    /// `origin file:line reason`, cmux-design-core's (`window.focusRouteDescription`).
-    public var description: String {
-        DesignCore().value("window.focusRouteDescription", DescriptionRequest(
-            origin: origin.rawValue, reason: reason, file: file, line: UInt64(line)), else: "\(origin.rawValue) \(caller) \(reason)")
-    }
-
-    struct DescriptionRequest: Encodable {
-        var origin: String
-        var reason: String
-        var file: String
-        var line: UInt64
-    }
+    public var description: String { "\(origin.rawValue) \(caller) \(reason)" }
 
     /// Makes `responder` the first responder of `window` through this route; false when the window
     /// refused it.

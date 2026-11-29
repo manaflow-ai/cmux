@@ -27,63 +27,20 @@ public nonisolated enum TopRowLineLook: String, Sendable, CaseIterable, Hashable
     /// strip's own padding puts them.
     case off
 
-    /// The look's title, from cmux-design-core (`window.topRowLooks`).
-    public var tunableTitle: String { Self.titles[rawValue] ?? rawValue }
+    public var tunableTitle: String {
+        switch self {
+        case .concentric: "Even inset, concentric with the window (default)"
+        case .lights: "Traffic lights' line"
+        case .tabs: "The tabs' line"
+        case .titlebar: "Middle of the titlebar row"
+        case .off: "Off (pills on their strip's padding)"
+        }
+    }
 
     public static let tunable = Tunable<TopRowLineLook>.choice(
         "chrome.topRowLine", .sidebar, "Top row line",
         help: "The line the traffic lights, the toolbar band, the sidebar's + and the top row's tabs share (Leo 2026-11-07).",
         default: .concentric, code: "TopRowLineLook.tunable")
-
-    /// `window.topRowLooks`: each look's title (the key and default stay literal above for the defaults guard).
-    private nonisolated struct Looks: Decodable, Sendable {
-        struct Look: Decodable, Sendable {
-            let raw: String
-            let title: String
-        }
-
-        let looks: [Look]
-    }
-
-    private static let titles: [String: String] = {
-        let reply = DesignCore().value("window.topRowLooks", [String: String](), as: Looks.self, else: Looks(looks: []))
-        return Dictionary(uniqueKeysWithValues: reply.looks.map { ($0.raw, $0.title) })
-    }()
-}
-
-nonisolated extension TopRowLineLook: Codable {}
-
-/// The branch ``WindowTitlebar/topRowLine(in:look:)`` takes (`window.topRowLineSource`).
-nonisolated enum TopRowLineSource: String, Decodable, Sendable {
-    case none, target, floatingStrip, concentric, reached
-}
-
-/// The facts the top row's line ops read (`window.topRowLineSource`, `window.topRowEvensPillGaps`).
-private nonisolated struct TopRowLineFacts: Encodable {
-    let look: TopRowLineLook
-    let hasTarget: Bool
-    let floatingPanes: Bool
-}
-
-/// `window.topRowResolve`'s request.
-private nonisolated struct TopRowResolveRequest: Encodable {
-    let look: TopRowLineLook
-    let lightsCenterY, tabsCenterY, titlebarHeight, concentricCardTop: CGFloat
-}
-
-/// `window.topRowControlTop`'s request.
-private nonisolated struct TopRowControlTopRequest: Encodable {
-    let centerY, side, scale: CGFloat
-}
-
-/// `window.topRowCardTop`'s request (`CardTopInputs`): the strip's facts, read from AppKit and the tokens.
-private nonisolated struct TopRowCardTopInputs: Encodable {
-    let look: TopRowLineLook
-    let floatingPanes: Bool
-    let gutter: CGFloat
-    /// The window is titled and not full screen (``Metrics/windowEdgeInset(_:in:)`` applies).
-    let edged: Bool
-    let rimHeight, keepCentering, centered, stripHeight, tabHeight, snappedPadding, scale: CGFloat
 }
 
 /// The top row's line, from the window's top edge, and where a top-row strip puts its pills on it.
@@ -99,9 +56,12 @@ public nonisolated struct TopRowLine: Equatable, Sendable {
     /// `concentricCardTop` down (`concentric`, the gutter), or the titlebar row's middle (`titlebar`).
     public static func resolve(_ look: TopRowLineLook, lightsCenterY: CGFloat, tabsCenterY: CGFloat,
                                titlebarHeight: CGFloat, concentricCardTop: CGFloat = 0) -> TopRowLine {
-        TopRowLine(centerY: DesignCore().value("window.topRowResolve", TopRowResolveRequest(
-            look: look, lightsCenterY: lightsCenterY, tabsCenterY: tabsCenterY, titlebarHeight: titlebarHeight,
-            concentricCardTop: concentricCardTop), else: lightsCenterY))
+        switch look {
+        case .lights, .off: TopRowLine(centerY: lightsCenterY)
+        case .tabs: TopRowLine(centerY: tabsCenterY)
+        case .concentric: TopRowLine(centerY: concentricCardTop + tabsCenterY)
+        case .titlebar: TopRowLine(centerY: titlebarHeight / 2)
+        }
     }
 
     /// The pill center, from the cell's top (the window's top for the top row), where the tabs sit on
@@ -130,8 +90,8 @@ public nonisolated struct TopRowLine: Equatable, Sendable {
 
     /// A control `side` tall centered on the line, its top from the window's top, on the pixel grid.
     public func controlTop(side: CGFloat, scale: CGFloat) -> CGFloat {
-        DesignCore().value("window.topRowControlTop", TopRowControlTopRequest(centerY: centerY, side: side, scale: scale),
-                           else: centerY - side / 2)
+        let s = max(scale, 1)
+        return ((centerY - side / 2) * s).rounded() / s
     }
 }
 
@@ -144,26 +104,22 @@ extension WindowTitlebar {
     /// lights' line (the look before 2026-11-07); floating panes report the pills' center in their
     /// own cards, which sit the gutter and a pane padding down.
     public static func topRowLine(in window: NSWindow, look: TopRowLineLook = TopRowLineLook.tunable.value) -> TopRowLine? {
-        let target = targetTopRowLine(in: window, look: look)
-        let facts = TopRowLineFacts(look: look, hasTarget: target != nil, floatingPanes: Metrics.floatingPanes)
-        let source = DesignCore().value("window.topRowLineSource", facts, as: TopRowLineSource.self, else: .target)
-        guard let target, source != .none else { return nil }
+        guard let target = targetTopRowLine(in: window, look: look) else { return nil }
+        guard look != .off else { return target }
         let scale = window.backingScaleFactor
         let row = topRowMetrics(scale: scale)
-        switch source {
-        case .none, .target:
-            return target
-        case .floatingStrip:
+        if Metrics.floatingPanes {
+            guard look != .concentric else { return target }
             let stripTop = Metrics.mainPaneGutter + PaneChromeMetrics.snap(Metrics.panePadding, scale)
             return TopRowLine(centerY: stripTop + row.pillTop(scale: scale) + row.tabHeight / 2)
-        case .concentric:
+        }
+        if look == .concentric {
             // The top row's strip starts under the window's rim (``topRowStripCardTop(in:)``), so its pills keep the one
             // strip padding above them as below them and beside the first: the line is theirs.
             return TopRowLine.concentric(row, rim: topRowStripCardTop(in: window), scale: scale)
-        case .reached:
-            let card = topRowCardTop(centeringPillOn: target.centerY, gutter: Metrics.mainPaneGutter, in: window, look: look)
-            return target.reached(by: row, cardTop: card, rim: topRowRim(in: window), scale: scale)
         }
+        let card = topRowCardTop(centeringPillOn: target.centerY, gutter: Metrics.mainPaneGutter, in: window, look: look)
+        return target.reached(by: row, cardTop: card, rim: topRowRim(in: window), scale: scale)
     }
 
     /// Whether the top row's strips center their pills between the window's top edge and the divider
@@ -171,9 +127,7 @@ extension WindowTitlebar {
     /// line variant other than `off`, and no floating panes (each of those pills centers in its own card).
     public static func topRowEvensPillGaps(in window: NSWindow) -> Bool {
         let look = TopRowLineLook.tunable.value
-        let facts = TopRowLineFacts(look: look, hasTarget: targetTopRowLine(in: window, look: look) != nil,
-                                    floatingPanes: Metrics.floatingPanes)
-        return DesignCore().value("window.topRowEvensPillGaps", facts, else: false)
+        return look != .off && !Metrics.floatingPanes && targetTopRowLine(in: window, look: look) != nil
     }
 
     /// The variant's line before the card's limits (``topRowLine(in:look:)``): what the card's top aims for.
@@ -212,16 +166,16 @@ extension WindowTitlebar {
     /// `off` keeps the strip's own centering (`PaneChromeMetrics.cardTopKeepingStripCentering`).
     public static func topRowCardTop(centeringPillOn centerY: CGFloat, gutter: CGFloat, in window: NSWindow,
                                      look: TopRowLineLook = TopRowLineLook.tunable.value) -> CGFloat {
+        guard !Metrics.floatingPanes else { return gutter }
+        // Concentric: the top row's strip starts under the window's rim (``topRowStripCardTop(in:)``).
+        guard look != .concentric else { return topRowStripCardTop(in: window) }
         let scale = window.backingScaleFactor
+        guard look != .off else {
+            return Metrics.windowEdgeInset(min(gutter, PaneChromeMetrics.current.cardTopKeepingStripCentering(centeringPillOn: centerY, scale: scale)), in: window)
+        }
         let row = topRowMetrics(scale: scale), floor = topRowRim(in: window)
-        let inputs = TopRowCardTopInputs(look: look, floatingPanes: Metrics.floatingPanes, gutter: gutter,
-                            edged: window.styleMask.contains(.titled) && !window.styleMask.contains(.fullScreen),
-                            rimHeight: PaneTabRowRim.height,
-                            keepCentering: PaneChromeMetrics.current.cardTopKeepingStripCentering(centeringPillOn: centerY, scale: scale),
-                            centered: row.cardTop(centeringPillOn: centerY, rim: floor, scale: scale),
-                            stripHeight: row.stripHeight, tabHeight: row.tabHeight,
-                            snappedPadding: PaneChromeMetrics.snap(row.panePadding, scale), scale: scale)
-        return DesignCore().value("window.topRowCardTop", inputs, else: gutter)
+        let card = max(min(gutter, row.cardTop(centeringPillOn: centerY, rim: floor, scale: scale)), floor)
+        return row.evenSplitCardTop(card, within: floor...max(gutter, floor), rim: floor, scale: scale)
     }
 
     /// The lit rim along `window`'s top edge (``PaneTabRowRim``), 0 for a fullscreen or borderless window:

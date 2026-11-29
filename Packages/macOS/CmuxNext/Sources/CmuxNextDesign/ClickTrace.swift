@@ -1,6 +1,5 @@
 public import AppKit
 import CmuxNextWakeups
-import CmuxNextDesignTokens
 
 /// Where each of the person's clicks went, in every build (`cmux app clicks`, control method `input.clicks`).
 ///
@@ -13,8 +12,7 @@ import CmuxNextDesignTokens
 /// dispatched it. No text, no title, no URL: class names, window numbers, rounded points and tab ids.
 ///
 /// One per cmux window, owned by its ``WindowOverlayHost`` (`clickTrace`); `input.clicks` merges every window's.
-/// Bounded: a ring of ``capacity`` presses; a page grant attaches to the newest press only within 1.5 s.
-/// The ring and its rules are cmux-design-core's (`window::click_trace`); this class reads AppKit and keeps the state.
+/// Bounded: a ring of ``capacity`` presses; a page grant attaches to the newest press only within ``grantWindow``.
 @MainActor
 public final class ClickTrace {
     /// One press.
@@ -70,32 +68,21 @@ public final class ClickTrace {
 
     /// Several windows' presses as one list, oldest first (by time), the newest `limit` of them.
     public static func report(_ traces: [ClickTrace], limit: Int?) -> Report {
-        DesignCore().value("window.clickReport", ReportRequest(traces: traces.map(\.state), limit: limit),
-                           else: Report(capacity: capacity, clicks: []))
+        let all = traces.flatMap { $0.entries() }.sorted { ($0.at, $0.seq) < ($1.at, $1.seq) }
+        let clicks = limit.map { $0 >= 0 && $0 < all.count ? Array(all.suffix($0)) : all } ?? all
+        return Report(capacity: Self.capacity, clicks: clicks)
     }
 
-    /// How many presses the ring holds (cmux-design-core `window::click_trace::CAPACITY`).
-    public static let capacity = DesignCore().value("window.clickReport", ReportRequest(traces: [], limit: nil), as: Report.self,
-                                                    else: Report(capacity: 200, clicks: [])).capacity // 200: Rust's CAPACITY; a ring needs one above 0
+    public static let capacity = 200
+    /// A grant this long after the newest press is that press's; a later one (a key, a switch) is no click's.
+    public static let grantWindow: TimeInterval = 1.5
+    static let grantsPerPress = 4
 
-    /// The ring in cmux-design-core's shape (`window::click_trace::ClickTrace`).
-    struct State: Codable {
-        struct Open: Codable {
-            var index: Int
-            var uptime: TimeInterval
-            var timestamp: TimeInterval
-        }
-
-        var ring: [Entry] = []
-        var head = 0
-        var nextSeq: UInt64 = 1
-        var open: Open?
-    }
-
-    /// The ring's storage. Each step's rule runs in cmux-design-core on the newest press alone (a step reads and
-    /// changes only that one), so a click costs the same with 1 press kept as with 200; the reply's entry goes back in
-    /// its slot here.
-    private var state = State()
+    private var ring: [Entry] = []
+    private var head = 0
+    private var nextSeq: UInt64 = 1
+    /// The newest press's ring index and its uptime, while grants may still attach to it.
+    private var open: (index: Int, uptime: TimeInterval, timestamp: TimeInterval)?
     private let clock: () -> TimeInterval
     private let now: () -> Date
 
@@ -130,221 +117,120 @@ public final class ClickTrace {
     }
 
     public static func isPress(_ type: NSEvent.EventType) -> Bool {
-        DesignCore().value("window.clickButton", KindRequest(kind: type.pressKind), as: ButtonReply.self,
-                           else: ButtonReply(isPress: false, button: "other")).isPress
+        type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
     }
 
     /// A press came (``startMonitoring(window:panel:)``), or the overlay took one before dispatch (``overlayTook(_:from:panel:)``).
     /// A second report of the same event (same timestamp) adds no line.
     public func press(_ event: NSEvent, window: NSWindow?) {
-        guard Self.isPress(event.type) else { return } // a drag or release changes nothing: no ring goes out
+        guard Self.isPress(event.type) else { return }
+        if let open, open.timestamp == event.timestamp, open.timestamp != 0 { return }
         let screen = window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? event.locationInWindow
-        apply(.press(Press(event, at: screen, window: window), uptime: clock(), at: Self.stamp(now())))
+        append(Entry(seq: 0, at: Self.stamp(now()), button: Self.button(event.type), x: Self.point(screen.x),
+                     y: Self.point(screen.y), window: Self.name(window), windowNumber: window?.windowNumber ?? -1),
+               timestamp: event.timestamp)
     }
 
     /// A press coordinate as a whole screen point, never a trap. `Int(_:)` traps on NaN, an infinity or a value past
     /// Int's range, and a posted or synthesized press can carry one: Nightly 4518008579501 and every Nightly after it
     /// died with SIGTRAP in `press` 3 s after its first window on each onboarding walk (cmuxterm-hq
     /// onboarding_golden_path_probe gone_why), when CuaDriver pressed Meet Chief's buttons. A point that is not a
-    /// finite number records as 0; one past the range records as the nearest bound (cmux-design-core
-    /// `window::click_trace::point`).
+    /// finite number records as 0; one past the range records as the nearest bound.
     nonisolated static func point(_ value: CGFloat) -> Int {
-        DesignCore().value("window.clickPoint", PointRequest(value: Press.wire(value)), else: 0)
+        guard value.isFinite else { return 0 }
+        let rounded = value.rounded()
+        if rounded >= CGFloat(Int.max) { return Int.max }
+        if rounded <= CGFloat(Int.min) { return Int.min }
+        return Int(rounded)
     }
 
     /// The overlay panel took a press that the window server gave to `source` (`WindowOverlayHost.takeEventFromBelow`).
     public func overlayTook(_ event: NSEvent, from source: NSWindow?, panel: NSWindow) {
-        guard Self.isPress(event.type) else { return } // every drag the overlay takes comes here
-        let screen = source.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? event.locationInWindow
-        apply(.overlayTook(Press(event, at: screen, window: source), panel: WindowRef(panel), uptime: clock(),
-                           at: Self.stamp(now())))
+        guard Self.isPress(event.type) else { return }
+        press(event, window: source)
+        update { entry in
+            entry.overlayTook = true
+            entry.forwardedTo = Self.name(panel)
+            entry.forwardedToNumber = panel.windowNumber
+        }
     }
 
     /// A catcher panel or the overlay panel sent the newest press on to `target`.
     public func forwarded(_ event: NSEvent, to target: NSWindow) {
-        guard Self.isPress(event.type) else { return } // every forwarded drag comes here
-        apply(.forwarded(kind: event.type.pressKind, timestamp: Press.key(event.timestamp), target: WindowRef(target)))
+        guard Self.isPress(event.type), open?.timestamp == event.timestamp else { return }
+        update { entry in
+            entry.forwardedTo = Self.name(target)
+            entry.forwardedToNumber = target.windowNumber
+        }
     }
 
     /// A Chromium page's focus grant ran (`CEFTab.grantFocus`): `outcome` is `granted`, `skipped: has the keys`,
-    /// `kept: first-frame hold` or `kept: motion`. It attaches to the newest press within the grant window
-    /// (`window::click_trace::GRANT_WINDOW`, 1.5 s).
+    /// `kept: first-frame hold` or `kept: motion`. It attaches to the newest press within ``grantWindow``.
     public func pageGrant(tab: String, outcome: String) {
-        apply(.pageGrant(tab: tab, outcome: outcome, uptime: clock()))
+        guard let open, clock() - open.uptime <= Self.grantWindow else { return }
+        update { entry in
+            if entry.pageGrants.count < Self.grantsPerPress { entry.pageGrants.append("\(tab): \(outcome)") }
+        }
     }
 
     /// AppKit dispatched the press (the newest, else no line changes): where the keyboard is now.
     public func dispatched(_ event: NSEvent, keyWindow: NSWindow?) {
         guard Self.isPress(event.type) else { return }
-        apply(.dispatched(kind: event.type.pressKind, timestamp: Press.key(event.timestamp), keyWindow: keyWindow.map(KeyWindow.init)))
+        settled(timestamp: event.timestamp, keyWindow: keyWindow)
     }
 
     func settled(timestamp: TimeInterval, keyWindow: NSWindow?) {
-        apply(.settled(timestamp: Press.key(timestamp), keyWindow: keyWindow.map(KeyWindow.init)))
+        guard open?.timestamp == timestamp else { return }
+        update { entry in
+            entry.keyWindow = keyWindow.map { Self.name($0) }
+            entry.keyWindowNumber = keyWindow?.windowNumber
+            entry.firstResponder = keyWindow?.firstResponder.map { String(describing: type(of: $0)) }
+        }
     }
 
     /// The newest `limit` presses (all when nil), oldest first.
     public func entries(limit: Int? = nil) -> [Entry] {
-        DesignCore().value("window.clickEntries", EntriesRequest(trace: state, limit: limit), else: [])
+        let ordered = ring.count < Self.capacity ? ring : Array(ring[head...] + ring[..<head])
+        guard let limit, limit >= 0, limit < ordered.count else { return ordered }
+        return Array(ordered.suffix(limit))
     }
 
-    /// Runs `step` on the newest press (cmux-design-core `window.clickTraceStep`) and puts its reply back: a recorded
-    /// press goes in the next slot of the ring, a change to the newest press back in that press's slot.
-    private func apply(_ step: Step) {
-        let open = state.open.flatMap { open in state.ring.indices.contains(open.index) ? open : nil }
-        let view = State(ring: open.map { [state.ring[$0.index]] } ?? [], head: 0, nextSeq: state.nextSeq,
-                         open: open.map { State.Open(index: 0, uptime: $0.uptime, timestamp: $0.timestamp) })
-        let reply: State = DesignCore().value("window.clickTraceStep", StepRequest(trace: view, steps: [step]), else: view) // the view back: no change
-        if reply.nextSeq != state.nextSeq, let entry = reply.ring.last, let newest = reply.open {
-            let index: Int
-            if state.ring.count < Self.capacity {
-                state.ring.append(entry)
-                index = state.ring.count - 1
-            } else {
-                index = state.head
-                state.ring[index] = entry
-                state.head = (state.head + 1) % Self.capacity
-            }
-            state.nextSeq = reply.nextSeq
-            state.open = State.Open(index: index, uptime: newest.uptime, timestamp: newest.timestamp)
-        } else if let open, let entry = reply.ring.first {
-            state.ring[open.index] = entry
+    // MARK: Ring
+
+    private func append(_ entry: Entry, timestamp: TimeInterval) {
+        var entry = entry
+        entry.seq = nextSeq
+        nextSeq += 1
+        let index: Int
+        if ring.count < Self.capacity {
+            ring.append(entry)
+            index = ring.count - 1
+        } else {
+            index = head
+            ring[head] = entry
+            head = (head + 1) % Self.capacity
+        }
+        open = (index, clock(), timestamp)
+    }
+
+    private func update(_ change: (inout Entry) -> Void) {
+        guard let open, ring.indices.contains(open.index) else { return }
+        change(&ring[open.index])
+    }
+
+    static func name(_ window: NSWindow?) -> String {
+        window.map { String(describing: type(of: $0)) } ?? "none"
+    }
+
+    static func button(_ type: NSEvent.EventType) -> String {
+        switch type {
+        case .leftMouseDown: "left"
+        case .rightMouseDown: "right"
+        default: "other"
         }
     }
 
     static func stamp(_ date: Date) -> String {
         date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-    }
-}
-
-// MARK: The ops' requests (cmux-design-core `window::click_trace`)
-
-extension ClickTrace {
-    struct WindowRef: Encodable {
-        var name: String
-        var number: Int
-
-        @MainActor init(_ window: NSWindow) {
-            name = String(describing: type(of: window))
-            number = window.windowNumber
-        }
-    }
-
-    struct KeyWindow: Encodable {
-        var name: String
-        var number: Int
-        var firstResponder: String?
-
-        @MainActor init(_ window: NSWindow) {
-            name = String(describing: type(of: window))
-            number = window.windowNumber
-            firstResponder = window.firstResponder.map { String(describing: type(of: $0)) }
-        }
-    }
-
-    struct Press: Encodable {
-        var kind: String
-        var timestamp: TimeInterval
-        var x: Double
-        var y: Double
-        var window: WindowRef?
-
-        @MainActor init(_ event: NSEvent, at screen: NSPoint, window: NSWindow?) {
-            kind = event.type.pressKind
-            timestamp = Self.key(event.timestamp)
-            x = Self.wire(screen.x)
-            y = Self.wire(screen.y)
-            self.window = window.map(WindowRef.init)
-        }
-
-        /// A coordinate as JSON carries it: JSON has no NaN or infinity, and the rule reads one as 0
-        /// (`window::click_trace::point`), so a value that is no finite number goes as 0.
-        static func wire(_ value: CGFloat) -> Double {
-            value.isFinite ? Double(value) : 0
-        }
-
-        /// An event timestamp as the ring compares it: whole microseconds, so the value reads back as the very
-        /// `Double` sent through JSON both ways (the timestamp is only ever compared for equality, never shown).
-        static func key(_ timestamp: TimeInterval) -> TimeInterval {
-            guard timestamp.isFinite else { return 0 }
-            return (timestamp * 1_000_000).rounded() / 1_000_000
-        }
-    }
-
-    enum Step: Encodable {
-        case press(Press, uptime: TimeInterval, at: String)
-        case overlayTook(Press, panel: WindowRef, uptime: TimeInterval, at: String)
-        case forwarded(kind: String, timestamp: TimeInterval, target: WindowRef)
-        case pageGrant(tab: String, outcome: String, uptime: TimeInterval)
-        case dispatched(kind: String, timestamp: TimeInterval, keyWindow: KeyWindow?)
-        case settled(timestamp: TimeInterval, keyWindow: KeyWindow?)
-
-        enum CodingKeys: String, CodingKey {
-            case op, press, panel, uptime, at, kind, timestamp, target, tab, outcome, keyWindow
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            switch self {
-            case let .press(press, uptime, at):
-                try container.encode("press", forKey: .op)
-                try container.encode(press, forKey: .press)
-                try container.encode(uptime, forKey: .uptime)
-                try container.encode(at, forKey: .at)
-            case let .overlayTook(press, panel, uptime, at):
-                try container.encode("overlayTook", forKey: .op)
-                try container.encode(press, forKey: .press)
-                try container.encode(panel, forKey: .panel)
-                try container.encode(uptime, forKey: .uptime)
-                try container.encode(at, forKey: .at)
-            case let .forwarded(kind, timestamp, target):
-                try container.encode("forwarded", forKey: .op)
-                try container.encode(kind, forKey: .kind)
-                try container.encode(timestamp, forKey: .timestamp)
-                try container.encode(target, forKey: .target)
-            case let .pageGrant(tab, outcome, uptime):
-                try container.encode("pageGrant", forKey: .op)
-                try container.encode(tab, forKey: .tab)
-                try container.encode(outcome, forKey: .outcome)
-                try container.encode(uptime, forKey: .uptime)
-            case let .dispatched(kind, timestamp, keyWindow):
-                try container.encode("dispatched", forKey: .op)
-                try container.encode(kind, forKey: .kind)
-                try container.encode(timestamp, forKey: .timestamp)
-                try container.encode(keyWindow, forKey: .keyWindow)
-            case let .settled(timestamp, keyWindow):
-                try container.encode("settled", forKey: .op)
-                try container.encode(timestamp, forKey: .timestamp)
-                try container.encode(keyWindow, forKey: .keyWindow)
-            }
-        }
-    }
-
-    struct StepRequest: Encodable {
-        var trace: State
-        var steps: [Step]
-    }
-
-    struct EntriesRequest: Encodable {
-        var trace: State
-        var limit: Int?
-    }
-
-    struct ReportRequest: Encodable {
-        var traces: [State]
-        var limit: Int?
-    }
-
-    struct PointRequest: Encodable {
-        var value: Double
-    }
-
-    struct KindRequest: Encodable {
-        var kind: String
-    }
-
-    struct ButtonReply: Decodable {
-        var isPress: Bool
-        var button: String
     }
 }
