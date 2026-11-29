@@ -147,6 +147,9 @@ public final class FakeChromiumPage: PageChromiumPage {
     public func setFocused(_ focused: Bool) { focusAsks.append(focused) }
     /// Whether the page reports the keyboard (``PageChromiumPage/hasKeys``).
     public var hasKeys = false
+    /// Whether Chromium draws the page in a child window over its pane (true, Chromium's own window) or in the pane's
+    /// view tree (false, an in-tree page) (``PageChromiumPage/drawsInOwnWindow``).
+    public var drawsInOwnWindow = true
     /// Does nothing.
     public func setVisible(_ visible: Bool) { visibility.append(visible) }
 

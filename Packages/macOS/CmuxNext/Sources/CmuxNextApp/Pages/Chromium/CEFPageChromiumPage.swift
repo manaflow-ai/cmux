@@ -26,6 +26,10 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
 
     var contentView: NSView { tab.contentView }
 
+    /// In Chromium's child window unless the tab shows in tree (`CEFTab.presentation`: in-tree pages on, and the page did
+    /// not fall back to its own window).
+    var drawsInOwnWindow: Bool { tab.presentation == .childWindow }
+
     /// The tab's holes for native UI (`CEFTab.occlusionRects`, `contentView` coordinates).
     var occlusionRects: [CGRect] {
         get { tab.occlusionRects }

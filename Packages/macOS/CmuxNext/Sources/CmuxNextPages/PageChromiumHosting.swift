@@ -142,6 +142,11 @@ public protocol PageChromiumPage: AnyObject {
     func setFocused(_ focused: Bool)
     /// Whether the page has the keyboard (a Chromium page takes it in its own child window).
     var hasKeys: Bool { get }
+    /// Whether Chromium draws the page in a child window over its pane (true) or in the pane's own view tree (false: an
+    /// in-tree page, which a move's clip cuts as it cuts a WebKit page). Read live: an in-tree page that fell back to
+    /// its own window answers true from then on. Its pane rides a move only while false (``PageWebView``'s
+    /// `PaneContentOwnWindow`).
+    var drawsInOwnWindow: Bool { get }
     /// Shows or hides and pauses the page.
     func setVisible(_ visible: Bool)
     /// Makes the page see-through (true) or gives it its opaque page color back: where the document
