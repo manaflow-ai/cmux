@@ -152,6 +152,33 @@ class BuildErrors(unittest.TestCase):
         self.assertEqual(receipt["source_key"], "bundle-key")
 
 
+class FetchDeadline(unittest.TestCase):
+    def test_a_stalled_fetch_aborts_with_its_cause(self) -> None:
+        from unittest import mock
+        seen = {}
+
+        def fake_run(cmd, **kwargs):
+            seen["cmd"], seen["timeout"] = cmd, kwargs.get("timeout")
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+        with mock.patch.object(cp.subprocess, "run", fake_run), self.assertRaises(SystemExit):
+            cp.git_run(Path("."), "fetch", "origin", "main")
+        self.assertEqual(seen["timeout"], cp.FETCH_DEADLINE_S)
+        self.assertIn("http.lowSpeedTime=60", seen["cmd"])
+
+    def test_other_git_commands_have_no_deadline(self) -> None:
+        from unittest import mock
+        seen = {}
+
+        def fake_run(cmd, **kwargs):
+            seen["timeout"] = kwargs.get("timeout")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(cp.subprocess, "run", fake_run):
+            cp.git_run(Path("."), "rev-parse", "HEAD")
+        self.assertIsNone(seen["timeout"])
+
+
 class LiveBase(unittest.TestCase):
     """cmux#51044: the preflight built GitHub's stale merge commit and passed; the base had moved."""
 
@@ -405,6 +432,16 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertNotIn("ref", checkouts[0]["with"])
         self.assertEqual(checkouts[1]["with"]["path"], "web-source")
         self.assertEqual(checkouts[1]["with"]["ref"], "${{ inputs.source_ref }}")
+        self.assertIn("inputs.source_ref != github.sha", checkouts[1]["if"])
+        worktree = next(step for step in steps if step.get("name", "").startswith("The requested bundle source is the root checkout"))
+        self.assertIn("inputs.source_ref == github.sha", worktree["if"])
+        # With publish false nothing reads the consumer tree: no worktree, the root (live base) is the one source.
+        self.assertIn("inputs.publish", worktree["if"])
+        source_root = document["jobs"]["web"]["env"]["WEB_SOURCE_ROOT"]
+        self.assertIn("(inputs.publish || inputs.source_ref != github.sha)", source_root)
+        self.assertIn('git worktree add --force --detach web-source "$SOURCE_REF"', worktree["run"])
+        names = [step.get("name") for step in steps]
+        self.assertLess(names.index(worktree["name"]), names.index("Merge the head onto the live base"))
         build = next(step for step in steps if step.get("name") == "Build the web bundles (the build NIGHTLY runs)")
         self.assertIn('scripts/ci/compile_preflight.py web-build "$WEB_SOURCE_ROOT"', build["run"])
 
@@ -419,6 +456,8 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertIn('never-web-check "$WEB_SOURCE_ROOT"', routing["run"])
         merge = next(step for step in steps if step.get("name") == "Merge the head onto the live base")
         self.assertIn("inputs.source_ref == '' || inputs.validate_live_base", merge["if"])
+        # A head the early check found reaches no web bundle skips the live-base fetch and merge: nothing reads it.
+        self.assertIn("steps.touched-early.outputs.web != 'false'", merge["if"])
         react = yaml.safe_load((ROOT / ".github/workflows/ci-web.yml").read_text())["jobs"]
         self.assertEqual(react["react-apps-head-bundles"]["with"]["source_ref"], "${{ inputs.sha || github.sha }}")
         compare = next(step for step in steps if step.get("id") == "live-web-key")
@@ -639,6 +678,40 @@ class SharedWebArtifact(unittest.TestCase):
         size = job_block((ROOT / ".github/workflows/cmux-next-size-budget.yml").read_text(), "web-head")
         self.assertIn("steps.web-bundle-run.outputs.hit != 'true'", size)
         self.assertIn('if [[ "$WEB_BUNDLE_HIT" != true ]]; then', size)
+
+
+    def test_no_consumer_builds_only_the_live_base_and_uploads_nothing(self) -> None:
+        # A pr-router run whose size budget and pr web pipeline do not run reads no bundle: the consumer tree's build
+        # and the run artifact upload fed nobody (job 141202064758: 118 s + 86 s of a 5.5 min job).
+        import yaml
+        router = yaml.safe_load(ROUTER.read_text())["jobs"]
+        publish = router["compile-preflight"]["with"]["publish"]
+        for reader in ("size-budget", "web-pipeline"):
+            self.assertIn("compile-preflight", router[reader]["needs"])
+        self.assertIn("'cmux-next-size-budget.yml'", publish)
+        self.assertIn("'pr-pipeline.yml'", publish)
+        self.assertIn("'web-browser'", publish)
+        workflow = yaml.safe_load(CALLEE.read_text())
+        self.assertIs((workflow.get("on") or workflow[True])["workflow_call"]["inputs"]["publish"]["default"], True)
+        steps = workflow["jobs"]["web"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        self.assertIn("(inputs.publish || steps.live-web.outputs.build != 'true')",
+                      by_name["Build the web bundles (the build NIGHTLY runs)"]["if"])
+        self.assertNotIn("inputs.publish", by_name["Validate the different live-base web sources"]["if"])
+        for name in ("Bind the artifact to its source key and output bytes", "Select the run artifact transport",
+                     "Name this run's web bundles"):
+            self.assertIn("inputs.publish", by_name[name]["if"])
+        swap_in = by_name["Put the live-base web bundles where the cache save reads"]["run"]
+        swap_out = by_name["Put the consumer tree's web bundles back"]["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "live-web-bundles-out").mkdir()
+            (root / "live-web-bundles-out" / "live.js").write_text("live")
+            env = dict(os.environ, RUNNER_TEMP=tmp)
+            subprocess.run(["bash", "-e", "-c", swap_in], env=env, check=True)
+            self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["live.js"])
+            subprocess.run(["bash", "-e", "-c", swap_out], env=env, check=True)
+            self.assertFalse((root / "web-bundles-out").exists())
 
 
 class R2WebTransport(unittest.TestCase):
