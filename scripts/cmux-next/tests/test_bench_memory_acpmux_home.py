@@ -50,5 +50,15 @@ class DaemonHome(unittest.TestCase):
         self.assertEqual(env, {"HOME": "/step/home", "ACPMUX_SOCKET": SOCK, "ACPMUX_HOME": HOME})
 
 
+class DaemonSocketPaths(unittest.TestCase):
+    def test_the_mcp_socket_is_never_the_daemon_socket(self):
+        # lsof listed the MCP endpoint first on a fleet Mac (step 3943dfe72a9f): the CLI got daemon_unreachable there.
+        listed = "p123\nn/tmp/r/acpmux/acpmux.mcp.sock\nn/tmp/r/acpmux/acpmux.sock\nn/tmp/other.sock\nn->0x1\n"
+        self.assertEqual(bm.daemon_socket_paths(listed), ["/tmp/r/acpmux/acpmux.sock"])
+        self.assertEqual(bm.daemon_socket_paths("n/tmp/acpmux-501/2ff48f95b45c8872.sock\n"),
+                         ["/tmp/acpmux-501/2ff48f95b45c8872.sock"])
+        self.assertEqual(bm.daemon_socket_paths("n/tmp/r/acpmux/acpmux.mcp.sock\n"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
