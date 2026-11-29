@@ -3,6 +3,39 @@
 use super::*;
 use crate::hub::inbox::admit::notice_waited;
 
+impl Item {
+    /// Message `prompt_id` from agent `from`, that a notice carries now.
+    pub(in crate::hub) fn carried(prompt_id: &str, from: &str, text: &str) -> Self {
+        Self {
+            surge_held: false,
+            verdict: None,
+            prompt_id: prompt_id.to_owned(),
+            notice: None,
+            answered: None,
+            thread: format!("from:{from}"),
+            from: from.to_owned(),
+            from_session: None,
+            asker: None,
+            sender: crate::prompt_provenance::sender_record(None, None, None),
+            class: PromptClass::Result,
+            report: false,
+            waited: false,
+            gather: false,
+            watch_due: false,
+            at: now_ms(),
+            within: None,
+            text: text.to_owned(),
+            details: None,
+            tool_notice: None,
+            fire: false,
+            noticed: true,
+            read: false,
+            answer: None,
+            reader: None,
+        }
+    }
+}
+
 #[test]
 fn fyi_flush_is_a_fifteen_minute_austerity_window() {
     // FYIs are intentionally coalesced to at most four notice turns per hour;
@@ -41,7 +74,7 @@ fn item(
         report: false,
         waited: false,
         gather: false,
-        due: false,
+        watch_due: false,
         at,
         within: None,
         text: text.to_owned(),
@@ -1643,7 +1676,7 @@ async fn fifty_messages_to_a_cold_large_idle_chat_go_in_as_one_notice_at_its_bat
     cold(&session, now - 40 * 60_000);
     let mut it = item("d1", "t", "timer-watch", PromptClass::Result, at, "due");
     it.report = true;
-    it.due = true;
+    it.watch_due = true;
     session.inbox().items.push(it);
     hub.inbox_review(&session);
     assert!(tried(&session), "a due watch wake wakes a cold chat after the burst window");
