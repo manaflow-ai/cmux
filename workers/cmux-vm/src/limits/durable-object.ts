@@ -9,7 +9,7 @@ import type { MeshCreationCommand, MeshCreationResult } from "./mesh-creation.ts
 import type { AgentSlotOutcome } from "./agent-slots.ts";
 import type { GeneratedCreation, GeneratedCreationPage } from "../domain/generated-creation.ts";
 import { DurableObject } from "cloudflare:workers";
-import { CreateAdmissionQueue, type CreateAdmission } from "./create-admission.ts";
+import { CreateAdmissionQueue, type CreateAdmission, type CreateQueueSnapshot } from "./create-admission.ts";
 import {
   TenantLedger,
   type LedgerStorage,
@@ -38,6 +38,7 @@ export class TenantLimitsObject extends DurableObject {
 
   admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string): Promise<CreateAdmission> { return this.createQueue.admit(holder, { cap, queueWaitMs, leaseMs }, background === true, tenant); }
   releaseCreate(holder: string): Promise<void> { return this.createQueue.release(holder); }
+  readCreateQueue(): Promise<CreateQueueSnapshot> { return this.createQueue.snapshot(); }
 
   meshCreation(command: MeshCreationCommand, nowMs: number): Promise<MeshCreationResult> { return this.ledger.meshCreation(command, nowMs); }
 
