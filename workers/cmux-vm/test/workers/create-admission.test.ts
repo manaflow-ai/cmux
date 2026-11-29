@@ -92,6 +92,24 @@ it(`answers a burst of ${N} creates from one team with at most its share of ${M}
   }
 });
 
+it("gives a freed slot to a start of an existing machine before a create queued ahead of it, over the queue object's RPC", async () => {
+  // A wait long enough that neither waiter is refused at once behind three fresh slots (INITIAL_HOLD_MS each).
+  const queue = admission({ cap: M, queueWaitMs: 30_000, leaseMs: 130_000 });
+  for (const holder of ["a", "b", "c"]) expect(await queue.admit(holder)).toMatchObject({ admitted: true });
+  const order: Array<string> = [];
+  const create = queue.admit("create", false, undefined, undefined, "create").then((answer) => { order.push(answer.admitted ? "create" : `create refused ${answer.reason}`); });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const start = queue.admit("start:vm", false, undefined, undefined, "start").then((answer) => { order.push(answer.admitted ? "start" : `start refused ${answer.reason}`); });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(order).toEqual([]);
+  await queue.release("a");
+  await start;
+  expect(order).toEqual(["start"]);
+  await queue.release("b");
+  await create;
+  expect(order).toEqual(["start", "create"]);
+});
+
 it("queues a create behind a full queue and sends it when a slot frees within the wait", async () => {
   const t = (current = await makeHarness({ createAdmission: admission({ cap: 1, queueWaitMs: 20_000, leaseMs: 130_000 }) }));
   const key = await t.addKey("team_alpha", ["vm:write"]);
@@ -153,4 +171,22 @@ it("refuses a same-key retry the send fence will refuse before it takes a slot, 
   } finally {
     log.restore();
   }
+});
+
+it("gives a create's slot back once when an accepted (202) create answers, so the next create takes it", async () => {
+  // The slot goes back at the 45 s budget or when the call ends, whichever is first (upstream/live-create.ts): once.
+  const inner = admission({ cap: 1, queueWaitMs: QUEUE_WAIT_MS, leaseMs: 130_000 });
+  let releases = 0;
+  const counted = { ...inner, release: (holder: string) => { releases++; return inner.release(holder); } };
+  const t = (current = await makeHarness({ createAdmission: counted }));
+  const key = await t.addKey("team_alpha", ["vm:write"]);
+  t.upstream.faults.slowCreates = 1;
+  const create = (name: string) => t.request("/v1/vms", { ...bearer(key), "idempotency-key": name }, { method: "POST", body: { labels: { role: "burst" } } });
+  const started = performance.now();
+  expect((await create("accepted")).status).toBe(201);
+  // At its answer, not at the 45 s slot timer (a timer fiber that could not be interrupted held every create 45 s).
+  expect(performance.now() - started).toBeLessThan(10_000);
+  expect(releases).toBe(1);
+  expect((await create("next")).status).toBe(201);
+  expect(releases).toBe(2);
 });

@@ -338,6 +338,10 @@ export function cmuxCommandRefusal(
     /// a working chat forks as it is now and its own turn goes on (#38042).
     sideFork?: "unavailable" | "nothingYet";
     sideAvailable: boolean;
+    /// Where no side chat opens beside this one (Quick Chat's panel, a chat on a peer Mac), whether
+    /// `/side` and `/fork` fork it into a new chat tab instead, as Fork Conversation does: acpmux
+    /// serves the fork and the chat is working or has a finished turn.
+    tabForkable?: boolean;
     canContinue: boolean;
     sideSessions: boolean;
     session: boolean;
@@ -398,7 +402,9 @@ export function cmuxCommandRefusal(
       return !args?.trim() || cdFolder(args, state.cwd, state.inCloud) ? undefined : "composer.cmuxCdPath";
     case "side":
       // `/side <prompt>` sends the prompt to the side chat; the chat itself gets nothing.
-      if (!state.sideAvailable) return "composer.cmuxSideUnavailable";
+      // No side chat here: a bare one forks into a new tab where acpmux serves that; a prompt has no
+      // side chat to go to.
+      if (!state.sideAvailable) return state.tabForkable && !args?.trim() ? undefined : "composer.cmuxSideUnavailable";
       if (state.sideFork === "nothingYet") return "notice.forkNothingYet";
       return state.sideFork ? "composer.cmuxForkBusy" : undefined;
     case "continue":
