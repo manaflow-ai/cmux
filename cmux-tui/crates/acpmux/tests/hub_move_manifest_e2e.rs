@@ -440,22 +440,28 @@ fn machines(relay: &str, root: &Path, state: &Path, carried: &Tap) -> [Machine; 
     [made.next().unwrap(), made.next().unwrap()]
 }
 
-/// The chat's folder: a clean checkout of branch `BRANCH` whose origin is `ORIGIN`, which this
-/// HOME's `.gitconfig` maps to a bare repository under `bare_root`. Nothing pushed yet: the
-/// move's own push makes the branch there. Returns the checkout and its HEAD.
-fn checkout(home: &Path, root: &Path, bare_root: &Path) -> (PathBuf, String) {
+/// The chat's folder: a clean checkout of branch `BRANCH` whose origin is `ORIGIN`, which git
+/// maps to a bare repository under `bare_root`. Nothing pushed yet: the move's own push makes the
+/// branch there. Returns the checkout, its HEAD and the source CLI's global git config.
+///
+/// The target's clone fetches through this HOME's `.gitconfig` (`insteadOf`). The source's CLI
+/// gets a config of its own that rewrites only its push (`pushInsteadOf`): `git remote get-url`
+/// applies `insteadOf`, and the CLI must read the origin as the owner/name remote it is
+/// (`repo_slug`), as on a person's machine, not as the stand-in's `file://` path.
+fn checkout(home: &Path, root: &Path, bare_root: &Path) -> (PathBuf, String, PathBuf) {
     let bare = bare_root.join("e2e-repo.git");
     std::fs::create_dir_all(&bare).unwrap();
     git(&bare, &["init", "-q", "--bare"]);
-    std::fs::write(
-        home.join(".gitconfig"),
+    let config = |rewrite: &str| {
         format!(
             "[user]\n\tname = e2e\n\temail = e2e@example.invalid\n\
-             [url \"file://{}\"]\n\tinsteadOf = {ORIGIN}\n",
+             [url \"file://{}\"]\n\t{rewrite} = {ORIGIN}\n",
             bare.display()
-        ),
-    )
-    .unwrap();
+        )
+    };
+    std::fs::write(home.join(".gitconfig"), config("insteadOf")).unwrap();
+    let pushing = bare_root.join("cli.gitconfig");
+    std::fs::write(&pushing, config("pushInsteadOf")).unwrap();
     let top = root.join("src").join("e2e-repo");
     std::fs::create_dir_all(&top).unwrap();
     git(&top, &["init", "-q"]);
@@ -465,7 +471,7 @@ fn checkout(home: &Path, root: &Path, bare_root: &Path) -> (PathBuf, String) {
     git(&top, &["commit", "-q", "-m", "the chat's work"]);
     git(&top, &["remote", "add", "origin", ORIGIN]);
     let head = git(&top, &["rev-parse", "HEAD"]);
-    (top.canonicalize().unwrap(), head)
+    (top.canonicalize().unwrap(), head, pushing)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -485,7 +491,7 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
     let root = home.join("Projects");
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
-    let (top, head) = checkout(&home, &root, &scratch.join("bare"));
+    let (top, head, pushing) = checkout(&home, &root, &scratch.join("bare"));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -506,8 +512,8 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
     ca.call(method::SESSION_PROMPT, prompt(&id, "p-hi", "hi")).await;
     let recorded = manifest_with_env(&mut ca, &id).await;
 
-    // The person's own shell: no session env, the value in it, this process's HOME (whose
-    // `.gitconfig` names the origin's bare repository) and no `wt` on PATH.
+    // The person's own shell: no session env, the value in it, this process's HOME, a git config
+    // that pushes to the origin's bare repository, and no `wt` on PATH.
     let cli = scratch.join("cli");
     std::fs::create_dir_all(&cli).unwrap();
     let socket = cli.join("a.sock");
@@ -518,6 +524,7 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
         .args(["--json", "session", "move", &id, "--machine", b.name, "--send-env", NAME])
         .env("PATH", daemon_env::bare_path(&["git"]))
         .env("HOME", &home)
+        .env("GIT_CONFIG_GLOBAL", &pushing)
         .env("ACPMUX_HOME", &cli)
         .env("ACPMUX_SOCKET", &socket)
         .env(SWITCH.0, SWITCH.1)
