@@ -1335,6 +1335,10 @@ impl Hub {
             // NOW reads per host through the census (`acpmux_lag`).
             "abiRange": crate::protocol::range::AbiRange::ours().json(),
             "updateInventory": crate::update_inventory::read(),
+            // The turns the restarts for updates kept and cut here (`update_turns.rs`): the
+            // `update_turns_lost` a Cloud updater reports, for a Mac relaunch and a package
+            // upgrade too.
+            "updateTurns": crate::update_turns::read_in(&crate::config::home()),
             // The protocol surfaces this build serves (`capabilities.rs`).
             "capabilities": crate::capabilities::ids(),
             // Its ABI revision and the hellos heard since the start (`abi_hello.rs`).

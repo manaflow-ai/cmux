@@ -1365,6 +1365,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                     drop(_phase);
                     let _phase = gauges.phase("settle unadopted");
                     hub.settle_unadopted().await;
+                    // The turns the restart before this start cut, counted now that every agent
+                    // that outlived it is adopted (`update_turns.rs`).
+                    let _ = crate::update_turns::settle(
+                        &home(),
+                        crate::build_info::build(),
+                        &hub.update_turn_rows(),
+                    );
                 }
                 {
                     let _phase = gauges.phase("recover workflows");
@@ -1678,6 +1685,21 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let home_lost = crate::config::home_lost();
     if home_lost {
         let _ = hub.end_agents_at_shutdown(Default::default());
+    }
+    // A stop that is a restart (a client's restart or handover, an update's swap, a service
+    // manager's SIGTERM) notes its sessions mid-turn before anything ends, so the next daemon
+    // counts the turns it kept and the ones it cut (`update_turns.rs`).
+    if !home_lost
+        && (hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst)
+            || supervision::handing_over())
+    {
+        let cause = supervision::cause_label().unwrap_or_else(|| "restart".into());
+        crate::update_turns::note_at_stop(
+            &home(),
+            crate::build_info::build(),
+            &cause,
+            &hub.update_turn_rows(),
+        );
     }
     // Fence automatic continuations before any transport or metadata drain can yield to them.
     hub.begin_shutdown();
