@@ -38,8 +38,12 @@ extension ScreenContentView {
         guard window != nil, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor else { return }
         if resizeGesture == .idle {
             paneFrameNotices.hold(displayedHosts)
-            resizeGestureListeners = displayedHosts.flatMap { $0.content.paneResizeGestureFollowers() }
+            var examined = 0
+            resizeGestureListeners = displayedHosts.flatMap { $0.content.paneResizeGestureFollowers(examined: &examined) }
                 .map { PaneResizeGestureListener(view: $0) }
+            #if DEBUG
+            context.resizeStartExamined = examined
+            #endif
             for listener in resizeGestureListeners { listener.view?.paneResizeGestureDidChange(active: true) }
         }
         resizeGesture = .active

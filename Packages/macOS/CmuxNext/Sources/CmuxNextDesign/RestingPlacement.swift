@@ -126,11 +126,12 @@ public extension NSView {
     }
 
     /// Every ``PaneResizeGestureFollowing`` view in this subtree (this view included), to tell a resize drag's
-    /// start and, later, its end.
-    func paneResizeGestureFollowers() -> [any PaneResizeGestureFollowing] {
+    /// start and, later, its end. `examined` counts the views it read.
+    func paneResizeGestureFollowers(examined: inout Int) -> [any PaneResizeGestureFollowing] {
+        examined += 1
         var found: [any PaneResizeGestureFollowing] = []
         if let follower = self as? PaneResizeGestureFollowing { found.append(follower) }
-        for subview in subviews { found += subview.paneResizeGestureFollowers() }
+        for subview in subviews { found += subview.paneResizeGestureFollowers(examined: &examined) }
         return found
     }
 

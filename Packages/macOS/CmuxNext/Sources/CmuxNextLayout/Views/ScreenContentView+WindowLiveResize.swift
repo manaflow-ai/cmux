@@ -35,8 +35,12 @@ extension ScreenContentView {
         // A divider drag's release still landing hands its contents over to this resize: they hear its end at the end.
         if resizeGesture != .idle { finishResizeGesture() }
         paneFrameNotices.hold(displayedHosts)
-        let listeners = followers ? displayedHosts.flatMap { $0.content.paneResizeGestureFollowers() }
+        var examined = 0
+        let listeners = followers ? displayedHosts.flatMap { $0.content.paneResizeGestureFollowers(examined: &examined) }
             .map { PaneResizeGestureListener(view: $0) } : []
+        #if DEBUG
+        context.resizeStartExamined = examined
+        #endif
         windowResizeListeners = listeners
         for listener in listeners { listener.view?.paneResizeGestureDidChange(active: true) }
     }
