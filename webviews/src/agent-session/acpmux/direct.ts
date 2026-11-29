@@ -9828,8 +9828,11 @@ export class AcpmuxDirectClient {
       // running turn (Lucas, 2026-11-14).
       if (bgDoneNotice(msg)) return;
       // The person's steer waiting only for its turn to show: its bubble stays where it is and
-      // steers in as a steer sent a moment later does (`steersOnStart`).
-      if (id && msg.steerOnStart === true && this.optimisticPromptRows.has(id)) {
+      // steers in as a steer sent a moment later does (`steersOnStart`). So does the prompt next in
+      // line behind a running compaction (acpmux hub/queue.rs `afterCompaction`): it starts when the
+      // compaction ends, so it never passes through the composer's queue row, whose mount and unmount
+      // moved the composer (Leo, 2026-11-29: "when you press enter, the stuff should just start playing").
+      if (id && (msg.steerOnStart === true || msg.afterCompaction === true) && this.optimisticPromptRows.has(id)) {
         this.steersOnStart.set(id, event);
         this.queueAuthors.set(id, promptAuthor(msg) ?? null);
         this.promptAccepts.get(id)?.();
@@ -13566,7 +13569,12 @@ export class AcpmuxDirectClient {
     // is what the composer reads (`isWorking`): acpmux may list the turn before this page saw it
     // open (one that began before the attach), and the composer said this prompt queues (Leo,
     // 2026-11-05: "it "sends" at least the picture and then it shoots up into the queue").
-    const waits = !steer && shown === sessionId && this.workingNow();
+    // Not behind a compaction: acpmux sends it when the compaction ends (`afterCompaction`), so it
+    // draws in the transcript from the send on, under the compaction's line, never as a queue row
+    // whose end moves the composer (Leo, 2026-11-29: "when you press enter, the stuff should just
+    // start playing").
+    const compacting = this.rows.compactionRows().some((row) => row.compaction?.state === "running");
+    const waits = !steer && shown === sessionId && this.workingNow() && !compacting;
     const generation = this.selectionGeneration;
     // The prompt's way to acpmux and the agent, drawn on its row (composer-delivery-DESIGN.md).
     const before = this.deliveries.get(promptId);

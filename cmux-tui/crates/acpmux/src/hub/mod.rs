@@ -404,6 +404,8 @@ mod shared;
 mod turns_file;
 pub use shared::Shared;
 #[cfg(test)]
+mod after_compaction_tests;
+#[cfg(test)]
 mod shared_row_tests;
 mod shutdown;
 #[cfg(test)]

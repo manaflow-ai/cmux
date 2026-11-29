@@ -960,6 +960,8 @@ impl Hub {
             session.queued.fetch_sub(1, Ordering::SeqCst);
             return Err(super::prompt_admission::restore_deadline());
         }
+        // Read before the queue's lock, as every other reader of the turn takes it.
+        let behind_compact = after_compaction(session, p);
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Check and insert under one lock: simultaneous prompts cannot all reserve the last
         // held slot. Rejection precedes superseding and logging, so it has no queue side effects.
@@ -1018,6 +1020,13 @@ impl Hub {
         let position = at as u64 + 1;
         // Its place is known once it has one: the `queued` record names it.
         queued.set("position", json!(position));
+        // The person's prompt next in line behind a `/compact` still compacting starts when the
+        // compaction ends: a client keeps its bubble in the transcript under the compaction, never
+        // a composer queue row that mounts and leaves a moment later and moves the composer (Leo,
+        // 2026-11-29: "when you press enter, the stuff should just start playing").
+        if behind_compact && position == 1 {
+            queued.set("afterCompaction", json!(true));
+        }
         let mut message_opts = PromptOptions::default();
         super::message_events::restore_message_options(&mut message_opts, p.provenance);
         queue.insert(
@@ -1855,4 +1864,20 @@ fn removed_record(session: &Session, removed: &QueuedPrompt, why: Value) -> Valu
         msg.extend(why);
     }
     msg
+}
+
+/// Whether `p` is the person's prompt sent while the running turn is a `/compact` that still
+/// compacts: the turn ends with the compaction, so the prompt starts then
+/// (`enqueue_admitted`'s `afterCompaction`).
+pub(super) fn after_compaction(session: &Session, p: &Slot<'_>) -> bool {
+    p.agent.is_none()
+        && !p.after_turn
+        && super::queue_origin::of(p.provenance, None) == super::queue_origin::QueueOrigin::Person
+        && session.compacting.load(Ordering::SeqCst)
+        && session
+            .turn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|turn| super::auto_resume::resent_command(&turn.prompt_preview).is_some())
 }
