@@ -32,8 +32,7 @@ jobs:
     # and takes a concurrency group of its own, so it never cancels a real check in flight
     # (tests/test_ci_label_events_skip_full_ci.py). Bots set and clear risk, hold and landing labels
     # on hundreds of open pull requests, and each of those events queued a runner for the same answer.
-    # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
-    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((github.event_name == 'pull_request_target') && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok')) }}
+    if: ${{ (github.event_name == 'pull_request_target') && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok') }}
     name: merge freeze
     concurrency:
       group: merge-freeze-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok' && format('-label-{0}', github.run_id) || '' }}
