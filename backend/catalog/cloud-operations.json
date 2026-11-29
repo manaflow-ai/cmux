@@ -2418,7 +2418,7 @@
             "name": "int64"
           }
         },
-        "pinned": {
+        "size_pinned": {
           "required": false,
           "type": {
             "kind": "ref",
@@ -10897,6 +10897,70 @@
             "inner": {
               "kind": "primitive",
               "name": "int64"
+            }
+          }
+        }
+      }
+    },
+    "TeamProviderKeyProvider": {
+      "kind": "enum",
+      "values": [
+        "e2b",
+        "daytona",
+        "freestyle"
+      ]
+    },
+    "TeamProviderKeyState": {
+      "kind": "object",
+      "fields": {
+        "provider": {
+          "required": true,
+          "type": {
+            "kind": "ref",
+            "name": "TeamProviderKeyProvider"
+          }
+        },
+        "set": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "boolean"
+          }
+        },
+        "generation": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "int64"
+          }
+        },
+        "updated_at": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "inner": {
+              "kind": "primitive",
+              "name": "int64"
+            }
+          }
+        },
+        "updated_by": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "inner": {
+              "kind": "ref",
+              "name": "UserId"
+            }
+          }
+        },
+        "hint": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "inner": {
+              "kind": "primitive",
+              "name": "string"
             }
           }
         }
@@ -29801,7 +29865,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -31792,7 +31856,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -32852,7 +32916,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -33537,7 +33601,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -34140,7 +34204,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -34741,7 +34805,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -35621,7 +35685,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -36215,637 +36279,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
-                "$ref": "#/$defs/CloudMachinePinState"
-              },
-              "revision": {
-                "$ref": "#/$defs/Revision"
-              }
-            },
-            "required": [
-              "id",
-              "team",
-              "creator",
-              "name",
-              "size",
-              "status",
-              "image",
-              "host",
-              "classic",
-              "created_at",
-              "last_active_at",
-              "idle_policy",
-              "error",
-              "revision"
-            ],
-            "additionalProperties": true
-          }
-        }
-      }
-    },
-    "cloud.machine.pin": {
-      "class": "mutation",
-      "idempotency": "required",
-      "target": "team",
-      "ancestors": [
-        "user"
-      ],
-      "params": {
-        "selectors": {},
-        "fields": {
-          "machine": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "MachineId"
-            }
-          },
-          "pinned": {
-            "required": true,
-            "type": {
-              "kind": "primitive",
-              "name": "boolean"
-            }
-          },
-          "for": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "string",
-              "min_length": 1,
-              "max_length": 500,
-              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
-            }
-          },
-          "until": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "int64"
-            }
-          },
-          "expected_revision": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "decimal"
-            },
-            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "apply",
-        "name": "MutationResult",
-        "arguments": [
-          {
-            "kind": "object",
-            "fields": {
-              "machine": {
-                "required": true,
-                "type": {
-                  "kind": "ref",
-                  "name": "CloudMachine"
-                }
-              }
-            }
-          }
-        ]
-      },
-      "errors": [
-        "auth.forbidden",
-        "auth.forbidden",
-        "auth.sso_required",
-        "auth.unauthenticated",
-        "client.too_old",
-        "cloud.machine.not_found",
-        "idempotency.conflict",
-        "owner.unreachable",
-        "revision.conflict",
-        "validation.invalid"
-      ],
-      "owner": "cloud:CloudDO",
-      "risk": "mutate-shared",
-      "principals": [
-        "session",
-        "install"
-      ],
-      "focuses": false,
-      "queue_offline": false,
-      "remote_relay": "deny",
-      "transport": {
-        "http": {
-          "method": "POST",
-          "path": "/v1/ops"
-        }
-      },
-      "cli": {
-        "path": "cloud machine pin",
-        "visible": true
-      },
-      "mcp": {
-        "expose": "opt_in",
-        "group": "cloud"
-      },
-      "docs": "Pin a machine's size: AutoSize never shrinks it and AutoCloud never moves it; grows under pressure still happen (a pin is a floor). pinned: false unpins. `for` says why, `until` (ms) lapses the pin. One audit line per call (who, for, size, until, $/h). The machine's creator or a team admin only.",
-      "since": "cloud-1",
-      "input_json_schema": {
-        "type": "object",
-        "properties": {
-          "machine": {
-            "$ref": "#/$defs/MachineId"
-          },
-          "pinned": {
-            "type": "boolean"
-          },
-          "for": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500,
-            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
-          },
-          "until": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": [
-          "machine",
-          "pinned"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "MachineId": {
-            "type": "string",
-            "pattern": "^vm_[a-z0-9]{20}$",
-            "description": "A Cloud machine."
-          }
-        }
-      },
-      "output_json_schema": {
-        "type": "object",
-        "properties": {
-          "machine": {
-            "$ref": "#/$defs/CloudMachine"
-          }
-        },
-        "required": [
-          "machine"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "MachineId": {
-            "type": "string",
-            "pattern": "^vm_[a-z0-9]{20}$",
-            "description": "A Cloud machine."
-          },
-          "TeamId": {
-            "type": "string",
-            "pattern": "^team_[a-z0-9]{20}$",
-            "description": "A team; a personal account is a team of one."
-          },
-          "UserId": {
-            "type": "string",
-            "pattern": "^user_[a-z0-9]{20}$",
-            "description": "A cmux user (Stack user id kept as an external id)."
-          },
-          "CloudMachineSize": {
-            "type": "object",
-            "properties": {
-              "cpu": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 64
-              },
-              "memory_mb": {
-                "type": "integer",
-                "minimum": 512,
-                "maximum": 262144
-              },
-              "disk_mb": {
-                "type": "integer",
-                "minimum": 1024,
-                "maximum": 1048576
-              }
-            },
-            "additionalProperties": true,
-            "description": "A machine size. The plan decides which sizes are allowed (cloud.size.locked)."
-          },
-          "CloudMachineStatus": {
-            "type": "string",
-            "enum": [
-              "provisioning",
-              "starting",
-              "running",
-              "pausing",
-              "paused",
-              "deleting",
-              "failed"
-            ]
-          },
-          "HostId": {
-            "type": "string",
-            "pattern": "^host_[a-z0-9]{20}$",
-            "description": "A machine's session host, enrolled by its link."
-          },
-          "CloudDeleteReason": {
-            "type": "string",
-            "enum": [
-              "failed_create",
-              "never_used",
-              "unused",
-              "requested"
-            ]
-          },
-          "CloudRetentionNotice": {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "heads_up",
-                  "last_note"
-                ]
-              },
-              "at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "delete_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              }
-            },
-            "required": [
-              "kind",
-              "at",
-              "delete_at"
-            ],
-            "additionalProperties": true
-          },
-          "CloudMachineOrigin": {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "workflow",
-                  "lane",
-                  "agent",
-                  "person"
-                ]
-              },
-              "label": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200,
-                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
-              },
-              "url": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 500,
-                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$",
-                "allOf": [
-                  {
-                    "pattern": "^https:\\/\\/[^\\s/?#@]+(?:[/?#]\\S*)?$"
-                  }
-                ]
-              },
-              "run": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200,
-                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
-              },
-              "workflow": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200,
-                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
-              },
-              "lane": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200,
-                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
-              }
-            },
-            "required": [
-              "label"
-            ],
-            "additionalProperties": true
-          },
-          "CloudMachinePinState": {
-            "type": "object",
-            "properties": {
-              "at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "by": {
-                "$ref": "#/$defs/UserId"
-              },
-              "for": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 500,
-                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
-              },
-              "until": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              }
-            },
-            "required": [
-              "at",
-              "by"
-            ],
-            "additionalProperties": true
-          },
-          "Revision": {
-            "type": "string",
-            "pattern": "^[0-9]+$",
-            "description": "Decimal per-object revision (the owner's event sequence)."
-          },
-          "CloudMachine": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "$ref": "#/$defs/MachineId"
-              },
-              "team": {
-                "$ref": "#/$defs/TeamId"
-              },
-              "creator": {
-                "$ref": "#/$defs/UserId"
-              },
-              "name": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 80
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "size": {
-                "$ref": "#/$defs/CloudMachineSize"
-              },
-              "status": {
-                "$ref": "#/$defs/CloudMachineStatus"
-              },
-              "image": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128
-                  },
-                  "daemon_version": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "id",
-                  "daemon_version"
-                ],
-                "additionalProperties": true
-              },
-              "host": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/HostId"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "classic": {
-                "type": "boolean"
-              },
-              "created_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "last_active_at": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "idle_policy": {
-                "type": "object",
-                "properties": {
-                  "idle_seconds": {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
-                  }
-                },
-                "required": [
-                  "idle_seconds"
-                ],
-                "additionalProperties": true
-              },
-              "error": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "code": {
-                        "type": "string"
-                      },
-                      "message": {
-                        "type": "string"
-                      },
-                      "at": {
-                        "type": "integer",
-                        "minimum": -9007199254740991,
-                        "maximum": 9007199254740991
-                      }
-                    },
-                    "required": [
-                      "code",
-                      "message",
-                      "at"
-                    ],
-                    "additionalProperties": true
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "pause_reason": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "idle",
-                      "no_report",
-                      "provider_stopped",
-                      "provider_paused"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "hourly_rate_usd": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": [
-                      "Infinity",
-                      "-Infinity",
-                      "NaN"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "paused_hourly_rate_usd": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": [
-                      "Infinity",
-                      "-Infinity",
-                      "NaN"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "running_since": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "provider": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "running_seconds_period": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "desktop": {
-                "type": "boolean"
-              },
-              "evict_at": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "delete_reason": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/CloudDeleteReason"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "keep": {
-                "type": "boolean"
-              },
-              "notice": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/CloudRetentionNotice"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "paused_by": {
-                "type": "string",
-                "enum": [
-                  "spend_cap"
-                ]
-              },
-              "spend_cap_pause_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "origin": {
-                "$ref": "#/$defs/CloudMachineOrigin"
-              },
-              "expires_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -37450,7 +36884,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -37507,6 +36941,23 @@
             "type": {
               "kind": "primitive",
               "name": "boolean"
+            }
+          },
+          "pin_for": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 500,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+            }
+          },
+          "pin_until": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "int64"
             }
           },
           "expected_revision": {
@@ -37597,6 +37048,17 @@
           },
           "pin": {
             "type": "boolean"
+          },
+          "pin_for": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+          },
+          "pin_until": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -38095,7 +37557,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -38695,7 +38157,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -39289,7 +38751,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -41537,7 +40999,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -44256,7 +43718,7 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
-              "pinned": {
+              "size_pinned": {
                 "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
@@ -93112,6 +92574,683 @@
               "updated_by"
             ],
             "additionalProperties": true
+          }
+        }
+      }
+    },
+    "team.provider_key.remove": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "team",
+      "ancestors": [
+        "team"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "provider": {
+            "required": true,
+            "type": {
+              "kind": "ref",
+              "name": "TeamProviderKeyProvider"
+            }
+          },
+          "expected_revision": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "decimal"
+            },
+            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "object",
+            "fields": {
+              "provider": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "TeamProviderKeyProvider"
+                }
+              },
+              "removed": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "boolean"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.unauthenticated",
+        "idempotency.conflict",
+        "revision.conflict",
+        "validation.invalid"
+      ],
+      "owner": "cloud:TeamDO",
+      "risk": "destructive",
+      "principals": [
+        "session"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/ops"
+        }
+      },
+      "cli": {
+        "path": "team provider-key remove",
+        "visible": false
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "team"
+      },
+      "docs": "Remove the team's own sandbox provider key (owners and admins). New sandboxes go back to the deployment's key.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/$defs/TeamProviderKeyProvider"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          }
+        }
+      },
+      "output_json_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/$defs/TeamProviderKeyProvider"
+          },
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider",
+          "removed"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          }
+        }
+      }
+    },
+    "team.provider_key.set": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "team",
+      "ancestors": [
+        "team"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "provider": {
+            "required": true,
+            "type": {
+              "kind": "ref",
+              "name": "TeamProviderKeyProvider"
+            }
+          },
+          "secret": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 4,
+              "max_length": 4096
+            }
+          },
+          "expected_revision": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "decimal"
+            },
+            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "ref",
+            "name": "TeamProviderKeyState"
+          }
+        ]
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.unauthenticated",
+        "idempotency.conflict",
+        "revision.conflict",
+        "team_provider_key.not_configured",
+        "validation.invalid"
+      ],
+      "owner": "cloud:TeamDO",
+      "risk": "mutate-shared",
+      "principals": [
+        "session"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/ops"
+        }
+      },
+      "cli": {
+        "path": "team provider-key set",
+        "visible": false
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "team"
+      },
+      "docs": "Add or replace the team's own sandbox provider key (owners and admins, in a person's session). The team's sandboxes on that provider run on this key instead of the deployment's. The key is never returned.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/$defs/TeamProviderKeyProvider"
+          },
+          "secret": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "provider",
+          "secret"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          }
+        }
+      },
+      "output_json_schema": {
+        "$ref": "#/$defs/TeamProviderKeyState",
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          },
+          "UserId": {
+            "type": "string",
+            "pattern": "^user_[a-z0-9]{20}$",
+            "description": "A cmux user (Stack user id kept as an external id)."
+          },
+          "TeamProviderKeyState": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "$ref": "#/$defs/TeamProviderKeyProvider"
+              },
+              "set": {
+                "type": "boolean"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "updated_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "updated_by": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hint": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "provider",
+              "set",
+              "generation",
+              "updated_at",
+              "updated_by",
+              "hint"
+            ],
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "team.provider_key.status": {
+      "class": "read",
+      "idempotency": "forbidden",
+      "target": "team",
+      "ancestors": [
+        "team"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "team": {
+            "required": false,
+            "type": {
+              "kind": "ref",
+              "name": "TeamId"
+            }
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "object",
+        "fields": {
+          "team": {
+            "required": true,
+            "type": {
+              "kind": "ref",
+              "name": "TeamId"
+            }
+          },
+          "can_manage": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            }
+          },
+          "providers": {
+            "required": true,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "ref",
+                "name": "TeamProviderKeyState"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.unauthenticated"
+      ],
+      "owner": "cloud:TeamDO",
+      "risk": "read",
+      "principals": [
+        "session"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/read"
+        }
+      },
+      "cli": {
+        "path": "team provider-key status",
+        "visible": false
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "team"
+      },
+      "docs": "Whether the team has its own key for each sandbox provider (members). Never returns a key.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "$ref": "#/$defs/TeamId"
+          }
+        },
+        "additionalProperties": true,
+        "$defs": {
+          "TeamId": {
+            "type": "string",
+            "pattern": "^team_[a-z0-9]{20}$",
+            "description": "A team; a personal account is a team of one."
+          }
+        }
+      },
+      "output_json_schema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "$ref": "#/$defs/TeamId"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/TeamProviderKeyState"
+            }
+          }
+        },
+        "required": [
+          "team",
+          "can_manage",
+          "providers"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamId": {
+            "type": "string",
+            "pattern": "^team_[a-z0-9]{20}$",
+            "description": "A team; a personal account is a team of one."
+          },
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          },
+          "UserId": {
+            "type": "string",
+            "pattern": "^user_[a-z0-9]{20}$",
+            "description": "A cmux user (Stack user id kept as an external id)."
+          },
+          "TeamProviderKeyState": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "$ref": "#/$defs/TeamProviderKeyProvider"
+              },
+              "set": {
+                "type": "boolean"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "updated_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "updated_by": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hint": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "provider",
+              "set",
+              "generation",
+              "updated_at",
+              "updated_by",
+              "hint"
+            ],
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "team.provider_key.test": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "team",
+      "ancestors": [
+        "team"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "provider": {
+            "required": true,
+            "type": {
+              "kind": "ref",
+              "name": "TeamProviderKeyProvider"
+            }
+          },
+          "expected_revision": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "decimal"
+            },
+            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "object",
+            "fields": {
+              "provider": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "TeamProviderKeyProvider"
+                }
+              },
+              "ok": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "boolean"
+                }
+              },
+              "status": {
+                "required": true,
+                "type": {
+                  "kind": "nullable",
+                  "inner": {
+                    "kind": "primitive",
+                    "name": "int64"
+                  }
+                }
+              },
+              "message": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.unauthenticated",
+        "idempotency.conflict",
+        "revision.conflict",
+        "validation.invalid"
+      ],
+      "owner": "cloud:TeamDO",
+      "risk": "send-external",
+      "principals": [
+        "session"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/ops"
+        }
+      },
+      "cli": {
+        "path": "team provider-key test",
+        "visible": false
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "team"
+      },
+      "docs": "Check the team's stored key with one read-only call to the provider (owners and admins). Says whether the provider accepted it, never the key.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/$defs/TeamProviderKeyProvider"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          }
+        }
+      },
+      "output_json_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/$defs/TeamProviderKeyProvider"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "ok",
+          "status",
+          "message"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
           }
         }
       }

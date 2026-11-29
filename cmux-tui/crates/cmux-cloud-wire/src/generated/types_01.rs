@@ -684,7 +684,7 @@ pub struct CloudMachine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pinned: Option<CloudMachinePinState>,
+    pub size_pinned: Option<CloudMachinePinState>,
     pub revision: Revision,
 }
 

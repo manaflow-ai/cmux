@@ -381,7 +381,7 @@ export type CloudMachine = {
   readonly spend_cap_pause_at?: number
   readonly origin?: CloudMachineOrigin
   readonly expires_at?: number
-  readonly pinned?: CloudMachinePinState
+  readonly size_pinned?: CloudMachinePinState
   readonly revision: Revision
 }
 
@@ -1780,6 +1780,17 @@ export type TeamPolicyVersion = {
   readonly rollback_of: number | null
 }
 
+export type TeamProviderKeyProvider = "e2b" | "daytona" | "freestyle"
+
+export type TeamProviderKeyState = {
+  readonly provider: TeamProviderKeyProvider
+  readonly set: boolean
+  readonly generation: number
+  readonly updated_at: number | null
+  readonly updated_by: UserId | null
+  readonly hint: string | null
+}
+
 export type TeamRole = "owner" | "admin" | "member" | "billing" | "guest"
 
 export type TeamVmAccountUser = {
@@ -2461,18 +2472,6 @@ export interface CloudOps {
       readonly machine: CloudMachine
     }
   }
-  /** Pin a machine's size: AutoSize never shrinks it and AutoCloud never moves it; grows under pressure still happen (a pin is a floor). pinned: false unpins. `for` says why, `until` (ms) lapses the pin. One audit line per call (who, for, size, until, $/h). The machine's creator or a team admin only. */
-  readonly "cloud.machine.pin": {
-    readonly params: {
-      readonly machine: MachineId
-      readonly pinned: boolean
-      readonly for?: string
-      readonly until?: number
-    }
-    readonly result: {
-      readonly machine: CloudMachine
-    }
-  }
   /** Rename a machine. */
   readonly "cloud.machine.rename": {
     readonly params: {
@@ -2489,6 +2488,8 @@ export interface CloudOps {
       readonly machine: MachineId
       readonly size: CloudMachineSize
       readonly pin?: boolean
+      readonly pin_for?: string
+      readonly pin_until?: number
     }
     readonly result: {
       readonly machine: CloudMachine
@@ -4726,6 +4727,47 @@ export interface CloudOps {
     }
     readonly result: TeamPolicy
   }
+  /** Remove the team's own sandbox provider key (owners and admins). New sandboxes go back to the deployment's key. */
+  readonly "team.provider_key.remove": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+    }
+    readonly result: {
+      readonly provider: TeamProviderKeyProvider
+      readonly removed: boolean
+    }
+  }
+  /** Add or replace the team's own sandbox provider key (owners and admins, in a person's session). The team's sandboxes on that provider run on this key instead of the deployment's. The key is never returned. */
+  readonly "team.provider_key.set": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+      readonly secret: string
+    }
+    readonly result: TeamProviderKeyState
+  }
+  /** Whether the team has its own key for each sandbox provider (members). Never returns a key. */
+  readonly "team.provider_key.status": {
+    readonly params: {
+      readonly team?: TeamId
+    }
+    readonly result: {
+      readonly team: TeamId
+      readonly can_manage: boolean
+      readonly providers: ReadonlyArray<TeamProviderKeyState>
+    }
+  }
+  /** Check the team's stored key with one read-only call to the provider (owners and admins). Says whether the provider accepted it, never the key. */
+  readonly "team.provider_key.test": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+    }
+    readonly result: {
+      readonly provider: TeamProviderKeyProvider
+      readonly ok: boolean
+      readonly status: number | null
+      readonly message: string
+    }
+  }
   /** Set the title, status (open or resolved) or owner of the thread of a top-level message; any participant, a chief too. An empty title or owner clears it; the owner is a current participant. A new reply reopens a resolved thread. */
   readonly "thread.update": {
     readonly params: {
@@ -4908,7 +4950,6 @@ export const cloudOpMeta = {
   "cloud.machine.link_token": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
   "cloud.machine.list": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.machine.pause": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
-  "cloud.machine.pin": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
   "cloud.machine.rename": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
   "cloud.machine.resize": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
   "cloud.machine.start": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
@@ -5100,6 +5141,10 @@ export const cloudOpMeta = {
   "team.policy.history": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
   "team.policy.rollback": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
   "team.policy.update": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.provider_key.remove": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team.provider_key.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.provider_key.status": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.provider_key.test": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "send-external" },
   "thread.update": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
   "title.set": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
   "tunnel.attach": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },

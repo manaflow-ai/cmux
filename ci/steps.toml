@@ -720,7 +720,7 @@ land_gate = true
 timeout = 900
 title = "Python tests that read a changed file, judged against the base"
 about = "runs the linux-guard Python tests that name, import or read a path this change edits (scripts/ci/python_tests_reading_changes.py); fails only on a red the base passes"
-inputs = []
+inputs = ["scripts/ci/new_red_only.sh"]
 inputs_from = "ci/test-reads.txt"
 run = "scripts/ci/new_red_only.sh python-tests-reading-changes -- python3 scripts/ci/python_tests_reading_changes.py"
 
@@ -1542,7 +1542,7 @@ inputs = [
 run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
-NEW_RED_ONLY_LINES=' words, budget |: stale row |: new row ' scripts/ci/new_red_only.sh "UI text budget" -- python3 -I scripts/cmux-next/check-ui-text-budget.py --base "$base" .
+scripts/ci/new_red_only.sh "UI text budget" -- python3 -I scripts/cmux-next/check-ui-text-budget.py --base "$base" .
 '''
 
 [step.next-base-red-classifier]
@@ -3168,10 +3168,14 @@ exit "$status"
 # failed every webviews pull request's 'pr pipeline / linux' (cmux#39287, run 46210538087: the same 6 errors at its
 # head and at its base 688cfab15796), and land-judge could not call it the base's while 'base linux', one run at a
 # time and up to 330 min, had no finished run at or after the merge-base.
+# timeout 900, not 360: a whole-tree pass takes ~175-230 s at 8 threads beside its sibling (typecheck 172.8 s, check:*
+# 225.7 s, jobs 141123081239 141217465638 141297814681), and a red merge runs it again on a base worktree, so two passes
+# plus installs ran past 360 s with no verdict; the rerun went green: the top false-red signature in NOW 11-29 ("step
+# webviews-typecheck ran past its N s"). The bound now fits both passes under load; a real red still fails.
 [step.webviews-typecheck]
 job = "linux"
 tier = "push"
-timeout = 360
+timeout = 900
 title = "Webviews typecheck (whole tree)"
 about = "webviews' locked dependencies install and the whole tree typechecks (vp check --no-fmt --no-lint)"
 needs = ["bun", "node"]
@@ -3237,11 +3241,15 @@ run = "python3 tests/test_web_lint_prepush.py"
 # batch's react-apps-check (1) red, red on all 60 feat-cmux-next pushes then. land_gate: its whole route on the
 # landing head. --base HEAD^1: only the findings this merge adds fail; a red the base has warns. The type check is
 # webviews-typecheck's (its nightly gate), so --skip typecheck. About 90 s on an idle runner.
+# timeout 900, not 360: a whole-tree pass takes ~175-230 s at 8 threads beside its sibling (typecheck 172.8 s, check:*
+# 225.7 s, jobs 141123081239 141217465638 141297814681), and a red merge runs it again on a base worktree, so two passes
+# plus installs ran past 360 s with no verdict; the rerun went green: the top false-red signature in NOW 11-29 ("step
+# webviews-typecheck ran past its N s"). The bound now fits both passes under load; a real red still fails.
 [step.webviews-checks]
 job = "linux"
 tier = "push"
 land_gate = true
-timeout = 360
+timeout = 900
 title = "Webviews checks (check:*, new findings only)"
 about = "webviews' check:* ratchets (surface-bypass, catalog keys, fixed waits, design tokens, layers, ...) add no finding the base lacks"
 needs = ["bun", "node"]
@@ -3633,6 +3641,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/linux_sandbox/supervisor/*",
   "cmux-tui/crates/acpmux/src/live_models/*",
   "cmux-tui/crates/acpmux/src/login_env/*",
+  "cmux-tui/crates/acpmux/src/mcp_pool/*",
   "cmux-tui/crates/acpmux/src/memory_mount/*",
   "cmux-tui/crates/acpmux/src/pairing/*",
   "cmux-tui/crates/acpmux/src/place_mode/*",
@@ -3647,6 +3656,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/server/accounts/*",
   "cmux-tui/crates/acpmux/src/server/chats/*",
   "cmux-tui/crates/acpmux/src/server/mesh_relay/*",
+  "cmux-tui/crates/acpmux/src/server/methods/*",
   "cmux-tui/crates/acpmux/src/server/outbound_queue_tests/*",
   "cmux-tui/crates/acpmux/src/server/peer_forward/*",
   "cmux-tui/crates/acpmux/src/server/pull_request_actions/*",

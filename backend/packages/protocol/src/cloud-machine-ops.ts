@@ -71,7 +71,9 @@ const PinReason = OriginText(500)
 export const CloudMachinePinState = Schema.Struct({
   at: Millis,
   by: UserId,
-  for: Schema.optionalKey(PinReason)
+  for: Schema.optionalKey(PinReason),
+  /** When the pin lapses (ms) and AutoSize owns the size again. Absent: until unpinned. */
+  until: Schema.optionalKey(Millis)
 }).annotate({ identifier: "CloudMachinePinState" })
 
 export const CloudMachine = Schema.Struct({
@@ -402,7 +404,11 @@ export const CloudMachineResize = cloudMutation(
      * true pins the size (the new one, or the current one when `size` grows nothing): AutoSize never shrinks or moves
      * it (`size_pinned`). false unpins it. Absent: the pin stays as it was.
      */
-    pin: Schema.optionalKey(Schema.Boolean)
+    pin: Schema.optionalKey(Schema.Boolean),
+    /** With pin: true, why (shown in the audit and billing line). */
+    pin_for: Schema.optionalKey(PinReason),
+    /** With pin: true, when the pin lapses (ms). Absent: until unpinned. */
+    pin_until: Schema.optionalKey(Millis)
   }),
   MachineResult,
   ["cloud.machine.not_found", "cloud.machine.not_running", "cloud.machine.busy", "cloud.size.grow_only", "cloud.size.locked", "cloud.plan.required", ...LIMITED, ...PROVIDER, ...APPROVAL],
