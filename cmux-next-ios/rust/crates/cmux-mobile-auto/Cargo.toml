@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+workspace = "../../../../cmux-tui"
 description = "The iPhone's client for Auto chats (plans/cmux-next/auto-mode/DESIGN.md): list, open, send to and start a chat through the Cloud store as the signed-in person, with no Mac"
 
 [lints]

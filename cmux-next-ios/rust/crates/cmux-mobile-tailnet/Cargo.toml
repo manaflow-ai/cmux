@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+workspace = "../../../../cmux-tui"
 description = "The phone's own userspace tailnet node (no VPN entitlement): which route a cmux link takes (tailnet direct, else the relay), the Keychain item a key lives in, and the node itself behind a trait"
 
 [lints]

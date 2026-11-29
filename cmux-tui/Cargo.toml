@@ -256,6 +256,17 @@ members = [
     "crates/cmux-redact",
     "crates/cmux-repro",
     "crates/cmux-rollout",
+    # The phone's Rust (RFD 0240): in this workspace, so one lockfile and one
+    # [workspace.dependencies] cover the Mac and the iPhone. The crates stay where they are
+    # and name this workspace with package.workspace; the iPhone build settings are
+    # [profile.ios-release].
+    "../cmux-next-ios/rust/crates/cmux-mobile-api",
+    "../cmux-next-ios/rust/crates/cmux-mobile-auto",
+    "../cmux-next-ios/rust/crates/cmux-mobile-host",
+    "../cmux-next-ios/rust/crates/cmux-mobile-link",
+    "../cmux-next-ios/rust/crates/cmux-mobile-link-ffi",
+    "../cmux-next-ios/rust/crates/cmux-mobile-tailnet",
+    "../cmux-next-ios/rust/crates/cmux-region-pick",
 ]
 default-members = [
     "crates/acpmux",
@@ -446,6 +457,8 @@ exclude = [
     "vendor/crossterm",
     "vendor/smoltcp",
     "crates/cmux-rd-host",
+    # In cmux-app-ffi's workspace; the phone links it by path (RFD 0240).
+    "crates/cmux-rd-ffi",
     "crates/cmux-codecs",
     "crates/acpmux-hot/guest",
     # Its own workspace and lockfile (a standalone reference plugin); cmux-tui
@@ -486,6 +499,26 @@ await_holding_refcell_ref = "deny"
 # Evaluated and dropped: needless_pass_by_value causes signature churn across cmux-tui-core call sites.
 
 [workspace.dependencies]
+# The phone crates and what only they use (RFD 0240).
+cmux-mobile-api = { path = "../cmux-next-ios/rust/crates/cmux-mobile-api" }
+cmux-mobile-auto = { path = "../cmux-next-ios/rust/crates/cmux-mobile-auto" }
+cmux-mobile-link = { path = "../cmux-next-ios/rust/crates/cmux-mobile-link" }
+cmux-mobile-tailnet = { path = "../cmux-next-ios/rust/crates/cmux-mobile-tailnet" }
+cmux-bundle = { path = "crates/cmux-bundle" }
+cmux-transport = { path = "crates/cmux-transport" }
+cmux-rd-proto = { path = "crates/cmux-rd-proto", features = ["serde"] }
+cmux-tab-snapshots = { path = "crates/cmux-tab-snapshots" }
+cmux-rd-core = { path = "crates/cmux-rd-core" }
+cmux-rd-engine = { path = "crates/cmux-rd-engine" }
+cmux-rd-ffi = { path = "crates/cmux-rd-ffi" }
+cmux-rd-link = { path = "crates/cmux-rd-link", features = ["net"] }
+cmux-terminal-prediction = { path = "crates/cmux-terminal-prediction" }
+cmux-terminal-projection = { path = "crates/cmux-terminal-projection" }
+cmux-rd-screen = { path = "crates/cmux-rd-screen" }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+webrtc = "0.17"
 cmux-egress = { path = "crates/cmux-egress" }
 cmux-proxy = { path = "crates/cmux-proxy" }
 chrono = "0.4"
@@ -893,6 +926,17 @@ codegen-units = 16
 # Debug builds are what mux-dev dogfood runs; opt-level 0 makes the
 # per-frame render/diff path visibly laggy. Light optimization for our
 # code, full for dependencies (ratatui/crossterm do the heavy lifting).
+# The iPhone and Linux phone-FFI builds (RFD 0240; build-xcframework.sh and build-linux-ffi.sh pass
+# `--profile ios-release`). The phone's library keeps the settings it had as its own workspace's
+# release: no LTO (thin LTO leaves bitcode Apple's ld may not read), opt-level 3 and the default
+# code generation units, not release's opt-level "z" and thin LTO. A custom profile inherits the
+# package overrides of its parent, which name only the Mac's packages.
+[profile.ios-release]
+inherits = "release"
+opt-level = 3
+lto = "off"
+codegen-units = 16
+
 [profile.dev]
 opt-level = 1
 # opt-level 1 with many codegen units turns on rustc's crate-local ThinLTO,

@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+workspace = "../../../../cmux-tui"
 description = "cmux-next-ios Mac bridge: registers the Mac, answers WebRTC and WireGuard dials, serves link channels"
 
 [lints]
@@ -18,7 +19,7 @@ cmux-build-space.workspace = true
 # The phone's Cloud ACP chat: adapter, handshake and line reader (src/services.rs cloud-acpmux).
 cmux-cloud-phone-acp.workspace = true
 # Silence bounds for a mailbox round trip (src/mailbox_apply.rs).
-cmux-deadline.workspace = true
+cmux-deadline = { workspace = true, features = ["tokio"] }
 # The `bundle` service (src/bundle.rs): attachments as sealed content-defined chunks.
 cmux-bundle.workspace = true
 blake3 = "1"
@@ -48,7 +49,7 @@ cmux-terminal-projection.workspace = true
 cmux-wg.workspace = true
 # Compressed acpmux messages on the phone link (src/link_deflate.rs).
 flate2.workspace = true
-futures-util.workspace = true
+futures-util = { workspace = true, features = ["sink", "std"] }
 libc = "0.2"
 # The local link's Bonjour ad and the dial tool's browse (src/local_link.rs, ultra-connectivity P7).
 mdns-sd = { version = "0.22", default-features = false, features = ["async"] }
@@ -56,7 +57,7 @@ reqwest.workspace = true
 # The local link's one-shot mDNS query on each interface, and the Mac's
 # answer to a QU question on port 5353 beside mdns-sd (src/local_link.rs).
 socket2 = { version = "0.6", features = ["all"] }
-rustls.workspace = true
+rustls = { workspace = true, features = ["logging"] }
 # P-256 verification of the phone's pairing keys (src/pairing.rs); already in
 # the graph through rustls.
 ring = "0.17"
@@ -70,7 +71,7 @@ sha2 = "0.10"
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["process"] }
-tokio-tungstenite.workspace = true
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
