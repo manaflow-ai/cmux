@@ -12,6 +12,7 @@ public nonisolated final class CloudCarrierStreams: Sendable {
         var generation = 0
         var nextID = 0
         var stops: [Int: @Sendable () -> Void] = [:]
+        var hubs: [URL: CloudCarrierHub] = [:]
     }
 
     private let state = Mutex(State())
@@ -20,6 +21,18 @@ public nonisolated final class CloudCarrierStreams: Sendable {
 
     /// The generation a connector made now belongs to; ``endAll()`` moves past it.
     public var generation: Int { state.withLock { $0.generation } }
+
+    /// The one carrier supervisor hub of `cli` for this account's serves (``CloudCarrierHub``), made at the first
+    /// ask; nil when `CMUX_CARRIER_SUPERVISE_HUB=0` keeps one `carrier supervise` per serve.
+    func hub(cli: URL) -> CloudCarrierHub? {
+        guard CloudCarrierHub.enabled else { return nil }
+        return state.withLock { state in
+            if let hub = state.hubs[cli] { return hub }
+            let hub = CloudCarrierHub(cli: cli)
+            state.hubs[cli] = hub
+            return hub
+        }
+    }
 
     /// How many dials and streams are held now.
     var count: Int { state.withLock { $0.stops.count } }
@@ -94,7 +107,6 @@ public nonisolated final class CloudCarrierStream: Sendable {
     deinit { close() }
 }
 
-
 /// What a session's carrier supervisor is to ``CloudCarrierServe``: its own `cmux carrier supervise` child, or its
 /// session in the app's one `cmux carrier supervise-hub` (``CloudCarrierHub``). The same lines either way
 /// (cmux-tui `carrier/supervise.rs`).
@@ -118,7 +130,7 @@ extension ChildProcess: CloudCarrierSupervisor {}
 /// Every Cloud session's carrier supervisor in one process: the app starts one `cmux carrier supervise-hub` per
 /// bundled CLI and opens a session on it for each ``CloudCarrierServe``, instead of one `carrier supervise` per
 /// machine it knows (Leo's NIGHTLY ran 88 of them on 2026-11-29, one per Cloud machine, each with its serve child).
-/// The hub starts at the first open and its stdin closes when its last session ended, so an app with no Cloud
+/// ``CloudCarrierStreams`` owns the account's hub (``CloudCarrierStreams/hub(cli:)``). The hub starts at the first open and its stdin closes when its last session ended, so an app with no Cloud
 /// link runs none. A hub that exits ends every session on it; each serve's next connect opens a session on a new
 /// hub. `CMUX_CARRIER_SUPERVISE_HUB=0` keeps one `carrier supervise` per session.
 package final class CloudCarrierHub: Sendable {
@@ -127,18 +139,6 @@ package final class CloudCarrierHub: Sendable {
 
     /// The hub's argv after the bundled CLI (cmux-tui/spec/fixtures/carrier-child-argv.json).
     package static let arguments = ["carrier", "supervise-hub"]
-
-    private static let hubs = Mutex<[URL: CloudCarrierHub]>([:])
-
-    /// The hub of `cli`, made at the first ask.
-    package static func shared(cli: URL) -> CloudCarrierHub {
-        hubs.withLock { hubs in
-            if let hub = hubs[cli] { return hub }
-            let hub = CloudCarrierHub(cli: cli)
-            hubs[cli] = hub
-            return hub
-        }
-    }
 
     private struct State {
         var current: Instance?
@@ -202,7 +202,7 @@ package final class CloudCarrierHub: Sendable {
         let sessions = Mutex<[UInt64: CloudCarrierHubSession]>([:])
 
         init(cli: URL, arguments: [String], idle: @escaping @Sendable (Instance) -> Void) throws {
-            process = ChildProcess(executable: cli, arguments: arguments, unboundedStderr: true)
+            process = ChildProcess(executable: cli, arguments: arguments, stderrBuffer: 65_536)
             try process.startHoldingInput()
             // task-owner: ends with the hub's stderr and its exit
             Task { [self, lines = process.stderrLines] in
@@ -251,8 +251,9 @@ package final class CloudCarrierHubSession: CloudCarrierSupervisor {
     init(id: UInt64, instance: CloudCarrierHub.Instance) {
         self.id = id
         self.instance = instance
-        // Every line until read: one dropped `resume` would leave a connect waiting out its deadline.
-        (stderrLines, continuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .unbounded)
+        // Far past a session's burst (a supervisor says a few lines per connect): a dropped `resume` would leave
+        // a connect waiting out its deadline.
+        (stderrLines, continuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(4_096))
     }
 
     package var stderrText: String {

@@ -43,17 +43,18 @@ import Testing
         return text.split(separator: "\n").map(String.init)
     }
 
-    private static func serve(_ cli: URL, machine: String, socket: String) throws -> CloudCarrierServe {
+    private static func serve(_ hub: CloudCarrierHub, _ cli: URL, machine: String, socket: String) throws -> CloudCarrierServe {
         let dial = try #require(CloudCarrierDial(machine: machine, service: .mux))
-        let connector = CloudCarrierDial.Connector(cli: cli, dial: dial, hub: true) { ["CMUX_CLOUD_ACCESS_TOKEN": "t"] }
+        let connector = CloudCarrierDial.Connector(cli: cli, dial: dial, hub: hub) { ["CMUX_CLOUD_ACCESS_TOKEN": "t"] }
         return CloudCarrierServe(connector: connector, socket: socket)
     }
 
     @Test func manyServesShareOneHubProcessAndEachGetsItsOwnSocket() async throws {
         let cli = try Self.standIn()
+        let hub = CloudCarrierHub(cli: cli)
         defer { try? FileManager.default.removeItem(at: cli.deletingLastPathComponent()) }
         let count = 12
-        let serves = try (0..<count).map { try Self.serve(cli, machine: "vm_hub\($0)", socket: "/tmp/cmux-hub-\($0).sock") }
+        let serves = try (0..<count).map { try Self.serve(hub, cli, machine: "vm_hub\($0)", socket: "/tmp/cmux-hub-\($0).sock") }
         for (n, serve) in serves.enumerated() {
             #expect(try await serve.socketPath() == "/tmp/cmux-hub-\(n).sock", "serve \(n) got another session's socket")
         }
@@ -63,18 +64,19 @@ import Testing
         let deadline = ContinuousClock.now + .seconds(5)
         while Self.launches(cli).last != "ended", ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(Self.launches(cli) == ["carrier supervise-hub", "ended"])
-        #expect(CloudCarrierHub.shared(cli: cli).processID == nil)
+        #expect(hub.processID == nil)
     }
 
     @Test func aServeAfterTheHubWentIdleStartsANewHub() async throws {
         let cli = try Self.standIn()
+        let hub = CloudCarrierHub(cli: cli)
         defer { try? FileManager.default.removeItem(at: cli.deletingLastPathComponent()) }
-        let first = try Self.serve(cli, machine: "vm_hubfirst", socket: "/tmp/cmux-hub-first.sock")
+        let first = try Self.serve(hub, cli, machine: "vm_hubfirst", socket: "/tmp/cmux-hub-first.sock")
         #expect(try await first.socketPath() == "/tmp/cmux-hub-first.sock")
         await first.stop()
         let deadline = ContinuousClock.now + .seconds(5)
         while Self.launches(cli).last != "ended", ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        let second = try Self.serve(cli, machine: "vm_hubsecond", socket: "/tmp/cmux-hub-second.sock")
+        let second = try Self.serve(hub, cli, machine: "vm_hubsecond", socket: "/tmp/cmux-hub-second.sock")
         #expect(try await second.socketPath() == "/tmp/cmux-hub-second.sock")
         #expect(Self.launches(cli).filter { $0 == "carrier supervise-hub" }.count == 2)
         await second.stop()

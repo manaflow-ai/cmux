@@ -186,8 +186,8 @@ public actor CloudCarrierServe {
         let process: any CloudCarrierSupervisor
         do {
             // One `carrier supervise-hub` session per serve (``CloudCarrierHub``), not one process per machine.
-            if connector.hub {
-                process = try CloudCarrierHub.shared(cli: connector.cli).open(machine: connector.dial.machine, socket: socket)
+            if let hub = connector.hub {
+                process = try hub.open(machine: connector.dial.machine, socket: socket)
             } else {
                 let child = ChildProcess(executable: connector.cli, arguments: connector.dial.superviseArguments(socket: socket))
                 try child.startHoldingInput()
