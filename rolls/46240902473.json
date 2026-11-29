@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46240902473",
+  "recorded_at": "2026-11-29T08:26:14Z",
+  "reason": "image inputs changed in e380e2f20c0f2d184e5e97bd38411d05743321d8..cd25aea57f8fac8b93a3a382143f6f6a10e7f571; cmux-tui 84d83895d1d1, the commit the Cloud machine channel serves (pinned c84b5e14b976)",
+  "dry_run": false,
+  "cmux_tui": "84d83895d1d170f0700ca413c64d3e8f8dcb97d6",
+  "fixes": [
+    {
+      "sha": "cd25aea57f8fac8b93a3a382143f6f6a10e7f571",
+      "mergedAt": "2026-11-29T08:04:47Z",
+      "subject": "acpmux: a kept model list's background probe waits for its first read (#66791)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T08:26:14Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
