@@ -205,6 +205,7 @@ pub mod heap_profile;
 pub mod heap_return;
 pub mod heap_sample;
 pub mod heavy_precheck;
+pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
 #[cfg(test)]
 mod home_writers_by_path_tests;
@@ -401,7 +402,6 @@ pub mod sender_program;
 pub mod sender_token;
 pub mod sent_by;
 pub mod server;
-mod heavy_tool_env;
 mod session_budget;
 mod session_disk;
 pub mod session_env;
