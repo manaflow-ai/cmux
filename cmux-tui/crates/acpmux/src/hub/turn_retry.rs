@@ -271,8 +271,12 @@ impl Hub {
             return;
         }
         // Only an agent whose model has said nothing yet: one that answered before rides out a
-        // later outage on its own retries, as it did.
+        // later outage on its own retries, as it did. An agent adopted across a daemon restart
+        // counts as one that answered: the new daemon's counters start at 0 while its turn's
+        // retries are the restart's gap (a lane VM, 2026-11-29: 11 turns ended this way 1-7 s
+        // after the two restarts whose stop took 92 s, none after any other).
         if session.last_model_at.load(Ordering::SeqCst) != 0
+            || session.adopted_host.load(Ordering::SeqCst)
             || session.heard.load(Ordering::SeqCst) != session.prompt_heard.load(Ordering::SeqCst)
         {
             return;

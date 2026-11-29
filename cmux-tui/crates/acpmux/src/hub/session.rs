@@ -577,6 +577,11 @@ pub struct Session {
     /// Unix ms of the agent's last sign of its model at work (as `heard`); 0: none since load.
     /// A running turn quiet since then, with no tool call in flight, stalls (`views.rs`).
     pub(super) last_model_at: AtomicU64,
+    /// Its agent runs on a host an earlier daemon started, adopted when this one came up
+    /// (`hosts.rs` `adopt_held`): what its model said before is in no counter here, so
+    /// `last_model_at` 0 does not mean it never answered (`turn_retry.rs`). Cleared when this
+    /// daemon starts a host for it (`start_hosted`).
+    pub(super) adopted_host: AtomicBool,
     /// The turn that logged `turn_silent` and has not heard its model since (`silent_turn.rs`).
     pub(super) silent_turn: StdMutex<Option<String>>,
     /// The turn cap's timer for the running turn (`turn_cap.rs`); the next turn aborts it.
