@@ -85,8 +85,8 @@ pub fn bucket(host: &str, build: &str) -> u8 {
     hash.update([0]);
     hash.update(build.as_bytes());
     let digest = hash.finalize();
-    let mut top = [0u8; 8];
-    top.copy_from_slice(&digest[..8]);
+    // A SHA-256 digest is 32 bytes, so the first eight always exist.
+    let top = digest.first_chunk::<8>().copied().unwrap_or_default();
     (u64::from_be_bytes(top) % 100) as u8
 }
 
