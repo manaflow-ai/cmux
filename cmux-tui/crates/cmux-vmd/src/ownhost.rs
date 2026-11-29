@@ -813,6 +813,7 @@ mod tests {
             mem_mib,
             egress: Egress::default(),
             created_unix_ms: 0,
+            shared_base: false,
         }
     }
 

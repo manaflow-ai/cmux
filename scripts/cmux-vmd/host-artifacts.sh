@@ -56,6 +56,28 @@ RestartSec=1
 [Install]
 WantedBy=multi-user.target'
 
+# A shared-base boot (cmux-vmd --shared-base): / is the image's read-only ext4 on /dev/vda, shared by every guest
+# of the image through one host page cache; the machine's own writable disk (cmux.overlay=, /dev/vdb) carries an
+# overlayfs upper over it. Unused unless the kernel line names init=/sbin/cmux-overlay-init.
+OVERLAY_INIT='#!/bin/sh
+set -e
+dev=/dev/vdb
+mount -t proc proc /proc 2>/dev/null || true
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+for a in $(cat /proc/cmdline); do case "$a" in cmux.overlay=*) dev="${a#cmux.overlay=}" ;; esac; done
+modprobe overlay 2>/dev/null || true
+mount -t tmpfs -o mode=0755 cmux-overlay /mnt
+mkdir -p /mnt/lower /mnt/rw /mnt/root
+mount --bind / /mnt/lower
+mount -t ext4 "$dev" /mnt/rw
+mkdir -p /mnt/rw/upper /mnt/rw/work
+mount -t overlay overlay -o lowerdir=/mnt/lower,upperdir=/mnt/rw/upper,workdir=/mnt/rw/work /mnt/root
+mkdir -p /mnt/root/.cmux-base
+cd /mnt/root
+pivot_root . .cmux-base
+umount /.cmux-base/proc 2>/dev/null || true
+exec chroot . /sbin/init "$@"'
+
 rootfs_ext4() { # TARBALL GUEST_BIN OUT
   local tarball="$1" guest="$2" out="$3" work
   # As root (sudo on a host) the unpack runs directly: owners are real and nothing pays fakeroot's per-file round
@@ -67,7 +89,7 @@ rootfs_ext4() { # TARBALL GUEST_BIN OUT
   work="$(mktemp -d "${TMPDIR:-/tmp}/host-artifacts.XXXXXX")"
   # No --acls: the exported images carry none, and fakeroot cannot set them (every file failed "Cannot set POSIX
   # ACLs: Operation not supported"). --xattrs keeps file capabilities; mkfs.ext4 -d copies them into the image.
-  WORK="$work" TARBALL="$tarball" GUEST="$guest" UNIT="$GUEST_UNIT" FREE_MIB="$ROOTFS_FREE_MIB" \
+  WORK="$work" TARBALL="$tarball" GUEST="$guest" UNIT="$GUEST_UNIT" OVERLAY_INIT="$OVERLAY_INIT" FREE_MIB="$ROOTFS_FREE_MIB" \
     "${as[@]}" bash -euo pipefail -c '
       r="$WORK/root"; mkdir "$r"
       zstd -dc "$TARBALL" | tar -x --numeric-owner --xattrs -p -f - -C "$r"
@@ -80,6 +102,8 @@ rootfs_ext4() { # TARBALL GUEST_BIN OUT
       printf "%s\n" "$UNIT" > "$r/etc/systemd/system/cmux-vmd-guest.service"
       chown 0:0 "$r/etc/systemd/system/cmux-vmd-guest.service"
       ln -sfn ../cmux-vmd-guest.service "$r/etc/systemd/system/multi-user.target.wants/cmux-vmd-guest.service"
+      printf "%s\n" "$OVERLAY_INIT" > "$r/sbin/cmux-overlay-init"
+      chmod 0755 "$r/sbin/cmux-overlay-init"; chown 0:0 "$r/sbin/cmux-overlay-init"
       # The image mounts / by label (cloudimg-rootfs on the Ubuntu cloud base): give the ext4 the label it names.
       label="$(awk '\''$2 == "/" && $1 ~ /^LABEL=/ {sub(/^LABEL=/, "", $1); print $1; exit}'\'' "$r/etc/fstab" 2>/dev/null || true)"
       [ -n "$label" ] || label=cmux-rootfs
