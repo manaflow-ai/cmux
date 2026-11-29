@@ -983,7 +983,7 @@ fn a_turn_the_next_one_follows_at_once_posts_no_finished() {
     let running = |turn: Option<&str>| {
         Chat::of(&json!({
             "sessionId": "chat-1", "title": "Review", "indicator": "working", "status": "running",
-            "unread": false, "lastSeq": 20,
+            "unread": false, "lastSeq": 20, "turn": {"startedAt": 5},
             "lastTurn": turn.map_or(Value::Null, |t| json!({"turnId": t, "status": "completed"})),
         }))
         .expect("a local chat")
@@ -1002,4 +1002,29 @@ fn a_turn_the_next_one_follows_at_once_posts_no_finished() {
     // A finished chat that starts its next turn is running again: `apply` reads its notices.
     let restarted = running(Some("turn-2"));
     assert!(restarted.running && !done.running, "the change `apply` reads as a start");
+}
+
+/// A turn's end, heard while acpmux writes it: the ended turn is taken (`turn` null) and its
+/// `lastTurn` written, but `status` still says `running` until the end settles. That turn
+/// finished, so it posts once; the settled change after it posts nothing more (probe
+/// notify-one-per-chat: a hidden chat's later turn never posted, red since cmux#66264).
+#[test]
+fn a_turn_heard_while_its_end_is_written_posts_once() {
+    let row = |status: &str, turn: Value, last: Value, unread: bool| {
+        Chat::of(&json!({
+            "sessionId": "chat-1", "title": "Review", "indicator": "working", "status": status,
+            "unread": unread, "lastSeq": 20, "turn": turn, "lastTurn": last,
+        }))
+        .expect("a local chat")
+    };
+    let before = row("running", json!({"startedAt": 5}), Value::Null, false);
+    let mut closing =
+        row("running", Value::Null, json!({"turnId": "turn-1", "status": "completed"}), false);
+    assert!(!closing.running, "no live turn: nothing runs on");
+    let keys: Vec<_> = closing.notices(Some(&before)).into_iter().map(|n| n.key).collect();
+    assert_eq!(keys, ["done-turn-1"]);
+    let mut settled =
+        row("idle", Value::Null, json!({"turnId": "turn-1", "status": "completed"}), true);
+    settled.notified_turn = closing.notified_turn.clone();
+    assert!(settled.notices(Some(&closing)).is_empty(), "posted once");
 }

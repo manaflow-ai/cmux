@@ -1222,8 +1222,11 @@ struct Chat {
     muted: bool,
     /// The last turn that ended: its id and status.
     last_turn: Option<(String, String)>,
-    /// A turn runs now (acpmux `status: running`): a queued message or an auto-continue started
-    /// the next one, so the last turn's end is no "finished" for the person (cmux#66105).
+    /// A turn runs now (acpmux `status: running` with a live `turn`): a queued message or an
+    /// auto-continue started the next one, so the last turn's end is no "finished" for the
+    /// person (cmux#66105). `status` alone is not enough: acpmux takes the ended turn, writes
+    /// its `lastTurn`, and only then leaves `running`, so a change in between shows the ended
+    /// turn with no live one; that turn is finished and posts (probe notify-one-per-chat).
     running: bool,
     /// Why the last turn failed (a quota or capacity error), when acpmux says.
     last_error: Option<String>,
@@ -1305,7 +1308,7 @@ impl Chat {
             unread: summary["unread"].as_bool() == Some(true),
             muted: summary["tags"][MUTE_TAG] == MUTED,
             last_turn,
-            running: summary["status"].as_str() == Some("running"),
+            running: summary["status"].as_str() == Some("running") && !summary["turn"].is_null(),
             last_error,
             works_below: summary["subagentsWorkingSince"].is_u64(),
             notified_turn: None,
