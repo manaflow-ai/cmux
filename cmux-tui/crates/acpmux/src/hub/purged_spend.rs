@@ -189,10 +189,10 @@ pub(crate) fn append(path: &Path, line: &Value) -> std::io::Result<()> {
             .flat_map(|l| [l, "\n"])
             .collect();
         let tmp = path.with_extension("jsonl.tmp");
-        std::fs::write(&tmp, kept)?;
-        std::fs::rename(&tmp, path)?;
+        crate::home_fs::write(&tmp, kept)?;
+        crate::home_fs::rename(&tmp, path)?;
     }
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let mut f = crate::home_fs::OpenOptions::new().create(true).append(true).open(path)?;
     writeln!(f, "{line}")
 }
 
