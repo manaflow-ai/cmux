@@ -18,6 +18,7 @@ import {
   rowPropsWindow,
 } from "../model";
 import { RowFrameCache } from "../conversation/rowFrameCache";
+import { settledRowHeight } from "../conversation/settledRowSkip";
 import { type ReferenceScope } from "../conversation/bareReferences";
 import { BACKGROUND_TURN } from "../conversation/backgroundTurns";
 import { isEditRow } from "../turnChanges/sessionRows";
@@ -27,11 +28,12 @@ import { SUBAGENT_DONE, SUBAGENT_STARTED, SUBAGENT_ROW, isRunGroup } from "../su
 import { SUBAGENTS } from "../subagents/subagentFold";
 import { type NativeRegistry, type OpenDiff } from "../rows/rowProps";
 import { NoticeRow } from "../rows/NoticeRow";
-import { rowKind } from "../virtualTranscriptModel";
+import { isRowClone, rowKind } from "../virtualTranscriptModel";
 import { type QueueDrawn } from "./drawnHeight";
 import { OlderRowFade } from "./OlderRowFade";
-import { rowDomId, RowFrame, RowContent } from "./RowFrame";
-import { entersUnseen, mountsOffscreen, skipsOffscreenRows } from "../conversation/offscreenRows";
+import { rowDomId } from "./rowDomId";
+import { RowFrame, RowContent } from "./RowFrame";
+import { mountsOffscreen, skipsOffscreenRows, entersUnseen } from "../conversation/offscreenRows";
 import { shelvedHeight } from "../conversation/shelvedRows";
 
 /// A row drawn as tool rows: tool calls and thoughts, a background task's or a subagent's end, a
@@ -99,6 +101,10 @@ export type RowFrameSources = {
 type RowFramesView = {
   rows: readonly AcpmuxRow[];
   mountedRanges: readonly { first: number; last: number }[];
+  /// The chat render pipeline experiment (settledRowSkip.ts): settled rows hold their indexed height
+  /// while the browser skips them off screen. Rows above `settledBefore` are settled by position.
+  skipSettledRows: boolean;
+  settledBefore: number;
   geometry: { topAt(index: number): number; gapAt(index: number): number; heightAt(index: number): number };
   /// The content in view, in the geometry's offsets: rows mounted far from it skip their contents
   /// (conversation/offscreenRows.ts). `viewHeight` 0 skips none.
@@ -204,6 +210,7 @@ export function drawRowFrames(
       const inputs = cache.scratch;
       inputs.index = absoluteIndex;
       inputs.top = geometry.topAt(absoluteIndex);
+      inputs.intrinsicHeight = settledRowHeight(view.skipSettledRows, row, absoluteIndex, view.settledBefore, geometry);
       inputs.gapBelow = absoluteIndex + 1 < rows.length ? geometry.gapAt(absoluteIndex + 1) : 0;
       inputs.expanded = isExpanded;
       inputs.active = view.activeRowId === row.id;
@@ -227,6 +234,10 @@ export function drawRowFrames(
       }
       const next = nextDrawnRow(rows, absoluteIndex);
       const prev = prevDrawnRow(rows, absoluteIndex);
+      // A field-for-field clone of the row its content last drew keeps that object
+      // (`RowFrameCache.drawnRow`): a frame drawn again for its place alone does not draw its content again.
+      const drawnBefore = cache.drawnRow(frameId);
+      const contentRow = drawnBefore && isRowClone(drawnBefore, row) ? drawnBefore : row;
       const kind = rowKind(row);
       const Component = view.registry[kind] ?? NoticeRow;
       const controls = opensDisclosure ? disclosureControls(rows, absoluteIndex + 1) : undefined;
@@ -255,6 +266,7 @@ export function drawRowFrames(
           lastTurn={row.lastTurn === true}
           index={absoluteIndex}
           setSizeRef={view.setSizeRef}
+          intrinsicHeight={inputs.intrinsicHeight}
           top={inputs.top}
           gapBelow={inputs.gapBelow}
           rowWidth={view.rowWidth}
@@ -295,7 +307,7 @@ export function drawRowFrames(
           <RowContent
             Component={Component}
             liveTools={view.streams}
-            row={row}
+            row={contentRow}
             replyActions={hasReplyActions(row, next)}
             sessionId={view.sessionId}
             onToggleActivity={view.onToggleActivity}
@@ -308,7 +320,7 @@ export function drawRowFrames(
         </RowFrame>
       );
       const span = rowPropsWindow(rows, absoluteIndex);
-      rowFrames.push(cache.put(frameId, rows, span.first, span.last, element));
+      rowFrames.push(cache.put(frameId, rows, span.first, span.last, element, contentRow));
     }
   cache.end();
   return rowFrames;
