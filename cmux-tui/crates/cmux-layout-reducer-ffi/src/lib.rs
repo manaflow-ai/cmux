@@ -271,6 +271,12 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&sidebar_layout_fold::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"sidebar_metrics" => {
+                use cmux_layout_reducer::sidebar_metrics;
+                let request: sidebar_metrics::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_metrics::respond(&request)).map_err(|_| ERR_INVALID)?
+            }
             b"sidebar_section_customization" => {
                 let request: cmux_layout_reducer::sidebar_section_customization::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
