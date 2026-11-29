@@ -154,6 +154,9 @@ public struct CloudStartSessionStrings {
     /// that machine (`machine:ID`), which `cmux` refuses for a gone machine ("No Cloud machine has the id"), then that a
     /// new chat starts on a new machine. Production, 2026-11-28 05:20Z-07:45Z (cmuxterm-hq#36372): four starts said
     /// "Run `cmux vm start-session --target vm:…` again" for a machine already deleted. Nil when `message` names none.
+    /// The code that ends `message` (`(route.unavailable: claude.team.no_origin)`, which check refused) stays at the end:
+    /// cutting at the steps once dropped it from every refused start whose new machine was deleted (cmuxterm-hq run
+    /// 46235580180, where none of nine route refusals named its gate).
     public static func newMachineDeleted(_ name: String, id: String, after message: String) -> String? {
         guard let named = message.range(of: "machine:\(id)") else { return nil }
         let before = message[..<named.lowerBound]
@@ -163,7 +166,9 @@ public struct CloudStartSessionStrings {
         } else if let tick = before.lastIndex(of: "`") {
             kept = message[..<tick].trimmingCharacters(in: .whitespaces)
         } else { return nil }
-        return kept + " " + String(format: String(localized: "cloud.startSession.newMachineDeleted", defaultValue: "Its new machine `%1$@` was deleted. Start a new chat to try again on a new machine.", table: "CloudSessions", bundle: .localizedModule), name)
+        let code = message.range(of: #" \([a-z_]+\.[a-z_]+: [A-Za-z0-9._-]{1,64}\)$"#, options: .regularExpression)
+            .flatMap { $0.lowerBound >= named.upperBound ? String(message[$0]) : nil } ?? ""
+        return kept + " " + String(format: String(localized: "cloud.startSession.newMachineDeleted", defaultValue: "Its new machine `%1$@` was deleted. Start a new chat to try again on a new machine.", table: "CloudSessions", bundle: .localizedModule), name) + code
     }
 
     /// The person closed the new chat's tab before its session started.
