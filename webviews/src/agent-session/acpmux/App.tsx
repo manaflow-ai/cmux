@@ -189,7 +189,7 @@ import {
   type CloudIdentityView,
   sameNewChat,
 } from "./cloudTypingPrewarm";
-import { CloudWakeHint } from "./cloudWakeHint";
+import { CloudWakeHint, cloudWakeHintTarget, cloudWakeShown } from "./cloudWakeHint";
 import { CloudComposeReservation, reservedCloudCall } from "./cloudComposeReservation";
 import { useComposerKeyboard } from "./composerFocus";
 import { type AutomationCompose } from "./automation";
@@ -2953,7 +2953,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (chatView !== "normal" || chatPresentation === "messages" || warmed.sessionId === shownSessionId) return;
     if (chatFolds.has(warmed.sessionId) || leftChatTurns.current.has(warmed.sessionId)) return;
     const expanded = new Set<string>();
-    shapeAhead(warmed, {
+    const live = shapeAhead(warmed, {
       expanded,
       doneLines: doneLines.current,
       workflowLabsEnabled,
@@ -2965,7 +2965,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Its rows as the transcript draws them (`turnRowsShownFrom`: no shell run or ask is known yet), measured
     // ahead in an idle slot (transcriptKeptLayouts.ts `layoutAhead`).
     const shaped = leftChatTurns.current.get(warmed.sessionId);
-    if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows);
+    // A turn still running draws its live rows (turns.ts `warmLiveTurn`), not its folded shape: they are
+    // measured too, after the rest, so a row of both takes its live height (settled-page bench, chat_switch
+    // stream: its live rows' text was prepared in the switch).
+    if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows, live);
     // ends: each pass deletes the oldest key, so the map holds no more chats than turns kept ahead
     while (aheadFolds.current.size > 8) aheadFolds.current.delete(aheadFolds.current.keys().next().value!);
   };
@@ -6684,6 +6687,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       store: new RunElsewhereStore(),
       client: {
         plan: (command) => call<RunPlan>((c) => c.planRunElsewhere(runChat, command)),
+        offerNow: (command) =>
+          call<{ offerNow?: boolean }>((c) => c.peekRunElsewhere(runChat, command)).then((r) => r.offerNow === true),
         start: (command, machine, digest, send) =>
           call<{ task: { id: string } }>((c) => c.startRunElsewhere(runChat, command, machine, digest, send)).then(
             (r) => r.task,
@@ -10103,13 +10108,30 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newChatPrewarm, cloudReservation],
   );
   // Wake on intent (cloudWakeHint.ts): this Cloud chat's page becoming focused or visible hints its
-  // machine before any key. The host's Rust rules decide (hidden setting, default off).
+  // machine before any key. The host's Rust rules decide (hidden setting `cloud.wakeOnIntent`, default on).
   const [cloudWakeHint] = useState(
     () => new CloudWakeHint({ call: (method, params) => callNative<unknown>(method, params) }),
   );
+  const cloudWakeSleeping = cloudSleepingMachine(paneMachineLink);
   const cloudWakeTarget = useRef<() => string | undefined>(() => undefined);
   cloudWakeTarget.current = () =>
-    cloudTypingMachineID(cloudDraftMachineID.current, cloudIdentityBound.current ? cloudChatIdentity?.id : undefined);
+    cloudWakeHintTarget({
+      picked: cloudDraftMachineID.current,
+      bound: cloudIdentityBound.current ? cloudChatIdentity?.id : undefined,
+      sleeping: cloudWakeSleeping,
+    });
+  // Leo, c-0104192178: "when you press enter, the stuff should just start playing". The page's focus
+  // usually comes before this chat's machine is known (a paused machine's chat never handshakes; the
+  // app's paused link arrives after the open), so the focus above named no machine. A machine that
+  // becomes known while the chat is in front hints now: the open itself starts the resume.
+  const cloudWakeKnown = cloudWakeHintTarget({
+    picked: undefined,
+    bound: cloudChatIdentity?.id,
+    sleeping: cloudWakeSleeping,
+  });
+  useEffect(() => {
+    if (cloudWakeKnown && cloudWakeShown(document)) cloudWakeHint.signal(cloudWakeTarget.current());
+  }, [cloudWakeHint, cloudWakeKnown]);
   useEffect(() => {
     const focused = () => {
       if (document.visibilityState === "visible") cloudWakeHint.signal(cloudWakeTarget.current());
@@ -10146,7 +10168,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // typing presence event. A Cloud identity may temporarily be missing its session during
       // recovery, but its authenticated machine is still safe to wake.
       if (sessionId) postTyping(text, sessionId);
-      if (!handshaken || reconnectingRef.current) return;
+      // A paused machine's chat never handshakes, so the prewarm below never ran for it: its first
+      // key hints the machine instead (the host's rules debounce and re-pause an unused wake).
+      if (!handshaken || reconnectingRef.current) {
+        cloudWakeHint.signal(cloudWakeTarget.current());
+        return;
+      }
       // An explicit picker choice belongs to this draft and wins over any identity carried by a
       // previous Cloud chat until the selected machine's own handshake arrives.
       const machineID = cloudTypingMachineID(
@@ -10156,7 +10183,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (!machineID) return;
       cloudTypingPrewarm.typed(text, { machineID, ...(sessionId ? { sessionID: sessionId } : {}) });
     },
-    [cloudChatIdentity, cloudTypingPrewarm, handshaken],
+    [cloudChatIdentity, cloudTypingPrewarm, cloudWakeHint, handshaken],
   );
   const cloudHintUsed = cloudHint.used;
   const onCloudMachinePicked = useCallback(
@@ -10165,10 +10192,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudDraftPeer.current = peer;
       setCloudDraftHasPeer(Boolean(peer));
       refreshCloudPicker();
-      // A Cloud machine picked is a pick of Cloud: the hint is done.
-      if (machine) cloudHintUsed();
+      // A Cloud machine picked is a pick of Cloud: the hint is done. Picking it is intent too: a
+      // paused machine starts its resume now, not at the first key or the Send.
+      if (machine) {
+        cloudHintUsed();
+        cloudWakeHint.signal(machine.id);
+      }
     },
-    [cloudHintUsed, refreshCloudPicker],
+    [cloudHintUsed, cloudWakeHint, refreshCloudPicker],
   );
   const newTabSnapshot = useMemo(
     () =>
