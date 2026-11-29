@@ -10,7 +10,10 @@ keyed PARKED_PREFIX + "PR-HEAD-ID.ID" (one cheap list here, no artifact or comme
 
 1. lists the parked keys (one API read);
 2. drops a key older than MAX_AGE_S, or whose pull request is closed or moved past that head;
-3. reads each step with `cmux-ci status ID`; a step still LIVE keeps the key for the next pass;
+3. reads each step with `cmux-ci status ID`; a step still LIVE keeps the key for the next pass. The scheduled job
+   runs on cmux-linux, which has no route to the tailnet-only controller (tests/test_ci_gateway_jobs_on_linux.py
+   bars a new gateway Mac job), so there every step reads "unread" and the head is dispatched: that run parks
+   again after REQUEUE_QUEUE_TIMEOUT if its steps are still queued;
 4. otherwise dispatches the verify run for that head (it attaches to the same steps by their keys, which the
    controller answers with the step it has, done or archived, and posts the record), and drops the key.
 

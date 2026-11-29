@@ -24,6 +24,7 @@ import ios_verify  # noqa: E402
 import ios_verify_requeue as rq  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next-ios-verify-auto.yml"
+REQUEUE = WORKFLOW.with_name("cmux-next-ios-verify-requeue.yml")
 SHA = "a" * 40
 
 
@@ -107,10 +108,16 @@ class WorkflowTest(unittest.TestCase):
         self.wf = yaml.safe_load(WORKFLOW.read_text())
         self.on = self.wf.get(True) or self.wf.get("on")
 
-    def test_schedule_runs_only_requeue(self) -> None:
-        self.assertTrue(self.on.get("schedule"))
-        for name, job in self.wf["jobs"].items():
-            self.assertEqual("'schedule'" in job["if"], name == "requeue-fleet", name)
+    def test_requeue_is_its_own_scheduled_file(self) -> None:
+        # A schedule fires main's copy: the verify workflow has none; the requeue file (same on main) checks out
+        # feat-cmux-next's script.
+        self.assertNotIn("schedule", self.on)
+        req = yaml.safe_load(REQUEUE.read_text())
+        self.assertTrue((req.get(True) or req.get("on")).get("schedule"))
+        job = req["jobs"]["requeue"]
+        self.assertNotIn("mac-gateway", job["runs-on"])
+        self.assertEqual(job["steps"][0]["with"]["ref"], "feat-cmux-next")
+        self.assertIn("ios_verify_requeue.py", job["steps"][-1]["run"])
 
     def test_verify_parks_on_75(self) -> None:
         steps = self.wf["jobs"]["verify-fleet"]["steps"]
