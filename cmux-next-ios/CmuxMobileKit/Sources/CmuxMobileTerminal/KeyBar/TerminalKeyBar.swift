@@ -204,8 +204,7 @@ struct KeyCap: View {
 
     var body: some View {
         let state = stickyState
-        // Wide shows as a locked key while it is on.
-        let locked = state == .locked || (key == .wide && model.wideOutput)
+        let locked = state == .locked
         let armed = if case .armed = state { true } else { false }
         Button {
             taps += 1
@@ -230,7 +229,7 @@ struct KeyCap: View {
         .buttonRepeatBehavior(key.repeats ? .enabled : .disabled)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: taps)
         .accessibilityLabel(key.accessibilityLabel)
-        .accessibilityValue(key == .wide ? (model.wideOutput ? "on" : "off") : locked ? "locked" : armed ? "armed" : "")
+        .accessibilityValue(locked ? "locked" : armed ? "armed" : "")
         .accessibilityIdentifier("terminal.key.\(key.identifier)")
     }
 }

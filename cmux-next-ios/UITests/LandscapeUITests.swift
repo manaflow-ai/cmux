@@ -9,11 +9,9 @@ import XCTest
 ///   a. the terminal tab's page menu opens and the window stays landscape (#54462);
 ///   b. a swipe of the top bar to the next tab and back keeps it landscape;
 ///   c. editing the browser tab's address bar keeps it landscape;
-///   d. wide terminal output pans sideways under a left swipe once Wide is on
-///      (a plain swipe over the phone's fitted grid is recorded, not asserted);
 ///   e. a wide Markdown table in an agent chat scrolls sideways under a left swipe.
 /// "Landscape" is the app's own window: wider than tall. Every step is a
-/// plain assertion except d2, which only records what a plain swipe does.
+/// plain assertion.
 /// Run it with `cmux-next-ios-sim.sh test ui=LandscapeUITests video`.
 final class LandscapeUITests: XCTestCase {
     override func setUp() {
@@ -110,62 +108,6 @@ final class LandscapeUITests: XCTestCase {
         print("LANDSCAPE c before=\(before) during=\(during) size=\(size(app))")
         XCTAssertTrue(during, "editing the address bar, the window stays landscape: \(size(app))")
         XCTAssertEqual(before, during, "starting the edit does not turn the window (before \(before), during \(during))")
-    }
-
-    // MARK: d: wide Ghostty output
-
-    @MainActor
-    func testD_WideTerminalOutputPansSideways() {
-        let app = XCUIApplication()
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
-                                "-CmuxMobileTerminalDemoPhases", "wide"]
-        app.launch()
-        defer { app.terminate() }
-
-        let probe = app.staticTexts["debug.terminal-demo"]
-        XCTAssertTrue(probe.waitForExistence(timeout: 30), "the terminal demo's probe\n\(app.debugDescription)")
-        var demo = wait(probe, timeout: 60) { $0.hasPrefix("wide ready") }
-        XCUIDevice.shared.orientation = .landscapeLeft
-        _ = waitFor(10) { self.isLandscape(app) }
-        demo = wait(probe, timeout: 3) { _ in false }
-        attach(app, "d1-wide-output-landscape", probe: probe)
-        print("LANDSCAPE d landscape=\(isLandscape(app)) size=\(size(app)) probe=\(demo)")
-        XCTAssertTrue(isLandscape(app), "the terminal page is landscape: \(size(app))")
-
-        // d2: a plain left swipe over the output, Wide untouched (Leo's "scrolling to the right does nothing").
-        let before = Self.values(demo)
-        swipeLeftOverTerminal(app)
-        demo = wait(probe, timeout: 1.5) { (Self.values($0)["panX"] ?? 0) > 0 }
-        attach(app, "d2-plain-swipe-left", probe: probe)
-        let plain = Self.values(demo)
-        print("LANDSCAPE d plain before=\(before) after=\(plain)")
-        let plainMoved = (plain["panX"] ?? 0) > (before["panX"] ?? 0) || (plain["lastCol"] ?? 0) > (before["lastCol"] ?? 0)
-        // Not a gap to close: on the phone's own grid Ghostty rewraps the
-        // table to the page's width, so nothing is off screen to pan to. A
-        // grid wider than the page (the Mac's under Prefer this Mac, or a
-        // full-screen app at the Mac's width) pans under a plain swipe with
-        // Wide off (TerminalHostGridLayout.maxPanX follows hostColumns).
-        // Recorded, not asserted: whether it moves depends on the grid's width, not on this code.
-        print("LANDSCAPE d plain moved=\(plainMoved)")
-
-        // d3: Wide on (the key row's Wide key), then the same swipe.
-        TerminalWideOutputUITests.tapWideKey(app)
-        demo = wait(probe, timeout: 15) { (Self.values($0)["cols"] ?? 0) >= 180 }
-        let wideStart = Self.values(demo)
-        attach(app, "d3-wide-on", probe: probe)
-        XCTAssertGreaterThanOrEqual(wideStart["cols"] ?? 0, 180, "Wide gives the mirror the table's width: \(demo)")
-        for _ in 0..<4 {
-            swipeLeftOverTerminal(app)
-            demo = wait(probe, timeout: 1) { (Self.values($0)["lastCol"] ?? 0) >= 178 }
-            if (Self.values(demo)["lastCol"] ?? 0) >= 178 { break }
-        }
-        attach(app, "d4-wide-swiped-to-right-end", probe: probe)
-        let panned = Self.values(demo)
-        print("LANDSCAPE d wide start=\(wideStart) panned=\(panned) landscape=\(isLandscape(app))")
-        XCTAssertGreaterThan(panned["panX"] ?? 0, wideStart["panX"] ?? 0, "a left swipe pans the wide output: \(demo)")
-        XCTAssertGreaterThanOrEqual(panned["lastCol"] ?? 0, 178, "the output's right end comes on screen: \(demo)")
-        XCTAssertTrue(isLandscape(app), "still landscape after panning: \(size(app))")
     }
 
     // MARK: e: a wide Markdown table in an agent chat
@@ -297,14 +239,6 @@ final class LandscapeUITests: XCTestCase {
     }
 
     @MainActor
-    private func swipeLeftOverTerminal(_ app: XCUIApplication) {
-        let window = app.windows.firstMatch
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.40))
-            .press(forDuration: 0.02, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.42)),
-                   withVelocity: XCUIGestureVelocity(1500), thenHoldForDuration: 0.05)
-    }
-
-    @MainActor
     private func isLandscape(_ app: XCUIApplication) -> Bool {
         let frame = app.windows.firstMatch.frame
         return frame.width > frame.height
@@ -331,39 +265,11 @@ final class LandscapeUITests: XCTestCase {
         return condition()
     }
 
-    /// Reads the probe until `done` holds or `timeout` passes; returns the last label.
     @MainActor
-    private func wait(_ probe: XCUIElement, timeout: TimeInterval, until done: (String) -> Bool) -> String {
-        var label = probe.label
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline, !done(label) {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-            label = probe.label
-        }
-        return label
-    }
-
-    @MainActor
-    private func attach(_ app: XCUIApplication, _ name: String, probe: XCUIElement? = nil) {
+    private func attach(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "\(name)-\(size(app))"
         shot.lifetime = .keepAlways
         add(shot)
-        if let probe, probe.exists {
-            let note = XCTAttachment(string: probe.label)
-            note.name = name + "-probe"
-            note.lifetime = .keepAlways
-            add(note)
-        }
-    }
-
-    /// `key=N` words of the terminal demo's label.
-    private static func values(_ label: String) -> [String: Int] {
-        var out: [String: Int] = [:]
-        for word in label.split(separator: " ") {
-            let pair = word.split(separator: "=", maxSplits: 1)
-            if pair.count == 2, let value = Int(pair[1]) { out[String(pair[0])] = value }
-        }
-        return out
     }
 }
