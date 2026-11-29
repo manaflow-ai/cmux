@@ -6,7 +6,19 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "a24f88a2f0799132"
+      "digest": "fd6ef0a7e2628c8e"
+    },
+    "cloud.allotment.set": {
+      "source": "cloud",
+      "owner": "cloud:CloudDO",
+      "class": "mutation",
+      "risk": "money",
+      "digest": "4f036d40b60b6a45"
+    },
+    "cloud.artifacts.read": {
+      "source": "local",
+      "class": "read",
+      "digest": "b9af125af6a2590d"
     },
     "cloud.auth.status": {
       "source": "app",
@@ -546,6 +558,11 @@
       "class": "read",
       "risk": "read",
       "digest": "06cef7c508952184"
+    },
+    "cloud.vm.agent_key_create": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "2e5265af3111daba"
     },
     "cloud.vm.attention.emit": {
       "source": "cloud",

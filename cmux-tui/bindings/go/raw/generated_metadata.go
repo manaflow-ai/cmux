@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "d2e58e7363ddeea75dced973d72229d390076f4ddefc62d7d2c13dba33084783"
+	SDKIRSHA256        = "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208"
 )
 
 type Authority string
@@ -268,6 +268,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"read-screen":                        {Name: "read-screen", GoMethod: "ReadScreen", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"read-scrollback":                    {Name: "read-scrollback", GoMethod: "ReadScrollback", Authority: AuthorityControl, Since: 7, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"reattach-view":                      {Name: "reattach-view", GoMethod: "ReattachView", Authority: AuthorityControl, Since: 12, Capability: "sizing-view-detach-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"record-notification-delivery":       {Name: "record-notification-delivery", GoMethod: "RecordNotificationDelivery", Authority: AuthorityControl, Since: 12, Capability: "notification-ack-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"register-browser-provider":          {Name: "register-browser-provider", GoMethod: "RegisterBrowserProvider", Authority: AuthorityLocalAdmin, Since: 10, Capability: "browser-provider-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"hosting": "browser-provider-native-hosting-v1"}},
 	"release-attached-view-size":         {Name: "release-attached-view-size", GoMethod: "ReleaseAttachedViewSize", Authority: AuthorityFrontend, Since: 10, Capability: "view-attachment-lease-v1", Stream: "", FieldSince: map[string]uint32{"view": 12}, FieldCapabilities: map[string]string{"view": "shared-sizing-v1"}},
 	"release-surface-size":               {Name: "release-surface-size", GoMethod: "ReleaseSurfaceSize", Authority: AuthorityControl, Since: 7, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -373,6 +374,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"url-open-claim":                     {Name: "url-open-claim", GoMethod: "URLOpenClaim", Authority: AuthorityFrontend, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"url-open-result":                    {Name: "url-open-result", GoMethod: "URLOpenResult", Authority: AuthorityFrontend, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"url-open-subscribe":                 {Name: "url-open-subscribe", GoMethod: "URLOpenSubscribe", Authority: AuthorityFrontend, Since: 12, Capability: "", Stream: "subscribe", FieldSince: nil, FieldCapabilities: nil},
+	"vault-env":                          {Name: "vault-env", GoMethod: "VaultEnv", Authority: AuthorityLocalAdmin, Since: 12, Capability: "vault-env-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"vt-state":                           {Name: "vt-state", GoMethod: "VTState", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"wait-for":                           {Name: "wait-for", GoMethod: "WaitFor", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"ws-listen":                          {Name: "ws-listen", GoMethod: "WSListen", Authority: AuthorityLocalAdmin, Since: 12, Capability: "ws-listen-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -527,7 +529,7 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 315)
+	result := make([]CommandMetadata, 0, 317)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
@@ -734,6 +736,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["read-screen"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["read-scrollback"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["reattach-view"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["record-notification-delivery"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["register-browser-provider"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["release-attached-view-size"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["release-surface-size"]))
@@ -839,6 +842,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["url-open-claim"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["url-open-result"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["url-open-subscribe"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["vault-env"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["vt-state"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["wait-for"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["ws-listen"]))

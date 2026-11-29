@@ -97,6 +97,9 @@ pub struct ReconnectPolicy {
     pub heartbeat_interval: Option<Duration>,
     /// How long a heartbeat request may remain unanswered before reconnect.
     pub heartbeat_timeout: Duration,
+    /// A probe unanswered this long races a redial beside the link (RFD 0164 A4,
+    /// the heartbeat). Off by default; `CMUX_REMOTE_SUSPECT_AFTER_MS`.
+    pub suspect_after: Option<Duration>,
     /// `None` keeps the link: after each burst of `attempts_per_recovery`
     /// redials it parks and tries again on the next caller action, network
     /// change or budget refill, until the client closes. A finite value ends
@@ -144,6 +147,7 @@ impl Default for ReconnectPolicy {
             // right after a probe is declared dead 6 s later at most.
             heartbeat_interval: Some(Duration::from_secs(2)),
             heartbeat_timeout: Duration::from_secs(4),
+            suspect_after: heartbeat::suspect_after_from_env(),
             maximum_attempts: None,
             // Long-lived interactive links, including direct SSH sessions,
             // must keep retrying until their owner closes them. Callers that
@@ -254,6 +258,12 @@ pub trait ReconnectGroupSource: Send + Sync {
     /// slowing the ordinary reconnect path.
     fn resolution_timeout(&self, reconnect_attempt_timeout: Duration) -> Duration {
         reconnect_attempt_timeout
+    }
+
+    /// Cumulative time spent authenticating, including authentication in progress.
+    /// Only the increase during this resolution is excluded from its deadline.
+    fn resolution_time_excluded(&self) -> Duration {
+        Duration::ZERO
     }
 
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError>;
@@ -457,15 +467,64 @@ impl ClientConnection {
         config: ClientConnectionConfig,
         reconnect_groups: Option<Arc<dyn ReconnectGroupSource>>,
     ) -> Result<Arc<Self>, ConnectionError> {
+        Self::connect_with_ik_hint(group, config, reconnect_groups, false).await
+    }
+
+    /// [`Self::connect_with_reconnect_groups`], told whether the pinned daemon offered IK on an
+    /// earlier connection (its welcome's `peer_takes_ik`, kept by the caller). Then the first
+    /// connect runs IK, one round trip shorter than XX, as a redial already does. A daemon that
+    /// stopped taking it fails past the carrier, and the connect runs XX once more, as
+    /// `establish_redial` falls back. With no hint, or `CMUX_REMOTE_COLD_IK=0`, it is XX as before.
+    pub async fn connect_with_ik_hint(
+        group: Arc<dyn LinkGroup>,
+        config: ClientConnectionConfig,
+        reconnect_groups: Option<Arc<dyn ReconnectGroupSource>>,
+        daemon_took_ik: bool,
+    ) -> Result<Arc<Self>, ConnectionError> {
         config.reconnect.validate()?;
+        let first = if cold_ik_enabled(daemon_took_ik) && cold_ik_applies(&config) {
+            match establish_physical_links(
+                group.clone(),
+                &config,
+                0,
+                BTreeMap::new(),
+                true,
+                Vec::new(),
+            )
+            .await
+            {
+                Ok(established) => Some(established),
+                // A carrier that would not open says nothing about IK: no second try.
+                Err(error @ ConnectionError::Provider(_)) => return Err(error),
+                Err(error) => {
+                    crate::phase_timing::mark_with("cold-ik-fell-back", || error.to_string());
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let established = match first {
+            Some(established) => established,
+            None => {
+                establish_physical_links(
+                    group.clone(),
+                    &config,
+                    0,
+                    BTreeMap::new(),
+                    false,
+                    Vec::new(),
+                )
+                .await?
+            }
+        };
         let Established {
             link,
             daemon_key: daemon_public_key,
             daemon_takes_ik,
             daemon_takes_early_data,
             ..
-        } = establish_physical_links(group.clone(), &config, 0, BTreeMap::new(), false, Vec::new())
-            .await?;
+        } = established;
         let session = ReliableSession::new(config.session, Arc::new(link), config.limits);
         let (generation, _) = watch::channel(session.generation());
         let lane_bindings = lane_bindings(config.lane_policy, group.capabilities());
@@ -599,6 +658,12 @@ impl ClientConnection {
 
     pub fn daemon_public_key(&self) -> [u8; 32] {
         self.daemon_public_key
+    }
+
+    /// Whether every welcome of the current generation offered IK: a caller keeps it for the next
+    /// cold connect ([`Self::connect_with_ik_hint`]).
+    pub fn daemon_takes_ik(&self) -> bool {
+        self.daemon_takes_ik.load(Ordering::Acquire)
     }
 
     pub fn subscribe_generation(&self) -> watch::Receiver<u64> {
@@ -1445,9 +1510,8 @@ impl ClientConnection {
     }
 
     /// When a redial's second route starts beside its first: a warm standby's own stagger, else
-    /// 1.5 times the last winning handshake (`cmux_braid_path::stagger_after`, at least
-    /// [`cmux_braid_path::race::STAGGER_FLOOR`], at most [`REDIAL_STAGGER_CEILING`]), else
-    /// [`REDIAL_STAGGER_UNKNOWN`]. `None`: the redial is not raced (its source has no other
+    /// Braid's one stagger rule on the last winning handshake (RFD 0164 A2,
+    /// `cmux_braid_path::stagger_for`, the same as the first connect's race). `None`: the redial is not raced (its source has no other
     /// route to hand over, or `CMUX_REMOTE_REDIAL_RACE=0`).
     fn redial_stagger(&self, standby: Option<Duration>) -> Option<Duration> {
         if self.redial_alternates() == 0 || !redial_race_enabled() {
@@ -1457,14 +1521,7 @@ impl ClientConnection {
             return standby;
         }
         let last = *self.last_handshake.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Some(match last {
-            Some(last) => cmux_braid_path::stagger_after(
-                Some(last),
-                cmux_braid_path::race::STAGGER_FLOOR,
-                REDIAL_STAGGER_CEILING,
-            ),
-            None => REDIAL_STAGGER_UNKNOWN,
-        })
+        Some(cmux_braid_path::stagger_for(last))
     }
 
     /// The routes a redial may race behind its first ([`ReconnectGroupSource::alternates`]).
@@ -1987,10 +2044,23 @@ async fn resolve_reconnect_group(
     source: &dyn ReconnectGroupSource,
     reconnect_attempt_timeout: Duration,
 ) -> Option<Arc<dyn LinkGroup>> {
-    tokio::time::timeout(source.resolution_timeout(reconnect_attempt_timeout), source.next_group())
-        .await
-        .ok()?
-        .ok()
+    let budget = source.resolution_timeout(reconnect_attempt_timeout);
+    let excluded_at_start = source.resolution_time_excluded();
+    let started = tokio::time::Instant::now();
+    let next = source.next_group();
+    tokio::pin!(next);
+    loop {
+        let excluded = source.resolution_time_excluded().saturating_sub(excluded_at_start);
+        let elapsed = started.elapsed().saturating_sub(excluded);
+        let remaining = budget.saturating_sub(elapsed);
+        if remaining.is_zero() {
+            return None;
+        }
+        match tokio::time::timeout(remaining, &mut next).await {
+            Ok(result) => return result.ok(),
+            Err(_) => continue, // Recompute only at the deadline; no periodic polling.
+        }
+    }
 }
 
 async fn wait_for_close(mut state: watch::Receiver<CloseState>) -> Result<(), ConnectionError> {
@@ -2033,10 +2103,6 @@ struct RedialRound {
 
 /// Routes dialed at once in a redial round, as `cmux_braid_path::RacePolicy::INTERNET` keeps.
 const REDIAL_RACERS: usize = 3;
-/// The longest a slow route holds the next one back in a redial round.
-const REDIAL_STAGGER_CEILING: Duration = Duration::from_secs(2);
-/// The stagger of a redial with no handshake time to go by (RFC 8305's default delay).
-const REDIAL_STAGGER_UNKNOWN: Duration = Duration::from_millis(250);
 
 /// How often a redial round with no winner dials afresh ([`ClientConnection::race_redial`]).
 /// The source's pass staggers its own routes behind its first, so with three routes a fresh
@@ -2077,3 +2143,21 @@ async fn sleep_until_or_never(at: Option<tokio::time::Instant>) {
         None => std::future::pending().await,
     }
 }
+
+/// `CMUX_REMOTE_COLD_IK=0` keeps a first connect on XX whatever the hint says.
+pub const COLD_IK_ENV: &str = "CMUX_REMOTE_COLD_IK";
+
+fn cold_ik_enabled(daemon_took_ik: bool) -> bool {
+    daemon_took_ik && std::env::var(COLD_IK_ENV).map_or(true, |value| value != "0")
+}
+
+/// A first connect may run IK only when it pins the daemon's key, presents no invitation, and
+/// carries no bearer secret (the pattern `cmux_braid_session::choose` picks for those facts).
+fn cold_ik_applies(config: &ClientConnectionConfig) -> bool {
+    config.expected_daemon.is_some()
+        && !matches!(config.auth, ClientAuthMode::Invitation { .. } | ClientAuthMode::Grant { .. })
+}
+
+#[cfg(test)]
+#[path = "connection/resolution_tests.rs"]
+mod resolution_tests;

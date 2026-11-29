@@ -28,6 +28,15 @@ SCRIPTS = ROOT / "scripts/ci"
 WORKFLOWS = ROOT / ".github/workflows"
 WORKFLOW = WORKFLOWS / "cmux-next.yml"
 LARGE, SMALL, HOSTED = "blacksmith-12vcpu-macos-26", "blacksmith-6vcpu-macos-26", "macos-26"
+
+
+# What a job the placement put in its large slot runs on: fromJSON(vars.RUNNER_POOLS).macos_26_large, which the
+# test contexts read from .github/runners.json (its first member). That pool dropped its 12 vCPU member on purpose
+# (it starved), so the slot's label is the pool's, not LARGE; LARGE stays the cascade's name for the 12 vCPU queue.
+LARGE_SLOT = json.loads((ROOT / ".github/runners.json").read_text(encoding="utf-8"))["pools"]["macos_26_large"][
+    "members"][0]
+
+
 MACOS_15 = "blacksmith-6vcpu-macos-15"
 SIDE = "glaeda-side-light-xcode-26.6"
 GUI = "glaeda-gui-std-xcode-26.6"
@@ -1374,7 +1383,8 @@ class Rerun(unittest.TestCase):
         runs_on = runs_on_of(jobs["cmux-scheme-compile"])
         wiring = Wiring()
         self.assertEqual(evaluate(runs_on, wiring.context("2", BOT, small=" cmux-scheme-compile ", runner="")), SMALL)
-        self.assertEqual(evaluate(runs_on, wiring.context("2", BOT, large=" cmux-scheme-compile ", runner="")), LARGE)
+        large = wiring.context("2", BOT, large=" cmux-scheme-compile ", runner="")
+        self.assertEqual(evaluate(runs_on, large), LARGE_SLOT)
         # No slot and no overflow: the owned side label, where an idle mini (or the queue) takes it.
         self.assertEqual(evaluate(runs_on, wiring.context("2", BOT, runner="")), SIDE)
 
@@ -1410,7 +1420,7 @@ class Wiring(unittest.TestCase):
         # side label through deferred_runner.
         for name in (*CASCADED, "swift-test", "daemon-test", "generated-files"):
             for attempt in ("4", "5"):
-                for key, label in (("small", SMALL), ("large", LARGE)):
+                for key, label in (("small", SMALL), ("large", LARGE_SLOT)):
                     context = self.context(attempt, BOT, runner="", placed=attempt, **{key: f" {name} "})
                     context["needs"]["macos-placement"]["outputs"]["deferred_runner"] = SIDE
                     for expression in (runs_on_of(self.jobs[name]), env_of(self.jobs[name]).get("CMUX_NEXT_RUNNER")):
@@ -1426,15 +1436,15 @@ class Wiring(unittest.TestCase):
                 # Every cascade job, the PR's Release compile included, takes the slot the placement found:
                 # the placement gives one only when no idle mini took the job, and the side label (`runner`)
                 # is set whether or not a mini is free, so reading it first is a queue with no way off it.
-                self.assertEqual(evaluate(runs_on, self.context(large=f" x {name} ")), LARGE)
+                self.assertEqual(evaluate(runs_on, self.context(large=f" x {name} ")), LARGE_SLOT)
                 self.assertEqual(evaluate(runs_on, self.context(small=f" {name} y ")), SMALL)
-                self.assertEqual(evaluate(runs_on, self.context(runner="", large=f" x {name} ")), LARGE)
+                self.assertEqual(evaluate(runs_on, self.context(runner="", large=f" x {name} ")), LARGE_SLOT)
                 self.assertEqual(evaluate(runs_on, self.context(runner="", small=f" {name} y ")), SMALL)
                 # Whole keys only: another job's slot is not this job's.
                 self.assertEqual(evaluate(runs_on, self.context(large=f" {name}-x ", small=f" x{name} ")), SIDE)
                 self.assertEqual(evaluate(runs_on, self.context()), SIDE)
                 # The bot's attempt 2 (the rescue moved a stuck sibling) keeps the slot.
-                self.assertEqual(evaluate(runs_on, self.context("2", BOT, large=f" {name} ")), LARGE)
+                self.assertEqual(evaluate(runs_on, self.context("2", BOT, large=f" {name} ")), LARGE_SLOT)
                 # A person's later retry reuses neither attempt 1's slot nor its owned label: it takes
                 # Blacksmith (vars.MACOS_RUNNER_26 here), the way a carried placement does (CarriedPlacement).
                 self.assertEqual(evaluate(runs_on, self.context("2", large=f" {name} ")), LARGE)
@@ -1450,9 +1460,9 @@ class Wiring(unittest.TestCase):
         self.assertEqual(env_of(self.jobs["release-compile"])["CMUX_NEXT_RUNNER"], runs_on)
         side = "glaeda-side-std-xcode-26.6"
         self.assertEqual(evaluate(runs_on, self.context(runner=side)), side)
-        self.assertEqual(evaluate(runs_on, self.context(runner=side, large=" release-compile ")), LARGE)
+        self.assertEqual(evaluate(runs_on, self.context(runner=side, large=" release-compile ")), LARGE_SLOT)
         self.assertEqual(evaluate(runs_on, self.context(runner=side, small=" release-compile ")), SMALL)
-        self.assertEqual(evaluate(runs_on, self.context(runner="", large=" release-compile ")), LARGE)
+        self.assertEqual(evaluate(runs_on, self.context(runner="", large=" release-compile ")), LARGE_SLOT)
 
     def test_no_attempt_takes_a_hosted_spill(self):
         """An old placement's hosted_jobs/hosted_runner (a PR on an older base) is never read: the Mac jobs
@@ -1484,9 +1494,9 @@ class Wiring(unittest.TestCase):
         self.assertEqual(evaluate(runs_on, push(runner="free-owned-mac")), "free-owned-mac")
         self.assertEqual(evaluate(runs_on, push()), SIDE)
         self.assertEqual(evaluate(runs_on, push(runner="")), SMALL)
-        self.assertEqual(evaluate(runs_on, push(large=" release-compile ")), LARGE)
+        self.assertEqual(evaluate(runs_on, push(large=" release-compile ")), LARGE_SLOT)
         self.assertEqual(evaluate(runs_on, push(small=" release-compile ")), SMALL)
-        self.assertEqual(evaluate(runs_on, push(runner="", large=" release-compile ")), LARGE)
+        self.assertEqual(evaluate(runs_on, push(runner="", large=" release-compile ")), LARGE_SLOT)
         self.assertEqual(evaluate(runs_on, push(runner="", small=" release-compile ")), SMALL)
         # Another job's slot is not the Release compile's.
         self.assertEqual(evaluate(runs_on, push(large=" cmux-scheme-compile ")), SIDE)
@@ -1621,13 +1631,13 @@ class Wiring(unittest.TestCase):
         # verdict); a fork pull request takes 6 vCPU only. side_lane_placement never writes a nightly label
         # into the runner outputs (test_ci_side_lane_placement.NightlyRunnerStaysOffTheRoutes).
         for event in self.EVENTS:
-            self.assertEqual(seen[event], {SMALL} if event[2] else {LARGE, SMALL, SIDE}, event)
+            self.assertEqual(seen[event], {SMALL} if event[2] else {LARGE_SLOT, SMALL, SIDE}, event)
         self.assertEqual(evaluate(runs_on_of(job), self.nightly_push("", fast=("failure", ""))), SMALL)
 
     def test_a_configured_but_unavailable_dedicated_runner_overflows_to_blacksmith(self):
         # Dedicated runner configured but not ready: the Blacksmith slot placement gave, else the owned route.
         runs_on = runs_on_of(self.jobs["release-compile"])
-        self.assertEqual(evaluate(runs_on, self.nightly_push("", large=" release-compile ")), LARGE)
+        self.assertEqual(evaluate(runs_on, self.nightly_push("", large=" release-compile ")), LARGE_SLOT)
         self.assertEqual(evaluate(runs_on, self.nightly_push("", small=" release-compile ")), SMALL)
         self.assertEqual(evaluate(runs_on, self.nightly_push("")), SIDE)
         self.assertEqual(evaluate(runs_on, self.nightly_push("", runner="")), SMALL)
@@ -1777,7 +1787,7 @@ class Wiring(unittest.TestCase):
             runs_on = runs_on_of(self.jobs[name])
             with self.subTest(job=name):
                 context = self.context(large=f" {name} ", small=f" {name} ")
-                self.assertEqual(evaluate(runs_on, context), LARGE)
+                self.assertEqual(evaluate(runs_on, context), LARGE_SLOT)
                 context["github"]["event_name"] = "push"
                 self.assertEqual(evaluate(runs_on, context), GUI)
 
@@ -2040,7 +2050,8 @@ class SaturatedOwnedPool(unittest.TestCase):
                         self.assertIn(name, declared,
                                       f"{name} can take the side label but the cascade never places it off it")
                         self.assertEqual(evaluate(runs_on, wiring.context(attempt, actor, small=f" {name} ")), SMALL)
-                        self.assertEqual(evaluate(runs_on, wiring.context(attempt, actor, large=f" {name} ")), LARGE)
+                        large = wiring.context(attempt, actor, large=f" {name} ")
+                        self.assertEqual(evaluate(runs_on, large), LARGE_SLOT)
         self.assertTrue(set(cascade.CASCADE_JOBS) <= set(found), found)
 
     def side_outputs(self, runners, counts, **extra: str) -> dict:
@@ -2625,7 +2636,6 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "ios-internal-nightly.yml archive: runs-on[0]",
         "ios-internal-nightly.yml upload: runs-on[0]",
         "ios-review-gate.yml reviewer-path: runs-on[0]",
-        "ios-review-gate.yml asc-validate: runs-on[0]",
         "ios-streamed-validate.yml validate: runs-on[0]",
         "ios-testflight.yml upload: runs-on[0]",
         "machine-vault-e2e.yml e2e: runs-on[0]",
@@ -2634,6 +2644,16 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "resume-nightly-notarization.yml resume: runs-on[0]",
         "resume-nightly-notarization.yml verify-stapled: runs-on[0]",
         "cmux-next-perf-budgets.yml blacksmith-mac: runs-on[0]",
+        # Installs the published NIGHTLY into /Applications and has Sparkle replace and relaunch it: a disposable Mac.
+        "nightly-next-update-e2e.yml update: runs-on[0]",
+        # The Stable channel's twin of nightly-next-update-e2e (#64600, schedule and dispatch only): it installs a
+        # Stable into /Applications and has Sparkle replace and relaunch it, so it needs a disposable Mac.
+        "stable-next-update-e2e.yml update: runs-on[0]",
+        # Push and dispatch only (#64547): the seed runs on the pool pr-pipeline.yml's ios-fast-runner falls back to,
+        # so the DerivedData it writes has the workspace path that fallback reads.
+        "ios-fast-verdict-seed.yml seed: runs-on[0]",
+        # The hosted first-connect TTI legs: the probe's samples are defined on a hosted runner, not an owned Mac.
+        "ios-launch-tti-hosted.yml measure: runs-on[0]",
         "stable-next.yml sign: runs-on[0]",
         # Its one Blacksmith branch is a rescued run's (inputs.rescue == 'blacksmith', dispatched only while the
         # switch allows it, scripts/ci/app_ffi_rescue.py), and it reads only the slot its placement found live
@@ -2664,6 +2684,10 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # whenever it is set: read ahead of the gate it wins, as `vars.MACOS_RUNNER_26 || (<gate> || <pool>)` did on
         # stable-next's re-runs. Unknown to the resolver, it used to pass.
         text = self.MACOS_26_RUNNER_VARIABLE.sub("'blacksmith-6vcpu-macos-26'", text)
+        # The macOS 15 lane's pools are that lane, which this switch leaves alone. Their macOS 26 members are the
+        # lane's failover (#64925 routes macos_15 readers to macOS 26 when 15 is out), not a cascade read.
+        text = re.sub(r"fromJSON\(vars\.RUNNER_POOLS\)\.macos_(15|latest)\b",
+                      lambda match: f"'blacksmith-6vcpu-macos-{match.group(1)}'", text)
         try:
             labels = resolve_labels(text, variables={"CI_BLACKSMITH_MACOS": switch})
             return {label for label in labels if isinstance(label, str) and self.BLACKSMITH_MACOS.match(label)}

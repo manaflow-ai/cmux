@@ -24,24 +24,57 @@ export function turnSource(env: Env): TurnSource {
  * mint only as the fallback until that is removed:
  * - `local`: the hub mints itself (mintLocalTurn).
  * - `platform-first`: ask the platform; on a non-200, a timeout, a bad body or an
- *   empty list, warn and mint locally (which is [] without TURN_KEY_*).
+ *   empty list, warn and mint locally (which is [] without TURN_KEY_*, also logged).
  * - `platform`: the platform only, [] on any failure.
+ * Before all of these: when TURN_SELF_URLS and TURN_SELF_SECRET are set and TURN_SELF_ACCOUNTS
+ *   names the user (or is `*`), the hub mints for our own relay (selfTurn) and calls neither
+ *   Cloudflare nor the platform.
  * Without the DEVICE_HUB_TURN_TOKEN secret or PLATFORM_TURN_ORIGIN, every mode
  * behaves as `local`. Returns [] when nothing answers; the app then uses direct
  * paths and the user's own relays.
  */
-export async function mintTurn(env: Env, opts: { timeoutMs?: number } = {}): Promise<IceServer[]> {
+export async function mintTurn(env: Env, opts: { timeoutMs?: number; now?: number; userId?: string } = {}): Promise<IceServer[]> {
+  const own = selfTurnFor(env, opts.userId) ? await selfTurn(env, ICE_TTL_S, opts.now) : undefined;
+  if (own) return [own];
   const source = turnSource(env);
   const origin = platformOrigin(env.PLATFORM_TURN_ORIGIN);
   if (source === "local" || !env.DEVICE_HUB_TURN_TOKEN || !origin) return mintLocalTurn(env);
   const result = await platformTurn(origin, env.DEVICE_HUB_TURN_TOKEN, opts.timeoutMs ?? PLATFORM_TURN_TIMEOUT_MS);
   if (Array.isArray(result)) return result;
-  if (source === "platform") {
-    console.warn("platform turn failed", result.reason);
-    return [];
-  }
-  console.warn("platform turn failed, minting locally", result.reason);
+  // One string per line (`relay mint: <what> (<reason>)`) so device-hub-logs.py can print it beside
+  // the `relay entitlement` lines: a paid session with no relay then names its cause in the logs.
+  console.warn(`relay mint: platform failed (${result.reason})`);
+  if (source === "platform") return [];
   return mintLocalTurn(env);
+}
+
+/** Whether USER_ID is one TURN_SELF_ACCOUNTS names (`*`: every user; empty or unset: nobody). */
+export function selfTurnFor(env: Env, userId: string | undefined): boolean {
+  const names = (env.TURN_SELF_ACCOUNTS ?? "").split(",").map((a) => a.trim()).filter(Boolean);
+  return names.includes("*") || (!!userId && names.includes(userId));
+}
+
+/** The accepted own-relay URLs (turn:/turns: only), or undefined when the relay is not configured. */
+export function selfTurnUrls(env: Env): string[] | undefined {
+  const urls = (env.TURN_SELF_URLS ?? "").split(",").map((u) => u.trim()).filter((u) => /^turns?:/.test(u));
+  return urls.length && env.TURN_SELF_SECRET ? urls : undefined;
+}
+
+/**
+ * Our own TURN relay (RFD 0088; eturnal `credentials: ephemeral`, coturn `use-auth-secret`):
+ * the TURN REST scheme, the same as cmux-next-ios/backend/src/ice.ts `selfTurn`. Username
+ * `<expiry unix s>:cmux`, credential base64 HMAC-SHA1 of it under TURN_SELF_SECRET, so the
+ * mint is a local computation with no Cloudflare key and no platform call. Off (undefined)
+ * unless both TURN_SELF_URLS and TURN_SELF_SECRET are set.
+ */
+export async function selfTurn(env: Env, ttl: number, now = Date.now()): Promise<IceServer | undefined> {
+  const urls = selfTurnUrls(env);
+  if (!urls || !env.TURN_SELF_SECRET) return undefined;
+  const username = `${Math.floor(now / 1000) + ttl}:cmux`;
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(env.TURN_SELF_SECRET), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(username)));
+  return { urls, username, credential: btoa(String.fromCharCode(...sig)) };
 }
 
 function platformOrigin(value: string | undefined): string | null {
@@ -115,7 +148,10 @@ export function parsePlatformIce(body: unknown): IceServer[] | null {
  * TURN_KEY_API_TOKEN are not configured or the API fails.
  */
 export async function mintLocalTurn(env: Env): Promise<IceServer[]> {
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return [];
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) {
+    console.warn("relay mint: none (no local key)");
+    return [];
+  }
   try {
     const res = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.TURN_KEY_ID)}/credentials/generate-ice-servers`, {
       method: "POST",
@@ -138,7 +174,7 @@ export async function mintLocalTurn(env: Env): Promise<IceServer[]> {
     }
     return out;
   } catch (err) {
-    console.error("turn credentials failed", err instanceof Error ? err.message : String(err));
+    console.error(`relay mint: local failed (${err instanceof Error ? err.message : String(err)})`);
     return [];
   }
 }

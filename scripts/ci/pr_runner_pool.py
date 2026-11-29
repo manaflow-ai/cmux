@@ -1204,7 +1204,54 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             problems.append(f"{SLOTS_VARIABLE} gives {label} {count} {kind} runners, more than the "
                             f"{machines} machines of {pool_label(label)}")
             del counted[label]
+    # The picker only takes labels for the pin's Xcode (owned_pools()), so slots that all name another
+    # version read as no owned machines: every owned PR job goes to Blacksmith and the media tour, which
+    # never falls back, is skipped (2026-11-28: CMUX_CI_XCODE_APP_PR moved to Xcode_27.2 while every slot
+    # still named 26.6; nightly media runs from 22:26Z toured nothing).
+    if match and counted:
+        suffix = f"-xcode-{match.group(1)}"
+        if not any(label.endswith(suffix) for label in counted):
+            versions = sorted({label.rsplit("-xcode-", 1)[1] for label in counted if "-xcode-" in label})
+            problems.append(f"{SLOTS_VARIABLE} names owned pools only for Xcode {', '.join(versions)}, but "
+                            f"{PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, so no owned pool routes; "
+                            "move the pin back or give the pin's labels their machines")
     return counted, problems
+
+
+def _xcode_key(version: str) -> tuple[int, ...]:
+    parts = [int(part) for part in version.split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def routable_xcode_app(pr_xcode_app: str | None, raw_slots: str | None) -> tuple[str, str]:
+    """The Xcode pin the pickers route on, and a warning when it differs from vars.CMUX_CI_XCODE_APP_PR.
+
+    The pin names the owned pools' label version (owned_pools()), but the pools' labels follow the
+    fleet's accepted Xcode, and only a token holder can move the variable. When CI_OWNED_POOL_SLOTS
+    names full labels and none carries the pin's version, the version the slots give the most machines
+    (the newest on a tie) wins, so a stale pin never leaves every owned pool unroutable
+    (2026-11-28 23:18Z on: pin Xcode_27.2, every slot xcode-26.6, owned PR capacity 0).
+    check_repo_variables.py still fails on the mismatch (slot_problems()), so it is fixed at the source.
+    """
+    pin = (pr_xcode_app or "").strip()
+    match = XCODE_APP.search(pin)
+    if not match:
+        return pin, ""
+    counted, _ = _slots(raw_slots, pin)
+    machines: dict[str, int] = {}
+    for label, count in counted.items():
+        if persistent(label) and "-xcode-" in label:
+            version = label.rsplit("-xcode-", 1)[1]
+            machines[version] = machines.get(version, 0) + count
+    if not machines or any(_xcode_key(version) == _xcode_key(match.group(1)) for version in machines):
+        return pin, ""
+    version = max(machines, key=lambda item: (machines[item], _xcode_key(item)))
+    routed = f"/Applications/Xcode_{version}.app"
+    return routed, (f"{PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, but {SLOTS_VARIABLE} names owned pools "
+                    f"only for Xcode {', '.join(sorted(machines, key=_xcode_key))}; routing on {routed} "
+                    "(the pools' labels) until the variable is moved")
 
 
 def pool(snapshot: Mapping[str, Any], label: str, owned_slots: Mapping[str, int] | None = None) -> Mapping[str, int]:
@@ -2811,6 +2858,12 @@ def summary(choice: Choice, snapshot: Mapping[str, Any] | None, *, now: dt.datet
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     env = os.environ if env is None else env
+    routed, drift = routable_xcode_app(env.get(PR_XCODE_VARIABLE), env.get("OWNED_SLOTS"))
+    if drift:
+        # A warning, not the slot check's error: routing goes on on the pools' Xcode, and
+        # ci-repo-variables.yml still fails until the variable is moved.
+        print(f"::warning title={PR_XCODE_VARIABLE}::{drift}")
+        env = {**env, PR_XCODE_VARIABLE: routed}
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--snapshot", help="read the snapshot from this file instead of the API")
     args = parser.parse_args(argv)
