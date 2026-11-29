@@ -894,8 +894,10 @@ pub mod method {
     /// Hold this daemon's systemd watchdog until the machine resumes: the platform asks it just
     /// before it pauses the VM (`daemon/watchdog.rs`). This machine's own clients only.
     pub const MUX_WATCHDOG_HOLD: &str = "_acpmux/watchdog_hold";
-    /// A `dhat-heap` build writes its heap profile now and answers its bytes (`heap_profile.rs`);
-    /// bench only, `available: false` in every other build.
+    /// A `dhat-heap` build writes its heap profile now and answers its bytes (`heap_profile.rs`;
+    /// `available: false` in every other build). With `sample` in the params, any build starts,
+    /// stops or reports its sampled profile by allocation site (`heap_sample.rs`,
+    /// `acpmux daemon heap-dump`). This machine's own clients only.
     pub const MUX_HEAP_PROFILE: &str = "_acpmux/heap_profile";
     /// Fork a session through its latest completed turn (`server/fork_through.rs`).
     pub const ACP_SESSION_FORK: &str = "acp.session.fork";
@@ -1346,6 +1348,11 @@ pub mod method {
     /// Sent to the prompting connection as soon as a `session/prompt` is
     /// recorded, before the turn ends: `{sessionId, promptId, turnId, queued}`.
     pub const MUX_PROMPT_ACCEPTED: &str = "_acpmux/prompt_accepted";
+    /// Sent to the prompting connection when a `session/prompt` that asked to wait for its
+    /// chat's link (`_meta.acpmux.waitForLink`) is held or kept for the link because the peer it
+    /// lives on is down: `{sessionId, promptId, peer}`. It goes once the link is back
+    /// (`server/peer_forward.rs` `wait_for_prompt_link`, `LinkWait`).
+    pub const MUX_PROMPT_HELD: &str = "_acpmux/prompt_held";
     /// To a peer daemon's link, for a record of an attached session it is not sent live (an
     /// agent request or answer, `server/delivery.rs` `deliver`): `{sessionId, seq}`, so the owner's
     /// copy (`hub/peer_snapshot.rs`) continues past that seq instead of stopping there.
