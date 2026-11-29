@@ -237,10 +237,9 @@ public final class TerminalModel {
     public var pageStarted: Bool { controller?.started == true }
 
     /// A tab rebuilt after it was cooled out of the warm set (a new, empty
-    /// surface): its page as last seen, for the tab's grid card. The page itself
-    /// never shows it (a still takes no scroll or tap): its surface shows the
-    /// kept rows live (``restoreLastRows(_:)``). Cleared once the Mac's output
-    /// is drawn, so a later dropped link never stands for the live surface.
+    /// surface): its page as last seen, which the page shows over its surface
+    /// until the Mac's terminal is attached again. Cleared on attach, so a
+    /// later dropped link never covers the live surface with it.
     public private(set) var coldFrame: UIImage?
 
     public func restoreLastFrame(_ image: UIImage?) {
@@ -248,43 +247,6 @@ public final class TerminalModel {
         coldFrame = image
         restoredFrame = image
         if snapshot == nil { snapshot = image }
-    }
-
-    /// The page as last seen, as rows (`TerminalSeed`): fed into this host's fresh surface
-    /// when its session starts (``takeSeed()``), so a restored page is live at once.
-    @ObservationIgnored private var seedRows: String?
-    /// The rows this host was given, kept for a host cooled before it drew the Mac's output.
-    @ObservationIgnored private var restoredRows: String?
-    /// The surface was fed the page's rows before the attach: it shows them live (scrollable,
-    /// taking keys), so nothing covers it while it connects.
-    public private(set) var seeded = false
-
-    /// The page's rows as last seen on this phone (a cold launch, a tab back from the warm set).
-    public func restoreLastRows(_ rows: String?) {
-        guard let rows, !rows.isEmpty else { return }
-        seedRows = rows
-        restoredRows = rows
-    }
-
-    /// The bytes this host's fresh surface shows before the Mac's replay: its kept rows, else
-    /// the Mac's screen text when it came first. Once, at the session's start.
-    func takeSeed() -> Data? {
-        guard !seeded, let rows = seedRows ?? cardScreenText.flatMap(TerminalSeed.rows(fromScreenText:)) else { return nil }
-        seedRows = nil
-        seeded = true
-        return TerminalSeed.bytes(rows: rows)
-    }
-
-    /// The page's rows for the next host or launch: nil while the surface holds nothing of the
-    /// Mac's (the same gate as a frame, `TerminalFrameKeep`). Takes the surface lock: on demand.
-    public func rowsForSaving() -> String? {
-        guard drewLiveOutput, let text = controller?.surface.screenText() else { return nil }
-        return TerminalSeed.rows(fromScreenText: text)
-    }
-
-    /// What a cooled host hands the next one: its live rows, else the rows it was given.
-    public func rowsToKeep() -> String? {
-        rowsForSaving() ?? restoredRows
     }
 
     /// The cached frame this host was given (`restoreLastFrame`), kept after
@@ -483,23 +445,9 @@ public final class TerminalModel {
                 putComposerText(held.text)
             }
             heldComposerSend = nil
-        case .inputHeld(let bytes):
-            heldKeyBytes = max(0, bytes)
-        case .hostGrid, .hostGridOwner, .paintMark:
+        case .hostGrid, .hostGridOwner, .paintMark, .inputHeld:
             break
         }
-    }
-
-    /// Typed bytes waiting for the attach (``TerminalSessionEvent/inputHeld(bytes:)``): while
-    /// any do, the composer says so and offers Discard (``discardHeldKeys()``).
-    public internal(set) var heldKeyBytes = 0
-
-    /// The person's Discard on the pending-keys line: the held keys are never sent, and their
-    /// predicted glyphs go.
-    public func discardHeldKeys() {
-        session.discardHeldInput()
-        heldKeyBytes = 0
-        controller?.surface.prediction?.inputDropped()
     }
 
     /// Files and links in a batch of output (the screen's per-frame batch).
@@ -1308,6 +1256,13 @@ public final class TerminalModel {
     public var demoUploadAcked: Bool {
         guard let first = attachments.first, let p = uploadProgress(first) else { return false }
         return p.stage == .uploading && p.ackedBytes > 0 && p.ackedBytes < p.totalBytes
+    }
+
+    /// Demo driver `live-attach`: the surface's screen as text, for the rig's read-back of a sent
+    /// command's output (nil before the Mac's output is drawn).
+    public func demoScreenText() -> String? {
+        guard drewLiveOutput else { return nil }
+        return controller?.surface.screenText()
     }
 
     /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a

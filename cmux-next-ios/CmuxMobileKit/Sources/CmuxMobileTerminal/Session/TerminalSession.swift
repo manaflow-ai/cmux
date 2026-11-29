@@ -17,9 +17,8 @@ public enum TerminalSessionEvent: Sendable, Equatable {
     /// late (a command must never run long after it was typed).
     case inputNotSent(bytes: Int)
     /// Keys the person typed while the terminal was not attached wait for the attach: `bytes`
-    /// of them, 0 once none do (they went, were dropped, or were discarded). The screen says
-    /// keys are pending and offers to discard them (``TerminalSession/discardHeldInput()``):
-    /// they are typed into whatever the terminal shows after the attach.
+    /// of them, 0 once none do (they went, were dropped, or were discarded with
+    /// ``TerminalSession/discardHeldInput()``).
     case inputHeld(bytes: Int)
     /// The Mac's terminal has this grid from here on in the byte stream
     /// (`vt-state`, `resized`): the bytes after it are drawn for it, so the
@@ -135,9 +134,6 @@ public enum TerminalConnectionState: Sendable, Equatable {
 
     /// Said once keys typed during an outage were dropped (``TerminalSessionEvent/inputNotSent(bytes:)``).
     public static let inputNotSentNotice = "Keys typed while your Mac was unreachable were not sent."
-    /// Said while keys typed before the attach wait for it (``TerminalSessionEvent/inputHeld(bytes:)``),
-    /// beside Discard.
-    public static let inputHeldNotice = "Keys you typed go when the terminal reconnects."
     /// Said when the composer's message did not reach the Mac's terminal (its text is back in the composer).
     public static let composerSendNotSentNotice = "Your message was not sent."
     /// Said when the composer's message may have reached the Mac's terminal but its answer never

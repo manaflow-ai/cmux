@@ -21,8 +21,8 @@ public struct TerminalConnectingView: View {
     /// Whether a page with no frame draws the skeleton (a warm surface that
     /// keeps its own live rows draws nothing over them).
     let showsPlaceholder: Bool
-    /// The Mac's screen as text, as its `tabs` service last pushed it: drawn as it is (never
-    /// dimmed) where there is no frame, for a tab not opened on this phone yet.
+    /// The Mac's screen as text, as its `tabs` service last pushed it: drawn dimmed where
+    /// there is no frame, for a tab not opened on this phone yet. Real rows, not live yet.
     let screenText: String?
 
     /// How far above this view's bottom edge the page's rows end now (the composer's top as it
@@ -105,14 +105,13 @@ public struct TerminalConnectingView: View {
                 }
             case .screenText:
                 GeometryReader { proxy in
-                    // Not dimmed: a grayed-out page reads as one that takes no input (Leo,
-                    // 2026-11-24: "the entire thing is somehow grayed out").
                     // Ends at the composer's top, as the skeleton and a kept frame do: the Mac's
                     // rows never run on under the composer bar (Aziz, 2026-11-26: "the loading
                     // terminal placeholder shouldnt leak under the composer bar").
                     let bottom = Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift)
                     TerminalCardScreenText(text: screenText ?? "", topInset: topInset, width: proxy.size.width,
                                            visibleHeight: rowsLift == nil ? nil : bottom)
+                        .opacity(0.55)
                         .frame(width: proxy.size.width, height: bottom, alignment: .top)
                         .clipped()
                         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
