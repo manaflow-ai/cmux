@@ -189,7 +189,10 @@ pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
-        RetryReason::Transport => super::turn_errors::is_refused_connection(error),
+        RetryReason::Transport => {
+            super::turn_errors::is_refused_connection(error)
+                || super::turn_errors::is_route_refused(error)
+        }
         RetryReason::AgentExited | RetryReason::Context => false,
     };
     outage && !delays.is_empty()
@@ -296,7 +299,10 @@ fn split_attempt(prompt_id: &str) -> (&str, usize) {
 /// [`super::turn_errors::resume_cause`]. It says when it was cut (its `lastTurn.endedAt`)
 /// and that the chat was paused until now: "You were paused because X at T; continue".
 pub(super) fn continue_text_for(session: &Session, error: &str, reason: &str) -> String {
-    let cut_at = session.meta().last_turn.as_ref().and_then(|t| t.get("endedAt")?.as_u64());
+    let cut_at = session
+        .read_meta(|m| m.last_turn.clone())
+        .as_ref()
+        .and_then(|t| t.get("endedAt")?.as_u64());
     continue_text_at(error, reason, cut_at, super::now_ms())
 }
 
@@ -571,7 +577,11 @@ pub(super) fn still_cut(session: &Session, cut_turn: &str) -> bool {
 pub(super) fn still_cut_by(session: &Session, cut_turn: &str, rate_held: bool) -> bool {
     session.turn().is_none()
         && (rate_held || session.queue().iter().all(|q| q.aside()))
-        && session.meta().last_turn.as_ref().and_then(|t| t.get("turnId")).and_then(Value::as_str)
+        && session
+            .read_meta(|m| m.last_turn.clone())
+            .as_ref()
+            .and_then(|t| t.get("turnId"))
+            .and_then(Value::as_str)
             == Some(cut_turn)
 }
 
@@ -995,7 +1005,7 @@ impl Hub {
             };
             let attempt = done + 1;
             let now = super::now_ms();
-            let limits = session.meta().usage_limits;
+            let limits = session.read_meta(|m| m.usage_limits.clone());
             let reset = reset_hint::reset_at(&error, limits.as_ref(), now);
             let reset = jittered_reset(reason, reset, now, &format!("{}#{index}", session.id))
                 .max(not_before);
@@ -1102,7 +1112,7 @@ impl Hub {
     /// keep its row, hear the decision (Codex review: a peer's row kept saying deciding).
     /// `why`: `stopped`, `off` (`autoResumeDelaysMs` is `[]`) or `not_retried`.
     fn settled_unretried(&self, session: &Session, turn_id: &str, why: &str) {
-        let last = session.meta().last_turn;
+        let last = session.read_meta(|m| m.last_turn.clone());
         let deciding = last.as_ref().is_some_and(|t| {
             let field = |key: &str| t.get(key).and_then(Value::as_str);
             let error = field("errorText").unwrap_or_default();
@@ -1918,6 +1928,9 @@ impl Hub {
         // (`ECONNREFUSED`, or a CA it does not trust): retrying in that process fails the same
         // way every attempt. It ends first, and this prompt starts a fresh one on the same
         // conversation (`stale_host_respawn.rs`).
+        // A refused connection that outlived a retry may be a moved proxy port the stale check
+        // cannot see: restart the agent on a bounded set of attempts (`stale_host_respawn.rs`).
+        self.end_refused_before_retry(session, cut_turn, cut.error, attempt, fired_gen).await;
         let ready = self.prepare_retry_handoff(session, cut_turn, rate, fired_gen).await;
         // A daemon restart restores the existing durable schedule. Do not replace it with
         // a terminal "superseded" just because the old environment was still busy at shutdown.
@@ -1942,9 +1955,9 @@ impl Hub {
         // A capacity continuation waits at the family gate only after the quiet handoff. Holding
         // its probe permit while `prepare_retry_handoff` waits would block every other chat in
         // that harness family from probing a recovered provider.
-        let _permit = if let Some((wake, gate_reason)) = gate.as_ref() {
+        let _permit = if let Some((_, gate_reason)) = gate.as_ref() {
             let Some(permit) =
-                self.capacity_gate_admit(session, cut_turn, *gate_reason, wake).await
+                self.capacity_gate_admit(session, cut_turn, *gate_reason, fired_gen).await
             else {
                 self.finish_auto_resume(
                     session,
