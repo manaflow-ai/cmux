@@ -390,18 +390,12 @@ public struct CloudMachineRoute: Sendable {
             return ["machine_facts_unread": "no route command"]
         }
         let plain = self.plain, command = Self.factsCommand(route: route), within = Self.factsWithin
-        let ran: Result<CloudExecResult, any Error>? = await withTaskGroup(of: Result<CloudExecResult, any Error>?.self) { group in
-            group.addTask { do { return .success(try await plain(command, Int(within.components.seconds) * 1000)) } catch { return .failure(error) } }
-            group.addTask { try? await Task.sleep(for: within); return nil }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+        let read: [String: String]? = await CloudWait.bounded(within, clock: ContinuousClock()) {
+            do { return Self.facts(in: try await plain(command, Int(within.components.seconds) * 1000).stdout) } catch {
+                return ["machine_facts_unread": String(String(describing: error).prefix(300))]
+            }
         }
-        switch ran {
-        case nil: return ["machine_facts_unread": "no answer within \(within.components.seconds) s"]
-        case .failure(let error)?: return ["machine_facts_unread": String(String(describing: error).prefix(300))]
-        case .success(let result)?: return Self.facts(in: result.stdout)
-        }
+        return read ?? ["machine_facts_unread": "no answer within \(within.components.seconds) s"]
     }
 
     /// ``facts()``'s fields in the output of ``factsCommand(route:)``.

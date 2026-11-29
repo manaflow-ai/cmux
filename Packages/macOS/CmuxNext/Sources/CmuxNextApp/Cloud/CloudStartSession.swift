@@ -414,7 +414,7 @@ struct CloudStartSession {
     /// Before the delete it reads the machine's `facts` (its image, cmux-tui version and model-route report,
     /// ``CloudMachineRoute/facts()``, bounded) into the failure's details, so a caller learns why a machine it can no longer
     /// read refused (cmuxterm-hq run 46263726369: `machine_facts: null` on every row whose new machine was deleted).
-    func releasing<T>(made: Bool, name: String, id: String, account: [String?], facts: () async -> [String: String] = { [:] }, delete: () async throws -> Void,
+    func releasing<T>(made: Bool, name: String, id: String, account: [String?], facts: () async -> [String: String], delete: () async throws -> Void,
                       _ body: () async throws -> T) async throws -> T {
         do {
             return try await body()
