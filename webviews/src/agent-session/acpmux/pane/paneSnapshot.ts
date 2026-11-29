@@ -215,7 +215,7 @@ import { dismissFocusRing } from "../../../ui/focusModality";
 import { focusRoute } from "../../../ui/focusRoute";
 import { NEW_TAB_CLOSE_EVENT } from "../App";
 import { currentRegistry } from "../currentRegistry";
-import { streamedOnly } from "../streamedOnly";
+import { streamedOnly, streamedWithToolOutput } from "../streamedOnly";
 import {
   failedRowIds,
   heldGoesAfterTrust,
@@ -1002,6 +1002,16 @@ export function paneSnapshotEffect({
         : undefined;
     if (call) {
       liveToolOutput.set(call.id, call.output, call.before);
+      liveCallLine.follow(received, next);
+      return;
+    }
+    // The reply's text and a running command's output moved on together (streamedOnly.ts
+    // `streamedWithToolOutput`): each row draws its own store; the pane keeps what it drew.
+    const both =
+      drawn && received && !pendingPaneDraw.pending ? streamedWithToolOutput(drawn, received, next) : undefined;
+    if (drawn && both) {
+      streamingRow.set(next.rows[both.at]!, drawn.rows[both.at]!);
+      if (both.call) liveToolOutput.set(both.call.id, both.call.output, both.call.before);
       liveCallLine.follow(received, next);
       return;
     }
