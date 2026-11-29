@@ -35,14 +35,16 @@ env:
   # 240, was 30: the seed warms Blacksmith, which the fast tier reaches only as overflow (the owned minis keep
   # their own builds), and its 856 Blacksmith macOS minutes a day (2026-11-23..24) bought a cache nothing read.
   # A push that changes a package input still seeds at once (the due check's inputs field), or within the coalesce
-  # job's 30-minute window when vars.NEXT_FAST_TIER_SEED_COALESCE is '1'.
+  # job's 30-minute window (on by default; vars.NEXT_FAST_TIER_SEED_COALESCE '0' turns it off).
   SEED_INTERVAL_MINUTES: "240"
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
 
 jobs:
   # One run per 30-minute window on the feat-cmux-next tip (base-coalesce.yml), RFD 0200 tier 3, behind
-  # vars.NEXT_FAST_TIER_SEED_COALESCE: '1' coalesces, anything else (the default) runs every push as before. On every
+  # a switch checked in here, on by default like every other base-coalesce caller: only
+  # vars.NEXT_FAST_TIER_SEED_COALESCE == '0' runs every push again (coordinators set no repo variables, forum
+  # hosted#1471, so the default lives in this file). On every
   # push the due check and the three content-keyed seeds below each took a Linux runner to find their key already
   # held: about 1,470 runner-minutes a day (336 due checks, 280 ghostty, 273 toolchain and 266 apt jobs in
   # 2026-11-28 22Z..11-29 04Z, cmuxterm-hq build-fleet/data/ci_per_pr.py). Every key here is content-addressed (the
@@ -57,7 +59,7 @@ jobs:
     with:
       key: cmux-next-fast-tier-seed
       hold_minutes: 30
-      no_coalesce: ${{ format('{0}', vars.NEXT_FAST_TIER_SEED_COALESCE) != '1' }}
+      no_coalesce: ${{ format('{0}', vars.NEXT_FAST_TIER_SEED_COALESCE) == '0' }}
 
   due:
     needs: coalesce
