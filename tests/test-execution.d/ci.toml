@@ -306,6 +306,11 @@ path = "tests/test_ci_fleet_compilation_cache.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fleet_client_fetch.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fleet_client_fetch.py"
+
+[[test]]
 path = "tests/test_ci_fleet_fast_tier_result.py"
 lane = "linux-guard"
 
@@ -443,10 +448,6 @@ path = "tests/test_ci_hot_verify_gallery_read_capped.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_pr_reads_pool.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_hot_verify_mirror_seed.py"
 lane = "linux-guard"
 
@@ -485,6 +486,14 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_loading_placeholders.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_at_land.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_request.py"
 lane = "linux-guard"
 
 [[test]]
@@ -831,6 +840,10 @@ path = "tests/test_ci_post_merge_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_dispatch_pool.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_diff_first_parent.py"
 lane = "linux-guard"
 
@@ -852,6 +865,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_pr_ran_line.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_reads_pool.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1132,6 +1149,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rust_workspaces_land_head.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_rust_workspaces_test_stall.py"
 lane = "linux-guard"
 
 [[test]]

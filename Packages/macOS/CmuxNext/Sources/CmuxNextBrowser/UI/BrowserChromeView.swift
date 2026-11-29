@@ -449,7 +449,7 @@ public final class BrowserChromeView: NSView {
 
         pageStatus.render(state)
 
-        setToolbarHidden(state.isContentFullscreen || isOmnibarHidden)
+        setToolbarHidden(wantsToolbarHidden)
         updateOcclusion()
         if state.isContentFullscreen != reportedContentFullscreen {
             reportedContentFullscreen = state.isContentFullscreen
