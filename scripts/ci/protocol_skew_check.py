@@ -43,6 +43,9 @@ import sys
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cmux-next"))
+import git_batch  # noqa: E402  (scripts/cmux-next: one cat-file, one fetch for a partial clone's missing blobs)
+
 POLICY = "cmux-tui/crates/cmux-agent-pane-policy/policy.json"
 PARAMS_RS = "cmux-tui/crates/cmux-agent-pane-policy/src/params.rs"
 PAGE = "webviews/src/agent-session/"
@@ -56,6 +59,11 @@ SOURCE_COMMIT = re.compile(r"<cmux:sourceCommit[^>]*>\s*([0-9a-f]{40})\s*</cmux:
 STRICT = re.compile(r"deny_unknown_fields|additionalProperties\"?\s*:\s*false|\.strict\(\)")
 STRICT_PATHS = re.compile(r"^(cmux-tui/.*\.rs|webviews/src/.*\.(ts|tsx)|cmux-tui/spec/.*\.json)$")
 ESCAPE = "skew: strict"
+# A test or bench file decodes nothing a peer sends: its fixtures and detectors (cmux-api-compat's
+# tolerant_readers.rs) name `deny_unknown_fields` as text. Same set that ratchet skips.
+TEST_PATH = re.compile(r"(_tests\.rs|/tests\.rs|\.test\.tsx?|\.spec\.tsx?)$|/(tests|benches|__tests__)/")
+# A comment that names a strict decoder (prose about why a hello stays fixed) refuses nothing.
+COMMENT = re.compile(r"^\s*(//|/\*|\*)")
 
 
 def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -67,10 +75,43 @@ def show(ref: str, path: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
+QUOTES = "\"'`"
+_PAGES: dict[tuple[str, str], str] = {}
+_SHAS: dict[tuple[str, str], str] = {}  # (cwd, ref) -> commit, for one run: main() clears it (HEAD moves)
+
+
+def page_text(ref: str) -> str:
+    """Every file under PAGE at REF, read once per commit (one ls-tree, one cat-file), not one `git grep` per method.
+
+    The gate asks about each added and dropped method against the head, the base and every shipped build; one
+    `git grep` per question spawned hundreds of tree walks and held a loaded host's pre-push for 20+ minutes. A ref
+    that does not resolve reads as an empty page, as the failed grep did."""
+    named = (str(Path.cwd()), ref)
+    if named not in _SHAS:
+        done = git("rev-parse", "-q", "--verify", f"{ref}^{{commit}}", check=False)
+        _SHAS[named] = done.stdout.strip() if done.returncode == 0 else ""
+    sha = _SHAS[named]
+    if not sha:
+        return ""
+    key = (named[0], sha)
+    if key in _PAGES:
+        return _PAGES[key]
+    listing = git("ls-tree", "-r", "-z", "--full-tree", sha, "--", PAGE, check=False).stdout
+    specs = [f"{sha}:{entry.split(chr(9), 1)[1]}" for entry in listing.split("\0")
+             if entry and entry.split()[1] == "blob"]
+    top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or "."
+    # git_batch: a blobless clone (every lane checkout) gets the page's missing blobs in one fetch, not one each.
+    parts = [blob.decode("utf-8", "replace") for blob in git_batch.cat_file(Path(top), specs).values() if blob]
+    _PAGES[key] = text = "\n".join(parts)
+    return text
+
+
 def sends(ref: str, method: str) -> bool:
     """Whether the page at REF names METHOD as a string literal (what it sends; replies match too, harmlessly)."""
-    pattern = f"[\"'`]{re.escape(method)}[\"'`]"
-    return git("grep", "-q", "-E", pattern, ref, "--", PAGE, check=False).returncode == 0
+    # The `["'`]METHOD["'`]` match git grep ran, as nine substring finds: a regex with a leading class over the
+    # whole page (megabytes, hundreds of methods a ref) costs seconds a method.
+    text = page_text(ref)
+    return any(f"{q}{method}{e}" in text for q in QUOTES for e in QUOTES)
 
 
 def methods(policy: dict) -> set[str]:
@@ -209,6 +250,8 @@ def judge_decoders(base: str, head: str) -> list[str]:
     for path, number, text, above in added_lines(base, head):
         if path == RESOURCE_SPEC:
             continue
+        if COMMENT.match(text) or TEST_PATH.search(path):
+            continue
         if STRICT.search(text) and ESCAPE not in text and ESCAPE not in above:
             fail.append(f"{path}:{number}: a new decoder refuses unknown fields ({text.strip()[:80]}); "
                         f"an older or newer peer's chat fails on it. Ignore unknown fields, or say "
@@ -260,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stable-feed", default=STABLE_FEED, help="'' skips the stable builds")
     parser.add_argument("--stable-notes", default=STABLE_NOTES, help="notes/{build}.json URL: a stable item's commit")
     args = parser.parse_args(argv)
+    _SHAS.clear()
     if args.channel_base:
         args.base = channel_commit(args.channel_base)
         if not args.base or not reachable(args.base):

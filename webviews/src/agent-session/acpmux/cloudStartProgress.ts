@@ -9,7 +9,7 @@ import {
   type CloudPlanId,
   type CloudSizeLocked,
 } from "./cloudPlans";
-import { translate } from "./i18n";
+import { translate, type StringKey } from "./i18n";
 import { errorMessage } from "./transportErrors";
 import { sliceWhole } from "../../ui/wholeChars";
 
@@ -121,6 +121,9 @@ export type CloudStartProgress = {
   /// The folder needs a larger machine than the plan includes (`cloud_size_locked`): the card names the size and
   /// offers the plan that includes it (none: the largest plan already), This Mac and Retry.
   sizeLocked?: CloudSizeLocked;
+  /// What failed and the step the card offers (the host's `details.surface`, cmux-cloud-start-core
+  /// `surface::surface`; ask-17e4ae3662): the card's headline and next line above the failure's words.
+  surface?: CloudStartSurface;
   /// This page did not send the start: an earlier page of this pane did, and this one was built again while it ran
   /// (the host's `cloudStartResume`, cloudStartResume.ts). No answer comes to this page; the host's `ended` push ends it.
   resumed?: true;
@@ -129,6 +132,47 @@ export type CloudStartProgress = {
   /// Cloud chat's first page is drawn, so the pane never blanks between the two (cloudStartOpened.ts).
   opened?: true;
 };
+
+/// The failed card's headline and next step (cmux-cloud-start-core `surface::What` and `surface::Next`), each
+/// with its catalog key.
+export const SURFACE_WHAT = {
+  machineDidNotStart: "cloudStart.failed.machineDidNotStart",
+  repoDidNotClone: "cloudStart.failed.repoDidNotClone",
+  folderMissing: "cloudStart.failed.folderMissing",
+  agentOutOfUsage: "cloudStart.failed.agentOutOfUsage",
+  agentRateLimited: "cloudStart.failed.agentRateLimited",
+  agentNotSignedIn: "cloudStart.failed.agentNotSignedIn",
+  agentDidNotStart: "cloudStart.failed.agentDidNotStart",
+  cloudSignedOut: "cloudStart.failed.cloudSignedOut",
+  accountChanged: "cloudStart.failed.accountChanged",
+  appNotConnected: "cloudStart.failed.appNotConnected",
+  machineCap: "cloudStart.failed.machineCap",
+  spendCap: "cloudStart.failed.spendCap",
+} as const satisfies Record<string, StringKey>;
+export const SURFACE_NEXT = {
+  retry: "cloudStart.next.retry",
+  agentSignIn: "cloudStart.next.agentSignIn",
+  cloudSignIn: "cloudStart.next.cloudSignIn",
+  waitForUsage: "cloudStart.next.waitForUsage",
+  waitThenRetry: "cloudStart.next.waitThenRetry",
+  repoAccess: "cloudStart.next.repoAccess",
+  pickFolder: "cloudStart.next.pickFolder",
+  openApp: "cloudStart.next.openApp",
+  freeMachine: "cloudStart.next.freeMachine",
+  billing: "cloudStart.next.billing",
+} as const satisfies Record<string, StringKey>;
+export type CloudStartSurface = { what: keyof typeof SURFACE_WHAT; next: keyof typeof SURFACE_NEXT };
+
+/// The host's `details.surface`, when it names a headline and a step this card has words for.
+export function cloudStartSurface(details: unknown): CloudStartSurface | undefined {
+  if (!details || typeof details !== "object") return undefined;
+  const surface = (details as { surface?: unknown }).surface;
+  if (!surface || typeof surface !== "object") return undefined;
+  const { what, next } = surface as { what?: unknown; next?: unknown };
+  if (typeof what !== "string" || typeof next !== "string") return undefined;
+  if (!Object.hasOwn(SURFACE_WHAT, what) || !Object.hasOwn(SURFACE_NEXT, next)) return undefined;
+  return { what: what as CloudStartSurface["what"], next: next as CloudStartSurface["next"] };
+}
 
 /// The host's `cloud_folder_too_big` details (CloudMoveCLI.StartChatPreflightRefusal `details`).
 export type CloudFolderTooBig = {
@@ -660,7 +704,9 @@ export function cloudStartEnded(
   }
   const message = refusedHere
     ? cloudRefusalText(answer.code, answer.message)
-    : (hostFailureText(answer.code, answer.message) ?? line(answer.message, 240));
+    : agentOutOfUsage(answer.code, answer.message)
+      ? translate("cloudStart.agentOutOfUsage")
+      : (hostFailureText(answer.code, answer.message) ?? line(answer.message, 240));
   // A failed start waits on no sign-in (its card offers the sign in again instead) and asks nothing more.
   const {
     signingIn: _signingIn,
@@ -670,8 +716,10 @@ export function cloudStartEnded(
     stalled: _stalled,
     cloudSetup: _cloudSetup,
     sizeLocked: _sizeLocked,
+    surface: _surface,
     ...ended
   } = current;
+  const surface = refusedHere ? undefined : cloudStartSurface(answer.details);
   const planTeam = answer.code === "cloud_plan_required" ? cloudPlanTeamRefusal(answer.details) : undefined;
   const plans = answer.code === "cloud_plan_required" ? cloudPlansNamed(answer.details) : undefined;
   const cloudSetup = answer.code === CLOUD_SETUP_REQUIRED ? readCloudSetupNeed(answer.details) : undefined;
@@ -685,6 +733,7 @@ export function cloudStartEnded(
     ...(planTeam ? { planTeam } : {}),
     ...(plans ? { plans } : {}),
     ...(cloudSetup ? { cloudSetup } : {}),
+    ...(surface ? { surface } : {}),
   };
 }
 
@@ -714,6 +763,8 @@ export function cloudRefusalText(code: string, hostWords?: string): string {
 function hostFailureText(code: string, hostWords?: string): string | undefined {
   const words = line(hostWords, 240);
   if (code === "cloud_disabled" && (!words || words === code)) return translate("cloudStart.cloudDisabled");
+  // A failed start with no words of its own: its machine did not start (never "Cloud is not available").
+  if (code === "cloud_start_failed" && (!words || words === code)) return translate("cloudStart.machineNotStarted");
   if (words === code) return translate("composer.offloadNotRun", { action: translate("composer.cloud") });
   return undefined;
 }
@@ -724,7 +775,17 @@ function hostFailureText(code: string, hostWords?: string): string | undefined {
 /// try again) retries or runs here, and anything else runs the prompt on this Mac. Empty for a start still on its way,
 /// one the host marked retryable (its own Retry), and the refusals whose card words their own way on (sign in, the
 /// plan, a cap, a folder too big).
-export type CloudStartWayOn = "retry" | "pick-folder" | "no-folder" | "new-cloud-chat" | "run-here" | "dismiss";
+export type CloudStartWayOn =
+  | "retry"
+  | "reload"
+  | "pick-folder"
+  | "no-folder"
+  | "new-cloud-chat"
+  | "run-here"
+  | "dismiss";
+/// An opened start whose Cloud chat never drew in this tab (cloudStartOpened `cloudChatNotShown`): its way on reloads
+/// the tab, which attaches the chat again; never a second start.
+export const CLOUD_CHAT_NOT_SHOWN = "cloud_chat_not_shown";
 const OWN_RECOVERY = new Set([
   "not_signed_in",
   "cloud_plan_required",
@@ -747,6 +808,7 @@ export function cloudStartWayOn(start: CloudStartProgress): readonly CloudStartW
   const code = start.code ?? "";
   if (start.state !== "failed" || start.retryable || OWN_RECOVERY.has(code)) return [];
   if (FOLDER_REFUSALS.has(code)) return ["pick-folder", "no-folder"];
+  if (code === CLOUD_CHAT_NOT_SHOWN) return ["reload", "dismiss"];
   if (code === "unavailable_now") return ["new-cloud-chat"];
   if (RETRY_REFUSALS.has(code)) return ["retry"];
   if (code === "cloud_start_failed") return ["retry", "run-here"];
@@ -765,6 +827,15 @@ const SPEND_WORDS = {
   cloud_spend_cap: "cloudStart.spendCap",
   cloud_member_budget: "cloudStart.memberBudget",
 } as const;
+
+/// An agent's own account out of usage on the machine (Claude's "usage limit reached", a 429): said as that, never
+/// as Cloud being unavailable, since another try fails the same way until the limit resets or another account goes.
+const AGENT_USAGE =
+  /\busage[_ ]limit\b|\bout of (?:usage|credits)\b|\brate[_ ]limit(?:ed|_error)?\b|\bquota (?:exceeded|exhausted)\b|\bcredit balance is too low\b/i;
+
+export function agentOutOfUsage(code: string, message?: string): boolean {
+  return AGENT_USAGE.test(`${code} ${message ?? ""}`);
+}
 
 export function spendRefusal(code: string, message?: string): SpendRefusalCode | undefined {
   const words = `${code} ${message ?? ""}`;

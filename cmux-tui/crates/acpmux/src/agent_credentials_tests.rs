@@ -373,7 +373,8 @@ fn a_chats_bound_credential_is_carried_by_an_agent_launched_on_its_token() {
     let launched = recovered_from_launch(&said).unwrap();
     assert_ne!(launched, held, "the launch has no connection id");
     assert!(held.launches_as(&launched));
-    let other = AgentCredential::parse(&json!({"env": {CLAUDE_OAUTH: "sk-ant-oat01-new"}})).unwrap();
+    let other =
+        AgentCredential::parse(&json!({"env": {CLAUDE_OAUTH: "sk-ant-oat01-new"}})).unwrap();
     assert!(!other.launches_as(&launched), "a new token still restarts the agent");
 }
 

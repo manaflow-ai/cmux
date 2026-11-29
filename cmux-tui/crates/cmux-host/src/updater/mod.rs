@@ -61,6 +61,7 @@ pub mod role;
 pub mod store;
 #[cfg(all(test, unix))]
 mod tests;
+pub mod unread;
 
 use std::fs;
 use std::io;
@@ -125,6 +126,14 @@ pub struct Pending {
     /// The store entry of the cmux-tui being replaced.
     pub old_cmux_tui: String,
     pub started_at: u64,
+    /// The acpmux sessions mid-turn, waiting on a permission or starting when the
+    /// flip queued its restarts ([`busy_sessions_in`], read right before them; empty
+    /// is the expected case: the flip waited for idle). The new build counts the ones
+    /// its acpmux did not keep ([`turns_lost_in`]) into the swap's `turns_lost`.
+    /// None: not read (a pending file from an older build, or acpmux did not answer).
+    /// The names stay on the machine; only the count is reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns_at_restart: Option<Vec<String>>,
 }
 
 /// What a check found, before anything changed.
@@ -164,6 +173,7 @@ impl Plan {
             cmux_tui_hook: self.cmux_tui_hook.sha256.clone(),
             old_cmux_tui: self.old_cmux_tui.clone(),
             started_at: now,
+            turns_at_restart: None,
         }
     }
 
@@ -209,7 +219,10 @@ pub fn decide(
         return Ok(Decision::RolledBack);
     }
     if !revoked
-        && let Some(why) = payload.rollout.held_back(host_id(paths).as_deref(), &payload.commit)
+        && let Some(why) = payload
+            .rollout
+            .for_ring(rollout_ring(paths))
+            .held_back(host_id(paths).as_deref(), &payload.commit)
     {
         return Ok(Decision::Staged(why));
     }
@@ -226,11 +239,17 @@ pub fn decide(
     })))
 }
 
+/// The rollout ring the platform wrote for this machine ([`cmux_rollout::RING_FILE`]):
+/// internal machines read the channel's internal-first share; no file reads as customer.
+pub fn rollout_ring(paths: &Paths) -> cmux_rollout::Ring {
+    cmux_rollout::Ring::read(&paths.at(cmux_rollout::RING_FILE))
+}
+
 /// The id a staged rollout buckets this machine by: its bound instance id, else its
 /// machine id; `None` when neither file names one (the machine waits for 100%).
 pub fn host_id(paths: &Paths) -> Option<String> {
     [crate::config::BOUND_INSTANCE_FILE, crate::config::MACHINE_ID_FILE].iter().find_map(|file| {
-        let text = std::fs::read_to_string(paths.at(file)).ok()?;
+        let text = fs::read_to_string(paths.at(file)).ok()?;
         let id = text.trim();
         (!id.is_empty()).then(|| id.to_owned())
     })
@@ -480,6 +499,36 @@ pub fn busy_sessions_at(ls: &str, now_ms: u64) -> Option<Vec<String>> {
         .map(|s| s.get("name").and_then(Value::as_str).unwrap_or("?").to_owned())
         .collect();
     Some(busy)
+}
+
+/// Of the sessions mid-turn at an update's restart (`at_restart`, by name), how many the new
+/// acpmux's `acpmux --json ls` shows it did not keep: gone from the list, or with no live
+/// agent (`idle`: none was adopted; `disconnected`: it died). A session still running, waiting,
+/// or `ready` (its turn ended under the new daemon), or closed by its user, was kept. A name
+/// listed twice counts once. None when `ls` is not a session list.
+pub fn turns_lost_in(ls: &str, at_restart: &[String]) -> Option<u32> {
+    use serde_json::Value;
+    let v: Value = serde_json::from_str(ls.trim()).ok()?;
+    let rows = v.get("sessions")?.as_array()?;
+    let mut names: Vec<&String> = at_restart.iter().collect();
+    names.sort_unstable();
+    names.dedup();
+    let lost = names
+        .into_iter()
+        .filter(|name| {
+            let row = rows
+                .iter()
+                .filter(|s| s.get("peer").is_none())
+                .find(|s| s.get("name").and_then(Value::as_str) == Some(name.as_str()));
+            match row {
+                None => true,
+                Some(s) => {
+                    matches!(s.get("status").and_then(Value::as_str), Some("idle" | "disconnected"))
+                }
+            }
+        })
+        .count();
+    Some(u32::try_from(lost).unwrap_or(u32::MAX))
 }
 
 pub fn record_installed(state: &mut State, plan: &Plan) {
