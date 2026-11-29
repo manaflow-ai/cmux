@@ -560,6 +560,31 @@ fn a_cold_machine_that_boots_and_then_hangs_is_given_up_within_the_cold_bound() 
     assert_eq!(spent, Duration::from_secs(5) + start + Duration::from_secs(20), "{spent:?}");
 }
 
+/// Production 2026-11-29 03:30Z (`cloud-chat-replies-production`, run 46217072103): the app refused the start on
+/// its new machine (Claude's model route not there) and was deleting it at the bound. The run waits for the app's
+/// own answer instead of calling the machine stuck, so the failure names the refusal, not `cloud.machine_stuck`.
+#[test]
+fn a_machine_the_app_is_deleting_at_the_bound_answers_the_apps_reason_not_stuck() {
+    let refused = Ran {
+        code: 1,
+        stderr: json!({"code": "unavailable", "message": "cloudStartSession unavailable: Machine `chat-fresh` \
+            started, but Claude's model route isn't available on that machine. Its new machine `chat-fresh` was \
+            deleted. Start a new chat to try again on a new machine."})
+        .to_string(),
+        ..Ran::default()
+    };
+    let mut fake = Fake::new(vec![signed_in(), refused, listed_booting(Some("deleting"))]);
+    // The app answers 100 s after the start: 10 s after the bound's read saw the machine deleting.
+    fake.slow.push((1, Duration::from_secs(100)));
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(CWD)) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_ne!(error["code"], STUCK_CODE, "{error}");
+    assert!(error.to_string().contains("model route"), "{error}");
+    assert_eq!(starts(&fake), 1, "no second machine: {:?}", fake.ran);
+    assert!(!fake.ran.iter().any(|step| step.get(1).map(String::as_str) == Some("kill-machine")));
+}
+
 /// A machine that never stops booting is given up at [`COLD_BOUND`] from its start, not left waiting.
 #[test]
 fn a_machine_that_never_finishes_booting_is_given_up_at_the_cold_bound() {

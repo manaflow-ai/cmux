@@ -126,6 +126,12 @@ enum Seen {
     Booting,
     /// Listed as running.
     Running,
+    /// Listed as deleting or deleted: the app gave the machine up itself (its start refused it, e.g. Claude's model
+    /// route not on the machine) and is about to answer why. Production, 2026-11-29 03:30Z (cmuxterm-hq
+    /// `cloud-chat-replies-production`, run 46217072103): the run gave up here and answered `cloud.machine_stuck`
+    /// ("last seen: deleting"), cutting off the app's own `route.unavailable` answer, which every other failed row
+    /// that hour carried. So it waits for that answer, read again every [`BOOT_EVERY`], within the same cap.
+    Deleting,
     /// Anything else (paused, failed, not listed, the list not read): nothing to wait on.
     Other,
 }
@@ -165,6 +171,7 @@ impl Boot {
                 self.booting = false;
                 now + UP_BOUND
             }
+            Seen::Deleting => now + BOOT_EVERY,
             Seen::Running | Seen::Other => return None,
         };
         let next = next.min(self.cap);
@@ -196,6 +203,7 @@ impl Boot {
                 // The app lists a create's machine as provisioning until its daemon connects or the list
                 // says otherwise (CloudMachineSession `effectiveStatus`); starting is a machine on its way up.
                 Some("provisioning" | "starting" | "unknown") => Seen::Booting,
+                Some("deleting" | "deleted") => Seen::Deleting,
                 _ => Seen::Other,
             };
         }
