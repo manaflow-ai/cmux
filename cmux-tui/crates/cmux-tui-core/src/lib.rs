@@ -19,6 +19,8 @@ pub mod agent_launch;
 pub mod agent_message_prompt;
 pub mod agent_start_launch;
 mod agent_status;
+#[cfg(unix)]
+mod agent_transfer_state;
 pub mod agent_view;
 mod apps;
 pub mod packed_catalogs;
@@ -41,6 +43,8 @@ mod lock_rank;
 #[cfg(unix)]
 pub(crate) mod machine_state_push;
 pub mod remote_host;
+/// `list-workspaces {since}` state that `Mux` holds; the request side is `server::list_workspaces_delta`.
+pub(crate) mod workspace_delta;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;
 pub mod chief_brains;
