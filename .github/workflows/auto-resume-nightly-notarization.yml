@@ -329,7 +329,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack
+          path: .continuation-tools-pack
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -341,7 +341,9 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack/source.tar"
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
           trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           tar -xf "$p" -C "$ws"
@@ -550,7 +552,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack
+          path: .continuation-tools-pack
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -562,7 +564,9 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack/source.tar"
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
           trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           tar -xf "$p" -C "$ws"
@@ -877,7 +881,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack
+          path: .continuation-tools-pack
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -889,7 +893,9 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack/source.tar"
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
           trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           tar -xf "$p" -C "$ws"
@@ -1025,7 +1031,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack
+          path: .continuation-tools-pack
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1037,7 +1043,9 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack/source.tar"
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
           trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           tar -xf "$p" -C "$ws"
@@ -1333,7 +1341,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack
+          path: .continuation-tools-pack
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1345,7 +1353,9 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack/source.tar"
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
           trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           tar -xf "$p" -C "$ws"
@@ -1481,7 +1491,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack
+          path: .continuation-tools-pack
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1493,7 +1503,9 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack/source.tar"
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
           trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           tar -xf "$p" -C "$ws"
@@ -1683,7 +1695,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack
+          path: .continuation-tools-pack
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1695,7 +1707,9 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack/source.tar"
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
           trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           tar -xf "$p" -C "$ws"
@@ -2299,7 +2313,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack
+          path: .continuation-tools-pack
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -2311,7 +2325,9 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack/source.tar"
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
           trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           tar -xf "$p" -C "$ws"
@@ -2459,7 +2475,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack
+          path: .continuation-tools-pack
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -2471,7 +2487,9 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack/source.tar"
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
           trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           tar -xf "$p" -C "$ws"
