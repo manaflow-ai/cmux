@@ -565,7 +565,13 @@ class LandAffectedRouteTest(unittest.TestCase):
         old = os.environ.get("CI_IOS_FAST_VERDICT")
         os.environ["CI_IOS_FAST_VERDICT"] = "0"
         try:
-            self.assertNotIn("pr-pipeline.yml", self.route([KIT + "Package.swift"])[0])
+            # The switch turns off the ios fast verdict's start only. pr-pipeline.yml can still start on the same head
+            # for another reason (the nightly gate's egress-scan-guards step routes the kit's Package.swift), and
+            # that start is not the verdict's.
+            start, why = self.route([KIT + "Package.swift"])
+            self.assertNotIn("ios fast verdict", why.get("pr-pipeline.yml", ""))
+            if "pr-pipeline.yml" in start:
+                self.assertIn("nightly gate", why["pr-pipeline.yml"])
         finally:
             if old is None:
                 os.environ.pop("CI_IOS_FAST_VERDICT")
@@ -602,6 +608,18 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--lane pipeline", pick["run"])
         self.assertIn("--device-family iphone", pick["run"])
         self.assertEqual(runner["runs-on"], self.jobs["ios-runner"]["runs-on"])
+
+    def test_the_fast_verdict_alone_can_name_its_hosted_mac(self) -> None:
+        # vars.CI_IOS_FAST_RUNNER (unset: off) sends only the fast verdict to a larger hosted Mac; the fork and
+        # non-manaflow clauses still come first, and the shared MACOS_RUNNER_* chain follows unchanged.
+        pick = next(s for s in self.jobs["ios-fast-runner"]["steps"] if s.get("id") == "pool")
+        variable = pick["env"]["RUNNER_VARIABLE"]
+        self.assertIn("'blacksmith-6vcpu-macos-26' || vars.CI_IOS_FAST_RUNNER || vars.MACOS_RUNNER_TESTS || "
+                      "vars.MACOS_RUNNER_IOS }}", variable)
+        self.assertLess(variable.index("head.repo.full_name != github.repository"), variable.index("CI_IOS_FAST_RUNNER"))
+        others = [s for job, spec in self.jobs.items() if job != "ios-fast-runner" for s in spec.get("steps", [])
+                  if "CI_IOS_FAST_RUNNER" in str(s.get("env", {}))]
+        self.assertEqual(others, [])
 
     def test_a_skipped_caller_need_never_skips_the_picker(self) -> None:
         # pr-router.yml's pipeline needs fast-gates, which skips on a landing head; the implicit success() reads the
@@ -710,7 +728,11 @@ class WorkflowTest(unittest.TestCase):
 
     def test_no_new_switch_reads_unset_as_zero(self) -> None:
         bare = re.compile(r"(?<!format\('\{0\}', )\bvars\.([A-Z0-9_]+) *(?:!=|==) *'0'")
-        found = {m.group(1) for f in (ROOT / ".github/workflows").glob("*.y*ml") for m in bare.finditer(f.read_text())}
+        # A YAML comment that names the switch is prose, not an expression (pr-pipeline.yml's CI_RUN_FAIL_FAST note
+        # "with vars.CI_PR_PIPELINE_LINUX_FAIL_FAST == '0'" turned this red on the base with no bare read anywhere).
+        found = {m.group(1) for f in (ROOT / ".github/workflows").glob("*.y*ml")
+                 for line in f.read_text().splitlines() if not line.lstrip().startswith("#")
+                 for m in bare.finditer(line)}
         self.assertEqual(found - self.BARE_ZERO_SWITCHES, set(),
                          "use format('{0}', vars.NAME) != '0' (or (vars.NAME || '1') == '0'): unset reads as '0'")
 

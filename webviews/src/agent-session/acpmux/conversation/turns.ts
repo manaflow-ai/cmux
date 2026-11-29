@@ -1832,6 +1832,7 @@ const LIVE_SLOT: Partial<AcpmuxRow> = { below: true };
 function sentHeader(sent: AcpmuxRow, line: AcpmuxRow, expanded: Folds): AcpmuxRow[] {
   if (experimentArm(liveTurnClock) !== "top" || !headsOwnTurn(sent)) return [];
   line.untimed = true;
+  line.headed = true;
   const header: AcpmuxRow = { id: turnHeaderId(sent.id), version: 1, at: sent.at, kind: WORKED, turnPhase: "running" };
   // No turn yet, so no work under it to open.
   if (experimentArm(liveTurnWork) === "folded")
@@ -2807,10 +2808,11 @@ function shapeTurn(
     const outside = (rows: readonly AcpmuxRow[]) =>
       rows.flatMap((row) =>
         out(row)
-          ? // A start line beside the closed fold, whose done lines that fold hides, says they finished
-            // once every one did: "started working" stood under "Worked for 9s" after the subagent had
-            // ended (Leo, 2026-11-25: "dot on left weird").
-            !open && !unlabeled && row.kind === SUBAGENT_STARTED && row.startedAllEnded
+          ? // A start line beside the fold says they finished once every one did: "started working"
+            // stood under "Worked for 9s" after the subagent had ended (Leo, 2026-11-25: "dot on left
+            // weird"). Open or closed alike: opening the fold changed its words to "started working"
+            // and its faces' spacing, and closing it changed them back (Lucas, 2026-11-28).
+            !unlabeled && row.kind === SUBAGENT_STARTED && row.startedAllEnded
             ? [{ ...row, startedEndedLine: true as const, version: row.version * 2 + 1 }]
             : [row]
           : dialogue
@@ -3731,11 +3733,23 @@ export function withRetry(turn: readonly AcpmuxRow[], shaped: AcpmuxRow[], clock
   const at = shaped.length - 1;
   const line = shaped[at];
   if (line?.kind !== THINKING) return shaped;
-  const timedFromPrompt = line.doing === undefined && line.liveState === undefined && !line.turnTotal;
+  // A line with nothing after its prompt yet (`codexLiveTurn`'s `!last` branch, heardKey "0:…") has
+  // the turn's silence clock too, timed from the prompt: the retries leave it like any other clock
+  // from the prompt, and the model answering ends the silence, so it reads "Thinking", never
+  // "Waiting on the model's first reply" for the retries' time.
+  const fresh = line.turnTotal === true && line.heardKey?.startsWith("0:") === true;
+  const timedFromPrompt = line.doing === undefined && line.liveState === undefined && (!line.turnTotal || fresh);
+  const retried = !retryRow.retry && retryRow.retriedMs && timedFromPrompt ? retryRow.retriedMs : 0;
+  const answeredAt = retryRow.at + retried + clockOffset;
   const next: AcpmuxRow = {
     ...line,
     ...(retryRow.retry && { retry: retryRow.retry, retryAt: retryRow.at + clockOffset }),
-    ...(!retryRow.retry && retryRow.retriedMs && timedFromPrompt && { at: line.at + retryRow.retriedMs }),
+    ...(retried > 0 && { at: line.at + retried }),
+    ...(retried > 0 &&
+      fresh && {
+        ...(line.phaseAt !== undefined && { phaseAt: line.phaseAt + retried }),
+        ...(line.heardAt !== undefined && { heardAt: Math.max(line.heardAt, answeredAt) }),
+      }),
   };
   return [...shaped.slice(0, at), next];
 }
@@ -3946,7 +3960,7 @@ function shapeLiveRows(
   // prompt, where "Worked for" lands when the turn ends (liveTurnClock.experiment.ts); the line at
   // the bottom says only what the agent does now, "Thinking", with no clock.
   const line = shaped.at(-1);
-  if (line?.kind === THINKING) line.untimed = true;
+  if (line?.kind === THINKING) Object.assign(line, { untimed: true, headed: true });
   // The turn's header, in its running phase: the row its end draws "Worked for" in (one id, kind and
   // element from the turn's start to its end; only its phase and words change). Once the answer
   // came, its clock holds where the answer landed; the ended line reads that or more (calls that ran
