@@ -342,7 +342,7 @@
         "cmux-tui/crates/cmux-proxy/**",
         "scripts/ci/ios-sim-linux-test.sh"
       ],
-      "jobs": {"ios": "ios"}
+      "jobs": {"ios": "ios", "ios-macos": "ios macos"}
     },
     "tip-test-compile": {
       "workflow": "cmux-next-tip-test-compile.yml",

@@ -719,16 +719,27 @@ class WiringTest(unittest.TestCase):
         import ci_steps  # noqa: PLC0415
 
         steps = ci_steps.load().steps.values()
-        for key, job in (("pr-pipeline-mac", "mac"), ("pr-pipeline-ios", "ios")):
+        # pr-pipeline-ios also names its `ios macos` leg (ios-macos), which runs the same `--job ios` table alone.
+        for key, job, ids in (("pr-pipeline-mac", "mac", {"mac"}), ("pr-pipeline-ios", "ios", {"ios", "ios-macos"})):
             with self.subTest(suite=key):
                 suite = self.suites[key]
-                self.assertEqual(set(suite.jobs), {job})
+                self.assertEqual(set(suite.jobs), ids)
                 want = set(ci_steps.PIPELINE_PATHS) | {f".github/workflows/{suite.workflow}"}
                 want |= {p for s in steps if s.job == job for p in s.inputs}
                 self.assertLessEqual(want, set(suite.paths), sorted(want - set(suite.paths)))
                 text = (WORKFLOW.parent / suite.workflow).read_text()
                 self.assertIn(f"ci/run run --job {job}", text)
                 self.assertIn("inputs.base", text)
+
+    def test_a_red_ios_macos_probes_that_leg_alone(self) -> None:
+        suite = self.suites["pr-pipeline-ios"]
+        self.assertEqual(suite.probe_only("ios macos"), "ios-macos")
+        self.assertEqual(suite.probe_only("ios"), "ios")
+        callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
+        jobs = callee["jobs"]
+        self.assertIn("inputs.only == 'ios-macos'", jobs["ios-macos"]["if"])
+        for other in ("ios-runner", "ios", "kit-sim-fleet"):
+            self.assertNotIn("'ios-macos'", jobs[other]["if"], other)
 
     def test_each_callee_takes_sha_and_only_and_gates_its_jobs(self) -> None:
         for key, suite in self.suites.items():
@@ -1696,6 +1707,13 @@ class LoneJobProbeTest(unittest.TestCase):
         code, sent = self.judge("lone-webviews-test-history", jobs)
         self.assertEqual(code, 0)
         self.assertEqual([(p.only, p.sha, p.tries) for p in sent], [("", "6" * 40, 0)])
+
+    def test_a_lone_probe_that_never_reached_its_suite_retries_alone(self) -> None:
+        # Run 46200001292: the probe's plan failed and no suite job ran; it is retried lone, not run as the whole suite.
+        jobs = [{"name": "plan", "status": "completed", "conclusion": "failure"}]
+        code, sent = self.judge("lone-webviews-test-history", jobs)
+        self.assertEqual(code, 0)
+        self.assertEqual([(p.only, p.tries) for p in sent], [("lone-webviews-test-history", 1)])
 
     def test_a_whole_suite_skip_with_nothing_lost_is_not_run_again(self) -> None:
         step = [{"name": "Test webviews", "conclusion": "failure"}]
