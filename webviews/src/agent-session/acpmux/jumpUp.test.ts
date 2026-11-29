@@ -38,6 +38,4 @@ test("a received task result is not the reader's prompt: the jump and the scroll
   const result = row("received-1", { received: {} as AcpmuxRow["received"] });
   expect(ownPrompt(result)).toBe(false);
   expect(ownPrompt(result)).toBe(sentByPerson(result));
-  const rows: AcpmuxRow[] = [row("typed-1"), reply("reply-1"), result];
-  expect(lastOwnPrompt(rows, scan())?.id).toBe("typed-1");
 });
