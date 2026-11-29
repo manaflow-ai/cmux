@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46262440884",
+  "recorded_at": "2026-11-29T13:06:29Z",
+  "reason": "cmux-tui 689bea46248c changes the image's cmux-tui (pinned b27fa4d99154)",
+  "dry_run": false,
+  "cmux_tui": "689bea46248c5240936ed28d54ba2bb56cd51cd8",
+  "fixes": [
+    {
+      "sha": "65c19f8e150591d725d6cc3a492ad29e284d6845",
+      "mergedAt": "2026-11-29T10:16:01Z",
+      "subject": "web-host: route grammar and resolver in Rust, static site, first-load budget (RFD 0083 step 3) (#54128)"
+    },
+    {
+      "sha": "867e3c3a5a543524c80f2ea9efa2d7ac2395eadf",
+      "mergedAt": "2026-11-29T10:15:45Z",
+      "subject": "AgentPane: pull request view and check rollup rules in Rust (step A) (#66961)"
+    },
+    {
+      "sha": "6d4effb9e79585e0df76e4618dec56bb825493ea",
+      "mergedAt": "2026-11-29T10:15:06Z",
+      "subject": "acpmux: a move's receipt waits for the journal's sync, not a flush of the chat (#67253)"
+    },
+    {
+      "sha": "d3126b73c243bc520ef415342af5eb4329405d4e",
+      "mergedAt": "2026-11-29T10:14:42Z",
+      "subject": "privacy: list downloads.claude.ai, where the Claude Code installer redirects (#66470)"
+    },
+    {
+      "sha": "dc792e82fee91520f400f3b9da5bcf6cb71e73fc",
+      "mergedAt": "2026-11-29T10:14:31Z",
+      "subject": "swift-out: sidebar row content, title, badges and profile bar rules in Rust (slice A, step A) (#66067)"
+    },
+    {
+      "sha": "0f871e5d08ae6e0ad0dcc6119335adb42b81faed",
+      "mergedAt": "2026-11-29T10:12:48Z",
+      "subject": "acpmux: the prompt index carries each turn's reply head (RFD 0199 §1) (#67141)"
+    },
+    {
+      "sha": "139583b273406f8e0dd5cf16b7dd9c62770703b4",
+      "mergedAt": "2026-11-29T10:12:12Z",
+      "subject": "refactor(cmux-tui): move the inline test modules no open sweep covers to sibling _tests.rs files (#63783)"
+    },
+    {
+      "sha": "0dfa524526c17cdb9bdc680794330168c0d60e59",
+      "mergedAt": "2026-11-29T10:12:05Z",
+      "subject": "Tab drag ghost: motion, layout, window pick and lifecycle rules move to Rust (#66049)"
+    },
+    {
+      "sha": "bc5f66b176c6347425477cc1fe3374cbb85a0d04",
+      "mergedAt": "2026-11-29T10:09:37Z",
+      "subject": "egress gate: fail list growth; add the Vertex AI host (base red) (#66960)"
+    },
+    {
+      "sha": "3fd2516c917dc9a5ed1241734a9d1f211087400b",
+      "mergedAt": "2026-11-29T10:08:49Z",
+      "subject": "CmuxNext: record each notice's banner outcome with the daemon (#65279)"
+    },
+    {
+      "sha": "e7ae38792441200579cba58136704f592ceb0d1f",
+      "mergedAt": "2026-11-29T10:08:12Z",
+      "subject": "acpmux: cache each live session's row value, read single meta fields (25-session CPU 35.1% -> 18.7%); coord-sim Claude stand-ins (#66878)"
+    },
+    {
+      "sha": "7ecba8b4019dfa149a89e6e7633e2bd3c838e194",
+      "mergedAt": "2026-11-29T10:08:03Z",
+      "subject": "fix(acpmux): orphaned ssh -W clients leak mux masters; streams ride the master's forward socket (#66464)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T13:06:29Z",
+    "snapshot_id": "sh-6957aaaf626e414e8b061268fe43d0e7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46262440884): 34 checks passed"
+  },
+  "promotion": {
+    "result": "nothing",
+    "job": "success",
+    "commit": "",
+    "image": "cloud-native-auto-689bea46-46262440884-1",
+    "revision": "ci-46262440884-1",
+    "at": null
+  },
+  "rolled_back": false
+}
