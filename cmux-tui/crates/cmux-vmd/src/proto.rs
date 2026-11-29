@@ -213,7 +213,7 @@ mod tests {
         assert_eq!(GuestRequest::ReadFile { path: "/x".into() }.reply_limit(), MAX_DATA_REPLY);
         assert_eq!(GuestRequest::Ping.reply_limit(), MAX_CONTROL_REPLY);
         assert_eq!(GuestRequest::SetClock { unix_ns: 1 }.reply_limit(), MAX_CONTROL_REPLY);
-        assert!(MAX_DATA_REPLY < MAX_FRAME);
+        const { assert!(MAX_DATA_REPLY < MAX_FRAME) };
         // A pong fits; a control reply padded past its cap is refused before it is read.
         let mut buf = Vec::new();
         write_frame(&mut buf, &GuestResponse::Pong { uptime_ms: 1 }).unwrap();
