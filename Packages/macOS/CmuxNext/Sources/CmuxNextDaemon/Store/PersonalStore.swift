@@ -21,8 +21,16 @@ public final class PersonalStore {
     /// other fields moving (`last_seen_ms`, names, capabilities) no longer wake the sidebar's pass, which walked and
     /// sorted every workspace on main for each `list-personal` that touched any session record.
     public private(set) var sessionIcons: [SessionIcon] = [] {
-        didSet { sessionIconIndex = Dictionary(sessionIcons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+        didSet {
+            sessionIconIndex = Dictionary(sessionIcons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            sessionIDsByKey = nil
+        }
     }
+    /// `sessionIcons` by the key `sessionID(keyedBy:_:)` reads from each (the first record wins), built once per set
+    /// of the list: hang-watch 371c4a73e0 (cmuxterm-hq#26883) was each sidebar pass scanning every record per machine.
+    @ObservationIgnored private var sessionIDsByKey: [String: String]?
+    /// How many times `sessionIDsByKey` was built (tests read it).
+    @ObservationIgnored public private(set) var sessionIDsByKeyBuilds = 0
     /// Sessions each room follows.
     public internal(set) var follows: [ProfileID: Set<String>] = [:]
     public internal(set) var pins: [WorkspacePin] = [] {
@@ -105,6 +113,17 @@ public final class PersonalStore {
     public func sessionIcon(_ id: String) -> SessionIcon? {
         _ = sessionIcons
         return sessionIconIndex[id]
+    }
+    /// The id of the first session whose icon record `key` maps to `value`; observes `sessionIcons` only. `key` is
+    /// one function for the store's life (the app's machine id of a transport): its index is kept until the list moves.
+    public func sessionID(keyedBy key: (SessionIcon) -> String?, _ value: String) -> String? {
+        let icons = sessionIcons
+        if let built: [String: String] = sessionIDsByKey { return built[value] }
+        var fresh: [String: String] = [:]
+        for record in icons { if let k = key(record), fresh[k] == nil { fresh[k] = record.id } }
+        sessionIDsByKey = fresh
+        sessionIDsByKeyBuilds += 1
+        return fresh[value]
     }
     public func group(_ id: WorkspaceGroupID) -> WorkspaceGroupModel? { groups.first { $0.id == id } }
     /// The group the sidebar-document group item `id` names, as the daemon reads it: `itm_g_<id>` first.
