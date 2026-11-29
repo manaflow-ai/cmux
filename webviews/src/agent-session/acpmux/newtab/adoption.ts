@@ -114,35 +114,29 @@ export function injectedNewTabContext(): NewTabHost | undefined {
 /// field, empty list) at first render and the rows fill in after. Calls `onContext` once with the
 /// context; `applied` turns true so the handshake keeps what the page did since (a left page stays
 /// left). A page that rendered first with the injected context (`injectedNewTabContext`) does
-/// not ask. `onSettled` runs only when the host answered: the page then knows whether it is a
-/// New Tab page. A refused read leaves its identity unknown until the handshake answers or fails.
+/// not ask. The read never says the page is a chat: the chat view is opt-in (App `optsIntoChat`), so a
+/// reply with no New Tab and a refused read are the same no-op (ask-acaf57cddd).
 export function useEarlyNewTabContext(
   callNative: (method: string) => Promise<unknown>,
   onContext: (host: NewTabHost) => void,
-  onSettled?: () => void,
 ): { readonly current: boolean } {
   const [applied] = useState(() => ({ current: injectedNewTabContext() !== undefined }));
   useEffect(() => {
     if (applied.current) return;
     let cancelled = false;
-    void callNative("newTab.context").then(
-      (reply) => {
+    void callNative("newTab.context")
+      .then((reply) => {
         const host = cancelled ? undefined : newTabHost({ newTab: (reply as { newTab?: unknown } | null)?.newTab });
         if (host && !applied.current) {
           applied.current = true;
           onContext(host);
         }
-        if (!cancelled) onSettled?.();
-      },
-      () => {
-        // A failed read does not identify a chat. Keep the surface hidden until ready identifies
-        // it, or reports the host error, instead of flashing chat controls in a cold New Tab page.
-      },
-    );
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [callNative, onContext, onSettled, applied]);
+  }, [callNative, onContext, applied]);
   return applied;
 }
 
