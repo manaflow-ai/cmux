@@ -206,7 +206,7 @@ public struct ConnectMacSteps: View {
         case .asking: "Look for cmux on your Mac"
         case .refused: "Ask again, then click Allow on the Mac"
         case .unreachable: "Make sure cmux is open on your Mac"
-        case .signedOut: "This iPhone's session ended. Sign out, then sign in again"
+        case .signedOut: "This iPhone's session ended: sign out, then sign in"
         case .failed(let reason, _): "\(reason)"
         }
     }
