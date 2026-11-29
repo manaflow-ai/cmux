@@ -84,7 +84,7 @@ use serde_json::{Value, json};
 
 use super::agent_session_home_pull::{AgentHomePuller, HomePull, then_spawn};
 use super::agent_session_link::{AcpmuxLink, LinkError, Patience};
-use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
+use super::{MessageWriter, Refusal, SurfaceId, ok, refusal::route_facts, refuse};
 use crate::mux::Mux;
 use crate::state::conversation_tabs_store::{ConversationTabRecord, validate_harness};
 
@@ -1159,7 +1159,7 @@ const ROUTE_REASONS: [&str; 3] = ["route.unavailable", "route.not_found", "route
 
 /// acpmux's `data.reason` when it is a short code (letters, digits, `._-`, at most 64): the only
 /// part of an acpmux error a start's refusal passes on (as `Refused::of_prompt` does).
-fn acpmux_reason(data: &Value) -> Option<String> {
+pub(super) fn acpmux_reason(data: &Value) -> Option<String> {
     data.get("reason")
         .and_then(Value::as_str)
         .filter(|code| {
@@ -1219,23 +1219,14 @@ impl StartRefused {
         }
         // A route the agent's profile binds that cannot serve it here (acpmux `route.*` from
         // `apply_route`): the cmux router harness on a Cloud machine, which runs no signed-in
-        // local router. The route's reason only, never acpmux's message (hq#11225).
+        // local router. The route's reason and check only, never acpmux's message (hq#11225).
         if let LinkError::Rpc(_, data) = &error
             && let Some(reason) = data
                 .get("reason")
                 .and_then(Value::as_str)
                 .filter(|reason| ROUTE_REASONS.contains(reason))
         {
-            // acpmux's `detail`, a short code naming which check refused the route (Claude:
-            // `team.origin_missing`, `login.not_applied`, ...), passes so the app and the probe
-            // row can say which precondition failed; a code only, never free text.
-            let mut facts = json!({"reason": reason});
-            if let Some(detail) =
-                data.get("detail").and_then(|detail| acpmux_reason(&json!({"reason": detail})))
-            {
-                facts.insert("detail", json!(detail));
-            }
-            return Self(Refusal::RouteUnavailable, Some(facts));
+            return Self(Refusal::RouteUnavailable, Some(route_facts(reason, data)));
         }
         // A permission policy the agent cannot keep (acpmux `policy_unenforceable`: a remote
         // start asks for `ask`, and an ACP agent with no mode that asks cannot hold it) is
