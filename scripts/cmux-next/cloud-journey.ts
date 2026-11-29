@@ -1315,7 +1315,7 @@ export async function secondChatPlan(cmux: string, account: string, first: { id:
   }
 }
 
-async function runWarmSpare(cmux: string, api: Pick<Api, "origin" | "bearer" | "team">, stateDir: string, installToken: string, request: Record<string, unknown>): Promise<Record<string, any>> {
+export async function runWarmSpare(cmux: string, api: Pick<Api, "origin" | "bearer" | "team">, stateDir: string, installToken: string, request: Record<string, unknown>): Promise<Record<string, any>> {
   const env = { ...process.env, CMUX_CLOUD_API_URL: api.origin, CMUX_CLOUD_ACCESS_TOKEN: api.bearer, CMUX_TUI_STATE_DIR: stateDir };
   const args = ["link", "start-chat", "warm-spare", "--request", JSON.stringify(request), ...(api.team ? ["--team", api.team] : [])];
   const result = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
@@ -2041,6 +2041,34 @@ export async function prepareSpareLogin(a: {
     }
   }
   return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), phases };
+}
+
+/**
+ * The app's warm with no login (CloudSpareWarm.swift, a non-Claude agent): warm-spare names the person's spare and the
+ * journey waits, bounded, for its spare.ready, so the create claims a running spare instead of resuming a paused one.
+ */
+export async function warmSpareOnly(a: {
+  api: Api;
+  cmux: string;
+  stateDir: string;
+  installToken: string;
+  request: Record<string, unknown>;
+  wireTeam?: string;
+  readyBudgetMs?: number;
+  warm?: typeof runWarmSpare;
+  ready?: (api: Api, machine: string, budgetMs?: number) => Promise<unknown>;
+}): Promise<{ spare: string | null; ready: boolean; phases: PreclaimPhases }> {
+  const phases: PreclaimPhases = {};
+  let mark = Date.now();
+  const lap = (name: keyof PreclaimPhases) => { const now = Date.now(); phases[name] = now - mark; mark = now; };
+  const warm = await (a.warm ?? runWarmSpare)(a.cmux, a.api, a.stateDir, a.installToken, a.request);
+  lap("warm");
+  const spare = typeof warm.machine === "string" ? warm.machine : null;
+  if (!spare) return { spare, ready: false, phases };
+  const api = Object.assign(Object.create(Object.getPrototypeOf(a.api)), a.api, { team: a.wireTeam ?? a.api.team });
+  const ready = await (a.ready ?? waitForSpareReady)(api, spare, a.readyBudgetMs).then(() => true, () => false);
+  lap("ready_wait");
+  return { spare, ready, phases };
 }
 
 /** Whether the claim answer's machine carries the login the spare's copy installed (warm-spare loginReceipt). */
@@ -6726,7 +6754,24 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (preclaimLoginCmux && !reuse) {
       const t0 = Date.now();
       const name = "preclaim login (spare.ready)";
-      if (provider !== "claude" || !login || gatewayAny || only.has("login") || only.has("chat")) {
+      if (provider !== "claude" && !gatewayAny && !only.has("login") && !only.has("chat")) {
+        // The app warms the person's paused spare on intent whatever the agent (CloudSpareWarm.swift: no login goes
+        // with it). Skipping the whole warm for Codex left the claim to resume a paused spare itself: production codex
+        // stub runs 46235493490 and 46237884773 waited 35322 and 72397 ms on the provider's start inside the create.
+        try {
+          preclaimStateDir = mkdtempSync(path.join(tmpdir(), "cmux-preclaim-login-"));
+          const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
+          const account = `${String(user?.id ?? user?.user?.id ?? "")}/${team ?? String(user?.personal_team ?? user?.team ?? "")}`;
+          const wireTeam = team ?? install.team ?? (String(user?.personal_team ?? user?.team ?? "") || api.team);
+          const { prepared: got, wait } = await waitForReadySpare(() => warmSpareOnly({
+            api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
+          }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
+          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
+          J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : "warm-spare named no spare") + waited + preclaimPhasesText(got.phases) });
+        } catch (e) {
+          J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `agent ${agent}: warm failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
+        }
+      } else if (provider !== "claude" || !login || gatewayAny || only.has("login") || only.has("chat")) {
         J.skip(name, provider !== "claude" ? `agent ${agent}: the spare copy is Claude's` : gatewayAny ? "--gateway: the chat machine gets no login" : !login ? "no login to copy" : "--skip");
       } else {
         try {
@@ -6775,7 +6820,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // Port 0: the stub binds a free port and writes it to the ready file.
       const point = provider === "codex"
         ? `python3 - "$port" <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
-        : `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/home/cmux/.claude/settings.json')\nc = json.loads(p.read_text()) if p.exists() else {}\nc.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]\nif not pathlib.Path('/home/cmux/.claude/.credentials.json').exists(): c['env'].setdefault('ANTHROPIC_API_KEY', 'journey-stub')\np.write_text(json.dumps(c))\nd = pathlib.Path(sys.argv[2])\nd.mkdir(parents=True, exist_ok=True)\n(d / 'claude').write_text('own\\n')\nprint('stub-ready')\nPY`;
+        : `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/home/cmux/.claude/settings.json')\nc = json.loads(p.read_text()) if p.exists() else {}\nc.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]\nif ${login ? "False" : "True"} and not pathlib.Path('/home/cmux/.claude/.credentials.json').exists(): c['env'].setdefault('ANTHROPIC_API_KEY', 'journey-stub')\np.write_text(json.dumps(c))\nd = pathlib.Path(sys.argv[2])\nd.mkdir(parents=True, exist_ok=True)\n(d / 'claude').write_text('own\\n')\nprint('stub-ready')\nPY`;
       const r = await run(
         `rm -f ${shq(stubLog)} ${shq(ready)} ${shq(pidFile)}; (nohup python3 ${shq(file)} --port 0 --script ${shq(script)} --nonce ${shq(nonce)} --log ${shq(stubLog)} --ready-file ${shq(ready)} >${shq(stubLog)}.out 2>&1 & echo $! >${shq(pidFile)}); ` +
           `for i in $(seq 50); do [ -s ${shq(ready)} ] && break; sleep 0.2; done; ` +
@@ -6921,6 +6966,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           await api.op("cloud.machine.idle_policy.set", { machine: created.id, idle_seconds: 0 }, `${tag}-we-idle`);
           return { value: null, detail: "idle_seconds 0" };
         });
+        // The read's own error, not a bare "unread": run 46234307273 read "unread" 180 s a cycle with no cause.
+        const statusOf = async (timeoutMs: number) => {
+          try {
+            const m = (await api.read("cloud.machine.get", { machine: created.id }, timeoutMs)) as Record<string, any> | null;
+            return String(m?.status ?? "unread (no status)");
+          } catch (e) { return `unread (${String((e as Error)?.message ?? e).slice(0, 160)})`; }
+        };
         const netHost = new URL(backend.api).hostname;
         const setup = await J.step("wake-echo probe setup", async () => ({ value: await setupProbe({ exec, guest: GUEST, netHost, netPort: 443, log }), detail: "daemon socket, terminal and dry run ok" }));
         meta.probe = { daemon: setup.daemon, version: setup.version, protocol: setup.protocol, dry_run: setup.dry_run };
@@ -6929,9 +6981,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         meta.deploy = await readDeploy();
         meta.daemon_before = bound.image?.daemon_version ?? null;
         cycles = await runWakeEcho({
-          exec, guest: GUEST, netHost, netPort: 443, holdMs: wakeEchoHoldMs, log,
+          exec, guest: GUEST, netHost, netPort: 443, holdMs: wakeEchoHoldMs, quiet: argv.includes("--wake-echo-quiet"), log,
           deadlineAt: wakeEchoDeadline === undefined ? undefined : Number(wakeEchoDeadline) * 1000,
-          status: async (timeoutMs) => String((await row(timeoutMs))?.status ?? "unread"),
+          status: async (timeoutMs) => await statusOf(timeoutMs),
           pause: async () => {
             await resignIfOld();
             const t0 = runnerNow();
@@ -6939,7 +6991,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             const key = `${tag}-we-pause-${k++}`;
             return pauseWithReconciliation(
               () => api.raw("POST", "/v1/ops", { op: "cloud.machine.pause", params: { machine: created.id }, idempotency_key: key }, Math.max(1, deadlineAt - runnerNow())),
-              async (timeoutMs) => String((await row(timeoutMs))?.status ?? "unread"),
+              async (timeoutMs) => await statusOf(timeoutMs),
               t0,
               180_000,
             );
@@ -6957,7 +7009,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
               return r;
             },
             () => `${tag}-we-start-${k++}`,
-            async (timeoutMs) => String((await row(timeoutMs))?.status ?? "unread"),
+            async (timeoutMs) => await statusOf(timeoutMs),
             180_000,
             (ms) => new Promise<void>((r) => setTimeout(r, ms)),
           ),
