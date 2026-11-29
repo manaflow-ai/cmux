@@ -46,6 +46,12 @@ post() {  # state, description, target url[, seconds it may wait; POST_BUDGET (6
       return 1
     fi
     echo "::warning title=Compile check::GitHub refused the $1 status ($said); posting again in $pause s"
+    # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+    if [ -n "${JOB_END_EPOCH:-}" ] && [ "${pause:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+      until_z="$(date -u -d "@$(($(date +%s) + pause))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + pause))" +%H:%MZ)"
+      echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${pause}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+      exit 1
+    fi
     sleep "$pause"
   done
 }
