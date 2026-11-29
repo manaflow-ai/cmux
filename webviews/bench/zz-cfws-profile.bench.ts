@@ -245,8 +245,12 @@ try {
           const message = JSON.parse(String(raw)) as { id?: number; method: string; params?: Record<string, unknown> };
           if (message.id === undefined) return;
           if (!firstSeen.has(ws)) firstSeen.set(ws, performance.now());
+          const t0 = performance.now();
           const result = answer(ws, message.method, message.params ?? {});
           const reply = JSON.stringify({ jsonrpc: "2.0", id: message.id, result });
+          const dt = performance.now() - t0;
+          if (timed && (dt > 5 || message.method === "_acpmux/attach"))
+            console.log(`  daemon ${t0.toFixed(0)} ${message.method} ${String(message.params?.sessionId).slice(-4)} pi=${message.params?.promptIndex === true} took ${dt.toFixed(1)} ms ${reply.length} B`);
           if (message.params?.promptIndex === true) promptIndexBytes.push(reply.length);
           ws.send(reply);
         },
@@ -446,6 +450,7 @@ try {
             );
             await page.waitForFunction(() => (window as unknown as { __benchArmed?: boolean }).__benchArmed === true);
             await page.evaluate(() => ((window as unknown as { __benchArmed?: boolean }).__benchArmed = false));
+            console.log(`  click ${performance.now().toFixed(0)} ${id.slice(-4)}`);
             await page.mouse.click(4, 4);
             const got = await armed;
             return { ...got, readBefore: readsBefore > 0 };
@@ -471,7 +476,7 @@ try {
           const { profile } = (await pcdp.send("Profiler.stop")) as any;
           await pcdp.send("Tracing.end");
           await traced;
-          fs.writeFileSync(`/tmp/cfws-trace-${target === LONG ? "long" : "empty"}-${Date.now()}-paint${Math.round(warm.paint)}.json`, JSON.stringify(traceEvents));
+          if (process.env.KEEP) fs.writeFileSync(`/tmp/cfws-trace-${target === LONG ? "long" : "empty"}-${Date.now()}-paint${Math.round(warm.paint)}.json`, JSON.stringify(traceEvents));
           {
             const self = new Map<string, number>();
             const byId = new Map<number, any>(profile.nodes.map((n: any) => [n.id, n]));
@@ -485,7 +490,7 @@ try {
             const top = [...self].sort((a, b) => b[1] - a[1]).slice(0, 40);
             console.log("PROFILE warm " + JSON.stringify(warm.frames.filter((f) => f > 20)));
             for (const [k, v] of top) console.log(`  ${v.toFixed(1)} ms ${k}`);
-            fs.writeFileSync(`/tmp/cfws-prof-${target === LONG ? "long" : "empty"}-${Date.now()}-paint${Math.round(warm.paint)}.cpuprofile`, JSON.stringify(profile));
+            if (process.env.KEEP) fs.writeFileSync(`/tmp/cfws-prof-${target === LONG ? "long" : "empty"}-${Date.now()}-paint${Math.round(warm.paint)}.cpuprofile`, JSON.stringify(profile));
           }
           return { cold, warm };
         } finally {
