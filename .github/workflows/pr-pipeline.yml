@@ -477,8 +477,6 @@ jobs:
       - name: Source key of the web bundles
         id: web-bundle-key
         if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != ''
-        env:
-          CMUX_WEB_NODE_VERSION: "24.22.1"
         run: echo "key=$(python3 scripts/cmux-next/web-bundle-key.py . --source)" >> "$GITHUB_OUTPUT"
       - name: Validate the producer source key
         if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != ''
@@ -860,6 +858,9 @@ jobs:
   # with it on a landing head, and left `cmux/ios-fast` pending at the head (cmux#57010, run 45957942340).
   # !cancelled(): in a called workflow the implicit success() also reads the caller's needs, and pr-router.yml's
   # pipeline needs fast-gates, which skips on a landing head (cmux#57755, router run 45952045688).
+  # vars.CI_IOS_FAST_AT_LAND=1 (unset: as before; read by pr-router.yml's route, which passes ios_fast_skip): a later
+  # push of a ready-to-land pull request skips this, and only the `labeled` event adding ready-to-land or full-ci runs
+  # it, as CI_PR_LINUX_AT_LAND does for linux (pr_router.py ios_fast_at_land).
   ios-fast-runner:
     name: ios fast verdict runner
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-ios-fast-unset-switch.md
@@ -1190,6 +1191,15 @@ jobs:
           xcf=cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           if [[ "$FFI_HIT" == true && "$(cat "$root/link-ffi.key" 2>/dev/null)" == "$(python3 -I scripts/ci/ios_link_ffi_key.py)" ]]; then
             find "$xcf" -exec touch -h -t 202601010000 {} +
+          else
+            # This head's FFI is not the seed's: the seed's precompiled CmuxMobileLinkFFIFFI module was built from
+            # the seed's header, and Xcode stops on it ("CmuxMobileLinkFFIFFI.h has been modified since the module
+            # file ... was built", then "cannot find uniffi_..._feed_move_edit in scope") instead of rebuilding it
+            # (cmux#61425, run 46273819340, twice). Drop that module and its framework copy so they build from this
+            # head's header; the rest of the seed stays warm.
+            find "$root" \( -name 'CmuxMobileLinkFFIFFI-*.pcm' -o -name 'CmuxMobileLinkFFIFFI.framework' \) -prune \
+              -exec rm -rf {} + 2>/dev/null || true
+            echo "iOS fast DerivedData: this head's FFI differs from the seed's; its precompiled FFI module rebuilds"
           fi
           echo "CMUX_IOS_FAST_DD_ROOT=$root" >> "$GITHUB_ENV"
           echo "iOS fast DerivedData: seed $SEED"

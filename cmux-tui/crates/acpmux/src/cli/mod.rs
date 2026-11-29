@@ -18,6 +18,7 @@ pub mod ci_wait;
 pub mod cli_agent;
 pub mod cloud_join;
 pub mod command;
+pub mod command_daemon;
 pub mod command_harness;
 pub mod command_host;
 pub mod command_new;
@@ -132,6 +133,7 @@ pub(crate) mod soft_delete;
 pub(crate) use crate::slow_notice;
 pub mod care;
 pub mod care_paused;
+pub mod cmux_forward;
 #[cfg(test)]
 mod skill_coverage_tests;
 pub mod ssh_join;
