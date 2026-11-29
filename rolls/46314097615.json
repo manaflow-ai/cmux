@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46314097615",
+  "recorded_at": "2026-11-29T22:03:05Z",
+  "reason": "cmux-tui 8a7d8a4ac67c changes the image's cmux-tui (pinned c173873d320c)",
+  "dry_run": false,
+  "cmux_tui": "8a7d8a4ac67cde697ff770af14307a30085cba6b",
+  "fixes": [
+    {
+      "sha": "cce91d71d66de9c8435e9b535966dae8e8cfab53",
+      "mergedAt": "2026-11-29T20:55:10Z",
+      "subject": "acpmux: pin minion-code's acp to 0.7.1-0.8.x, the range it imports from (#68340)"
+    },
+    {
+      "sha": "b69b209167874c8c2809d4c5cfd23082373c9466",
+      "mergedAt": "2026-11-29T20:50:09Z",
+      "subject": "acpmux: help examples for the newer commands (#66376)"
+    },
+    {
+      "sha": "dbbe04b23159681105e51b357d0552c11aad6842",
+      "mergedAt": "2026-11-29T20:47:58Z",
+      "subject": "acpmux gh-write: cmux PR target check and daemon-side private-repo list (slice 3b) (#68151)"
+    },
+    {
+      "sha": "0c5b915973b6260140220504c120833585c9f930",
+      "mergedAt": "2026-11-29T20:46:41Z",
+      "subject": "Cloud start: wait out the machine's acpmux restart instead of retrying into it (#67692)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T22:03:05Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
