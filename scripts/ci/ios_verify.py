@@ -802,7 +802,12 @@ def pr_view(pr: str | None, repo: str | None) -> dict:
             "number,headRefName,headRefOid,baseRefName,url,isCrossRepository,body"]
     if repo:
         args += ["--repo", repo]
-    return gh_json(*args)
+    view = gh_json(*args)
+    if not view:
+        # An empty answer (quota, or the lane broker on a busy minute) parses to None; post_proof read
+        # view["headRefOid"] and crashed after every step had passed. Stop with a retry note instead.
+        raise SystemExit(f"ios verify: gh pr view {pr or '(current branch)'} printed nothing (quota or broker busy); nothing ran, retry")
+    return view
 
 
 def fetch_head(view: dict) -> str:

@@ -121,6 +121,7 @@ import { authoritativeScrollIntent, createScrollPacer, type ScrollFrame } from "
 import { transcriptScrollPacer } from "./transcriptScrollPacer.experiment";
 import { FrameGuard } from "./conversation/frameGuard";
 import { STAND_IN_VIEWPORTS, standInRanges } from "./conversation/standIns";
+import { clipEnteringAbove } from "./conversation/enteringAbove";
 import { useT } from "./i18n";
 import { TRAY_GHOST } from "./subagents/trayMotionModel";
 import { noteReaderScroll, readerScroll } from "./summary/heldWhileScrolling";
@@ -1104,6 +1105,16 @@ function TranscriptView({
   /// The session whose first followed frame has painted, so its history above the view mounts in full
   /// (`deferHistory` below).
   const [historySession, setHistorySession] = useState<string | undefined>();
+  /// Rows that come in above a followed view all at once (a turn's fold) mount a few a frame, nearest the
+  /// view first (conversation/enteringAbove.ts): the frame count that asks for the next few; the rows
+  /// mounted as that frame began (`ids`, every commit in it measures what enters against them, so the
+  /// fold's own follow-up commits in one task take no more), and the rows the last commit mounted.
+  const [aboveFrame, setAboveFrame] = useState(0);
+  const mountedForAbove = useRef<{ frame: number; ids: ReadonlySet<string>; next: ReadonlySet<string> }>({
+    frame: 0,
+    ids: new Set(),
+    next: new Set(),
+  });
   /// The frame guard (conversation/frameGuard.ts, `armFrameGuard` below) and the offset it last read and
   /// the one it handled. Made in the first render (one guard for the transcript's life), before the rows'
   /// observer (`observer` below), so its read runs first in a frame's ResizeObserver callbacks. Its read,
@@ -4658,12 +4669,34 @@ function TranscriptView({
     renderFollowing && !deferHistory && !showingView
       ? visibleLayoutRange(layout, shownTop - height * HISTORY_VIEWPORTS, height * HISTORY_VIEWPORTS, 0)
       : undefined;
-  const scrolledRanges = mergeRowRanges([
+  const rangesWanted = mergeRowRanges([
     ...(deferHistory || showingView || warmLost || warm.last < range.first || warm.first > range.last
       ? ahead
       : [...ahead, warm]),
     ...(history ? [history] : []),
   ]);
+  // A followed commit that would let more than a few rows in above the view at once (a turn that ends
+  // folds its steps and the history above reaches that much further up) takes the few nearest the
+  // view; the stand-ins cover the rest, which come in a few a frame, each in a task after its frame.
+  const aboveBase =
+    mountedForAbove.current.frame === aboveFrame ? mountedForAbove.current.ids : mountedForAbove.current.next;
+  const enteringAbove =
+    renderFollowing && !sessionSwitched && !sessionChanged
+      ? clipEnteringAbove(rangesWanted, onScreen.first, (index) => rows[index]?.id, aboveBase)
+      : undefined;
+  const scrolledRanges = enteringAbove ?? rangesWanted;
+  const aboveWaiting = enteringAbove !== undefined;
+  useEffect(() => {
+    if (!aboveWaiting) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => setAboveFrame((count) => count + 1), 0);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [aboveWaiting, aboveFrame]);
   // A held row (gutterSelect.ts) is at its index, or as far from the end as it was when older history
   // pages in above it. At most two, so this reads two rows. Only when rows came in at both ends at once
   // is it looked for by id; the effect below then keeps where it was found (or drops a row that is
@@ -4717,6 +4750,22 @@ function TranscriptView({
   // window changes. Keep this signature primitive so scroll and layout state updates that leave
   // the mounted rows alone do not walk every text node in the transcript again.
   const mountedRangeKey = mountedRanges.map(({ first, last }) => `${first}:${last}`).join(",");
+  useLayoutEffect(() => {
+    const ids = new Set<string>();
+    for (const { first, last } of mountedRanges) {
+      for (let index = first; index < last; index += 1) {
+        const id = rows[index]?.id;
+        if (id !== undefined) ids.add(id);
+      }
+    }
+    const kept = mountedForAbove.current;
+    mountedForAbove.current = !aboveWaiting
+      ? { frame: aboveFrame, ids, next: ids }
+      : kept.frame !== aboveFrame
+        ? { frame: aboveFrame, ids: aboveBase, next: ids }
+        : { ...kept, next: ids };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ranges' contents (mountedRangeKey).
+  }, [mountedRangeKey, rows, aboveWaiting, aboveFrame, aboveBase]);
   // The live line is mounted: a call's row entering beside it waits the line's roll out (conversation.css
   // `data-live-line`). A mark the render writes, not `.acpmux-scroll:has(.acpmux-row[data-row-id=...])`: a
   // `:has()` on the scroller over its whole subtree is checked again for every node a commit inserts into
