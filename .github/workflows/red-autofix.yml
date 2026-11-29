@@ -332,7 +332,7 @@ jobs:
             answer="$RUNNER_TEMP/fixer-$fixer.json"; err="$RUNNER_TEMP/fixer-$fixer.err"; : > "$answer"; code=0
             case "$fixer" in
               claude-*)
-                command -v claude >/dev/null || npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
+                export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; command -v claude >/dev/null || npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
                 if [ "$fixer" = claude-pool ]; then cred=(env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL="$CLAUDE_POOL_URL" ANTHROPIC_AUTH_TOKEN=subrouter2)
                 elif [ "$fixer" = claude-oauth ]; then cred=(env -u ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_OAUTH")
                 else cred=(env -u CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY="$ANTHROPIC_KEY"); fi
@@ -342,7 +342,7 @@ jobs:
                   --max-turns 40 --output-format json --json-schema "$schema") > "$answer" 2> "$err" || code=$?
                 harness=claude ;;
               codex)
-                command -v codex >/dev/null || npm install --global --no-fund --no-audit @openai/codex@0.172.0 >/dev/null
+                export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; command -v codex >/dev/null || npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @openai/codex@0.172.0 >/dev/null
                 export CODEX_HOME="$RUNNER_TEMP/codex-home"; mkdir -p "$CODEX_HOME"
                 (umask 077; printf '%s' "$CODEX_AUTH" > "$CODEX_HOME/auth.json")
                 (cd "$tree" && codex exec --skip-git-repo-check --sandbox workspace-write --ephemeral \
