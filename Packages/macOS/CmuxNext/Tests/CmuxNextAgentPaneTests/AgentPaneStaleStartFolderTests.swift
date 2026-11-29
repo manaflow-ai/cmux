@@ -52,6 +52,27 @@ struct AgentPaneStaleStartFolderTests {
         #expect(AcpmuxPathPolicy.isDirectory(cwd))
     }
 
+    /// Persona walk P1 step 0a082d21: a New Tab on "No folder" sent its workspace's agent-home
+    /// folder before it was made (or after it was removed), not in the inherited list, and the
+    /// relay refused it as "That folder no longer exists". An agent-home cwd is never the person's
+    /// pick: it is made again.
+    @Test func aMissingAgentHomeCwdIsMadeNotRefused() throws {
+        let base = try Self.folder("agent-home")
+        defer { try? FileManager.default.removeItem(atPath: base) }
+        let fill = AgentHomeFill(home: AgentHome(base: base), workspace: "w")
+        let missing = try #require(fill.home.path(for: "w"))
+        #expect(!AcpmuxPathPolicy.isDirectory(missing))
+        let scope = AcpmuxPathPolicy.Scope(roots: [], fillCwd: nil, agentHome: fill, inheritedCwds: [])
+        let text = try Self.frame(["cwd": missing, "mcpServers": [Any](), "_meta": ["acpmux": ["harness": "claude"]]])
+        guard case .success(let checked) = AcpmuxPathPolicy.checkNow(text, scope: scope) else {
+            Issue.record("a No folder start whose agent-home folder was missing was refused")
+            return
+        }
+        let cwd = try #require(Self.params(checked.text)?["cwd"] as? String)
+        #expect(cwd == missing)
+        #expect(AcpmuxPathPolicy.isDirectory(cwd))
+    }
+
     /// The inherited folder is gone but the workspace still has a real root: the start goes there.
     @Test func aWipedInheritedFolderStartsInTheWorkspaceRoot() throws {
         let stale = try Self.wiped("worktree-removed")

@@ -602,11 +602,14 @@ const shown = (value: unknown): string | undefined => {
 /**
  * A folderless workspace's private chat folder, `~/Library/Application Support/cmux/agent-home/<workspace-id>`
  * (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE), or a DEV build's own,
- * `~/Library/Application Support/cmux-next/builds/<key>/agent-home/<workspace-id>` (BuildStatePaths `agentHome`).
+ * `~/Library/Application Support/cmux-next/builds/<key>/agent-home/<workspace-id>` (BuildStatePaths `agentHome`),
+ * or NIGHTLY's `~/Library/Application Support/cmux-next/agent-home/<workspace-id>` (persona walk P1 step 0a082d21).
  * It is not a project, so it is never shown by its id (cmux#53226: a tagged build listed its own by UUID).
  */
 export function isAgentHome(cwd: string | undefined): boolean {
-  return /\/Library\/Application Support\/(?:cmux|cmux-next\/builds\/[^/]+)\/agent-home(?:\/|$)/.test(cwd ?? "");
+  return /\/Library\/Application Support\/(?:cmux|cmux-next|cmux-next\/builds\/[^/]+)\/agent-home(?:\/|$)/.test(
+    cwd ?? "",
+  );
 }
 
 /**
