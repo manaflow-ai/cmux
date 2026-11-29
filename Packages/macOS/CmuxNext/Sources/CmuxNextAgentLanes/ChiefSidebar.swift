@@ -82,8 +82,8 @@ public final class ChiefSidebar {
         }
     }
 
-    /// Unfolded: the idle subagents show too. Folded (the default) still shows every working,
-    /// waiting, failed or lost one. This view state stays on this Mac.
+    /// Unfolded: the idle subagents show too. Folded (the default) still shows every working or waiting one; a
+    /// failed or lost one never shows (`AgentActivityLane.isDead`, cmux#65795). This view state stays on this Mac.
     public var showsIdleSubagents = UserDefaults.standard.bool(forKey: ChiefSidebar.showsIdleKey) {
         didSet { UserDefaults.standard.set(showsIdleSubagents, forKey: Self.showsIdleKey) }
     }
@@ -118,7 +118,7 @@ public final class ChiefSidebar {
 
     /// Every subagent row, idle ones too, in number order (the Chief pane's Subagents menu).
     public func allSubagents() -> [SidebarTransientItem] {
-        SidebarTransientItem.chiefSubagents(lanes: lanes.lanes.values, showsIdle: true)
+        SidebarTransientItem.chiefSubagents(lanes: lanes.lanes.values, showsIdle: true, showsDead: true)
     }
 
     /// The Chief item's look with its status: an unread conversation shows a dot unless a badge counts.
