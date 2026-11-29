@@ -11,8 +11,6 @@
   --cv-card-fill: var(--lamina-layer);
   --cv-card-ring: var(--lamina-stroke);
   --cv-text-muted: color-mix(in srgb, var(--agent-text, CanvasText) 66%, transparent);
-  /* Tool rows and "Worked for" at the muted step too: the stock 58% read 4.1:1 on the light paper. */
-  --cv-activity-text: var(--cv-text-muted);
   --cv-link: color-mix(in srgb, var(--agent-accent, currentColor) 85%, var(--agent-text, CanvasText));
   --agent-link: var(--cv-link);
   --cv-media-radius: 8px;
