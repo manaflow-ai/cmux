@@ -749,7 +749,7 @@ jobs:
           locks=true checker=true
           if [[ "$EVENT_NAME" == pull_request && -n "$BASE_SHA" ]] && changed=$(git diff --name-only "$BASE_SHA" HEAD); then
             grep -qE '(^|/)(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?)$|(^|/)\.cargo/' <<<"$changed" || locks=false
-            grep -qxE '\.github/(scripts/(rust-workspaces|test_rust_workspaces)\.py|rust-workspaces\.toml)' <<<"$changed" || checker=false
+            grep -qxE '\.github/(scripts/(rust-workspaces|test_rust_workspaces)\.py|rust-workspaces\.toml|workflows/rust-workspaces\.yml)' <<<"$changed" || checker=false
           fi
           echo "locks=$locks checker=$checker"
           { echo "locks=$locks"; echo "checker=$checker"; } >> "$GITHUB_OUTPUT"
@@ -769,12 +769,16 @@ jobs:
       # (cmux#41586: 0 stale, 5 timed out on a cold 2-vCPU runner, red on a change with no Rust in it).
       # --deadline: the whole check ends inside this job's timeout-minutes, with room for the setup and the plan
       # after it, so a slow resolve is reported as unchecked instead of the job being cut (cmux#41742 review F2).
+      # Gated on the diff alone, never on the tier: under the post-merge tier (RFD 0013) the tier is none on a
+      # pull request, and cmux#67155 bumped cmux-rd-host to 0.2.11 without cmux-tui/Cargo.lock, passed with this
+      # check skipped, and turned feat-cmux-next and every base merge (cmux#64369) red under --locked. The diff gate
+      # (cmux#61781) already keeps it off a change with no manifest or lock in it.
       - name: Set up pinned Rust (lock check)
-        if: ${{ steps.tier.outputs.tier != 'none' && steps.diff.outputs.locks != 'false' }}
+        if: ${{ steps.diff.outputs.locks != 'false' }}
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Every Cargo.lock matches its manifests
-        if: ${{ steps.tier.outputs.tier != 'none' && steps.diff.outputs.locks != 'false' }}
+        if: ${{ steps.diff.outputs.locks != 'false' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
