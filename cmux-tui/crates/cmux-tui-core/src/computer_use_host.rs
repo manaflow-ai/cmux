@@ -335,6 +335,7 @@ impl ComputerUseHost {
 
     /// The running worker's socket and secret; `None` while none is ready.
     /// Never starts a worker.
+    #[cfg(unix)]
     fn ready_endpoint(&self) -> Option<(String, String)> {
         match &*lock(&self.inner.phase) {
             Phase::Ready { socket, secret, .. } => Some((socket.clone(), secret.clone())),
@@ -347,6 +348,7 @@ impl ComputerUseHost {
     /// with it), so its cursor hides and its preview turns done. A turn end
     /// never starts a worker; with none running there is no cursor to hide.
     /// Blocks on the worker's answer: call it off the mux's threads.
+    #[cfg(unix)]
     pub(crate) fn turn_ended(&self, session: &str, prefix: bool) -> std::io::Result<Value> {
         let Some((socket, secret)) = self.ready_endpoint() else {
             return Ok(json!({"ended": []}));
@@ -774,15 +776,16 @@ impl crate::mux::Mux {
         paths: Paths,
         launcher: Arc<dyn Launcher>,
     ) {
-        let host = &self.control_clients.computer_use;
+        let host = &self.computer_use;
         let (policy, source, problem) = current_policy(self);
         host.set_owner_problem(problem);
         let machine = hostname();
         host.configure(paths, launcher, machine, policy, source);
         let weak = Arc::downgrade(self);
         host.set_router(Arc::new(move |ask: &PendingAsk| {
-            weak.upgrade()
-                .is_some_and(|mux| crate::server::computer_use_command::route_ask(&mux, ask))
+            weak.upgrade().is_some_and(|mux| {
+                (crate::server_hooks::server_hooks().route_computer_use_ask)(&mux, ask)
+            })
         }));
         // The owner file can appear, change or go at any time (an image
         // update, the owner's edit): re-read on every hint.
@@ -800,7 +803,7 @@ impl crate::mux::Mux {
     /// policy the app pushed (`computer-use-config`) stays until the owner
     /// file or the settings change again.
     pub(crate) fn computer_use_policy_changed(self: &Arc<Self>) {
-        let host = &self.control_clients.computer_use;
+        let host = &self.computer_use;
         if !host.configured() {
             return;
         }
