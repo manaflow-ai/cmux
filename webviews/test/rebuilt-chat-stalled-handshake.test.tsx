@@ -13,8 +13,10 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { TRANSCRIPT_ROW } = await importWithDom(() => import("../src/agent-session/acpmux/transcriptSelectors"));
 
 const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, { had: boolean; value: unknown }>();
@@ -98,8 +100,6 @@ async function until(check: () => boolean, what: string, within = 15_000) {
   while (!check() && Date.now() < deadline) await tick();
   expect(check(), what).toBe(true);
 }
-
-
 
 /// The chat page the host builds again for a tab bound to `session` (its document names the chat,
 /// AgentPaneChatSnapshots `__cmuxRestoredChat`, with no copy or tail kept of it), on a host whose
