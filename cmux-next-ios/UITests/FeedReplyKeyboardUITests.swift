@@ -148,10 +148,16 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the list moved further than the field needed")
         assertHoldsStill(app, list, row.id, field: field, "low")
 
-        // A draft that grows by a line at a time: the field stays above the keyboard.
+        // A draft that grows by a line at a time: the field stays above the keyboard, moved as each line
+        // grows it (the list's trace says "new line"), never a frame later when the table's update ends
+        // (it said "update end": that frame showed the new line under the keyboard).
         let text = list.cells[row.id].textViews.firstMatch
+        let traced = Set(trace(list))
         text.typeText("one\ntwo\nthree\nfour")
         (field, keyboard) = settledField(app, list, row.id)
+        let moves = trace(list).filter { !traced.contains($0) && $0.contains(" reply ") }
+        XCTAssertFalse(moves.isEmpty, "the growing field never moved the list")
+        XCTAssertTrue(moves.allSatisfy { $0.contains("(new line)") }, "a new line moved the list late: \(moves)")
         attach(app, "low-four-lines")
         note("low-four-lines", ["field": field, "keyboard": keyboard], extra: list.value as? String ?? "")
         XCTAssertGreaterThan(field.height, 80, "the draft did not grow the field")
@@ -218,6 +224,9 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Reply raised no keyboard\n\(app.debugDescription)")
         XCTAssertTrue(list.cells[id].textViews.firstMatch.waitForExistence(timeout: 5), "Reply opened no field\n\(app.debugDescription)")
         let settled = settledField(app, list, id)
+        // Nothing moved for the field before the keyboard's frame came.
+        let early = trace(list).filter { $0.contains(" reply ") && $0.contains("keyboard none") }
+        XCTAssertTrue(early.isEmpty, "the list moved for the field before the keyboard's frame: \(early)")
         let keys = app.keyboards.firstMatch.frame
         XCTAssertTrue(keys.height > 150 && keys.minY < app.frame.maxY - 150,
                       "no on-screen keyboard (keys \(keys)): a hardware keyboard is connected\n\(app.debugDescription)")
@@ -353,11 +362,12 @@ final class FeedReplyKeyboardUITests: XCTestCase {
     }
 
     /// Moves the list by `dy` points (positive: its content goes up) with a drag held still before
-    /// it lets go, so the list does not fling on.
+    /// it lets go, so the list does not fling on. It starts in the rows' avatar gutter, left of every
+    /// button: on one (Show more, the footer's) the list does not scroll, and a release there taps it.
     @MainActor private func drag(_ app: XCUIApplication, _ list: XCUIElement, by dy: CGFloat) {
         let frame = list.frame
         let y = dy > 0 ? frame.minY + frame.height * 0.7 : frame.minY + frame.height * 0.3
-        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.minX + frame.width * 0.62, dy: y))
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.minX + 36, dy: y))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -dy)), withVelocity: .slow,
                     thenHoldForDuration: 0.5)
     }

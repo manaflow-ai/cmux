@@ -94,12 +94,13 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
             return nil
         }
         let row = list.cells[found.id]
-        // A held drag has no fling: the list stops where the finger does. It starts mid-width: at the
-        // trailing edge it pressed the New Task button over the list's corner and nothing moved.
+        // A held drag has no fling: the list stops where the finger does. It starts in the rows' avatar
+        // gutter: on a button (Show more spans the text column, the footer's buttons, the New Task button
+        // over the list's corner) the list does not scroll, and a release there taps it.
         for _ in 0..<3 {
             let drag = row.frame.minY - (barBottom - under)
             if abs(drag) < 3 { break }
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: tabBarTop - 60))
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: list.frame.minX + Self.gutter, dy: tabBarTop - 60))
             start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -drag)), withVelocity: .slow,
                         thenHoldForDuration: 0.6)
             settle(row)
@@ -130,12 +131,15 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
                        "the row moved \(row.frame.minY - restTop) pt in the 3 s after Show more, once the rows above were measured again")
     }
 
+    /// Where drags start: the rows' avatar gutter, left of every button (an avatar takes no touch).
+    private static let gutter: CGFloat = 36
+
     /// Moves the list by `dy` points (its content goes up) with a drag held still before it lets go, so
     /// the list does not fling on.
     @MainActor private func drag(_ app: XCUIApplication, _ list: XCUIElement, by dy: CGFloat) {
         let frame = list.frame
         let start = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: frame.minX + frame.width * 0.5, dy: frame.minY + frame.height * 0.7))
+            .withOffset(CGVector(dx: frame.minX + Self.gutter, dy: frame.minY + frame.height * 0.7))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -dy)), withVelocity: .slow,
                     thenHoldForDuration: 0.5)
     }
