@@ -370,7 +370,10 @@ def routed_inputs(root: str, rev: str, spec: Job) -> dict[str, str]:
     input globs less its ignores, read at `rev`), plus `spec.inputs` ('-' when absent)."""
     import ci_steps
     try:
-        table = ci_steps.parse(ci_steps.tomllib.loads(git(root, "show", f"{rev}:ci/steps.toml")))
+        listed = git(root, "ls-tree", "--name-only", f"{rev}", f"ci/{ci_steps.ENTRIES}/")
+        entries = {Path(f).stem: git(root, "show", f"{rev}:{f}") for f in listed.split() if f.endswith(".toml")}
+        table = ci_steps.parse(ci_steps.merge_entries(
+            ci_steps.tomllib.loads(git(root, "show", f"{rev}:ci/steps.toml")), entries))
     except (subprocess.CalledProcessError, ValueError) as error:
         raise Unresolved(error.stderr.strip() or f"no ci/steps.toml at {rev}") from error
     step = table.steps.get(spec.routed)
