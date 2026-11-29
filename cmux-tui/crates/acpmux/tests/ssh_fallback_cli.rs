@@ -175,6 +175,9 @@ args = sys.argv[1:]
 def refuse():
     sys.stderr.write("ssh: connect to host box.invalid port 22: Connection refused\n")
     sys.exit(255)
+{master}
+# The link's streams over the host master: refused, as `-W` is, until `dir/up` exists.
+stand_in_master(args, lambda port: (("127.0.0.1", port), 0) if os.path.exists(os.path.join(d, "up")) else None)
 if "-W" in args:
     if not os.path.exists(os.path.join(d, "up")):
         refuse()
@@ -210,6 +213,7 @@ os.write(1, out)
 "#,
         dir = q(dir),
         home = q(remote),
+        master = include_str!("support/stand_in_master.py"),
     );
     write_exe(&dir.join("ssh"), &script);
     // B's CLI, where the far login looks for acpmux first.
