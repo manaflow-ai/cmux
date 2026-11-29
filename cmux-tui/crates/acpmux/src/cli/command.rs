@@ -155,6 +155,9 @@ pub struct MoveSessionsArgs {
     /// `claude`). The machine refuses a harness for another agent, or one it does not have.
     #[arg(long = "as", value_name = "HARNESS", conflicts_with = "from_snapshot")]
     pub as_harness: Option<String>,
+    /// Offer this shell's NAME to a machine that lacks it, as the chat's secret there.
+    #[arg(long, value_name = "NAME", conflicts_with = "from_snapshot")]
+    pub send_env: Vec<String>,
 }
 
 #[derive(Parser)]
