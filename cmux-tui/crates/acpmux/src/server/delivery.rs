@@ -12,6 +12,18 @@ fn shared_event(ev: &HubEvent) -> Option<Arc<Value>> {
     ev.event_params.get_or_build(|| Some(event_value(&ev.session_id, &ev.record)))
 }
 
+/// The `_acpmux/event` line of shared params `obj` with this stream's `prev` (none when 0), as
+/// `ChunkDeltas::frame_shared` would send them whole. None past one frame: the caller's
+/// `frame_shared` sends it, which reports it.
+fn stream_event_line(obj: &serde_json::Map<String, Value>, prev: u64) -> Option<String> {
+    if prev == 0 {
+        return crate::rpc::notification_line_within(method::MUX_EVENT, obj);
+    }
+    let prev = Value::from(prev);
+    let params = crate::rpc::WithKey { params: obj, key: "prev", value: &prev };
+    crate::rpc::notification_line_within(method::MUX_EVENT, &params)
+}
+
 /// Turn a hub record into client notifications for one connection. It is called only for the
 /// records routed to the connection (`interest.rs`): a record a watcher is sent anything for here
 /// must be one `interest::watch_hears` names.
@@ -150,7 +162,27 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                 match shared_event(&ev) {
                     // A compact chunk reads the shared params in place; `prev` rides the frame.
                     Some(params) => {
-                        conn.send(&conn.chunk_deltas.frame_shared(&ev.session_id, &params, prev))
+                        // A whole frame to a connection that reads it raw: its line written
+                        // from the shared params with this stream's `prev` in place. Each
+                        // connection had copied the params whole to set `prev`, and dropped
+                        // the copy once sent (`delivery::deliver`, job 22d7cf0c).
+                        let line = params
+                            .as_object()
+                            .filter(|_| {
+                                conn.reads_raw(method::MUX_EVENT)
+                                    && conn.chunk_deltas.sends_whole(&params)
+                            })
+                            .and_then(|obj| stream_event_line(obj, prev));
+                        match line {
+                            Some(line) => {
+                                conn.send_row_line(method::MUX_EVENT, &line, outbound::Row::None)
+                            }
+                            None => conn.send(&conn.chunk_deltas.frame_shared(
+                                &ev.session_id,
+                                &params,
+                                prev,
+                            )),
+                        }
                     }
                     None => {
                         let mut params = routed(event_value(&ev.session_id, rec));
@@ -195,11 +227,26 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                 sent = true;
             }
             if rec.dir == "mux" {
-                let params = match shared_event(&ev) {
-                    Some(params) => Value::clone(&params),
-                    None => routed(event_value(&ev.session_id, rec)),
-                };
-                conn.send(&Message::notification(method::MUX_EVENT, params));
+                let shared = shared_event(&ev);
+                // Serialized once per record for every connection that reads it raw
+                // (`EventRow::event_line`), not copied whole into each one's notice.
+                let line = shared.as_ref().filter(|_| conn.reads_raw(method::MUX_EVENT)).and_then(
+                    |params| {
+                        ev.row.event_line.get_or_build_for(ev.row.fanout.owed(), || {
+                            crate::rpc::notification_line_within(method::MUX_EVENT, &**params)
+                        })
+                    },
+                );
+                match line {
+                    Some(line) => conn.send_row_line(method::MUX_EVENT, &line, outbound::Row::None),
+                    None => {
+                        let params = match shared {
+                            Some(params) => Value::clone(&params),
+                            None => routed(event_value(&ev.session_id, rec)),
+                        };
+                        conn.send(&Message::notification(method::MUX_EVENT, params));
+                    }
+                }
                 sent = true;
             }
         }
@@ -373,12 +420,12 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             && (conn.omit_time_breakdown.load(Ordering::SeqCst)
                 || (attached && omits_time_breakdown(conn, &ev.session_id)));
         let [list_row, full_row, lean_row] = &ev.row.cells;
-        let row = if lean {
-            lean_row
+        let (row, cell) = if lean {
+            (lean_row, 2)
         } else if full {
-            full_row
+            (full_row, 1)
         } else {
-            list_row
+            (list_row, 0)
         };
         let summary = row.get_or_build_for(ev.row.fanout.owed(), || {
             let s = hub.resolve(&ev.session_id).ok()?;
@@ -398,8 +445,8 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             if !session_patch::send_row(conn, &ev.session_id, full, &summary, notice) {
                 let row =
                     if attached { outbound::Row::None } else { outbound::Row::Latest(row_key()) };
-                conn.send_row(
-                    &Message::notification(
+                let notice = || {
+                    Message::notification(
                         method::MUX_SESSION_CHANGED,
                         held_rows::row_notice(
                             &ev.session_id,
@@ -409,9 +456,20 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                             rec.seq,
                             ev.list_seq,
                         ),
-                    ),
-                    row,
-                );
+                    )
+                };
+                // Serialized once per record and cell, for every connection that sends it as
+                // it is (`EventRow::lines`); None: too large for one frame, which `send_row`
+                // leaves out and reports.
+                let shared = conn.reads_raw(method::MUX_SESSION_CHANGED).then(|| {
+                    ev.row.lines[cell].get_or_build_for(ev.row.fanout.owed(), || {
+                        notice().line_within(crate::rpc::MAX_MESSAGE_BYTES)
+                    })
+                });
+                match shared.flatten() {
+                    Some(line) => conn.send_row_line(method::MUX_SESSION_CHANGED, &line, row),
+                    None => conn.send_row(&notice(), row),
+                }
             }
         }
         ask_pending();

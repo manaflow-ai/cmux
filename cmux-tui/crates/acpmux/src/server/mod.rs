@@ -1069,6 +1069,29 @@ impl Conn {
         self.out.push(line.to_owned());
     }
 
+    /// Whether this connection is sent a `method` notification as it was built: no host redacted
+    /// (a peer's), no text masked (`raw_text`), no older ABI to write it down to (`abi_down.rs`).
+    /// Such a connection may take a line serialized once for every connection like it
+    /// ([`Self::send_row_line`]).
+    fn reads_raw(&self, method: &str) -> bool {
+        if self.origin == Origin::Peer || !self.raw_text {
+            return false;
+        }
+        let to = self.abi_down.load(Ordering::Relaxed);
+        to == 0 || !crate::abi_compat::changes(&format!("event:{method}"), to)
+    }
+
+    /// [`Self::send_row`] of a notification line already serialized for every connection that
+    /// [`Self::reads_raw`] it (`HubEvent::row`'s `lines`).
+    fn send_row_line(&self, method: &str, line: &str, row: outbound::Row) {
+        self.raise_gate();
+        crate::wire_size::observe(crate::wire_size::What::Method(method), line.len());
+        if crate::perf_watch::on() {
+            self.perf_bytes(|| method.to_owned(), line.len());
+        }
+        self.out.lock().push_row(line.to_owned(), outbound::Lane::Bulk, row);
+    }
+
     /// The perf watch's meter (`perf_watch.rs`, on only): `what` went to this client.
     fn perf_bytes(&self, what: impl FnOnce() -> String, bytes: usize) {
         crate::perf_watch::bytes(

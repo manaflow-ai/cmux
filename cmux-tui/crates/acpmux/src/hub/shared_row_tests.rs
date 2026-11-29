@@ -153,3 +153,28 @@ fn held_rows_are_bounded_and_dropped_with_their_event() {
     drop(events);
     assert!(weaks.iter().all(|w| w.upgrade().is_none()), "a dropped event kept a row");
 }
+
+/// A shared line is held under its own bound, like a row (`MAX_HELD_LINES`), and lets go with
+/// its event: a ring of events owed to two connections keeps no line past it.
+#[test]
+fn held_lines_are_bounded_and_dropped_with_their_event() {
+    let events: Vec<_> = (0..MAX_HELD_LINES + 50)
+        .map(|n| {
+            let event = row_log::row_event(&format!("l{n}"));
+            event.row.fanout.arm(2);
+            event
+        })
+        .collect();
+    let weaks: Vec<_> = events
+        .iter()
+        .map(|event| {
+            let line = event.row.lines[0].get_or_build_for(2, || Some("x".repeat(4096))).unwrap();
+            let again = event.row.lines[0].get_or_build_for(2, || Some(String::new())).unwrap();
+            assert!(Arc::ptr_eq(&line, &again) || held_lines() >= MAX_HELD_LINES);
+            Arc::downgrade(&line)
+        })
+        .collect();
+    assert!(held_lines() <= MAX_HELD_LINES);
+    drop(events);
+    assert!(weaks.iter().all(|w| w.upgrade().is_none()), "a dropped event kept a line");
+}

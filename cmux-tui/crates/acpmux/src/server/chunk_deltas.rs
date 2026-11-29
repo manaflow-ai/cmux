@@ -111,6 +111,13 @@ impl ChunkDeltas {
         self.frame_of(session_id, Cow::Borrowed(params), prev)
     }
 
+    /// Whether [`Self::frame_shared`] sends `params` whole (with `prev`), as `_acpmux/event`:
+    /// no compact chunks asked for, or not a text chunk. Such a frame's line may be written from
+    /// the shared params in place (`rpc::WithKey`), never copying them.
+    pub(super) fn sends_whole(&self, params: &Value) -> bool {
+        !self.enabled() || chunk_text(params).is_none()
+    }
+
     fn frame_of(&self, session_id: &str, params: Cow<'_, Value>, prev: u64) -> Message {
         let whole = |params: Cow<'_, Value>| {
             let mut params = params.into_owned();
