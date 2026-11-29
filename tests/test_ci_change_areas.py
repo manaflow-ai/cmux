@@ -3544,6 +3544,22 @@ def _pins_a_checkout_has(with_: dict) -> tuple[set[str], str]:
     return present, f"a no-cone sparse checkout of {patterns}"
 
 
+def _run_pin_step(script: str, pin: str, value: str | None) -> dict[str, str]:
+    """Run a pin step's shell in a scratch tree, with `pin` holding `value` (or absent), and return the
+    outputs it wrote. The step is judged by what it does, so any wording that reads the pin passes."""
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as tree:
+        for name in NODE_PIN_FILES:  # a step may read every pin under set -e; only `pin` varies
+            if name != pin or value is not None:
+                Path(tree, name).write_text((value if name == pin else "0.0.1") + "\n", encoding="utf-8")
+        out = Path(tree, "github-output")
+        out.write_text("", encoding="utf-8")
+        subprocess.run(["bash", "-c", script], cwd=tree, env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)},
+                       capture_output=True, timeout=20)
+        return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
+
+
 def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> None:
     for name in NODE_PIN_FILES:
         value = (ROOT / name).read_text(encoding="utf-8").strip()
@@ -3577,9 +3593,9 @@ def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> 
                              if step.get("id") == source_job]
                 else:
                     steps = (jobs.get(source_job) or {}).get("steps") or []
-                source = "\n".join(str(step.get("run", "")) for step in steps)
+                source = "\n".join(str(step.get("run", "")) for step in steps if f"{output}=" in str(step.get("run", "")))
                 pin = ".node-version-22" if output.endswith("_22") else ".node-version"
-                assert f"{output}=$(tr -d '[:space:]' < {pin})" in source, (
+                assert _run_pin_step(source, pin, "1.2.3").get(output) == "1.2.3", (
                     f"{rel}:{number}: job {source_job} must read output {output} from {pin}"
                 )
                 continue
@@ -3629,7 +3645,8 @@ def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> 
                 directory = str(step.get("working-directory")
                                 or ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or ".")
                 for read in re.findall(r"(?:<|\bcat)\s*[\"']?(\S*?\.node-version(?:-22|-sdk-floor)?)\b", run):
-                    if f"[ -f {read} ]" in run or f"test -f {read}" in run:
+                    if (f"[ -f {read} ]" in run or f"test -f {read}" in run
+                            or re.search(re.escape(read) + r"\)?\s*\|\|", run)):
                         continue  # guarded: a tree without the file takes a fallback
                     where = f"step {step.get('name') or step.get('id')!r}"
                     assert not alternate or read.startswith(NODE_PIN_CHECKOUT), (
@@ -3655,7 +3672,8 @@ def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> 
                         # web-bundle-key.py does, not fail on it.
                         source = "\n".join(str(s.get("run", "")) for s in job.get("steps") or []
                                            if s.get("id") == relayed.group(1))
-                        assert "if [ -f .node-version ]" in source and f"node_version={PRE_NODE}" in source, (
+                        assert (_run_pin_step(source, ".node-version", "1.2.3").get("node_version") == "1.2.3"
+                                and _run_pin_step(source, ".node-version", None).get("node_version") == PRE_NODE), (
                             f"{rel} job {job_name}: step {relayed.group(1)} reads .node-version from the "
                             f"tree it switched to ({alternate}) with no fallback for a tree without the "
                             f"file; fall back to web-bundle-key.py's PRE_NODE_VERSION_FILE_NODE ({PRE_NODE})"
