@@ -43,7 +43,6 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && format('cmux ios veri
 # cache keyed ios-verify-parked-PR-HEAD-IDS. cmux-next-ios-verify-requeue.yml (scripts/ci/ios_verify_requeue.py) runs every 20
 # min on cmux-linux and dispatches the verify for each parked head still open; that run attaches to the steps by key,
 # posts the record if they ran, and parks again after 120 s if not.
-run-name: ${{ github.event_name == 'workflow_dispatch' && format('cmux ios verify PR {0} at {1}', inputs.pr, inputs.sha) || 'cmux ios verify (auto)' }}
 on:
   pull_request:
     branches: [feat-cmux-next]
@@ -112,7 +111,10 @@ jobs:
           permission-actions: write
       - name: Dispatch the verify run on feat-cmux-next
         env:
-          TOKENS: ${{ github.token }} ${{ steps.dispatch-token.outputs.token }}
+          # Each its own API hour, tried in order: github.token, the cmux-bot App, then the quota-goblin CI pool tokens
+          # (CI_POOL_TOKEN_1/2), so a spent hour on two identities still dispatches before any wait. A missing one drops
+          # out. tests/test_ci_pr_dispatch_pool.py refuses a PR dispatch on github.token alone.
+          TOKENS: ${{ github.token }} ${{ steps.dispatch-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
@@ -132,7 +134,9 @@ jobs:
               GH_TOKEN="$t" gh workflow run cmux-next-ios-verify-auto.yml --repo "$REPO" --ref feat-cmux-next \
                 -f pr="$PR" -f sha="$SHA" 2>"$err" && return 0
               cat "$err" >&2
-              grep -qi 'rate limit' "$err" || return 1
+              # A rate limit moves to the next pool at once. Another refusal stops on the first token (github.token
+              # or cmux-bot), as before; a pool token past them that cannot dispatch is skipped, never the verdict.
+              grep -qi 'rate limit' "$err" || [[ "$t" != "${tokens[0]}" && "$t" != "${tokens[1]:-}" ]] || return 1
             done
             return 1
           }
