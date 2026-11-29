@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "build": "4631044996301",
+  "notes": "notes/4631044996301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 68496,
+      "title": "ui shells build: a push of the shell's own sources runs it on feat-cmux-next",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66376,
+      "title": "acpmux: help examples for the newer commands",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68151,
+      "title": "acpmux gh-write: cmux PR target check and daemon-side private-repo list (slice 3b)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67692,
+      "title": "Cloud start: wait out the machine's acpmux restart instead of retrying into it",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68549,
+      "title": "guards: no Rust re-export wider than the item it names (E0364/E0365, the #67401 compile red), no build",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66262,
+      "title": "iOS terminal: the Mac grid chip sits under the pinned header, not over it",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68067,
+      "title": "cmux-mobile-link-ffi: time the link's ping while 3 Macs and path changes load the phone",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68424,
+      "title": "measure: acpmux-ab-same-host passes an empty rest array bash 3.2 can expand",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68550,
+      "title": "direct.ts: tighten 502 comments, no code change (-59.6 KB)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68555,
+      "title": "ci(ios gestures): the sparse checkout carries ios_sim_run.py and ios-live it starts",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67100,
+      "title": "cmux-host: wake sockets name their owner and peer role",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/67100/hv-fa4416b34775-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 68545,
+      "title": "devbox verify: snapshot-resume-quiet names the clause that failed (base red rebake)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67717,
+      "title": "acpmux ls: a listing that names its machines reads only their down peers over ssh",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/67717/hv-d3e20dd26a33-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 68261,
+      "title": "Restart harness: read the machine's load before each round and flag loaded rounds",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64322,
+      "title": "cmux-next: swift-port-rank: next Swift port batch and mirror lines by what deletes them",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68406,
+      "title": "Agent pane: lazy chunks ship packed in the app (CMUX-570, -2.8 MB; carries #61184)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68061,
+      "title": "measure: drag-lag covers attachment drags over the chat composer (c1/c4/c8)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66895,
+      "title": "CmuxNextDesign: dialog key rules, keycap look and card drag call cmux-design-core (PR B, dialog)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68558,
+      "title": "web tests: pin the auto-roll plan's pin fetch with --no-recurse-submodules",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67598,
+      "title": "Chat header: the row follows the divider pixel for pixel; Browser, then Terminal, then Session Info shrink out, leaving \"...\"",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/67598/hv-747e9cae36ef-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 68189,
+      "title": "acpmux: a session scope's heavy tools (tsgolint, cargo) size themselves to its room",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
