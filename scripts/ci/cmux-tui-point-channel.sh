@@ -51,7 +51,21 @@ if [[ "$channel" == windows-* ]]; then
     exit 0
   fi
 else
-  fetch "$base/tree/$key/completion.json" "$tmp/completion.json"
+  # The marker records only that the key's daemon tests passed, and publish-tree-tested writes it on a pass
+  # whether or not the tree is published yet (run 46255018654, 2026-11-29: a same-key run published 2.5 h
+  # after this run's tests passed). So an unpublished tree (404) leaves the channel where it is and the job
+  # green; the channel keeper points at it once it publishes. Any other failed read stays an error.
+  code="$(curl -sS --proto '=https' --connect-timeout 20 --max-time 60 -o "$tmp/completion.json" -w '%{http_code}' \
+    "$base/tree/$key/completion.json?channel=$GITHUB_RUN_ID" 2>/dev/null)" || code=000
+  case "$code" in
+    200) ;;
+    404)
+      echo "Tree $key is daemon-tested but not published yet (no completion.json); the $channel channel stays where it is."
+      exit 0 ;;
+    *)
+      echo "error: could not read $base/tree/$key/completion.json (HTTP ${code:-000})" >&2
+      exit 1 ;;
+  esac
 fi
 
 # The commit's committer time (strict ISO 8601), or empty when git cannot read
@@ -65,7 +79,7 @@ committed_at() {
   # --depth=1 only in a shallow checkout: in a full clone it would write .git/shallow.
   local depth=()
   [[ "$(git -C "$git_dir" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
-  if [[ -z "$at" ]] && "$script_dir/timeout.sh" 60 git -C "$git_dir" fetch -q --no-tags ${depth[@]+"${depth[@]}"} --filter=tree:0 origin "$GITHUB_SHA" >/dev/null 2>&1; then
+  if [[ -z "$at" ]] && "$script_dir/timeout.sh" 60 git -C "$git_dir" fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} --filter=tree:0 origin "$GITHUB_SHA" >/dev/null 2>&1; then
     at="$(git -C "$git_dir" show -s --format=%cI "$GITHUB_SHA" 2>/dev/null)" || at=""
   fi
   echo "$at"
@@ -145,7 +159,7 @@ compare_status() { # <commit>
   echo "GitHub's compare of $1...$GITHUB_SHA did not answer; asking git." >&2
   depth=()
   [[ "$(git -C "$git_dir" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=5000)
-  if timeout 120 git -C "$git_dir" fetch -q --no-tags --filter=tree:0 ${depth[@]+"${depth[@]}"} origin "$GITHUB_SHA" >/dev/null 2>&1 &&
+  if timeout 120 git -C "$git_dir" fetch --no-recurse-submodules -q --no-tags --filter=tree:0 ${depth[@]+"${depth[@]}"} origin "$GITHUB_SHA" >/dev/null 2>&1 &&
     git -C "$git_dir" merge-base --is-ancestor "$1" "$GITHUB_SHA" 2>/dev/null; then
     echo ahead
   fi
