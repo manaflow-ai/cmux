@@ -56,6 +56,9 @@ const RESTATED_FILE: &str = "restated";
 
 #[path = "overlay_room.rs"]
 mod room;
+#[cfg(test)]
+#[path = "overlay_test_hooks.rs"]
+mod test_hooks;
 #[path = "overlay_whiteouts.rs"]
 mod whiteouts_log;
 
@@ -77,6 +80,7 @@ fn is_git_pack(path: &str) -> bool {
 }
 
 /// The most files one readahead batch asks for, by default ([`crate::tune::readahead_files`]).
+#[cfg(test)]
 #[cfg_attr(not(test), allow(dead_code))]
 const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 /// The most entries one readahead pick looks at, skipped ones included, so a fault never walks a
@@ -513,16 +517,6 @@ impl MutationGate {
 
     fn is_sealed(&self) -> bool {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).sealed
-    }
-
-    #[cfg(test)]
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    fn pause_next(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
-        let (entered, entered_rx) = std::sync::mpsc::channel();
-        let (release_tx, release) = std::sync::mpsc::channel();
-        *self.pause.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some(TestMutationPause { entered, release });
-        (entered_rx, release_tx)
     }
 }
 
@@ -2189,14 +2183,6 @@ impl Overlay {
     #[must_use]
     pub fn is_sealed(&self) -> bool {
         self.mutation.is_sealed()
-    }
-
-    #[cfg(test)]
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub(crate) fn pause_next_mutation(
-        &self,
-    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
-        self.mutation.pause_next()
     }
 
     /// Ends open handle `handle`.
