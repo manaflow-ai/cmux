@@ -31,10 +31,10 @@ import { WithFacts } from "../chips/FactsHoverCard";
 import {
   MachinePlace,
   SessionInfoCloudRows,
-  type MachinePlaceLook,
   type SessionInfoCloudControl,
   type SessionInfoCloudLook,
 } from "../hybrid/SessionInfoCloud";
+import type { MachinePlaceLook } from "../hybrid/machinePlace";
 import type { HybridLook } from "../hybrid/hybridModel";
 /// Something the chat was granted (App.tsx `accessGrants`): its label, and how Revoke takes it back.
 export type AccessGrant = {

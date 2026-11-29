@@ -6,11 +6,13 @@
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
+import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { WithFacts } from "../chips/FactsHoverCard";
 import { CloudToggle } from "./CloudToggle";
 import type { HybridLook, HybridPin, HybridView } from "./hybridModel";
+import { MACHINE_PLACE_HINT_KEYS, MACHINE_PLACE_KEYS, machinePlaceModes, type MachinePlaceLook } from "./machinePlace";
 import "./cloudToggle.css";
 
 const ROW_ICON = rowIconSize(12);
@@ -39,31 +41,6 @@ const PIN_HINT_KEYS = {
   auto: "hybrid.pin.auto.hint",
   cloud: "hybrid.pin.cloud.hint",
 } as const;
-
-/// How the machine row offers its place (SessionInfoCloud.gallery.tsx compares them). `menu` (shipped):
-/// the row's end word is the choice and opens a menu with a hint under each; `segmented`: Local,
-/// AutoCloud and Cloud side by side at the row's end; `stacked`: the row as before, the three side
-/// by side on a full-width line under it.
-export type MachinePlaceLook = "menu" | "segmented" | "stacked";
-
-/// The machine row's three choices, in order: this Mac only, AutoCloud (this Mac up to the share the
-/// AutoCloud slider allows, the rest on a Cloud VM), and Cloud (forced onto the VM).
-export const MACHINE_PLACE_KEYS = {
-  local: "place.local",
-  auto: "sessionInfo.place.autoCloud",
-  cloud: "place.cloud",
-} as const;
-const MACHINE_PLACE_HINT_KEYS = {
-  local: "hybrid.pin.local.hint",
-  auto: "sessionInfo.place.autoCloud.hint",
-  cloud: "hybrid.pin.cloud.hint",
-} as const;
-const MACHINE_PLACE_ORDER: readonly HybridPin[] = ["local", "auto", "cloud"];
-
-/// The offered choices in the row's order (Local, AutoCloud, Cloud), whatever order the app sent.
-export function machinePlaceModes(modes: readonly HybridPin[]): HybridPin[] {
-  return MACHINE_PLACE_ORDER.filter((mode) => modes.includes(mode));
-}
 
 /// The choice drawn at the machine row's end, or under it (`stacked`). A pick runs `setPin`, which
 /// is `chatPlace.set`: the app moves the chat the way `cmux move` does. Drawing only.
@@ -116,9 +93,9 @@ export function MachinePlace({
       {modes.map((mode) => (
         <WithFacts key={mode} facts={[{ value: t(MACHINE_PLACE_HINT_KEYS[mode]) }]}>
           {(facts) => (
-            <button
+            <Button
+              bare
               {...facts}
-              type="button"
               // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a segmented control's button radios, as PlaceControl's
               role="radio"
               aria-checked={pin === mode}
@@ -128,7 +105,7 @@ export function MachinePlace({
               onClick={() => pin !== mode && control.setPin(mode)}
             >
               {t(MACHINE_PLACE_KEYS[mode])}
-            </button>
+            </Button>
           )}
         </WithFacts>
       ))}

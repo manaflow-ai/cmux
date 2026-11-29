@@ -263,8 +263,8 @@
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn:focus-visible {
-  outline: 1.5px solid var(--agent-text);
-  outline-offset: -1.5px;
+  outline: var(--cmux-focus-ring-width) solid var(--agent-text);
+  outline-offset: calc(-1 * var(--cmux-focus-ring-width));
 }
 
 /* The sidebar mark's web sketch (the rows themselves are native): a lit cloud at the row's end. */

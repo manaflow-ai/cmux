@@ -12,7 +12,8 @@ import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { SessionInfoPanel } from "../session-info/SessionInfo";
 import { CloudToggle } from "./CloudToggle";
 import { clicked, type HybridLook, type HybridView } from "./hybridModel";
-import type { MachinePlaceLook, SessionInfoCloudLook } from "./SessionInfoCloud";
+import type { MachinePlaceLook } from "./machinePlace";
+import type { SessionInfoCloudLook } from "./SessionInfoCloud";
 
 type Props =
   | {

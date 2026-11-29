@@ -1,11 +1,8 @@
 // Session Info's Environment, drawn by the App (EnvironmentSection.tsx): where the chat runs,
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
-import {
-  MACHINE_PLACE_KEYS,
-  machinePlaceModes,
-  type SessionInfoCloudControl,
-} from "../../hybrid/SessionInfoCloud";
+import { MACHINE_PLACE_KEYS, machinePlaceModes } from "../../hybrid/machinePlace";
+import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import type { Translate } from "../../i18n";
 import type { AcpmuxSnapshot } from "../../model";
 import { homePath } from "../../sessionList";
