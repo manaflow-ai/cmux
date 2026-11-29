@@ -195,7 +195,7 @@ import { acpmuxPerf } from "./perf";
 import { type PerfSend } from "./perfReporter";
 import type { ReadInspectorHistory } from "./InspectorTiming";
 import { startFromContext } from "./newtab/startHint";
-import { useSameValue } from "./session-info/sameValue";
+import { sameValue, useSameValue } from "./session-info/sameValue";
 import { setStreamingRowBlocked } from "./streamingRow";
 import { liveToolOutput } from "./liveToolOutput";
 import { liveThought } from "./liveThought";
@@ -789,6 +789,7 @@ import { ReadOnlyPromptCoachRow } from "./rows/PromptCoachRow";
 import { PROMPT_COACH } from "./conversation/promptCoach";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
 import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
+import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
 import { layoutAhead } from "./transcriptKeptLayouts";
 import { NO_ROWS, rowKind } from "./virtualTranscriptModel";
 import { turnEndedBetween, cachedSnapshot } from "./snapshotCache";
@@ -1498,8 +1499,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Prompts sent while the pane has no link to acpmux (offlineSends.ts): each shows at once as its
   /// pending row, is kept on disk, and goes once, in order, when the link is back.
   const [offlineSends] = useState(() => new OfflineSends(nativeUnsentPrompts(callNative)));
+  // A stable subscribe: a new one each render made React resubscribe on every streamed commit.
+  const subscribeOffline = useCallback((listener: () => void) => offlineSends.subscribe(listener), [offlineSends]);
   const offlineVersion = useSyncExternalStore(
-    (listener) => offlineSends.subscribe(listener),
+    subscribeOffline,
     () => offlineSends.version,
     () => offlineSends.version,
   );
@@ -2038,9 +2041,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const signedOutRechecked = useRef(0);
   useEffect(() => {
     const client = directClient.current;
+    // A read that finds what the pane holds keeps its objects: each set of a new copy redrew the
+    // whole pane, three times as a restored chat opened.
     if (!connected || !client || !agentLocal) {
-      setSignedOut({});
-      setHealthRows([]);
+      setSignedOut((held) => (Object.keys(held).length ? {} : held));
+      setHealthRows((held) => (held.length ? [] : held));
       return;
     }
     let live = true;
@@ -2051,8 +2056,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       .then(() => client.harnessHealthRows(refresh ? { refresh: true } : {}))
       .then((rows) => {
         if (!live) return;
-        setSignedOut(signedOutHarnesses(rows));
-        setHealthRows(rows);
+        const read = signedOutHarnesses(rows);
+        setSignedOut((held) => (sameValue(held, read) ? held : read));
+        setHealthRows((held) => (sameValue(held, rows) ? held : rows));
       })
       .catch(() => undefined);
     return () => {
@@ -2495,6 +2501,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const doneLines = useRef<DoneLineCache>(new Map());
   const childDoneLines = useRef<DoneLineCache>(new Map());
   const shownSessionId = snapshot.sessionId ?? snapshot.summary?.sessionId;
+  // The native transcript's socket (nativeTranscript/, Experiments `nativeTranscript`, default off).
+  const nativeLink = useCallback(() => directClient.current?.nativeLink(), []);
   // The turn as the composer hat reads it: the composer's Stop hysteresis (composer/turnPresence.ts),
   // so a turn that ends and the next that starts a few hundred ms later (a queued prompt, a steer, a
   // subagent's notice) never drops and redraws its running lines. Leo, 2026-11-24: "composer hat seems to be getting a lot of flickers recently. it
@@ -7120,7 +7128,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => wakingStartingSends(heldAll, snapshot.sessionId ?? snapshot.missingSession, trustHeldCwd),
     [heldAll, snapshot.sessionId, snapshot.missingSession, trustHeldCwd],
   );
-  useEffect(() => setWakingSends(heldWakingSends), [heldWakingSends]);
+  // The same list while it holds the same prompts: a new empty one rebuilt the pane's snapshot and
+  // redrew the whole pane on every chat change.
+  useEffect(
+    () => setWakingSends((held) => (sameValue(held, heldWakingSends) ? held : heldWakingSends)),
+    [heldWakingSends],
+  );
   useEffect(() => {
     if (!wakingHeld) setCloudWaking(false);
   }, [wakingHeld]);
@@ -10607,6 +10620,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 />
                                                               )}
                                                             </ChatFindScope>
+                                                            {!childRows && (
+                                                              <NativeTranscript
+                                                                link={nativeLink}
+                                                                sessionId={shownSessionId}
+                                                              />
+                                                            )}
                                                             <SelectionReplyChip />
                                                           </FailedSendsContext.Provider>
                                                         </StartedMentionsContext.Provider>
