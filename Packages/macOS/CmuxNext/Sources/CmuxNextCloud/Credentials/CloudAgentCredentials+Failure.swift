@@ -10,7 +10,8 @@ extension CloudAgentCredentials {
         case refused(reason: String)
 
         /// Which read answered `.unavailable`, as a code a start's error carries (`credential.unavailable: CODE`).
-        public enum Source {
+        public struct Source {
+            public init() {}
             public static let unknown = "unknown"
             /// This Mac's acpmux line did not open or enroll (``AcpmuxPersonLine/connectEnrolling(_:)``).
             public static let lineClosed = "line_closed"
