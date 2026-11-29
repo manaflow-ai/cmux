@@ -295,6 +295,21 @@ def rollout_pct(value):
     return pct if is_int(pct) and 0 <= pct <= 100 else 100
 
 
+def internal_pct(value):
+    """The internal ring's share (`rollout.rings.internal.pct`, RFD 0224's internal-first ring), never below the
+    customer share; a file with one ring is the customer share for both."""
+    rollout = value.get("rollout")
+    rings = rollout.get("rings") if isinstance(rollout, dict) else None
+    internal = rings.get("internal") if isinstance(rings, dict) else None
+    pct = internal.get("pct") if isinstance(internal, dict) else None
+    customer = rollout_pct(value)
+    return max(pct, customer) if is_int(pct) and 0 <= pct <= 100 else customer
+
+
+def ring_shares(value):
+    return rollout_pct(value), internal_pct(value)
+
+
 def widens(new, current):
     """True when NEW is CURRENT's Cloud machine build (same commit, key and bytes for every target) with a larger
     `rollout.pct`: the ring gate's next step (cmux-machine-channel.py step). A machine already on the build has
@@ -306,7 +321,9 @@ def widens(new, current):
         return False
     if new.get("targets") != current.get("targets"):
         return False
-    return rollout_pct(new) > rollout_pct(current)
+    # Either ring wider, neither narrower: the ring gate steps the internal ring first, then the customer one.
+    pairs = list(zip(ring_shares(new), ring_shares(current)))
+    return all(n >= c for n, c in pairs) and any(n > c for n, c in pairs)
 
 
 def completes(new, current):
@@ -328,7 +345,7 @@ def completes(new, current):
             return None
         return {name: binary.get("sha256") if isinstance(binary, dict) else None for name, binary in entry.items()}
     # The ring gate may have widened the x86_64 file already: a completion never narrows it back.
-    if rollout_pct(new) < rollout_pct(current):
+    if any(n < c for n, c in zip(ring_shares(new), ring_shares(current))):
         return False
     return all(shas(current_targets[target]) is not None and shas(new_targets[target]) == shas(current_targets[target])
                for target in current_targets)
@@ -486,8 +503,9 @@ def run(args):
             return 0
         # The ring gate's next step of the published build: the same build at a larger `rollout.pct`.
         if widens(new, current):
-            print(f"the published pointer ({current['commit'][:12]}) is at rollout {rollout_pct(current)}%; "
-                  f"this file widens it to {rollout_pct(new)}%", file=sys.stderr)
+            print(f"the published pointer ({current['commit'][:12]}) is at rollout {rollout_pct(current)}% "
+                  f"(internal {internal_pct(current)}%); this file widens it to {rollout_pct(new)}% "
+                  f"(internal {internal_pct(new)}%)", file=sys.stderr)
             return 0
         # Same key: nothing to move. An older commit never replaces a newer one (two runs that
         # finish out of order).
