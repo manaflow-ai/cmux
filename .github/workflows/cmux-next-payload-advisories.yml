@@ -63,6 +63,10 @@ jobs:
           esac
       - name: Open, update, or close the payload-advisory issue
         if: github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && steps.advisories.outputs.code != '3'
+        # Issue upkeep is bookkeeping, not the verdict: a GitHub API error here (the job token's
+        # installation rate limit, 2026-11-26..29 runs 45767076283, 45928043123, 46278467073) stays
+        # this step's error annotation and never turns the check red.
+        continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CODE: ${{ steps.advisories.outputs.code }}
