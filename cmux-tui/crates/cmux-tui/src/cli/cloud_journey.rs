@@ -1206,13 +1206,14 @@ async fn start_stub(
         (shq(STUB_LOG), shq(STUB_READY), shq(STUB_FILE), shq(STUB_SCRIPT));
     let command = format!(
         "rm -f {log} {ready}; (nohup python3 {file} --port 0 --script {script} --nonce {n} --log {log} --ready-file {ready} >{log}.out 2>&1 &); \
-         for i in $(seq 50); do [ -s {ready} ] && break; sleep 0.2; done; \
+         for i in $(seq 300); do [ -s {ready} ] && break; sleep 0.2; done; \
          port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[\"port\"])' {ready} 2>/dev/null); \
-         [ -n \"$port\" ] && curl -fsS -m 2 \"http://127.0.0.1:$port/__stub/info\" | grep -q {n} || {{ echo stub-down; tail -5 {log}.out; exit 1; }}; \
+         [ -n \"$port\" ] && curl -fsS -m 2 \"http://127.0.0.1:$port/__stub/info\" | grep -q {n} || {{ echo stub-down after 60 s; pgrep -af {file} || echo stub process exited; tail -5 {log}.out; exit 1; }}; \
          echo \"@@port $port\"; {point}",
         n = shq(nonce)
     );
-    let r = exec.run(&command, 60_000).await?;
+    // A cold 2-vCPU machine took 33 s for its first exec (cloud-chaos 46229505919); 10 s was too short.
+    let r = exec.run(&command, 120_000).await?;
     if !r.stdout.contains("stub-ready") {
         return Err(format!(
             "exit {} {} {}",
