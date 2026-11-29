@@ -25,7 +25,7 @@ pub(super) fn tool() -> Value {
             "type": "object",
             "properties": {
                 "hours": {"type": "number", "minimum": 0, "maximum": 24},
-                "for": {"type": "string", "description": "What must keep running."}
+                "for": {"type": "string", "description": "What must run."}
             },
             "required": ["hours", "for"]
         }

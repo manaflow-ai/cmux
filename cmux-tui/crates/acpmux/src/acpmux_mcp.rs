@@ -247,7 +247,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_send",
-            "description": "Send an information message to a teammate's agent or a team role. Addresses are team-scoped (e.g. @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; it never starts work.",
+            "description": "Send an info message to a teammate's agent or a team role. Addresses are team-scoped (e.g. @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; it never starts work.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
