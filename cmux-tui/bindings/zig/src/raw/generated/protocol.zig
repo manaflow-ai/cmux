@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "20d02d77751802e08975ba47ddbba39ccedeeeb51cf9a5f9143dbbc631078b24";
+pub const ir_sha256 = "9ab0c29751e765a03cd6888cc27d9536c4f46f610189a51d7bda90cc7ed0a42e";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -7905,6 +7905,26 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
     );
 }
 
+pub const LiveAutoRequest = struct {
+    op: []const u8,
+    worktree: wire.Field([]const u8) = .absent,
+};
+
+pub const LiveAutoResult = JsonValue;
+
+pub fn liveAuto(client: anytype, request: LiveAutoRequest) !wire.Decoded(LiveAutoResult) {
+    return client.callTyped(
+        LiveAutoResult,
+        .{
+            .name = "live-auto",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "live-auto-v1",
+        },
+        request,
+    );
+}
+
 pub const MachineListeningTcpRequest = struct {};
 
 pub fn machineListeningTcp(client: anytype, request: MachineListeningTcpRequest) !wire.Decoded(MachineListeningTcpResult) {
@@ -13639,7 +13659,7 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 317;
+pub const command_count: usize = 318;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
@@ -13793,6 +13813,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "list-terminals", .authority = "control", .since = 9, .capability = null, .stream = null },
     .{ .name = "list-workspace-groups", .authority = "control", .since = 12, .capability = "workspace-groups-v1", .stream = null },
     .{ .name = "list-workspaces", .authority = "control", .since = 5, .capability = null, .stream = null },
+    .{ .name = "live-auto", .authority = "local-admin", .since = 12, .capability = "live-auto-v1", .stream = null },
     .{ .name = "machine-listening-tcp", .authority = "control", .since = 12, .capability = "machine-listening-tcp-v1", .stream = null },
     .{ .name = "machine-usage", .authority = "control", .since = 12, .capability = "machine-usage-v1", .stream = null },
     .{ .name = "mark-workspaces-provider-managed", .authority = "provider-authority", .since = 9, .capability = "provider-managed-workspace-authority-v2", .stream = null },
