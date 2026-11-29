@@ -368,6 +368,8 @@ function DoneLine({
           "data-state": waiting ? "retrying" : agent.state,
           ...(look && { "data-look": look }),
           ...(compact && { "data-report-look": "compact" }),
+          // Its sentence ends on the name chip: the clip box keeps the chip's end pad (SubagentDoneLine.css).
+          ...(!quiet && !after && parts.length < 2 && { "data-name-ends": "" }),
         }}
       >
         {/* A quiet failed line that opens the view is that control, edge to edge, and lifts as
