@@ -21,13 +21,13 @@ import Testing
         let first = try await sync.listNow()
         #expect(first.workspaces.count == 1_000)
         let wholeLists = channel.wholeReplies
+        // The bind's own check after its setup joined the first list (it may have listed twice,
+        // by scheduling); counted from here, each list below is exactly one answer.
+        let unchangedBefore = channel.unchangedReplies
         let publishedBefore = published
         // The phone asked with `{}` before it held a revision, then with the revision it got.
         #expect(channel.knownSent.first?.isEmpty == true)
 
-        // bind's own check after setup (`refresh()`) may land inside this window as one more
-        // unchanged answer, so only this loop's lists are counted, and none of them is whole.
-        let unchangedBefore = channel.unchangedReplies
         let before = channel.listBytes
         let clock = ContinuousClock()
         let started = clock.now
@@ -35,9 +35,9 @@ import Testing
         let elapsed = clock.now - started
         let bytes = channel.listBytes - before
         #expect(channel.wholeReplies == wholeLists, "a list of the held tree read the whole tree again")
-        #expect(channel.unchangedReplies - unchangedBefore >= 5)
+        #expect(channel.unchangedReplies - unchangedBefore == 5)
         #expect(channel.knownSent.last?["tree_revision"] as? String == channel.treeRevision)
-        #expect(bytes < (channel.unchangedReplies - unchangedBefore) * 400, "unchanged answers took \(bytes) bytes")
+        #expect(bytes < 5 * 400, "unchanged answers took \(bytes) bytes")
         #expect(published == publishedBefore, "an unchanged answer republished the tree")
         #expect(sync.tree?.workspaces.count == 1_000)
         print("KNOWN-PHONE workspaces=1000 whole_reply_bytes=\(channel.wholeReplyBytes) "
