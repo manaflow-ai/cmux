@@ -12385,7 +12385,7 @@ CmuxNextSidebar	enum	RuleJSON	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/Cmu
 CmuxNextSidebar	enum	RustEditMember	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarEdits.swift	RustEditMember: Codable re-declaration of sidebar_edits member enum
 CmuxNextSidebar	enum	RustEditNode	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarEdits.swift	RustEditNode: Codable re-declaration of sidebar_edits node enum
 CmuxNextSidebar	enum	RustSidebarClient	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarClient.swift	FFI call wrapper to cmux-layout-reducer-ffi
-CmuxNextSidebar	enum	RustSidebarModel	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarModel.swift	hand-written FFI wire types and calls for the sidebar_model op (Rust decides)
+CmuxNextSidebar	enum	RustSidebarRules	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarRules.swift	wire structs of the Rust sidebar_rules op (cmux-layout-reducer sidebar_rules.rs) and its FFI call
 CmuxNextSidebar	enum	SectionContent	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Sections/SidebarRegion.swift	from enum SidebarRegion:10: region enum wire type
 CmuxNextSidebar	enum	SectionFlow	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Sections/SectionFlow.swift	places items on lines for inline/grid arrangements (layout math)
 CmuxNextSidebar	enum	SectionID	0	MIXED	36	64	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarSection.swift	section/machine/status/cost types copy (mirror ~140); cost estimate, redialing, machineCount LOGIC ~78
@@ -17344,3 +17344,4 @@ CmuxNextSettingsExport	let	arguments	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sour
 CmuxNextSettingsExport	let	root	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSettingsExport/main.swift	let root: command-line tool entry
 CmuxNextSettingsExport	main	main.swift	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSettingsExport/main.swift	main main.swift: command-line tool entry writing export files
 CmuxNextDaemonService	enum	WorkspaceVerbStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/WorkspaceVerbStrings.swift	thin action binder: parses args, calls model/daemon intent
+CmuxNextSidebar	enum	RustSidebarModel	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarModel.swift	hand-written FFI wire types and calls for the sidebar_model op (Rust decides)
