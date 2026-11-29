@@ -134,3 +134,23 @@ function summarizeFiles(files: readonly File[]): DragSummary {
         : "files";
   return { count: files.length, kind, refused: false };
 }
+
+/// How long a landing may wait for its fade's animationend before it ends anyway: the fade's
+/// `animation-duration` and a margin. A fade that never ends (cancelled, or held by a webview too
+/// busy or hidden to run it) would hold the ring up until the next drag (Leo, 2026-11-29: "due to
+/// lag this composer light bar thing with attachments or whatever got super fucked it's just
+/// staying now"). `null`: no animation runs, so the landing ends now.
+export function landingDeadlineMs(animationName: string, animationDuration: string): number | null {
+  if (!animationName || animationName === "none") return null;
+  const longest = Math.max(0, ...animationDuration.split(",").map(durationMs));
+  return Math.min(LANDING_DEADLINE_CAP_MS, longest + LANDING_DEADLINE_MARGIN_MS);
+}
+const LANDING_DEADLINE_MARGIN_MS = 250;
+const LANDING_DEADLINE_CAP_MS = 2000;
+
+function durationMs(value: string): number {
+  const text = value.trim();
+  const amount = Number.parseFloat(text);
+  if (!Number.isFinite(amount)) return 0;
+  return text.endsWith("ms") ? amount : amount * 1000;
+}
