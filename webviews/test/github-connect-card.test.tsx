@@ -6,6 +6,7 @@
 // `accounts.githubConnect` with the call's repository, and the chat goes on by itself once the
 // person is back from GitHub's page: one Continue, never two.
 import { afterAll, expect, test } from "bun:test";
+import { settleReact } from "./support/domTeardown";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import {
@@ -296,8 +297,9 @@ const { NativeError } = await import("../src/agent-session/acpmux/nativeError");
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
 
-afterAll(() => {
+afterAll(async () => {
   act(() => root.unmount());
+  await settleReact();
   dom.window.close();
   for (const [key, had, value] of saved) {
     if (had) scope[key] = value;
@@ -355,6 +357,8 @@ async function render(
   return { sent, asked };
 }
 
+// The button reads Sign in with GitHub since #57143 (Leo, ask-e3ca38dae1: "Convienient beats all. Just make
+// good ui for it so people flow."); the action it runs is still accounts.githubConnect.
 test("one line, one filled Connect GitHub; the tap names the repository; back from GitHub, one Continue", async () => {
   const { sent, asked } = await render(async () => undefined);
   expect(card()!.getAttribute("data-github-connect")).toBe("idle");
