@@ -26,6 +26,10 @@ def main():
         g[2] += pp.get("eb", 0)
     for key, (b, blocks, e) in sorted(groups.items(), key=lambda kv: -kv[1][2])[:top]:
         print(f"DHAT-SITE end {e / 1048576:9.3f} MB gmax {b / 1048576:9.3f} MB {blocks:8d} blocks  {key[:400]}")
+    # The peak's own bytes: what a site held at t-gmax and freed by the end. glibc keeps the pages of a peak
+    # (the arena stays near gmax while the live heap falls to end), so these are the sites that set the arena.
+    for key, (b, blocks, e) in sorted(groups.items(), key=lambda kv: -(kv[1][0] - kv[1][2]))[:top]:
+        print(f"DHAT-PEAK gmax-end {(b - e) / 1048576:9.3f} MB gmax {b / 1048576:9.3f} MB end {e / 1048576:9.3f} MB  {key[:400]}")
 
 
 if __name__ == "__main__":
