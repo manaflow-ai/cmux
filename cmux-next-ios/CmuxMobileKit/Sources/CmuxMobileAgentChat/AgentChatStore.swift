@@ -33,14 +33,6 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
     public var hiddenToolCalls: Set<String> = []
 
-    /// The key the turn's rows were drawn under before the Mac named the turn: the bubble this phone
-    /// drew as it sent (`localSend`) keeps its rows when the Mac's turn takes its place, so the
-    /// bubble is never taken out and put in again.
-    public var localKey: String?
-
-    /// What the transcript keys the turn's own rows by (its prompt bubble, working line, footer).
-    public var rowKey: String { localKey ?? id }
-
     public init(id: String, prompt: String, promptID: String? = nil, attachments: [AgentAttachment] = [], promptAt: Date) {
         self.id = id
         self.prompt = prompt
@@ -705,17 +697,6 @@ public final class AgentChatStore {
         #endif
         source.send(.prompt(text: text, attachments: attachments, steer: steers,
                             promptID: promptID, resend: resend != nil))
-    }
-
-    /// The row key of the turn the last send drew and when: its rows settle in on the send's
-    /// motion instead of fading in, in every transcript that shows them first within a moment.
-    @ObservationIgnored private var justSent: (key: String, at: TimeInterval)?
-
-    /// The row key of the turn drawn as sent within the last second (nil when there is none).
-    /// Every transcript showing this store reads it; each shows a row as new only once.
-    func justSentRowKey(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
-        guard let justSent, now - justSent.at < 1 else { return nil }
-        return justSent.key
     }
 
     #if DEBUG && os(iOS)
