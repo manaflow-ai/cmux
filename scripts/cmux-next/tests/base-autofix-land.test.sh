@@ -423,6 +423,28 @@ run CMUX_BASE_AUTOFIX_COMPILE_GATE="$tmp/pass-gate.sh" > "$tmp/out" 2>&1 || fail
 [[ "$(remote_show "$setting")" == "setting rewritten" ]] || fail "a Swift rewrite the gate passed did not land: $(cat "$tmp/out")"
 [[ "$(remote_show "$graph")" == "graph for manifest v1" ]] || fail "the graph beside a gated rewrite did not land"
 git -C "$tmp/remote.git" rev-parse --verify -q refs/heads/base-autofix-sources >/dev/null && fail "a gated rewrite still went to a proposal"
+# The proposal pushes carry SOURCES_TOKEN (the mint with workflows), not the push token: a branch made at
+# a feat-cmux-next commit needs workflows (runs 46248377601, 46256141765, 46267761313). A git shim records
+# the credentials each push to base-autofix-sources was given.
+setup
+mkdir -p "$tmp/shim"
+real_git="$(command -v git)"
+cat > "$tmp/shim/git" <<SHIM
+#!/usr/bin/env bash
+if [[ "\$1" == push && "\$*" == *base-autofix-sources* ]]; then
+  printf '%s\n' "\${GIT_CONFIG_VALUE_0:-none}" >> "$tmp/sources-auth"
+fi
+exec "$real_git" "\$@"
+SHIM
+chmod +x "$tmp/shim/git"
+(cd "$tmp/bot" && echo "setting rewritten" > "$setting" \
+  && git commit -q -am "chore(next): base autofix at ${base:0:12}" -m "- namespace rewrite in $setting")
+run PATH="$tmp/shim:$PATH" SOURCES_TOKEN=sources-secret > "$tmp/out" 2>&1 || fail "a proposal with SOURCES_TOKEN failed: $(cat "$tmp/out")"
+want="AUTHORIZATION: basic $(printf 'x-access-token:%s' sources-secret | base64 -w0)"
+[[ -s "$tmp/sources-auth" ]] || fail "no push to base-autofix-sources was seen: $(cat "$tmp/out")"
+while IFS= read -r got; do
+  [[ "$got" == "$want" ]] || fail "a base-autofix-sources push did not use SOURCES_TOKEN: $got"
+done < "$tmp/sources-auth"
 # The uniffi bindings (scripts/ios-ffi-bindings.sh) are generator output, no rewrite: they land on the branch.
 setup
 ffi=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
@@ -455,7 +477,7 @@ setup_daemon() {
   lane_commit "daemon schema and baseline" cmux-tui/spec/sdk-schema.json v1 "$surface" baseline-v1 \
     cmux-tui/spec/api-compat.json rules-v1 cmux-tui/spec/api-compat-fixtures.json fixtures-v1 \
     cmux-tui/crates/cmux-api-compat/Cargo.toml '[package]'
-  (cd "$tmp/bot" && git fetch -q origin feat && git reset -q --hard FETCH_HEAD)
+  (cd "$tmp/bot" && git fetch --no-recurse-submodules -q origin feat && git reset -q --hard FETCH_HEAD)
   base="$(git -C "$tmp/bot" rev-parse HEAD)"
   (cd "$tmp/bot" && echo stale-candidate > "$surface" && git commit -q -am 'chore(next): base autofix')
   : > "$tmp/abi-baselines"
