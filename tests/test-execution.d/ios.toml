@@ -148,6 +148,11 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_logic_xctestrun.py"
 
 [[test]]
+path = "tests/test_ios_sim_one_build.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_one_build.py"
+
+[[test]]
 path = "tests/test_ios_sim_runtime.py"
 lane = "linux-guard"
 
