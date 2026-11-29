@@ -145,8 +145,14 @@ fn entry_ino(_: &std::fs::DirEntry) -> u64 {
     0
 }
 
+/// Tests: how many times a folder was listed.
+#[cfg(test)]
+pub(super) static SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Lists `dir` once, keeping what `prev` read of records that had ended.
 fn scan(dir: &Path, prev: Option<&BgFolder>) -> BgFolder {
+    #[cfg(test)]
+    SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let looked = std::time::SystemTime::now();
     #[cfg(unix)]
     let stamp = std::fs::metadata(dir).ok().and_then(|meta| {
@@ -330,5 +336,76 @@ mod tests {
         let again = std::fs::File::open(bg_run::lock_path(&dir, "a")).unwrap();
         let _again = FileLock::take(again, Kind::Exclusive).unwrap();
         assert!(task.gone(&dir), "a lock once free was probed again");
+    }
+
+    /// This process's user and system CPU, in seconds.
+    fn cpu_seconds() -> f64 {
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        // SAFETY: getrusage writes one rusage into the struct it is given.
+        assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0);
+        let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+        secs(usage.ru_utime) + secs(usage.ru_stime)
+    }
+
+    /// Duress bench, by hand: `cargo test -p acpmux --release --lib
+    /// hub::bg_folder::tests::duress -- --ignored --nocapture`. A coordinator chat's folder
+    /// (7,000 ended tasks: a record, a segment and a lock each) gets a new task every 250 ms while
+    /// 8 threads look at it every millisecond, as each session row of each list and idle pass does
+    /// (`views::row_inputs`: `bg_running_count`, `bg_waits`, `idle_period`). Prints the looks, the
+    /// listings they cost and the process CPU.
+    #[test]
+    #[ignore = "duress bench: run by hand with --ignored --nocapture"]
+    fn duress_a_busy_folder_looked_at_by_many_rows() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        const ENDED: usize = 7_000;
+        const LOOKERS: usize = 8;
+        let run_for = std::time::Duration::from_secs(5);
+        let (_root, dir) = folder();
+        for i in 0..ENDED {
+            let id = format!("t{i:05}");
+            bg_run::write_record(&dir, &record(&id, "g1", true)).unwrap();
+            std::fs::write(dir.join(format!("{id}.out.0")), b"x").unwrap();
+            std::fs::File::create(bg_run::lock_path(&dir, &id)).unwrap();
+        }
+        settle(&dir);
+        let folders = BgFolders::default();
+        folders.look(&dir);
+        let stop = AtomicBool::new(false);
+        let looks = AtomicUsize::new(0);
+        let scans_before = SCANS.load(Ordering::Relaxed);
+        let cpu_before = cpu_seconds();
+        let started = std::time::Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut n = 0;
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    bg_run::write_record(&dir, &record(&format!("new{n}"), "g1", false)).unwrap();
+                    n += 1;
+                }
+            });
+            for _ in 0..LOOKERS {
+                s.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        std::hint::black_box(folders.look(&dir));
+                        looks.fetch_add(1, Ordering::Relaxed);
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                });
+            }
+            std::thread::sleep(run_for);
+            stop.store(true, Ordering::Relaxed);
+        });
+        let wall = started.elapsed().as_secs_f64();
+        let cpu = cpu_seconds() - cpu_before;
+        let looks = looks.load(Ordering::Relaxed);
+        let scans = SCANS.load(Ordering::Relaxed) - scans_before;
+        println!(
+            "BG_FOLDER_DURESS looks={looks} scans={scans} wall_s={wall:.2} cpu_s={cpu:.2} \
+             cpu_cores={:.2} scans_per_s={:.1} cpu_us_per_look={:.1}",
+            cpu / wall,
+            scans as f64 / wall,
+            cpu * 1e6 / looks.max(1) as f64,
+        );
     }
 }
