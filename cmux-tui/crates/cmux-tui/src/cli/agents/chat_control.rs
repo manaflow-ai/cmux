@@ -77,11 +77,15 @@ pub(in crate::cli) struct NewChat {
     /// placement (`chat_start.rs`) so the machine it lands on yields it to its owner (acpmux
     /// `hub/owner_return.rs`). Not for people to type.
     pub placed_by: Option<String>,
+    /// Role addresses it claims as it starts (`--role topic:T`, repeatable;
+    /// `_meta.acpmux.roles`, acpmux `hub/start_roles.rs`): one address every sender can reach it
+    /// by, set by `cmux chat --topic` (`chat_start/topic.rs`).
+    pub roles: Vec<String>,
 }
 
 const NEW_USAGE: &str = "agents chat new [--workspace <ws>|--pane <pane>|--top] [--peer <machine>] \
      [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] \
-     [--attach <file>]... [--] [<prompt>]; or agents chat new --on <target> [cmux chat flags] \
+     [--attach <file>]... [--role <topic:T>]... [--] [<prompt>]; or agents chat new --on <target> [cmux chat flags] \
      [--] <prompt> (cmux chat --help)";
 
 /// `agents chat new`'s own flags that place a chat in this app's workspaces or pick its
@@ -169,6 +173,11 @@ pub(in crate::cli) fn parse_new(words: &[&str]) -> Result<NewChat, UsageError> {
         }
         if flag == "--attach" {
             chat.attach.push(value.to_owned());
+            index += 1;
+            continue;
+        }
+        if flag == "--role" {
+            chat.roles.push(value.to_owned());
             index += 1;
             continue;
         }
@@ -660,6 +669,9 @@ fn session_meta(chat: &NewChat, workspace_key: &str) -> Map<String, Value> {
         if let Some(value) = value {
             meta.insert(name.into(), json!(value));
         }
+    }
+    if !chat.roles.is_empty() {
+        meta.insert("roles".into(), json!(chat.roles));
     }
     if chat.peer.is_none() {
         meta.insert("env".into(), json!({"CMUX_WORKSPACE_ID": uuid_form(workspace_key)}));
