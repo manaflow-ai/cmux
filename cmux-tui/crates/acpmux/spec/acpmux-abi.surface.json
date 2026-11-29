@@ -1,5 +1,5 @@
 {
-  "revision": 2,
+  "revision": 3,
   "surface": {
     "event:_acpmux/admission_waiting": {
       "/*untyped*": {
@@ -14429,12 +14429,6 @@
         "nullable": true
       }
     },
-    "request:_acpmux/host_overload": {
-      "/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "request:_acpmux/hunk_summary": {
       "/*untyped*": {
         "ty": "json",
@@ -15239,6 +15233,12 @@
       }
     },
     "request:_acpmux/machine_consent_set": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/machine_echo": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -36929,12 +36929,6 @@
         "nullable": true
       }
     },
-    "response:_acpmux/host_overload": {
-      "/data/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "response:_acpmux/hunk_summary": {
       "/data/*untyped*": {
         "ty": "json",
@@ -37117,6 +37111,12 @@
       }
     },
     "response:_acpmux/machine_consent_set": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/machine_echo": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
