@@ -1294,6 +1294,29 @@ try {
             }
           }),
         );
+        // BENCH_PROBE=1: what the shown page holds once the first streaming window ends (rows mounted, nodes, animations).
+        if (process.env.BENCH_PROBE === "1" && round === 0)
+          console.log(
+            `  ${name}: probe ${JSON.stringify(
+              await pages.at(-1)!.page.evaluate(() => {
+                const thread = document.querySelector(".acpmux-thread");
+                const all = document.getAnimations();
+                const kinds: Record<string, number> = {};
+                for (const a of all) {
+                  const t = (a.effect as KeyframeEffect | null)?.target as Element | null;
+                  const k = `${a.playState}:${(a as CSSAnimation).animationName ?? a.constructor.name}:${t?.className?.toString().split(" ")[0] ?? "?"}`;
+                  kinds[k] = (kinds[k] ?? 0) + 1;
+                }
+                return {
+                  rows: thread?.children.length,
+                  threadNodes: thread?.getElementsByTagName("*").length,
+                  nodes: document.getElementsByTagName("*").length,
+                  animations: all.length,
+                  kinds,
+                };
+              }),
+            )}`,
+          );
         if (stopStreamTrace) {
           fs.mkdirSync(process.env.TRACE_STREAM!, { recursive: true });
           const file = path.join(process.env.TRACE_STREAM!, `${name}-streaming.trace.json.gz`);
