@@ -582,8 +582,8 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
       if (!arm.stdout.includes("@@probe")) throw new Error(`arm: ${short(arm.stderr || arm.stdout)}`);
       if (d.quiet) {
         const q = await d.exec(`sudo -n python3 ${WAKE_DIR}/probe.py quiet ${d.netHost} 2>&1`, 30_000).catch((e) => ({ stdout: String(e), stderr: "" }));
-        const peers = /@@quiet (\[.*\])/.exec(q.stdout)?.[1];
-        c.warnings.push(peers ? `quiet: new 443 rejected but the API host; closed ${peers}` : `quiet failed: ${short(q.stdout)}`);
+        const peers = /@@quiet (\{.*\})/.exec(q.stdout)?.[1];
+        c.warnings.push(peers ? `quiet: new 443 rejected but the API host and cmux-rd: ${peers}` : `quiet failed: ${short(q.stdout)}`);
       }
       const armedAtRaw = Number(/@@armed_at (\d+)/.exec(arm.stdout)?.[1]);
       const armedAt = Number.isFinite(armedAtRaw) && armedAtRaw > 0 ? armedAtRaw : null;

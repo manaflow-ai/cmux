@@ -466,7 +466,9 @@ def unquiet():
 def quiet(nethost):
     """Rejects every new outbound TCP 443 connection except to the API host the probe uses, and closes the open
     ones, until unquiet(); so a pause can hold with no peer able to send the machine a packet. Run 46219768674
-    closed only cmux-tui's flows and the guest opened 443 to other Cloudflare addresses within the hold."""
+    closed only cmux-tui's flows and the guest opened 443 to other Cloudflare addresses within the hold. Run 46234307273
+    closed cmux-rd's link too and the platform's machine reads failed for 180 s a cycle: SPARE's processes keep their
+    flows, and the reject matches only the closed processes' cgroups (all new 443 when one shares SPARE's cgroup)."""
     import socket as so
     keep = set()
     try:
@@ -475,23 +477,51 @@ def quiet(nethost):
         pass
     unquiet()
     _, out, _ = sh(["ss", "-H", "-tnp", "state", "established"], timeout=5)
-    closed = []
+    closed, kept, groups, spare_groups = [], [], set(), set()
     for line in out.splitlines():
         f = line.split()
         if len(f) < 4:
             continue
         host, _, port = f[3].rpartition(":")
         host = host.strip("[]")
-        if port == "443" and host not in keep:
-            who = line[line.index("users:"):].split('"')[1] if "users:" in line else "?"
-            closed.append(host + " " + who)
+        if port != "443" or host in keep:
+            continue
+        who = line[line.index("users:"):].split('"')[1] if "users:" in line else "?"
+        pid = line.split("pid=", 1)[1].split(",", 1)[0] if "pid=" in line else ""
+        cg = cgroup_of(pid)
+        if who in SPARE:
+            kept.append(host + " " + who)
+            spare_groups.add(cg)
+            continue
+        closed.append((host, f[2], who))
+        groups.add(cg)
+    shared = bool(groups & spare_groups) or "" in groups
     for tool, fam in (("iptables", 4), ("ip6tables", 6)):
         for h in sorted(k for k in keep if (":" in k) == (fam == 6)):
             sh([tool, "-I", "OUTPUT", "-d", h, "-p", "tcp", "--dport", "443", "-m", "comment", "--comment", QUIET_TAG, "-j", "ACCEPT"], timeout=5)
-        sh([tool, "-A", "OUTPUT", "-p", "tcp", "--dport", "443", "-m", "conntrack", "--ctstate", "NEW", "-m", "comment", "--comment", QUIET_TAG, "-j", "REJECT"], timeout=5)
-    for c in closed:
-        sh(["ss", "-K", "dst", c.split()[0], "dport", "=", ":443"], timeout=5)
-    return sorted(set(closed))
+        base = [tool, "-A", "OUTPUT", "-p", "tcp", "--dport", "443", "-m", "conntrack", "--ctstate", "NEW"]
+        for g in ([None] if shared else sorted(groups)):
+            sh(base + ([] if g is None else ["-m", "cgroup", "--path", g]) + ["-m", "comment", "--comment", QUIET_TAG, "-j", "REJECT"], timeout=5)
+    for host, local, _ in closed:
+        lport = local.rpartition(":")[2]
+        sh(["ss", "-K", "dst", host, "dport", "=", ":443", "sport", "=", ":" + lport], timeout=5)
+    return {"closed": sorted({h + " " + w for h, _, w in closed}), "kept": sorted(set(kept)),
+            "reject": "all new 443" if shared else sorted(groups)}
+
+
+SPARE = {"cmux-rd", "cmux-vm-agent"}
+
+
+def cgroup_of(pid):
+    """The process's cgroup v2 path, as iptables' cgroup match takes it ('' when unread)."""
+    try:
+        with open("/proc/%s/cgroup" % pid) as f:
+            for l in f:
+                if l.startswith("0::"):
+                    return l[3:].strip().lstrip("/")
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
 
 
 def run(directory):
