@@ -1310,21 +1310,7 @@ impl Call {
                         .map(str::to_owned)
                         .ok_or_else(|| format!("tell: `{key}` must be a non-empty text"))
                 };
-                // Files go as `[attached: PATH]` lines, so they stay with the message wherever
-                // it waits; the prompt adds each one, an image as an image (brain/tell_files.rs).
-                let attachments = match args.get("attachments") {
-                    None | Some(Value::Null) => Vec::new(),
-                    Some(Value::Array(paths)) => paths
-                        .iter()
-                        .map(|p| {
-                            p.as_str().map(str::to_owned).ok_or_else(|| {
-                                "tell: `attachments` must be absolute file paths".to_owned()
-                            })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
-                    Some(_) => return Err("tell: `attachments` must be an array of paths".into()),
-                };
-                let files = crate::brain::attached_lines(&attachments)?;
+                let files = crate::brain::tell_attachments(args)?;
                 Ok(Call::Tell {
                     id: text("id")?,
                     message: format!("{}{files}", text("message")?),

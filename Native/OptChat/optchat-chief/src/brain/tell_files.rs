@@ -45,6 +45,24 @@ pub fn attached_lines(paths: &[String]) -> Result<String, String> {
     Ok(lines)
 }
 
+/// The `tell` tool's `attachments` as the lines [`attached_lines`] makes (empty for none): files
+/// go as `[attached: PATH]` lines, so they stay with the message wherever it waits.
+pub fn tell_attachments(args: &Value) -> Result<String, String> {
+    let paths = match args.get("attachments") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(paths)) => paths
+            .iter()
+            .map(|p| {
+                p.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "tell: `attachments` must be absolute file paths".to_owned())
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(_) => return Err("tell: `attachments` must be an array of paths".into()),
+    };
+    attached_lines(&paths)
+}
+
 /// The files the `[attached: PATH]` lines of `text` name, in order.
 fn attached_paths(text: &str) -> Vec<&str> {
     text.lines()
@@ -159,6 +177,10 @@ mod tests {
         let folder = dir.display().to_string();
         assert!(attached_lines(&[folder]).unwrap_err().contains("not a file"));
         assert_eq!(attached_lines(&[]).unwrap(), "");
+        // The tool's arguments: none is no lines; anything but an array of paths is refused.
+        assert_eq!(tell_attachments(&json!({"id": "a1"})).unwrap(), "");
+        assert!(tell_attachments(&json!({"attachments": "/x.png"})).is_err());
+        assert!(tell_attachments(&json!({"attachments": [1]})).is_err());
         // A tell without attachments is its text alone.
         assert_eq!(tell_blocks("hi").len(), 1);
         let _ = std::fs::remove_dir_all(dir);
