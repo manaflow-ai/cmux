@@ -73,6 +73,7 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           (cd cmux-tui && cargo build -p cmux-cloud-api --example cloud_call --locked)
           call="$(cd cmux-tui && echo "${CARGO_TARGET_DIR:-$PWD/target}")/debug/examples/cloud_call"
           test -x "$call"

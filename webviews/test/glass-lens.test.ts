@@ -25,7 +25,7 @@ await requireBrowserLane("glass-lens.test.ts", async () => {
     `import { installGlassLens, glassLensState, glassShaderSources } from ${JSON.stringify(path.join(source, "ui/glass/lens.ts"))};
      Object.assign(window, { installGlassLens, glassLensState, glassShaderSources });`,
   );
-  const built = await Bun.build({ entrypoints: [entry], target: "browser" });
+  const built = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" });
   if (!built.success) throw new Error(built.logs.join("\n"));
   const script = await built.outputs[0]!.text();
   fs.rmSync(path.dirname(entry), { recursive: true, force: true });

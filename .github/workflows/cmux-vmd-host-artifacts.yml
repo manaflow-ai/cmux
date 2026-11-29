@@ -18,6 +18,10 @@ on:
       - "cmux-tui/crates/cmux-vmd/**"
       - "scripts/cmux-vmd/**"
       - ".github/workflows/cmux-vmd-host-artifacts.yml"
+      # The publish job runs these; a fix to one (#67615) never re-ran this workflow, so its red stood.
+      - "scripts/ci/r2-ephemeral-token.py"
+      - "scripts/ci/r2-presign.py"
+      - "scripts/ci/apt-retry.sh"
   workflow_dispatch:
     inputs:
       rootfs_key:
@@ -62,6 +66,7 @@ jobs:
         working-directory: cmux-tui
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --release --locked -p cmux-vmd --bin cmux-vmd --bin cmux-vmd-guest
           mkdir -p "$GITHUB_WORKSPACE/vmd-bins"
           install -m 0755 target/release/cmux-vmd target/release/cmux-vmd-guest "$GITHUB_WORKSPACE/vmd-bins/"
