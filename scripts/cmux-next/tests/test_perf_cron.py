@@ -5937,6 +5937,29 @@ class UnreadPartFirstTests(unittest.TestCase):
         order = cron.part_order(state, state["current"]["parts_todo"], at(26))
         self.assertEqual([p for p in order if cron.is_linux_part(p)][0], linux, "the unread Linux part runs first")
 
+    def test_an_unread_linux_part_the_side_ask_serves_keeps_the_mac_pass(self):
+        # 2026-11-29 18:17Z: web-ui-ladder-500 (cmux#68221) merged after tip e21b12629599, whose app had built at
+        # 13:46Z and whose 27 Mac parts waited for cmux20-bench; it ended them all, though the side ask (side_linux_pick)
+        # measures that Linux part at the newer tip, and NOW's hot_swap_mac_unfocused_pane_p95_ms went on unread.
+        linux = "web-ui-orchestrator"
+        self.assertTrue(cron.side_servable(linux))
+        supported = lambda sha: ALL if sha == self.NEW else [n for n in ALL if n != linux]
+        for side_route, gives_up in ((True, False), (False, True)):
+            state = cron.empty_state(T0)
+            cron.decide(state, T0, self.OLD, None, supported, None)
+            cur = state["current"]
+            cron.record_part(cur, "build", {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
+            state["part_stored"] = {n: {"sha": self.OLD, "at": cron.iso(T0), "rows": 1}
+                                    for n in ALL if n not in ("build", linux)}
+            self.assertEqual(cron.unread_parts(state), [linux])
+            mac = [n for n in cur["parts_todo"] if not cron.is_linux_part(n)]
+            self.assertTrue(mac)
+            cron.decide(state, at(1), None, None, supported, None, newest=self.NEW, side_route=side_route)
+            cur = state["current"]
+            self.assertEqual("superseded" in cur, gives_up, side_route)
+            kept = [n for n in cur["parts_todo"] if not cron.is_linux_part(n)]
+            self.assertEqual(kept, [] if gives_up else mac, side_route)
+
 class LinuxControllerRouteTests(unittest.TestCase):
     """The Linux parts go to the build controller first (Leo, 2026-11-19, on Blacksmith: "stop ... relying on it"):
     the plan asks with a `perf cron request <sha> <part>` job, and a part whose requests go unanswered falls back to
