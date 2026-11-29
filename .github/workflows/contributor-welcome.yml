@@ -61,7 +61,7 @@ jobs:
           # even when the count above is stale.
           marker='<!-- cmux:contributor-welcome -->'
           if gh api "repos/$GH_REPO/issues/$PR/comments" --paginate --jq '.[].body' \
-            | grep -qF "$marker"; then
+            | grep -F "$marker" >/dev/null; then
             echo "Already welcomed on #$PR, skipping."
             exit 0
           fi

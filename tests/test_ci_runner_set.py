@@ -43,6 +43,10 @@ POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
+     {'app-compile-fleet'}),
+    'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
+     {'compile-check'}),
     'cdn-bills-read.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'read'}),
     'cloud-probe-team-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -100,10 +104,10 @@ PINNED: dict[str, tuple[str, set[str]]] = {
     'billing-nightly.yml': ('holds the App Store In-App Purchase key and health token: the fork-routing secret rule forbids a variable-movable runner',
      {'alert', 'apple-api', 'apple-delivery', 'apple-post-release'}),
     'ci-queue-janitor.yml': ('the queue repair job must not depend on the pools it repairs: the one-job cmux-gcp-repair-jit-x64, '
-                             'or cmux-fleet-linux-x64 when CI_QUEUE_JANITOR_ON_FLEET=1 (check_queue_janitor_runs_off_the_pools_it_judges)',
+                             'or cmux-fleet-linux-x64 for a dispatch with on_fleet (check_queue_janitor_runs_off_the_pools_it_judges)',
      {'sweep'}),
     'ci-queue-janitor-watchdog.yml': ("watches the sweep's label from off it: cmux-fleet-linux-x64 while the sweep is on "
-                                      'cmux-gcp-repair-jit-x64, cmux-gcp-repair-jit-x64 when CI_QUEUE_JANITOR_ON_FLEET=1 (test_ci_janitor_watchdog_route)',
+                                      'cmux-gcp-repair-jit-x64, and dispatches the fleet sweep when it is stale (test_ci_janitor_watchdog_route)',
      {'watch'}),
     'cmux-next-cua-helper-dev-sign.yml': ('DEV Computer Use helper signing: an ephemeral label the signing rule checks literally',
      {'sign'}),
@@ -257,7 +261,8 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'nightly-next-tick.yml': {'request', 'unstick'},
     'nightly-next-train.yml': {'pick-train-runner'},
     'nightly-tag-permission-probe.yml': {'probe'},
-    'nightly.yml': {'await-release-surface-ack', 'pick-classic-prepare-runner', 'pick-nightly-app-runner'},
+    'nightly.yml': {'await-release-surface-ack', 'decide', 'pick-classic-prepare-runner', 'pick-classic-sign-runner',
+                    'pick-nightly-app-runner', 'report-nightly-failure', 'resolve-nightly-cmux-tui-client'},
     'pr-media.yml': {'plan', 'publish', 'tour'},
     'pr-status.yml': {'line'},
     'presence.yml': {'deploy'},

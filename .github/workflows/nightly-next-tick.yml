@@ -99,9 +99,52 @@ jobs:
       actions: write
       contents: read
     steps:
+      # Leo's checkout-429 order: 0 github.com git fetches. The four checkouts below were this job's (a branch
+      # checkout 150 deep and the tooling, each with a retry), every tick. The host's cmux mirror serves both when
+      # it holds the branch tip GitHub advertises now (or the dispatched sha) and this workflow's commit: the
+      # workspace and .tick-tooling borrow its objects, with an origin and the whole history, so the tick asks
+      # about the same commit a fresh checkout would. The tip comes from an anonymous ls-remote (refs only, no
+      # pack, no API budget). No ready mirror, a repair pending, a commit it lacks, a rerun on a label without one
+      # or any failure: served stays unset and the checkouts run as before.
+      - name: Check out the branch and the tooling from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          WANT: ${{ inputs.sha }}
+          TOOLS_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          sha="$WANT"
+          if [ -z "$sha" ]; then
+            sha="$(timeout -k 5 30 git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/feat-cmux-next | awk '{print $1}')"
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "could not read the feat-cmux-next tip"; exit 0; }
+          for c in "$sha" "$TOOLS_SHA"; do
+            if ! git --git-dir="$m" cat-file -e "$c^{commit}" 2>/dev/null; then echo "the host mirror lacks $c"; exit 0; fi
+          done
+          ws="$GITHUB_WORKSPACE"
+          trap 'rm -rf -- "$ws/.git" "$ws/.tick-tooling"' ERR
+          serve() {
+            git init -q "$1"
+            echo "$m/objects" > "$1/.git/objects/info/alternates"
+            git -C "$1" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+            git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
+          }
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          serve "$ws" "$sha"
+          serve "$ws/.tick-tooling" "$TOOLS_SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $sha and the tooling at $TOOLS_SHA from the host mirror (github.com git fetches this job: 0)"
       # A reset fetch is tried once more: tick 45696501186's successor (2026-11-25 21:37Z) died in
       # checkout on "curl 56 connection reset", and no tick promoted for another 30 minutes.
       - id: checkout
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 4
         continue-on-error: true
@@ -121,6 +164,7 @@ jobs:
       # tried once more, as the branch checkout above is: one curl 56 here ends the tick too.
       - name: Checkout the gh rate-limit wait
         id: tooling
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 4
         continue-on-error: true
@@ -406,7 +450,10 @@ jobs:
           #     TICK_STALL_MINUTES: an ::error here, in the first minute of every tick. This is the
           #     detector, not a bound on the train; the cause is fixed in cmux-tui-artifacts
           #     (a capabilities change builds its tree now, cmux#66889).
-          if [[ -n "$promoted" ]] && waiting="$(git log --first-parent --reverse --format=%ct "$promoted..HEAD" 2>/dev/null | head -1)" && [[ -n "$waiting" ]]; then
+          #     The oldest commit is the last line of the plain log, read whole with tail: under pipefail,
+          #     `git log --reverse | head -1` failed with SIGPIPE whenever head exited before git's last
+          #     write, and the alarm was silently skipped (more often the more commits waited).
+          if [[ -n "$promoted" ]] && waiting="$(git log --first-parent --format=%ct "$promoted..HEAD" 2>/dev/null | tail -n 1)" && [[ -n "$waiting" ]]; then
             waited_min=$(( ($(date +%s) - waiting) / 60 ))
             if (( waited_min >= ${TICK_STALL_MINUTES:-45} )); then
               echo "::error title=nightly-next stalled::the oldest commit above nightly-next (${promoted:0:12}) landed ${waited_min} min ago and nothing was promoted: ${walk_n} commits wait (bound ${TICK_STALL_MINUTES:-45} min)"
@@ -436,10 +483,13 @@ jobs:
           asked_keys=" "
           walk_started=$SECONDS
           for sha in $(git rev-list --first-parent -n "$walk_n" HEAD); do
-            if (( SECONDS - walk_started >= ${TICK_WALK_BUDGET_SECONDS:-900} )); then
+            # The first commit is always read: SECONDS counts whole seconds, so a walk that began at x.99 s
+            # read a 1 s budget as spent before its first commit, and the walk asked nothing.
+            if [[ -n "${walk_began:-}" ]] && (( SECONDS - walk_started >= ${TICK_WALK_BUDGET_SECONDS:-900} )); then
               echo "::notice title=nightly-next tick::walk budget of ${TICK_WALK_BUDGET_SECONDS:-900}s spent before ${sha:0:12}; the next tick walks again"
               break
             fi
+            walk_began=1
             verdict="$(awk -v s="$sha" '$1 == s {print $2; exit}' "$plan")"
             if [[ "$verdict" == skip ]]; then
               echo "not promoting ${sha:0:12}: $(awk -v s="$sha" '$1 == s {$1 = ""; $2 = ""; sub(/^  /, ""); print; exit}' "$plan") (read before the walk; its request was not run)" | tee -a "$refusals"
@@ -484,7 +534,7 @@ jobs:
           # annotation (title "nightly-next tick") when the feed falls behind,
           # so its alarm names why every newer commit was refused.
           if [[ -s "$refusals" ]]; then
-            tally="$(sed -E 's/^not promoting( [0-9a-f]{12})?: //; s/[0-9a-f]{12,40}/<sha>/g' "$refusals" | sort | uniq -c | sort -rn | head -3 \
+            tally="$(sed -E 's/^not promoting( [0-9a-f]{12})?: //; s/[0-9a-f]{12,40}/<sha>/g' "$refusals" | sort | uniq -c | sort -rn | awk 'NR <= 3' \
               | awk '{n=$1; $1=""; printf "%s%dx%s", (NR>1 ? "; " : ""), n, $0}')"
             echo "::warning title=nightly-next tick::no newer feat-cmux-next commit is promotable ($(wc -l < "$refusals" | tr -d ' ') refused): $tally"
           fi
@@ -496,6 +546,11 @@ jobs:
         env:
           APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
         run: python3 .tick-tooling/scripts/ci/app_spend_mark.py end nightly-next-tick/request
+
+      # A checkout that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
+      - name: Drop the mirror-borrowing git stores
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git" "$GITHUB_WORKSPACE/.tick-tooling/.git"
 
   # The stuck-run rescue and the cancelled-tip re-run, in their own job so their 3-minute
   # failover fires about 3 minutes after a nightly job stalls. In the request job they ran only
@@ -525,10 +580,41 @@ jobs:
       actions: write
       contents: read
     steps:
+      # Leo's checkout-429 order: 0 github.com git fetches. The host's cmux mirror serves this workflow's commit
+      # as .tick-tooling, a checkout that borrows its objects and keeps an origin (nightly_next_cancelled_tip.sh
+      # reads nightly-next with ls-remote). No ready mirror, a repair pending, a commit it lacks, a rerun on a
+      # label without one or any failure: served stays unset and the checkouts run as before.
+      - name: Check out the tooling from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TOOLS_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git --git-dir="$m" cat-file -e "$TOOLS_SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $TOOLS_SHA"; exit 0; fi
+          t="$GITHUB_WORKSPACE/.tick-tooling"
+          trap 'rm -rf -- "$t"' ERR
+          serve() {
+            git init -q "$1"
+            echo "$m/objects" > "$1/.git/objects/info/alternates"
+            git -C "$1" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+            git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
+          }
+          rm -rf -- "$t"
+          serve "$t" "$TOOLS_SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served the tooling at $TOOLS_SHA from the host mirror (github.com git fetches this job: 0)"
       # This workflow's own copy of the scripts; nightly_next_cancelled_tip.sh needs a git
       # checkout with an `origin` (it reads nightly-next with ls-remote). A reset fetch is tried
       # once more.
       - id: tooling
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 4
         continue-on-error: true
@@ -644,3 +730,8 @@ jobs:
         env:
           APP_SPEND_TOKEN: ${{ steps.read-token.outputs.token }}
         run: python3 .tick-tooling/scripts/ci/app_spend_mark.py end nightly-next-tick/unstick
+
+      # A checkout that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
+      - name: Drop the mirror-borrowing git stores
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git" "$GITHUB_WORKSPACE/.tick-tooling/.git"

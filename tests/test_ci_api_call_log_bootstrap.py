@@ -34,11 +34,18 @@ ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "scripts" / "ci" / "api_call_log"
 WORKFLOWS = ROOT / ".github" / "workflows"
 
+# Workflows whose shape a security guard pins, so they keep the form it allows: nightly-sign.yml's env may hold no
+# `${{ }}` expression and fetch only at a pinned commit (tests/test_nightly_sign_shadow_workflow.py), and
+# merge-group-policy-checks.yml is fixed no-op jobs (tests/test_ci_merge_queue_required_checks.py).
+OWN_FORM = {"nightly-sign.yml", "merge-group-policy-checks.yml"}
+
 
 def bash_env_values() -> dict[str, list[str]]:
     """Each distinct top-level BASH_ENV value of the workflows, with the files that set it."""
     out: dict[str, list[str]] = {}
     for path in sorted(WORKFLOWS.glob("*.yml")):
+        if path.name in OWN_FORM:
+            continue
         doc = yaml.safe_load(path.read_text())
         value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
         if value:
@@ -184,6 +191,8 @@ class Bootstrap(unittest.TestCase):
     def test_every_workflow_loads_the_log(self) -> None:
         missing = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            if path.name in OWN_FORM:
+                continue
             doc = yaml.safe_load(path.read_text())
             value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
             if not value and pull_request_target(doc):

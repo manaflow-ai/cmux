@@ -281,6 +281,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_cargo_workspace.py
 
+      - name: Validate fast checks restore no source mtime onto a target built since the record
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fast_checks_mtime_restore.py
+
       - name: Validate guard failure attribution
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_guard_attribution.py
@@ -950,6 +954,10 @@ jobs:
       - name: Validate the nightly-next tick waits through GitHub API rate limits
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_gh_budget_wait.py
+
+      - name: Validate no rate-limit wait sleeps past the job's deadline (JOB_END_EPOCH)
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ratelimit_waits_honor_deadline.py
 
       - name: Validate one pace for every GITHUB_TOKEN spender
         if: ${{ matrix.group == 'ci' }}
@@ -1684,6 +1692,7 @@ jobs:
           python3 tests/test_nightly_next_canary_runs_installed_app.py
           python3 tests/test_nightly_next_canary_cadence.py
           python3 tests/test_nightly_next_canary_feed_origin.py
+          python3 tests/test_nightly_next_canary_latency.py
           python3 tests/test_nightly_next_canary_harness_worktree.py
           python3 tests/test_nightly_next_canary_unregisters_its_copies.py
 

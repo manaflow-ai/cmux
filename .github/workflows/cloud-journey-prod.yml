@@ -193,13 +193,20 @@ jobs:
             # probe.json cuts its error at 300 characters, before the turn_error that names the limit (run 46099930567
             # ends "... usage_limi"), so the limit is read from journey.json and summary.md too, which keep the whole step.
             full="$(unzip -p "$RUNNER_TEMP/real-probe.zip" probe.json journey.json summary.md 2>/dev/null || true)"
-            if printf '%s' "$probe" | grep -q '"first_text"'; then replied=yes
+            if grep -q '"first_text"' <<<"$probe"; then replied=yes
             # Claude Code's own words for a spent login: "Claude AI usage limit reached", "You've hit your (weekly) limit",
             # "5-hour limit reached ∙ resets 3pm".
             # The session records' words when the login is refused before any text (run 46109302040, 04:47Z: ten
             # "claude.system.api_retry: attempt N/14 rate_limit" and a usage_limits record, then no reply in 300 s;
             # the gate read "reply no" and kept the login, so the next hour spent another 300 s on it).
-            elif printf '%s' "$full" | grep -Eqi "usage limit|hit your (session |weekly |opus )?limit|(5-hour|weekly|session) limit|limit reached|api_retry: attempt [0-9]+/[0-9]+ rate_limit|usage_limits=[1-9]"; then replied=spent
+            # A login run whose every slot was spent goes on to the team's model route by itself (claude-login-pool.ts's
+            # team-mode fallback; run 46235291578 replied that way at 06:47Z). When that fallback found no team upstream
+            # (team gateway offline: run 46239718110, 07:49Z, "team-mode fallback: infra: team upstream missing") its
+            # error still carries "usage limit", which read as spent and moved every later tick to the machine route's
+            # skip. No login run could follow, so the gate never read a newer one: from 08:49Z every tick was a skip with
+            # no sample. That run says the team route was down; the login route is the one that tries it again.
+            elif grep -q "team-mode fallback: infra: team upstream missing" <<<"$full"; then replied=team-down
+            elif grep -Eqi "usage limit|hit your (session |weekly |opus )?limit|(5-hour|weekly|session) limit|limit reached|api_retry: attempt [0-9]+/[0-9]+ rate_limit|usage_limits=[1-9]" <<<"$full"; then replied=spent
             fi
             verdict="$c, reply $replied (run $id)"; break
           done
@@ -229,37 +236,72 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.journey_ref || 'refs/heads/feat-cmux-next' }}
           submodules: recursive
+      # The gate's REST fallback outlives a rate-limited job token: spare App tokens, as the failure report below
+      # (run 46272230052: git failed twice, then the compare got 403 on the spent job token). Optional: without
+      # these files or Apps the fallback asks with the job token alone.
+      - name: Check out the journey gate tools
+        if: env.SELECTED == 'true' && inputs.journey_ref != ''
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          path: .gate-tools
+          sparse-checkout: |
+            /.github/actions/spare-issue-tokens/
+            /scripts/ci/gh-spare
+          sparse-checkout-cone-mode: false
+      - name: Mint spare tokens for the journey gate
+        id: gate-spare
+        if: env.SELECTED == 'true' && inputs.journey_ref != ''
+        continue-on-error: true
+        uses: ./.gate-tools/.github/actions/spare-issue-tokens
+        with:
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
       # A dispatch's journey_ref runs with the production account, so it must already be on feat-cmux-next.
       - name: The journey commit is on feat-cmux-next
         if: env.SELECTED == 'true' && inputs.journey_ref != ''
         # Bounded: an unbounded unshallow fetch hung 70 min here until the job timeout (run 46154385519).
-        timeout-minutes: 6
+        # Two 150 s fetches, then the compare with at most 60 s of rate-limit wait.
+        timeout-minutes: 8
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_SPARE_TOKENS: ${{ steps.gate-spare.outputs.cmux-bot }} ${{ steps.gate-spare.outputs.glaeda-route }}
+          GH_SPARE_WAIT_SECONDS: "60"
         run: |
           set -euo pipefail
           sha="$(git rev-parse HEAD)"
           # Asked of git first, not the REST compare endpoint: a spent installation REST budget failed this gate before
-          # any journey step ran (run 46107610051). Commits only (tree:0), unshallowed so merge-base can walk history.
+          # any journey step ran (run 46107610051). Commits only (tree:0), the whole branch so merge-base can walk history.
           # A stalled transfer aborts (low-speed limit) and retries once; only then is REST compare asked.
+          # Into a fresh, empty bare repository, never this checkout: a filtered fetch into a repository that already
+          # holds objects repacks its "local links" into the promisor pack, and git 2.56.1 aborted that repack on both
+          # tries ("BUG: builtin/pack-objects.c:5098: should_include_obj should only be called on existing objects",
+          # run 46272230052, runner cmux-gha-runner-sj-1127-091904-b8fc4d). An empty repository has no local objects.
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          hist="$RUNNER_TEMP/journey-ref-history.git"
           fetch_tip() {
-            local deepen=()
-            if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deepen=(--unshallow); fi
-            timeout 150 git -c "http.https://github.com/.extraheader=$auth" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
-              fetch --quiet --no-tags --no-recurse-submodules --filter=tree:0 ${deepen[@]+"${deepen[@]}"} \
-              origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
+            rm -rf "$hist" && git init -q --bare "$hist" || return 1
+            timeout 150 git -C "$hist" -c "http.https://github.com/.extraheader=$auth" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
+              fetch --quiet --no-tags --no-recurse-submodules --filter=tree:0 \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
           }
           if fetch_tip || { echo "::warning::fetching feat-cmux-next failed or stalled; retrying once"; fetch_tip; }; then
-            if git merge-base --is-ancestor "$sha" refs/remotes/origin/feat-cmux-next; then
+            # The whole branch's commits are here, so a journey_ref that is absent is not on it either.
+            if git -C "$hist" merge-base --is-ancestor "$sha" refs/remotes/origin/feat-cmux-next 2>/dev/null; then
               echo "journey commit $sha is on feat-cmux-next"; exit 0
             fi
             echo "::error::journey_ref $sha is not on feat-cmux-next"; exit 1
           fi
           echo "::warning::git could not fetch feat-cmux-next twice; asking the REST compare endpoint"
-          status="$(curl -fsS --max-time 30 --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/feat-cmux-next...$sha" \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')" || status=""
+          # Through gh-spare: the job token, then the spare App tokens, then the reset (bounded above).
+          gh_spare="$GITHUB_WORKSPACE/.gate-tools/scripts/ci/gh-spare"
+          [ -x "$gh_spare" ] || gh_spare=gh
+          status="$("$gh_spare" api "repos/$GITHUB_REPOSITORY/compare/feat-cmux-next...$sha" --jq .status)" || status=""
           case "$status" in
             behind|identical) echo "journey commit $sha is on feat-cmux-next (REST compare: $status)" ;;
             "") echo "::error::could not tell whether journey_ref $sha is on feat-cmux-next: git fetch failed twice and REST compare did not answer"; exit 1 ;;
@@ -288,7 +330,8 @@ jobs:
           # zig-global-cache keys it by job, Zig version and week, and saves once per key.
           use-cache: false
       - name: Restore the Zig global cache
-        if: env.SELECTED == 'true'
+        # A skipped tick has no setup-zig, so `zig env` exits 127 and turns the skip red (run 46249286032, 09:47Z).
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         uses: ./.github/actions/zig-global-cache
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
@@ -405,7 +448,7 @@ jobs:
       - name: Check out the failure report tools
         if: always() && env.SELECTED == 'true' && steps.gate.outputs.skip != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         continue-on-error: true
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ github.sha }}

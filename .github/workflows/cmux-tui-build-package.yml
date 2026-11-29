@@ -33,7 +33,7 @@ on:
         default: false
         type: boolean
       target_set:
-        description: "Binary targets to build: all or macos-arm64"
+        description: "Binary targets to build: all, macos-arm64, or linux-macos-arm64 (both Linux musl targets and aarch64-apple-darwin, no Intel Mac)"
         required: false
         default: all
         type: string
@@ -91,7 +91,7 @@ env:
 jobs:
   plan-build:
     name: select binary targets
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (inputs.linux_runner != '' && inputs.linux_runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.linux_runner != '' && inputs.linux_runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
@@ -154,6 +154,14 @@ jobs:
               selected = [
                   target for target in targets
                   if target["target"] == "aarch64-apple-darwin"
+              ]
+          elif target_set == "linux-macos-arm64":
+              # cmux-tui.yml's full dogfood gate: every Linux target and the arm64
+              # Mac. Intel and universal ship only from the release workflows.
+              selected = [
+                  target for target in targets
+                  if target["target"].endswith("-unknown-linux-musl")
+                  or target["target"] == "aarch64-apple-darwin"
               ]
           else:
               raise SystemExit(f"unsupported target_set: {target_set!r}")
@@ -597,7 +605,7 @@ jobs:
         needs.build.result == 'success' &&
         (!inputs.include_windows || needs.build-windows.result == 'success')
       }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (inputs.linux_runner != '' && inputs.linux_runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.linux_runner != '' && inputs.linux_runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read

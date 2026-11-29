@@ -107,6 +107,11 @@ on:
         required: true
         default: true
         type: boolean
+      on_fleet:
+        description: "Run the sweep on cmux-fleet-linux-x64 instead of its one-job repair VM (the watchdog's recovery dispatch)"
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -131,8 +136,13 @@ env:
 # 43098697917) sit in the old group's queue, and GitHub refuses to cancel or
 # force-cancel them (HTTP 409 "not been queued yet"), so every sweep since was
 # cancelled with no job.
+# A fleet sweep (dispatched with on_fleet, by ci-queue-janitor-watchdog.yml when no sweep
+# has published for STALE_SECONDS) gets a group of its own: in the shared group it would
+# wait behind the very sweep stuck queued on the repair label. It may then overlap a repair
+# sweep that starts late; both only cancel runs and re-run failed jobs, and GitHub answers a
+# second cancel or a re-run of a running run with a 409 the janitor already tolerates.
 concurrency:
-  group: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].base.ref == 'feat-cmux-next') && 'ci-queue-janitor-noop-v2' || 'ci-queue-janitor-v2' }}
+  group: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].base.ref == 'feat-cmux-next') && 'ci-queue-janitor-noop-v2' || (github.event_name == 'workflow_dispatch' && inputs.on_fleet) && 'ci-queue-janitor-fleet-v2' || 'ci-queue-janitor-v2' }}
   cancel-in-progress: false
 
 jobs:
@@ -148,11 +158,13 @@ jobs:
     # (runner_pools.py), and on 2026-11-20 one sweep waited 77 minutes to start.
     # So it runs on the CI repair workflows' one-job JIT label (cmux-gcp-repair-jit-x64:
     # an ephemeral VM per job, so the App key leaves with it), which the janitor does not
-    # judge; CI_QUEUE_JANITOR_ON_FLEET=1 moves it to the fleet label. Not GitHub-hosted:
+    # judge; a dispatch with on_fleet moves one sweep to the fleet label (the watchdog
+    # dispatches that when the repair label mints no VM). No repository variable picks
+    # the label (tests/test_ci_linux_runs_on_no_variable.py). Not GitHub-hosted:
     # on 2026-11-20 the hosted pool served none of our jobs for 15 hours (Leo, 2026-11-21:
     # "the ci must flow"). No Blacksmith label (tests/test_ci_self_hosted_guard.sh
     # check_queue_janitor_runs_off_the_pools_it_judges).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_QUEUE_JANITOR_ON_FLEET == '1' && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}
     # A sweep that lists the whole queue took up to 13 minutes on 2026-10-30; a timed-out
     # job skips the upload below, so this leaves room for the longest one seen.
     timeout-minutes: 30
