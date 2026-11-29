@@ -59,9 +59,6 @@ test("the surge digest is acpmux's line, never the person's bubble", () => {
 for (const family of ["claude", "codex"]) {
   test(`${family}: a surge digest's empty turn draws no "Worked for 0s" of its own`, () => {
     const shown = turnView(chat(), new Set(), { now: 200_000, working: false, agentFamily: family });
-    console.log(
-      JSON.stringify(shown.map((r) => [r.kind, r.id, r.durationMs, r.toolCount, r.workedRun?.length ?? r.workedRun])),
-    );
     // No person's bubble carries the digest.
     expect(shown.some((r) => r.kind === "user" && !r.incoming && r.text === SURGE)).toBe(false);
     // One "Worked for" after the reply: the digest's turns join the 17 calls' line.
