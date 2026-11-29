@@ -72,6 +72,9 @@ export type TranscriptShellDeps = {
   earlier: MinimapProps["earlier"];
   canLoadNewer: boolean;
   canLoadOlder: boolean;
+  /** Older reads failed several times in a row: an error with a Retry in the spinner's place. */
+  olderFailed: boolean;
+  onRetryOlder: (() => void) | undefined;
   /** The room that seats a short first page at the view's foot: not older room. */
   footRoom: number;
   /// The chat is still reading its rows.
@@ -147,6 +150,8 @@ export function drawTranscriptShell({
   earlier,
   canLoadNewer,
   canLoadOlder,
+  olderFailed,
+  onRetryOlder,
   footRoom,
   loading,
   later,
@@ -309,6 +314,11 @@ export function drawTranscriptShell({
                 {canLoadOlder && rows.length > 0 && (layout.origin ?? 0) >= OLDER_SPINNER_BOX && (
                   <OlderLoadingMark
                     label={t("transcript.loadingOlder")}
+                    failed={
+                      olderFailed && onRetryOlder
+                        ? { label: t("transcript.olderFailed"), retry: t("retry.action"), onRetry: onRetryOlder }
+                        : undefined
+                    }
                     style={{ top: lift + topInset + THREAD_TOP + (layout.origin ?? 0) - OLDER_SPINNER_BOX }}
                   />
                 )}
