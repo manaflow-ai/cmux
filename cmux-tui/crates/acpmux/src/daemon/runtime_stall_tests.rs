@@ -353,6 +353,37 @@ fn the_linux_capture_names_each_thread() {
     assert!(text.contains("state="), "{text}");
 }
 
+/// Linux: the capture takes no lock another home write can hold. It runs when every worker is
+/// blocked, before the wedge exit; written through `home_fs::write` it waited on the
+/// `dead_temps` stripe of its temp name, which a worker stuck inside another home write (a
+/// stuck disk) may hold, and the exit never came (review of #66150). Here the stripe is held
+/// for the whole capture, by another thread as such a worker would.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_linux_capture_waits_on_no_home_write_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("stall-fixed.txt");
+    let tmp = dir.path().join(format!(".stall-fixed.txt.tmp-{}", std::process::id()));
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (end_tx, end_rx) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _turn = crate::dead_temps::hold(&tmp);
+        held_tx.send(()).unwrap();
+        let _ = end_rx.recv();
+    });
+    held_rx.recv().unwrap();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let target = file.clone();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(write_stacks(&target).map_err(|e| e.to_string()));
+    });
+    let written = done_rx.recv_timeout(Duration::from_secs(10));
+    drop(end_tx);
+    holder.join().unwrap();
+    written.expect("the capture waited on a home write's lock").expect("the capture wrote");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("tid="));
+}
+
 /// cmux16, 2026-11-29: a daemon wedged on one std mutex ran 22 hours, its stall logged and nothing
 /// ended it. A stall held to the exit's bound is [`Step::Wedged`], with a capture of its own.
 #[test]

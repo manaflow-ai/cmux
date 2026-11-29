@@ -624,7 +624,8 @@ def pull_request_paths(text):
                 if re.match(r"^\s+paths:\s*$", line):
                     in_paths = True
                     continue
-                item = re.match(r"^\s+-\s+(.+?)\s*$", line)
+                # A YAML comment may follow an item (`- a/**  # why`); GitHub drops it, so does this.
+                item = re.match(r"^\s+-\s+(.+?)\s*(?:\s#.*)?$", line)
                 if in_paths and item:
                     paths.append(item.group(1).strip("\"\x27"))
                 elif in_paths and not item:

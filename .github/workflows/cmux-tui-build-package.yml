@@ -659,7 +659,9 @@ jobs:
       - name: Install cargo-zigbuild
         if: matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux
         shell: bash
-        run: cargo install --locked cargo-zigbuild@0.20.0
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo install --locked cargo-zigbuild@0.20.0
 
       # The native leg (the macOS fallback, or a feat-cmux-next push leg on a free mini) built
       # into cmux-tui/target, which actions/checkout's clean empties every job, so every one
@@ -1178,6 +1180,7 @@ jobs:
           set -euo pipefail
           # The common target directory gives staging one predictable path.
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if [[ "$CLOUD_SERVER_CROSS" == "true" && "$RUNNER_OS" == "Linux" ]]; then
             cargo zigbuild --bin cmux-cloud --release --locked --target "$CLOUD_SERVER_TARGET"
           else
@@ -1199,6 +1202,7 @@ jobs:
           # `cmux-browser-host version` reports this commit.
           CMUX_BUILD_SHA="$(git -C .. rev-parse HEAD)"
           export CMUX_BUILD_SHA
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-browser-host --bin cmux-browser-host --release --locked --target "$BROWSER_HOST_TARGET"
 
       - name: Build the bundled agent screen-detection plugin
@@ -1224,6 +1228,7 @@ jobs:
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
           # A cached copy from an earlier build must not be staged after a failure.
           rm -f "$CARGO_TARGET_DIR/$AGENT_PLUGIN_TARGET/release/cmux-agent-screen-detection"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml \
             --release --locked --target "$AGENT_PLUGIN_TARGET"
 
@@ -1319,6 +1324,7 @@ jobs:
           # target directory so staging has one predictable path and the
           # plugin can reuse SDK dependencies from the TUI build.
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if [[ "$AGENT_PLUGIN_CROSS" == "true" && "$RUNNER_OS" == "Linux" ]]; then
             cargo zigbuild \
               --manifest-path "$plugin_manifest" \
@@ -1802,6 +1808,7 @@ jobs:
           eval "$(bash scripts/ci/windows-gnu-cross-build.sh env)"
           cd cmux-tui
           mkdir -p ../dist-tests
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           # normalize_long_windows lives in cmux-tui-platform, the other two in cmux-tui-core.
           for crate in cmux-tui-core cmux-tui-platform; do
             lib="${crate//-/_}"
