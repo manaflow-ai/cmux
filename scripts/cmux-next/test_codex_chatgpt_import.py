@@ -148,6 +148,44 @@ class ImportTests(unittest.TestCase):
         imp.clear()
         self.assertFalse(route.exists())
 
+    def test_clear_removes_the_numbered_route_this_run_wrote_and_keeps_the_taken_one(self):
+        # Staging run 46178641771: `chatgpt.toml` was already there, the import made `chatgpt-2`, and only
+        # `chatgpt.toml` was ever looked at, so `chatgpt-2.toml` stayed on the runner.
+        taken = m.route_file(self.user)
+        taken.parent.mkdir(parents=True)
+        taken.write_text("someone else's")
+        second = {"jsonrpc": "2.0", "id": 1, "result": {"connection": dict(GOOD["result"]["connection"], id="chatgpt-2")}}
+        imp, _ = self.make(answer=second)
+        imp.prepare(bundle(self.root), "{}")
+        ours = m.route_file(self.user, "chatgpt-2.toml")
+        ours.write_text("written by the import")
+        self.assertEqual(imp.clear(), [])
+        self.assertTrue(taken.exists(), "a route the run did not write stays")
+        self.assertFalse(ours.exists(), "the route the run wrote goes")
+
+    def test_seen_keeps_readiness_fields_and_login_lines_only(self):
+        imp, _ = self.make()
+        got = imp.prepare(bundle(self.root), "{}")
+        home = Path(got["home"])
+        (home / "daemon.log").write_text("boot\nchatgpt refresh failed: invalid_grant\nunrelated\n")
+        row = {"id": "chatgpt", "kind": "chatgpt-plan", "families": ["codex"], "enabled": True, "signed_in": False,
+               "sign_in_reason": "expired", "serves_cloud": True, "can_serve_cloud": True, "email": "ci@example.com",
+               "label": "ChatGPT (ci@example.com)"}
+        asked = []
+
+        def call(sock, method, params, timeout):
+            asked.append((sock, method))
+            return {"id": 1, "result": {"connections": [row]}}
+
+        seen = imp.seen(call=call)
+        self.assertEqual(asked, [(home / "acpmux.sock", "_acpmux/connections")])
+        self.assertEqual(seen["connections"][0]["signed_in"], False)
+        self.assertNotIn("email", seen["connections"][0])
+        self.assertNotIn("label", seen["connections"][0])
+        self.assertEqual(seen["log"], ["daemon.log: chatgpt refresh failed: invalid_grant"])
+        self.assertIn("connections_error", imp.seen(call=lambda *a: {"error": {"message": "no such method"}}))
+        imp.clear()
+
 
 if __name__ == "__main__":
     unittest.main()
