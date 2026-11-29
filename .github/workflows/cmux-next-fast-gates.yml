@@ -1,4 +1,9 @@
 name: cmux-next fast gates
+# A dispatch is titled with its PR: GitHub gives a workflow_dispatch run no pull_requests, so without it nothing outside
+# the run can tell which PR a red dispatch gated. cmuxterm-hq base_red_watch reads `pr=N` from this title to count a red
+# that every PR's dispatch shares as a base red (2026-11-29: the webviews checks went red on the feat-cmux-next tip and
+# failed each PR's dispatch for hours, and no detector read a dispatch). The workflow's name stays the same.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('cmux-next fast gates pr={0}', inputs.pr) || 'cmux-next fast gates' }}
 
 # Four push-time checks, in fail mode, on a pull request merged with its base
 # (scripts/ci/cmux_next_fast_gates.py). On 2026-10-21 four base reds landed
