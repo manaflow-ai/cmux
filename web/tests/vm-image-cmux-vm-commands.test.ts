@@ -27,6 +27,9 @@ import { GH_SHIM } from "../scripts/cmux-vm-image/github-auth";
 import { runChild } from "./helpers/run-child";
 import { CMUX_CLOUD_HOME, CMUX_TUI_LEGACY_HOME } from "../services/vms/drivers/cmuxTuiDaemon";
 
+/** Apt fetch runs with our edge bucket off (CMUX_PINNED_MIRROR=""), so a test never reaches the network. */
+const NO_EDGE = { PATH: "/usr/bin:/bin", CMUX_PINNED_MIRROR: "" };
+
 const lock = readInputsLock();
 
 async function bashSyntax(script: string): Promise<void> {
@@ -400,14 +403,14 @@ printf abcd > "$out"
       writeFileSync(path.join(dir, "mirror/pool/main/x/x/x_1_all.deb"), body);
       const run = async (snapshot: string, debs = { "x=1": deb }) => {
         const command = aptDebFetchCommand(debs, ["x=1"], snapshot, path.join(dir, "out")).replaceAll(UBUNTU_ARCHIVE, `file://${dir}/no-archive/`);
-        return runChild("sh", ["-c", command], { timeout: 20_000, env: { PATH: "/usr/bin:/bin" } });
+        return runChild("sh", ["-c", command], { timeout: 20_000, env: NO_EDGE });
       };
       const fetched = await run(`file://${dir}/mirror/`);
       expect(fetched.status).toBe(0);
-      expect(fetched.stdout).toContain("debs 1: kept 0, archive 0, snapshot 1");
+      expect(fetched.stdout).toContain("debs 1: kept 0, edge 0, archive 0, snapshot 1");
       expect(readFileSync(path.join(dir, "out/x_1_all.deb"), "utf8")).toBe(body);
       const kept = await run(`file://${dir}/nowhere/`);
-      expect(kept.stdout).toContain("debs 1: kept 1, archive 0, snapshot 0");
+      expect(kept.stdout).toContain("debs 1: kept 1, edge 0, archive 0, snapshot 0");
       rmSync(path.join(dir, "out"), { recursive: true });
       const wrong = await run(`file://${dir}/mirror/`, { "x=1": { ...deb, sha256: "f".repeat(64) } });
       expect(wrong.status).not.toBe(0);
@@ -454,9 +457,9 @@ printf abcd > "$out"
       const command = aptDebFetchCommand(debs, ["a=1", "b=1", "c=1"], `file://${dir}/mirror/`, path.join(dir, "out")).replaceAll(UBUNTU_ARCHIVE, "http://127.0.0.1:9/");
       await bashSyntax(command);
       const started = Date.now();
-      const fetched = await runChild("sh", ["-c", command], { timeout: 20_000, env: { PATH: "/usr/bin:/bin" } });
+      const fetched = await runChild("sh", ["-c", command], { timeout: 20_000, env: NO_EDGE });
       expect(fetched.status).toBe(0);
-      expect(fetched.stdout).toContain("debs 3: kept 0, archive 0, snapshot 3, stalled mirror: archive");
+      expect(fetched.stdout).toContain("debs 3: kept 0, edge 0, archive 0, snapshot 3, stalled mirror: archive");
       expect(Date.now() - started).toBeLessThan(15_000);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -473,12 +476,12 @@ printf abcd > "$out"
       const out = path.join(dir, "out");
       const run = (pins: string[]) => {
         const command = aptDebFetchCommand(debs, pins, `file://${dir}/mirror/`, out, fastBounds).replaceAll(UBUNTU_ARCHIVE, archive.url);
-        return runChild("sh", ["-c", command], { timeout: 30_000, env: { PATH: "/usr/bin:/bin" } });
+        return runChild("sh", ["-c", command], { timeout: 30_000, env: NO_EDGE });
       };
       let started = Date.now();
       const first = await run(["a=1", "b=1", "c=1"]);
       expect(first.status).toBe(0);
-      expect(first.stdout).toContain("debs 3: kept 0, archive 0, snapshot 3, stalled mirror: archive");
+      expect(first.stdout).toContain("debs 3: kept 0, edge 0, archive 0, snapshot 3, stalled mirror: archive");
       // One 2 s stall for the first .deb; b and c go to the snapshot first.
       expect(Date.now() - started).toBeLessThan(6_000);
       expect(Date.now() - started).toBeGreaterThanOrEqual(1_900);
@@ -486,7 +489,7 @@ printf abcd > "$out"
       started = Date.now();
       const next = await run(["a=1", "d=1"]);
       expect(next.status).toBe(0);
-      expect(next.stdout).toContain("debs 2: kept 1, archive 0, snapshot 1, stalled mirror: archive");
+      expect(next.stdout).toContain("debs 2: kept 1, edge 0, archive 0, snapshot 1, stalled mirror: archive");
       expect(Date.now() - started).toBeLessThan(1_500);
     } finally {
       archive.close();
@@ -503,7 +506,7 @@ printf abcd > "$out"
       const command = aptDebFetchCommand(debs, ["a=1", "b=1"], snapshot.url, path.join(dir, "out"), { connectSec: 2, stallSec: 2, budgetSec: 7 }).replaceAll(UBUNTU_ARCHIVE, archive.url);
       await bashSyntax(command);
       const started = Date.now();
-      const stopped = await runChild("sh", ["-c", command], { timeout: 30_000, env: { PATH: "/usr/bin:/bin" } });
+      const stopped = await runChild("sh", ["-c", command], { timeout: 30_000, env: NO_EDGE });
       expect(stopped.status).toBe(1);
       expect(Date.now() - started).toBeLessThan(10_000);
       expect(stopped.stdout).toContain("stopped at the 7 s budget before a=1; a run again keeps the verified .debs");
@@ -515,6 +518,38 @@ printf abcd > "$out"
       rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
+
+    // 2026-11-29: Ubuntu's archive stopped answering the bake host (rolls 46240902473, 46242423982), so every .deb is
+  // asked of our own edge bucket by sha256 first, and Ubuntu's mirrors only for a copy the edge lacks.
+  test("each .deb comes from our edge copy by sha256 first, and a missing or stalled edge falls back to the mirrors", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "apt-deb-edge-"));
+    const stalled = await stalledMirror();
+    try {
+      const debs = lockedDebs(dir, ["a", "b", "c"]);
+      // The edge holds a and b under their sha256; c is not mirrored yet (a 404 there, per file).
+      mkdirSync(path.join(dir, "edge"));
+      for (const name of ["a", "b"]) writeFileSync(path.join(dir, "edge", debs[`${name}=1`]!.sha256), `deb ${name}`);
+      const command = (out: string) => aptDebFetchCommand(debs, ["a=1", "b=1", "c=1"], `file://${dir}/mirror/`, path.join(dir, out), fastBounds).replaceAll(UBUNTU_ARCHIVE, "http://127.0.0.1:9/");
+      expect(command("out")).toContain(`\${CMUX_PINNED_MIRROR:-${PINNED_MIRROR}}/$sha`);
+      await bashSyntax(command("out"));
+      const fromEdge = await runChild("sh", ["-c", command("out")], { timeout: 20_000, env: { PATH: "/usr/bin:/bin", CMUX_PINNED_MIRROR: `file://${dir}/edge` } });
+      expect(fromEdge.status).toBe(0);
+      expect(fromEdge.stdout).toContain("debs 3: kept 0, edge 2, archive 0, snapshot 1, stalled mirror: archive");
+      // An edge that connects and stalls is marked once and asked last: the snapshot serves all three.
+      const started = Date.now();
+      const stalledEdge = await runChild("sh", ["-c", command("out2")], { timeout: 20_000, env: { PATH: "/usr/bin:/bin", CMUX_PINNED_MIRROR: stalled.url.replace(/\/$/, "") } });
+      expect(stalledEdge.status).toBe(0);
+      expect(stalledEdge.stdout).toContain("debs 3: kept 0, edge 0, archive 0, snapshot 3, stalled mirror: edge archive");
+      expect(Date.now() - started).toBeLessThan(8_000);
+      // CMUX_PINNED_MIRROR="" turns the edge off: no edge URL is tried.
+      const off = await runChild("sh", ["-c", command("out3")], { timeout: 20_000, env: NO_EDGE });
+      expect(off.stdout).toContain("debs 3: kept 0, edge 0, archive 0, snapshot 3, stalled mirror: archive");
+      expect(off.stdout).not.toContain("/edge/");
+    } finally {
+      stalled.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   test("the image carries the agent sign-in files the Mac app's Cloud sign-in sources", async () => {
     expect(bake.AGENT_SIGN_IN_FILES.map((f) => f.path)).toEqual(["/etc/cmux/agent-auth.sh", "/etc/cmux/claude-onboarding.py"]);
