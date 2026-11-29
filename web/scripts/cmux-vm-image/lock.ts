@@ -900,6 +900,12 @@ function lockedDeb(debs: Readonly<Record<string, AptDeb>>, pin: string): AptDeb 
  * which serves every version of its date), kept only when its size and sha256 are the lock's. Which mirror answers
  * changes nothing in the image; a version the archive dropped only costs the slower mirror. Safe to re-run: a file
  * already in `dir` with the locked sha256 is kept. POSIX sh: the browser role's phases run under dash.
+ *
+ * A mirror that fails at the transport (no answer, reset, stalled body: curl exit 6, 7, 28, 35, 52, 56) is skipped for
+ * the rest of the run, so one dead mirror costs one bounded try, not one per .deb. Image rolls 46240902473 and
+ * 46242423982 (2026-11-29): archive.ubuntu.com accepted connections and sent nothing, each of 13 .debs spent about
+ * 3 minutes on it (--retry 2 at a 60 s speed window) before the snapshot, and the 2.2 MB batch hit the 300 s cap
+ * three times. An HTTP error (curl 22, a version the mirror dropped) is about that file, so the mirror stays in use.
  */
 export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins: readonly string[], snapshotUri: string, dir: string): string {
   const log = "/tmp/apt-deb-fetch.log";
@@ -907,8 +913,12 @@ export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins:
     'fetch_deb() { f="$1"; sha="$2"; size="$3"; shift 3;',
     `if printf '%s  %s\\n' "$sha" "$f" | sha256sum -c --quiet - >/dev/null 2>&1; then kept=$((kept+1)); return 0; fi;`,
     'for u in "$@"; do rm -f "$f.part";',
-    `if curl -fsSL --retry 2 --connect-timeout 20 --speed-limit 4096 --speed-time 60 -o "$f.part" "$u" 2>>${log} && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
-    `mv -f "$f.part" "$f"; case "$u" in ${UBUNTU_ARCHIVE}*) archive=$((archive+1));; *) snapshot=$((snapshot+1));; esac; return 0; fi;`,
+    `case "$u" in ${UBUNTU_ARCHIVE}*) m=archive;; *) m=snapshot;; esac;`,
+    'case " $dead " in *" $m "*) continue;; esac;',
+    `curl -fsSL --retry 1 --connect-timeout 15 --speed-limit 4096 --speed-time 30 -o "$f.part" "$u" 2>>${log}; rc=$?;`,
+    `if [ "$rc" = 0 ] && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
+    `mv -f "$f.part" "$f"; if [ "$m" = archive ]; then archive=$((archive+1)); else snapshot=$((snapshot+1)); fi; return 0; fi;`,
+    `case "$rc" in 6|7|28|35|52|56) dead="$dead $m"; echo "apt-deb: $m mirror failed at the transport (curl $rc on $u); skipping it for this run" >>${log};; esac;`,
     `echo "apt-deb: $u did not serve the locked file" >>${log}; done; rm -f "$f.part"; return 1; }`,
   ].join(" ");
   const snapshot = snapshotUri.endsWith("/") ? snapshotUri : `${snapshotUri}/`;
@@ -917,7 +927,7 @@ export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins:
     const urls = [`${UBUNTU_ARCHIVE}${deb.path}`, `${snapshot}${deb.path}`].map(sq).join(" ");
     return `fetch_deb ${sq(aptDebFile(dir, deb))} ${deb.sha256} ${deb.size} ${urls} || { tail -20 ${log}; echo ${sq(`no mirror served ${pin} with its locked sha256`)}; exit 1; }`;
   });
-  return [`mkdir -p ${sq(dir)}`, "kept=0; archive=0; snapshot=0", fetchDeb, ...calls, `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot"`].join("; ");
+  return [`mkdir -p ${sq(dir)}`, "kept=0; archive=0; snapshot=0; dead=", fetchDeb, ...calls, `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot\${dead:+, skipped$dead}"`].join("; ");
 }
 
 /**
