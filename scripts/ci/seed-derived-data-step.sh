@@ -102,7 +102,14 @@ json_field() { python3 -c 'import json,sys; print(json.loads(sys.stdin.read().st
 scripts/ci/compile-app-host-test-product.sh canonical-resolve "$dd" "$workspace/.ci-source-packages" \
   || setup_failed "resolve Swift packages"
 
-adopt_json="$(timeout 480 python3 scripts/ci/seed_derived_data.py adopt "$CMUX_CI_CANONICAL_SRC" "$dd" "$prefix" "$head" || true)"
+# The runner route bounds adopt with timeout-minutes: 8. macOS ships no GNU
+# timeout (Homebrew's is gtimeout); without one adopt runs unbounded, under the
+# step's own --timeout, rather than failing into a cold build every time.
+adopt_bound=()
+for candidate in timeout gtimeout; do
+  if "$candidate" --version 2>/dev/null | grep GNU >/dev/null; then adopt_bound=("$candidate" 480); break; fi
+done
+adopt_json="$(${adopt_bound[@]+"${adopt_bound[@]}"} python3 scripts/ci/seed_derived_data.py adopt "$CMUX_CI_CANONICAL_SRC" "$dd" "$prefix" "$head" || true)"
 adopt_hit="$(printf '%s\n' "$adopt_json" | json_field hit)"
 python3 scripts/ci/seed_derived_data.py record "$CMUX_CI_CANONICAL_SRC" "$dd"
 
