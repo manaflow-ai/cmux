@@ -5,10 +5,13 @@
 # Why: docs/ci/cmux-next-workflow-notes/2026-11-25-generated-files-linux.md
 set -uo pipefail
 step="${1:?usage: generated-files-linux.sh fallback|preflight|parity|actions|base-pack|pr-pack|regenerate|verdict}"
-# The Linux exporters the judges and packs run off a Mac (each input still wins when a step sets it).
+# The Linux exporters the judges and packs run off a Mac (each input still wins when a step sets it). On a Mac
+# (the Mac fallback, and its fleet step generated-files-fleet.sh) the packs keep the Swift exporters.
 linux="$PWD/scripts/cmux-next"
-export CMUX_BASE_EXPORTS_REGENERATE_ACTIONS="${CMUX_BASE_EXPORTS_REGENERATE_ACTIONS:-$linux/regenerate-action-exports-linux.sh}"
-export CMUX_BASE_EXPORTS_REGENERATE_SETTINGS="${CMUX_BASE_EXPORTS_REGENERATE_SETTINGS:-$linux/regenerate-settings-exports-linux.sh}"
+if [[ "$(uname)" != Darwin ]]; then
+  export CMUX_BASE_EXPORTS_REGENERATE_ACTIONS="${CMUX_BASE_EXPORTS_REGENERATE_ACTIONS:-$linux/regenerate-action-exports-linux.sh}"
+  export CMUX_BASE_EXPORTS_REGENERATE_SETTINGS="${CMUX_BASE_EXPORTS_REGENERATE_SETTINGS:-$linux/regenerate-settings-exports-linux.sh}"
+fi
 
 case "$step" in
   # The Mac job's first step: why the fleet job gave no verdict, as a warning.
