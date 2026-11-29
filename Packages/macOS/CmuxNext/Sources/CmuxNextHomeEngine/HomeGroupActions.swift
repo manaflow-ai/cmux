@@ -58,7 +58,7 @@ public struct HomeGroupActions: Sendable {
     public func addable(to id: ConversationID) -> [HomeContact] {
         let row = store.rows.first { $0.id == id }
         let all = contacts()
-        let indices = HomeGroupActionsRules.addable(all, present: row?.summary.participants.map(\.id) ?? [],
+        let indices = HomeGroupActionsRules.addable(all.map(HomeGroupActionsRules.Contact.init), present: row?.summary.participants.map(\.id) ?? [],
                                                     peopleOnly: row?.kind == .chief)
         return indices.filter { all.indices.contains($0) }.map { all[$0] }
     }
@@ -76,7 +76,7 @@ public struct HomeGroupActions: Sendable {
     /// The contact `text` names: by id, else by name (any case), else a person or Chief of another
     /// conversation of mine with that name.
     public func contact(_ text: String) -> ParticipantID? {
-        HomeGroupActionsRules.contact(text, contacts: contacts(), participants: store.rows.flatMap(\.summary.participants),
+        HomeGroupActionsRules.contact(text, contacts: contacts().map(HomeGroupActionsRules.Contact.init), participants: store.rows.flatMap(\.summary.participants),
                                       me: store.me?.id)
     }
 

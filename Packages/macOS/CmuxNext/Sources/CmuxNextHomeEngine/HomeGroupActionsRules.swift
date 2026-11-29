@@ -26,7 +26,8 @@ nonisolated enum HomeGroupActionsRules {
         var name: String
         var source: String
 
-        init(_ contact: HomeContact) {
+        /// `HomeContact` is the main actor's, so its caller turns it into this one there.
+        @MainActor init(_ contact: HomeContact) {
             id = contact.id.rawValue
             name = contact.name
             switch contact.source {
@@ -78,8 +79,8 @@ nonisolated enum HomeGroupActionsRules {
     }
 
     /// The indices of `contacts` the user can add to a conversation whose members are `present`.
-    static func addable(_ contacts: [HomeContact], present: [ParticipantID], peopleOnly: Bool) -> [Int] {
-        let request = AddableRequest(contacts: contacts.map(Contact.init), present: present.map(\.rawValue), peopleOnly: peopleOnly)
+    static func addable(_ contacts: [Contact], present: [ParticipantID], peopleOnly: Bool) -> [Int] {
+        let request = AddableRequest(contacts: contacts, present: present.map(\.rawValue), peopleOnly: peopleOnly)
         do {
             return try HomeRules.call("inbox.group_actions_addable", request)
         } catch {
@@ -104,9 +105,9 @@ nonisolated enum HomeGroupActionsRules {
     }
 
     /// The contact `text` names, else an active person or Chief (not me) of `participants`.
-    static func contact(_ text: String, contacts: [HomeContact], participants: [Participant], me: ParticipantID?) -> ParticipantID? {
+    static func contact(_ text: String, contacts: [Contact], participants: [Participant], me: ParticipantID?) -> ParticipantID? {
         named("inbox.group_actions_contact",
-              NamedRequest(text: text, contacts: contacts.map(Contact.init), participants: participants, me: me?.rawValue))
+              NamedRequest(text: text, contacts: contacts, participants: participants, me: me?.rawValue))
     }
 
     private static func named(_ op: String, _ request: NamedRequest) -> ParticipantID? {
