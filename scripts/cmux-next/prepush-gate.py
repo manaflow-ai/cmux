@@ -347,6 +347,9 @@ SCANNERS = (
     ("No Swift closed history (the daemon owns it, plans/cmux-next/reopen-closed.md 9)",
      ["/bin/bash", "{s}/check-no-swift-closed-history.sh", "{root}"], (PKG + "/",)),
     ("Tests inject their notification center", ["/bin/bash", "{s}/check-test-notification-centers.sh", "{pkg}"], (PKG + "/",)),
+    # Leo 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+    ("Test arguments read no main-actor value", ["python3", "-I", "{s}/check-test-arguments-isolation.py", "--root", "{root}"],
+     (PKG + "/", "Packages/Shared/", "scripts/cmux-next/check-test-arguments-isolation.py")),
     ("String tables (21 languages)", ["/bin/bash", "{s}/check-l10n.sh", "{root}"], (PKG + "/",)),
     ("Module resource bundles", ["/bin/bash", "{s}/check-module-resources.sh", "{pkg}"], (PKG + "/",)),
     ("Capability texts never say update the app", ["python3", "-I", "{s}/check-capability-text.py", "--root", "{root}"], ("cmux-tui/",)),

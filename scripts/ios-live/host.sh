@@ -47,7 +47,10 @@ set -euo pipefail
 base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
 slot="${IOS_LIVE_SLOT:-}"
 person="${IOS_LIVE_PERSON:-}"
-slot_count="${IOS_LIVE_SLOTS_PER_HOST:-3}"
+# host.conf: what the last slot-take said about this host (its slot count, how many slots the warm keeper keeps
+# at the tip and how often), so the launchd supervisor, which has no client env, keeps the same numbers.
+host_conf() { sed -n "s/^$1=\([0-9]*\)\$/\1/p" "$base_root/host.conf" 2>/dev/null | tail -n 1 || true; }
+slot_count="${IOS_LIVE_SLOTS_PER_HOST:-$(host_conf slots)}"; slot_count="${slot_count:-3}"
 root="$base_root"
 repo_url="https://github.com/manaflow-ai/cmux.git"
 # A fleet Mac's full git mirror, which its build steps already borrow (scripts/ci/ios-sim-fetch-commit.sh).
@@ -98,11 +101,27 @@ json.dump(s, open(path + ".tmp", "w"), indent=1)
 import os; os.replace(path + ".tmp", path)' "$root/state.json" "$@"
 }
 
+# lease_log_py: a Python prelude for the lease code. log(event, slot, owner, **more) appends one JSON line to
+# ~/ios-live/leases.jsonl (append-only, one write per line under O_APPEND), so peak demand is measured from what
+# happened: take (a new holder), renew (a holder's take again), beat, release, and expired (a lapsed lease a new
+# take replaced, at its old until).
+lease_log_py='
+def log(event, slot, owner, ts=None, **more):
+    try:
+        rec = dict(ts=int(ts if ts is not None else time.time()), slot=slot, owner=owner, event=event, **more)
+        fd = os.open(os.path.join(LOG_BASE, "leases.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try: os.write(fd, (json.dumps(rec, sort_keys=True) + "\n").encode())
+        finally: os.close(fd)
+    except Exception: pass
+'
+
 # --- lease: one driver at a time --------------------------------------------------------------
 lease() {  # show | take OWNER [MIN] | beat OWNER [MIN] | release OWNER | holds OWNER
   python3 -I -c '
 import fcntl, json, os, sys, time
 d, sub, owner, minutes = sys.argv[1], sys.argv[2], sys.argv[3], min(int(sys.argv[4]), 120)
+LOG_BASE, SLOT = sys.argv[5], sys.argv[6]
+'"$lease_log_py"'
 lock = open(os.path.join(d, "lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
 path = os.path.join(d, "owner.json")
 try: cur = json.load(open(path))
@@ -120,14 +139,18 @@ if holder and holder != owner:
     sys.exit("ios-live: the lease is held by %s until %s" % (holder, until(cur)))
 if sub in ("take", "beat"):
     now = int(time.time())
-    cur = {"owner": owner, "since": cur.get("since", now) if holder == owner else now, "until": now + 60 * minutes}
-    json.dump(cur, open(path + ".tmp", "w")); os.replace(path + ".tmp", path); print(json.dumps(cur))
+    if not holder and cur.get("owner") and cur.get("owner") != owner:
+        log("expired", SLOT, cur["owner"], ts=cur.get("until"), since=cur.get("since"))
+    new = {"owner": owner, "since": cur.get("since", now) if holder == owner else now, "until": now + 60 * minutes}
+    json.dump(new, open(path + ".tmp", "w")); os.replace(path + ".tmp", path); print(json.dumps(new))
+    log(sub if holder == owner else "take", SLOT, owner, until=new["until"], since=new["since"])
 elif sub == "release":
     if os.path.exists(path): os.remove(path)
+    if holder: log("release", SLOT, owner, since=cur.get("since"))
     print("{}")
 else:
     sys.exit("ios-live: lease show|take|beat|release")
-' "$root/lease" "$1" "${2:-}" "${3:-20}"
+' "$root/lease" "$1" "${2:-}" "${3:-20}" "$base_root" "${slot:-${person:+person/$person}}"
 }
 
 # --- slots: take any free one, list them -----------------------------------------------------
@@ -135,6 +158,8 @@ slots_py() {  # take OWNER MIN | list: the per-slot leases, under each slot's ow
   python3 -I -c '
 import fcntl, json, os, sys, time
 base, n, sub, owner, minutes = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], min(int(sys.argv[5]), 120)
+LOG_BASE = base
+'"$lease_log_py"'
 only_built = len(sys.argv) > 6 and sys.argv[6] == "built"
 def read(i):
     d = os.path.join(base, "slots", str(i), "lease"); os.makedirs(d, exist_ok=True)
@@ -164,8 +189,13 @@ for pick in ("own", "built") if only_built else ("own", "built", "free"):
         lock, path, cur = read(i)
         if (cur.get("owner") == owner) if pick == "own" else not cur:
             now = int(time.time())
+            try: old = json.load(open(path))
+            except Exception: old = {}
+            if not cur and old.get("owner"):
+                log("expired", str(i), old["owner"], ts=old.get("until"), since=old.get("since"))
             new = {"owner": owner, "since": cur.get("since", now), "until": now + 60 * minutes}
             json.dump(new, open(path + ".tmp", "w")); os.replace(path + ".tmp", path)
+            log("renew" if cur else "take", str(i), owner, until=new["until"], since=new["since"], pick=pick)
             print(i); sys.exit(0)
         lock.close()
 sys.exit(3)
@@ -202,11 +232,11 @@ checkout() {
     fi
   fi
   if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
-    git -C "$src" fetch -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch -q origin "$branch" || true
+    git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.
     git -C "$src" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 \
       || [[ "$(git -C "$src" remote get-url origin)" == "$repo_url" ]] \
-      || git -C "$src" -c protocol.version=2 fetch -q --no-tags "$repo_url" "$ref" 2>/dev/null || true
+      || git -C "$src" -c protocol.version=2 fetch --no-recurse-submodules -q --no-tags "$repo_url" "$ref" 2>/dev/null || true
     sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}")" || die "no commit $ref on origin (push it, or use a feat-cmux-next ancestor)"
   fi
   git -C "$src" checkout -q --detach -f "$sha"
@@ -560,13 +590,17 @@ sys.exit(0 if json.load(open(sys.argv[1])).get("until", 0) > time.time() else 1)
 # rebuilt with `up` at nice 10, then `test build` warms its test DerivedData; the lease goes back when it ends.
 # One warm build per host at a time, and at most one start per IOS_LIVE_WARM_EVERY seconds (default 1800).
 warm_tick() {
-  local want="${IOS_LIVE_WARM_SLOTS:-1}" every="${IOS_LIVE_WARM_EVERY:-1800}" stamp="$base_root/logs/warm.stamp" n d tip base
+  local want="${IOS_LIVE_WARM_SLOTS:-$(host_conf warm_slots)}" every="${IOS_LIVE_WARM_EVERY:-$(host_conf warm_every)}" stamp="$base_root/logs/warm.stamp" n d tip base
+  want="${want:-1}"; every="${every:-1800}"
   [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 ]] || return 0
   # Only a host that serves slots (an agent took one here), never a person-only or test host.
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
   [[ -f "$stamp" ]] && (( $(date +%s) - $(stat -f %m "$stamp") < every )) && return 0
   lock_busy "$base_root/logs/warm.lock" && return 0
-  tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null || git ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1 || true)"
+  # The mirror's ref, else the remote's; a remote that does not answer is said, never read as no tip.
+  tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null)" \
+    || tip="$(set -o pipefail; git ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" \
+    || { echo "$(date -u +%FT%TZ) warm: could not read $branch from $repo_url; no warm build this tick" >&2; return 0; }
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 0
   for ((n = 1; n <= want && n <= slot_count; n++)); do
     d="$base_root/slots/$n"
@@ -591,8 +625,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 # checkout's host.sh (any call copies its own to bin/host.sh) never takes supervision away.
 plist_label=com.cmux.ios-live.supervise
 # Raise it with any change the running supervisor must pick up (slot-take installs a higher one; 1: warm keeper,
-# 2: Homebrew rustup for its FFI builds).
-supervisor_version=2
+# 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts).
+supervisor_version=3
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -675,6 +709,15 @@ case "$cmd" in
     running_v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$base_root/bin/supervise-host.sh" 2>/dev/null || true; } | head -n 1)"
     if [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && "$(uname -s)" == Darwin ]] && (( ${running_v:-0} < supervisor_version )); then
       (supervise_install) >&2 || true
+    fi
+    # The client's counts for this host, kept for the supervisor (host.conf). Written only when they change.
+    conf="slots=$slot_count"
+    [[ -z "${IOS_LIVE_WARM_SLOTS:-}" ]] || conf="$conf
+warm_slots=$IOS_LIVE_WARM_SLOTS"
+    [[ -z "${IOS_LIVE_WARM_EVERY:-}" ]] || conf="$conf
+warm_every=$IOS_LIVE_WARM_EVERY"
+    if [[ "$(cat "$base_root/host.conf" 2>/dev/null)" != "$conf" ]]; then
+      printf '%s\n' "$conf" >"$base_root/host.conf.tmp" && mv "$base_root/host.conf.tmp" "$base_root/host.conf"
     fi
     slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "${3:-}" ;;
   _warm-one)  # _warm-one N TIP: slot N rebuilt at TIP and its test tree warmed, under the ios-live-warm lease (warm_tick)
@@ -873,5 +916,24 @@ except Exception: s = {"state": "not up"}
 s.pop("restarts", None); print(json.dumps(s, indent=1))' "$root/state.json"
     if [[ -n "$person" ]]; then echo "drivers: $person, $person/* (no lease)"; else echo "lease: $(lease show)"; fi
     status_extra ;;
+  measure-start)  # measure-start [MAX_PHONES] [MAC_COPIES] [SAMPLE_S] [--keep]: start measure-slots.py in the background; prints ID
+    # How many warm phones this host holds by memory pressure (scripts/ios-live/measure-slots.py, at host.sh's own
+    # commit). It runs in its own simulator set, so no slot's device is touched; one reach call cannot last the run,
+    # so the client polls measure-status ID.
+    mdir="$(dirname "$self")"; mpy="$mdir/measure-slots.py"; sha="$(basename "$mdir")"
+    if [[ ! -s "$mpy" ]]; then
+      p="$sha:scripts/ios-live/measure-slots.py"
+      { git -C "$mirror" show "$p" 2>/dev/null || git -C "$base_root/src" show "$p" 2>/dev/null \
+          || git -C "$base_root/hostsh.git" fetch -q --depth 1 --filter=blob:none origin "$sha" 2>/dev/null \
+          && git -C "$base_root/hostsh.git" show "$p" 2>/dev/null; } >"$mpy.tmp" && [[ -s "$mpy.tmp" ]] && mv "$mpy.tmp" "$mpy" \
+        || { rm -f "$mpy.tmp"; die "no measure-slots.py at ${sha:0:12} (push it)"; }
+    fi
+    id="$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$base_root/logs"
+    nohup python3 -I "$mpy" "$base_root" "$base_root/logs/measure-$id.json" "${1:-12}" "${2:-2}" "${3:-60}" ${4:+"$4"} \
+      >"$base_root/logs/measure-$id.log" 2>&1 </dev/null &
+    echo "$id" ;;
+  measure-status)  # measure-status ID: the run's JSON so far ("state": running | done | failed), and its log's tail when failed
+    f="$base_root/logs/measure-${1:?measure-status ID}.json"
+    if [[ -s "$f" ]]; then cat "$f"; else echo '{"state": "starting"}'; tail -n 5 "${f%.json}.log" 2>/dev/null >&2 || true; fi ;;
   *) die "unknown command $cmd" ;;
 esac
