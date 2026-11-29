@@ -440,6 +440,8 @@ export type CloudPageVariant = VariantBase & {
   memberBudget?: { spent_usd: number; limit_usd: number };
   /** The plan's hours and spend limit (RFD 0081); set, the variant turns the default-off switch on. */
   pool?: import("../pages/cloud/pool").PoolStanding;
+  /** Turns the default-off spend-limit switch on without a pool (the usage allowance shows under This month). */
+  spendLimitSwitch?: boolean;
   /** The spend limit's setter is refused: the caller is not a team admin. */
   spendLimitForbidden?: boolean;
   /** The latest surge the list's last page reports (the surge card on Machines). */
