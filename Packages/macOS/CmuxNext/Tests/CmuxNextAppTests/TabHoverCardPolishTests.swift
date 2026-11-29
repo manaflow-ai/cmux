@@ -25,7 +25,7 @@ import Testing
         item.hover = TabHoverFacts(kind: .agentChat, activity: .idle, since: Date(), model: "O5")
         let card = TabHoverCardView()
         card.configure(.tab(item))
-        #expect(!card.statusRow.shownText.contains("\n"), card.statusRow.shownText)
+        #expect(!card.statusRow.shownText.contains("\n"), "one line: \(card.statusRow.shownText)")
     }
 
     @Test func aQuietTabDrawsNoBarSpecks() {
