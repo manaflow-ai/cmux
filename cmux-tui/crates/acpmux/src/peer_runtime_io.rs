@@ -1456,6 +1456,7 @@ impl Peer {
                                     session,
                                     kind: p.get("kind").and_then(Value::as_str).unwrap_or("").to_owned(),
                                     seq: p.get("seq").and_then(Value::as_u64).unwrap_or(0),
+                                    earlier: crate::peer_row_patch::earlier(&p),
                                 }
                             } else {
                                 PeerNotice::Notification { method: m, params: p, link: self.link_epoch() }

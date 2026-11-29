@@ -307,6 +307,12 @@ pub const CAPABILITIES: &[Capability] = &[
         id: crate::server::session_patch::CAPABILITY_V2,
         wire: &[method::INITIALIZE, method::MUX_SESSION_PATCH, method::MUX_SESSION_RESYNC],
     },
+    // `earlier` on a row notice: a chat's queued changes as one notice, each still announced
+    // (`server/held_rows.rs`).
+    Capability {
+        id: crate::server::session_patch::EARLIER_KINDS,
+        wire: &[method::MUX_SESSION_CHANGED, method::MUX_SESSION_PATCH],
+    },
     Capability {
         id: MACHINE_ROUTES,
         wire: &[method::MUX_MACHINE_ROUTES, method::MUX_MACHINE_ROUTE_PROBE],

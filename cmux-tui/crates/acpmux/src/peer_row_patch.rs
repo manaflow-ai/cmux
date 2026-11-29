@@ -173,6 +173,23 @@ impl HeldRows {
     }
 }
 
+/// A row notice's `earlier` (`server/session_patch.rs` `EARLIER_KINDS`): the chat's changes the
+/// peer sent with it, `[[kind, seq], ...]`, oldest first; at most [`MAX_EARLIER`] of them.
+pub(crate) fn earlier(p: &Value) -> Vec<(String, u64)> {
+    let Some(list) = p.get("earlier").and_then(Value::as_array) else { return Vec::new() };
+    list.iter()
+        .filter_map(|pair| {
+            let kind = pair.get(0)?.as_str()?;
+            Some((kind.to_owned(), pair.get(1).and_then(Value::as_u64).unwrap_or(0)))
+        })
+        .take(MAX_EARLIER)
+        .collect()
+}
+
+/// The most changes one notice's `earlier` carries: a turn opens with three held rows, and a
+/// peer never sends more than it held for one chat between two of its outputs.
+pub(crate) const MAX_EARLIER: usize = 64;
+
 #[cfg(test)]
 #[path = "peer_row_patch_tests.rs"]
 mod tests;

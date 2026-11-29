@@ -363,7 +363,9 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             conn.held_rows.hold(&ev.session_id, &rec.kind, rec.seq, ev.list_seq);
             return;
         }
-        let _held_row = held_rows::flush_sharing(hub, conn, Some(&ev));
+        // This chat's own held rows go with this row, as its `earlier`, to a link that reads it.
+        let held_rows::Flushed { row: _held_row, earlier } =
+            held_rows::flush_sharing(hub, conn, Some(&ev), attached);
         // Built once per record, by the first watcher that sends it, and shared by the others
         // (`HubEvent::row`): with many watchers, each built the whole row again.
         let full = attached || conn.watch_tools.load(Ordering::SeqCst);
@@ -394,24 +396,21 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             })
         });
         if let Some(summary) = summary {
-            let notice = json!({"sessionId": ev.session_id, "kind": kind, "recordKind": rec.kind, "seq": rec.seq, "listSeq": ev.list_seq});
+            let mut notice = json!({"sessionId": ev.session_id, "kind": kind, "recordKind": rec.kind, "seq": rec.seq, "listSeq": ev.list_seq});
+            held_rows::with_earlier(&mut notice, &earlier);
             if !session_patch::send_row(conn, &ev.session_id, full, &summary, notice) {
                 let row =
                     if attached { outbound::Row::None } else { outbound::Row::Latest(row_key()) };
-                conn.send_row(
-                    &Message::notification(
-                        method::MUX_SESSION_CHANGED,
-                        held_rows::row_notice(
-                            &ev.session_id,
-                            &summary,
-                            kind,
-                            &rec.kind,
-                            rec.seq,
-                            ev.list_seq,
-                        ),
-                    ),
-                    row,
+                let mut params = held_rows::row_notice(
+                    &ev.session_id,
+                    &summary,
+                    kind,
+                    &rec.kind,
+                    rec.seq,
+                    ev.list_seq,
                 );
+                held_rows::with_earlier(&mut params, &earlier);
+                conn.send_row(&Message::notification(method::MUX_SESSION_CHANGED, params), row);
             }
         }
         ask_pending();

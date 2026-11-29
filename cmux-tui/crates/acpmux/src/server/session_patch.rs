@@ -45,6 +45,12 @@ use std::sync::atomic::Ordering;
 pub const CAPABILITY: &str = "session-changed-delta-v1";
 /// Version 2: patches to a masked connection, and `_acpmux/session_resync`.
 pub const CAPABILITY_V2: &str = "session-changed-delta-v2";
+/// A row notice may carry `earlier: [[kind, seq], ...]`: the same chat's changes that were
+/// queued for the connection ahead of it, each announced by the reader with the row it carries,
+/// in that order (`held_rows.rs` sends them as one; `peer_runtime_io.rs` reads them into the
+/// hub's fold, `hub/peers/changes.rs`). Sent only to a connection that lists it in `features`
+/// (`client_features.rs`): any other hears each change as its own notice, as before.
+pub const EARLIER_KINDS: &str = "session-changed-earlier-v1";
 /// What a client that also reads version 2 sends as `sessionChangedDelta`.
 pub const VERSION: u64 = 2;
 
