@@ -560,7 +560,7 @@ export type TurnView = {
 /// ``turnView``, building on `previous`: the turns before the one holding the first row that
 /// differs from `previous.source` (by object) keep their drawn rows, so a long chat's snapshot
 /// shapes only its last turns.
-const NO_MESSAGE_BREAKS: readonly number[] = [];
+export const NO_MESSAGE_BREAKS: readonly number[] = [];
 const NO_PENDING: readonly AcpmuxRow[] = [];
 
 const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
@@ -1750,10 +1750,8 @@ const repliesOnly = (rows: readonly AcpmuxRow[]) =>
 /// situation? this edge case? cuz otherwise it's so weird"). A turn that failed or was stopped keeps
 /// its line: it says how it ended. An unknown time leaves the rows to decide.
 export const FOLD_MIN_ROWS = 3;
-// motion-allow: how long a turn ran before its work folds, not a motion
-export const FOLD_MIN_MS = 5_000;
-// motion-allow: the shortest turn that folds, not a motion
-export const FLOOR_MS = 1_000;
+export const FOLD_MIN_MS = 5_000; // motion-allow: how long a turn ran before its work folds, not a motion
+export const FLOOR_MS = 1_000; // motion-allow: the shortest turn that folds, not a motion
 
 /// The rows a fold would hide: each tool call, and each row another agent wrote
 /// (the turn's own prompt among them). Thinking counts by its time, not as a row.
@@ -1834,6 +1832,7 @@ const LIVE_SLOT: Partial<AcpmuxRow> = { below: true };
 function sentHeader(sent: AcpmuxRow, line: AcpmuxRow, expanded: Folds): AcpmuxRow[] {
   if (experimentArm(liveTurnClock) !== "top" || !headsOwnTurn(sent)) return [];
   line.untimed = true;
+  line.headed = true;
   const header: AcpmuxRow = { id: turnHeaderId(sent.id), version: 1, at: sent.at, kind: WORKED, turnPhase: "running" };
   // No turn yet, so no work under it to open.
   if (experimentArm(liveTurnWork) === "folded")
@@ -1906,16 +1905,21 @@ export function lateSteersLast(rows: AcpmuxRow[], live = false): AcpmuxRow[] {
     else if (row.kind === "subagentStarted" && row.inBackground === undefined) lastCall = Math.max(lastCall, row.at);
   }
   if (late < 0) return rows;
+  const answerIndex = answerAt(rows.slice(0, end));
   // The agent's text just over the first late steer moves with the answer: the reply it was writing
-  // when the steer came (acpmux cuts it there into two rows, one each side of the steer).
+  // when the steer came, held open in its row over the steer while the agent had not read it. Once
+  // the agent read the steer its next words start a row under it (direct.ts `steer_read`), so an
+  // answer already under the steer leaves the words over it in place: those were written before the
+  // read (Leo, 2026-11-17: "the message you sent after my steer... shot up. instead of landing after
+  // my steer prompt"; carriedSteerOrder.test.ts).
   let from = late;
   // ends: from walks back to the first row or the preceding change of author
-  while (from > 0 && isOwnText(rows[from - 1]!)) from -= 1;
+  if (answerIndex < late) while (from > 0 && isOwnText(rows[from - 1]!)) from -= 1;
   const region = rows.slice(from, end);
   const steers = region.filter(isLateSteer);
   const said = region.filter(isOwnText);
   // Nothing to move without an answer among what moves, or where it already reads in this order.
-  const answer = rows[answerAt(rows.slice(0, end))];
+  const answer = rows[answerIndex];
   if (!answer || !said.includes(answer)) return rows;
   const work = region.filter((row) => !isLateSteer(row) && !isOwnText(row));
   const reordered = [...work, ...steers, ...said];
@@ -2804,10 +2808,11 @@ function shapeTurn(
     const outside = (rows: readonly AcpmuxRow[]) =>
       rows.flatMap((row) =>
         out(row)
-          ? // A start line beside the closed fold, whose done lines that fold hides, says they finished
-            // once every one did: "started working" stood under "Worked for 9s" after the subagent had
-            // ended (Leo, 2026-11-25: "dot on left weird").
-            !open && !unlabeled && row.kind === SUBAGENT_STARTED && row.startedAllEnded
+          ? // A start line beside the fold says they finished once every one did: "started working"
+            // stood under "Worked for 9s" after the subagent had ended (Leo, 2026-11-25: "dot on left
+            // weird"). Open or closed alike: opening the fold changed its words to "started working"
+            // and its faces' spacing, and closing it changed them back (Lucas, 2026-11-28).
+            !unlabeled && row.kind === SUBAGENT_STARTED && row.startedAllEnded
             ? [{ ...row, startedEndedLine: true as const, version: row.version * 2 + 1 }]
             : [row]
           : dialogue
@@ -3943,7 +3948,7 @@ function shapeLiveRows(
   // prompt, where "Worked for" lands when the turn ends (liveTurnClock.experiment.ts); the line at
   // the bottom says only what the agent does now, "Thinking", with no clock.
   const line = shaped.at(-1);
-  if (line?.kind === THINKING) line.untimed = true;
+  if (line?.kind === THINKING) Object.assign(line, { untimed: true, headed: true });
   // The turn's header, in its running phase: the row its end draws "Worked for" in (one id, kind and
   // element from the turn's start to its end; only its phase and words change). Once the answer
   // came, its clock holds where the answer landed; the ended line reads that or more (calls that ran
