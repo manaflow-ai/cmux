@@ -5,6 +5,8 @@
 //!
 //! Ops: `hover.NAME` (see [`call`]). Pinned by `tests/hover.rs`.
 
+pub mod group;
+
 use crate::ops::{OpError, OpResult, parse, reply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -679,6 +681,45 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             }
             reply(&monitored_event(e))
         }
+        "groupSummary" => {
+            let r = parse::<GroupSummaryRequest>(request)?;
+            reply(&group::summary(&r.title, r.kind, &r.members, &r.options, r.now))
+        }
+        "groupActivity" => {
+            reply(&group::Activity::from(parse::<GroupActivityRequest>(request)?.state))
+        }
+        "groupAge" => {
+            let r = parse::<GroupAgeRequest>(request)?;
+            reply(&group::age(r.since, r.now))
+        }
+        "groupOptions" => reply(&json!({
+            "options": group::Options::default(),
+            "maxMembersRange": group::MAX_MEMBERS_RANGE,
+            "maxListed": group::MAX_LISTED,
+        })),
         _ => Err(OpError::Unknown),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupSummaryRequest {
+    title: String,
+    kind: group::Kind,
+    #[serde(default)]
+    members: Vec<group::Member>,
+    #[serde(default)]
+    options: group::Options,
+    now: f64,
+}
+
+#[derive(Deserialize)]
+struct GroupActivityRequest {
+    state: group::IndicatorState,
+}
+
+#[derive(Deserialize)]
+struct GroupAgeRequest {
+    since: f64,
+    now: f64,
 }

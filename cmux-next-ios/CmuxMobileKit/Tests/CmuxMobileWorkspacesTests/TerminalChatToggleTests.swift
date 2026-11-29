@@ -67,7 +67,7 @@ struct TerminalChatToggleTests {
             #expect(!source.pairFaces(tab, in: workspace).offered)
             #expect(source.terminalChatItems(tab, in: workspace).isEmpty)
             #expect(!source.showsChatFace(tab, in: workspace))
-            #expect(source.kitTab(tab, in: workspace).barButton == nil)
+            #expect(source.terminalChatTitleAction(tab, in: workspace) == nil)
         }
         source.openTerminalChatIfNeeded("s1")
         source.swapTerminalChat("s1", to: .chat)
@@ -115,20 +115,18 @@ struct TerminalChatToggleTests {
                                                     Self.terminal("s2", agent: nil, session: nil)])
         let workspace = try #require(source.workspace)
         let tab = try #require(source.workspaceTab("s1"))
-        let onTerminal = try #require(source.kitTab(tab, in: workspace).barButton)
-        #expect(onTerminal.accessibilityLabel == "Show Chat" && onTerminal.systemImage == "bubble.left")
-        source.performBarButton("s1")
+        let onTerminal = try #require(source.terminalChatTitleAction(tab, in: workspace))
+        #expect(onTerminal.title == "Show Chat" && onTerminal.systemImage == "bubble.left")
+        onTerminal.action()
         #expect(source.showsChatFace(tab, in: workspace))
-        let onChat = try #require(source.kitTab(tab, in: workspace).barButton)
-        #expect(onChat.accessibilityLabel == "Show Terminal" && onChat.systemImage == "terminal")
-        source.performBarButton("s1")
+        let onChat = try #require(source.terminalChatTitleAction(tab, in: workspace))
+        #expect(onChat.title == "Show Terminal" && onChat.systemImage == "terminal")
+        onChat.action()
         #expect(!source.showsChatFace(tab, in: workspace))
         #expect(source.terminalChatItems(tab, in: workspace).map(\.title) == ["Show Chat"])
-        // A plain terminal is no pair: its pill keeps the empty slot, and a tap does nothing.
+        // A plain terminal is no pair: its slot keeps Fit to Phone.
         let plain = try #require(source.workspaceTab("s2"))
-        #expect(source.kitTab(plain, in: workspace).barButton == nil)
-        source.performBarButton("s2")
-        #expect(!source.showsChatFace(plain, in: workspace))
+        #expect(source.terminalChatTitleAction(plain, in: workspace) == nil)
     }
 
     /// A terminal that records the prompts typed into it, or refuses them (not attached).

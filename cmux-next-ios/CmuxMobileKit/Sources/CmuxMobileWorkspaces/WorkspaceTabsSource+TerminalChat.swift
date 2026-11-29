@@ -246,15 +246,17 @@ extension WorkspaceTabsSource {
     /// top ... somewhere in the vicinity kind of makes sense ... I don't know if you want it
     /// shown all the time"). It is part of the bar, where the page's other controls are, not a
     /// capsule over the page (#43111's, removed by #44819), and it folds away with the bar
-    /// while the page scrolls. Picked from `TerminalChatPlacementGallery`. The page menu's row
+    /// while the page scrolls (TabsKit's title action slot, Fit to Phone's off a pair). Picked from `TerminalChatPlacementGallery`. The page menu's row
     /// stays. Nil off a pair, and while the toggle setting is off (the default).
-    func terminalChatBarButton(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitBarButton? {
+    func terminalChatTitleAction(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitMenuItem? {
         guard tab.kind == .terminal || tab.kind == .agent else { return nil }
         let faces = pairFaces(tab, in: workspace)
         guard faces.offered else { return nil }
         let other: TabFace = face(of: tab, faces: faces) == .chat ? .terminal : .chat
-        return TabsKitBarButton(id: "toggleTerminalChat", systemImage: Self.faceGlyph(other),
-                                accessibilityLabel: other == .chat ? "Show Chat" : "Show Terminal")
+        return TabsKitMenuItem(id: "toggleTerminalChat", title: other == .chat ? "Show Chat" : "Show Terminal",
+                               systemImage: Self.faceGlyph(other)) { [weak self] in
+            self?.swapToOtherFace(tab.id)
+        }
     }
 
     /// The glyph of a face (the menu row's and the pill's).

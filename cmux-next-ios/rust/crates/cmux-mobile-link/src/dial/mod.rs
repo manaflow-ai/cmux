@@ -176,6 +176,15 @@ pub struct DialOptions {
     /// join ends unused). On by default; off dials as a build before it did (the phone
     /// joins as its tunnel starts on the Mac's answer).
     pub relay_join_early: bool,
+    /// Keep cmux's relay joined as the warm second path while a direct path
+    /// carries the session and nothing else could take over (no TURN
+    /// allocation, no hop leg): RFD 0229 Next 4. The leave rule otherwise
+    /// lets it go after [`Self::relay_leave_after`], and a direct path that
+    /// then dies waits out a fresh join. While it is held the selector keeps
+    /// it probed, and keystrokes and screen frames are copied onto it (RFD
+    /// 0229 Next 2), so whichever path is faster delivers them. Off unless
+    /// `CMUX_LINK_WARM_RELAY=on` until a real-phone test; both sides read it.
+    pub warm_relay: bool,
     /// Where a WireGuard dial records each path's failure, for the error it
     /// returns when none works ([`DialError::Blocked`]). Shared by clones.
     pub diagnosis: diagnosis::Diagnosis,
@@ -210,6 +219,11 @@ pub struct DialOptions {
     /// STUN and TURN gather, as before the offer went out first. Off.
     #[doc(hidden)]
     pub init_after_gather: bool,
+    /// Measurement only: in relay first, an answer that comes before the
+    /// phone's gather ended waits for it before the tunnel starts, as before
+    /// the tunnel went first. Off.
+    #[doc(hidden)]
+    pub tunnel_after_gather: bool,
     /// Test support: called with each plain UDP datagram's length as
     /// WireGuard hands it to the OS (the bytes a radio sends).
     #[doc(hidden)]
@@ -350,6 +364,7 @@ impl Default for DialOptions {
             force_relay: false,
             relay_first: true,
             relay_join_early: true,
+            warm_relay: std::env::var("CMUX_LINK_WARM_RELAY").is_ok_and(|value| value == "on"),
             diagnosis: diagnosis::Diagnosis::default(),
             relay_leave_after: None,
             include_loopback: false,
@@ -364,6 +379,7 @@ impl Default for DialOptions {
             refuse_udp_to: None,
             drop_udp_to: None,
             init_after_gather: false,
+            tunnel_after_gather: false,
             on_udp_sent: None,
             restrict_inbound_udp: false,
             impair_inbound: None,

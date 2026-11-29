@@ -542,6 +542,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
         beginTab(Self.option(.agent(start)))
     }
 
+    public func titleAction(for kitTab: TabsKitTab) -> TabsKitMenuItem? {
+        // On half of a Claude Code or Codex pair, with the toggle setting on (default off), the
+        // slot shows the other face (`terminalChatTitleAction`); Fit to Phone stays in the page menu.
+        guard let workspace, let tab = workspaceTab(kitTab.id) else { return nil }
+        if let toggle = terminalChatTitleAction(tab, in: workspace) { return toggle }
+        guard tab.kind == .terminal,
+              !showsChatFace(tab, in: workspace),
+              let action = terminal.titleAction(for: tab, in: workspace) else { return nil }
+        return TabsKitMenuItem(id: "terminal.fitToPhone", title: action.title, systemImage: action.systemImage,
+                               isEnabled: action.isEnabled, isSelected: action.isSelected, action: action.perform)
+    }
+
     func kitTab(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
         switch tab.kind {
         case .agent:
@@ -553,13 +565,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 address: .title(session, subtitle: "\(tab.title) · \(workspace.title)"),
                 // Back leaves the workspace: the tab has no history of its own.
                 navigation: TabsKitNavigationState(canGoBack: true),
-                features: [.history, .pageMenu],
-                barButton: terminalChatBarButton(tab, in: workspace)
+                features: [.history, .pageMenu]
             )
         case .terminal:
             let directory = tab.subtitle ?? workspace.directory
-            // "Can't connect" or "Mac offline" replaces the directory in the pill only after the quiet bound (P5);
-            // a reattach still under way says nothing (Leo, 2026-11-24).
+            // "Reattaching…" replaces the directory in the pill only after a slow reattach (P5).
             let status = terminal.statusSubtitle(for: tab)
             return TabsKitTab(
                 id: tab.id, kind: .terminal, title: tab.title, subtitle: directory,
@@ -567,8 +577,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 address: .title(tab.title, subtitle: status ?? directory, monospaced: status == nil),
                 navigation: TabsKitNavigationState(canGoBack: true),
                 features: [.history, .pageMenu],
-                statusBarStyle: .lightContent,
-                barButton: terminalChatBarButton(tab, in: workspace)
+                statusBarStyle: .lightContent
             )
         case .browser:
             let model: (any BrowserTabState)? = native.model(tab: tab.id, macID: workspace.macID)
@@ -1856,10 +1865,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser { browser(tab).reloadOrStop() }
     }
 
-    /// The pill's trailing Show Chat / Show Terminal (`terminalChatBarButton`).
-    public func performBarButton(_ id: TabsKitTab.ID) {
-        swapToOtherFace(id)
-    }
 
     public func navigate(_ id: TabsKitTab.ID, to text: String) {
         guard let tab = workspaceTab(id), tab.kind == .browser else { return }

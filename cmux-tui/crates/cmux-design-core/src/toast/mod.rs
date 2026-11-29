@@ -6,11 +6,14 @@
 pub mod center;
 pub mod copy;
 pub mod model;
+pub mod route;
 pub mod stores;
+pub mod undo_step;
 
 pub use center::*;
 pub use copy::*;
 pub use model::*;
+pub use route::*;
 pub use stores::*;
 
 use crate::ops::{OpError, OpResult, parse, reply};
@@ -188,6 +191,10 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             reply(&r.row.spacing(r.has_secondary, r.has_action, r.has_never_show))
         }
         "normalize" => reply(&parse::<ToastRequest>(request)?.toast.normalized()),
+        "route" => {
+            let route = parse::<RouteRequest>(request)?.route();
+            reply(&json!({"shows": route.shows(), "route": route, "why": route.why()}))
+        }
         "offersNeverShow" => reply(&parse::<ToastRequest>(request)?.toast.offers_never_show()),
         "shownDuration" => {
             let r = parse::<ShownDurationRequest>(request)?;
@@ -287,6 +294,28 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             let mut r = parse::<CenterRequest>(request)?;
             let effects = r.center.handle(r.event);
             reply(&json!({"center": r.center, "effects": effects}))
+        }
+        "undoStep" => {
+            let (state, effects) = crate::app::run_events(
+                request,
+                undo_step::Undos::default,
+                undo_step::Undos::apply,
+            )?;
+            let stacks: std::collections::BTreeMap<&str, Value> = state
+                .stacks
+                .iter()
+                .map(|(name, s)| {
+                    (
+                        name.as_str(),
+                        json!({
+                            "canUndo": !s.undo.is_empty(),
+                            "canRedo": !s.redo.is_empty(),
+                            "undoActionName": s.undo_action_name(),
+                        }),
+                    )
+                })
+                .collect();
+            reply(&json!({"state": state, "effects": effects, "stacks": stacks}))
         }
         _ => Err(OpError::Unknown),
     }

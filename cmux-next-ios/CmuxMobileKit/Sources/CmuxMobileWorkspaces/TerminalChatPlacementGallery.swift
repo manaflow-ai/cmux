@@ -6,7 +6,7 @@ import SwiftUI
 /// in the vicinity kind of makes sense ... I don't know if you want it shown all the time").
 /// `-cmux-mobile-recovery-gallery terminalchatplacement` draws each variant over a terminal page,
 /// with the bar expanded and collapsed (scrolled):
-/// - A (picked, `terminalChatBarButton`): the other face's glyph in the pill's trailing slot,
+/// - A (picked, `terminalChatTitleAction`): the other face's glyph in the pill's trailing slot,
 ///   where a web page has Reload. Part of the bar, so it folds away with it on scroll.
 /// - B: the page menu's row only (what shipped after #44819): nothing on screen, two taps.
 /// - C: #43111's floating glass capsule under the bar, both faces, always shown (the one Leo

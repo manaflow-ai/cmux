@@ -120,8 +120,7 @@ struct TabsToolbar: View {
     var onBack: () -> Void
     var onForward: () -> Void
     var onReload: () -> Void
-    /// The trailing button of a `.title` tab (`TabsKitTab.barButton`).
-    var onBarButton: () -> Void = {}
+    var titleAction: TabsKitMenuItem? = nil
     var onMenu: () -> Void
     var onTabs: () -> Void
     var onBeginEditing: () -> Void
@@ -164,8 +163,6 @@ struct TabsToolbar: View {
     private var showsMenuGlyph: Bool { features.contains(.pageMenu) && !isPlaceholder && titleOnly == nil }
     private var showsReload: Bool { features.contains(.reload) && !isPlaceholder && titleOnly == nil }
     private var loading: Bool { tab?.navigation.isLoading == true }
-    /// A `.title` tab's own trailing button: the slot reload holds on a web page.
-    private var barButton: TabsKitBarButton? { titleOnly == nil ? nil : tab?.barButton }
 
     var body: some View {
         let m = theme.metrics
@@ -337,6 +334,24 @@ struct TabsToolbar: View {
 
             if let t = titleOnly {
                 titleLabel(t, r)
+                if let action = titleAction {
+                    Button(action: unlessSwiped(action.action)) {
+                        Image(systemName: action.systemImage)
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(theme.colors.label)
+                            .frame(width: 44, height: m.control)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(GlassContentButtonStyle())
+                    .disabled(!action.isEnabled)
+                    .opacity(collapsed ? 0 : 1)
+                    .allowsHitTesting(!collapsed && !chrome.editing)
+                    .accessibilityHidden(collapsed || chrome.editing)
+                    .accessibilityLabel(action.title)
+                    .accessibilityAddTraits(action.isSelected ? .isSelected : [])
+                    .accessibilityIdentifier(action.id)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             } else if !chrome.editing {
                 label(r)
             } else {
@@ -357,7 +372,9 @@ struct TabsToolbar: View {
                 }
             }
 
-            // Trailing reload / stop.
+            // Trailing reload / stop. Left out under a title action: hidden,
+            // it still sat over that action's slot and took its hit point.
+            if titleOnly == nil || titleAction == nil {
             Button(action: unlessSwiped(onReload)) {
                 ZStack {
                     if loading {
@@ -380,25 +397,6 @@ struct TabsToolbar: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             // retry-prompt-ok: the browser's own Reload control, used on purpose
             .accessibilityLabel(loading ? "Stop" : "Reload")
-
-            // Trailing: a title tab's own button (Show Chat / Show Terminal). It lives and folds
-            // with the bar, so a collapsed bar leaves nothing over the page.
-            if let barButton {
-                Button(action: unlessSwiped(onBarButton)) {
-                    Image(systemName: barButton.systemImage)
-                        .font(.system(size: 17, weight: .medium))
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 44, height: m.control)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(theme.colors.label)
-                .opacity(glyphOpacity)
-                .allowsHitTesting(!collapsed && !chrome.editing)
-                .accessibilityHidden(collapsed || chrome.editing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .accessibilityLabel(barButton.accessibilityLabel)
-                .accessibilityIdentifier("tabsKit.barButton.\(barButton.id)")
             }
         }
         .frame(width: r.width, height: r.height)
