@@ -25,7 +25,9 @@ echo "target=$target"
 # shellcheck disable=SC2046 # the features script prints whole cargo flags
 cargo build --release --target "$target" -p acpmux-standalone --bin acpmux-standalone \
   $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$target" acpmux-standalone)
-bin=target/$target/release/acpmux-standalone
+# A fleet worker sets its own target dir (CARGO_TARGET_DIR or config), so ask cargo where it is.
+tdir=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+bin=$tdir/$target/release/acpmux-standalone
 "$bin" --version
 xz -T0 -3 -c "$bin" > "$out/acpmux-symbolized-$target.xz"
 echo "target=$target commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)" > "$out/acpmux-symbolized.txt"
