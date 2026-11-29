@@ -16,6 +16,8 @@ pub enum HereDeviceKind {
     Vm,
     Phone,
     Web,
+    /// Also any kind a newer client sends that this daemon doesn't know.
+    #[serde(other)]
     Other,
 }
 
@@ -205,3 +207,7 @@ pub struct HereSyncPeer {
     /// Local edit sequences not covered by the peer's last acknowledgement; not a chunk count.
     pub unacknowledged_edits: u64,
 }
+
+#[cfg(test)]
+#[path = "here_tolerant_tests.rs"]
+mod tolerant_tests;
