@@ -46,9 +46,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-pub(crate) mod reserve;
 use crate::rpc::RpcError;
-use reserve::{RESERVE_BYTES, make_reserve, reserve_path};
 
 /// How long a delivered or failed message stays readable by `send --status`.
 pub const KEEP_SETTLED_MS: u64 = 24 * 60 * 60 * 1000;
@@ -512,10 +510,6 @@ struct Disk {
     snapshot_retry_at: u64,
     /// When the counters were last written (`outbox_stats.rs`): 0 writes them with the next save.
     stats_written_at: u64,
-    /// The outbox's own reserve file is on disk ([`reserve_path`]).
-    reserve_held: bool,
-    /// When the reserve was last tried to be written again.
-    reserve_tried_at: u64,
 }
 
 impl OutboxState {
@@ -550,9 +544,6 @@ impl OutboxState {
             disk.snapshot_next = saved.journal_bytes > 0;
             disk.torn = saved.torn;
             disk.snapshot_retry_at = 0;
-            disk.reserve_held = crate::home_fs::symlink_metadata(reserve_path(path))
-                .is_ok_and(|m| m.len() >= RESERVE_BYTES)
-                || make_reserve(path);
         }
         let mut book = self.book();
         book.pending_targets = None;
@@ -654,7 +645,7 @@ impl OutboxState {
     /// (not kept means not sent), and a later write never puts it on disk.
     pub fn add(&self, delivery: Delivery) -> anyhow::Result<Delivery> {
         let (delivery, change, added) = self.add_scoped(delivery, false);
-        self.save_or_take_out(change, added.then_some(delivery.id.as_str()))?;
+        self.save_or_take_out(change, added.then_some(delivery.id.as_str()), true)?;
         if added {
             self.book().stats.note_queued();
         }
@@ -672,7 +663,7 @@ impl OutboxState {
     /// write fails: no later retry can recreate its intent after a restart.
     pub fn remember_forward(&self, delivery: Delivery) -> anyhow::Result<Delivery> {
         let (delivery, change, _) = self.add_scoped(delivery, true);
-        self.save_checked(change)?;
+        self.save_or_take_out(change, None, true)?;
         self.changed.notify_waiters();
         Ok(delivery)
     }
@@ -993,14 +984,19 @@ impl OutboxState {
     }
 
     fn save_checked(&self, change: u64) -> anyhow::Result<()> {
-        self.save_or_take_out(change, None)
+        self.save_or_take_out(change, None, false)
     }
 
     /// [`Self::save_checked`], and when the write fails, delivery `added` is taken out of the
     /// book before the next write can start: no later write puts on disk what its sender was
     /// told is not kept. Every add that shared the failed write fails too, as `saved` did not
     /// advance; each tries the write again itself.
-    fn save_or_take_out(&self, change: u64, added: Option<&str>) -> anyhow::Result<()> {
+    fn save_or_take_out(
+        &self,
+        change: u64,
+        added: Option<&str>,
+        hold_when_full: bool,
+    ) -> anyhow::Result<()> {
         let Some(path) = self.path.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
             return Ok(());
         };
@@ -1048,8 +1044,6 @@ impl OutboxState {
         // readable after the snapshot they follow. The write and its sync run off the runtime's
         // workers (RFD 0124 R6): a stalled or full disk holds the callers that wait for this
         // change's durability, never a worker that serves other requests.
-        let held = disk.reserve_held;
-        let mut reserve_given = false;
         let mut write = |lines: &[u8]| -> anyhow::Result<()> {
             #[cfg(test)]
             if let Some((started, go_on)) =
@@ -1146,31 +1140,23 @@ impl OutboxState {
             }
             Ok(())
         };
-        let mut written = crate::qos::off_worker(|| write(&lines));
-        // A full disk: the reserve goes back and the write is tried once more, so the send that
-        // met the end of the room is not the one that fails (the next ones would have written
-        // into what the store's own reserve gave up). A journal append that failed left a torn
-        // line, which the retry's leading newline ends.
-        let full = written.as_ref().err().filter(|e| crate::recovery::is_out_of_space(e));
-        if let Some(e) = full
-            && held
-            && crate::home_fs::remove_file(reserve_path(&path)).is_ok()
-        {
-            tracing::warn!("outbox: the disk is full ({e:#}): writing again from its reserve");
-            let mut again = b"\n".to_vec();
-            again.extend_from_slice(&lines);
-            written = crate::qos::off_worker(|| write(&again));
-            reserve_given = true;
-        }
+        let written = crate::qos::off_worker(|| write(&lines));
         drop(write);
-        if reserve_given {
-            disk.reserve_held = false;
-        }
         // Failed writes never advance saved. A retry of the same in-memory intent
         // must try the write again before it can report success.
         if let Err(e) = written {
             let mut book = self.book();
             book.dirty.extend(dirty);
+            // A full disk does not stop a send (RFD 0124 R6): the delivery stays in the book,
+            // marked dirty, and every later save writes it once there is room (`saved` did not
+            // advance). Only a crash while the disk is still full loses it; the sender is told
+            // it is queued, as it is.
+            if hold_when_full && crate::recovery::is_out_of_space(&e) {
+                tracing::warn!(
+                    "outbox: the disk is full ({e:#}): holding in memory until it writes"
+                );
+                return Ok(());
+            }
             if let Some(id) = added {
                 book.deliveries.remove(id);
                 book.pending_targets = None;
@@ -1178,12 +1164,6 @@ impl OutboxState {
             return Err(e);
         }
         disk.saved = newest;
-        // The reserve given back is written again once the disk has room for it (checked at most
-        // once a second).
-        if !disk.reserve_held && now.saturating_sub(disk.reserve_tried_at) >= 1_000 {
-            disk.reserve_tried_at = now;
-            disk.reserve_held = make_reserve(&path);
-        }
         // The counters ride on a save the outbox makes anyway, at most every
         // `SAVE_EVERY_MS`, unsynced: a lost write only loses counts, never a delivery.
         if let Some(stats) = stats {
