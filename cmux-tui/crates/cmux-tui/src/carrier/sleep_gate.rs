@@ -14,10 +14,11 @@
 //!   says the machine is up.
 //! - A read that fails counts as up: the session probes as it did without
 //!   the gate.
-//! - With `CMUX_CARRIER_PAUSING_GATE=1` (off by default) a session reads the
+//! - With the pausing gate (on by default; `CMUX_CARRIER_PAUSING_GATE=0`
+//!   turns it off) a session reads the
 //!   machine before every probe and redial, not only once idle, and a read
 //!   that fails after one that said `paused` or `pausing` counts as asleep.
-//!   Without it, a machine paused within [`LOOK`] of the last send got a probe
+//!   Without the gate, a machine paused within [`LOOK`] of the last send got a probe
 //!   before the first read, and a failed read during a pause probed it. Either
 //!   probe woke it, and the platform re-paused it
 //!   (`cloud.machine.person_pause_rewoken`, staging stuck-pausing runs).
@@ -48,13 +49,13 @@ fn look_from(raw: Option<&str>) -> Duration {
 }
 
 /// Whether `CMUX_CARRIER_PAUSING_GATE` turns the pausing gate on (see the
-/// module docs): `1` or `true`; anything else, or unset, leaves it off.
+/// module docs). On unless set to `0` or `false`.
 pub(super) fn pausing_gate() -> bool {
     pausing_gate_from(std::env::var("CMUX_CARRIER_PAUSING_GATE").ok().as_deref())
 }
 
 fn pausing_gate_from(raw: Option<&str>) -> bool {
-    matches!(raw.map(str::trim), Some("1" | "true"))
+    !matches!(raw.map(str::trim), Some("0" | "false"))
 }
 
 /// The machine's state as the platform reads it, for one session.
