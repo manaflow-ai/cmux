@@ -127,6 +127,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "ci" / "steps.toml"
+# One file per step beside the table (RFD 0212, conflict-free by construction): `ci/steps.d/NAME.toml` holds the one
+# table `[step.NAME]`, and `load` merges them into the table's steps. Two pull requests that each add a step add two
+# files and never conflict; tests/test_ci_step_table.py refuses a new step in ci/steps.toml itself.
+ENTRIES = "steps.d"
+ENTRY_NAME = re.compile(r"[A-Za-z0-9_-]+")
 MAX_JOBS = 8
 SETUP_TIMEOUT = 600
 # Each `[tools]` command, all started together after the setup: a download and a checksum, not a build.
@@ -330,8 +335,51 @@ def parse(doc: dict) -> Table:
     return Table(jobs=dict(jobs), steps=steps, setup=dict(setup), tools=dict(tools))
 
 
+def merge_entries(doc: dict, entries: Mapping[str, str]) -> dict:
+    """The table's document with each `steps.d/NAME.toml` text (ENTRIES) merged in as its step NAME."""
+    steps = dict(doc.get("step") or {})
+    for name, text in sorted(entries.items()):
+        where = f"ci/{ENTRIES}/{name}.toml"
+        if not ENTRY_NAME.fullmatch(name):
+            raise TableError(f"{where}: a step file is named NAME.toml, NAME of letters, digits, `-` and `_`")
+        try:
+            raw = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as error:
+            raise TableError(f"{where}: {error}") from error
+        if set(raw) != {"step"} or not isinstance(raw["step"], dict) or set(raw["step"]) != {name}:
+            raise TableError(f"{where}: holds the one table [step.{name}] and nothing else")
+        if name in steps:
+            raise TableError(f"step {name}: in both ci/steps.toml and {where}")
+        steps[name] = raw["step"][name]
+    return {**doc, "step": steps}
+
+
+def entry_texts(path: Path = TABLE) -> dict[str, str]:
+    """NAME -> text of each step file beside the table at PATH (none when it has no ENTRIES directory)."""
+    entries = path.parent / ENTRIES
+    if not entries.is_dir():
+        return {}
+    return {f.stem: f.read_text(encoding="utf-8") for f in sorted(entries.glob("*.toml"))}
+
+
+def raw_steps(path: Path = TABLE) -> dict:
+    """Every step's TOML table, the table's and its step files' (`tomllib.loads(...)["step"]`, merged)."""
+    return merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path))["step"]
+
+
+def table_texts(path: Path = TABLE) -> list[str]:
+    """The table's text and each step file's: what a reader that greps the step table for a command reads."""
+    return [path.read_text(encoding="utf-8"), *entry_texts(path).values()]
+
+
 def load(path: Path = TABLE) -> Table:
-    return parse(tomllib.loads(path.read_text(encoding="utf-8")))
+    return parse(merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path)))
+
+
+def step_file(path: str) -> str | None:
+    """The step a `ci/steps.d/NAME.toml` path defines, else None."""
+    match = re.fullmatch(rf"ci/{re.escape(ENTRIES)}/({ENTRY_NAME.pattern})\.toml", path)
+    return match.group(1) if match else None
 
 
 def named_input(glob: str) -> bool:
@@ -345,6 +393,9 @@ def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
     if not step.inputs or paths is None or (not narrow and any(p in PIPELINE_PATHS for p in paths)):
+        return True
+    # A step's own file routes that step, and only it: a change to one step reruns that step, not the table.
+    if any(step_file(p) == step.name for p in paths):
         return True
     patterns = [glob_pattern(g) for g in step.inputs if not narrow or named_input(g)]
     ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(step.ignore)]
