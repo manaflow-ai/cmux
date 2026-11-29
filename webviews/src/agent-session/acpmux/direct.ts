@@ -2063,6 +2063,12 @@ export class AcpmuxDirectClient {
   /// that message's own chunks go on in the row, above what came (the same `messageId`, or any text
   /// from an agent that sends none, until its next step).
   private assistantCut = false;
+  /// The person's own steer is among what came while the cut row's message was written (`assistantCut`):
+  /// once the agent reads it, its next words answer the person and draw below the steer (#45049). A
+  /// notice, another agent's message or a line the harness wrote (a task notification) is no such
+  /// steer: its read leaves the message whole in its row, one message one bubble, so a closed "Worked
+  /// for" never folds the reply's first words away with that line (cmux#65928).
+  private personCut = false;
   /// A reply whose row ended at something that is not a step of the agent's (a turn end or summary the
   /// same message's text then outran, a background turn's end, a subagent's group, a segment acpmux
   /// numbered again): the next chunk of that message goes on in its row, so one message is one bubble
@@ -3526,6 +3532,7 @@ export class AcpmuxDirectClient {
     this.streamingAssistant = undefined;
     this.streamingAssistantMessageId = undefined;
     this.assistantCut = false;
+    this.personCut = false;
     this.pausedReply = undefined;
     this.replyChunkSeq.clear();
     this.streamingActivity = undefined;
@@ -8530,6 +8537,7 @@ export class AcpmuxDirectClient {
       streamingAssistantMessageId: undefined,
       streamingSegment: undefined,
       assistantCut: false,
+      personCut: false,
       streamingActivity: undefined,
       messageRows: new Map(),
       toolRows: new Map(),
@@ -9442,6 +9450,7 @@ export class AcpmuxDirectClient {
     this.streamingAssistantMessageId = undefined;
     this.streamingSegment = undefined;
     this.assistantCut = false;
+    this.personCut = false;
     this.pausedReply = undefined;
     // The rows refolded take their chunks again; a row kept above the cut keeps its mark.
     if (frozenBefore === undefined) this.replyChunkSeq.clear();
@@ -10958,6 +10967,8 @@ export class AcpmuxDirectClient {
                   ? { text: "", incoming }
                   : { text: incoming?.kind === "prompt" ? incoming.text : raw };
         const untyped = taskResult !== undefined || (incoming !== undefined && incoming.kind !== "prompt");
+        // The person typed this one: its read ends the cut row there (`personCut`).
+        if (this.assistantCut && !untyped && !blank) this.personCut = true;
         if (!untyped && !blank) this.answeredInChat(event);
         // An older page's prompt came before every live result: it sees none of them.
         if (!untyped && this.foldingBelow === undefined) this.seeReactions();
@@ -11152,7 +11163,9 @@ export class AcpmuxDirectClient {
         // or the same one, which would run the answer on in the row above the steer (Leo,
         // 2026-11-17: "and the message you sent after my steer... shot up. instead of landing after
         // my steer prompt"). The words before the read stay in their row above.
-        if (this.assistantCut) {
+        // Only the person's steer: a notice's or another agent's read leaves the rest of the same message
+        // in its row, and only another message starts below (`assistantCut`, cmux#65928).
+        if (this.assistantCut && this.personCut) {
           this.endAssistantSegment();
           this.streamingActivity = undefined;
         }
@@ -11358,6 +11371,7 @@ export class AcpmuxDirectClient {
         this.streamingAssistant = paused.row;
         this.streamingAssistantMessageId = messageId;
         this.assistantCut = false;
+        this.personCut = false;
       }
       this.pausedReply = undefined;
       // After a cut only the cut message's own text goes on in its row; anything else starts below.
@@ -11386,7 +11400,10 @@ export class AcpmuxDirectClient {
         this.streamingAssistant &&
         (!messageId || !this.streamingAssistantMessageId || this.streamingAssistantMessageId === messageId),
       );
-      if (!sameMessage) this.assistantCut = false;
+      if (!sameMessage) {
+        this.assistantCut = false;
+        this.personCut = false;
+      }
       // A reply's row is named by the segment acpmux stamped on its chunks (`_meta.acpmux.segment`,
       // hub/stream.rs), the same whichever of its chunks a page starts at, so a reply a page cut
       // keeps its row (and its node) when the older page with its first chunk comes in. Older logs
@@ -12172,6 +12189,7 @@ export class AcpmuxDirectClient {
 
   private endAssistantSegment(): void {
     this.assistantCut = false;
+    this.personCut = false;
     this.pausedReply = undefined;
     if (!this.streamingAssistant) return;
     const row = this.rows.get(this.streamingAssistant);
@@ -18482,6 +18500,7 @@ export class AcpmuxDirectClient {
       // The live reply's segment (`replySegment`): the page's chunks never take its place.
       streamingSegment: this.streamingSegment,
       assistantCut: this.assistantCut,
+      personCut: this.personCut,
       pausedReply: this.pausedReply,
       streamingActivity: this.streamingActivity,
       messageRows: this.messageRows,
@@ -18528,6 +18547,7 @@ export class AcpmuxDirectClient {
     this.streamingAssistantMessageId = undefined;
     this.streamingSegment = undefined;
     this.assistantCut = false;
+    this.personCut = false;
     this.pausedReply = undefined;
     this.streamingActivity = undefined;
     this.messageRows = new Map();

@@ -122,8 +122,9 @@ impl LinkTimings {
             // A fixed ping is the ping: no quieter one unless that is set too.
             t.quiet_ping_every = None;
         }
-        if let Some(ms) =
-            std::env::var("ACPMUX_PEER_QUIET_PING_MS").ok().and_then(|v| v.trim().parse::<u64>().ok())
+        if let Some(ms) = std::env::var("ACPMUX_PEER_QUIET_PING_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
         {
             t.quiet_ping_every = (ms > 0).then(|| Duration::from_millis(ms));
         }

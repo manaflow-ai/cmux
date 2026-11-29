@@ -185,13 +185,18 @@ async fn a_request_on_a_dead_quiet_link_drops_it_within_2_s() {
         link.mute.notify_one();
         let asked = tokio::time::Instant::now();
         let peer = link.peer.clone();
-        peer.out.try_send(Outbound { epoch: peer.link_epoch(), key: None, line: "{}".into() }).unwrap();
+        peer.out
+            .try_send(Outbound { epoch: peer.link_epoch(), key: None, line: "{}".into() })
+            .unwrap();
         let ended = tokio::time::timeout(Duration::from_secs(10), link.serving)
             .await
             .expect("the link ends")
             .unwrap()
             .expect_err("the link ends with why");
-        assert!(ended.contains("stopped answering") || ended.contains("after a request"), "{ended}");
+        assert!(
+            ended.contains("stopped answering") || ended.contains("after a request"),
+            "{ended}"
+        );
         let took = asked.elapsed();
         assert!(
             took <= crate::peer::network::NETWORK_PROBE + Duration::from_millis(100),
