@@ -58,11 +58,11 @@ impl Report {
         for (_, entry) in ledger.projects.iter().filter(|(key, _)| !key.ends_with(&wide)) {
             match entry.stage {
                 Stage::Undone => continue,
-                Stage::Done => report.done += 1,
-                Stage::Failed => report.failed += 1,
-                Stage::Pending => report.pending += 1,
+                Stage::Done => report.done = report.done.saturating_add(1),
+                Stage::Failed => report.failed = report.failed.saturating_add(1),
+                Stage::Pending => report.pending = report.pending.saturating_add(1),
             }
-            report.attempted += 1;
+            report.attempted = report.attempted.saturating_add(1);
             if let Some(ms) =
                 entry.first_chat_ms.zip(entry.started_ms).and_then(|(f, s)| f.checked_sub(s))
                 && ms >= 0
@@ -77,11 +77,11 @@ impl Report {
     /// Adds `other` in (a team roll-up).
     pub fn add(&mut self, other: &Report) {
         self.version = VERSION;
-        self.people += other.people;
-        self.attempted += other.attempted;
-        self.done += other.done;
-        self.failed += other.failed;
-        self.pending += other.pending;
+        self.people = self.people.saturating_add(other.people);
+        self.attempted = self.attempted.saturating_add(other.attempted);
+        self.done = self.done.saturating_add(other.done);
+        self.failed = self.failed.saturating_add(other.failed);
+        self.pending = self.pending.saturating_add(other.pending);
         self.first_chat_ms.extend(other.first_chat_ms.iter().copied().filter(|ms| *ms >= 0));
         self.first_chat_ms.sort_unstable();
     }
@@ -91,7 +91,7 @@ impl Report {
         // Nearest rank: the smallest time at or above `pct` percent of the measured ones.
         let rank = |pct: usize| {
             let n = times.len();
-            (n > 0).then(|| times[(n * pct).div_ceil(100).clamp(1, n) - 1])
+            times.get(n.saturating_mul(pct).div_ceil(100).clamp(1, n.max(1)).saturating_sub(1)).copied()
         };
         Summary {
             people: self.people,

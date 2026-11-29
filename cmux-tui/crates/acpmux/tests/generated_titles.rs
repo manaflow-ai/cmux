@@ -295,11 +295,11 @@ impl Client {
     }
 }
 
-/// A fork opens titled at once from its parent's title, with a fork mark (#50024); its first
-/// prompt refines that title with the parent's title in the request, never alone, and a harness
-/// title made from that prompt (pi's, from acpmux's sender banner, #50098) does not replace it.
+/// A fork keeps the name its chat showed (titles.rs `KEPT`; Lucas, 2026-11-28): titled at once, never
+/// untitled (#50024), with no fork mark, and neither its first prompt nor a harness title made from that
+/// prompt (pi's, from acpmux's sender banner, #50098) retitles it.
 #[tokio::test]
-async fn a_fork_opens_under_its_parents_title_and_its_first_prompt_only_refines_it() {
+async fn a_fork_keeps_its_chats_name_through_its_first_prompt() {
     let asked = asked_path("fork");
     let hub = hub(&asked);
     let mut client = Client::open(&hub);
@@ -308,6 +308,7 @@ async fn a_fork_opens_under_its_parents_title_and_its_first_prompt_only_refines_
     client.prompt(&parent, "Plan a three-dish picnic menu").await;
     client.titled(Duration::from_secs(15)).await.expect("the parent was not titled");
     assert_eq!(client.title(&parent).await, json!("Three-Dish Picnic Menu"));
+    let asked_for_parent = std::fs::read_to_string(&asked).unwrap();
 
     let fork = client
         .call(
@@ -317,24 +318,27 @@ async fn a_fork_opens_under_its_parents_title_and_its_first_prompt_only_refines_
         .await;
     let fork = fork["sessionId"].as_str().unwrap().to_owned();
     let info = client.info(&fork).await;
-    assert_eq!(info["title"], json!("Three-Dish Picnic Menu (fork)"), "{info}");
-    assert_eq!(info["titleSource"], json!("inherited"));
+    assert_eq!(info["title"], json!("Three-Dish Picnic Menu"), "{info}");
+    assert_eq!(info["titleSource"], json!("kept"));
 
-    // Its harness titles it from the first prompt alone, here with a banner: the fork keeps its title.
+    // Its harness titles it from the first prompt alone, here with a banner: the fork keeps its name.
     client
         .prompt(
             &fork,
             "harness-title: [Part of this prompt reads as another agent (Codex)'s output",
         )
         .await;
-    client.titled(Duration::from_secs(15)).await.expect("the fork's title was not refined");
-    // The fake titler answers the parent's title again: the fork keeps its mark.
-    assert_eq!(client.title(&fork).await, json!("Three-Dish Picnic Menu (fork)"));
-    let requests = std::fs::read_to_string(&asked).unwrap();
-    let last = requests.split("\n---\n").filter(|r| !r.trim().is_empty()).last().unwrap();
-    assert!(last.contains("a fork of a chat titled \"Three-Dish Picnic Menu\""), "{last}");
+    assert!(client.titled(Duration::from_secs(2)).await.is_none(), "the fork was retitled");
+    let info = client.info(&fork).await;
+    assert_eq!(info["title"], json!("Three-Dish Picnic Menu"), "{info}");
+    assert_eq!(info["titleSource"], json!("kept"));
+    assert_eq!(
+        std::fs::read_to_string(&asked).unwrap(),
+        asked_for_parent,
+        "the title command ran for the fork"
+    );
 
-    // A fork of the fork: one mark.
+    // A fork of the fork keeps the same name.
     let again = client
         .call(
             "session/fork",
@@ -343,7 +347,7 @@ async fn a_fork_opens_under_its_parents_title_and_its_first_prompt_only_refines_
         .await;
     assert_eq!(
         client.title(again["sessionId"].as_str().unwrap()).await,
-        json!("Three-Dish Picnic Menu (fork)")
+        json!("Three-Dish Picnic Menu")
     );
     let _ = std::fs::remove_file(&asked);
     let _ = std::fs::remove_file(cwd_path(&asked));

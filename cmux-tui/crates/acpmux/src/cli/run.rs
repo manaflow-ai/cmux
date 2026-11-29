@@ -79,8 +79,35 @@ pub(crate) async fn session_info(client: &Client, key: &str, row_will_do: bool) 
     }
 }
 
+/// `session info KEY --fields F`: the record those fields are read from. A peer chat's mirrored
+/// row (`row: true`, `server/peer_forward.rs` `ROW_WILL_DO`) when it holds every field asked and is
+/// not a parked peer's last-known row; else the owner's full record, as without `--fields`.
+/// Scripts on a fleet machine ask `--fields status,name` of other machines' chats every few
+/// seconds, and each such read went to the peer for its whole detail (fs-agent-lane-28,
+/// 2026-11-29: `_acpmux/info` from peers at 8-18 a minute, 47-131 KB a reply, the daemon at
+/// 120-160% CPU) to print two members its row already held.
+pub(crate) async fn session_info_fields(
+    client: &Client,
+    key: &str,
+    fields: &[String],
+) -> Result<Value> {
+    let row = session_info(client, key, true).await?;
+    // `from_row` marks a mirrored row `row: true`; the owner's own detail carries no such member.
+    let mirrored = row.get("row") == Some(&Value::Bool(true));
+    let stale = row.get("stale") == Some(&Value::Bool(true));
+    let holds = |path: &String| crate::cli::select::field(&row, path).is_some();
+    if !mirrored || (!stale && fields.iter().all(holds)) {
+        return Ok(row);
+    }
+    session_info(client, key, false).await
+}
+
 #[cfg(all(test, unix))]
 mod list_callers_tests;
+
+#[cfg(all(test, unix))]
+#[path = "run/info_fields_tests.rs"]
+mod info_fields_tests;
 
 #[cfg(all(test, unix))]
 mod tests {

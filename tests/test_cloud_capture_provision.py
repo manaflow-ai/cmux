@@ -819,6 +819,44 @@ class GrantOnly(unittest.TestCase):
         rotate.assert_not_called()
 
 
+class IdOnly(unittest.TestCase):
+    TARGET = provision.TARGETS["production"]
+
+    def test_it_prints_the_id_with_reads_only(self):
+        fake = FakeStack([{"id": "u7", "primary_email": self.TARGET.email, "password": "kept",
+                           "client_read_only_metadata": {}}])
+        logs = []
+        self.assertEqual(provision.id_only(prod_stack(fake), self.TARGET, log=logs.append), "u7")
+        self.assertIn(f"hub owner id {provision.PRODUCTION_PROJECT_ID}:u7", logs[0])
+        self.assertEqual({r[0] for r in fake.requests}, {"GET"})
+
+    def test_a_missing_account_is_never_created(self):
+        fake = FakeStack()
+        with self.assertRaisesRegex(provision.ProvisionError, "never creates"):
+            provision.id_only(prod_stack(fake), self.TARGET, log=lambda _: None)
+        self.assertEqual({r[0] for r in fake.requests}, {"GET"})
+
+    def test_main_runs_id_only_without_rotating(self):
+        env = {"NEXT_PUBLIC_STACK_PROJECT_ID": provision.PRODUCTION_PROJECT_ID, "STACK_SECRET_SERVER_KEY": "k",
+               "NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY": "c"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(provision, "id_only") as read, \
+                mock.patch.object(provision, "provision") as rotate, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(provision.main(["--target", "production", "--id-only"]), 0)
+        rotate.assert_not_called()
+        self.assertIs(read.call_args.args[1], self.TARGET)
+
+    def test_the_workflow_step_reads_only_and_every_writing_step_skips_it(self):
+        text = (ROOT / ".github" / "workflows" / "cloud-capture-provision.yml").read_text()
+        self.assertIn("id_only:", text.split("permissions:", 1)[0])
+        step = text.split("- name: Print the account's Stack user id only", 1)[1].split("- name:", 1)[0]
+        self.assertIn('--target "$TARGET" --id-only', step)
+        for name in ("Provision and seal", "Upload the sealed bundle (ciphertext only)", "libsodium",
+                     "Grant the operator plan only", "Join the company team only",
+                     "Set the journey account's plan only", "Make the probe teams only"):
+            guard = text.split(f"- name: {name}", 1)[1].split("\n", 2)[1]
+            self.assertIn("!inputs.id_only", guard, name)
+
+
 class PlanOnly(unittest.TestCase):
     TARGET = provision.TARGETS["journey-production"]
 
