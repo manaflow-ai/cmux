@@ -2978,6 +2978,7 @@ final class FilePreviewPDFContainerView: NSView, NSSplitViewDelegate, NSOutlineV
             }
             updatePageControls(scrollThumbnailToVisible: false)
         }
+        panel?.refreshPDFFindMatches()
     }
 
     private func setupView() {

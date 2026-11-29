@@ -134,16 +134,26 @@ extension FilePreviewPanel {
         )
     }
 
+    private func searchPDF(_ needle: String) {
+        highlightPDFMatches(needle)
+        selectPDFMatch(at: 0)
+    }
+
+    /// Re-runs the open query against a newly loaded document without moving
+    /// its viewport. PDFView otherwise keeps the old document's highlights.
+    func refreshPDFFindMatches() {
+        if let needle = pdfSearchState?.needle { highlightPDFMatches(needle) }
+    }
+
     // ponytail: synchronous whole-document search on the main actor (~30 ms for a 3-character
     // needle on a dense 500-page PDF). Upgrade path: PDFDocument.beginFindString with incremental results.
-    private func searchPDF(_ needle: String) {
+    private func highlightPDFMatches(_ needle: String) {
         guard let pdfView = pdfFindView else { return }
         let matches = needle.isEmpty ? [] : pdfView.document?.findString(needle, withOptions: .caseInsensitive) ?? []
         matches.forEach { $0.color = .findHighlightColor }
         pdfView.highlightedSelections = matches
         pdfSearchState?.total = needle.isEmpty ? nil : UInt(matches.count)
         pdfSearchState?.selected = nil
-        selectPDFMatch(at: 0)
     }
 
     /// Selects and scrolls to the match at `index`, wrapping around both ends.
