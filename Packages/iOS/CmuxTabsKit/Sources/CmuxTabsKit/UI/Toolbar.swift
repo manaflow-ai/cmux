@@ -120,7 +120,8 @@ struct TabsToolbar: View {
     var onBack: () -> Void
     var onForward: () -> Void
     var onReload: () -> Void
-    var titleAction: TabsKitMenuItem? = nil
+    /// Direct actions at the capsule's trailing end, leading to trailing.
+    var titleActions: [TabsKitMenuItem] = []
     var onMenu: () -> Void
     var onTabs: () -> Void
     var onBeginEditing: () -> Void
@@ -334,22 +335,26 @@ struct TabsToolbar: View {
 
             if let t = titleOnly {
                 titleLabel(t, r)
-                if let action = titleAction {
-                    Button(action: unlessSwiped(action.action)) {
-                        Image(systemName: action.systemImage)
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(theme.colors.label)
-                            .frame(width: 44, height: m.control)
-                            .contentShape(.rect)
+                if !titleActions.isEmpty {
+                    HStack(spacing: 0) {
+                        ForEach(titleActions, id: \.id) { action in
+                            Button(action: unlessSwiped(action.action)) {
+                                Image(systemName: action.systemImage)
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundStyle(theme.colors.label)
+                                    .frame(width: 44, height: m.control)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(GlassContentButtonStyle())
+                            .disabled(!action.isEnabled)
+                            .accessibilityLabel(action.title)
+                            .accessibilityAddTraits(action.isSelected ? .isSelected : [])
+                            .accessibilityIdentifier(action.id)
+                        }
                     }
-                    .buttonStyle(GlassContentButtonStyle())
-                    .disabled(!action.isEnabled)
                     .opacity(collapsed ? 0 : 1)
                     .allowsHitTesting(!collapsed && !chrome.editing)
                     .accessibilityHidden(collapsed || chrome.editing)
-                    .accessibilityLabel(action.title)
-                    .accessibilityAddTraits(action.isSelected ? .isSelected : [])
-                    .accessibilityIdentifier(action.id)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             } else if !chrome.editing {
@@ -374,7 +379,7 @@ struct TabsToolbar: View {
 
             // Trailing reload / stop. Left out under a title action: hidden,
             // it still sat over that action's slot and took its hit point.
-            if titleOnly == nil || titleAction == nil {
+            if titleOnly == nil || titleActions.isEmpty {
             Button(action: unlessSwiped(onReload)) {
                 ZStack {
                     if loading {
@@ -457,7 +462,7 @@ struct TabsToolbar: View {
             }
             .foregroundStyle(theme.colors.label)
             // Collapsed, a title capped by the pill keeps 12 pt clear of its ends.
-            .frame(width: max(0, r.width - (collapsed ? 24 : 2 * theme.metrics.control)), height: r.height)
+            .frame(width: max(0, r.width - (collapsed ? 24 : 2 * max(theme.metrics.control, 44 * CGFloat(titleActions.count)))), height: r.height)
             .contentShape(.rect)
         }
         .buttonStyle(GlassContentButtonStyle())

@@ -543,15 +543,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     public func titleAction(for kitTab: TabsKitTab) -> TabsKitMenuItem? {
-        // On half of a Claude Code or Codex pair, with the toggle setting on (default off), the
-        // slot shows the other face (`terminalChatTitleAction`); Fit to Phone stays in the page menu.
-        guard let workspace, let tab = workspaceTab(kitTab.id) else { return nil }
-        if let toggle = terminalChatTitleAction(tab, in: workspace) { return toggle }
-        guard tab.kind == .terminal,
+        guard let workspace, let tab = workspaceTab(kitTab.id), tab.kind == .terminal,
               !showsChatFace(tab, in: workspace),
               let action = terminal.titleAction(for: tab, in: workspace) else { return nil }
         return TabsKitMenuItem(id: "terminal.fitToPhone", title: action.title, systemImage: action.systemImage,
                                isEnabled: action.isEnabled, isSelected: action.isSelected, action: action.perform)
+    }
+
+    /// On half of a Claude Code or Codex pair, with the toggle setting on (default off), Show Chat /
+    /// Show Terminal (`terminalChatTitleAction`) sits beside Fit to Phone, which keeps the capsule's end.
+    public func titleActions(for kitTab: TabsKitTab) -> [TabsKitMenuItem] {
+        guard let workspace, let tab = workspaceTab(kitTab.id) else { return [] }
+        return [terminalChatTitleAction(tab, in: workspace), titleAction(for: kitTab)].compactMap { $0 }
     }
 
     func kitTab(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
