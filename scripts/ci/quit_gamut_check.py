@@ -64,6 +64,9 @@ Prints one GAMUT-ROUND {json} per round (and GAMUT-RATIO {json} per sparkle-upda
 the end; writes gamut.json and gamut.md to --out. sparkle-update is not in the default paths (each round downloads
 and stages a real update): ask for it with --paths sparkle-update.
 --video records the screen (screencapture -v) from the quit to 8 s after the reopen for the named states.
+--sample runs /usr/bin/sample on the reopened app for its first SAMPLE_S (9 s) in the named states: a launch gap with
+no marks in it (dock idle: frame.loop_3 5491 ms to frame.loop_4 7634 ms, startup-matrix 2026-11-29) is named by the
+main thread's stacks in <round>.sample.txt.
 Exit 0 when every counted round passed, 1 when one failed, 3 when the run could not start.
 """
 from __future__ import annotations
@@ -107,6 +110,7 @@ GATED = ("midturn", "queued", "tool", "many")
 STREAM_PROMPT = "stream: 900 8"  # idle_cost_agent.py: a word 8 times a second for 15 min, until cancelled
 HARNESS = "gamutfake"
 REOPEN_S = 45.0
+SAMPLE_S = 9  # --sample: seconds of /usr/bin/sample after the reopen (the dock gap ends near 8 s)
 
 
 def log(message: str) -> None:
@@ -653,6 +657,29 @@ class Gamut:
             log(f"video: {error}")
             return None
 
+    def sample_start(self, name: str) -> subprocess.Popen | None:
+        """`sample PID SAMPLE_S 1` on the just-launched app: its main thread's call tree over the launch."""
+        if not self.args.sample or not any(name.endswith(s) for s in self.args.sample):
+            return None
+        try:
+            return subprocess.Popen(["/usr/bin/sample", str(self.app.process.pid), str(SAMPLE_S), "1", "-mayDie",
+                                     "-file", str(self.out / f"{name}.sample.txt")],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        except OSError as error:
+            log(f"sample: {error}")
+            return None
+
+    def sample_end(self, sampler: subprocess.Popen | None, name: str, row: dict) -> None:
+        if sampler is None:
+            return
+        try:
+            _, err = sampler.communicate(timeout=SAMPLE_S + 30)
+        except subprocess.TimeoutExpired:
+            sampler.kill()
+            err = b"timed out"
+        path = self.out / f"{name}.sample.txt"
+        row["sample"] = path.name if path.exists() else f"none: {err.decode(errors='replace')[:200]}"
+
     def round(self, path: str, state: str, update_bundle: Path | None, staged: dict | None = None) -> dict:
         self.serial += 1
         second = path == "sparkle-update" and staged is None
@@ -711,6 +738,7 @@ class Gamut:
         # The domain the reopen reads (this gamut's own, inside main's DefaultsAside): key names and snapshot paths.
         row["defaults_before"] = smoke.defaults_before(smoke.bundle_info(self.app.bundle)[0])
         started = self.app.start()
+        sampler = self.sample_start(name)
         row["timeline"] = []
         settled_at = front_ms = None
         chat_front = state != "many"
@@ -753,6 +781,7 @@ class Gamut:
                 row["video"] = f"{name}.mov" if (self.out / f"{name}.mov").exists() else f"none: {err.decode(errors='replace')[:200]}"
             except subprocess.TimeoutExpired:
                 recorder.kill()
+        self.sample_end(sampler, name, row)
         row["first_window_ms"] = marks.get("first_window_frame_committed")
         row["settled_ms"] = settled_at
         row["launch_snapshot_applied"] = "launch_snapshot_applied" in marks
@@ -1007,6 +1036,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--many", type=int, default=32)
     parser.add_argument("--long-turns", type=int, default=40)  # the mailbox takes 20 a minute to one chat
     parser.add_argument("--video", default="")
+    parser.add_argument("--sample", default="", help="states whose reopen is sampled (/usr/bin/sample, SAMPLE_S)")
     parser.add_argument("--fake-agent", default=str(l5.DEFAULT_FAKE_AGENT))
     parser.add_argument("--fresh-rounds", type=int, default=3, help="fresh-install: installs and first launches")
     parser.add_argument("--out", required=True)
@@ -1014,6 +1044,7 @@ def main(argv: list[str] | None = None) -> int:
     args.paths = [p for p in args.paths.split(",") if p]
     args.states = [s for s in args.states.split(",") if s]
     args.video = [s for s in args.video.split(",") if s]
+    args.sample = [s for s in args.sample.split(",") if s]
     bad = [p for p in args.paths if p not in PATHS] + [s for s in args.states if s not in STATES]
     if bad:
         parser.error(f"unknown: {bad}")
