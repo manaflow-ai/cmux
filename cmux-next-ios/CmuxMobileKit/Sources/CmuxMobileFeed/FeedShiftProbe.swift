@@ -299,9 +299,13 @@ final class FeedShiftProbe {
         let atEdge = (atTop && lastAtTop) || table.contentOffset.y >= maxOffset - 0.5
         defer { lastAtTop = atTop }
         let visibleTop = table.contentOffset.y + table.adjustedContentInset.top
-        let cells = table.visibleCells.compactMap { cell -> (String, CGFloat)? in
-            guard let id = cell.accessibilityIdentifier, id.hasPrefix("feed.row.") else { return nil }
-            return (id, cell.frame.minY)
+        // The event rows on screen, from the table's row geometry, never its cells: reading the cells
+        // ends what a table update left pending, here, in the frame callback, instead of in the layout
+        // pass, so the probe would move what it measures (the list keeps its reader in that pass).
+        let source = table.dataSource as? FeedTableDataSource
+        let cells = (table.indexPathsForVisibleRows ?? []).compactMap { path -> (String, CGFloat)? in
+            guard path.section == 1, let id = source?.itemIdentifier(for: path), !FeedStacks.isFold(id) else { return nil }
+            return ("feed.row.\(id)", table.rectForRow(at: path).minY)
         }
         let rows = cells.filter { $0.1 >= visibleTop - 0.5 }
         let named = watched.flatMap { name in rows.first { $0.0 == name } }
