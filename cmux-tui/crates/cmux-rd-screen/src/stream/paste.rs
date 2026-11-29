@@ -5,7 +5,7 @@
 //!
 //! One message: `{"t":"paste-image","id":"...","i":0,"n":12,"f":"public.png","s":"<base64>"}`.
 
-use crate::wire::{
+use crate::stream::wire::{
     PASTE_IMAGE_CAPABILITY, PASTE_IMAGE_TYPE, PasteImageOutcome, ScreenHostMessage, ScreenInput,
 };
 use base64::Engine;
