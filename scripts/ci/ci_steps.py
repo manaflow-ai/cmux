@@ -462,7 +462,7 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         changed = None if paths is None else sorted(paths)
     doc = {
         "v": STEP_KEY_VERSION,
-        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about", "pr_scope")},
+        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about", "pr_scope", "inputs_from")},
         "setup": table.setup.get(step.job, ""),
         "tools": {t: table.tools[t] for t in sorted(step.needs)},
         "pipeline": pipeline,
