@@ -155,7 +155,7 @@ jobs:
               python3 -I scripts/ci/nightly_next_health.py sentry-read --feed health/feed.xml --build "$build" --out "health/reading-$build.json"
             fi
             result="$(python3 -I scripts/ci/nightly_next_health.py judge --feed health/feed.xml --reading "health/reading-$build.json" \
-              --build "$build" --now "$now" --run-url "$RUN_URL" --out "health/out/$build.json" "${existing[@]}")"
+              --build "$build" --now "$now" --run-url "$RUN_URL" --out "health/out/$build.json" ${existing[@]+"${existing[@]}"})"
             echo "$result"
             if [ "$first" = 1 ]; then
               first=0
