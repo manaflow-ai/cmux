@@ -80,6 +80,7 @@ export type TranscriptShellDeps = {
   promptCount: MinimapProps["promptCount"];
   loadThrough: MinimapProps["loadThrough"];
   loadPromptIndex: MinimapProps["loadPromptIndex"];
+  loadTurnPreview: MinimapProps["loadTurnPreview"];
   sessionId: string | undefined;
   room: number;
   railBox: { height: number; foot: number; live: number };
@@ -153,6 +154,7 @@ export function drawTranscriptShell({
   promptCount,
   loadThrough,
   loadPromptIndex,
+  loadTurnPreview,
   sessionId,
   room,
   railBox,
@@ -253,6 +255,7 @@ export function drawTranscriptShell({
                 promptCount={promptCount}
                 loadThrough={loadThrough}
                 loadPromptIndex={loadPromptIndex}
+                loadTurnPreview={loadTurnPreview}
                 sessionId={sessionId}
                 scroller={ref}
                 // Above the room under the last row, so a composer that grows while the reader is scrolled

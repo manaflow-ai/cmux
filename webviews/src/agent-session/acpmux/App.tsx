@@ -10607,6 +10607,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                           Promise.resolve(false)
                                                                       : undefined
                                                                   }
+                                                                  loadTurnPreview={
+                                                                    !childRows
+                                                                      ? (seq) =>
+                                                                          directClient.current?.loadTurnPreview(seq) ??
+                                                                          Promise.resolve(undefined)
+                                                                      : undefined
+                                                                  }
                                                                   sourceRows={childRows ? undefined : sourceRows}
                                                                   endReserve={columnEndReserve}
                                                                   minimapBeside={chatMinimapBeside}
