@@ -103,7 +103,7 @@ jobs:
           status=0
           "$client" run --class exclusive --display --sign-in agent \
             --script scripts/measure/chat-move-nightly-readback.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
-            --key "chat-move-readback-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "${args[@]}" \
+            --key "chat-move-readback-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ${args[@]+"${args[@]}"} \
             --artifact .build/chat-move-nightly-readback/report.tgz \
             --timeout 2400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
           step="$(grep -o -E 'step [0-9a-f]{24}' "$out/step.log" | head -1 | cut -d' ' -f2 || true)"
