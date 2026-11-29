@@ -25,4 +25,10 @@ for (const box of document.querySelectorAll<HTMLElement>(".acpmux-composer-box, 
   // marked the same way.
   watchFocusVisible(box, (focused) => box.toggleAttribute("data-focused", focused));
 }
+// The form's `data-queue` and `data-strip` are written by their owners too (Composer.tsx, ComposerQueue.tsx;
+// #50277 replaced `:has(> .acpmux-composer-queue)` and the strip's `:has()`): mark the static forms the same way.
+for (const form of document.querySelectorAll<HTMLElement>(".acpmux-composer")) {
+  form.toggleAttribute("data-queue", form.querySelector(":scope > .acpmux-composer-queue") !== null);
+  form.toggleAttribute("data-strip", form.querySelector(":scope > .acpmux-composer-strip") !== null);
+}
 document.documentElement.dataset.harnessReady = "1";

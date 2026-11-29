@@ -1668,7 +1668,8 @@ html:root :is(.nt-composer > .nt-composer-surface, .nt-popover.nt-composer-surfa
 :root .nt-screen .nt-foot .acpmux-composer-foot .acpmux-model { padding-inline-end: 0; }
 
 /* Chips (folder, computer, permissions): 26 px tall, 7 px padding, 5 px gap, 7 px radius, 12.5 px text; the 6 % wash
-   and the text ink on hover. No folder, This Mac, the permissions chip and + share one ink. */
+   and the text ink on hover and on keyboard focus (#23745: the wash alone marks it, no outline). No folder, This Mac,
+   the permissions chip and + share one ink. */
 :root .nt-screen .nt-composer :is(.nt-above .acpmux-location-button, .nt-foot .acpmux-composer-foot .acpmux-access .acpmux-access-trigger) {
   height: var(--uc-chip-h);
   min-height: var(--uc-chip-h);
@@ -1686,8 +1687,8 @@ html:root .nt-screen .nt-composer .nt-above .acpmux-location-button,
 html:root .nt-screen .nt-composer .nt-foot .acpmux-composer-foot .acpmux-access .acpmux-access-trigger {
   color: var(--uc-chip-ink);
 }
-html:root .nt-screen .nt-composer .nt-above .acpmux-location-button:is(:hover, [aria-expanded="true"], [data-popup-open]),
-:root .nt-screen .nt-composer .nt-foot .acpmux-composer-foot .acpmux-access .acpmux-access-trigger:is(:hover, [aria-expanded="true"], [data-popup-open]) {
+html:root .nt-screen .nt-composer .nt-above .acpmux-location-button:is(:hover, :focus-visible, [aria-expanded="true"], [data-popup-open]),
+:root .nt-screen .nt-composer .nt-foot .acpmux-composer-foot .acpmux-access .acpmux-access-trigger:is(:hover, :focus-visible, [aria-expanded="true"], [data-popup-open]) {
   background: var(--uc-hover);
   color: var(--uc-ink);
 }
@@ -1765,7 +1766,7 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-send > svg[data-icon] {
 }
 html:root .nt-screen .nt-composer .nt-pickers .acpmux-send > svg[data-icon] [stroke-width] { stroke-width: 2; }
 
-/* +: a 28 px round control in the chips' ink, the 6 % wash and the text ink on hover and while its menu is open. */
+/* +: a 28 px round control in the chips' ink, the 6 % wash and the text ink on hover, keyboard focus and while its menu is open. */
 :root .nt-screen .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button {
   width: var(--acpmux-composer-control);
   height: var(--acpmux-composer-control);
@@ -1774,7 +1775,7 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-send > svg[data-icon] [str
   transition: background-color var(--cmux-motion-micro) var(--cmux-ease-out), color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button { color: var(--uc-chip-ink); }
-html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button:is(:hover, [aria-expanded="true"], [data-popup-open]) {
+html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button:is(:hover, :focus-visible, [aria-expanded="true"], [data-popup-open]) {
   background: var(--uc-hover);
   color: var(--uc-ink);
 }
@@ -1800,10 +1801,10 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
   font-weight: 400;
   color: var(--uc-muted);
 }
-:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:is(:hover, [aria-expanded="true"], [data-popup-open]) {
+:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:is(:hover, :focus-visible, [aria-expanded="true"], [data-popup-open]) {
   background: var(--uc-hover-strong);
 }
-:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:is(:hover, [aria-expanded="true"], [data-popup-open]) :is(.acpmux-model-name, .acpmux-model-short) {
+:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:is(:hover, :focus-visible, [aria-expanded="true"], [data-popup-open]) :is(.acpmux-model-name, .acpmux-model-short) {
   color: var(--uc-ink);
 }
 
