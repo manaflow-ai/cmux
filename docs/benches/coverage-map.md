@@ -353,6 +353,10 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/scene-lazy-stack-*.bench.ts` | scenes | no |
 | `webviews/bench/forum-search.bench.ts` | forum search typing | no |
 | `webviews/bench/github-*.bench.ts*` | GitHub page | no |
+| `webviews/bench/notes-check-dedupe.bench.ts` | pre-publish notes check defect de-duplication, old scan vs index | no |
+| `webviews/bench/people-picker-filter.bench.ts` | PeoplePicker row list (`shownPeople`), up to 20,000 people | no |
+| `webviews/bench/task-manager-rows.bench.ts` | Task Manager process table mount and sample, N processes | no |
+| `webviews/bench/web-connection-shift.bench.ts` | web app layout shift when its link changes state | no |
 
 ## Scheduled probes used as benches
 

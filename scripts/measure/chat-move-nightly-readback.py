@@ -124,6 +124,19 @@ def move(cli: str, env: dict, sid: str, frm: str, to: str, out: Path, n: int, ag
     return step
 
 
+def turn(cli: str, env: dict, sid: str, place: str, out: Path, word: str) -> dict:
+    """One prompt and its reply while the chat is on PLACE: the reply must carry WORD."""
+    t0 = time.monotonic()
+    code, answer, text = call(cli, env, ["chat", "send", sid, "--wait", "--timeout", "300s", "--json",
+                                         f"Reply with only the word {word}."], timeout=330)
+    (out / f"turn-{place}-{word}.json").write_text(text + "\n")
+    step = {"turn": place, "word": word, "exit": code, "reply_ms": round((time.monotonic() - t0) * 1000)}
+    step["ok"] = code == 0 and word in (json.dumps(answer) if answer else text).lower()
+    if not step["ok"]:
+        step["why"] = f"exit {code}: {text[-600:]}"
+    return step
+
+
 def agent_move(cli: str, env: dict, sid: str, to: str, out: Path) -> tuple[int, dict, str]:
     """The chat's own agent runs the move from its shell; its reply carries the JSON it printed."""
     prompt = (f"Run this exact shell command once and reply with only its output, nothing else: "
@@ -210,6 +223,16 @@ def main() -> int:
         if step["ok"]:
             print(f"CMV PASS {label} {step['status']} answered {step['answered_ms']} ms, reads {step['read_back']} "
                   f"at {step['landed_ms']} ms ({step['polls']} reads)")
+            if to == "auto":
+                # AutoCloud is only done when a prompt there gets its reply (autocloud-rc journey).
+                said = turn(cli, env, sid, to, out, f"pong{n}")
+                receipt["steps"].append(said)
+                if said["ok"]:
+                    print(f"CMV PASS turn on A after {label}: replied in {said['reply_ms']} ms")
+                else:
+                    failed = True
+                    print(f"CMV FAIL turn on A after {label}: {said['why']}")
+                    break
         else:
             failed = True
             print(f"CMV FAIL {label}: {step.get('why')}")

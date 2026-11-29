@@ -8,8 +8,9 @@ through the relay's params rule alone: cmux#42185 (`settled`), #42460 (`hold`), 
 `_meta.acpmux.peerRowBatches`, refused 737 times on one NIGHTLY). Leo: "you need to be able to
 fix/repair/prevent these in the future".
 
-This gate judges the pull request's merge (HEAD) against each OLD ref: the base, and the commit the NEXT
-nightly was built from when that is reachable. A missing ref is reported and skipped, never a pass that
+This gate judges the pull request's merge (HEAD) against each OLD ref: the base, and every Mac build still
+shipped, each item of the NEXT NIGHTLY and stable feeds (an app that has not relaunched into the newest NIGHTLY
+runs the one before it), when that commit is reachable. A missing ref is reported and skipped, never a pass that
 judged nothing: the base is always there.
 
   1. new page, old relay: a method the page sends to open a chat (OPEN_PATH) that the old relay's
@@ -24,11 +25,17 @@ judged nothing: the base is always there.
      operation the spec newly marks `"unknown_params": "refuse"` (`"extra": false` alone drops the field). Keep one strict on purpose (a token, a signature,
      a local config file) with `skew: strict <why>` on the line or the line above.
 
-  protocol_skew_check.py --base SHA [--old SHA ...] [--nightly-feed URL] [--head REF]
+  protocol_skew_check.py --base SHA [--old SHA ...] [--nightly-feed URL] [--stable-feed URL] [--head REF]
+  protocol_skew_check.py --channel-base URL ...
+
+--channel-base judges a Cloud machine build before its channel moves (cmux-tui-artifacts.yml point-machine-channel):
+the base is the commit the channel serves now (what running machines run), so a skew those machines already have
+only warns, and a new refusal of a shipped Mac app holds the channel (cmuxterm-hq RFD draft cross-version-ci-matrix).
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import re
 import subprocess
@@ -44,6 +51,7 @@ RESOURCE_SPEC = "cmux-tui/spec/resource-operations-v2.json"
 OPEN_PATH = ("initialize", "session/new", "session/load", "session/resume", "_acpmux/attach",
              "_acpmux/sessions", "_acpmux/status")
 NIGHTLY_FEED = "https://files-next.cmux.com/nightly-next/appcast-arm64.xml"  # scripts/ci/nightly_next_feed_watch.py
+STABLE_FEED = "https://files-next.cmux.com/nightly-next/stable/appcast-arm64.xml"
 SOURCE_COMMIT = re.compile(r"<cmux:sourceCommit[^>]*>\s*([0-9a-f]{40})\s*</cmux:sourceCommit>")
 STRICT = re.compile(r"deny_unknown_fields|additionalProperties\"?\s*:\s*false|\.strict\(\)")
 STRICT_PATHS = re.compile(r"^(cmux-tui/.*\.rs|webviews/src/.*\.(ts|tsx)|cmux-tui/spec/.*\.json)$")
@@ -74,22 +82,69 @@ def known(policy: dict, method: str) -> set[str]:
     return set(entry.get("params", [])) | {f"_meta.acpmux.{k}" for k in entry.get("acpmux", [])}
 
 
-def nightly_commit(feed_url: str) -> str | None:
+def fetch(url: str) -> str | None:
     try:
         # The CDN refuses Python's default User-Agent with a 403.
-        request = urllib.request.Request(feed_url, headers={"User-Agent": "protocol-skew-check/1"})
+        request = urllib.request.Request(url, headers={"User-Agent": "protocol-skew-check/1"})
         with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310 (a fixed https URL)
-            feed = response.read().decode("utf-8", "replace")
+            return response.read().decode("utf-8", "replace")
     except (OSError, ValueError):
         return None
-    # The highest build's commit: the nightly an updated app runs (an older one runs the base or newer).
-    best: tuple[int, str] | None = None
+
+
+STABLE_NOTES = "https://files-next.cmux.com/nightly-next/notes/{build}.json"
+
+
+def notes_head(notes_url: str, build: str) -> str | None:
+    # Stable items carry no sourceCommit; the build's notes file names its head.
+    raw = fetch(notes_url.format(build=build))
+    try:
+        head = json.loads(raw).get("head") if raw else None
+    except (ValueError, AttributeError):
+        return None
+    return head if isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head) else None
+
+
+def shipped_commits(feed_url: str, notes_url: str | None = None) -> list[str] | None:
+    """Every build the feed still serves, highest first (None: the feed could not be read).
+
+    An item without sourceCommit falls back to notes_url's "head" when given."""
+    feed = fetch(feed_url)
+    if feed is None:
+        return None
+    builds: list[tuple[int, str]] = []
     for item in re.findall(r"<item>.*?</item>", feed, re.S):
         version = re.search(r"<sparkle:version>\s*(\d+)\s*</sparkle:version>", item)
         commit = SOURCE_COMMIT.search(item)
-        if version and commit and (best is None or int(version.group(1)) > best[0]):
-            best = (int(version.group(1)), commit.group(1))
-    return best[1] if best else None
+        sha = commit.group(1) if commit else None
+        if version and sha is None and notes_url:
+            sha = notes_head(notes_url, version.group(1))
+        if version and sha:
+            builds.append((int(version.group(1)), sha))
+    out: list[str] = []
+    for _, sha in sorted(builds, reverse=True):
+        if sha not in out:
+            out.append(sha)
+    return out
+
+
+def nightly_commit(feed_url: str) -> str | None:
+    # The highest build's commit: the nightly an updated app runs.
+    commits = shipped_commits(feed_url)
+    return commits[0] if commits else None
+
+
+def channel_commit(url: str) -> str | None:
+    """The commit a signed channel file serves ({"payload": base64 JSON, ...}). Read to pick a base, not trusted:
+    a bucket writer who forges it can only hide skews the forged commit already has."""
+    text = fetch(url)
+    try:
+        envelope = json.loads(text or "")
+        payload = json.loads(base64.b64decode(envelope["payload"]))
+        sha = payload["commit"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) else None
 
 
 def reachable(ref: str) -> bool:
@@ -196,18 +251,36 @@ def strict_ops(spec: str) -> dict[str, bool]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", required=True)
+    base = parser.add_mutually_exclusive_group(required=True)
+    base.add_argument("--base")
+    base.add_argument("--channel-base", help="a channel file URL: its commit is the base (what running machines run)")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--old", action="append", default=[], help="another deployed commit to judge against")
-    parser.add_argument("--nightly-feed", default=NIGHTLY_FEED, help="'' skips the nightly")
+    parser.add_argument("--nightly-feed", default=NIGHTLY_FEED, help="'' skips the NIGHTLY builds")
+    parser.add_argument("--stable-feed", default=STABLE_FEED, help="'' skips the stable builds")
+    parser.add_argument("--stable-notes", default=STABLE_NOTES, help="notes/{build}.json URL: a stable item's commit")
     args = parser.parse_args(argv)
+    if args.channel_base:
+        args.base = channel_commit(args.channel_base)
+        if not args.base or not reachable(args.base):
+            print(f"protocol skew: the channel's commit could not be read ({args.base or args.channel_base})")
+            return 2
     olds = [(args.base, "base")] + [(sha, f"old {sha[:11]}") for sha in args.old]
-    if args.nightly_feed:
-        sha = nightly_commit(args.nightly_feed)
-        if sha and reachable(sha):
-            olds.append((sha, f"nightly {sha[:11]}"))
-        else:
-            print(f"protocol skew: the nightly's commit was not reachable ({sha or 'no feed'}); judged the base only")
+    seen = {sha for sha, _ in olds}
+    for name, feed, notes in (("nightly", args.nightly_feed, None), ("stable", args.stable_feed, args.stable_notes)):
+        if not feed:
+            continue
+        commits = shipped_commits(feed, notes)
+        if not commits:
+            print(f"protocol skew: no {name} build could be read from {feed}")
+        for sha in commits or []:
+            if sha in seen:
+                continue
+            seen.add(sha)
+            if reachable(sha):
+                olds.append((sha, f"{name} {sha[:11]}"))
+            else:
+                print(f"protocol skew: the {name} build {sha[:11]} was not reachable; not judged")
     failures: list[str] = []
     for ref, label in olds:
         fail, warn = judge_relay(args.head, ref, label)
