@@ -72,6 +72,7 @@ use tokio::time::Instant;
 
 use crate::pacing::Priority;
 use crate::ultra_auto::{LossMeter, LossSample};
+use crate::ultra_loss::InboundLoss;
 use crate::underlay::{DueProbes, Origin, Received, Underlay};
 
 /// First byte of a parity datagram. WireGuard messages start with 1 to 4 and
@@ -490,36 +491,6 @@ fn is_idle_keepalive(datagram: &[u8]) -> bool {
     datagram.len() == WG_KEEPALIVE_LEN && data_id(datagram).is_some_and(|(_, counter)| counter > 0)
 }
 
-/// Datagrams the loss window spans before it halves.
-const LOSS_WINDOW: u64 = 2000;
-/// Datagrams the window must hold before this side reports itself lossy to
-/// the peer: one lost of a handful is not 1 %.
-const LOSSY_MIN_DATAGRAMS: u64 = 100;
-
-/// Loss on the way in over a recent window of datagrams: `lost` of `total`,
-/// both halved when `total` passes [`LOSS_WINDOW`].
-#[derive(Debug, Default, Clone, Copy)]
-struct LossWindow {
-    lost: u64,
-    total: u64,
-}
-
-impl LossWindow {
-    fn add(&mut self, sample: LossSample) {
-        self.lost += sample.lost;
-        self.total += sample.received + sample.lost;
-        if self.total > LOSS_WINDOW {
-            self.lost /= 2;
-            self.total /= 2;
-        }
-    }
-
-    /// Measured loss is above 1 %.
-    fn above_one_percent(&self) -> bool {
-        self.lost * 100 > self.total
-    }
-}
-
 /// The data datagrams of the group being sent.
 struct Group {
     index: [u8; 4],
@@ -838,13 +809,8 @@ pub(crate) struct UltraUnderlay {
     meter: LossMeter,
     /// Loss on the way in over about the last 1000 datagrams: what the
     /// screen class's repair threshold reads.
-    window: LossWindow,
-    /// This side told the peer it loses more than 1 % on the way in
-    /// ([`UltraUnderlay::inbound_lossy`]).
-    reported_lossy: bool,
-    /// The peer's hello says it loses more than 1 % on the way in: loss in
-    /// the direction this side's media goes, which `window` cannot see.
-    peer_lossy: bool,
+    /// It also holds the loss reports each way (RFD 0164 B6).
+    window: InboundLoss,
     /// What the meter saw since Auto last read it (`take_loss`).
     unread: LossSample,
     group: Option<Group>,
@@ -888,9 +854,7 @@ impl UltraUnderlay {
             metered: false,
             floor: false,
             meter: LossMeter::default(),
-            window: LossWindow::default(),
-            reported_lossy: false,
-            peer_lossy: false,
+            window: InboundLoss::default(),
             unread: LossSample::default(),
             group: None,
             received: Kept::default(),
@@ -961,33 +925,23 @@ impl UltraUnderlay {
         }
     }
 
-    /// The loss a class's repair rule reads: above 1 % on the way in, and for
-    /// media (only under [`MEDIA_REPAIR_ENV`]) also the peer's report of loss
-    /// on its way in, the direction media goes.
+    /// The loss a class's repair rule reads: above 1 % on the way in, and
+    /// for media (only under [`MEDIA_REPAIR_ENV`]) also the peer's report.
     fn class_loss(&mut self, priority: Priority) -> bool {
         self.fold_loss();
-        self.window.above_one_percent() || (priority == Priority::Media && self.peer_lossy)
+        self.window.lossy_for(priority == Priority::Media)
     }
 
     /// Whether to tell the peer this side loses more than 1 % on the way in
-    /// (counting what parity rebuilt as lost, so repair the report turns on
-    /// does not turn it off again): on above 1 % over at least
-    /// [`LOSSY_MIN_DATAGRAMS`], off again at or below 0.5 %, so loss near the
-    /// line does not send a hello every pass.
+    /// ([`InboundLoss::report`]).
     pub(crate) fn inbound_lossy(&mut self) -> bool {
         self.fold_loss();
-        let window = self.window;
-        self.reported_lossy = if self.reported_lossy {
-            window.lost * 200 > window.total
-        } else {
-            window.total >= LOSSY_MIN_DATAGRAMS && window.above_one_percent()
-        };
-        self.reported_lossy
+        self.window.report()
     }
 
     /// The peer's latest hello said whether it loses more than 1 % on the way in.
     pub(crate) fn set_peer_lossy(&mut self, lossy: bool) {
-        self.peer_lossy = lossy;
+        self.window.set_peer(lossy);
     }
 
     fn send_with(&mut self, datagram: &[u8], priority: Option<Priority>) {

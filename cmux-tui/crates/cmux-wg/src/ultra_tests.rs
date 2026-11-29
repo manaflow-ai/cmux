@@ -872,14 +872,3 @@ fn screen_is_repaired_only_above_one_percent_loss() {
         assert!(class_cost(mode, Priority::Screen, 20, 1000).1 > 0, "{mode:?}: 2 %");
     }
 }
-
-#[test]
-fn the_loss_window_forgets_old_loss() {
-    let mut window = LossWindow::default();
-    window.add(LossSample { lost: 100, received: 900, ..LossSample::default() });
-    assert!(window.above_one_percent());
-    for _ in 0..20 {
-        window.add(LossSample { received: 1000, ..LossSample::default() });
-    }
-    assert!(!window.above_one_percent());
-}
