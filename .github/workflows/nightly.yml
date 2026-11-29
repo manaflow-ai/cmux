@@ -2885,7 +2885,7 @@ jobs:
           name: cmux-nightly-remote-daemon-provenance
           path: ${{ runner.temp }}/cmuxd-remote.sigstore.json
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 3
           overwrite: true
 
       - name: Store the daemon attestation (one try, no budget wait)
@@ -3067,7 +3067,7 @@ jobs:
         id: scripts-pack
         continue-on-error: true
         timeout-minutes: 2
-        run: mkdir -p "$RUNNER_TEMP/nightly-scripts" && GIT_NO_LAZY_FETCH=1 git archive -o "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" "$GITHUB_SHA" scripts/ci
+        run: mkdir -p "$RUNNER_TEMP/nightly-scripts" && GIT_NO_LAZY_FETCH=1 git archive -o "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py
       - name: Upload this workflow commit's scripts
         if: steps.scripts-pack.outcome == 'success'
         continue-on-error: true
@@ -3233,12 +3233,21 @@ jobs:
             const title = 'NIGHTLY App Store shelf is red';
             const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
             const body = `The App Store shelf check (every Discover listing installs and shows something) failed on ${process.env.BUILD_SHA}: ${runUrl}\n\nThis check does not block NIGHTLY publication; this is a fix-forward issue for the App Store shelf lane.`;
-            const open = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', per_page: 100 });
-            const existing = open.find((issue) => issue.title === title && !issue.pull_request);
-            if (existing) {
-              await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body });
-            } else {
-              await github.rest.issues.create({ owner, repo, title, body });
+            // One title search, not a page per 100 open issues: paging every open issue spent the shared
+            // installation REST quota and 403ed this job (run 46198898199). Search has its own quota.
+            try {
+              const { data } = await github.rest.search.issuesAndPullRequests({ q: `repo:${owner}/${repo} is:issue is:open in:title "${title}"`, per_page: 10 });
+              const existing = data.items.find((issue) => issue.title === title && !issue.pull_request);
+              if (existing) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body });
+              } else {
+                await github.rest.issues.create({ owner, repo, title, body });
+              }
+            } catch (err) {
+              // The shelf check job is the red; this reporter only files it. A spent quota is a warning, not a second red.
+              const limited = (err.status === 403 || err.status === 429) && (err.response?.headers?.['x-ratelimit-remaining'] === '0' || /rate limit/i.test(err.message));
+              if (!limited) throw err;
+              core.warning(`App Store shelf issue not updated (GitHub rate limit): ${err.message}`);
             }
 
   # Why: docs/ci/nightly-workflow-notes.md#note-51
@@ -5151,8 +5160,9 @@ jobs:
               const action = `The gate is in \`${process.env.MODE}\` mode, but visual coverage is advisory and does not block publication.`;
               body = `cmux NEXT visual gate failed ${process.env.SHA}: ${run}\n\n${action} Publication still requires the signed, verified build checks. The stills and findings are in the run's \`nightly-next-visual-gate-*\` artifact and job summary.`;
             }
-            const open = await github.paginate(github.rest.issues.listForRepo, { ...context.repo, state: 'open', per_page: 100, creator: 'github-actions[bot]' });
-            let issue = open.find(i => i.title === title && !i.pull_request);
+            // One title search, not a page per 100 open bot issues (each page spends the shared installation REST quota).
+            const { data: found } = await github.rest.search.issuesAndPullRequests({ q: `repo:${context.repo.owner}/${context.repo.repo} is:issue is:open in:title "${title}"`, per_page: 10 });
+            let issue = found.items.find(i => i.title === title && !i.pull_request);
             if (!issue) {
               ({ data: issue } = await github.rest.issues.create({ ...context.repo, title, body:
                 'The nightly-next visual gate\'s record (docs/ci/nightly-next-visual-gate.md): one comment per judged build, '
@@ -5797,7 +5807,52 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.published-build.outputs.publish_build_sha }}
 
-      - *checkout-publication-tooling-a
+      - &nightly-scripts-download
+        name: Download this run's scripts/ci (resolve-nightly-cmux-tui-client packed it)
+        id: run-scripts-get
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: nightly-scripts-${{ github.sha }}
+          path: ${{ runner.temp }}/nightly-scripts
+      - name: Unpack this run's scripts/ci
+        id: run-scripts
+        if: steps.run-scripts-get.outcome == 'success'
+        continue-on-error: true
+        env:
+          SCRIPTS_DIR: .publish-tooling
+        run: &nightly-scripts-unpack |
+          d="$GITHUB_WORKSPACE/${SCRIPTS_DIR:-}" && mkdir -p "$d" && tar -xf "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" -C "$d"
+          echo "github.com git fetches this job: 0 (scripts/ci from this run's artifact)"; echo "ok=true" >> "$GITHUB_OUTPUT"
+      - name: Read scripts/ci from the host's git mirror
+        id: mirror-scripts
+        if: runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SCRIPTS_DIR: .publish-tooling
+        run: &nightly-scripts-mirror-run |
+          set -euo pipefail
+          for m in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            { [ -e "$m/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ]; } || continue
+            git --git-dir="$m" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || continue
+            d="$GITHUB_WORKSPACE/${SCRIPTS_DIR:-}" && mkdir -p "$d"
+            git --git-dir="$m" archive "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py | tar -x -C "$d"
+            echo "github.com git fetches this job: 0 (scripts/ci from the host's git mirror)"; echo "ok=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          done
+          echo "no ready host mirror holds $GITHUB_SHA"
+      # Leo's checkout-429 order: 0 github.com git fetches per nightly. This run's scripts pack, else the host's
+      # git mirror, else the checkout as before.
+      - name: Checkout publication tooling at the workflow commit
+        if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse-checkout: scripts
 
       - *gh-app-token-write
 
@@ -5986,7 +6041,32 @@ jobs:
     steps:
       - *clean-owned-workdir
       - *github-token-for-git
-      - *checkout-publication-tooling-a
+      - *nightly-scripts-download
+      - name: Unpack this run's scripts/ci
+        id: run-scripts
+        if: steps.run-scripts-get.outcome == 'success'
+        continue-on-error: true
+        env:
+          SCRIPTS_DIR: .publish-tooling
+        run: *nightly-scripts-unpack
+      - name: Read scripts/ci from the host's git mirror
+        id: mirror-scripts
+        if: runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SCRIPTS_DIR: .publish-tooling
+        run: *nightly-scripts-mirror-run
+      # Leo's checkout-429 order: 0 github.com git fetches per nightly. This run's scripts pack, else the host's
+      # git mirror, else the checkout as before.
+      - name: Checkout publication tooling at the workflow commit
+        if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse-checkout: scripts
 
       - *gh-app-token-read
 
@@ -7677,7 +7757,21 @@ jobs:
       SHA: ${{ github.sha }}
     steps:
       - *github-token-for-git
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - *nightly-scripts-download
+      - name: Unpack this run's scripts/ci
+        id: run-scripts
+        if: steps.run-scripts-get.outcome == 'success'
+        continue-on-error: true
+        run: *nightly-scripts-unpack
+      - name: Read scripts/ci from the host's git mirror
+        id: mirror-scripts
+        if: runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: *nightly-scripts-mirror-run
+      # Leo's checkout-429 order: 0 github.com git fetches per nightly; the checkout runs only when neither has it.
+      - if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -8061,22 +8155,12 @@ jobs:
       RETRY: ${{ inputs.nightly_next_loop_retry }}
     steps:
       - *github-token-for-git
-      - &nightly-scripts-download
-        name: Download this run's scripts/ci (resolve-nightly-cmux-tui-client packed it)
-        id: run-scripts-get
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: nightly-scripts-${{ github.sha }}
-          path: ${{ runner.temp }}/nightly-scripts
+      - *nightly-scripts-download
       - name: Unpack this run's scripts/ci
         id: run-scripts
         if: steps.run-scripts-get.outcome == 'success'
         continue-on-error: true
-        run: &nightly-scripts-unpack |
-          d="$GITHUB_WORKSPACE/${SCRIPTS_DIR:-}" && mkdir -p "$d" && tar -xf "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" -C "$d"
-          echo "github.com git fetches this job: 0 (scripts/ci from this run's artifact)"; echo "ok=true" >> "$GITHUB_OUTPUT"
+        run: *nightly-scripts-unpack
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-retry-nightly-next-1.md
       - name: Read scripts/ci from the host's git mirror
         id: mirror-scripts
