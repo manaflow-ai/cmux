@@ -53,8 +53,9 @@ jobs:
   tag:
     name: release tag
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # A dry REST hour can take up to an hour to refill (see the tag step).
-    timeout-minutes: 75
+    # A dry REST hour can take up to an hour to refill, then ~15 min of
+    # retries (see the tag step).
+    timeout-minutes: 90
     permissions:
       contents: write
     outputs:
@@ -90,7 +91,10 @@ jobs:
           # inside 7 minutes of one dry hour), so the create waits for the
           # budget's reset (GET /rate_limit costs no budget) and retries. A
           # server error (5xx) retries too: its fourth run waited out the dry
-          # hour, then got one HTTP 502 and failed. Any other error fails the job.
+          # hour, then got one HTTP 502 and failed. Its fifth got only 5xx
+          # (502/504) from POST git/refs over 8 minutes, so each failed REST
+          # create also tries GraphQL createRef: another endpoint with its own
+          # budget. Any other error fails the job.
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           found="$(git ls-remote --tags "$remote" "refs/tags/$tag")"
           if [[ -n "$found" ]]; then
@@ -109,13 +113,25 @@ jobs:
             fi
           }
           wait_for_budget
+          # Creates the tag over GraphQL (createRef); prints its output.
+          create_over_graphql() {
+            local repo_id
+            repo_id="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){id}}' \
+                -f o="${GITHUB_REPOSITORY%%/*}" -f n="${GITHUB_REPOSITORY#*/}" --jq .data.repository.id 2>&1)" || { echo "$repo_id"; return 1; }
+            gh api graphql -f query='mutation($r:ID!,$n:String!,$s:GitObjectID!){createRef(input:{repositoryId:$r,name:$n,oid:$s}){ref{name}}}' \
+                -f r="$repo_id" -f n="refs/tags/$tag" -f s="$GITHUB_SHA" 2>&1
+          }
           made=
-          for wait in 60 120 240 0; do
+          for wait in 60 120 240 480 0; do
             if out="$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
                 -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" 2>&1)"; then
               made=1; break
             fi
             echo "$out"
+            if gout="$(create_over_graphql)"; then
+              echo "made over GraphQL: $gout"; made=1; break
+            fi
+            echo "GraphQL createRef: $gout"
             if [[ -n "$(git ls-remote --tags "$remote" "refs/tags/$tag")" ]]; then
               made=1; break
             fi

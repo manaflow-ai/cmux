@@ -6,7 +6,7 @@ import { codeSpans } from "../slashCommands";
 import { ForeignFileRef, PathChip, SiblingFileChip, UrlChip } from "../chips/LinkChips";
 import { githubRefLabel } from "../chips/linkChipsModel";
 import { isBareFileName, ReplyFoldersContext } from "../chips/replyFolders";
-import { SoftBroken } from "./softBreaks";
+import { CodeBroken } from "./softBreaks";
 import { codePath, foreignFileId, isTemplatePath, linkPath, pathName, lineOf, relativeCodePath } from "../chips/paths";
 import { StartedSessionChip } from "../started/StartedSessionCard";
 import { CmuxLinkChip } from "../chips/CmuxLinkChip";
@@ -20,6 +20,7 @@ import { JUMP_CURVE, jumpDuration } from "../threadMinimap/model";
 import { capDataUrls, linkKind, INLINE_RE } from "./markdownModel";
 import { ArxivMark, GitHubMark, Globe } from "./icons";
 import { FileKindIcon } from "../chips/FileKindIcon";
+import { NeedsYouMark } from "../needsYou/NeedsYouMark";
 import { proseText } from "./proseText";
 import { InlineImage } from "./InlineImage";
 import type { ClaimCheck } from "../model";
@@ -157,7 +158,7 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
       const path = codePath(inner);
       const code = (
         <code key={k++} className="cv-code">
-          <SoftBroken text={inner} />
+          <CodeBroken text={inner} />
         </code>
       );
       // An agent link or a `HOST/NAME` (sessionRefs.ts): a link to the session when it is the
@@ -215,7 +216,7 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
       else if (ask)
         out.push(
           <button key={k++} type="button" className="cv-link is-needs-you" onClick={() => openNeedsYou(ask)}>
-            <span className="acpmux-needs-you-dot" aria-hidden="true" />
+            <NeedsYouMark size={12} />
             {linkLabel(lm[1], labelOpts)}
           </button>,
         );
