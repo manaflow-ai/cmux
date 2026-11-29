@@ -70,8 +70,11 @@ import contextvars
 import copy
 import functools
 import hashlib
+import base64
+import gzip
 import importlib.util
 import io
+import itertools
 import json
 import math
 import os
@@ -87,6 +90,7 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from collections import Counter
@@ -504,8 +508,24 @@ def settled_answer(route: str):
         return kept if completed_state(kept) == state else NOT_KEPT
     if (found := SETTLED_RUN_JOBS.fullmatch(route)) is not None:
         state = completed_state(run_now(found["repo"], int(found["run"])))
-        return settled_get(route, state) if state is not None else NOT_KEPT
+        if state is None:
+            return NOT_KEPT
+        kept = settled_get(route, state)
+        if kept is NOT_KEPT and state[0] == 1:
+            kept = settled_get(sibling_jobs_route(route), state)
+        return kept
     return NOT_KEPT
+
+
+# One attempt, one list (2026-11-28, forge-land-no-github-read): a completed run of one attempt has the same jobs
+# under filter=all (last_real_jobs) and filter=latest (base_run_jobs), yet each was kept under its own route, so a
+# judgement that read a base run both ways spent two job-list reads on one answer. Each now serves the other's kept
+# list for that attempt only: a run re-run since names attempt 2, and is read live as before. Detector:
+# tests/test_base_red_excuse.py SettledEvidence.test_a_one_attempt_run_serves_both_filters_from_one_kept_list.
+def sibling_jobs_route(route: str) -> str:
+    """ROUTE (a run's jobs list) under the other filter: filter=all for filter=latest, and the reverse."""
+    return (route.replace("filter=all&", "filter=latest&", 1) if "filter=all&" in route
+            else route.replace("filter=latest&", "filter=all&", 1))
 
 
 def settle(route: str, found) -> None:
@@ -1468,10 +1488,22 @@ def never_carries(run: dict, name: str) -> bool:
     return name in SUITE_JOBS and jobs is not None and name not in jobs
 
 
+# A workflow_dispatch run runs on the branch it was dispatched on (feat-cmux-next's tip), so its head_sha is that tip
+# whatever head it looks at; a dispatch whose run name names its target says which: cmux-next-hot-verify.yml's
+# "cmux-next hot verify PR N <head>[ merge][ result]". cmux#63955 at 3bf87e15 (2026-11-28): its cmux/ui-proof linked
+# result run 46156338209, named for 3bf87e15, head_sha the tip 62a30cd0; refused "which tested 62a30cd0, not" the
+# head on every base merge, a loop no base merge breaks. The same misread was fixed for fast gates alone twice
+# (cmux#38640, cmux#62419). Detector: tests/test_base_red_excuse.py DispatchTestedShaTest.
+DISPATCH_TARGET = re.compile(r"\bPR \d+ ([0-9a-f]{40})(?: merge)?(?: result)?$")
+
+
 def tested_sha(run: dict) -> str:
-    """The commit a cmux-next.yml run tested: the sha its name ends in (a same-tree run tests it after the
-    branch moved on), else its head_sha."""
-    match = re.search(r" · ([0-9a-f]{40})$", run.get("display_title") or "")
+    """The commit a run tested: the sha a cmux-next.yml run's name ends in (a same-tree run tests it after the
+    branch moved on), the head a dispatch run's name targets (DISPATCH_TARGET), else its head_sha."""
+    title = run.get("display_title") or ""
+    match = re.search(r" · ([0-9a-f]{40})$", title)
+    if match is None and run.get("event") == "workflow_dispatch":
+        match = DISPATCH_TARGET.search(title)
     return match.group(1) if match else str(run.get("head_sha") or "")
 
 
@@ -4473,6 +4505,10 @@ SAME_TREE_SUFFIX = " (same-tree)"
 # dispatched run's head_sha is the feat-cmux-next tip, not the PR head, so its red is never compared by the run: it is
 # the PR's own at that base (a merger reruns one at a stale base), never a base red (cmux#38640, 2026-11-09).
 FAST_GATES_STATUS = "cmux-next/fast-gates"
+# cmux's UI proof gate (scripts/ci/ui_proof_verdict.py): a look's verdict, or no look ("UI look could not run: ...
+# the fleet's look queue was full"), never a CI job's red the base can share. A red one is refused as the head's own,
+# naming the act that clears it, before any run lookup (the run behind it is a dispatch: DISPATCH_TARGET).
+UI_PROOF_STATUS = "cmux/ui-proof"
 # The cmux-next-fast-gates.yml jobs behind that status: `fast gates` runs the checks on the merge with the base and
 # compares every red with the base itself (fast_gate_webviews_checks.py: a red the base has too passes), and `post`
 # posts FAST_GATES_STATUS. When `post` could not post (a rate limit), no status exists, so the status rule above never
@@ -4671,6 +4707,12 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
         raise Refused(f"'{name}': {state} at base {tested[1][:12] if tested else '(none named)'}"
                       f"{f' (run {run[1]})' if run else ''} is the pull request's own: the fast gates ran on it merged "
                       "with that base, never a base red; fix it, or dispatch them again on the tip if that base is stale")
+    if name == UI_PROOF_STATUS and state in ("failure", "error"):
+        description = str(status.get("description") or "no description")
+        raise Refused(f"'{name}': {state} at {sha[:12]} ({description[:200]}) is a look's verdict or no look, never a "
+                      "base red: a look at this head clears it (scripts/cmux-next/hot-verify.py look --pr N --record; "
+                      "a look at an older head carries across base merges alone), or a `Visual: none (WHY)` body line "
+                      "for a change with no visible output")
     if (name == LINUX_CROSS_STATUS and state in ("failure", "error")
             and LINUX_CROSS_COVERED.match(status.get("description") or "")):
         return linux_cross_covered(repo, sha, name, state, status, github)
@@ -6443,6 +6485,8 @@ _FAIL_FAST = ("head fail-fast (head-fail-fast.yml, #54837): cancels the head's o
 GUARD_WORKFLOWS = {
     "cmux-next-guards.yml": {
         "coalesce": "the window gate (base-coalesce.yml): decides whether a push runs the guards, reads no tree",
+        "app-store-shelf-pr": "installs every App Store shelf listing at the head (app-store-shelf-check.sh): "
+                              "a product check whose red reads the packages, judged as any job's",
         "pinned-asset-store": "reads the pinned asset store over the network, not the tree",
         "nightly-guards": "calls ci-guards.yml, whose jobs are classified there (GUARD_JOB_SUFFIXES)",
         "ci-guard-group": "judged step by step against the base by its own rule (GUARD_GROUP_JOB)",
@@ -6463,7 +6507,12 @@ GUARD_WORKFLOWS = {
                                       "request's red is its",
         "tooling-tests-base-red": "decides whether tooling-tests skips while the base is red (base_red_skip.py); "
                                   "it checks nothing itself",
+        # #66021: a base push saves tooling-tests' verdict to the Actions cache for pull requests' decide.
+        "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
+                                 "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
+        "tooling-tests-verdict": "push-only: saves tooling-tests' feat-cmux-next verdict for base_red_skip.py (its "
+                                 "`if:`); it checks nothing itself",
         # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
         "full-carry": "decides which tier a labelled base merge reruns (head_tier.py), continue-on-error; it "
                       "checks nothing itself",
@@ -6610,7 +6659,8 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-auto-session/", "cmux-tui/crates/cmux-braid-carrier/",
                   "cmux-tui/crates/cmux-braid-class/", "cmux-tui/crates/cmux-braid-path/",
                   "cmux-tui/crates/cmux-bundle/", "cmux-tui/crates/cmux-cloud-disk/",
-                  "cmux-tui/crates/cmux-cloud-handlers/", "cmux-tui/crates/cmux-cloud-start-core/",
+                  "cmux-tui/crates/cmux-cloud-handlers/", "cmux-tui/crates/cmux-cloud-phone-acp/",
+                  "cmux-tui/crates/cmux-cloud-start-core/",
                   "cmux-tui/crates/cmux-cloud-wire/", "cmux-tui/crates/cmux-composer-send/",
                   "cmux-tui/crates/cmux-deadline/", "cmux-tui/crates/cmux-egress/", "cmux-tui/crates/cmux-fault/",
                   "cmux-tui/crates/cmux-felt/", "cmux-tui/crates/cmux-follow-cam/",
@@ -6627,6 +6677,10 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-proxy/", "cmux-tui/crates/cmux-transport-rewrite/",
                   # cmux-next-ios/rust names cmux-json (its Cargo.toml path dependency)
                   "cmux-tui/crates/cmux-json/",
+                  # cmux-mobile-host depends on cmux-api-compat, the typed floating pane schema (#63394)
+                  "cmux-tui/crates/cmux-api-compat/",
+                  # cmux-mobile-host depends on cmux-cloud-phone-acp, the phone_chat service (#64482)
+                  "cmux-tui/crates/cmux-cloud-phone-acp/",
                   # files those crates include_str! and paths the kit's Swift names as literals (same date)
                   "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/BackdropArt/van-gogh-starry-night.avif",
                   "cmux-tui/crates/acpmux/src/share_approval_vectors.json", "design/icons/source/agent-composer.json",
@@ -8022,6 +8076,9 @@ def risk_evidence_quota(view: "FailedView | Unplaced", workflow_info: dict | Non
         r"Policy: docs/ci/risk-tiers\.md|"
         r"(?:::|##\[)warning(?:::|\])the glaeda-route App's read failed; grading on GITHUB_TOKEN|"
         r"(?:::|##\[)warning(?:::|\])risk evidence: ungraded, GitHub rate limit \(not a verdict on this pull request\)|"
+        # risk-tier.yml's own line when the reset is past RATE_LIMIT_WAIT_S (#64468 run 46145858015).
+        r"(?:::|##\[)warning(?:::|\])risk evidence: ungraded, the soonest budget reset \(\d{2}:\d{2}:\d{2}Z\) "
+        r"is past the \d+s wait; rerun after it|"
         r"gh api .* exited [1-9]\d* \(GitHub API quota: structured refusal; endpoint [^,]+, HTTP (?:403|429)\)|"
         r"gh api .*: GitHub rate limit; waiting \d+s for the budget|"
         r"##\[error\]Process completed with exit code 1\.?|Cleaning up orphan processes"
@@ -8816,6 +8873,50 @@ def local_kept_run(repo: str, sha: str, state: str, url: str = "", env=os.enviro
     return max(found, key=lambda run: (run["ended"], int(run["run_id"])), default=None)
 
 
+# 2026-11-26: land-judge refused lw#11366 and lw#8853 as red_not_excused, "'ws-check' on ...: its status links nothing,
+# not a manaflow-ai/cmuxterm-hq Actions run". Their ws-check ran in place on a lane VM (leo-workspace tools/ws-check
+# lane_vm_check), whose status links no run and names a log kept only on the host that judged it, so no other host could
+# read which tests failed, and a test red on main in every lane run (test_cargo_target) blocked every such head. A red
+# lane run now publishes the lines this reads of a log (ws-check lane_verdict_lines: each failed unit's group, its
+# FAILED line, the run's base pass lines and WS_CHECK_RESULT) on the head itself, as a completed check run named
+# WS_CHECK_LANE_CHECK whose output text is JSON {"sha", "rev" (the merge it tested), "tree" (that merge's), "main", "vm",
+# "state", "lines" (gzip, base64)}. Only the statuses App's check run is read (WS_CHECK_LANE_APPS: GitHub names the App
+# that made a check run, and only a holder of its key can make one as it), the newest one, of this head and this state.
+WS_CHECK_LANE_CHECK = "ws-check verdict lines"  # leo-workspace tools/ws-check LANE_VERDICT_CHECK
+WS_CHECK_LANE_APPS = frozenset({"quota-goblin-9000"})  # leo-workspace machines/gh-app-roles.json: the statuses App
+WS_CHECK_LANE_TAG = re.compile(r" \[[^\[\]]+\]$")  # tools/ws-check LANE_TAG
+
+
+def ws_check_lane_published(repo: str, sha: str, state: str, github) -> dict | None:
+    """{"run_id", "snapshot" (the merge tested), "tree", "log", "lane": VM} of the verdict lines a lane VM run of
+    REPO's head SHA published (WS_CHECK_LANE_CHECK by a WS_CHECK_LANE_APPS App) for verdict STATE; the newest such
+    check run, or None when there is none to read."""
+    try:
+        runs = github.json(f"repos/{repo}/commits/{sha}/check-runs?check_name={urllib.parse.quote(WS_CHECK_LANE_CHECK)}"
+                           "&filter=all&per_page=100").get("check_runs") or []
+    except Refused:
+        return None
+    for run in sorted((r for r in runs if isinstance(r, dict)), key=lambda r: (str(r.get("completed_at") or ""),
+                                                                               int(r.get("id") or 0)), reverse=True):
+        app = run.get("app") if isinstance(run.get("app"), dict) else {}
+        if (run.get("name") != WS_CHECK_LANE_CHECK or run.get("head_sha") != sha or str(app.get("slug") or "")
+                not in WS_CHECK_LANE_APPS or run.get("status") != "completed"):
+            continue
+        try:
+            body = json.loads(((run.get("output") or {}).get("text")) or "")
+            text = gzip.decompress(base64.b64decode(body["lines"], validate=True)).decode("utf-8", errors="replace")
+        except (ValueError, KeyError, TypeError, OSError, EOFError, zlib.error):
+            continue
+        if not (isinstance(body, dict) and body.get("sha") == sha and body.get("state") == state
+                and isinstance(body.get("rev"), str) and HEX40.fullmatch(body["rev"])
+                and isinstance(body.get("tree"), str) and HEX40.fullmatch(body["tree"])
+                and isinstance(body.get("vm"), str) and body["vm"] and text.strip()):
+            continue
+        return {"run_id": f"lane-check-{run.get('id')}", "snapshot": body["rev"], "tree": body["tree"], "log": text,
+                "lane": body["vm"]}
+    return None
+
+
 def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
     """(kind, verdict) of SHA's ws-check status: kind "none" (no result), "pass" or "fail". A fail's verdict has
     "steps" ({step: {"tests", "lines", "failures" ({test: its failure text})}}), "url" and "at" (the status time);
@@ -8844,10 +8945,21 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
     if not link:
         # No Actions run: the lane-gh broker ran it on its own host (local_kept_run), and kept its log there.
         local = local_kept_run(repo, sha, state, found["url"])
+        if local is None and not found["url"]:
+            # Or a lane VM ran it in place, and published its verdict lines as a check run (ws_check_lane_published).
+            local = ws_check_lane_published(repo, sha, state, github)
+            if local is not None:
+                # The status ends with the VM's tag (" [VM; log ...]"); the description is read without it.
+                tag = WS_CHECK_LANE_TAG.search(description)
+                untagged = (description[:tag.start()] if tag and tag[0].startswith(f" [{local['lane']}")
+                            else description)
+                named = (WS_CHECK_DESCRIPTION.fullmatch(untagged)
+                         or WS_CHECK_LONG_DESCRIPTION.fullmatch(untagged) or named)
         if local is None:
             raise Refused(f"{where}: its status links {found['url'] or 'nothing'}, not a {host} Actions run, and this "
                           f"host's lane-gh broker keeps no settled local run of {sha[:12]} ending {state} "
-                          "(local_kept_run: read on the broker host, within its record retention)")
+                          "(local_kept_run: read on the broker host, within its record retention), nor did a lane VM "
+                          f"publish its verdict lines ('{WS_CHECK_LANE_CHECK}' check run, ws_check_lane_published)")
         link = (found["url"], local["run_id"], None)
     if local is not None:
         run, lines = {}, lines_of(local["log"])
@@ -8896,7 +9008,14 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
     if (not isinstance(failed, list) or not failed or not all(isinstance(step, str) and step for step in failed)
             or result.get("ok") is not False or len(set(failed)) != len(failed)):
         raise Refused(f"{where}: run {link[1]} has no WS_CHECK_RESULT line listing its failed steps")
-    if local is not None:
+    if local is not None and local.get("lane"):
+        # A lane VM ran ws-check on the head merged with main (REV), and its WS_CHECK_RESULT names that merge: the run
+        # is held to the merge's whole tree, as a broker-local run's is (ws_check_tested_tree).
+        if result.get("head") != local["snapshot"]:
+            raise Refused(f"{where}: the verdict lines {local['run_id']} published name another head "
+                          f"({str(result.get('head'))[:12]}, not the merge {local['snapshot'][:12]} it tested)")
+        found["snapshot"] = {"run": link[1], "tree": local["tree"], "whole": True}
+    elif local is not None:
         # The broker always tests a snapshot commit of the head merged with its base, and writes the receipt itself.
         receipt = next((text for text in reversed(lines) if text.startswith("FAST_CHECKS_RECEIPT=")), "")
         try:
@@ -10499,6 +10618,56 @@ def job_base_condition(doc: object, name: str) -> str | None:
     return match.group(1) if match else None
 
 
+# A push-only base (2026-11-28, cmux#61489 at b5a5a3ad): "cmux-next degenerate lab" runs on pull requests and on
+# pushes to nightly-next, never on feat-cmux-next, so its red 'daemon-x0.02-idle' (run 46089276861) was refused as "no
+# feat-cmux-next run of its workflow has a verdict for it to compare with" while nightly-next's own push runs failed the
+# same workflow (6 of its last 9, the newest 46095639686 at 01:57Z). A workflow's base is wherever it runs on pushes:
+# when BASE has no verdict, the literal branches of its `on.push.branches` (PUSH_BRANCHES_READ of them) are read in
+# order, and the first with a verdict is the base for that job. Its verdicts are compared as BASE's would be: a red one
+# may excuse the head's red, a green one refuses it as the head's own, naming the branch.
+PUSH_BRANCHES_READ = 3
+
+
+def push_branches(repo: str, base: str, run: dict, github) -> list[str]:
+    """The literal branches (no glob, no `!`) of the `on.push.branches` of RUN's workflow as BASE has it, BASE left out,
+    in order, at most PUSH_BRANCHES_READ; [] for a run whose workflow BASE lacks or is unread. Never the PR head's copy:
+    a pull request does not choose the branch its red is compared with."""
+    path = str(run.get("path") or "").split("@", 1)[0] if isinstance(run, dict) else ""
+    if not path.startswith(".github/workflows/") or not hasattr(github, "blob"):
+        return []
+    doc = workflow_doc(repo, base, path, github)
+    triggers = doc.get(True, doc.get("on")) if isinstance(doc, dict) else None
+    spec = triggers.get("push") if isinstance(triggers, dict) else None
+    patterns = spec.get("branches") if isinstance(spec, dict) else None
+    patterns = [patterns] if isinstance(patterns, str) else patterns
+    if not isinstance(patterns, list):
+        return []
+    return [branch for branch in patterns
+            if isinstance(branch, str) and re.fullmatch(r"[\w./-]+", branch) and branch != base
+            ][:PUSH_BRANCHES_READ]
+
+
+def push_branch_verdicts(repo: str, base: str, name: str, workflow, run: dict, github, base_jobs: dict,
+                         job_reads: dict, suites, run_reads: dict):
+    """(branch, its Evidence, its base_verdicts for NAME, branches searched) for the first push branch of RUN's
+    workflow (push_branches) with a verdict for job NAME; (None, None, None, searched) when none has one. A branch
+    heading an open PR (a stacked parent) is passed over: its runs are no push-branch verdict."""
+    searched = []
+    for branch in push_branches(repo, base, run, github):
+        searched.append(branch)
+        other = evidence_source(repo, branch, github, run_reads)
+        try:
+            if other.parent is not None:
+                continue
+        except Refused:
+            continue
+        found = base_verdicts(repo, workflow, name, github, other, base_jobs, job_reads, suites)
+        first = next(found, None)
+        if first is not None:
+            return branch, other, itertools.chain([first], found), searched
+    return None, None, None, searched
+
+
 def workflow_doc(repo: str, ref: str, path: str, github) -> object:
     """Workflow PATH at REF, parsed (source_text, read once per judgement); None when it is unread, absent there or
     not YAML, or no YAML parser imports. A rate-limited read is raised (RateLimitedRead is no Refused)."""
@@ -10645,7 +10814,11 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
     # The shared generated-files check is judged after its host (generated_stale_host).
     jobs = sorted(jobs, key=lambda found: found.get("name") == GENERATED_VERDICT_JOB)
     pr_only: set[tuple] = set()  # (run id, job name) excused by pr_only_step_verdict
+    # A job whose workflow never runs on BASE is judged against one of its push branches (push_branch_verdicts):
+    # BASE and EVIDENCE are that branch's for that job alone, and every job starts from the PR's own.
+    pr_base, pr_evidence = base, evidence
     for job in jobs:
+        base, evidence = pr_base, pr_evidence
         name = job.get("name", "")
         if (budget := job_budget()) is not None:
             budget["name"] = name  # whose judgement a JobBudgetCut cuts (one_judgement)
@@ -10755,6 +10928,16 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                     base_run is None or before_merge_base(repo, base, sha, pushed_run, github, evidence) is None):
                 base_run, base_job, verdicts = pushed_run, pushed_job, pushed
                 base_workflow, base_name = caller, caller_name
+        searched: list[str] = []  # the push branches read when BASE has no verdict (push_branch_verdicts)
+        if base_run is None and evidence.parent is None:
+            branch, other, found, searched = push_branch_verdicts(
+                repo, base, name, workflow, workflow_info, github, base_jobs, job_reads, suites, run_reads)
+            if branch is not None:
+                (base_run, base_job), verdicts = next(found), found
+                audit.append(f"base for '{name}': {workflow_label(workflow_info, workflow)} never runs on {base} "
+                             f"(no {base} run has a verdict for it) but runs on pushes to {branch}; its {branch} "
+                             "runs are the base verdicts below")
+                base, evidence = branch, other
         # A quota-only red with no red base verdict to share is Infra (github_quota_only); a red base verdict keeps
         # its comparison below, which may excuse it as the base's.
         quota = ((github_quota_only(view) if view is not UNPLACED else unplaced_quota_only(got.unplaced))
@@ -10787,6 +10970,7 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                              if vrepo != repo else "")
                           + f"(read the {BASE_RUNS_PAGE} newest, up to {BASE_JOB_READS} job lists, "
                           f"and its tip suite runs)" + (f": {dispatch}" if dispatch else "")
+                          + (f"; nor on its push branches ({', '.join(searched)})" if searched else "")
                           + f"; not a setup red other PRs share: {why_not}"
                           + f"; not the workflow's red on other PRs: {why_not_peers}")
         if name == GUARD_GROUP_JOB:
