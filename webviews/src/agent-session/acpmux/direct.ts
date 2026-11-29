@@ -291,7 +291,7 @@ import {
 import { promptCoachDismissed, rememberPromptCoachDismissed } from "./conversation/promptCoachDismissed";
 import { promptCoachEnabled } from "./chatDisplay";
 import { afterNextPaint } from "./afterNextPaint";
-import { PromptHeads, type PromptHead } from "./promptHeads";
+import { PromptHeads, REPLY_HEAD_CHARS, type PromptHead } from "./promptHeads";
 import { ADMISSION_WAITING_METHOD, PLACE_CHAT_METHOD } from "./autoWhereModel";
 import { noteDeviceKinds } from "../../ui/deviceKinds";
 import {
@@ -8718,16 +8718,24 @@ export class AcpmuxDirectClient {
   /// its records leave (promptHeads.ts): its seq, time, the start of its text and its promptId.
   private promptsHeldIn(from: number, before: number): PromptHead[] {
     const prompts: PromptHead[] = [];
+    // The last prompt kept, until its turn's first assistant text: its reply head (minimapTurns reads the same row).
+    let open: PromptHead | undefined;
     for (const row of this.rows.rowsFrom(from)) {
       if (this.rows.orderOf(row.id) >= before) continue;
+      if (open && row.kind === "assistant" && row.text) {
+        open.reply = String(row.text).slice(0, REPLY_HEAD_CHARS);
+        open = undefined;
+        continue;
+      }
       if (row.kind !== "user" || !/^user-\d+$/.test(row.id)) continue;
-      prompts.push({
+      open = {
         seq: Number(row.id.slice("user-".length)),
         at: row.at,
         text: String(row.text ?? "").slice(0, 240),
         ...(row.promptId ? { promptId: row.promptId } : {}),
         ...(sentByPerson(row) ? {} : { others: true as const }),
-      });
+      };
+      prompts.push(open);
     }
     return prompts;
   }
@@ -17814,6 +17822,10 @@ export class AcpmuxDirectClient {
                 ...(promptId ? { promptId } : {}),
                 // acpmux marks a prompt the person did not type (hub/paging.rs `prompt_index_msg`).
                 ...(event.msg?.others === true ? { others: true as const } : {}),
+                // The turn's reply head, from a daemon that sends it (hub/paging.rs `prompt_index`, RFD 0199 §1).
+                ...(typeof event.msg?.reply === "string" && event.msg.reply
+                  ? { reply: event.msg.reply.slice(0, REPLY_HEAD_CHARS) }
+                  : {}),
               });
             }
             if (page.length > 0) pages.push(page);
