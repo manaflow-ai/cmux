@@ -31,3 +31,17 @@ export function nativeExternalUrl(onOpenUrl?: NativeExternalUrlOpener): NativeEx
     void callChipHost("browser.openIn", { url, browserId: "cmux" });
   };
 }
+
+/// Follows a cmux app link (`cmux://…`) the way its anchor in the chat is followed
+/// (chips/CmuxLinkChip.tsx): a click on a link to it, which the App takes as the person's and opens
+/// in the app (AgentPaneNavigation `isCmuxAppLink`). The click is this row's own, so the App sees a
+/// user gesture.
+export function followAppLink(url: string): void {
+  if (typeof document === "undefined") return;
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.hidden = true;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+}
