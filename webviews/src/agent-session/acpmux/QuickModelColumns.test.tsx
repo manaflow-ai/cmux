@@ -5,7 +5,7 @@ import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { ChatAccountList, ChatAccounts, NewChatAccount } from "./chatAccounts";
-import type { QuickFamily, QuickModel } from "./quickModelMenuModel";
+import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
 import { settleReact } from "../../../test/support/domTeardown";
@@ -150,7 +150,9 @@ function Harness({
   auth?: SessionAuth;
   session?: Session;
 }) {
-  const own = session.family ?? "claude";
+  // A pick that lands (session.landsPicks): the chat runs the picked model's harness from then on.
+  const [landed, setLanded] = useState<QuickModel>();
+  const own = landed?.family ?? session.family ?? "claude";
   const [open, setOpen] = useState(false);
   const [effort, setEffort] = useState(startEffort);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -179,7 +181,11 @@ function Harness({
       chip={{ "data-menu": "model", label: "Model", title: "Model" }}
       menu={{
         models: [],
-        ...(session.current === null ? {} : { current: session.current ?? "claude-Opus" }),
+        ...(landed
+          ? { current: landed.id }
+          : session.current === null
+            ? {}
+            : { current: session.current ?? "claude-Opus" }),
         ...(session.signIn ? { signIn: session.signIn } : {}),
         onModel() {},
         inlineEffort: true,
@@ -238,6 +244,7 @@ function Harness({
           current: own,
           onPick(row) {
             calls.picks.push(row);
+            if (session.landsPicks) setLanded(row);
           },
           stars: { has: () => false, toggle() {} },
         },
@@ -258,6 +265,7 @@ type Session = {
   family?: string;
   accounts?: ChatAccountList;
   signIn?: string;
+  landsPicks?: boolean;
 };
 
 async function openMenu(
@@ -307,18 +315,53 @@ const click = async (node: HTMLElement) => {
   await settle();
 };
 
-// First-run cuts (2026-11-21): a corner with no account to show draws nothing, not an empty person
-// ring. The rail's fill still runs up through it.
-test("the Starred tab is always first; an empty one draws no avatar in the corner", async () => {
+// An empty Starred tab has no model, so no account: its corner draws a plain person ring, not a
+// button (Lucas 2026-11-28: an empty corner read as missing).
+test("the Starred tab is always first; an empty one draws a plain person ring in the corner", async () => {
   await openMenu();
   expect(tabs()[0]!.getAttribute("aria-label")).toBe("Starred");
   await click(tabs()[0]!);
   expect(popup().querySelector(".acpmux-cols-note")?.textContent).toBe("No starred models");
   const corner = popup().querySelector(".acpmux-cols-corner")!;
   expect(corner).not.toBeNull();
-  expect(corner.querySelector(".acpmux-cols-profile")).toBeNull();
-  expect(corner.querySelector(".acpmux-cols-avatar")).toBeNull();
+  expect(corner.querySelector(".acpmux-cols-avatar[data-empty] svg")).not.toBeNull();
+  expect(corner.querySelector(".acpmux-cols-avatar-badge")).toBeNull();
   expect(corner.querySelector("button")).toBeNull();
+});
+
+// Lucas 2026-11-28: an unstar changed the menu's size. Starred leads the rail, so a star on or off
+// reordered the names its size is keyed on, and the menu measured again mid-change.
+test("a star on or off never changes the names the menu's size is measured from", () => {
+  const starredOf = (...models: QuickModel[]): QuickFamily => ({
+    id: "starred",
+    name: "Starred",
+    starred: true,
+    models,
+    more: [],
+  });
+  const rail = [claude, codex, gemini];
+  const none = menuSizeNames(rail);
+  expect(menuSizeNames([starredOf(codex.models[1]!, claude.models[0]!), ...rail])).toEqual(none);
+  expect(menuSizeNames([starredOf(claude.models[0]!), ...rail])).toEqual(none);
+});
+
+// Lucas 2026-11-28: a starred model of another harness moved the menu to that harness's tab as the
+// switch landed, and the picked row flew in from the search row.
+test("a starred model of another harness keeps Starred as its switch lands", async () => {
+  const starred: QuickFamily = {
+    id: "starred",
+    name: "Starred",
+    starred: true,
+    models: [model("claude", "Opus"), model("codex", "Astra", { efforts: ["low", "high"] })],
+    more: [],
+  };
+  const calls = await openMenu([starred, claude, codex, gemini], "medium", undefined, { landsPicks: true });
+  await click(tab("Starred"));
+  await click(row("Astra"));
+  expect(calls.picks.at(-1)?.id).toBe("codex-Astra");
+  expect(tab("Starred").getAttribute("aria-selected")).toBe("true");
+  expect(rows().map((node) => node.querySelector(".acpmux-cols-name")?.textContent)).toEqual(["Opus", "Astra"]);
+  expect(popup().querySelector("[data-flipping]")).toBeNull();
 });
 
 test("the running model shows its session levels, lowest first, with the current one checked", async () => {
