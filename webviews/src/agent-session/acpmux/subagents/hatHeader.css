@@ -259,7 +259,8 @@
   content: "";
   position: absolute;
   z-index: -1;
-  inset-block: calc((var(--acpmux-tray-head-height) - var(--acpmux-tray-control, 20px)) / 2 + 1px);
+  /* .acpmux-running-tray sets --acpmux-tray-control, so no fallback; a quarter step (1px) is its optical nudge down. */
+  inset-block: calc((var(--acpmux-tray-head-height) - var(--acpmux-tray-control)) / 2 + var(--ds-space-1) / 4);
   inset-inline: 0;
   border-radius: var(--ds-radius-control, 6px);
   pointer-events: none;
@@ -294,8 +295,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(var(--acpmux-tray-control, 20px) - 4px);
-  height: calc(var(--acpmux-tray-control, 20px) - 4px);
+  width: calc(var(--acpmux-tray-control, 20px) - var(--ds-space-1));
+  height: calc(var(--acpmux-tray-control, 20px) - var(--ds-space-1));
   border-radius: var(--ds-radius-control, 6px);
   color: var(--agent-muted);
   opacity: 0;
@@ -304,6 +305,7 @@
   transition: var(--cmux-hover-reveal-out-transition);
 }
 .acpmux-hat-command:hover > .acpmux-hat-command__stop,
+.acpmux-hat-command:has([data-popup-open]) > .acpmux-hat-command__stop,
 .acpmux-hat-command__stop[data-state="failed"] {
   opacity: 1;
   pointer-events: auto;
