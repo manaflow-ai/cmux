@@ -189,7 +189,7 @@ import {
   type CloudIdentityView,
   sameNewChat,
 } from "./cloudTypingPrewarm";
-import { CloudWakeHint } from "./cloudWakeHint";
+import { CloudWakeHint, cloudWakeHintTarget, cloudWakeShown } from "./cloudWakeHint";
 import { CloudComposeReservation, reservedCloudCall } from "./cloudComposeReservation";
 import { useComposerKeyboard } from "./composerFocus";
 import { type AutomationCompose } from "./automation";
@@ -770,6 +770,7 @@ import {
   swapChatSnapshot,
   watchChatSnapshot,
 } from "./chatSnapshot/live";
+import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./chatSnapshot/shared";
 import { snapshotDraft } from "./chatSnapshot/restoredDraft";
 import { watchLaunchSettle } from "./launchSettle";
 import { watchLaunchInputEcho } from "./launchInputEcho";
@@ -848,7 +849,6 @@ import { reply as questionReply, replyParams, selection } from "./question/model
 export { NewTabComposerChips, ChatComposerChips } from "./pane/ComposerChips";
 import { DefaultComposerChips } from "./pane/ComposerChips";
 import { drawPaneComposer } from "./pane/PaneComposer";
-import { usePaneHostOverload } from "./useHostOverload";
 import { drawPaneBody } from "./pane/PaneBody";
 import { preloadNewTabWhenIdle, useNewTabChunkDrawn } from "./newtab/newTabLoader";
 
@@ -1097,9 +1097,12 @@ function listedProjects(answer: { projects?: unknown; repos?: unknown } | undefi
 }
 
 /// A chat view parked under a New Tab page (AcpmuxPane `parked`): laid out and drawn in place but unseen,
-/// over the page's area and taking no pointer.
+/// over the page's area and taking no pointer. `opacity: 0` as well as `visibility: hidden`: a descendant
+/// that sets `visibility: visible` (the composer's fit labels, composerLocation.css) draws through a hidden
+/// parent, and the parked composer's "Med" flickered at the pane's bottom edge as its row fit re-measured.
 const PARKED_STYLE = {
   visibility: "hidden",
+  opacity: 0,
   position: "absolute",
   inset: 0,
   pointerEvents: "none",
@@ -1442,14 +1445,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         : Promise.reject(new Error(translate("error.notOpen"))),
     [],
   );
-  // acpmux's verdict on this Mac's load and swap (host_overload.rs): the composer draws it only when over.
-  const readOverload = useCallback(
-    // l10n-allow: a bug message for a caller, never shown
-    () => directClient.current?.hostOverload() ?? Promise.reject(new Error("no client")),
-    [],
-  );
-  // Off by default (developerTools.overloadNotice): no poll and no banner until Developer Tools turns it on.
-  const hostOverload = usePaneHostOverload(readOverload);
   /// The pane's toasts (paneToasts.ts): feedback on a click goes there, never into the transcript.
   const [paneToasts] = useState(createPaneToasts);
   /// Where the toasts' top anchors are drawn (ToastLayer.tsx).
@@ -2952,7 +2947,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (chatView !== "normal" || chatPresentation === "messages" || warmed.sessionId === shownSessionId) return;
     if (chatFolds.has(warmed.sessionId) || leftChatTurns.current.has(warmed.sessionId)) return;
     const expanded = new Set<string>();
-    shapeAhead(warmed, {
+    const live = shapeAhead(warmed, {
       expanded,
       doneLines: doneLines.current,
       workflowLabsEnabled,
@@ -2964,7 +2959,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Its rows as the transcript draws them (`turnRowsShownFrom`: no shell run or ask is known yet), measured
     // ahead in an idle slot (transcriptKeptLayouts.ts `layoutAhead`).
     const shaped = leftChatTurns.current.get(warmed.sessionId);
-    if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows);
+    // A turn still running draws its live rows (turns.ts `warmLiveTurn`), not its folded shape: they are
+    // measured too, after the rest, so a row of both takes its live height (settled-page bench, chat_switch
+    // stream: its live rows' text was prepared in the switch).
+    if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows, live);
     // ends: each pass deletes the oldest key, so the map holds no more chats than turns kept ahead
     while (aheadFolds.current.size > 8) aheadFolds.current.delete(aheadFolds.current.keys().next().value!);
   };
@@ -4527,14 +4525,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [newTabStartPage, setNewTabStartPage] = useState<number>();
   const newTabRetainsDraft = useRef(false);
   useNewTabPlaces(setNewTab);
-  // Whether the page knows it is a New Tab page or a chat: the host's context came with the
-  // document (WebKit), or its `newTab.context` answer did, either way. A Chromium page gets none
-  // with the document, and its window shows over the pane before the host's alpha can hide it:
-  // until then the page draws no chat screen (Lucas 2026-10-24: Cmd-T spam flashed it in New Tabs).
-  const [contextKnown, setContextKnown] = useState(
-    () => initialChat !== undefined || injectedNewTabContext() !== undefined,
-  );
-  const markContextKnown = useCallback(() => setContextKnown(true), []);
+  // The chat view is opt-in: only a page the host named as a chat (`initialChat`) draws it before the
+  // handshake. A page with no word either way draws no chat screen until a New Tab context, the
+  // handshake or a host error says what it is (ask-acaf57cddd; Lucas 2026-10-24: Cmd-T spam flashed it).
+  // A restored chat's tail drawn in the page (watchRestoredTail) names it a chat too.
+  const [optsIntoChat, setOptsIntoChat] = useState(() => initialChat !== undefined);
   // A context that came by `newTab.context` (not injected) carries the start too: drawn with it.
   const takeEarlyNewTab = useCallback((host: NewTabHost) => {
     pickedProject.current = undefined;
@@ -4547,7 +4542,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setProjectDraft(start.projectDraft);
     setChooseFolder(start.chooseFolder);
   }, []);
-  const earlyNewTab = useEarlyNewTabContext(callNative, takeEarlyNewTab, markContextKnown);
+  const earlyNewTab = useEarlyNewTabContext(callNative, takeEarlyNewTab);
   // A context that came with no shared part while this document keeps none: asked again (newtab/sharedPart.ts).
   const checkSharedPart = useLostSharedPart(callNative, setNewTab);
   // Agent chats live in the window's one sidebar (Projects and Recents); the pane opens what it picks.
@@ -6683,6 +6678,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       store: new RunElsewhereStore(),
       client: {
         plan: (command) => call<RunPlan>((c) => c.planRunElsewhere(runChat, command)),
+        offerNow: (command) =>
+          call<{ offerNow?: boolean }>((c) => c.peekRunElsewhere(runChat, command)).then((r) => r.offerNow === true),
         start: (command, machine, digest, send) =>
           call<{ task: { id: string } }>((c) => c.startRunElsewhere(runChat, command, machine, digest, send)).then(
             (r) => r.task,
@@ -7786,9 +7783,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     clientSnapshot.rows.length === 0 &&
     !showsChatSnapshot() &&
     namedChat !== undefined;
-  // No chat screen before the page knows it is no New Tab page (`contextKnown`).
+  // No chat screen before the page is told it is one (`optsIntoChat`, the handshake): an answered or
+  // refused `newTab.context` with no New Tab in it says nothing (ask-acaf57cddd).
   const knowsWhatItIs =
-    (contextKnown || newTab !== undefined || handshaken || hostError !== undefined) && !waitsForNamedChat;
+    (optsIntoChat || newTab !== undefined || handshaken || hostError !== undefined) && !waitsForNamedChat;
   useEffect(() => {
     if (knowsWhatItIs && namedChat !== undefined && !namedChatViewShown) setNamedChatViewShown(true);
   }, [knowsWhatItIs, namedChat, namedChatViewShown]);
@@ -7921,7 +7919,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       acpmuxPerf.markLaunch("restoredTailDrawn");
       setSnapshot(next);
       setRestoredTailSession(next.sessionId);
-      setContextKnown(true);
+      setOptsIntoChat(true);
     });
   }, []);
   // What this frame drew, not only that it drew: a chat taken from a kept tail is on screen in the
@@ -10102,13 +10100,30 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newChatPrewarm, cloudReservation],
   );
   // Wake on intent (cloudWakeHint.ts): this Cloud chat's page becoming focused or visible hints its
-  // machine before any key. The host's Rust rules decide (hidden setting, default off).
+  // machine before any key. The host's Rust rules decide (hidden setting `cloud.wakeOnIntent`, default on).
   const [cloudWakeHint] = useState(
     () => new CloudWakeHint({ call: (method, params) => callNative<unknown>(method, params) }),
   );
+  const cloudWakeSleeping = cloudSleepingMachine(paneMachineLink);
   const cloudWakeTarget = useRef<() => string | undefined>(() => undefined);
   cloudWakeTarget.current = () =>
-    cloudTypingMachineID(cloudDraftMachineID.current, cloudIdentityBound.current ? cloudChatIdentity?.id : undefined);
+    cloudWakeHintTarget({
+      picked: cloudDraftMachineID.current,
+      bound: cloudIdentityBound.current ? cloudChatIdentity?.id : undefined,
+      sleeping: cloudWakeSleeping,
+    });
+  // Leo, c-0104192178: "when you press enter, the stuff should just start playing". The page's focus
+  // usually comes before this chat's machine is known (a paused machine's chat never handshakes; the
+  // app's paused link arrives after the open), so the focus above named no machine. A machine that
+  // becomes known while the chat is in front hints now: the open itself starts the resume.
+  const cloudWakeKnown = cloudWakeHintTarget({
+    picked: undefined,
+    bound: cloudChatIdentity?.id,
+    sleeping: cloudWakeSleeping,
+  });
+  useEffect(() => {
+    if (cloudWakeKnown && cloudWakeShown(document)) cloudWakeHint.signal(cloudWakeTarget.current());
+  }, [cloudWakeHint, cloudWakeKnown]);
   useEffect(() => {
     const focused = () => {
       if (document.visibilityState === "visible") cloudWakeHint.signal(cloudWakeTarget.current());
@@ -10145,7 +10160,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // typing presence event. A Cloud identity may temporarily be missing its session during
       // recovery, but its authenticated machine is still safe to wake.
       if (sessionId) postTyping(text, sessionId);
-      if (!handshaken || reconnectingRef.current) return;
+      // A paused machine's chat never handshakes, so the prewarm below never ran for it: its first
+      // key hints the machine instead (the host's rules debounce and re-pause an unused wake).
+      if (!handshaken || reconnectingRef.current) {
+        cloudWakeHint.signal(cloudWakeTarget.current());
+        return;
+      }
       // An explicit picker choice belongs to this draft and wins over any identity carried by a
       // previous Cloud chat until the selected machine's own handshake arrives.
       const machineID = cloudTypingMachineID(
@@ -10155,7 +10175,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (!machineID) return;
       cloudTypingPrewarm.typed(text, { machineID, ...(sessionId ? { sessionID: sessionId } : {}) });
     },
-    [cloudChatIdentity, cloudTypingPrewarm, handshaken],
+    [cloudChatIdentity, cloudTypingPrewarm, cloudWakeHint, handshaken],
   );
   const cloudHintUsed = cloudHint.used;
   const onCloudMachinePicked = useCallback(
@@ -10164,10 +10184,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudDraftPeer.current = peer;
       setCloudDraftHasPeer(Boolean(peer));
       refreshCloudPicker();
-      // A Cloud machine picked is a pick of Cloud: the hint is done.
-      if (machine) cloudHintUsed();
+      // A Cloud machine picked is a pick of Cloud: the hint is done. Picking it is intent too: a
+      // paused machine starts its resume now, not at the first key or the Send.
+      if (machine) {
+        cloudHintUsed();
+        cloudWakeHint.signal(machine.id);
+      }
     },
-    [cloudHintUsed, refreshCloudPicker],
+    [cloudHintUsed, cloudWakeHint, refreshCloudPicker],
   );
   const newTabSnapshot = useMemo(
     () =>
@@ -10862,6 +10886,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const pinnedDrawn = useLeavingAsks(pinnedAsks, shownSessionId);
   const bottomStack = bottomAsks(liveBottomAsk, pinnedAsks.length, trustFold.present || pinnedDrawn.leaving.size > 0);
   const hasBottomAsk = bottomStack.holdsKeys;
+  // The folder question the next launch's first frame won't draw (one only this page's memory holds, or
+  // one folding away): the relaunch copy leaves it out, and the whole stack when it is the stack's only
+  // card, so the copy's dock is the live page's at the swap (it drew a 91 px ask the live page did not).
+  const trustTransient = trustFold.present && (!trustOpen || !trustAsk.drawnAtLaunch);
+  const trustOnlyTransient =
+    trustTransient &&
+    pinnedDrawn.asks.length === 0 &&
+    !hasPermissionGroups &&
+    !individualPermission &&
+    !childAsk &&
+    !secret &&
+    toolCards.length === 0;
   // A folder confirmation can be pending while the New Tab stays mounted. Keep the same ask in
   // that surface too: the regular composer is deliberately hidden behind the New Tab, so leaving
   // the ask there would strand the prompt with no Use or Cancel action.
@@ -10933,6 +10969,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     <div
       className="acpmux-permission acpmux-asks-stack"
       data-leaving={bottomStack.leaving || undefined}
+      /* Only the folder question, and the next launch won't draw it: the relaunch copy leaves the stack out. */
+      {...(trustOnlyTransient ? { [SNAPSHOT_TRANSIENT_ATTRIBUTE]: "" } : {})}
       /* Its card's tooltips open above it, over the transcript, not over the question (#56534). */
       data-tooltip-escape=""
     >
@@ -10949,7 +10987,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         />
       )}
       {trustFold.present && trustShown && (
-        <div ref={trustFold.ref} className="cv-fold acpmux-trust-fold" inert={!trustOpen || undefined}>
+        <div
+          ref={trustFold.ref}
+          className="cv-fold acpmux-trust-fold"
+          inert={!trustOpen || undefined}
+          /* The next launch's first frame won't draw this question (useFolderTrustAsk askDrawnAtLaunch):
+             the relaunch copy leaves it out, as the live page will (chatSnapshot/shared.ts). */
+          {...(trustTransient ? { [SNAPSHOT_TRANSIENT_ATTRIBUTE]: "" } : {})}
+        >
           <TrustAsk
             ask={trustShown}
             agent={snapshot.summary?.harness ? agentName(snapshot.summary.harness) : t("trust.agent")}
@@ -11362,7 +11407,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const composer = drawPaneComposer({
     markDockEdge,
     composerTurnQueue,
-    hostOverload,
     readOnlySubagent,
     subagentRelay,
     subagentDraftKey,
