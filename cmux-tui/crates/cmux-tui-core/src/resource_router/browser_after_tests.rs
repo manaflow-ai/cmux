@@ -3,7 +3,7 @@
 //! so an agent's `cmux browser open` lands next to its own tab (Leo,
 //! ask-9a479b69cf: "it'd be nice if you could literally open the tab right
 //! after your existing tab"). A tab of another pane, or `after` with no pane,
-//! is refused.
+//! is refused; with no pane, after names a tab of the pane the tab lands in.
 
 use serde_json::{Value, json};
 
@@ -126,13 +126,15 @@ fn after_naming_a_tab_of_another_pane_is_refused() {
 }
 
 #[test]
-fn after_without_a_pane_is_refused() {
+fn after_without_a_pane_names_a_tab_of_the_pane_the_tab_lands_in() {
     let (mux, pane) = pane_of_three("nopane");
-    let first = strip(&mux, &pane)[0].clone();
-    let before = mux.surface_count();
-    let error = create_after(&mux, json!({"after":first}), "nopane-1")
-        .expect_err("after names a tab of the pane it needs");
-    assert!(format!("{error:?}").contains("after needs the pane"), "{error:?}");
-    assert_eq!(mux.surface_count(), before);
+    let before = strip(&mux, &pane);
+    let created = create_after(&mux, json!({"after": before[1]}), "nopane-1").unwrap();
+    let tab = created_tab(&created);
+    assert_eq!(
+        strip(&mux, &pane),
+        vec![before[0].clone(), before[1].clone(), tab, before[2].clone()],
+        "the default pane is the one after names a tab of"
+    );
     kill_surfaces(&mux);
 }

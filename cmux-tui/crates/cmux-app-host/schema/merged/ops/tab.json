@@ -9,7 +9,7 @@
     "tab.create_browser": {
       "source": "local",
       "class": "mutation",
-      "digest": "54b8c78ff055a3e1"
+      "digest": "a887dd5714892a4b"
     },
     "tab.create_terminal": {
       "source": "local",
