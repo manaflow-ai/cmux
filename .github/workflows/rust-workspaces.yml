@@ -769,12 +769,17 @@ jobs:
       # (cmux#41586: 0 stale, 5 timed out on a cold 2-vCPU runner, red on a change with no Rust in it).
       # --deadline: the whole check ends inside this job's timeout-minutes, with room for the setup and the plan
       # after it, so a slow resolve is reported as unchecked instead of the job being cut (cmux#41742 review F2).
+      # No CI tier reads it: a stale lock is a base red no tier can bisect cheaply, and the diff gate above already
+      # skips every head that changes no manifest, lock, .cargo config or toolchain pin. 2026-11-29: #67155 bumped
+      # cmux-rd-host to 0.2.11 without cmux-tui/Cargo.lock; head_tier.py's post-merge tier set tier=none, this step
+      # skipped with locks=true, and machine_join, the acpmux cargo cache and the daemon tests went red on base
+      # (detector: tests/test_rust_workspaces_pr_diff_gate.py test_lock_check_reads_no_tier).
       - name: Set up pinned Rust (lock check)
-        if: ${{ steps.tier.outputs.tier != 'none' && steps.diff.outputs.locks != 'false' }}
+        if: ${{ steps.diff.outputs.locks != 'false' }}
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Every Cargo.lock matches its manifests
-        if: ${{ steps.tier.outputs.tier != 'none' && steps.diff.outputs.locks != 'false' }}
+        if: ${{ steps.diff.outputs.locks != 'false' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
