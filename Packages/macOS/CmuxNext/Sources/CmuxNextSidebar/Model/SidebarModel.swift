@@ -337,9 +337,9 @@ public final class SidebarModel {
     /// The machines a workspace row's chat can move to (its Move to… targets; none for a row that is no lone chat),
     /// from the App: a drag of that one row may drop on them, which moves the chat (`SidebarChatMove`).
     @ObservationIgnored public var chatMoveTargets: ((WorkspaceID) -> [MachineID])?
-    /// A workspace's pin state and the Pin/Unpin Workspace action, from the
-    /// App (layout tiles or the daemon flag): an expanded row's hover pin.
+    /// A workspace's pin state and Pin/Unpin Workspace from the App (a row's hover pin); `workspaceSetPinned` runs it in a named direction (a row drawn pinned only unpins).
     @ObservationIgnored public var workspacePin: (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)?
+    @ObservationIgnored public var workspaceSetPinned: ((WorkspaceID, Bool) -> Void)?
     /// The sections another space shows (R99: the page beside the current
     /// one during a horizontal swipe). Read when a swipe reaches that page.
     @ObservationIgnored public var spaceSections: ((ProfileKey) -> [SidebarSection])?
@@ -444,7 +444,15 @@ public final class SidebarModel {
     /// placeholders, which are no workspace yet.
     public var selectableWorkspaces: [SidebarWorkspace] { allWorkspaces.filter { !$0.rowState.isPending } }
 
-    public func workspace(_ id: WorkspaceID) -> SidebarWorkspace? { SidebarEdits.workspace(id, in: sections) }
+    /// Workspace `id`'s row, its first listing in visual order: O(1) through `rowIndex` (built once per structural set),
+    /// never a walk of every row. A drag reads it each move for the dragged rows and their parents, hover cards and row
+    /// menus once per show (`SidebarWorkspaceLookupCostTests`).
+    public func workspace(_ id: WorkspaceID) -> SidebarWorkspace? {
+        access(keyPath: \.sections)
+        guard let path = listedPaths(of: id).first else { return nil }
+        let row = SidebarRowIndex.workspace(at: path, in: storedSections)
+        return row.id == id ? row : SidebarEdits.workspace(id, in: storedSections) // a stale index: the walk, never a wrong row
+    }
 
     public func group(_ id: GroupID) -> SidebarGroup? {
         access(keyPath: \.sections)

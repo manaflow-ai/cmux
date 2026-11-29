@@ -40,7 +40,7 @@ public nonisolated struct AgentPageOps {
     /// Op suffix to the old bridge method that ``AgentPaneRequest`` parses.
     static let methods: [String: String] = {
         var methods = Dictionary(uniqueKeysWithValues: [
-            "pane.checkpointAvailability", "pane.commandAvailability", "pane.composerFilled", "pane.framePacing", "pane.painted", "pane.launchSettle", "pane.inputEchoed", "pane.clientReady", "pane.renderRate", "pane.saveLog", "pane.saveFile", "pane.finishSound", "pane.showContextUsage", "pane.showDictation", "pane.setScrollToBottomOnSend", "pane.setDisplay", "pane.setAttachmentView", "pane.setComposerRing", "pane.setDictationSource", "pane.setRemoteControl", "pane.noticeAction", "tips.state",
+            "pane.checkpointAvailability", "pane.commandAvailability", "pane.composerFilled", "pane.framePacing", "pane.painted", "pane.renderFailed", "pane.launchSettle", "pane.inputEchoed", "pane.clientReady", "pane.renderRate", "pane.saveLog", "pane.saveFile", "pane.finishSound", "pane.showContextUsage", "pane.showDictation", "pane.setScrollToBottomOnSend", "pane.setDisplay", "pane.setAttachmentView", "pane.setComposerRing", "pane.setDictationSource", "pane.setRemoteControl", "pane.noticeAction", "tips.state",
             "pane.edit", "pane.setQuickActions", "tab.open", "run.attach", "tab.typeAhead", "tab.jump", "cloud.preview.open",
             "newTab.remember", "newTab.setTemplate", "nowPlaying.command", "readAloud.speak", "readAloud.stop", "chat.attention.open", "newTab.inputReady", "newTab.touched", "newTab.context", "newTab.cloudPick", "newTab.warm", "shortcut.edit", "action.run", "editors.list", "file.open", "browser.open",
             "project.list", "project.icon", "folder.complete", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "agent.mini", "agent.mini.show", "chief.face", "harness.symbol", "project.browse", "workspace.chooseFolder", "workspace.useFolder", "chat.folder.choose", "machine.share.self", "share.op", "chat.attach.choose", "chat.attach.dropped", "chat.attach.source", "chat.attach.external", "attachment.sourceIcon", "app.action", "chats.open", "chats.resume", "chats.openInTerminal", "chats.watch", "chats.page",
@@ -50,7 +50,7 @@ public nonisolated struct AgentPageOps {
             "externalAccess.openSettings",
             "dictation.toggle", "dictation.handoff", "dictation.sources", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.openSettings", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
             "transport.open", "transport.send", "transport.close", "transport.ack", "transport.gesture", "transport.gesture.release",
-            "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setupState", "cloud.startChat", "cloud.repickChat", "cloud.answerStart", "cloud.handoffTurn",
+            "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setupState", "cloud.setup.state", "cloud.connect", "cloud.startChat", "cloud.repickChat", "cloud.answerStart", "cloud.handoffTurn",
             // Fork before a risky step (paneSnapshot.ts forkFirst): its own line so the list above merges cleanly.
             "cloud.forkFirst",
             // The pricing card's Subscribe (cloud.plan.subscribe {plan}: pro or max), which opens that plan's checkout.
@@ -401,6 +401,11 @@ public final class AgentPageProvider: PageProvider {
         // When the page's open of its acpmux socket reached the app: after the handshake the page asks
         // at once, so the time to here is the bridge's (bench_relaunch_reconnect.py PHASES).
         if method == "transport.open" { AgentPaneLaunchTimings.shared.mark("agent_pane.transport_open_asked") }
+        // The handshake's marks, as AgentPaneBridge.reply makes them on the WebKit route: without them a CEF
+        // page's time from browser created to handshake endpoint is one span, the page's load and `ready`
+        // not told apart from the host's handshake (goal startup-matrix, dock rows).
+        let handshake = method == "ready"
+        if handshake { AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_task_start") }
         // Short words and numbers for the flicker ring file: written off the main thread, answered
         // at once, and never parsed as a pane request nor logged (it comes once a second while the page draws).
         if method == AgentPageFlickerLog.method {
@@ -452,6 +457,8 @@ public final class AgentPageProvider: PageProvider {
         if case .unsupported = request { throw PageError.invalidParams(op) }
         guard let model = prepare(request) else { throw PageError.closed }
         if request == .ready { onHandshake?() }
+        if handshake, request == .ready { AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_start") }
+        defer { if handshake, request == .ready { AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_end") } }
         // `context.userGesture` is host-authenticated PageRouter state; it cannot be supplied by
         // page params. Pass it through only at this seam so shared-page user-only writes survive a
         // long native menu, while the legacy bridge still uses its pane gesture credit.

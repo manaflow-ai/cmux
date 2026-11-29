@@ -45,6 +45,16 @@ impl Hub {
                 tracing::info!(session = %session.id, "not warmed: the folder has no Trust answer");
                 continue;
             }
+            // A start no person asked for spends the background-start budget (`pool/breaker.rs`);
+            // an agent already running costs none.
+            let running = match session.child.lock().await.clone() {
+                Some(child) => child.is_alive().await,
+                None => false,
+            };
+            if !running && !self.background_start_admitted(&session.meta().harness) {
+                tracing::info!(session = %session.id, "not warmed: background starts are paused");
+                continue;
+            }
             if self.child_for(&session).await.is_ok() {
                 warmed.push(json!({"sessionId": session.id, "cwd": cwd}));
             }
@@ -59,7 +69,7 @@ impl Hub {
         let Some(paths) = self.trust_gate() else { return true };
         let meta = session.meta();
         let cwd = meta.cwd.to_string_lossy().into_owned();
-        let family = meta.family.clone().unwrap_or_else(|| meta.harness.clone());
+        let family = self.session_trust_family(&meta).await;
         self.folder_trusted_cwd(paths, cwd, family, web).await
     }
 
