@@ -1984,8 +1984,12 @@ const isOwnSteer = (row: AcpmuxRow) => !row.incoming && !row.received;
 /// fold above it would close onto the next one with nothing between them, so it folds in place, the
 /// nearest fold's entry. The default `answer` arm keeps one work disclosure across received
 /// messages, with only the turn's answer beside it; only a personal steer splits that disclosure.
+/// Under the `umbrella` arm the person's steer splits only after such a reply too (`umbrellaSteers`).
 const startsFold = (row: AcpmuxRow, replied: boolean) =>
-  splitsFold(row) && (isOwnSteer(row) || (replied && experimentArm(turnFoldReplies) !== "answer"));
+  splitsFold(row) &&
+  (isOwnSteer(row)
+    ? replied || !umbrellaSteers()
+    : replied && experimentArm(turnFoldReplies) !== "answer");
 /// A reply that lets another agent's message start a fold (`startsFold`), read the same way off the
 /// drawn body (foldSegments) and the raw rows (`foldStarts`): one the turn draws (a bare "." only
 /// where it answers the person, `answeringPerson`), and not a background turn's.
@@ -2532,7 +2536,7 @@ function shapeTurn(
   if (isVisiblyEmptyMessage(user) && body.length === 0 && summary.status === "completed") return [];
   // Each message that came in mid-turn ends a fold of its own (`inOrder`, foldSegments), so the work
   // after it folds below it and nothing draws above a message it came after.
-  const inOrder = style.conclusion && experimentArm(turnFoldSteered) === "in-order";
+  const inOrder = style.conclusion && foldsInOrder();
   const segments = foldSegments(user, body, inOrder);
   const answer = segments.find((segment) => segment.takeaway)?.takeaway;
   // The turn's one clock (`turnClock`): the "Worked for" reads what its "Working for" read, from the
@@ -4181,6 +4185,22 @@ const ownSteerIn = (row: AcpmuxRow) =>
   !isVisiblyEmptyMessage(row) &&
   (continuesTurn(row) || sentSteer(row));
 
+/// The index in `turn` of the last steer that splits its fold under the `umbrella` arm: one the agent
+/// drew a reply before, since the last split (`startsFold`). -1 when every steer came into silence,
+/// so the running turn draws whole under one "Working for", each steer in it where it arrived.
+function lastSplittingSteer(turn: readonly AcpmuxRow[]): number {
+  let at = -1;
+  let replied = false;
+  for (let index = 0; index < turn.length; index += 1) {
+    const row = turn[index]!;
+    if (ownSteerIn(row) && replied) {
+      at = index;
+      replied = false;
+    } else if (repliesInFold(row)) replied = true;
+  }
+  return at;
+}
+
 /// A running turn the person sent a message into, drawn as it will end (cmux#66217). The ended turn
 /// folds in order (turnFoldSteered.experiment.ts `in-order`): a closed "Worked for" over the work
 /// before the message, the reply before it in sight, the message, then the work after it under a
@@ -4210,7 +4230,8 @@ function steeredLiveTurn(
   if (!turnFoldStyle(agentFamily).conclusion || !foldsInOrder()) return undefined;
   let at = -1;
   // ES2022 has no findLastIndex (tsconfig `lib`).
-  for (let index = turn.length - 1; index >= 0 && at < 0; index -= 1) if (ownSteerIn(turn[index]!)) at = index;
+  if (umbrellaSteers()) at = lastSplittingSteer(turn);
+  else for (let index = turn.length - 1; index >= 0 && at < 0; index -= 1) if (ownSteerIn(turn[index]!)) at = index;
   if (at < 0) return undefined;
   // A call still going when the person sent stays in the stretch it started in, folded where the
   // ended turn keeps it: moved under the message (`afterSends`), it went back up at the end.
@@ -5374,7 +5395,13 @@ export function turnFoldFor(rows: readonly AcpmuxRow[], index: number): string |
 /// Whether a finished turn's folds split at each message that came in mid-turn
 /// (turnFoldSteered.experiment.ts `in-order`, foldSegments). A family with no turn fold draws every
 /// fold open, so its keys never matter.
-const foldsInOrder = () => experimentArm(turnFoldSteered) === "in-order";
+const foldsInOrder = () => {
+  const arm = experimentArm(turnFoldSteered);
+  return arm === "in-order" || arm === "umbrella";
+};
+/// The `umbrella` arm (turnFoldSteered.experiment.ts): a steer splits the turn's fold only after a
+/// reply the agent drew since the fold started; a silent stretch stays under one Working for.
+const umbrellaSteers = () => experimentArm(turnFoldSteered) === "umbrella";
 
 /// The rows a turn's fold anchored at `start` holds: from `from` up to `end` (exclusive), the next
 /// prompt that opens a turn, or, split in order, the next fold's start (`foldStarts`). Another agent's
