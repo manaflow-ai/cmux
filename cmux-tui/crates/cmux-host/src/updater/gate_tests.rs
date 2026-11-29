@@ -55,3 +55,33 @@ fn a_dropped_gate_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
     end(child);
     assert!(freed, "a dropped gate lock stayed held through a forked child's copy");
 }
+
+/// A stop's hold outlasts the connect hold: a paused machine woken past five minutes still
+/// refuses an update's flip (run 46271926674: a flip 30 min into a 1 h pause restarted its
+/// agent), and the flip runs once the pause-wake hold is over.
+#[test]
+fn a_pause_wake_hold_refuses_a_flip_past_the_connect_hold_and_clears() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path());
+    let gate = Gate::new(&paths);
+    let t0 = 1_000_000;
+    assert!(hold_pause_wake(&paths, t0).unwrap(), "no restart was pending");
+    let past_connect = t0 + CONNECT_HOLD.as_millis() as u64 + 1_000;
+    match gate.run(past_connect, Honor::All, |_| ()) {
+        Err(Refused::Held(left)) => assert!(left > Duration::ZERO, "held with time left"),
+        other => panic!("a flip past the connect hold ran under the pause-wake hold: {other:?}"),
+    }
+    let past_wake = t0 + PAUSE_WAKE_HOLD.as_millis() as u64 + 1_000;
+    assert!(gate.run(past_wake, Honor::All, |_| ()).is_ok(), "the flip runs once the hold is over");
+}
+
+/// A connect hold alone still lapses at [`CONNECT_HOLD`]: the longer hold is a stop's only.
+#[test]
+fn a_connect_hold_still_lapses_at_the_connect_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path());
+    let t0 = 1_000_000;
+    assert!(hold_connects(&paths, t0, HoldKind::Resume).unwrap());
+    let past_connect = t0 + CONNECT_HOLD.as_millis() as u64 + 1_000;
+    assert!(Gate::new(&paths).run(past_connect, Honor::All, |_| ()).is_ok());
+}
