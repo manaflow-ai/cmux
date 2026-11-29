@@ -317,6 +317,14 @@ jobs:
           TARGET: staging
         run: |
           if ! command -v bwrap >/dev/null 2>&1; then sudo apt-get install -y bubblewrap || true; fi
+          # The pods driver runs each slot as a user slice: a runner job has no login session, so start this
+          # user's systemd manager (linger) and point systemctl --user at its bus.
+          uid="$(id -u)"
+          sudo loginctl enable-linger "$(id -un)" || true
+          sudo systemctl start "user@${uid}.service" || true
+          for _ in $(seq 30); do [[ -S "/run/user/${uid}/bus" ]] && break; sleep 1; done
+          export XDG_RUNTIME_DIR="/run/user/${uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus"
+          systemctl --user show-environment >/dev/null || echo "::warning::user systemd manager still unreachable"
           bun scripts/cmux-next/cloud-start-chat-joined.ts
       - name: Cloud journey (staging, this pull request's CLI)
         env:
