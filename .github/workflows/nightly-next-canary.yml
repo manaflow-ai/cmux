@@ -244,8 +244,19 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SHORT" =~ ^[0-9a-f]{7,40}$ ]] || { echo "invalid CMUXCommit '$SHORT'" >&2; exit 1; }
-          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHORT" --jq .sha)"
-          git fetch --no-tags --depth=1 origin "$sha"
+          # Resolve the short CMUXCommit with git, not the REST API: run 46181800174 failed here when the shared
+          # REST limit reset 1,225 s out, past GH_BUDGET_WAIT_MAX_SECONDS, and the build went unsampled. A
+          # commits-only fetch (no trees, no blobs) of 60 days of the branches nightlies build from names every
+          # candidate; --shallow-since reaches past the shallow checkout this job starts from.
+          sha="$(git rev-parse --verify -q "$SHORT^{commit}" 2>/dev/null || true)"
+          if [ -z "$sha" ]; then
+            git fetch --no-recurse-submodules --no-tags --filter=tree:0 --shallow-since=60.days.ago origin \
+              +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next +refs/heads/main:refs/remotes/origin/main
+            sha="$(git rev-parse --verify -q "$SHORT^{commit}" 2>/dev/null || true)"
+          fi
+          # A commit on neither branch (an off-branch release): the API is the last resort.
+          [ -n "$sha" ] || sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHORT" --jq .sha)"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$sha"
           # The owned Macs keep this checkout between jobs but empty RUNNER_TEMP, so an earlier job's worktree
           # can still be registered here with its folder gone ("is a missing but already registered worktree",
           # run 44020590372). Remove one whose folder survived, then prune the rest.
@@ -289,9 +300,20 @@ jobs:
           echo "::error title=nightly-next canary::the feed's DMG for build $BUILD failed its Gatekeeper, ticket or build-number check"
 
       # Also when a check failed after the attach (the app output is then unset).
-      - name: Detach the DMG
+      # LaunchServices keeps a record of every app bundle the job copied or ran after RUNNER_TEMP
+      # is emptied, so a later lookup of the app by name or bundle id on this Mac could pick
+      # the dead copy: "The application "cmux NIGHTLY" can't be opened." (cmux12s, 2026-11-16).
+      # The job takes back its own records, by path, nested apps included, before the copies go.
+      - name: Detach the DMG and unregister the app copies
         if: always() && steps.app.outcome != 'skipped'
         run: |
+          lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          for root in "$RUNNER_TEMP/canary-app" "$RUNNER_TEMP/canary-mount"; do
+            [ -d "$root" ] || continue
+            find "$root" -type d -name '*.app' -print0 2>/dev/null \
+              | while IFS= read -r -d '' bundle; do "$lsregister" -u "$bundle" >/dev/null 2>&1 || true; done
+          done
+          rm -rf "$RUNNER_TEMP/canary-app"
           if [ -d "$RUNNER_TEMP/canary-mount" ]; then
             hdiutil detach "$RUNNER_TEMP/canary-mount" -force >/dev/null 2>&1 || true
           fi
@@ -463,7 +485,7 @@ jobs:
     needs: [pick, canary]
     if: always() && github.event_name != 'pull_request' && needs.canary.outputs.verdict == 'fail'
     # A scheduled run's on the pick's one-job VM (cmux-gcp-nightly-jit-x64); a dispatch's keeps Blacksmith.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && 'cmux-gcp-nightly-jit-x64' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || contains(fromJSON('["cmux-gcp-secret-jit-x64","cmux-gcp-nightly-jit-x64"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     timeout-minutes: 20
     permissions:
       contents: read # check out the GitHub API wait

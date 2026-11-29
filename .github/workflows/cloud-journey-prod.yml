@@ -220,6 +220,7 @@ jobs:
           esac
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: journey-checkout
         if: env.SELECTED == 'true'
         with:
           persist-credentials: false
@@ -243,7 +244,7 @@ jobs:
             local deepen=()
             if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deepen=(--unshallow); fi
             timeout 150 git -c "http.https://github.com/.extraheader=$auth" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
-              fetch --quiet --no-tags --filter=tree:0 "${deepen[@]}" \
+              fetch --quiet --no-tags --no-recurse-submodules --filter=tree:0 ${deepen[@]+"${deepen[@]}"} \
               origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
           }
           if fetch_tip || { echo "::warning::fetching feat-cmux-next failed or stalled; retrying once"; fetch_tip; }; then
@@ -298,6 +299,9 @@ jobs:
         if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         working-directory: cmux-tui
         env:
+          # The build identity comes from the checkout, not from git state a later fetch can disturb (run 46208847580:
+          # a failed submodule fetch in the gate dropped the mirror's objects and build.rs could not resolve HEAD).
+          CMUX_TUI_BUILD_COMMIT: ${{ steps.journey-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -321,6 +325,13 @@ jobs:
           # its weekly limit turned the real leg into skips (run 44649399953). Falls back while it is not set.
           # The hourly tick's gate picks route=machine when the login is spent: no login, the machine's own model route.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ matrix.agent == 'claude' && matrix.model == 'real' && steps.gate.outputs.route != 'machine' && (secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN) || '' }}
+          # The login pool (feat-cmux-next scripts/cmux-next/claude-login-pool.ts): CMUX_JOURNEY_CLAUDE_OAUTH_POOL is one
+          # setup-token per line, asked first; then the login above, then the repository's. The run takes the first slot
+          # with quota (one max_tokens 1 request each, before any machine) and writes only the slot index to probe.json;
+          # with every slot spent the run falls back to team mode (no login copied, the team's model route, login_kind=team
+          # in probe.json); a team with no route there reads as an infra skip in NOW. Unset: the login above alone.
+          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ matrix.agent == 'claude' && matrix.model == 'real' && steps.gate.outputs.route != 'machine' && secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL || '' }}
+          CLAUDE_CODE_OAUTH_TOKEN_FALLBACK: ${{ matrix.agent == 'claude' && matrix.model == 'real' && steps.gate.outputs.route != 'machine' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           REAL_ROUTE: ${{ steps.gate.outputs.route || 'login' }}
           NO_MODEL: ${{ steps.gate.outputs.skip }}
           CODEX_AUTH_JSON: ${{ matrix.agent == 'codex' && matrix.model == 'real' && secrets.CODEX_AUTH_JSON || '' }}
@@ -367,7 +378,7 @@ jobs:
           # --cmux: execs and the carrier dial (the app's own connect over the machine's relay slot) go through the
           # cmux-tui this job built, so the hourly run times the connect the app makes, not only connect_info.
           bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --agent "$AGENT" --model "$MODEL" --out "$out" --probe-out "$out/probe.json" --probe "$probe" --skip "$skip" \
-            --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" "${home_chat_args[@]}"
+            --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" ${home_chat_args[@]+"${home_chat_args[@]}"}
           code=$?
           { echo "### Production, $AGENT, $MODEL model"; echo; cat "$out/summary.md" 2>/dev/null || echo "(no summary written)"; } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
@@ -488,6 +499,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: preclaim-checkout
         with:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
@@ -511,6 +523,7 @@ jobs:
         id: build-cmux-tui
         working-directory: cmux-tui
         env:
+          CMUX_TUI_BUILD_COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next

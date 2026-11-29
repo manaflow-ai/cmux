@@ -41,6 +41,8 @@ EXEMPT = {
     "ci-cla-quota-rerun.yml:cla-quota-rerun": "its own floor: the free /rate_limit on github.token (RATE_TOKEN) "
                                               "first; reads and re-runs on it only above FLOOR_MIN while the "
                                               "glaeda-route App's hour is spent",
+    "ci-token-budget-sampler.yml:sample": "reads only GET /rate_limit, which does not count against the hour; "
+                                          "it measures the pool, so a floor would blind it when the pool is dry",
     "ci-hosted-backlog-rescue.yml:backlog": "gated on cmux-bot's floor (app_spend_mark --floor pass); "
                                             "hosted_light_rescue.py reads the workflow token only above POOL_RESERVE",
     "ci-owned-pool-rescue.yml:rescue": "hosted_light_rescue.py reads the workflow token only above POOL_RESERVE",
@@ -50,6 +52,8 @@ EXEMPT = {
     "calls (one branch read, at most one dispatch a tick) are the dispatch path the floor keeps calls for",
     "ci-main-full-suite.yml:report": "runs on the three-hourly tick only (8 a day) and once per completed "
     "full-suite run; its reads go out as the cmux-bot App (gh_app_token.sh --reads-only)",
+    "cloud-vm-image-roll-tick-dispatch.yml:dispatch": "the cmux-bot App first; github.token only on a failed mint "
+    "or as spare reads (one runs listing and at most one dispatch a tick)",
     "cmux-next-perf-cron-dispatch.yml:dispatch": "the cmux-bot App first; github.token only on a failed mint "
     "or as spare reads (one runs listing and at most one dispatch a tick)",
     "cmux-next-post-merge-dispatch.yml:tick": "a dispatch path (two reads a tick); cmux#55829 moves it to the "
