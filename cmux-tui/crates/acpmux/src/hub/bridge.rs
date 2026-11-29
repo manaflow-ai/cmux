@@ -678,6 +678,7 @@ impl Hub {
                 &prompt_id,
                 &uuid,
                 "bridge",
+                opts.provenance.as_ref(),
             )
             .await;
         if let Err(e) = checked {
