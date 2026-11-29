@@ -19,16 +19,14 @@ public struct AgentPIDProcessIdentity: Equatable, Hashable, Sendable {
     /// Reads a live process's birth timestamp, which distinguishes it from a
     /// later process that reused the same PID.
     ///
-    /// Uses `sysctl` rather than `proc_pidinfo`, which refuses any process
-    /// whose effective UID differs from ours — including the root `login` that
-    /// heads every terminal's process group. `sysctl` reports the same
-    /// timestamp for those, so an unreadable identity means the process is
-    /// gone rather than merely privileged.
+    /// A process owned by another user, such as the root `login` that heads
+    /// every terminal's process group, still has a readable identity, so an
+    /// unreadable identity means the process is gone rather than merely
+    /// privileged.
     ///
-    /// `sysctl` also still describes a process that exited but has not been
-    /// reaped, which `proc_pidinfo` refused. Zombies are rejected explicitly so
-    /// a readable identity keeps meaning the process is running — callers such
-    /// as session restore treat it as proof the agent is still alive.
+    /// Zombies are rejected explicitly so a readable identity keeps meaning the
+    /// process is running: callers such as session restore treat it as proof
+    /// the agent is still alive.
     public init?(pid: pid_t) {
         guard let snapshot = Self.processSnapshot(pid: pid) else { return nil }
         self = snapshot.identity
@@ -71,21 +69,7 @@ public struct AgentPIDProcessIdentity: Equatable, Hashable, Sendable {
     private static func processTableEntry(
         pid: pid_t
     ) -> (startSeconds: Int64, startMicroseconds: Int64, parentPID: pid_t, hasExited: Bool)? {
-        guard pid > 0 else { return nil }
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-        var info = kinfo_proc()
-        var size = MemoryLayout<kinfo_proc>.stride
-        guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0,
-              size > 0,
-              info.kp_proc.p_pid == pid else {
-            return nil
-        }
-        let started = info.kp_proc.p_un.__p_starttime
-        return (
-            Int64(started.tv_sec),
-            Int64(started.tv_usec),
-            pid_t(info.kp_eproc.e_ppid),
-            info.kp_proc.p_stat == Int8(SZOMB)
-        )
+        guard let entry = DarwinProcessTableEntry.read(pid: pid) else { return nil }
+        return (entry.startSeconds, entry.startMicroseconds, entry.parentPID, entry.isZombie)
     }
 }

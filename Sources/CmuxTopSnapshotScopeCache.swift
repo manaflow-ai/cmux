@@ -1,4 +1,5 @@
 import CmuxCore
+import CmuxFoundation
 import Foundation
 import Darwin
 
@@ -12,14 +13,6 @@ enum CmuxTopProcessScopeProbeResult: Equatable {
 }
 
 extension CmuxTopProcessSnapshot {
-    static func scopeCacheKey(from kinfo: kinfo_proc) -> CmuxTopProcessScopeCacheKey {
-        let startTime = kinfo.kp_proc.p_un.__p_starttime
-        return CmuxTopProcessScopeCacheKey(
-            pid: Int(kinfo.kp_proc.p_pid),
-            startSeconds: Int(startTime.tv_sec),
-            startMicroseconds: Int(startTime.tv_usec)
-        )
-    }
 
     static func scopeCacheKey(from bsdInfo: proc_bsdinfo) -> CmuxTopProcessScopeCacheKey {
         CmuxTopProcessScopeCacheKey(
@@ -67,8 +60,13 @@ extension CmuxTopProcessSnapshot {
         _ pid: Int,
         _ expectedCacheKey: CmuxTopProcessScopeCacheKey
     ) -> Bool {
-        guard let process = kinfoProc(for: pid) else { return false }
-        return scopeCacheKey(from: process) == expectedCacheKey
+        guard pid > 0, pid <= Int(Int32.max),
+              let entry = DarwinProcessTableEntry.read(pid: pid_t(pid)) else { return false }
+        return CmuxTopProcessScopeCacheKey(
+            pid: pid,
+            startSeconds: Int(entry.startSeconds),
+            startMicroseconds: Int(entry.startMicroseconds)
+        ) == expectedCacheKey
     }
 
     static func cmuxScope(fromKernProcArgs bytes: [UInt8]) -> CmuxTopProcessScope? {
@@ -161,20 +159,6 @@ extension CmuxTopProcessSnapshot {
         return nil
     }
 
-    private static func kinfoProc(for pid: Int) -> kinfo_proc? {
-        guard pid > 0, pid <= Int(Int32.max) else { return nil }
-
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, Int32(pid)]
-        var process = kinfo_proc()
-        var length = MemoryLayout<kinfo_proc>.stride
-        let result = sysctl(&mib, u_int(mib.count), &process, &length, nil, 0)
-        guard result == 0,
-              length >= MemoryLayout<kinfo_proc>.stride,
-              process.kp_proc.p_pid == pid_t(pid) else {
-            return nil
-        }
-        return process
-    }
 }
 
 extension CmuxTopProcessArguments {
