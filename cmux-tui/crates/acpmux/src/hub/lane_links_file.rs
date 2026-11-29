@@ -66,7 +66,7 @@ impl Hub {
     }
 
     /// Writes the links as they are now, if they are kept in a file.
-    pub(super) fn lane_links_save(&self) {
+    pub(crate) fn lane_links_save(&self) {
         let Some(path) = self.lane_reports.file.get() else { return };
         let file = SavedFile { links: self.lane_links(|links| saved(links)) };
         match serde_json::to_vec(&file) {
