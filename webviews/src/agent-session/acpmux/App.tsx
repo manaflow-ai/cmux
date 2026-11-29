@@ -52,10 +52,12 @@ import { pendingMessagesRow, searchablePendingRows, withWaitingRows } from "./co
 import { type QueuedMessageActionsValue } from "./conversation/QueuedMessageCard";
 import { AcpmuxDirectClient, type HarnessBlock, isTrustRefusal, type WarmedChat } from "./direct";
 import { watchRestoredTail } from "./restoredTail";
+import { useHeldFork } from "./forkHold";
 import { drawsCopy } from "./conversation/turnEndFold";
 import {
   authBlocksSend,
   authText,
+  composerAuthQuery,
   isAuthPreflightPending,
   sessionLogin,
   useRouteAuthSwitch,
@@ -471,7 +473,7 @@ import {
   withAnswered,
 } from "./conversation/waitingAskStore";
 import { turnPreviewUrl, turnServedUrl } from "./conversation/previewUrl";
-import { canFork, forksAnyTurn, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
+import { canFork, forksAnyTurn, forkRefusal, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
 import { callChipHost } from "./chips/host";
 import { type SaveDocument } from "./conversation/ArtifactPanel";
 import { useArtifactCoversPane } from "./conversation/artifactPanelModel";
@@ -1809,6 +1811,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A turn end of the settled view acpmux opened the chat from stands in until the rows hold one
   // (cmuxterm-hq#9655): the fork is offered from the chat's first settled frame.
   const forkSeq = latestForkSeq(snapshot.rows) ?? newestSettledForkSeq(snapshot.settled);
+  /// Whether `/side` and `/fork` can fork the chat into a new tab where no side chat opens beside it:
+  /// Fork Conversation's rule (`forkRefusal`), a working chat as it is now and an idle one through its
+  /// latest finished turn (`forkSeq`: the settled view's turn end stands in, cmuxterm-hq#9655).
+  const tabForkable = forkRefusal(snapshot) !== "unavailable" && (snapshot.isWorking || forkSeq !== undefined);
   const forkAny = forksAnyTurn(snapshot);
   const tryAnotherApproachInFlight = useRef<Promise<void> | undefined>(undefined);
   // One machine rewind at a time: a second while one runs is refused, so its button says so.
@@ -2106,16 +2112,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const authObservation = (snapshot.isWorking ? 1 : 0) + (connected ? 2 : 0);
   // Before the first prompt there is no session id, so ask acpmux about the exact harness the
   // composer displays. An unknown target answer stays unknown; it must never become a sign-in card.
-  const authQuery = snapshot.sessionId
-    ? { sessionId: snapshot.sessionId }
-    : healthHarness && agentLocal
-      ? {
-          target: {
-            harness: healthHarness,
-            ...(snapshot.summary?.cwd?.startsWith("/") ? { cwd: snapshot.summary.cwd } : {}),
-          },
-        }
-      : undefined;
+  // A started chat whose next message runs on another harness (a held pick the send forks onto, a
+  // switch waiting for the next prompt) asks about that harness: the chat it leaves, signed out or
+  // not, never holds the send that leaves it (cmux#65995).
+  const heldForkPick = useHeldFork(snapshot.sessionId);
+  const waitingSwitch = switchView.intent && !switchView.intent.shown ? switchView.intent.harness : undefined;
+  const authQuery = composerAuthQuery({
+    ...(snapshot.sessionId ? { sessionId: snapshot.sessionId } : {}),
+    ...(healthHarness ? { harness: healthHarness } : {}),
+    ...((heldForkPick?.harness ?? waitingSwitch) ? { next: heldForkPick?.harness ?? waitingSwitch } : {}),
+    ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
+    local: agentLocal,
+  });
   const {
     auth: sessionAuth,
     pending: authPending,
@@ -7845,8 +7853,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (snapshot.sessionId && !quick) enabledCmuxActions.add("rename");
     if (!quick) enabledCmuxActions.add("cd");
     // /side and /fork (one action, cmux#65863) are listed in every started chat, whatever its
-    // fork state: a chat that cannot fork right now (no finished turn yet, reconnecting, Quick
-    // Chat's panel) says why when either is sent (cmuxCommandRefusal), instead of the menu
+    // fork state: a chat that cannot fork right now (no finished turn yet, reconnecting) says why
+    // when either is sent (cmuxCommandRefusal), instead of the menu
     // reading "No matching commands" for a command the person knows. A working chat forks as it
     // is now (#38042).
     if (snapshot.sessionId) enabledCmuxActions.add("side");
@@ -8527,6 +8535,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     summary: !fresh && !!snapshot.summary,
     sideFork: sideChatRefusal(snapshot, sidePlace, forkSeq),
     sideAvailable: !fresh && sidePlace !== undefined,
+    tabForkable: !fresh && tabForkable,
     canContinue: !fresh && canContinue,
     sideSessions: opensSideSessions,
     session: !fresh && !!snapshot.sessionId,
