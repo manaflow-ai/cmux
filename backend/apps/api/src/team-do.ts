@@ -33,6 +33,7 @@ import { vmApiTenantOf, type VmApiTenant, type VmApiTenantPurpose } from "./team
 import { ensurePersonalTenant, personalTenantTarget, type EnsurePersonalTenantReply } from "./team-vm-api-personal.ts"
 import { PersonalTenantStore } from "./team-vm-api-personal-store.ts"
 import { personalTenantStack, type PersonalTenantStack } from "./team-vm-api-personal-stack.ts"
+import { PersonalTenantSolo, personalTenantStep } from "./team-vm-api-personal-solo.ts"
 import { personalTeamIdFor, stackTeamIdFor, userIdFor } from "./domains/user.ts"
 import { listMembers } from "./domains/team-members.ts"
 import type { SshPresence } from "./team-ssh-presence.ts"
@@ -49,16 +50,6 @@ import { HostReplicaDrops, hostsLeavingOwner } from "./team-host-replica-drop.ts
 export type { SignInRules } from "./team-sign-in-rules.ts"
 /** The principal of the plain member view in event effects (no user: no own devices). */
 const MEMBER_VIEW: Principal = { identity: "view:member", kind: "session" }
-
-/** How long one confirmed solo-membership read of a personal VM tenant is reused. */
-const PERSONAL_SOLO_CACHE_MS = 30_000
-/**
- * A personal tenant read's inner step slower than this is logged by name. cmux-platform gives the whole read 10 s
- * (OwnerRpc.ts TEAM_TENANT_READ_TIMEOUT_MS) and answers "TeamDO's tenant read did not answer" past it, which never
- * said which of the three remote reads (UserDO, the Stack mirror, Stack's member list) failed or ran long (staging
- * cmuxterm-hq#40294, 2026-11-29 06:32Z).
- */
-const PERSONAL_TENANT_STEP_SLOW_MS = 2_000
 
 export class TeamDO extends OwnerDO<TeamState> {
   constructor(ctx: DurableObjectState, raw: RawEnv) {
@@ -215,54 +206,18 @@ export class TeamDO extends OwnerDO<TeamState> {
     if (!target || !intent) return null
     if (purpose === "cleanup") return target
     if (this.personalTenantOwner(entity) !== intent.marker.user) return null
-    const source = await this.personalTenantStep(entity, "stackUser", () => this.personalStackUser(intent.marker.user))
+    const source = await personalTenantStep(entity, "stackUser", () => this.personalStackUser(intent.marker.user))
     if (source !== intent.marker.stack_user || userIdFor(this.env.STACK_PROJECT_ID, source) !== intent.marker.user) return null
     // The ordinary Stack mirror receives deletion webhooks even though this logical owner is personal.
     const canonical = stackTeamIdFor(this.env.STACK_PROJECT_ID, target.tenant)
     if (canonical === entity) return null
     const mirror = this.env.TEAM_DO.get(this.env.TEAM_DO.idFromName(canonical))
-    const status = await this.personalTenantStep(entity, "mirrorState", () => mirror.vmApiTenantState(canonical))
+    const status = await personalTenantStep(entity, "mirrorState", () => mirror.vmApiTenantState(canonical))
     if (status !== "unknown" && status !== "active") return null
-    // Solo membership is re-read (briefly cached), not trusted from provisioning: anyone added to the
-    // tenant's Stack team could otherwise reach the owner's personal VMs through the VM API.
-    return (await this.personalTenantStep(entity, "stackMembers", () => this.personalTenantSolo(target.tenant, intent.marker.stack_user))) ? target : null
+    return (await personalTenantStep(entity, "stackMembers", () => this.personalSolo.solo(target.tenant, intent.marker.stack_user))) ? target : null
   }
 
-  /** One inner step of a personal tenant read: a throw or a slow answer is logged with its step and time, then kept. */
-  private async personalTenantStep<T>(team: string, step: "stackUser" | "mirrorState" | "stackMembers", read: () => Promise<T>): Promise<T> {
-    const startedAt = Date.now()
-    try {
-      const answer = await read()
-      const ms = Date.now() - startedAt
-      if (ms >= PERSONAL_TENANT_STEP_SLOW_MS) console.warn(JSON.stringify({ msg: "personal tenant read step slow", team, step, ms }))
-      return answer
-    } catch (e) {
-      console.error(JSON.stringify({ msg: "personal tenant read step failed", team, step, ms: Date.now() - startedAt, error: e instanceof Error ? e.name : "unknown" }))
-      throw e
-    }
-  }
-
-  private personalSoloChecked: { readonly key: string; readonly at: number } | undefined
-  /** The member-list read in flight, by key: a burst of creates shares one Stack call, and never a past answer. */
-  private personalSoloReading: { readonly key: string; readonly answer: Promise<boolean> } | undefined
-  private async personalTenantSolo(tenant: string, stackUser: string): Promise<boolean> {
-    const key = `${tenant}\n${stackUser}`, now = Date.now()
-    if (this.personalSoloChecked?.key === key && now - this.personalSoloChecked.at < PERSONAL_SOLO_CACHE_MS) return true
-    this.personalSoloChecked = undefined
-    if (this.personalSoloReading?.key === key) return this.personalSoloReading.answer
-    const answer = this.readPersonalTenantSolo(key, tenant, stackUser, now)
-    this.personalSoloReading = { key, answer }
-    try { return await answer } finally { if (this.personalSoloReading?.answer === answer) this.personalSoloReading = undefined }
-  }
-
-  private async readPersonalTenantSolo(key: string, tenant: string, stackUser: string, now: number): Promise<boolean> {
-    const stack = this.personalStack ?? personalTenantStack(this.env)
-    if (!stack) return false
-    const members = await stack.members(tenant)
-    if (members.length !== 1 || members[0] !== stackUser) return false
-    this.personalSoloChecked = { key, at: now }
-    return true
-  }
+  private readonly personalSolo = new PersonalTenantSolo(() => this.personalStack ?? personalTenantStack(this.env))
 
   private readonly personalTenantStore = new PersonalTenantStore(this.sqlStore)
   private personalTenantWakeAt(): number | null { try { return this.personalTenantStore.read()?.nextAt ?? null } catch { return null } }

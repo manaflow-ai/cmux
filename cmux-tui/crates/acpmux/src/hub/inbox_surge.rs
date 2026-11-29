@@ -317,6 +317,7 @@ impl Hub {
             waited: false,
             gather: false,
             supersede: None,
+            watch_due: false,
             at: now,
             within: None,
             text,
