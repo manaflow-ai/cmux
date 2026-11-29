@@ -783,8 +783,9 @@ impl crate::mux::Mux {
         host.configure(paths, launcher, machine, policy, source);
         let weak = Arc::downgrade(self);
         host.set_router(Arc::new(move |ask: &PendingAsk| {
-            weak.upgrade()
-                .is_some_and(|mux| crate::server::computer_use_command::route_ask(&mux, ask))
+            weak.upgrade().is_some_and(|mux| {
+                (crate::server_hooks::server_hooks().route_computer_use_ask)(&mux, ask)
+            })
         }));
         // The owner file can appear, change or go at any time (an image
         // update, the owner's edit): re-read on every hint.

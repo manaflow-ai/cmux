@@ -8,12 +8,12 @@ use crate::panic_free::JsonFields;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::{
     ResourceClientRecord, ViewLeaseStatus, ViewReleasePreparation, ViewResizePreparation,
     conversation_tabs_wire, detached_terminals::accepts_view_sizing,
 };
+use crate::client_public_id::public_client_id;
 use crate::mux::{Mux, clamp_terminal_size};
 use crate::resource::{
     BrowserPublicId, ClientPublicId, ContentPublicId, ResourceError, Selector, SessionPublicId,
@@ -33,20 +33,6 @@ pub(super) fn resource_session_id(
     mux.resolve_resource_path(crate::ResourceTarget::Session, &route)?
         .session
         .ok_or_else(|| ResourceError::not_found("session", "<resolved>"))
-}
-
-pub(crate) fn public_client_id(
-    session_id: &SessionPublicId,
-    client: u64,
-) -> Result<ClientPublicId, ResourceError> {
-    let mut digest = Sha256::new();
-    digest.update(b"cmux.protocol/2/client/");
-    digest.update(session_id.as_str().as_bytes());
-    digest.update(b"/");
-    digest.update(client.to_be_bytes());
-    let digest = digest.finalize();
-    let payload = digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect::<String>();
-    ClientPublicId::parse(format!("client_{payload}"))
 }
 
 fn resolve_resource_client(

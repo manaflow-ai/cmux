@@ -468,11 +468,11 @@ impl Mux {
             exit_settles: Arc::default(),
             terminal_respawns: terminal_respawn::TerminalRespawns::from_env(),
             daemon_shutdown_waker: Mutex::new(None),
-            clients: Arc::new(crate::server::ClientRegistry::new(
+            clients: (crate::server_hooks::server_hooks().new_clients)(
                 Arc::clone(&input_lane),
                 Arc::clone(&apps),
                 Arc::clone(&scripts),
-            )),
+            ),
             apps,
             tasks: Default::default(),
             scripts,

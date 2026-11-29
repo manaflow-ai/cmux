@@ -97,10 +97,10 @@ fn failed(operation: &str, reason: &str, message: String) -> ResourceError {
 }
 
 #[cfg(unix)]
-fn reason(error: crate::server::ChatMarkError) -> (&'static str, String) {
+fn reason(error: crate::chat_mark_error::ChatMarkError) -> (&'static str, String) {
     match error {
-        crate::server::ChatMarkError::Unavailable(message) => ("unavailable", message),
-        crate::server::ChatMarkError::Refused(message) => ("refused", message),
+        crate::chat_mark_error::ChatMarkError::Unavailable(message) => ("unavailable", message),
+        crate::chat_mark_error::ChatMarkError::Refused(message) => ("refused", message),
     }
 }
 

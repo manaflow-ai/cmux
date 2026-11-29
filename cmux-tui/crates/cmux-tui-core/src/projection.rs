@@ -1173,7 +1173,7 @@ impl cmux_projection::reap::Live for DaemonMounts {
 pub fn reap_once(acpmux_socket: Option<&Path>) -> cmux_projection::reap::Report {
     use cmux_projection::reap;
     let chats = acpmux_socket.map_or_else(reap::Chats::unread, |socket| {
-        crate::server::machine_chats(socket, CHATS_WITHIN)
+        (crate::server_hooks::server_hooks().machine_chats)(socket, CHATS_WITHIN)
     });
     let started = std::time::Instant::now();
     let places = reap::Places {

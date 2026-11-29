@@ -180,7 +180,7 @@ impl Mux {
             drop(registry.lease.take());
             drop(registry.session_guard.take());
         }
-        crate::server::cleanup(socket_path);
+        (crate::server_hooks::server_hooks().cleanup)(socket_path);
     }
 
     /// Stop the terminal readers and the journal writer; with
