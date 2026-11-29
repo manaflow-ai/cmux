@@ -133,36 +133,48 @@ pub fn set_size(display: &str, size: (u32, u32)) -> crate::Res<(u32, u32)> {
     Ok(before)
 }
 
-/// Fits this host's virtual display to the viewer's pane before a session opens its capture:
-/// `Some(size it had)` when it resized it (the session puts it back with [`restore`]), `None`
-/// when `display` is not the host's own virtual display, the viewer sent no pane size, or the
-/// size is already right. A failure is logged and the session streams the display as it is.
+/// Fits this host's virtual display to the viewer's pane before a session opens its capture.
+/// `Some(size it had)` whenever `display` is the host's own virtual display, so the session
+/// puts it back with [`restore`] after it, also after a resize while it ran (cap `view.resize`,
+/// `stream_resize.rs`); `None` for any other display, which is never resized. Without a pane
+/// size the display keeps its size; a failure is logged and the session streams it as it is.
 pub fn fit_for_session(display: &str, view_size: Option<&str>) -> Option<(u32, u32)> {
     let own = std::env::var(crate::linux_host::VIRTUAL_DISPLAY_ENV).ok();
     if !is_own_virtual_display(display, own.as_deref()) {
         return None;
     }
-    let view = ViewSize::parse(view_size?)?;
+    let Some(view) = view_size.and_then(ViewSize::parse) else {
+        return screen_size(display).ok();
+    };
     let size = target(view, MAX);
     let started = std::time::Instant::now();
     match set_size(display, size) {
-        Ok(before) if before != size => {
-            eprintln!(
-                "rd-host: the virtual display {display} fits the viewer's pane: {}x{} -> {}x{} ({} ms)",
-                before.0,
-                before.1,
-                size.0,
-                size.1,
-                started.elapsed().as_millis()
-            );
+        Ok(before) => {
+            if before != size {
+                eprintln!(
+                    "rd-host: the virtual display {display} fits the viewer's pane: {}x{} -> {}x{} ({} ms)",
+                    before.0,
+                    before.1,
+                    size.0,
+                    size.1,
+                    started.elapsed().as_millis()
+                );
+            }
             Some(before)
         }
-        Ok(_) => None,
         Err(e) => {
             eprintln!("rd-host: the virtual display {display} kept its size: {e}");
-            None
+            screen_size(display).ok()
         }
     }
+}
+
+/// The X screen's size on `display`.
+pub fn screen_size(display: &str) -> crate::Res<(u32, u32)> {
+    use x11rb::connection::Connection as _;
+    let (conn, n) = x11rb::connect(Some(display))?;
+    let s = &conn.setup().roots[n];
+    Ok((u32::from(s.width_in_pixels), u32::from(s.height_in_pixels)))
 }
 
 /// Puts the virtual display back to `size` after the session that resized it.

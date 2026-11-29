@@ -53,6 +53,18 @@ extension RemoteRdStreamTransport {
         state.withLock { $0.surfaces.take(stream: stream) } ?? AsyncStream { $0.finish() }
     }
 
+    /// The pane is now `width` x `height` pixels at backing `scale` (cap `view.resize`): sent
+    /// as it changes; the host waits until it holds for 300 ms, resizes its desktop and answers
+    /// `resized`, which moves `RemoteViewStatus.streamSize`. Nothing goes to a host whose
+    /// welcome did not list the cap, nor after the session ended.
+    public func sendViewSize(width: UInt32, height: UInt32, scale: UInt32) {
+        queue.async { [self] in
+            guard !engine.handshake.isEnded,
+                  engine.handshake.welcome?.caps?.contains(RemoteRdHello.viewResizeCap) == true else { return }
+            sendControl(.viewSize(width: width, height: height, scale: scale))
+        }
+    }
+
     /// Asks the host for an IDR on display stream `stream` (a popup surface's).
     public func requestKeyframe(stream: UInt16) {
         queue.async { [self] in
