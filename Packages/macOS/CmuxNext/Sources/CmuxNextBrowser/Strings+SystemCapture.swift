@@ -10,17 +10,17 @@ extension Strings {
 
     static func systemCaptureOff(_ capture: BrowserSystemCapture, origin: String) -> String {
         let app = systemCaptureAppName
-        return switch capture {
+        switch capture {
         case .screenRecording:
-            String(localized: "browser.systemCapture.screenRecording",
+            return String(localized: "browser.systemCapture.screenRecording",
                    defaultValue: "\(origin) can’t share your screen: Screen Recording is off for \(app). Turn on \(app) in System Settings › Privacy & Security › Screen & System Audio Recording, then quit and reopen \(app).",
                    bundle: .localizedModule)
         case .camera:
-            String(localized: "browser.systemCapture.camera",
+            return String(localized: "browser.systemCapture.camera",
                    defaultValue: "\(origin) can’t use your camera: camera access is off for \(app). Turn on \(app) in System Settings › Privacy & Security › Camera.",
                    bundle: .localizedModule)
         case .microphone:
-            String(localized: "browser.systemCapture.microphone",
+            return String(localized: "browser.systemCapture.microphone",
                    defaultValue: "\(origin) can’t use your microphone: microphone access is off for \(app). Turn on \(app) in System Settings › Privacy & Security › Microphone.",
                    bundle: .localizedModule)
         }
