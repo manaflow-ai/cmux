@@ -264,11 +264,14 @@ jobs:
         shell: bash
         run: |
           rustup target add "$TARGET"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install --locked cargo-zigbuild@0.20.0
 
       - name: Tests
         shell: bash
-        run: cargo test --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml --no-default-features --features "$FEATURES"
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml --no-default-features --features "$FEATURES"
 
       - name: Build
         id: build
@@ -277,6 +280,7 @@ jobs:
           CMUX_BUILD_SHA: ${{ steps.version.outputs.sha }}
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo zigbuild --release --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml \
             --no-default-features --features "$FEATURES" --bin cmux-rd --target "${TARGET}.${GLIBC_FLOOR}"
           # The target directory as cargo resolves it (a runner may set CARGO_TARGET_DIR).
@@ -341,6 +345,8 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 90 * 60 ))" >> "$GITHUB_ENV"'
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-rd-release-files
@@ -364,6 +370,12 @@ jobs:
           reset="$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)"
           now="$(date +%s)"
           if [[ "$left" -lt 20 && "$reset" -gt "$now" ]]; then
+            # JOB_END_EPOCH: a reset the job cannot outlast fails now, naming it, not mid-sleep.
+            if [ -n "${JOB_END_EPOCH:-}" ] && [ "$((reset + 5))" -gt "$((JOB_END_EPOCH - 90))" ]; then
+              until_z="$(date -u -d "@$reset" +%H:%MZ 2>/dev/null || echo "$reset")"
+              echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting $((reset - now + 5))s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+              exit 1
+            fi
             echo "REST budget at $left; waiting $((reset - now + 5))s for its reset"
             sleep "$((reset - now + 5))"
           fi
