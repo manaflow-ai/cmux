@@ -278,7 +278,8 @@ comes to you."
         let company =
             self.bg_running_in(dir, |r| r.notify && r.id != id && r.subagent.is_none()) > 0;
         let polling = ok && idle && self.bg_own_end_recently(dir, record);
-        let end = TaskEnd { prompt_id, text, provenance, ok, orphan: ended.is_some(), company, polling };
+        let end =
+            TaskEnd { prompt_id, text, provenance, ok, orphan: ended.is_some(), company, polling };
         self.deliver_task_end(session, end, move || {
             if let Err(e) = crate::home_fs::write(&mark, b"") {
                 tracing::warn!(mark = %mark.display(), "a task end was not marked sent: {e}");
@@ -1090,8 +1091,16 @@ mod tests {
         for company in [false, true] {
             assert_eq!(end_hold(true, true, false, true, company, false), Some(None));
             assert_eq!(end_hold(true, false, true, false, company, false), Some(None));
-            assert_eq!(end_hold(true, false, false, false, company, true), None, "a turn may wait on it");
-            assert_eq!(end_hold(false, false, false, true, company, false), None, "a failure wakes");
+            assert_eq!(
+                end_hold(true, false, false, false, company, true),
+                None,
+                "a turn may wait on it"
+            );
+            assert_eq!(
+                end_hold(false, false, false, true, company, false),
+                None,
+                "a failure wakes"
+            );
             assert_eq!(end_hold(false, true, true, true, company, false), None);
         }
         assert_eq!(end_hold(true, false, false, true, true, false), Some(Some(OWN_END_HOLD_MS)));

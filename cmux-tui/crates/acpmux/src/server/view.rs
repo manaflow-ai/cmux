@@ -42,7 +42,9 @@ pub(super) fn shows_person(conn: &Conn, visible: Option<&Value>) -> bool {
         Some(Value::Bool(false)) => false,
         _ if !a_person(conn) => false,
         Some(Value::Bool(true)) => true,
-        _ => conn.declared().is_none() && *conn.name.lock_or_recover() != crate::cli_caller::CLI_NAME,
+        _ => {
+            conn.declared().is_none() && *conn.name.lock_or_recover() != crate::cli_caller::CLI_NAME
+        }
     }
 }
 

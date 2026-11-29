@@ -263,6 +263,49 @@ impl Daemon {
     }
 }
 
+/// The daemon's open fds by kind: `socket`, `pipe`, an anon inode's name, else a file's path
+/// with ids folded to `*` (a run of 8+ hex digits or dashes), so a per-chat file counts as one
+/// kind. Linux only (`/proc`); elsewhere empty.
+fn fd_kinds(pid: u32) -> Value {
+    let mut kinds = std::collections::BTreeMap::<String, u64>::new();
+    let Ok(dir) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { return json!({}) };
+    for entry in dir.flatten() {
+        let Ok(target) = std::fs::read_link(entry.path()) else { continue };
+        let target = target.to_string_lossy();
+        let kind = if let Some((kind, _)) = target.split_once(":[") {
+            kind.to_owned()
+        } else if let Some(name) = target.strip_prefix("anon_inode:") {
+            name.to_owned()
+        } else {
+            fold_ids(&target)
+        };
+        *kinds.entry(kind).or_default() += 1;
+    }
+    json!(kinds)
+}
+
+/// `path` with each run of 8 or more hex digits and dashes made `*`, and the scratch dir's own
+/// prefix (up to the last `scratch-` style tmp component) left as it is.
+fn fold_ids(path: &str) -> String {
+    let mut out = String::new();
+    let mut run = String::new();
+    for c in path.chars().chain(std::iter::once('/')) {
+        if c.is_ascii_hexdigit() || c == '-' {
+            run.push(c);
+            continue;
+        }
+        if run.len() >= 8 {
+            out.push('*');
+        } else {
+            out.push_str(&run);
+        }
+        run.clear();
+        out.push(c);
+    }
+    out.pop();
+    out
+}
+
 /// The readings of a settled daemon: RSS, threads, fds, children, and the median idle window.
 fn settled(daemon: &Daemon) -> Value {
     let windows: u32 = env_or("ACPMUX_COST_WINDOWS", 3);
@@ -285,6 +328,7 @@ fn settled(daemon: &Daemon) -> Value {
         "rssMiB": last.rss as f64 / 1048576.0,
         "threads": last.threads,
         "fds": last.fds,
+        "fdKinds": fd_kinds(pid),
         "children": procs,
         "childrenRssMiB": procs_rss as f64 / 1048576.0,
         "idleCpuPct": cpu[cpu.len() / 2].as_secs_f64() * 100.0 / window.as_secs_f64(),
