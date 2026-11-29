@@ -72,3 +72,49 @@ test("rail key lookup finds an indexed prompt by its promptId key", () => {
   expect(rows.keyIndex("chat#prompt-p-9999")).toBe(9_999);
   expect(rows.keyIndex("chat#prompt-missing")).toBeUndefined();
 });
+
+// RFD 0199 §1: a shed appends to the index without rebuilding it. Heads built a merge stay the shed's 30 at 1k and 10k.
+test("an append merge builds a head only for each shed prompt, at 1k and 10k", () => {
+  for (const count of [1_000, 10_000]) {
+    const all = heads(count);
+    const index = PromptHeads.of(all.slice(0, count - 30).map(({ reply: _, ...head }) => head));
+    PromptHeads.indexOfPromptId(index, "p-0");
+    const before = promptHeadsStats.mergedHeads;
+    const merged = PromptHeads.merged(index, all.slice(count - 30));
+    expect(promptHeadsStats.mergedHeads - before).toBe(30);
+    expect(merged.length).toBe(count);
+  }
+});
+
+// The spliced columns read back as the heads `of` builds from the same prompts: cut, reply fills, others, dup ids.
+test("a spliced merge equals the merge rebuilt from heads", () => {
+  const all = heads(200).map((head, index) => ({
+    ...head,
+    ...(index % 7 === 0 ? { others: true as const } : {}),
+    ...(index === 190 ? { promptId: "p-3" } : {}),
+  }));
+  const index = PromptHeads.of(
+    all.slice(0, 150).map(({ reply: _, ...head }) => (head.seq % 3 ? head : { ...head, reply: "kept" })),
+  );
+  const extra = [...all.slice(140, 145), ...all.slice(150, 200)];
+  for (const [from, before] of [
+    [-Infinity, Infinity],
+    [all[20]!.seq, Infinity],
+    [all[20]!.seq, all[180]!.seq],
+  ] as const) {
+    const merged = PromptHeads.merged(index, extra, from, before);
+    const expected: PromptHead[] = [];
+    for (let at = 0; at < index.length; at += 1) {
+      const head = PromptHeads.head(index, at);
+      if (head.seq < from || head.seq >= before) continue;
+      const fill = extra.find((e) => e.seq === head.seq);
+      expected.push(fill?.reply && !head.reply ? { ...head, reply: fill.reply } : head);
+    }
+    for (const head of all.slice(150, 200)) if (head.seq >= from && head.seq < before) expected.push(head);
+    const rebuilt = PromptHeads.of(expected);
+    expect(merged.length).toBe(rebuilt.length);
+    for (let at = 0; at < merged.length; at += 1)
+      expect(PromptHeads.head(merged, at)).toEqual(PromptHeads.head(rebuilt, at));
+    expect(structuredClone(merged).texts).toBe(rebuilt.texts);
+  }
+});
