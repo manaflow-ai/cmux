@@ -1935,6 +1935,15 @@ export async function waitForReadySpare<T extends { spare: string | null }>(prep
 }
 
 /**
+ * The claim path's ready listener for waitForReadySpare, or none. The reserved home chat needs a spare its warm named
+ * (warm-home runs on it before the claim), so it keeps warming to the bound: with the listener, prod stub runs
+ * 46215818022 and 46217553049 stopped at 5 s on "the claim path's spare ready", named none, and skipped warm-home.
+ */
+export function spareWaitListener(homeChat: string, ready: (ms: number) => Promise<string | null>): ((ms: number) => Promise<string | null>) | undefined {
+  return homeChat === "reserved" ? undefined : ready;
+}
+
+/**
  * A ready spare the claim path reports on the team's Cloud wire: a `cloud.spare.ready` frame (SpareReady.ts, sent when an
  * unclaimed spare's connection turns ready) or a subscribe snapshot's `spares_needing_login`. Its machine, else null.
  */
@@ -6589,7 +6598,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             request: { platform, account, scope, currentScope: scope }, wireTeam,
             programs: loginPrograms(readFileSync(INSTALLER_SWIFT, "utf8"), "claude", Boolean(team)), login,
             ownerScope: team ? "owner or team" : "owner", index: 0, journey: J, readyBudgetMs: 120_000,
-          }), preclaimSpareWait * 1000, { ready: (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms) });
+          }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           prepared = got;
           const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
           J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : "warm-spare named no spare: the login goes with the agent's start") + waited + preclaimPhasesText(prepared.phases) });

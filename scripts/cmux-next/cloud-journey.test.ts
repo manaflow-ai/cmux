@@ -243,6 +243,20 @@ describe("cloud journey", () => {
     expect(listened).toEqual([15_000, 15_000]);
   });
 
+  test("the reserved home chat waits for a named spare: no claim-path listener, so warm-home has a spare to run on", async () => {
+    // Prod stub runs 46215818022 and 46217553049: the claim path's ready ended the wait at 5 s with no spare named.
+    const ready = async () => "vm_Ready0123456789";
+    expect(journey.spareWaitListener("reserved", ready)).toBeUndefined();
+    expect(journey.spareWaitListener("none", ready)).toBe(ready);
+    let t = 0;
+    const named = [null, null, "vm_Named0123456789"];
+    const out = await waitForReadySpare(async () => ({ spare: named.shift() ?? null }), 120_000, {
+      pollMs: 15_000, now: () => t, sleep: async (ms) => { t += ms; }, ready: journey.spareWaitListener("reserved", ready),
+    });
+    expect(out.prepared.spare).toBe("vm_Named0123456789");
+    expect(out.wait).toEqual({ waited_ms: 30_000, attempts: 3, cold_after_wait: false, ready_by: "warm" });
+  });
+
   test("a hit is read from the claim answer: a claim object and no fallback, whatever the warm named", () => {
     expect(claimTookSpare({ machine: { id: "vm_x" }, claim: { behind: false } })).toBe(true);
     expect(claimTookSpare({ machine: { id: "vm_x" }, claim: { behind: true }, spare_skips: { image: 1 } })).toBe(true);
