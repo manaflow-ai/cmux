@@ -1,14 +1,22 @@
 import XCTest
 
 /// Leo, 2026-11-23: "the buttons atop the composer in the terminal warrant a redesign. why are those things always showing? ... and the buttons are really small."
+/// Leo, 2026-11-29, taking the on-demand row back: "the old version showed it when teh keyboard was down is why".
 /// Leo, 2026-11-25, on the 44 pt keys that followed: "We can just bring it back to what the older size was" (28 pt).
 final class TerminalKeyRowOnDemandUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
+    /// The key is laid out open (its 28 pt slot) and inside the window.
     @MainActor
-    func testKeyRowAppearsOnlyWhileKeyboardIsUp() {
+    static func onScreen(_ key: XCUIElement, in app: XCUIApplication) -> Bool {
+        let frame = key.frame, window = app.windows.firstMatch.frame
+        return frame.height >= 27.5 && frame.minY >= window.minY && frame.maxY <= window.maxY
+    }
+
+    @MainActor
+    func testKeyRowShowsWithTheKeyboardUpOrDown() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -20,9 +28,12 @@ final class TerminalKeyRowOnDemandUITests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         let key = app.buttons["terminal.key.keyboard"]
         XCTAssertTrue(field.waitForExistence(timeout: 30))
-        attach("1-keyboard-down-no-keys")
+        attach("1-keyboard-down-keys-at-bottom")
         XCTAssertFalse(keyboard.exists)
-        XCTAssertFalse(key.exists && key.isHittable, "the key row is hidden on launch")
+        // Keyboard down: the key row is at the bottom (classic; Leo, 2026-11-29: "the old version
+        // showed it when teh keyboard was down").
+        XCTAssertTrue(key.waitForExistence(timeout: 5) && Self.onScreen(key, in: app), "the key row shows with the keyboard down (\(key.frame))")
+        XCTAssertEqual(key.label, "Show Keyboard")
 
         field.tap()
         XCTAssertTrue(key.waitForExistence(timeout: 5))
@@ -39,13 +50,25 @@ final class TerminalKeyRowOnDemandUITests: XCTestCase {
         // cmux-next-ios/FlowSuite/README.md, from cmux#53325): its bottom edge is at or above the keyboard's top.
         XCTAssertLessThanOrEqual(key.frame.maxY, keyboard.frame.minY + 0.5,
                                  "the key row (\(key.frame)) overlaps the keyboard (\(keyboard.frame))")
-        XCTAssertGreaterThan(key.frame.minY, keyboard.frame.minY - 160,
-                             "the key row (\(key.frame)) floats far above the keyboard (\(keyboard.frame))")
+        // Classic's dock: the row sits on the composer (which grows with its draft), never floating
+        // up over terminal text.
+        XCTAssertLessThanOrEqual(key.frame.maxY, field.frame.minY, "the key row sits above the composer")
+        XCTAssertGreaterThan(key.frame.maxY, field.frame.minY - 60,
+                             "the key row (\(key.frame)) floats far above the composer (\(field.frame))")
+
+        // Keyboard up, scroll the terminal up (a finger dragging down over the rows): the key row
+        // stays (Leo, 2026-11-29: "when you scroll up it disappears").
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        XCTAssertTrue(key.exists && Self.onScreen(key, in: app), "the key row stays when the terminal scrolls up (\(key.frame))")
+        attach("2b-scrolled-up-keys-stay")
 
         // A finger's tap in the key's middle (not `tap()`, which first asks XCUITest's hit point).
-        key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "a tap on the keyboard key did not reach it")
-        XCTAssertTrue(key.waitForNonExistence(timeout: 5) || !key.isHittable)
+        if keyboard.exists {
+            key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "a tap on the keyboard key did not reach it")
+        }
+        XCTAssertTrue(key.waitForExistence(timeout: 5) && Self.onScreen(key, in: app), "the key row stays when the keyboard goes down (\(key.frame))")
         attach("3-keyboard-down-again")
     }
 
