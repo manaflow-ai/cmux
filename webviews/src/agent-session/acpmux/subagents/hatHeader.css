@@ -310,7 +310,7 @@
   content: "";
   position: absolute;
   z-index: -1;
-  inset-block: calc((var(--acpmux-tray-head-height) - var(--acpmux-tray-control, 20px)) / 2 + 1px);
+  inset-block: calc((var(--acpmux-tray-head-height) - var(--acpmux-tray-control)) / 2 + var(--cmux-hairline));
   inset-inline: 0;
   border-radius: var(--ds-radius-control, 6px);
   pointer-events: none;
@@ -345,8 +345,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(var(--acpmux-tray-control, 20px) - 4px);
-  height: calc(var(--acpmux-tray-control, 20px) - 4px);
+  width: calc(var(--acpmux-tray-control, 20px) - var(--ds-space-1));
+  height: calc(var(--acpmux-tray-control, 20px) - var(--ds-space-1));
   border-radius: var(--ds-radius-control, 6px);
   color: var(--agent-muted);
   opacity: 0;
