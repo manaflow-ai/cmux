@@ -36,6 +36,9 @@
 //                           nodes: the floor of any main-thread painter) or worker (the real pane plus an
 //                           OffscreenCanvas painted from a dedicated Worker on its own socket and frame loop; frame_*
 //                           are then the worker's frames and react_frame_p95_ms the pane's, in the same run)
+//                           or native (the real pane with Experiments `nativeTranscript` on: the Rust transcript's
+//                           Worker, nativeTranscript/, paints the viewport; frame_* are its frames, as for worker)
+//   history_rows            --history-rows N: the rows the chat already held when it opened (0: attached empty)
 //   hidden_page             --hidden-page ARM, a hidden chat page under the same replay (Leo: "Why should non visible
 //                           thing even affect the renderer thread anyways?"): off (the default: the shown pane), rebuild
 //                           (the page reads hidden from its first script, so hiddenRebuild.ts may reload a grown page) or
@@ -44,7 +47,7 @@
 //                           renderer_process_cpu_pct (every renderer process's CPU over the window, CDP SystemInfo, which
 //                           a reload's new document or process still counts); its busy and CPU sum across reloads. Its
 //                           frame_* are not a visible-frame reading: a forced-hidden headless page still draws.
-//   bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile]
+//   bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile] [--history-rows N] [--hidden-page ARM]
 // Exit 0 with a reading (even a null frame p95, which says why), 1 when the page never attached or the run failed.
 /// <reference types="bun" />
 import fs from "node:fs";
@@ -53,7 +56,7 @@ import path from "node:path";
 import { chromium } from "./browsers";
 import type { CDPSession } from "playwright";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
-import { parseLog, type ReplayLog } from "./replayLogs";
+import { parseLog, type ReplayLog, longLog, rowsIn } from "./replayLogs";
 import { printProfile, type CpuProfile } from "./support/profile";
 import { DOM_FLOOR_HTML, PAINTER_WORKER_JS, workerOverlay } from "./support/viewportPainter";
 
@@ -81,6 +84,9 @@ const LAST_REBUILD_KEY = "cmux.hiddenRebuild.at";
 /// How often a hidden arm reads the main thread's task time, so a reload (which starts the counters over) loses at most
 /// this much of the window.
 const HIDDEN_SAMPLE_MS = 2_000;
+/// --history-rows N: the chat is open on N rows already (longLog's finished turns, served in the attach), and the
+/// recorded log then streams live on top of them: the "100k-row chat open under load" case. 0 (default) attaches empty.
+const HISTORY_ROWS = Number(flag("--history-rows") ?? 0);
 /// Fewer gaps than this in the window is no frame p95 (the goal's sensor holds the same floor, perf_sensor.py).
 const MIN_FRAMES = 60;
 /// frameTally.ts BUCKET_MS and BUCKETS: bucket i holds gaps in [i * 0.1, (i + 1) * 0.1) ms; BUCKETS holds 100 ms+.
@@ -90,11 +96,12 @@ const BUCKETS = 1000;
 const FLUSH_WAIT_MS = 6_000;
 if (
   ![RATE, SECONDS, WARM].every((n) => Number.isFinite(n) && n > 0) ||
-  !["react", "dom-floor", "worker"].includes(PAINTER) ||
+  !(Number.isInteger(HISTORY_ROWS) && HISTORY_ROWS >= 0) ||
+  !["react", "dom-floor", "worker", "native"].includes(PAINTER) ||
   !["off", "rebuild", "hold"].includes(HIDDEN_PAGE)
 ) {
   console.error(
-    "usage: bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile] [--trace FILE] [--painter react|dom-floor|worker] [--hidden-page off|rebuild|hold]",
+    "usage: bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile] [--trace FILE] [--painter react|dom-floor|worker|native] [--history-rows N] [--hidden-page off|rebuild|hold]",
   );
   process.exit(2);
 }
@@ -138,6 +145,7 @@ type Reading = {
   scenario: string;
   log: string;
   log_records: number;
+  history_rows: number;
   rate: number;
   seconds: number;
   records: number;
@@ -177,12 +185,41 @@ function pctOfWall(seconds: number, wallMs: number): number | null {
   return wallMs > 0 ? Math.round((seconds * 1000 * 1000) / wallMs) / 10 : null;
 }
 
+/// The log with `rows` rows of finished history before it (pure): longLog's turns, then the log's records renumbered
+/// after them into the history's session, so the attach serves the history and the replay streams the log live.
+/// `live` is how many records the replay streams.
+export function withHistory(log: ReplayLog, rows: number): ReplayLog & { live: number } {
+  if (rows <= 0) return { ...log, live: log.events.length };
+  const sample = longLog({ turns: 200, checkpoints: [] });
+  const perTurn = rowsIn(sample.events) / 200;
+  let base = longLog({ turns: Math.ceil(rows / perTurn), checkpoints: [] });
+  for (let turns = Math.ceil(rows / perTurn); rowsIn(base.events) < rows; turns += Math.ceil(turns / 50))
+    base = longLog({ turns, checkpoints: [] });
+  const offset = base.events.length;
+  const lastAt = base.events[offset - 1]?.at ?? 0;
+  const firstAt = log.events[0]?.at ?? 0;
+  const live = log.events.map((event, index) => ({
+    ...event,
+    sessionId: base.sessionId,
+    seq: offset + index + 1,
+    at: lastAt + 60_000 + (event.at - firstAt),
+    msg:
+      event.msg && typeof event.msg === "object" && "params" in (event.msg as Record<string, unknown>)
+        ? JSON.parse(
+            JSON.stringify(event.msg).replaceAll(JSON.stringify(log.sessionId), JSON.stringify(base.sessionId)),
+          )
+        : event.msg,
+  }));
+  return { ...base, name: `${log.name} after ${rows} rows`, events: [...base.events, ...live], live: live.length };
+}
+
 async function run(): Promise<Reading> {
-  const log: ReplayLog = parseLog(path.basename(LOG_FILE), fs.readFileSync(LOG_FILE, "utf8"));
+  const log = withHistory(parseLog(path.basename(LOG_FILE), fs.readFileSync(LOG_FILE, "utf8")), HISTORY_ROWS);
+  const history = log.events.length - log.live;
   const releases: (() => unknown)[] = [];
   try {
     // ---------- the stand-in acpmux: serves the session, keeps the frame tally the page sends ----------
-    let served = 0;
+    let served = history;
     let status = "running";
     // Every attached socket gets the records: the worker arm's painter attaches beside the pane.
     const sockets = new Set<{ send(data: string): void }>();
@@ -234,6 +271,8 @@ async function run(): Promise<Reading> {
         return server.upgrade(request, { data: undefined }) ? undefined : new Response("acpmux", { status: 426 });
       },
       websocket: {
+        // A --history-rows attach answer is one message of hundreds of MB (Bun's default cap is 16 MB).
+        maxPayloadLength: 1 << 30,
         message(ws, raw) {
           const message = JSON.parse(String(raw)) as {
             id?: number;
@@ -347,6 +386,20 @@ async function run(): Promise<Reading> {
       await cdp.send("Profiler.start");
     }
     const endpoint = `ws://127.0.0.1:${daemon.port}/`;
+    if (PAINTER === "native")
+      // The real pane with Experiments `nativeTranscript` on, as the app's push would set it the moment the
+      // pane installs its bridge (pane/paneSnapshot.ts): the Rust transcript's Worker paints the viewport.
+      await page.addInitScript(() => {
+        let bridge: { applyExperiments?: (value: unknown) => void } | undefined;
+        Object.defineProperty(window, "cmuxAcpmuxBridge", {
+          configurable: true,
+          get: () => bridge,
+          set: (value: typeof bridge) => {
+            bridge = value;
+            value?.applyExperiments?.({ nativeTranscript: true });
+          },
+        });
+      });
     if (PAINTER === "worker")
       await page.addInitScript(workerOverlay, {
         endpoint,
@@ -357,7 +410,8 @@ async function run(): Promise<Reading> {
       `&token=t&session=${encodeURIComponent(log.sessionId)}` +
       // A shipped build's scheme, as Leo's NIGHTLY names: the dev host's default `cmux-dev` turns on the dev-only
       // layout-motion audit (devMotionAudit.ts), which sampled every box each frame and was ~8% of this reading.
-      `&scheme=cmux`;
+      `&scheme=cmux` +
+      (PAINTER === "native" ? "&nativeTally=1" : "");
     const consoleTail: string[] = [];
     page.on("console", (m) => consoleTail.push(`${m.type()}: ${m.text()}`.slice(0, 300)));
     page.on("pageerror", (e) => consoleTail.push(`pageerror: ${e.message}`.slice(0, 300)));
@@ -378,7 +432,7 @@ async function run(): Promise<Reading> {
         `the pane never drew its transcript: ${String(error).split("\n")[0]}; page: ${JSON.stringify(body)}; console: ${consoleTail.slice(-8).join(" | ")}`,
       );
     }
-    const want = PAINTER === "worker" ? 2 : 1;
+    const want = PAINTER === "worker" || PAINTER === "native" ? 2 : 1;
     const attachStart = Date.now();
     for (let tries = 0; sockets.size < want && tries < 600; tries++) await page.waitForTimeout(50);
     if (sockets.size < want)
@@ -479,20 +533,21 @@ async function run(): Promise<Reading> {
       schema: "replay-under-load/v1",
       scenario: `replay ${log.name} at ${RATE} records/s, ${SECONDS} s window${PAINTER === "react" ? "" : `, painter ${PAINTER}`}${HIDDEN_PAGE === "off" ? "" : `, hidden page ${HIDDEN_PAGE}`}`,
       log: log.name,
-      log_records: log.events.length,
+      log_records: log.events.length - history,
+      history_rows: HISTORY_ROWS > 0 ? rowsIn(log.events, history) : 0,
       rate: RATE,
       seconds: SECONDS,
       records: sent,
       painter: PAINTER,
-      hidden_page: HIDDEN_PAGE,
-      ...(HIDDEN_PAGE === "off"
-        ? {}
-        : {
-            navigations,
-            rebuild_lines: rebuildLines,
-            renderer_process_cpu_pct: pctOfWall(procAfter - procBefore, wallMs),
-          }),
-      ...(PAINTER === "worker" ? { react_frame_p95_ms: quantile(paneCounts, 0.95) } : {}),
+//   hidden_page             --hidden-page ARM, a hidden chat page under the same replay (Leo: "Why should non visible
+//                           thing even affect the renderer thread anyways?"): off (the default: the shown pane), rebuild
+//                           (the page reads hidden from its first script, so hiddenRebuild.ts may reload a grown page) or
+//                           hold (hidden too, but its last-rebuild stamp is in the future, so it never rebuilds). A hidden
+//                           arm adds navigations, rebuild_lines (its `cmux.hiddenRebuild` console lines) and
+//                           renderer_process_cpu_pct (every renderer process's CPU over the window, CDP SystemInfo, which
+//                           a reload's new document or process still counts); its busy and CPU sum across reloads. Its
+//                           frame_* are not a visible-frame reading: a forced-hidden headless page still draws.
+//   bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile]
       frames,
       frame_p50_ms: quantile(counts, 0.5),
       frame_p95_ms: enough ? quantile(counts, 0.95) : null,
