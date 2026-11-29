@@ -4,7 +4,8 @@
 Run 46142896615 (NIGHTLY 4613363345501) failed "auto: no Runs On control on the New Tab page ... the control shows only
 with an active Cloud plan" with 0 AX rows read at launch and at the failure: the read asked no walk budget, read no
 tree_markdown, dropped CuaDriver's errors, and the copy ran without CMUX_NEXT_ACCESSIBILITY, so its CEF pages had no
-tree. The checks: every get_window_state asks timeout_ms 8000 and the tree; a structuredContent answer and its
+tree. Run 46164486946 then got every row from tree_markdown alone and dropped each row's [N], so the composer on
+screen was "not in the tree"; a markdown row keeps its index. The checks: every get_window_state asks timeout_ms 8000 and the tree; a structuredContent answer and its
 tree_markdown rows are read; an error is kept for the note; an empty tree or a page without its composer is the rig's
 (RigFailure), and only a read page without Runs On is a product failure; the launch passes the accessibility switch.
 Run: python3 -I scripts/measure/tests/cloud-mvp-nightly-readback.test.py
@@ -61,6 +62,15 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(rb.has_text(seen, "Runs On"), "Runs On")
         self.assertEqual(sum(1 for e in seen if e.get("label") == "Type a question"), 1)  # indexed once, not twice
         self.assertGreater(rb.LAST_READ["markdown"], 0)
+
+    def test_markdown_only_rows_keep_their_index_so_the_composer_is_clickable(self):
+        # Run 46164486946: `elements` empty, every row from tree_markdown, composer on screen yet "no composer field".
+        seen, _ = self.read({"structuredContent": {"elements": [], "tree_markdown": MARKDOWN}})
+        field = rb.composer(seen)
+        self.assertIsNotNone(field)
+        self.assertEqual(field["element_index"], 3)
+        self.assertEqual(field["_window"], 7)
+        self.assertFalse(rb.clickable(next(e for e in seen if e["role"] == "AXGroup")))  # no [N]: not clickable
 
     def test_an_error_is_kept_and_an_empty_tree_is_the_rigs(self):
         seen, _ = self.read({"error": "exit 1: AX API disabled"})
@@ -129,6 +139,53 @@ class ReadTest(unittest.TestCase):
         self.assertIn('CMUX_NEXT_ACCESSIBILITY=1 "$side" launch', script)
         side = (ROOT / "scripts/cmux-next/side-instance.sh").read_text()
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
+
+
+
+class AppTrustTest(unittest.TestCase):
+    def test_a_missing_provider_names_the_app_and_daemon_signatures_and_the_relay_log(self):
+        """Run 46228594848 failed "needs the cmux Mac app connected" with no word on which side's proof was refused."""
+        import tempfile
+        app = Path(tempfile.mkdtemp()) / "copy.app"
+        (app / "Contents/MacOS").mkdir(parents=True)
+        (app / "Contents/MacOS/cmux").write_text("")
+        (app / "Contents/Resources/bin").mkdir(parents=True)
+        (app / "Contents/Resources/bin/cmux").write_text("")
+        calls = []
+
+        def run(argv, timeout=30):
+            calls.append(argv)
+            if argv[0] == "codesign":
+                return "TeamIdentifier=7WLXT3NR37\n" if argv[-1].endswith("bin/cmux") else "TeamIdentifier=not set\n"
+            if argv[0] == "ps":
+                return f"  10 1 {app}/Contents/Resources/bin/cmux-tui --session x\n  11 1 /Applications/cmux.app/Contents/Resources/bin/cmux-tui\n"
+            return "2026-11-29 05:30:00 cmux[9] credential provider: not the verified app connection; not registered\n"
+        old = rb._run, rb.lkr.rpc, dict(rb.COPY)
+        rb._run = run
+        rb.COPY.update({"app": str(app), "pid": 9})
+        rb.lkr.rpc = lambda sock, method, timeout=0: (
+            {"signed_in": True} if method == "auth.status" else {"loaded": False, "last_error": "needs the cmux Mac app connected"})
+        try:
+            gate = rb.cloud_gate("sock")
+        finally:
+            rb._run, rb.lkr.rpc = old[0], old[1]
+            rb.COPY.clear(); rb.COPY.update(old[2])
+        trust = gate["app_trust"]
+        self.assertEqual(trust["app_team"], "not set")
+        self.assertEqual(trust["bundled_daemon_team"], "7WLXT3NR37")
+        self.assertEqual(len(trust["daemons_of_copy"]), 1)
+        self.assertEqual(trust["other_daemons"], 1)
+        self.assertIn("not the verified app connection", gate["cause"])
+        self.assertTrue(any(a[0] == "log" and "processID == 9" in " ".join(a) for a in calls))
+
+    def test_a_loaded_list_reads_no_trust(self):
+        old = rb.lkr.rpc
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"signed_in": True} if method == "auth.status" else {"loaded": True, "machines": []}
+        try:
+            gate = rb.cloud_gate("sock")
+        finally:
+            rb.lkr.rpc = old
+        self.assertNotIn("app_trust", gate)
 
 
 if __name__ == "__main__":
