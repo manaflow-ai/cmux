@@ -42,6 +42,12 @@ pub struct Evidence {
     pub detail: String,
 }
 
+impl Evidence {
+    pub fn new(harness: &str, at: u64, seen: Seen, detail: String) -> Self {
+        Self { harness: harness.to_owned(), at, seen, detail }
+    }
+}
+
 /// The longest `detail` a host's health carries.
 const DETAIL_CHARS: usize = 160;
 

@@ -4,7 +4,7 @@ const NOW: u64 = 1_000_000_000_000;
 const MIN: u64 = 60_000;
 
 fn ev(harness: &str, ago: u64, seen: Seen) -> Evidence {
-    Evidence { harness: harness.into(), at: NOW - ago, seen, detail: format!("{seen:?}") }
+    Evidence::new(harness, NOW - ago, seen, format!("{seen:?}"))
 }
 
 #[test]
