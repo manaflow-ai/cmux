@@ -6,8 +6,7 @@ Each actions/checkout of this repo in such a job must come after a ./.github/act
 gated on that step's `served` output, so the checkout from github.com runs only as the fallback. The job must also
 bring the action from the mirror first and drop any borrowed .git at its end.
 
-Workflows that serve from the mirror with their own inline steps (nightly.yml and the two that predate the action)
-are listed in INLINE and checked for the mirror's paths instead.
+Jobs not converted yet are listed in PENDING with the reason, so each one is a named, known github.com fetch.
 """
 import re
 import sys
@@ -17,7 +16,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = re.compile(r"cmux-gcp-nightly-(jit-)?x64|glaeda-")
-INLINE = {"nightly.yml", "auto-resume-nightly-notarization.yml", "nightly-next-tick.yml"}
 # Not converted yet: name each with its reason. An entry here is a known github.com fetch on an owned label.
 PENDING = {
     "cmux-next-ios-kit.yml": "iOS workflow, held by the iOS merge pause",
@@ -25,6 +23,11 @@ PENDING = {
     "ios-app-review-readiness.yml": "iOS workflow, held by the iOS merge pause",
     "ios-asc-ops.yml": "iOS workflow, held by the iOS merge pause",
     "ios-reliability-matrix.yml": "iOS workflow, held by the iOS merge pause",
+    "auto-resume-nightly-notarization.yml": "its own mirror pack and serve steps land in #67733",
+    "nightly-next-tick.yml": "its own mirror steps land in #68012; convert to the action after",
+    "nightly-sign.yml:admit": "a shadow job: its test allows only a pinned actions/checkout and main's admit tool",
+    "nightly.yml:promote-nightly-next": "nightly.yml's build jobs serve inline; the promote jobs follow",
+    "nightly.yml:promote-nightly-next-acked": "nightly.yml's build jobs serve inline; the promote jobs follow",
 }
 ACTION = "./.github/actions/mirror-checkout"
 
@@ -48,10 +51,12 @@ def main() -> int:
             if not checkouts:
                 continue
             where = f"{wf.name}:{name}"
-            if wf.name in INLINE:
-                if "cmux-git/cmux.git" not in yaml.dump(job) and "mirror" not in yaml.dump(job):
-                    failures.append(f"{where}: checks out from github.com with no mirror step")
+            if where in PENDING:
                 continue
+            inline = {s.get("id"): k for k, s in enumerate(steps) if s.get("id") and "cmux-git" in str(s.get("run", ""))}
+            if all(any(re.search(rf"steps\.{re.escape(i)}\.outputs\.", str(steps[k].get("if", ""))) and j < k
+                       for i, j in inline.items()) for k in checkouts):
+                continue  # served by the job's own inline mirror steps, as in nightly.yml
             ids = {s.get("id"): k for k, s in enumerate(steps) if s.get("uses") == ACTION}
             boot = next((k for k, s in enumerate(steps) if s.get("id") == "mirror-action"), None)
             if boot is None:
