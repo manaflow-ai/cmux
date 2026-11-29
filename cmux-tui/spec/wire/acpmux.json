@@ -134,6 +134,7 @@
     "method:_acpmux/browser_workspaces",
     "method:_acpmux/callers",
     "method:_acpmux/chat/route.set",
+    "method:_acpmux/chat_export",
     "method:_acpmux/chat_fork",
     "method:_acpmux/chat_move",
     "method:_acpmux/chat_open",
@@ -1363,6 +1364,10 @@
       "method:_acpmux/transfer_receive",
       "method:_acpmux/transfer_stage",
       "method:_acpmux/transfer_stage_finish"
+    ],
+    "transfer-uploads-v1": [
+      "method:_acpmux/transfer_receive",
+      "method:_acpmux/transfer_write"
     ],
     "trigger-chat-v1": [
       "method:trigger/chat.ensure",
