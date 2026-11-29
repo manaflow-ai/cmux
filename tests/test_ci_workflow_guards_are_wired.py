@@ -49,6 +49,9 @@ UNWIRED: set[str] = {
     # scripts/install-axe-ci.sh's sha256 refusal and reads ios-e2e.yml and iroh-release-gate.yml only to check they
     # call that script, not the Homebrew tap. Run it by hand when any of them changes. Exit: when a workflow runs it.
     "tests/test_install_axe_ci.py",
+    # lane = "manual" (no new CI tests): reads every workflow to check that owned-label checkouts come from the host's
+    # git mirror first. Run it by hand when a checkout on those labels changes. Exit: when a workflow runs it.
+    "tests/test_owned_label_checkouts_use_mirror.py",
 }
 
 
