@@ -21,6 +21,9 @@ const { cmuxCommandRefusal, mergedCommands } = await importWithDom(
   () => import("../src/agent-session/acpmux/cmuxCommands"),
 );
 const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+// These tests read a pending attachment's chip at its place in the text: the inline view. The strip
+// view (the default since #55723) draws no chip in the text's hidden nodes since #65738.
+const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -92,6 +95,7 @@ beforeAll(() => {
     },
   });
   host = window.document.getElementById("root")!;
+  setComposerSettings({ attachmentView: "inline" });
 });
 
 afterEach(() => {
@@ -102,6 +106,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  setComposerSettings({ attachmentView: "strip" });
   await teardownDom(saved, { window: dom.window, scope });
 });
 
