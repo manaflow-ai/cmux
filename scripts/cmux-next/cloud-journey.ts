@@ -701,7 +701,9 @@ export class Api {
         await sleep(OWNER_RETRY_MS);
         continue;
       }
-      if (r.status !== 200 || r.body.ok !== true) throw new Error(`${op}: HTTP ${r.status} ${short(r.body.error ?? r.body)}`);
+      // A refused keyed op names its key: the platform's vm_create log is keyed by it, so a staging 503 the drill
+      // reports can be found there (lane-10's ask on run 46207098688, where two create 503s carried no key).
+      if (r.status !== 200 || r.body.ok !== true) throw new Error(`${op}: HTTP ${r.status} ${short(r.body.error ?? r.body)}${key ? ` (idempotency_key ${key})` : ""}`);
       return r.body.value;
     }
   }
