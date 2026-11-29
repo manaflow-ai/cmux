@@ -51,6 +51,7 @@ import {
   devboxSourceDigest,
   devboxSourceManifest,
   devboxTeamKindDefaultCommand,
+  devboxClaudeBakeStateResetCommand,
   devboxClaudeTeamOnboardingCheckCommand,
   devboxClaudeTeamCloneCheckCommand,
   devboxWorkUserCmuxConfigDirCommand,
@@ -606,6 +607,23 @@ describe("devbox image template", () => {
     }
     expect(dockerfile).toContain("/usr/local/share/blesh/cache.d/0");
     expect(readScript("build-devbox-freestyle.ts")).toContain("blesh-cache-seed");
+    // Without the keymap seed the first shell spends ~0.25 s (seconds on a slow
+    // clone) showing "ble.sh: updating cache/keymap.emacs..." before its prompt.
+    expect(dockerfile).toContain("test -s /etc/cmux/blesh-cache-seed/blesh/*/keymap.emacs");
+    for (const uid of ["0", "1000"]) {
+      expect(dockerfile).toContain(
+        `/etc/cmux/blesh-cache-seed/blesh/*/keymap.emacs /usr/local/share/blesh/cache.d/${uid}/`,
+      );
+    }
+    expect(bashrc).toContain("/etc/cmux/blesh-cache-seed/blesh/*/keymap.emacs; do");
+    expect(bashrc).toContain("/usr/local/share/blesh/lib/keymap.emacs.sh");
+    // ble.sh loads the emacs keymap lazily: a seed shell fed a bare `exit`
+    // never writes keymap.emacs (rebake 46100366318). Both bakes force the load.
+    const seedInput = "echo 'ble-bind -m emacs -P >/dev/null; exit' | TERM=\"$term\"";
+    expect(dockerfile).toContain(seedInput);
+    expect(readScript("build-devbox-freestyle.ts")).toContain(seedInput);
+    expect(dockerfile).not.toContain("echo exit | TERM=");
+    expect(readScript("build-devbox-freestyle.ts")).not.toContain("echo exit | TERM=");
   });
 
   test("publishes each ble.sh cache seed atomically", () => {
@@ -827,6 +845,12 @@ test "$daemon_pid" = fixture
     }
     expect(freestyleScript).toContain("/usr/local/share/blesh/cache.d/0/");
     expect(freestyleScript).toContain("/usr/local/share/blesh/cache.d/1000/");
+    expect(freestyleScript).toContain("test -s /etc/cmux/blesh-cache-seed/blesh/*/keymap.emacs");
+    for (const uid of ["0", "1000"]) {
+      expect(freestyleScript).toContain(
+        `/etc/cmux/blesh-cache-seed/blesh/*/keymap.emacs /usr/local/share/blesh/cache.d/${uid}/`,
+      );
+    }
     expect(freestyleScript).toContain(
       "chown -R 1000:1000 /usr/local/share/blesh/cache.d/1000",
     );
@@ -1260,6 +1284,62 @@ test "$daemon_pid" = fixture
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  // rebake 46248413354: Claude started in team mode while the daemon was up and
+  // rewrote the work user's team config (machineID, userID, firstStartTime).
+  // claude-onboarding.py never overwrites a file that exists, so `clean` has
+  // to remove it or the rewritten file ships in every clone.
+  test("clean resets a team config a Claude start rewrote mid-bake, so the reseed passes the pre-snapshot check", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "cmux-claude-team-reset-"));
+    try {
+      const homes = [path.join(root, "root"), path.join(root, "work")];
+      const configs = homes.map((home) => path.join(home, ".config/cmux/claude-team/.claude.json"));
+      const seed = () =>
+        runChild("python3", ["-I", path.join(templateDir, "claude-onboarding.py"), ...configs], {
+          env: { ...process.env, ANTHROPIC_API_KEY: "cmux-vm-edge-placeholder" },
+        });
+      expect((await seed()).status).toBe(0);
+      writeFileSync(
+        configs[1],
+        JSON.stringify({
+          customApiKeyResponses: { approved: ["-vm-edge-placeholder"], rejected: [] },
+          hasCompletedOnboarding: true,
+          projects: { "/": { hasTrustDialogAccepted: true } },
+          firstStartTime: "2026-11-29T10:08:27.695Z",
+          machineID: "212e9cd9",
+          userID: "eccd79fd",
+        }),
+        { mode: 0o600 },
+      );
+      mkdirSync(path.join(homes[1], ".config/cmux/claude-team/projects"), { recursive: true });
+      for (const home of homes) writeFileSync(path.join(home, ".claude.json"), "{}\n");
+      const check = devboxClaudeTeamOnboardingCheckCommand(homes);
+      // Without the reset the seed keeps the rewritten file and the check fails.
+      expect((await seed()).status).toBe(0);
+      expect((await runChild("/bin/sh", ["-c", check])).status).not.toBe(0);
+      const reset = await runChild("/bin/sh", ["-c", devboxClaudeBakeStateResetCommand(homes)]);
+      expect(reset.status).toBe(0);
+      for (const home of homes) {
+        expect(existsSync(path.join(home, ".claude.json"))).toBe(false);
+        expect(existsSync(path.join(home, ".config/cmux/claude-team"))).toBe(false);
+      }
+      expect((await seed()).status).toBe(0);
+      const after = await runChild("/bin/sh", ["-c", check]);
+      expect(after.stdout).toContain("claude-team-onboarding-ok");
+      expect(after.status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the bake's clean runs the Claude state reset before claude-onboarding reseeds", () => {
+    const bake = readScript("build-devbox-freestyle.ts");
+    const clean = bake.indexOf('await step("clean", `');
+    expect(clean).toBeGreaterThan(-1);
+    expect(bake.slice(clean, bake.indexOf("\n", clean))).toContain("${devboxClaudeBakeStateResetCommand()}");
+    expect(clean).toBeLessThan(bake.indexOf('await step("claude-onboarding"'));
+    expect(devboxClaudeBakeStateResetCommand()).toContain(`rm -rf /root/.config/cmux/claude-team ${DEVBOX_WORK_HOME}/.config/cmux/claude-team`);
   });
 
   test("the clone's Claude team check takes the warm pool's start after resume and refuses ids from the bake", async () => {

@@ -23,8 +23,9 @@ comments, tests, mocks and Rust #[cfg(test)] modules left out the same way.
 
 On a pull request (CMUX_GUARDS_BASE_SHA set) it reads only the files the change touched, at the base and at the
 head (tests/guard_delta.py), plus every file whose entry in egress_ungated.json the change edited, and reports the
-problems those files have at the head that they did not have at the base. A site is counted in its own file, so
-nothing else can change. A change to RULES scans everything, as does a branch's own run.
+problems those files have at the head that they did not have at the base, and any entry the change raised over the
+base's (the list only shrinks, so a `--write` on a stale base cannot list again a site the base gated). A site is
+counted in its own file, so nothing else can change. A change to RULES scans everything, as does a branch's own run.
 
 Run it: python3 tests/test_egress_gate.py. Rewrite the list after moving sites to the gate: --write.
 Print the count: --json.
@@ -133,7 +134,21 @@ def change_problems(base: str, paths: list[str], listed: dict[str, dict[str, int
                     {r: listed[r] for r in rels if r in listed})
     was = set(problems(found_in(guard_delta.blobs_at(base, rels, root, errors="replace")),
                        {r: base_listed[r] for r in rels if r in base_listed}))
-    return [p for p in head if p not in was]
+    return [p for p in head if p not in was] + growth(base_listed, listed)
+
+
+def growth(base_listed: dict[str, dict[str, int]], listed: dict[str, dict[str, int]]) -> list[str]:
+    """The list only shrinks: an entry the change raised over the base's. A `--write` run on a stale base puts back
+    entries the base had already gated (#61530 re-listed 7 sites #61822 had moved to the gate, so base went red); the
+    head's own files agree with that stale list, so only the list's growth shows it."""
+    out = []
+    for rel in sorted(listed):
+        for form, n in sorted(listed[rel].items()):
+            was = base_listed.get(rel, {}).get(form, 0)
+            if n > was:
+                out.append(f"{rel}: the change lists {n - was} more {form} site(s) than the base does: the list only "
+                           "shrinks; merge the base and rerun --write, or make the client through the gate")
+    return out
 
 
 def check(root: Path = ROOT, listed: dict[str, dict[str, int]] | None = None) -> list[str]:
@@ -171,7 +186,7 @@ def problems(found: dict[str, dict[str, int]], listed: dict[str, dict[str, int]]
 
 def gate_hosts() -> list[str]:
     """The allowlist's hosts, in file order."""
-    return [h for h, _ in gate_doc.read_hosts(GATE_HOSTS.read_text())]
+    return [row.host for row in gate_doc.read_hosts(GATE_HOSTS.read_text())]
 
 
 def swift_gate_hosts() -> list[str]:
@@ -209,6 +224,14 @@ class EgressGate(unittest.TestCase):
     def test_the_allowlist_is_sorted_and_described(self):
         hosts = gate_hosts()  # raises on a host with no description or listed twice
         self.assertEqual(hosts, sorted(hosts), "cmux-egress/hosts.txt: keep the hosts sorted")
+
+    def test_a_row_missing_sends_when_or_off_fails(self):
+        whole = "# the API\n# sends: a\n# when: b\n# off: c\napi.cmux.dev\n"
+        self.assertEqual(gate_doc.read_hosts(whole)[0].off, "c")
+        for key in gate_doc.FIELDS:
+            short = "".join(line + "\n" for line in whole.splitlines() if not line.startswith(f"# {key}:"))
+            with self.assertRaisesRegex(ValueError, f"no `# {key}:`"):
+                gate_doc.read_hosts(short)
 
     def test_the_doc_is_generated_from_the_allowlist(self):
         doc = DOC.read_text()
@@ -264,6 +287,12 @@ class Matcher(unittest.TestCase):
         self.assertEqual(len(problems({"a.rs": {"ureq": 2}}, {"a.rs": {"ureq": 1}})), 1)
         self.assertEqual(len(problems({}, {"a.rs": {"ureq": 1}})), 1)
         self.assertEqual(problems({"a.rs": {"ureq": 1}}, {"a.rs": {"ureq": 1}}), [])
+
+    def test_the_list_only_grows_back_with_a_failure(self):
+        self.assertEqual(len(growth({}, {"a.rs": {"ureq": 1}})), 1)
+        self.assertEqual(len(growth({"a.rs": {"ureq": 1}}, {"a.rs": {"ureq": 2}})), 1)
+        self.assertEqual(growth({"a.rs": {"ureq": 2}}, {"a.rs": {"ureq": 1}}), [])
+        self.assertEqual(growth({"a.rs": {"ureq": 1}}, {}), [])
 
 
 if __name__ == "__main__":

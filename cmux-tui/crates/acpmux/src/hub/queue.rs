@@ -330,7 +330,10 @@ impl Hub {
                     .map_err(|_| Err(super::auto_resume::retry_turn::busy()))?,
                 None => self.config.read().await,
             };
-            (QueueLimits::of(&cfg), super::person_hold::hold_ms(&cfg, &session.meta().name))
+            (
+                QueueLimits::of(&cfg),
+                super::person_hold::hold_ms(&cfg, &session.read_meta(|m| m.name.clone())),
+            )
         };
         // Claimed under the queue lock, as `restore_queue` takes them: a turn of agent messages
         // joins only a restored prompt its task claimed (`digest.rs` `take_joined`).
@@ -428,9 +431,8 @@ impl Hub {
                         // A cold chat's batch (`cold_wake.rs`): the message waits for it, a burst
                         // window past its deadline, so the inbox's notice at the deadline leads
                         // the turn and takes it (`take_joined`).
-                        let wait = self
-                            .cold_batch_due(session, &session.meta(), now_ms())
-                            .map_or(0, |due| due.saturating_sub(now_ms()));
+                        // A time watch's wake does not wait for it: the chat set that time.
+                        let wait = self.cold_batch_wait(session, p.provenance, now_ms());
                         let until = tokio::time::Instant::now()
                             + std::time::Duration::from_millis(
                                 wait + super::digest::AGENT_GATHER_MS,
@@ -833,6 +835,12 @@ impl Hub {
         turn_id: &str,
         limits: QueueLimits,
     ) -> Result<(Waits, u64), Answer> {
+        // Config, restore and turn-lock waits can overtake the pre-admission cut check.
+        // A continuation that would queue has lost its cut before we write or accept it.
+        if p.after_turn {
+            session.queued.fetch_sub(1, Ordering::SeqCst);
+            return Err(Err(super::auto_resume::superseded()));
+        }
         self.enqueue(session, p, turn_id, limits, false, |_, waits| waits).map_err(Err)
     }
 
@@ -844,7 +852,7 @@ impl Hub {
             return Some(moving_error(session));
         }
         // A watched chat takes no prompt until it is taken over (`watch.rs`).
-        if session.meta().watching.is_some() {
+        if session.read_meta(|m| m.watching.clone()).is_some() {
             return Some(super::watch::read_only());
         }
         // A chat handing its conversation to a terminal takes no new prompt: the terminal
@@ -1654,6 +1662,23 @@ impl Hub {
         }
     }
 
+    /// [`Self::resume_queues`] for one chat that came or woke here (a move's finish, an auto
+    /// move's activate): its queue goes on, and the agent pairs' drains. Constant in the
+    /// daemon's chats once the queues were resumed: the whole pass inside a move's freeze took
+    /// 174 ms at p95 on the super-highway ring (2026-11-29 08:10Z window), on lane VMs holding
+    /// hundreds of chats. Before that it is the whole pass, as it always was.
+    pub(super) fn resume_queue_of(self: &Arc<Self>, session: &Arc<Session>) {
+        if !self.queues_resumed.load(Ordering::SeqCst) {
+            self.resume_queues();
+            return;
+        }
+        self.resume_agent_pair_drains();
+        let loaded = session.log_load.lock().unwrap_or_else(|e| e.into_inner());
+        if *loaded {
+            self.resume_restored(std::slice::from_ref(session));
+        }
+    }
+
     /// Runs `sessions`' restored prompts not started yet (each once: its `resume` mark). A chat
     /// in a privacy-protected folder that no client shows waits for the person instead
     /// (`protected_hold.rs`).
@@ -1689,6 +1714,8 @@ impl Hub {
             }
             // Agent messages a failed turn held before the restart go in again by themselves.
             self.retry_held_agent_messages(session);
+            // Subagents a restart cut off from their retry wait get their next attempt planned.
+            self.rearm_subagent_retries(session);
             self.start_restored(session);
         }
     }

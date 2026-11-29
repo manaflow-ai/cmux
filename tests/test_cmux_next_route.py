@@ -119,7 +119,8 @@ def manifest_target_paths() -> set[str]:
     (CmuxNextTestExitTrace lives in Tests/Support), else the SwiftPM default directory."""
     manifest = (ROOT / PACKAGE / "Package.swift").read_text(encoding="utf-8")
     paths = set()
-    for start in re.finditer(r'\.(target|testTarget|executableTarget|plugin)\(\s*name:\s*"([^"]+)"', manifest):
+    # Comment lines may sit between `.testTarget(` and `name:` (CmuxScreenKitTests has three).
+    for start in re.finditer(r'\.(target|testTarget|executableTarget|plugin)\((?:\s*//[^\n]*)*\s*name:\s*"([^"]+)"', manifest):
         # Only the target's own top-level `path:` argument: the last target in the list must not read one further
         # down (the package dependencies' `.package(path:)` follow it since #24978), nor one in a nested call.
         arguments = call_arguments(manifest, start.end())
@@ -373,6 +374,25 @@ class MacReleaseInputs(unittest.TestCase):
         self.assertEqual(outputs(route(ROOT, "push", [], set()))["mac_release"], "true")
         source = f"{PACKAGE}/Sources/CmuxNextApp/WorkspaceSpawn.swift"
         self.assertEqual(outputs(route(ROOT, "pull_request", [source], {"full-ci"}))["mac_release"], "true")
+
+    def test_full_ci_runs_it_only_when_the_diff_reaches_an_app_compile(self):
+        # ready-to-land adds full-ci; a daemon-Rust- or iOS-only head reaches no app compile, so the PR skips the
+        # Release compile and the feat-cmux-next push runs it. The other full-ci tiers stay.
+        for changed in (["cmux-tui/crates/acpmux/src/hub/queue.rs"],
+                        ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileKit/Placeholder.swift"]):
+            with self.subTest(changed=changed):
+                result = route(ROOT, "pull_request", changed, {"full-ci", "ready-to-land"})
+                values = outputs(result)
+                self.assertEqual((values["native"], values["mac_release"]), ("false", "false"))
+                self.assertEqual((values["full"], values["scheme"], values["swift"]), ("true", "true", "true"))
+                self.assertIn(cmux_next_route.FULL_CI_NO_APP_COMPILE_REASON, result.reasons)
+        for changed in ([f"{PACKAGE}/Sources/CmuxNextApp/WorkspaceSpawn.swift"], ["webviews/src/main.tsx"],
+                        ["scripts/ci/xcode-pins.txt"], ["unplaced/new-input.bin"]):
+            with self.subTest(changed=changed):
+                values = outputs(route(ROOT, "pull_request", changed, {"full-ci"}))
+                self.assertEqual((values["native"], values["mac_release"]), ("true", "true"))
+        self.assertEqual(outputs(route(ROOT, "push", ["cmux-tui/crates/acpmux/src/hub/queue.rs"], set()))["mac_release"],
+                         "true")
 
 
 class PullRequestTiers(unittest.TestCase):
@@ -647,7 +667,7 @@ class PullRequestTiers(unittest.TestCase):
             # The PR's Release compile fallback: the clause's mac_release.
             "release-compile": "needs.path_route.outputs.mac_release == 'true'",
             # Never on a feat-cmux-next PR (not even full-ci): other bases only.
-            "swift-test": "github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next')",
+            "swift-test": "github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))",
             # Dev-build only on a feat-cmux-next PR: the label branch of the clause.
             "cmux-scheme-compile": "contains(needs.path_route.outputs.labels, ',dev-build,')",
             # Push only.
@@ -915,7 +935,7 @@ class EveryTier(unittest.TestCase):
         # push skips it (push CI is the app build).
         condition = next(line for line in swift_test.splitlines() if line.startswith("    if: "))
         self.assertNotIn("github.event.pull_request.head.repo.full_name == github.repository", condition)
-        self.assertIn("(github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next'))",
+        self.assertIn("(github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')))",
                       condition)
         self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", condition)
         self.assertIn("    continue-on-error: false\n", swift_test)

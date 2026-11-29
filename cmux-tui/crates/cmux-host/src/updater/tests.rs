@@ -9,6 +9,8 @@ use super::store;
 use super::*;
 use crate::config::Paths;
 
+mod rollout;
+
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const OLD_TUI: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const OLD_HOOK: &str = "2222222222222222222222222222222222222222222222222222222222222222";
@@ -243,6 +245,70 @@ fn decides_by_the_current_profile_and_the_record() {
     assert_eq!(decide(&paths, &rolled, &newer, TARGET).unwrap(), Decision::RolledBack);
 }
 
+/// [`payload_json`] of a new cmux-tui with `rollout` and `revoked` set.
+fn staged(rollout: serde_json::Value, revoked: &[&str]) -> Payload {
+    let mut p = payload_json(&"a".repeat(64), OLD_HOOK);
+    p["rollout"] = rollout;
+    p["revoked"] = json!(revoked);
+    serde_json::from_value(p).unwrap()
+}
+
+fn with_host_id(paths: &Paths, file: &str, id: &str) {
+    let path = paths.at(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, format!("{id}\n")).unwrap();
+}
+
+#[test]
+fn a_machine_with_no_id_waits_for_every_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = image(dir.path());
+    assert_eq!(host_id(&paths), None);
+    let state = State::default();
+    let held = decide(&paths, &state, &staged(json!({"pct": 99}), &[]), TARGET).unwrap();
+    assert!(matches!(held, Decision::Staged(_)), "{held:?}");
+    let all = decide(&paths, &state, &staged(json!({"pct": 100}), &[]), TARGET).unwrap();
+    assert!(matches!(all, Decision::Update(_)), "{all:?}");
+}
+
+#[test]
+fn a_revoked_build_leaves_even_for_an_older_one_at_zero_pct() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = image(dir.path());
+    with_host_id(&paths, crate::config::MACHINE_ID_FILE, "machine-a");
+    // Applied later than the channel's build: without the revoke it is Older.
+    let state = State { applied_committed_at: 2_000, ..State::default() };
+    let older = decide(&paths, &state, &staged(json!({"pct": 0}), &[]), TARGET).unwrap();
+    assert_eq!(older, Decision::Older);
+    let out = decide(&paths, &state, &staged(json!({"pct": 0}), &[OLD_TUI]), TARGET).unwrap();
+    assert!(matches!(out, Decision::Update(_)), "{out:?}");
+    let applied = "f".repeat(40);
+    let by_commit = State { applied_commit: Some(applied.clone()), ..state };
+    let out = decide(&paths, &by_commit, &staged(json!({"pct": 0}), &[&applied]), TARGET).unwrap();
+    assert!(matches!(out, Decision::Update(_)), "{out:?}");
+}
+
+#[test]
+fn a_channel_refuses_a_bad_rollout_or_revoking_its_own_build() {
+    let verify = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut p = payload_json(&"a".repeat(64), OLD_HOOK);
+        edit(&mut p);
+        channel::verify(&envelope(&p, "test"), &keys(), 5_000)
+    };
+    let ok = verify(&|p| {
+        p["rollout"] = json!({"pct": 10});
+        p["revoked"] = json!([OLD_TUI, "f".repeat(40)]);
+    })
+    .unwrap();
+    assert_eq!(ok.rollout.pct, 10);
+    assert_eq!(ok.revoked.len(), 2);
+    assert!(verify(&|p| p["rollout"] = json!({"pct": 101})).is_err());
+    assert!(verify(&|p| p["revoked"] = json!(["not-hex"])).is_err());
+    assert!(verify(&|p| p["revoked"] = json!([COMMIT])).is_err());
+    assert!(verify(&|p| p["revoked"] = json!(["a".repeat(64)])).is_err());
+    assert!(verify(&|p| p["revoked"] = json!([OLD_HOOK])).is_err());
+}
+
 #[test]
 fn an_update_adds_a_profile_flips_and_rolls_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -386,6 +452,7 @@ fn state_and_pending_round_trip() {
         cmux_tui_hook: OLD_HOOK.to_owned(),
         old_cmux_tui: OLD_TUI.to_owned(),
         started_at: 9,
+        turns_at_restart: None,
     };
     record_rollback(&mut state, &pending);
     record_rollback(&mut state, &pending);
@@ -528,6 +595,7 @@ fn the_first_bind_steps_again_after_any_stop_since_the_last_step() {
         pauses,
         last_look_ns,
         pause_from_ns: i128::from(crate::agent::PAUSE_FROM_NONE),
+        waking_after_ns: 30_000_000_000,
     };
     let (offset, boot) = (50 * second, 100 * second);
     // Never stepped in this process (or the bake's snapshot never did): step.
@@ -714,8 +782,8 @@ fn a_pause_the_watch_found_starts_the_connect_hold() {
     let gate = gate::Gate::new(&paths);
     let watch = watch_at_b0();
     let handled = AtomicU64::new(watch.pause_seq());
-    // An ordinary minute, the watch looking every 10 s: no hold.
-    watch.looked(at(60).0, false);
+    // An ordinary minute, the watch looking every second: no hold.
+    watch.looked(at(64).0, false);
     assert!(!role::hold_if_paused(&paths, &watch, &handled, at(65)));
     assert_eq!(gate.held_left(at(65).1).unwrap(), None);
     // Paused 40 minutes in its pool, then claimed: the watch found it.
@@ -724,6 +792,7 @@ fn a_pause_the_watch_found_starts_the_connect_hold() {
     assert!(role::hold_if_paused(&paths, &watch, &handled, resumed));
     assert_eq!(gate.held_left(resumed.1).unwrap(), Some(role::CONNECT_HOLD));
     // Handled: the next look, with the watch fresh, holds no more.
+    watch.looked(at(65 + 2404).0, false);
     assert!(!role::hold_if_paused(&paths, &watch, &handled, at(65 + 2405)));
 }
 
@@ -779,8 +848,8 @@ fn a_pause_the_watch_has_not_woken_from_yet_holds() {
     let paths = Paths::new(dir.path());
     let watch = watch_at_b0();
     let handled = AtomicU64::new(watch.pause_seq());
-    // 25 s since its last look: within a tick and its slack.
-    assert!(!role::hold_if_paused(&paths, &watch, &handled, at(25)));
+    // 2 s since its last look: within a tick and its slack.
+    assert!(!role::hold_if_paused(&paths, &watch, &handled, at(2)));
     // 3 minutes since: the machine was stopped.
     assert!(role::hold_if_paused(&paths, &watch, &handled, at(180)));
     assert!(gate::Gate::new(&paths).held_left(at(180).1).unwrap().is_some());
@@ -3133,4 +3202,42 @@ fn target_for_names_only_published_linux_builds() {
         channel::local_target(),
         channel::target_for(std::env::consts::OS, std::env::consts::ARCH)
     );
+}
+
+// Leo (2026-11-29): "we all need to be building out newer paths as they come to just unfuck
+// ourselves continuously." The census counts turns lost to updates (target 0) from this.
+#[test]
+fn turns_lost_counts_the_sessions_mid_turn_at_the_restart_the_new_acpmux_did_not_keep() {
+    let ls = json!({"sessions": [
+        {"name": "kept-running", "status": "running"},
+        {"name": "kept-ended", "status": "ready"},
+        {"name": "kept-asking", "status": "waiting"},
+        {"name": "closed", "status": "closed"},
+        {"name": "not-adopted", "status": "idle"},
+        {"name": "died", "status": "disconnected"},
+        {"name": "peer-row", "status": "idle", "peer": "other"},
+    ]})
+    .to_string();
+    let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(turns_lost_in(&ls, &[]), Some(0));
+    assert_eq!(
+        turns_lost_in(&ls, &names(&["kept-running", "kept-ended", "kept-asking", "closed"])),
+        Some(0)
+    );
+    assert_eq!(turns_lost_in(&ls, &names(&["not-adopted", "died"])), Some(2));
+    // Gone from the list, or only a peer's row by that name: lost. A name twice counts once.
+    assert_eq!(turns_lost_in(&ls, &names(&["gone", "peer-row", "gone"])), Some(2));
+    assert_eq!(turns_lost_in("not json", &names(&["x"])), None);
+    assert_eq!(turns_lost_in("{}", &names(&["x"])), None);
+}
+
+#[test]
+fn a_pending_file_from_before_turns_at_restart_still_reads() {
+    let old = json!({"from": 1, "to": 2, "commit": "c", "committed_at": 0, "cmux_tui": "a",
+        "cmux_tui_hook": "b", "old_cmux_tui": "o", "started_at": 5});
+    let p: Pending = serde_json::from_value(old).unwrap();
+    assert_eq!(p.turns_at_restart, None);
+    let noted = Pending { turns_at_restart: Some(vec![]), ..p };
+    let back: Pending = serde_json::from_str(&serde_json::to_string(&noted).unwrap()).unwrap();
+    assert_eq!(back, noted);
 }

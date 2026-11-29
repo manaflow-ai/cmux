@@ -70,7 +70,7 @@ impl Hub {
     /// a host started read the whole log once per read (three for a local chat: 1.48x the 1M
     /// chat's restart peak RSS at 1G, against 1.12x for the next restart, which resumed).
     pub(super) fn save_checkpoint_now(&self, session: &Session, incarnation: &str) {
-        if session.meta().fork_seq.is_some() {
+        if session.read_meta(|m| m.fork_seq).is_some() {
             return;
         }
         self.catch_up(session);
@@ -78,6 +78,10 @@ impl Hub {
         // With the process table, so the adoption that resumes it reads no copy of it either.
         if let Some(checkpoint) = self.fold_checkpoint(session, incarnation, settled) {
             let _ = self.save_adoption_checkpoint(session, checkpoint);
+        }
+        // A long log's fold freed what it read; its pages go back once, not kept for reuse.
+        if settled > crate::hub::processes::FOLD_WINDOW {
+            crate::heap_return::return_freed();
         }
     }
 
@@ -108,7 +112,7 @@ impl Hub {
         // A log this short folds whole in milliseconds.
         const FROM_RECORDS: u64 = 10_000;
         static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        if session.meta().fork_seq.is_some()
+        if session.read_meta(|m| m.fork_seq).is_some()
             || session.seq.load(Ordering::SeqCst) < FROM_RECORDS
             || Self::host_record_live(&session.id)
         {
@@ -140,7 +144,12 @@ impl Hub {
             match (saving.get(&session.id), every) {
                 // One runs.
                 (Some(None), _) => return,
-                (Some(Some(at)), Some(every)) if at.elapsed() < every => return,
+                // A big checkpoint waits longer (`checkpoint::write_gap`): it is written whole.
+                (Some(Some(at)), Some(every))
+                    if at.elapsed() < super::checkpoint::write_gap(&session.id, every) =>
+                {
+                    return;
+                }
                 _ => {}
             }
             saving.insert(session.id.clone(), None);
@@ -261,6 +270,39 @@ impl Hub {
         self.store.scan_heads_from(&session.id, from.0, from.1, &mut |head, _| visit(head))
     }
 
+    /// Under the host link lease, verify a previously incomplete adoption without replaying
+    /// any work handlers. The inbound loop has handled the late host entries normally.
+    pub(in crate::hub) async fn verify_recovery_replay(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        child: &ChildAgent,
+    ) -> bool {
+        if !child.recovery_replay_retryable() || replay_stalls() {
+            return false;
+        }
+        let Some(record) = child.host_record() else { return false };
+        let Some(end) = child.learn_replay_end(REPLAY_STALL).await else { return false };
+        if !child.wait_replayed(end, REPLAY_STALL, REPLAY_CEILING).await
+            || !Self::drain_inbound(session).await
+        {
+            return false;
+        }
+        let incarnation = record.incarnation;
+        let idle = self
+            .read_whole_log(session, move |hub, s| {
+                hub.catch_up(s);
+                hub.fold_open_work(s, &incarnation, Fold::Resume { settled: None })
+                    .0
+                    .can_end_replayed_host()
+            })
+            .await
+            .unwrap_or(false);
+        if idle {
+            child.mark_recovery_replay_complete();
+        }
+        idle
+    }
+
     /// Scan the log for the work in flight under host `incarnation`. Agent
     /// requests, answers and permission records count only within this
     /// incarnation: every harness restarts its own request ids.
@@ -358,10 +400,17 @@ impl Hub {
             folded = folded.max(head.seq);
             true
         });
-        if bound.is_some() && kept.is_none() {
-            kept = Some((folded, None, folds.clone(), unstarted.clone()));
-        }
-        let (mut work, host_seq_at) = folds.work.finish(scanned.is_err());
+        // Kept at the end (the usual adoption: no record past the settled one): the folds move
+        // into the checkpoint and only the work fold, which `finish` takes, is copied. The
+        // whole copy (the subagent tree is MBs in a long chat) was the restart's peak.
+        let work_fold = if bound.is_some() && kept.is_none() {
+            let work_fold = folds.work.clone();
+            kept = Some((folded, None, folds, unstarted));
+            work_fold
+        } else {
+            folds.work
+        };
+        let (mut work, host_seq_at) = work_fold.finish(scanned.is_err());
         work.processes = resumed_processes;
         // A line cut short showed it: the whole records decide, as before.
         if let Some(seq) = host_seq_at
@@ -768,7 +817,7 @@ impl WorkFold {
             ("in", "tool_call" | "tool_call_update" | "plan")
                 if current && work.turn.is_some() && !subagents_own =>
             {
-                work.doing.note(&e.msg["params"]["update"]);
+                work.doing.note(e.msg.pointer("/params/update").unwrap_or(&Value::Null), e.at);
             }
             ("in", "compaction") if current && work.turn.is_some() && !subagents_own => {
                 match e.msg.pointer("/params/update/state").and_then(Value::as_str) {
@@ -887,7 +936,7 @@ impl WorkFold {
             ("in", kind)
                 if current && e.msg.get("id").is_some() && e.msg.get("method").is_some() =>
             {
-                let id = e.msg["id"].clone();
+                let id = e.msg.get("id").cloned().unwrap_or_default();
                 self.open_request_ids.insert(id.to_string());
                 let params = e.msg.get("params").cloned();
                 self.requests.push((id, kind.to_owned(), params, e.host_seq));

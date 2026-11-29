@@ -76,7 +76,6 @@ pub(crate) fn is_cheap_read(method: &str) -> bool {
             | method::MUX_STATUS
             | method::MUX_HARNESS_HEALTH
             | "_acpmux/host_health"
-            | "_acpmux/host_overload"
             // The agent pane's liveness probe (webviews `direct.ts` `probeDaemon`): the pane gives
             // its socket up when this goes unanswered for 15 s, so behind a huge chat's replay a
             // busy but alive daemon had every pane cut and reattach at once.
@@ -105,6 +104,7 @@ pub(crate) fn is_tool_read(method: &str) -> bool {
             | method::MUX_WHO_ELSE
             | method::MUX_MACHINE_INFO
             | method::MUX_MACHINE_FILES_CALL
+            | method::MUX_MACHINE_PORTS_CALL
             | method::MUX_COMPUTER_USE_STATE
             | method::MUX_BG_OUTPUT
             | method::MUX_BG_LIST
@@ -115,6 +115,7 @@ pub(crate) fn is_tool_read(method: &str) -> bool {
             | method::MUX_RACE_GET
             | method::MUX_RACE_LIST
             | method::MUX_GITHUB_PR_STATE
+            | method::MUX_GITHUB_READ
             | method::MUX_CHAT_TRANSCRIPT_PAGE
             | method::MUX_CHAT_TRANSCRIPT_FIND
     )
