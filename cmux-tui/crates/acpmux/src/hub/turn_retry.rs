@@ -33,7 +33,7 @@
 //! base URL host it was launched with, or the host Claude's error named. A busy provider (429,
 //! 529) or a refused sign-in is not a dead route and keeps its own handling.
 //!
-//! Not on a joined machine's route (the team's model plane through the hub,
+//! A refused sign-in's early end is not on a joined machine's route (the team's model plane through the hub,
 //! `joined_model_plane.rs`): there the agent holds no sign-in of its own, only the machine
 //! credential's placeholder the egress proxy fills, re-read on every request. A 401 there is the
 //! route's (a credential read that failed for a moment, the hub's own check), and Claude Code's
@@ -41,6 +41,8 @@
 //! fails is the route's refusal (`turn_errors::route_refused_text`, kind `route.refused`), which
 //! auto-resume waits out and continues (the `route_refused` detector), never `auth.signed_out`
 //! (lane VMs 2026-11-29 02:08Z: four lanes stranded on two 401s while 25 kept working).
+//! A route there that does not answer at all (no status, a timeout, a 5xx) still gets the
+//! route-unanswered end: its retries carry no fresh credential that could make it answer.
 
 use super::*;
 use cmux_json::JsonSet as _;
@@ -250,6 +252,11 @@ impl Hub {
         if !sign_in_refused(retry) || attempt < SIGN_IN_REFUSED_END_ATTEMPT {
             return;
         }
+        // The route's refusal, not the person's: the agent's retries run (module docs).
+        if crate::claude_auth::joined_route(&session.id) {
+            tracing::warn!(session = %session.id, attempt, "route_refused: the hub refused this machine's credential; the agent retries with it read again");
+            return;
+        }
         let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"signInRefused": {
             "attempt": attempt, "errorStatus": retry.get("errorStatus"), "error": retry.get("error")}}}});
         self.force_retry_end(session, answer, "the model API refused the agent's sign-in");
@@ -281,11 +288,6 @@ impl Hub {
     /// Ends `session`'s running turn with `answer` as the stalled end does (module docs), once
     /// per turn: the agent gets the cancel, then the turn ends with that forced answer.
     fn force_retry_end(&self, session: &Arc<Session>, answer: Value, why: &'static str) {
-        // The route's refusal, not the person's: the agent's retries run (module docs).
-        if crate::claude_auth::joined_route(&session.id) {
-            tracing::warn!(session = %session.id, attempt, "route_refused: the hub refused this machine's credential; the agent retries with it read again");
-            return;
-        }
         // Read first, after the tap counted this retry's line (`heard_now`) and before the turn
         // and its marker: a new agent for the turn (a failover keeps its id), or the model
         // answering, at any point after it moves it, and the end is not carried out
