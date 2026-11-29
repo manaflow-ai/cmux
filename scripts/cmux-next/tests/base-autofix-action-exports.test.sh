@@ -192,12 +192,16 @@ land_at "$made" > "$tmp/out" 2>&1 || fail "the files built from the exports did 
 grep -qx "CMUX_BASE_AUTOFIX_ACTION_EXPORTS_CURRENT=1" "$tmp/seen" || fail "the repair on the tip was not told the exports are current"
 
 # 9. The settings sources moved after the run's commit, and this run made no settings exports: the
-#    shortcuts land, the snapshot (it reads the settings exports too) waits, and the run fails so the
-#    next run repairs it.
+#    shortcuts land, the snapshot (it reads the settings exports too) waits, and the run passes with a
+#    warning, writing it to CMUX_BASE_AUTOFIX_LEFT so the next run repairs it (#65735).
 setup_built
 lane_commit "lane edits an action and a setting" "$actions_src" "action v2" "$settings_src" "setting v2"
 made="$(remote_tip)"
-if land_at "$made" > "$tmp/out" 2>&1; then fail "a run whose snapshot waits passed: $(cat "$tmp/out")"; fi
+rm -f "$tmp/left"
+land_at "$made" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a run that left the snapshot to the next run failed: $(cat "$tmp/out")"
+grep -qxF "$snapshot" "$tmp/left" || fail "the left list does not name the waiting snapshot: $(cat "$tmp/left" 2>/dev/null)"
+grep -q '::warning' "$tmp/out" || fail "the run did not warn about the waiting snapshot: $(cat "$tmp/out")"
 [[ "$(remote_show "$shortcuts")" == "shortcuts for surfaces new, action v2" ]] || fail "the shortcuts did not land: $(remote_show "$shortcuts")"
 [[ "$(remote_show "$snapshot")" == "snapshot old" ]] || fail "the snapshot landed though the settings sources moved"
 grep -qF "$snapshot" "$tmp/out" || fail "the run does not name the waiting snapshot: $(cat "$tmp/out")"
