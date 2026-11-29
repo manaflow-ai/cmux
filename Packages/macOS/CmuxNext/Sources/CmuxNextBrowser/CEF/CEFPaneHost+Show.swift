@@ -10,6 +10,7 @@ extension CEFPaneHost {
     /// the window's first tab), so one activation, and one echo of it, reaches Chromium.
     func showBrowser(of tab: CEFTab, activate: Bool = true) {
         guard let browser = tab.browserID else { return }
+        lifecycleTrace.record(tab.id, "trace tab-activate \(browser) activate=\(activate) tabs=\(tabs.compactMap(\.browserID))")
         if activate {
             lastActivated = browser
             tabSwitchMark("activate")

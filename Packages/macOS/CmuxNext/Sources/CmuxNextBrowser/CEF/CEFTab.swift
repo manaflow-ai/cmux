@@ -498,6 +498,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // it back on screen over the pane's current tab.
         let shown = isShown
         host.lifecycleTrace.record(id, "attach pendingFocus=\(pendingFocus) shown=\(shown)")
+        host.lifecycleTrace.record(id, "trace attach-browser \(browser) appeared=\(appearedThisTurn) siblings=\(host.tabs.compactMap(\.browserID).filter { $0 != browser })")
         // A page shown in this turn keeps the ask: `pageDidAppear` grants it after the turn's frame commit.
         if pendingFocus, shown, !appearedThisTurn {
             pendingFocus = false
@@ -581,6 +582,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// closed it (`CEFRuntime.shutdown`): the engine ends, the tab stays in
     /// the daemon and reopens at relaunch.
     func browserDidClose(closesTab: Bool = true) {
+        let key = NSApp.keyWindow
+        host.lifecycleTrace.record(id, "trace browser-closed \(browserID ?? -1) visible=\(host.visibleTab?.browserID ?? -1) key=\((key.map { $0 === container.window ? "owner" : $0 === pageWindow ? "page" : $0.parent === container.window ? "child" : "other" } ?? "none"))")
         browserID = nil
         runtime.arriving.ended(id)
         paintAsk?.cancel()
@@ -795,6 +798,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         pendingFocus = focused && (!canTake || browserID == nil)
         if !focused { keyedPageWindow = nil }
         guard !focused || canTake, let browserID else { return }
+        if !focused { host.lifecycleTrace.record(id, "trace setFocus(\(browserID), 0)") }
         if focused { grantFocus(browserID) } else { runtime.shim?.setFocus(browserID, 0) }
     }
 
@@ -877,6 +881,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func close() {
         guard !isClosed else { return }
+        host.lifecycleTrace.record(id, "trace close browser=\(browserID ?? -1)")
         isClosed = true
         runtime.arriving.ended(id)
         agentRelay.resumeWaiters(false)

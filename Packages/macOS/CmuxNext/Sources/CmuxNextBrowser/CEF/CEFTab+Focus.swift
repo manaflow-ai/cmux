@@ -65,10 +65,10 @@ extension CEFTab {
     func chromiumRequestsFocus(_ source: CEFFocusSource) -> Bool {
         if isGrantingFocus { return true }
         if presentation == .inTree, isShown, host.hostView.inTree.hasTheKeyboard {
-            host.lifecycleTrace.record(id, "focus-allowed source=\(source.name): the page has the keyboard")
+            host.lifecycleTrace.record(id, "focus-allowed source=\(source.name) browser=\(browserID ?? -1): the page has the keyboard")
             return true
         }
-        host.lifecycleTrace.record(id, "focus-refused source=\(source.name)")
+        host.lifecycleTrace.record(id, "focus-refused source=\(source.name) browser=\(browserID ?? -1)")
         return false
     }
 
@@ -124,6 +124,7 @@ extension CEFTab {
         }
         isGrantingFocus = true
         defer { isGrantingFocus = false }
+        host.lifecycleTrace.record(id, "trace setFocus(\(browser), 1)")
         // In-tree pages: the cmux window stays key; the page view becomes its first responder inside cmux's grant,
         // which the window's gate lets through (InTreePageFocus). No page window is made key.
         if presentation == .inTree {
@@ -146,6 +147,9 @@ extension CEFTab {
             if !inTree.grantFocus(browser: browser, { runtime.shim?.setFocus(browser, 1) }) {
                 host.lifecycleTrace.record(id, "grant kept: the page's view does not have the keyboard yet")
                 pendingFocus = true
+                traceGrant("in tree: kept, the view has no keyboard")
+            } else {
+                traceGrant("in tree: granted")
             }
             return
         }
@@ -178,6 +182,8 @@ extension CEFTab {
 
     /// `cmux app clicks`: the grant's outcome, on the newest press in the page's cmux window.
     private func traceGrant(_ outcome: String) {
+        let key = keyWindows.keyWindow()
+        host.lifecycleTrace.record(id, "trace grant-outcome \(outcome) browser=\(browserID ?? -1) key=\((key.map { $0 === container.window ? "owner" : $0 === pageWindow ? "page" : $0.parent === container.window ? "child" : "other" } ?? "none"))")
         guard let window = pageWindow?.parent ?? container.window else { return }
         WindowOverlayHost.existingHost(for: window)?.clickTrace.pageGrant(tab: "\(id)", outcome: outcome)
     }
