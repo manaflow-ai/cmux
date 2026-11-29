@@ -489,6 +489,13 @@ try {
           localStorage.setItem("cmux.acpmux.hiddenComposerClaim", "1");
         } catch {}
       });
+    // MB_FLAGS=a,b (diagnostic A/B): sets localStorage cmux.acpmux.a and cmux.acpmux.b to "1" in every page.
+    if (process.env.MB_FLAGS)
+      await context.addInitScript((flags: string[]) => {
+        try {
+          for (const flag of flags) localStorage.setItem(`cmux.acpmux.${flag}`, "1");
+        } catch {}
+      }, process.env.MB_FLAGS.split(","));
     // BENCH_FOCUS_LOG=1: each focus a hidden document takes (a rebuilt one's composer kept the caret blinking), with
     // the stack that took it, printed as `FOCUS` lines (bundle positions mapped back to source when PAINT built maps).
     if (process.env.BENCH_FOCUS_LOG === "1")
@@ -1557,6 +1564,7 @@ try {
         for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
         await shownPage.cdp.send("Memory.simulatePressureNotification", { level: "critical" } as never);
         await new Promise((resolve) => setTimeout(resolve, 3000));
+        await probeAllocators(`${name} shown reloaded`);
         console.log(
           `MB_PROBE ${name}: peak ${peakMb.toFixed(1)}; pss ${mb.toFixed(1)}; after pressure ${afterPressure.toFixed(1)}; after shown reload+pressure ${pssNow().toFixed(1)}`,
         );

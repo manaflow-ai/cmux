@@ -123,6 +123,15 @@ function withoutSecret(text: string): string {
   }
 }
 
+/// EXPERIMENT cmux.acpmux.wireOwnText: the log keeps its own copy of each message's text.
+const OWN_TEXT = (() => {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem("cmux.acpmux.wireOwnText") === "1";
+  } catch {
+    return false;
+  }
+})();
+
 export class AcpWireLog {
   private log: WireEntry[] = [];
   private bytes = 0; // characters of text held
@@ -284,7 +293,7 @@ export class AcpWireLog {
     const truncated = text.length > MAX_PAYLOAD_CHARS;
     return {
       size: text.length,
-      text: truncated ? ownCopy(text.slice(0, MAX_PAYLOAD_CHARS)) : text,
+      text: truncated ? ownCopy(text.slice(0, MAX_PAYLOAD_CHARS)) : OWN_TEXT ? ownCopy(text) : text,
       truncated: truncated || undefined,
     };
   }
