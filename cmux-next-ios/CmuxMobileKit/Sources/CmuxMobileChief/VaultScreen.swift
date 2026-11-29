@@ -16,7 +16,6 @@ public struct VaultScreen: View {
     @State private var importText: VaultImportText?
     @State private var approving: VaultDevice?
     @State private var removingDevice: VaultDevice?
-    @State private var autoRetry = AutoRetry()
 
     public init(model: VaultModel) {
         _model = State(initialValue: model)
@@ -84,8 +83,14 @@ public struct VaultScreen: View {
                 Text(message)
             }
             .accessibilityIdentifier("vault.failed")
-            // Retried on its own (AutoRetry, jittered backoff while shown): no Try Again button.
-            .autoRetry(autoRetry, failing: true) { await model.load() }
+            // The vault reads again by itself, jittered, for as long as this page shows the failure.
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(Double.random(in: 4...8)))
+                    guard !Task.isCancelled else { return }
+                    await model.load()
+                }
+            }
         case .loaded:
             List {
                 switch model.state {

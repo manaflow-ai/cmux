@@ -58,6 +58,7 @@ pub fn retry_after(message: &str) -> Option<Duration> {
     // retry-prompt-ok: upstream Retry-After keys this parser reads, not a prompt
     // retry-prompt-ok: needles this parser looks for in an upstream's error text; nothing here is shown to a person
     [
+        // retry-prompt-ok: these are the upstream's own header and message forms this function parses, not text a person reads.
         "retry after ",
         // retry-prompt-ok: header and body keys the parser reads, not a prompt
         "retry-after: ",
