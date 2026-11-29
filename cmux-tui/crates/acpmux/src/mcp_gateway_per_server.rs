@@ -40,7 +40,8 @@ impl Asked {
     /// One `mcp_listed` record on chat `chat` for an `initialize` or `tools/list` to server
     /// `name` (other methods record nothing): `from` is `kept` (a kept or shared answer) or
     /// `live` (the server's own); `answer` is its JSON-RPC answer or result, none when it
-    /// failed. Nothing without the daemon's hub (a plain CLI run).
+    /// failed. Nothing without the daemon's hub (a plain CLI run, or off unix).
+    #[cfg(unix)]
     pub(super) fn note(&self, chat: &str, name: &str, from: &str, answer: Option<&Value>) {
         if !super::answered_from_kept(&self.method) {
             return;
@@ -51,4 +52,6 @@ impl Asked {
         let msg = json!({"server": name, "method": self.method, "ms": ms, "from": from, "ok": ok});
         hub.note_mcp_listed(chat, msg);
     }
+    #[cfg(not(unix))]
+    pub(super) fn note(&self, _chat: &str, _name: &str, _from: &str, _answer: Option<&Value>) {}
 }
