@@ -242,6 +242,8 @@ on:
       - cmux-tui/crates/cmux-agent-pane-policy/policy.json
       - scripts/cmux-next/gen-phone-lane-fields.py
       - cmux-tui/spec/sdk-schema.json
+      - cmux-tui/crates/cmux-window-rules/src/**
+      - cmux-tui/bindings/codegen/swift_ffi/**
       - scripts/ci/cargo-test-selected.sh
       - scripts/cmux-next/herdr-sync.py
       - scripts/cmux-next/bundle-ghostty-resources.sh
@@ -640,6 +642,8 @@ on:
       - cmux-tui/crates/cmux-agent-pane-policy/policy.json
       - scripts/cmux-next/gen-phone-lane-fields.py
       - cmux-tui/spec/sdk-schema.json
+      - cmux-tui/crates/cmux-window-rules/src/**
+      - cmux-tui/bindings/codegen/swift_ffi/**
       - scripts/ci/cargo-test-selected.sh
       - scripts/cmux-next/herdr-sync.py
       - scripts/cmux-next/bundle-ghostty-resources.sh
@@ -3666,6 +3670,8 @@ jobs:
           bash scripts/ci/tests/r2-cache-multipart.test.sh
           # A restore killed by its step timeout left half a cargo target in place (machine channel run 46003645716).
           bash scripts/ci/tests/r2-cache-restore.test.sh
+          # One download per object per metal host, every runner slot reading the host's copy (own-stack F).
+          bash scripts/ci/tests/r2-cache-host-store.test.sh
           # Why: 2026-11-29-at-land-2.md
           bash scripts/ci/tests/cargo-groups-memory.test.sh
           # The same cap for a single cargo build (repro-capsule journey job 140983092431).
