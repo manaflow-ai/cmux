@@ -406,6 +406,36 @@ test("Changes uses the state color for every pull-request glyph", () => {
   );
 });
 
+test("every App-drawn Sources row has an action: pull request, web, local page, outside file, cmux link", () => {
+  const agent = "cmux://agent/claude/9b2f4c1e-5d7a-4e3b-8c6f-1a2b3c4d5e6f";
+  const section = sourcesSection(
+    {
+      sources: [
+        { kind: "pullRequest", label: "manaflow-ai/cmux #66144", url: "https://github.com/manaflow-ai/cmux/pull/66144" },
+        { kind: "file", label: "/tmp/chief-17327/accent.png" },
+        { kind: "url", label: "github.com/manaflow-ai/cmux", url: "https://github.com/manaflow-ai/cmux/blob/main/README.md" },
+        { kind: "url", label: "127.0.0.1:17320", url: "http://127.0.0.1:17320" },
+        { kind: "url", label: agent, url: agent },
+      ],
+      cwd: "/repo",
+      onOpenFile: () => {},
+      onOpenBeside: () => {},
+      open: true,
+      expanded: true,
+      onExpandedChange: () => {},
+    },
+    new NativeInfoActions(),
+    t,
+  )!;
+  expect(section.rows.map((row) => row.action)).toEqual([
+    "sources.open:https://github.com/manaflow-ai/cmux/pull/66144",
+    "sources.openFile:/tmp/chief-17327/accent.png",
+    "sources.open:https://github.com/manaflow-ai/cmux/blob/main/README.md",
+    "sources.open:http://127.0.0.1:17320",
+    `sources.app:${agent}`,
+  ]);
+});
+
 test("Sources resolves file paths and renders refused opens", () => {
   const section = sourcesSection(
     {

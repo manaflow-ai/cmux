@@ -448,6 +448,25 @@ test("a local page the App will not preview opens in a cmux tab; anything else o
   }
 });
 
+test("the `sources` debug fixture lists every row kind, more than the list shows", async () => {
+  const { sourcesRows, SOURCES_FIXTURE_FILE, SOURCES_FIXTURE_LINKS } = await importWithDom(
+    () => import("../src/agent-session/acpmux/linkFixture"),
+  );
+  const listed = sessionSummary(sourcesRows(Date.now()), null, "/project").sources;
+  expect(listed.map((source) => source.kind)).toEqual([
+    "file",
+    "pullRequest",
+    "url",
+    "url",
+    "url",
+    "url",
+    "url",
+    "url",
+  ]);
+  expect(listed[0]!.label).toBe(SOURCES_FIXTURE_FILE);
+  expect(listed.slice(1).map((source) => source.url)).toEqual([...SOURCES_FIXTURE_LINKS]);
+});
+
 test("Sources lists a cmux app link the chat named, and no other cmux… text", () => {
   const agent = "cmux://agent/claude/9b2f4c1e-5d7a-4e3b-8c6f-1a2b3c4d5e6f";
   const summary = sessionSummary(

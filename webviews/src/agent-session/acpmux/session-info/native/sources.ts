@@ -6,7 +6,8 @@ import type { Translate } from "../../i18n";
 import type { SummarySource, SummarySourceKind } from "../../summary/sessionSummary";
 import { SOURCES_SHOWN, sourceLabels, sourcePath } from "../sourcesSectionModel";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
-import { nativeExternalUrl, safeExternalUrl } from "./links";
+import { followAppLink, nativeExternalUrl, safeExternalUrl } from "./links";
+import { cmuxLinkTarget } from "../../conversation/cmuxLinks";
 import { extraFolderName } from "../../extraFolders";
 import { openPullRequestDiff, pullRequestDiffUrl } from "../pullRequestDiff";
 
@@ -102,6 +103,9 @@ export function sourcesSection(
             }
           : {}),
       };
+    // A cmux app link (`cmux://agent/…`): followed as its anchor in the chat is, so the App opens it.
+    if (source.kind !== "file" && url && cmuxLinkTarget(url) && !safeExternalUrl(url))
+      return { ...row, help: url, action: actions.add(`sources.app:${url}`, () => followAppLink(url)) };
     return row;
   });
   return {
