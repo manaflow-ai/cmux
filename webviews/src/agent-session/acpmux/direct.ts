@@ -13569,7 +13569,12 @@ export class AcpmuxDirectClient {
     // is what the composer reads (`isWorking`): acpmux may list the turn before this page saw it
     // open (one that began before the attach), and the composer said this prompt queues (Leo,
     // 2026-11-05: "it "sends" at least the picture and then it shoots up into the queue").
-    const waits = !steer && shown === sessionId && this.workingNow();
+    // Not behind a compaction: acpmux sends it when the compaction ends (`afterCompaction`), so it
+    // draws in the transcript from the send on, under the compaction's line, never as a queue row
+    // whose end moves the composer (Leo, 2026-11-29: "when you press enter, the stuff should just
+    // start playing").
+    const compacting = this.rows.compactionRows().some((row) => row.compaction?.state === "running");
+    const waits = !steer && shown === sessionId && this.workingNow() && !compacting;
     const generation = this.selectionGeneration;
     // The prompt's way to acpmux and the agent, drawn on its row (composer-delivery-DESIGN.md).
     const before = this.deliveries.get(promptId);
