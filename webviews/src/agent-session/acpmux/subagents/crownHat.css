@@ -509,7 +509,7 @@
   :is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has([data-popup-open])
   > .acpmux-crown__state-slot
   > .acpmux-crown__run-ind,
-:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:focus-within
+:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has(:focus-visible)
   > .acpmux-crown__state-slot
   > .acpmux-crown__run-ind {
   opacity: 0;
@@ -523,7 +523,7 @@
   :is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has([data-popup-open])
   > .acpmux-crown__state-slot
   > .acpmux-crown__stop-wrap,
-:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:focus-within
+:is(.acpmux-crown__row, .acpmux-crown__bar)[data-stoppable]:has(:focus-visible)
   > .acpmux-crown__state-slot
   > .acpmux-crown__stop-wrap {
   opacity: 1;
