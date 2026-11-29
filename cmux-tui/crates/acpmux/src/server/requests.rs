@@ -575,9 +575,8 @@ async fn dispatch_brief(
         );
         crate::hub::cmux_tools_answer::stamp(&mut params, answer);
         let sent = peer.request_on(method::MUX_DISPATCH, params, epoch).await;
-        // As for a forwarded `session/new`: the dispatch's start there is refused by that
-        // machine's own remote chain, or worked (`start_refusals.rs`).
-        hub.start_refusals.note(&peer_name, &sent, crate::store::now_ms());
+        // As for `session/new` (`start_refusals.rs`); a durable dispatch's Ok clears no record.
+        hub.start_refusals.note_answer(&peer_name, &sent, !durable, crate::store::now_ms());
         let mut result = match sent {
             Ok(result) => result,
             Err(e) => {
