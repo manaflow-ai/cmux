@@ -4,7 +4,10 @@
 
 use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fmt;
+
+use crate::cursor_shape::{self, CursorShape};
 
 /// `u` for a scroll in pixels (absent: lines, which every host takes).
 pub const PIXEL_UNIT: &str = "px";
@@ -90,7 +93,8 @@ impl ScreenInput {
 
     /// Decodes one message; `None` for anything that is not one (the host drops it).
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        serde_json::from_slice(bytes).ok()
+        let value = keyed(bytes)?;
+        serde_json::from_value(value).ok()
     }
 
     pub fn encode(&self) -> String {
@@ -138,14 +142,12 @@ impl ScreenInput {
 
     /// Whether a viewer's `caps` message says it draws pointers itself.
     pub fn viewer_draws_pointers(&self) -> bool {
-        self.viewer_capabilities().iter().any(|c| c == TELEPOINTERS_CAPABILITY)
+        cursor_shape::viewer_draws_pointers(&self.t, self.s.as_deref())
     }
 
     /// Whether a viewer's `caps` message says it draws the Mac's cursor image.
     pub fn viewer_draws_cursor_shapes(&self) -> bool {
-        let caps = self.viewer_capabilities();
-        caps.iter().any(|c| c == TELEPOINTERS_CAPABILITY)
-            && caps.iter().any(|c| c == CURSOR_SHAPE_CAPABILITY)
+        cursor_shape::viewer_draws_cursor_shapes(&self.t, self.s.as_deref())
     }
 
     /// Whether this message ends its session (the viewer left).
@@ -225,9 +227,10 @@ pub struct ScreenHostMessage {
     /// For `telepointers`: the id of the person's cursor shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<String>,
-    /// For `cursor`: the Mac's cursor image (id, png, w, h, hx, hy, pw, ph), kept as it came.
+    /// For `cursor`: the Mac's cursor image (id, png, w, h, hx, hy, pw, ph), every field
+    /// required as Swift's `ScreenCursorShape` reads it: a shape missing one is no message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<serde_json::Value>,
+    pub cursor: Option<CursorShape>,
     /// For `paste-image`: the image the answer is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -239,7 +242,19 @@ impl ScreenHostMessage {
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        serde_json::from_slice(bytes).ok()
+        let value = keyed(bytes)?;
+        let nested_keyed = |key: &str| match value.get(key) {
+            None | Some(Value::Null | Value::Object(_)) => true,
+            Some(_) => false,
+        };
+        let displays_keyed = match value.get("displays") {
+            Some(Value::Array(list)) => list.iter().all(Value::is_object),
+            _ => true,
+        };
+        if !(displays_keyed && ["person", "agent", "cursor"].into_iter().all(nested_keyed)) {
+            return None;
+        }
+        serde_json::from_value(value).ok()
     }
 
     pub fn encode(&self) -> String {
@@ -295,7 +310,7 @@ impl ScreenHostMessage {
     }
 
     /// The cursor shape message for one image (its JSON object).
-    pub fn cursor_shape(cursor: serde_json::Value) -> Self {
+    pub fn cursor_shape(cursor: CursorShape) -> Self {
         Self { cursor: Some(cursor), ..Self::new(CURSOR_SHAPE_TYPE) }
     }
 
@@ -390,13 +405,8 @@ impl PasteImageOutcome {
     }
 }
 
-/// Foundation's `.whitespaces`: Unicode spaces and tabs, not line breaks.
-fn is_horizontal_space(c: char) -> bool {
-    c.is_whitespace()
-        && !matches!(c, '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}')
-}
-
-/// A comma list, each item trimmed of spaces and tabs (and empty items dropped when asked).
+/// A comma list, each item trimmed of ASCII spaces and tabs as [`cursor_shape::viewer_capabilities`]
+/// trims (and empty items dropped when asked).
 fn split_list(s: &str, drop_empty: bool) -> Vec<String> {
     if s.is_empty() {
         // Swift's `split` drops empty subsequences: "" splits into nothing.
@@ -404,9 +414,15 @@ fn split_list(s: &str, drop_empty: bool) -> Vec<String> {
     }
     s.split(',')
         .filter(|part| !part.is_empty())
-        .map(|part| part.trim_matches(is_horizontal_space).to_owned())
+        .map(|part| part.trim_matches([' ', '\t']).to_owned())
         .filter(|part| !drop_empty || !part.is_empty())
         .collect()
+}
+
+/// The message as a JSON object: a positional array (or any other value) is no message, as
+/// Swift's keyed decoder refuses it, though serde's derived struct decoder takes arrays.
+fn keyed(bytes: &[u8]) -> Option<Value> {
+    serde_json::from_slice::<Value>(bytes).ok().filter(Value::is_object)
 }
 
 /// A JSON number that is a whole value (an integer, or a float with no fraction) in range.

@@ -2,7 +2,7 @@
 //! stopped. Its owner checks on a tick it already runs (no observer, no timer); the app reads the
 //! system's lock and display sleep and passes the reading in.
 
-use crate::wire::SourceState;
+use crate::stream::wire::SourceState;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SourceMonitor {
