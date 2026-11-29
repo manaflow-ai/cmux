@@ -8,12 +8,14 @@
 #
 #   cmux-ci run --class exclusive --measurement --label measure --label gui-session-v1 --display \
 #     --script scripts/measure/drag-lag.sh --ref <sha with this script> --artifact artifacts/drag-lag \
-#     --arg=--arm=base@<sha> --arg=--arm=head@<sha> [--arg=rounds=2] [--arg=--layouts=n1,n4,n8,mixed]
+#     --arg=--arm=base@<sha> --arg=--arm=head@<sha> [--arg=rounds=2] [--arg=--layouts=n1,n4,n8,mixed,c1,c4,c8]
 #
 # By hand on a leased GUI Mac: the same line with `bash scripts/measure/drag-lag.sh --arm=... --arm=...`.
 # Output in artifacts/drag-lag/<arm>-r<round>/: results.json (per layout: debug.hangs stalls, debug.frames,
 # debug.main_cpu per drag sweep, and a hover control on the same path), sample-<layout>.txt (/usr/bin/sample of the
 # app across the layout's sweeps; its main-thread hot paths are printed) and sweep-<layout>.mov from round 1.
+# c1/c4/c8: the n1/n4/n8 grid plus an agent chat in the focused pane; the sweep rides the chat composer band
+# (an attachment drop target), and results add page_cpu_ms (the chat WebContent process) and per-move stall.
 # Judges nothing: compare the arms' numbers.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"

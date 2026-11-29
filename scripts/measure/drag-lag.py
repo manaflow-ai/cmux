@@ -4,11 +4,18 @@
 from finder down to cmux it causes a bunch of lag when i have multiple panes open").
 
 Run through scripts/measure/drag-lag.sh (it builds the arms and compiles the drag helper). By hand:
-  drag-lag.py --app "cmux DEV <tag>.app" --helper DRAG_SWEEP --scripts CMUX_REPO/scripts/cmux-next [--layouts n1,n4,n8,mixed]
+  drag-lag.py --app "cmux DEV <tag>.app" --helper DRAG_SWEEP --scripts CMUX_REPO/scripts/cmux-next [--layouts n1,n4,n8,mixed,c1,c4,c8]
                     [--runs 5] [--sweep-s 3] [--out DIR] [--video] [--hover-control]
 Launches the app (isolated env, own socket, test window frame), builds each layout, then per run: clears debug.hangs,
 starts debug.frames/main_cpu, runs drag-sweep (zigzag over the whole window, ends over its own window: no drop),
 reads them back. One `sample` per layout spans all runs. Kills only the app it launched.
+
+Attachment drops into the chat composer (Leo 2026-11-29: "i wonder if similar things happen with drag and drop
+attachments. i feel like they do."): layouts c1, c4 and c8 are n1/n4/n8 with an agent chat opened in the focused
+pane, and their drag dwells over that chat's composer (the bottom band of its pane, read from debug.layers) instead
+of sweeping the whole window, so every move is a dragover the composer page answers. Each run also reads the chat
+page's process CPU (debug.agent_pane pid: WebContent, or the Chromium renderer) across the sweep, since a page's
+dragover work never shows on the app's main thread.
 """
 import argparse, ast, json, os, statistics, subprocess, sys, tempfile, threading, time
 
@@ -16,7 +23,7 @@ p = argparse.ArgumentParser()
 p.add_argument("--app", required=True)
 p.add_argument("--scripts", required=True, help="cmux repo scripts/cmux-next (bench_launch, state_wait, anim-perf)")
 p.add_argument("--helper", required=True, help="drag-lag-sweep.swift, compiled")
-p.add_argument("--layouts", default="n1,n4,n8,mixed")
+p.add_argument("--layouts", default="n1,n4,n8,mixed,c1,c4,c8")
 p.add_argument("--runs", type=int, default=5)
 p.add_argument("--sweep-s", type=float, default=3.0)
 p.add_argument("--file", default="")
@@ -106,8 +113,72 @@ def pane_kinds():
     return out
 
 
+CHAT = {"pane": None, "pid": None, "rect": None, "engine": None, "pid_error": None}
+
+
+def focused_pane_key():
+    f = rpc("debug.focus") or {}
+    keys = []
+
+    def walk(v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k == "pane" and isinstance(x, str):
+                    keys.append(x)
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+    walk(f)
+    return keys[0] if keys else None
+
+
+def chat_rect(pane):
+    """The chat pane's frame in CGEvent space (global, top-left origin), from debug.layers' rings."""
+    for w in (rpc("debug.layers") or {}).get("windows") or []:
+        wx, wy, _, _ = w.get("frame") or (0, 0, 0, 0)
+        sx, sy, sw, sh = w.get("screen_frame") or (0, 0, 0, 0)
+        for plane in w.get("planes") or []:
+            for ring in plane.get("rings") or []:
+                if pane and ring.get("pane") != pane:
+                    continue
+                fx, fy, fw, fh = ring.get("frame_in_window") or (0, 0, 0, 0)
+                top = (sy + sh) - (wy + fy + fh)
+                return (wx + fx, top, fw, fh)
+    return None
+
+
+def open_chat():
+    pane = focused_pane_key()
+    r = rpc("action.run", {"action": "palette.newAgentChat", "focus": True, "origin": "script",
+                           **({"target": f"pane:{pane}"} if pane else {})}, timeout=60)
+    if isinstance(r, dict) and r.get("error"):
+        print(f"  action palette.newAgentChat: {r['error']}", flush=True)
+    settled("after newAgentChat", timeout=20)
+    got = {}
+    for _ in range(60):  # bounded (30 s): the chat page has a process once it loads
+        got = rpc("debug.agent_pane", {"action": "pid"}, timeout=40) or {}
+        if isinstance(got, dict) and got.get("pid"):
+            break
+        time.sleep(0.5)  # sleep-ok: bounded poll for the chat page's process
+    engine = (rpc("debug.agent_pane", {"action": "engine"}, timeout=40) or {}).get("engine")
+    time.sleep(2)  # sleep-ok: the composer finishes its first layout before measuring
+    pane = got.get("pane") or focused_pane_key() or pane
+    pid = int(got["pid"]) if got.get("pid") else None
+    CHAT.update(pane=pane, pid=pid, rect=chat_rect(pane), engine=engine, pid_error=got.get("error"))
+    print(f"  chat pane {pane} engine {engine} page pid {pid} rect {CHAT['rect']} {got.get('error') or ''}", flush=True)
+
+
 def build(layout):
     action("workspace.newAtBottom", settle=1.5)
+    if layout in ("c1", "c4", "c8"):
+        build_grid("n" + layout[1:])
+        open_chat()
+        return
+    build_grid(layout)
+
+
+def build_grid(layout):
     if layout == "n1":
         return
     if layout in ("n4", "n8"):
@@ -130,7 +201,21 @@ def build(layout):
         time.sleep(3)  # sleep-ok: browser and chat pages finish their first load before measuring
 
 
+def composer_path():
+    """A zigzag over the composer band (the bottom 140 pt of the chat pane), 6 passes."""
+    x, y, w, h = CHAT["rect"] or WINDOW  # no ring read: the window's bottom band
+    bottom = y + h
+    pts = []
+    for i in range(6):
+        yy = bottom - 110 + 80 * (i % 3) / 2
+        xs = (x + 30, x + w - 30) if i % 2 == 0 else (x + w - 30, x + 30)
+        pts += [(xs[0], yy), (xs[1], yy)]
+    return ";".join(f"{a:.0f},{b:.0f}" for a, b in pts)
+
+
 def sweep_path():
+    if LAYOUT[0] in ("c1", "c4", "c8"):
+        return composer_path()
     x, y, w, h = WINDOW
     rows = 5
     pts = []
@@ -152,16 +237,40 @@ def run_helper(hover=False):
         return {"ok": False, "error": (r.stdout + r.stderr)[-300:]}
 
 
+LAYOUT = [""]
+
+
+def cpu_s(pid):
+    """A process's CPU seconds so far (ps cputime), or None."""
+    if not pid:
+        return None
+    r = subprocess.run(["/bin/ps", "-o", "cputime=", "-p", str(pid)], capture_output=True, text=True)
+    t = r.stdout.strip()
+    if not t:
+        return None
+    parts = [float(v) for v in t.replace("-", ":").split(":")]
+    secs = 0.0
+    for v in parts:
+        secs = secs * 60 + v
+    return secs
+
+
 def measure(hover=False):
+    page0 = cpu_s(CHAT["pid"])
     rpc("debug.hangs", {"clear": True}); rpc("debug.frames", {"action": "start"}); rpc("debug.main_cpu", {"action": "start"})
     time.sleep(0.1)  # sleep-ok: frames at rest before the sweep
     t0 = time.monotonic(); helper = run_helper(hover); wall = time.monotonic() - t0
+    page1 = cpu_s(CHAT["pid"])
     cpu = rpc("debug.main_cpu", {"action": "stop"}) or {}
     fr = rpc("debug.frames", {"action": "stop"}) or {}
     hg = rpc("debug.hangs") or {}
     recs = hg.get("records") or []
     durs = sorted([r.get("duration_ms") or r.get("ms") or 0 for r in recs], reverse=True)
-    return {"helper": helper, "wall_s": round(wall, 2),
+    moves = helper.get("posted") or 0
+    return {"helper": helper, "wall_s": round(wall, 2), "moves": moves,
+            "page_cpu_ms": None if page0 is None or page1 is None else round((page1 - page0) * 1000, 1),
+            "stall_ms_per_move": round((hg.get("total_ms") or 0) / moves, 3) if moves else None,
+            "main_ms_per_move": round((cpu.get("main_ms_total") or 0) / moves, 3) if moves else None,
             "frames": fr.get("frames"), "frame_p50": fr.get("p50_ms"), "frame_p95": fr.get("p95_ms"), "frame_max": fr.get("max_ms"),
             "dropped": fr.get("missed"), "frames_over_8_33": fr.get("over_8_33_ms"),
             "main_ms_total": cpu.get("main_ms_total"), "main_ms_p95": cpu.get("main_ms_p95"), "main_ms_max": cpu.get("main_ms_max"),
@@ -190,6 +299,8 @@ def main():
     try:
         settled("launch", timeout=30)
         for layout in o.layouts.split(","):
+            LAYOUT[0] = layout
+            CHAT.update(pane=None, pid=None, rect=None, engine=None, pid_error=None)
             build(layout)
             kinds = pane_kinds()
             print(f"== {layout}: {len(kinds)} panes {kinds}", flush=True)
@@ -214,7 +325,8 @@ def main():
                 print(f"  drag run {i+1}: frame p50 {fmt(r['frame_p50'])} p95 {fmt(r['frame_p95'])} max {fmt(r['frame_max'])} "
                       f"dropped {r['dropped']}  main total {fmt(r['main_ms_total'])} max {fmt(r['main_ms_max'])}  "
                       f"stalls {r['hang_count']} (>16 {r['stalls_over_16']}, >50 {r['stalls_over_50']}) worst {fmt(r['hang_max_ms'])} "
-                      f"gap max {fmt(r['gap_max_ms'])}  helper {r['helper'].get('ok')} {r['helper'].get('error','')}", flush=True)
+                      f"gap max {fmt(r['gap_max_ms'])}  per move: main {fmt(r['main_ms_per_move'])} stall {fmt(r['stall_ms_per_move'])} "
+                      f"page cpu {fmt(r['page_cpu_ms'])}  helper {r['helper'].get('ok')} {r['helper'].get('error','')}", flush=True)
             if sampler:
                 sampler.wait(timeout=120)
                 if os.path.exists(spath):
@@ -227,7 +339,8 @@ def main():
                     r = measure(hover=True); ctrl.append(r)
                     print(f"  hover run {i+1}: frame p95 {fmt(r['frame_p95'])} max {fmt(r['frame_max'])} main total "
                           f"{fmt(r['main_ms_total'])}  stalls {r['hang_count']} worst {fmt(r['hang_max_ms'])}", flush=True)
-            results[layout] = {"panes": kinds, "drag": rows, "hover": ctrl}
+            results[layout] = {"panes": kinds, "drag": rows, "hover": ctrl,
+                               "chat": dict(CHAT) if CHAT["pid"] or CHAT["pane"] else None}
     finally:
         json.dump({"load": os.getloadavg(), "results": results}, open(os.path.join(o.out, "results.json"), "w"), indent=1)
         if app.poll() is None:
