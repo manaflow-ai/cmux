@@ -108,6 +108,7 @@ pub(crate) mod sizing_fast_path;
 use client_sizing_state::AppliedClientSize;
 use client_sizing_state::ClientResizeRequest;
 pub(crate) use client_sizing_state::ClientSizeRollback;
+pub(crate) use client_sizing_state::ClientSizeUpdate;
 pub(crate) use client_sizing_state::ClientSizingIdentity;
 use client_sizing_state::ClientSizingRollbackToken;
 use client_sizing_state::ClientSizingState;
@@ -931,7 +932,7 @@ pub struct Mux {
     /// A Cloud machine's agents' requests for files of the person's Mac
     /// (`access-request-v1`, server/agent_transfer/access_requests.rs).
     #[cfg(unix)]
-    pub(crate) access_requests: crate::server::agent_transfer::access_requests::AccessRequests,
+    pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
     pub(crate) activity: crate::server::activity::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
@@ -951,7 +952,7 @@ pub struct Mux {
     /// The launch snapshot file while its writer runs (`launch-snapshot-v1`).
     launch_snapshot_path: Mutex<Option<std::path::PathBuf>>,
     /// Immediate-write requests to that writer (`flush-launch-snapshot`).
-    launch_snapshot_flush: Mutex<Option<Arc<crate::server::LaunchSnapshotFlush>>>,
+    launch_snapshot_flush: Mutex<Option<Arc<crate::launch_snapshot_flush::LaunchSnapshotFlush>>>,
     /// The settings owner (the settings file), started on first use or at
     /// daemon start (mux/settings.rs).
     settings: settings::SettingsSlot,
@@ -969,7 +970,8 @@ pub struct Mux {
     pub(crate) shell_runs: crate::shell_runs::ShellRuns,
     /// The history module's session state: journal folds and revision.
     pub(crate) history: crate::history_ops::HistoryHost,
-    pub(crate) surface_operation_admission: Arc<crate::server::ServerSurfaceOperationAdmission>,
+    pub(crate) surface_operation_admission:
+        Arc<crate::worker_admission::ServerSurfaceOperationAdmission>,
     pairing: PairingBroker,
     #[cfg(test)]
     test_surface_runtime: bool,
