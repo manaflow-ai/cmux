@@ -109,7 +109,7 @@ struct WorkspaceHoverCardContent: Equatable {
         let remote = machine.flatMap { $0.kind == .local ? nil : $0 }
         let source = Source(workspace: workspace, remote: remote, badge: pullRequests, timed: options.showsTimings,
                             work: WorkspaceHoverCardWork.facts(workspace.detail),
-                            origin: WorkspaceHoverCardOrigin.facts(workspace.detail, style: .shipped, title: workspace.title))
+                            origin: WorkspaceHoverCardOrigin.facts(workspace.detail, style: WorkspaceHoverCardOrigin.shipped, title: workspace.title))
         let ports = workspace.ports.flatMap { $0.isEmpty ? nil : $0 }
         let links = options.showsPorts ? ports.flatMap(portLinks) : nil
         var card = WorkspaceHoverCardContent(
@@ -120,7 +120,7 @@ struct WorkspaceHoverCardContent: Equatable {
         let request = RustSidebarHoverCard.CardRequest(
             workspace: rustWorkspace(workspace, work: source.work, origin: source.origin), machine: machine.map(RustSidebarHoverCard.Machine.init),
             now: now.timeIntervalSince1970, options: .init(options), timeline: timeline.map(RustSidebarHoverCard.Entry.init),
-            pull_requests: .list(pullRequests), home: home, since_looked: looked.flatMap { sinceLooked(timeline, after: $0) },
+            pull_requests: RustSidebarHoverCard.PullRequest.list(pullRequests), home: home, since_looked: looked.flatMap { sinceLooked(timeline, after: $0) },
             port_links: links?.count)
         guard let reply = RustSidebarHoverCard.card(request) else { return card }
         card.facts = reply.facts.compactMap(source.fact)
@@ -193,7 +193,7 @@ struct WorkspaceHoverCardContent: Equatable {
             formerly: workspace.agentDisplayName.flatMap { name in workspace.agentFormerName.map { Strings.formerlyKnownAs(name, former: $0) } },
             agent_name: workspace.agentName, model: detail.model, usage: usageFact(detail)?.text, context_tokens: detail.contextTokens,
             context_window: detail.contextWindow, task: detail.task, work: work.map(listed), origin: origin.map(listed),
-            origin_footer: WorkspaceHoverCardOrigin.isFooter(.shipped), freed: workspace.tabs.filter(\.isFreed).count,
+            origin_footer: WorkspaceHoverCardOrigin.isFooter(WorkspaceHoverCardOrigin.shipped), freed: workspace.tabs.filter(\.isFreed).count,
             presence: workspace.presence.map(Strings.presenceLine), command: detail.command, command_since: detail.commandSince != nil,
             directory: workspace.directory, branch: workspace.branch, pull_request: workspace.pullRequest, ports: workspace.ports,
             last_message: workspace.lastMessage, reported: (workspace.reported?.entries ?? []).map(\.displayText),
@@ -312,7 +312,7 @@ struct WorkspaceHoverCardContent: Equatable {
     /// then the last reply (the Rust rules' `preview`).
     static func preview(_ workspace: SidebarWorkspace, pullRequests: SidebarPullRequestBadge?, showsGit: Bool = true) -> Preview {
         let request = RustSidebarHoverCard.PreviewRequest(workspace: rustWorkspace(workspace, work: [], origin: []),
-                                                          pull_requests: .list(pullRequests), shows_git: showsGit)
+                                                          pull_requests: RustSidebarHoverCard.PullRequest.list(pullRequests), shows_git: showsGit)
         let reply = RustSidebarClient.call(RustSidebarHoverCard.op, request, as: RustSidebarHoverCard.PreviewReply.self)
         switch reply?.preview {
         case "needs_you": return .needsYou
