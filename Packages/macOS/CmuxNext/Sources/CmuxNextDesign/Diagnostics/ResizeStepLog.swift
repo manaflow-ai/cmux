@@ -72,6 +72,7 @@ enum ResizeStepLog {
             // feat-cmux-next has no in-tree pages (the in-tree line is held, PR #47146): layer-hosted pages.
             write(kind, "gesture", 0, detail: " in_tree=absent source=feat-cmux-next")
         }
+        StepStartProbe.stepBegan(kind) // bench branch only
         lastKind = kind
         lastStepAt = begun
         turnStepped = true

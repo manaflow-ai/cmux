@@ -101,6 +101,8 @@ final class CEFHostView: NSView {
     }
 
     override func viewWillStartLiveResize() {
+        let probeStart = DispatchTime.now().uptimeNanoseconds // bench branch only
+        defer { StepStartProbe.startCost("CEFHostView", since: probeStart) }
         super.viewWillStartLiveResize()
         liveResizeWillStart?()
         // Only a resize a person drags (a mouse button down) detaches the page; a display change also starts one.

@@ -128,6 +128,9 @@ extension LayoutRootView {
     /// A person's live resize of the window: every displayed screen's pane contents follow it as a divider drag
     /// (`ScreenContentView+WindowLiveResize`). A resize nobody drags (a display change's one-shot frame) lays out once.
     override public func viewWillStartLiveResize() {
+        StepStartProbe.liveResizeStarting() // bench branch only
+        let probeStart = DispatchTime.now().uptimeNanoseconds
+        defer { StepStartProbe.startCost("LayoutRootView", since: probeStart) }
         super.viewWillStartLiveResize()
         guard NSEvent.pressedMouseButtons != 0 else { return }
         for screen in screenViews.values { screen.windowLiveResizeBegan() }
