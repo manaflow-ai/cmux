@@ -62,19 +62,29 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
     func prepareDevices(for kind: BrowserPermissionKind, pending prompts: @escaping @MainActor () -> [BrowserPrompt],
                         notify: @escaping Notify, proceed: @escaping @MainActor () -> Void) {
         let captures = BrowserSystemCapture.needed(by: kind).filter { $0 != .screenRecording }
-        guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
-        let access = access
+        guard captures.contains(where: { access.status($0) != .granted }) else {
+            proceed()
+            return
+        }
+        let gate = self
         // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
         Task {
-            for capture in captures {
-                switch access.status(capture) {
-                case .granted: continue
-                case .notDetermined: if await access.requestDevice(capture) { continue }
-                case .denied: break
-                }
-                Self(access: access).tell(capture, pending: prompts(), notify: notify)
-            }
+            await gate.askDevices(captures, pending: prompts, notify: notify)
             proceed()
+        }
+    }
+
+    /// The `Task` body of `prepareDevices`, kept in its own method: inline, the closure's
+    /// `async` loop crashed swift-frontend 6.3.3 (`map::at` in the SendNonSendable SIL pass).
+    private func askDevices(_ captures: [BrowserSystemCapture], pending prompts: @MainActor () -> [BrowserPrompt],
+                            notify: Notify) async {
+        for capture in captures {
+            switch access.status(capture) {
+            case .granted: continue
+            case .notDetermined: if await access.requestDevice(capture) { continue }
+            case .denied: break
+            }
+            tell(capture, pending: prompts(), notify: notify)
         }
     }
 
