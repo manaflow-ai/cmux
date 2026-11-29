@@ -266,6 +266,11 @@ const FORWARDED_PORT_PROC = {
   "net/tcp6": TCP_HEADER,
 };
 
+// Each case starts the probe as its own python3 child (often 0.5 to 2 s on a
+// loaded runner), and some tests run a dozen in a row, so bun's 5 s default
+// per test is too short (main run 46228844508 timed out at 5023 ms).
+const PROBE_TEST_TIMEOUT_MS = 60_000;
+
 async function runProbeScript(
   files: Record<string, string>,
   acpmux: string,
@@ -337,7 +342,7 @@ describe("idle probe guest script", () => {
       inbound_connections: 1,
       cpu_busy_ms: null,
     });
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("with no daemon-socket file (images baked before it), the daemon is found at its session socket", async () => {
     const root = fakeProc({ "net/tcp": TCP_HEADER, "net/tcp6": TCP_HEADER });
@@ -371,7 +376,7 @@ describe("idle probe guest script", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("the probe command passes the daemon user's uid for the session socket", () => {
     expect(vmIdleProbeCommand(["10.192.0.5"])).toContain(`CMUX_IDLE_DAEMON_UID="$(id -u "$CMUX_TUI_USER")"`);
@@ -387,7 +392,7 @@ describe("idle probe guest script", () => {
     // The same loopback stream held by another process (not the daemon) is the machine talking to itself.
     const local = { ...FORWARDED_PORT_PROC, "500/fd/7": "socket:[1]", "600/fd/8": "socket:[4242]" };
     expect((await runProbeScript(local, "NONE")).inbound_connections).toBe(0);
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("an idle machine reads all zeros; a stopped acpmux is none; an unreadable one is unknown", async () => {
     const idle = {
@@ -401,7 +406,7 @@ describe("idle probe guest script", () => {
     expect((await runProbeScript(idle, "ERR")).acpmux).toBeNull();
     expect((await runProbeScript(idle, JSON.stringify({ sessions: [{ name: "a", status: "ready", turn: null }] }))).acpmux)
       .toEqual({ busy_sessions: 0, last_updated_at_ms: null });
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("counts an IPv6 connection to the private address, a v4-mapped one, and any connection into sshd", async () => {
     // fd00:7::5 in /proc/net/tcp6 word order; a remote fd00:7::9.
@@ -419,7 +424,7 @@ describe("idle probe guest script", () => {
         + tcpRow(`${mapped}:0BB8`, "0000000000000000FFFF00000900C00A:C001", "01"),
     }, "NONE");
     expect(out.inbound_connections).toBe(3);
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 });
 
 function machineRow(overrides: Partial<CloudVmRow> = {}): CloudVmRow {
@@ -964,7 +969,7 @@ describe("CPU work with no terminal", () => {
     expect(out.cpu_busy_ms).toBe(12_700);
     expect((await runProbeScript({ "net/tcp": TCP_HEADER, "net/tcp6": TCP_HEADER }, "NONE")).cpu_busy_ms).toBeNull();
     expect((await runProbeScript({ stat: "intr 1\n", "net/tcp": TCP_HEADER }, "NONE")).cpu_busy_ms).toBeNull();
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 });
 
 describe("API activity", () => {
@@ -2171,7 +2176,7 @@ describe("a shell running a command", () => {
       const comm = path.basename(cmdline[0]);
       expect({ cmdline, busy: (await runProbeScript(shellOnly(comm, cmdline), "NONE")).busy_terminals }).toEqual({ cmdline, busy: 1 });
     }
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("a login or interactive shell at its prompt stays idle", async () => {
     for (const [comm, cmdline] of [["bash", ["-bash"]], ["bash", ["bash"]], ["zsh", ["zsh", "-l"]], ["bash", ["bash", "-i"]], ["bash", ["bash", "--login"]],
@@ -2181,7 +2186,7 @@ describe("a shell running a command", () => {
       ["bash", ["bash", "-s", "arg"]], ["bash", ["bash", "-io", "emacs"]], ["bash", ["bash", "-"]]] as const) {
       expect({ cmdline, busy: (await runProbeScript(shellOnly(comm, [...cmdline]), "NONE")).busy_terminals }).toEqual({ cmdline, busy: 0 });
     }
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 });
 
 describe("unreadable activity sources", () => {
@@ -2204,7 +2209,7 @@ describe("unreadable activity sources", () => {
     expect(noCmdline.ssh_sessions).toBeNull();
     // Unknown, so it never pauses.
     expect(parseVmIdleProbe(JSON.stringify({ v: 1, ...noCmdline, cpu_busy_ms: CPU0 }))).toBeNull();
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("a network table the probe cannot read is unknown, not zero connections", async () => {
     // No /proc/net/tcp at all.
@@ -2214,7 +2219,7 @@ describe("unreadable activity sources", () => {
     expect(unreadable6.inbound_connections).toBeNull();
     // tcp read fine and tcp6 does not exist (IPv6 disabled): no IPv6 connections.
     expect((await runProbeScript({ "net/tcp": TCP_HEADER }, "NONE")).inbound_connections).toBe(0);
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("a probe line without a connection count is unknown and never pauses", () => {
     const line = JSON.stringify({ v: 1, daemon: { attached_clients: 0, live_agents: 0, last_user_input_at_ms: null, last_agent_action_at_ms: null }, acpmux: { busy_sessions: 0, last_updated_at_ms: null }, busy_terminals: 0, ssh_sessions: 0, inbound_connections: null, cpu_busy_ms: CPU0 });
@@ -2252,7 +2257,7 @@ describe("legacy daemon fallback", () => {
       expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe, previous: null, now: T0 }))
         .toMatchObject({ pause: false, reason: "active:inbound_connections;legacy_daemon" });
     });
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   const idleFiles = {
     "100/stat": stat(100, "bash", 100, 100, PTS0, 100),
@@ -2264,7 +2269,7 @@ describe("legacy daemon fallback", () => {
     await withDaemonSocket(JSON.stringify({ id: null, ok: false, error: LEGACY_DAEMON_ERROR }) + "\n", async (socketPath) => {
       expect((await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon).toEqual({ legacy: true });
     });
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("any other daemon refusal, or garbage, stays unknown", async () => {
     for (const answer of [
@@ -2277,7 +2282,7 @@ describe("legacy daemon fallback", () => {
         expect((await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon).toBeNull();
       });
     }
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("a CLI without the acp subcommand reads as no acpmux; any other acpmux error stays unknown", async () => {
     const json = JSON.stringify({ code: "usage.invalid", message: 'unknown resource scope "acp".', details: {}, retryable: false }) + "\n";
@@ -2288,7 +2293,7 @@ describe("legacy daemon fallback", () => {
     for (const acpmuxStatusError of ["", "acpmux: permission denied\n", 'unknown resource scope "acpx".\n']) {
       expect((await runProbeScript(idleFiles, "ERR", { acpmuxStatusError })).acpmux).toBeNull();
     }
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("only the exact a9b104f3 daemon refusal is legacy: lookalike commands and embedded copies stay unknown", async () => {
     for (const error of [
@@ -2321,7 +2326,7 @@ describe("legacy daemon fallback", () => {
         expect((await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon).toEqual({ legacy: true });
       });
     }
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("only the exact a9b104f3 acp refusal means no acpmux: other codes and embedded copies stay unknown", async () => {
     const refusal = 'unknown resource scope "acp".';
@@ -2341,7 +2346,7 @@ describe("legacy daemon fallback", () => {
     ]) {
       expect((await runProbeScript(idleFiles, "ERR", { acpmuxStatusError })).acpmux).toEqual({ busy_sessions: 0, last_updated_at_ms: null });
     }
-  });
+  }, PROBE_TEST_TIMEOUT_MS);
 
   test("the probe command keeps acp status errors in English and hands them to the script", () => {
     const command = vmIdleProbeCommand(["10.192.0.5"]);
