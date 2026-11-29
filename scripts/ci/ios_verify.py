@@ -120,6 +120,7 @@ def git(*args: str, check: bool = True) -> str:
 
 
 def gh_json(*args: str):
+    """Parsed gh output, or None when gh printed nothing (a quota answer can): callers default it (cmux#66329)."""
     return json.loads(sh("gh", *args) or "null")
 
 
@@ -519,7 +520,7 @@ def baseline(repo: str, base_ref: str, work: Path) -> tuple[dict | None, dict[st
         number = item["number"]
         try:
             merge = (gh_json("api", f"repos/{repo}/pulls/{number}") or {}).get("merge_commit_sha")
-            comments = gh_json("api", f"repos/{repo}/issues/{number}/comments?per_page=100")
+            comments = gh_json("api", f"repos/{repo}/issues/{number}/comments?per_page=100") or []
         except SystemExit:
             continue
         nightly_hit = in_nightly(merge, nightly)
@@ -569,7 +570,10 @@ def pr_view(pr: str | None, repo: str | None) -> dict:
             "number,headRefName,headRefOid,baseRefName,url,isCrossRepository,body"]
     if repo:
         args += ["--repo", repo]
-    return gh_json(*args)
+    view = gh_json(*args)
+    if not view:
+        raise SystemExit(f"ios verify: gh pr view {pr or '(current branch)'} printed nothing (quota or broker busy); nothing ran, retry")
+    return view
 
 
 def fetch_head(view: dict) -> str:
@@ -645,10 +649,10 @@ def pushed_at(repo: str, sha: str) -> str:
 def rerun_gate(repo: str, sha: str) -> str:
     """Rerun the PR's `cmux/ios-fast` job at SHA so it reads the proof; a job not run yet reads it when it runs."""
     try:
-        runs = gh_json("api", f"repos/{repo}/actions/workflows/pr-router.yml/runs?head_sha={sha}&per_page=5")
-        for run in runs.get("workflow_runs", []):
-            jobs = gh_json("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
-            for j in jobs.get("jobs", []):
+        runs = gh_json("api", f"repos/{repo}/actions/workflows/pr-router.yml/runs?head_sha={sha}&per_page=5") or {}
+        for run in runs.get("workflow_runs") or []:
+            jobs = gh_json("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100") or {}
+            for j in jobs.get("jobs") or []:
                 if j["name"] == GATE_JOB and j.get("status") == "completed" and j.get("conclusion") != "skipped":
                     how = proof_record.rerun_gate_job(repo, run["id"], j["id"])
                     return f"reran {GATE_JOB} (job {j['id']}; {how})"
