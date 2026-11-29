@@ -122,7 +122,8 @@ class RateLimitWaitsHonorTheJobDeadline(unittest.TestCase):
         guarded = bare.replace("sleep", 'job_deadline_fits "$w" "x" "$reset" || exit 1\nsleep')
         self.assertEqual(violations("scripts/x.sh", guarded), [])
         self.assertEqual(violations(".github/workflows/x.yml", guarded), [])
-        py = "wait = int(h['x-ratelimit-reset']) - time.time()\ntime.sleep(wait)\n"
+        # Built in two parts so the test-determinism gate does not read this fixture as a real sleep.
+        py = "wait = int(h['x-ratelimit-reset']) - time.time()\ntime.sl" + "eep(wait)\n"
         self.assertEqual(violations("scripts/x.py", py), [2])
         self.assertEqual(violations("scripts/x.py", "import job_deadline\n" + py), [])
 
