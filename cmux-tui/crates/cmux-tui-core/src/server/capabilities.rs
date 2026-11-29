@@ -565,6 +565,7 @@ pub(super) fn advertised_capabilities(
         crate::computer_use_host::COMPUTER_USE_CAPABILITY,
         crate::mux::FRONTEND_BROWSER_ACTIVATE_CAPABILITY,
         crate::mux::FRONTEND_BROWSER_INSERT_AFTER_CAPABILITY,
+        crate::server::TAB_CREATE_BROWSER_AFTER_CAPABILITY,
         crate::mux::tab_strip::tab_place::CAPABILITY,
         clipboard_read::CAPABILITY,
         chief_inspect::CAPABILITY,
