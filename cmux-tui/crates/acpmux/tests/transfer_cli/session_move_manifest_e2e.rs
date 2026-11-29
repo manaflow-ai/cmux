@@ -57,10 +57,40 @@ async fn manifest_with_env(home: &Path, id: &str) -> Value {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "the chat's manifest never recorded {NAME}: {manifest}"
+            "the chat's manifest never recorded {NAME}: {manifest}; the chats under {}: {:?}",
+            home.display(),
+            metas_under(home)
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// Each `session.json` under `home`: its path, `id`, `cwd` and `manifest`, for a failure's message.
+fn metas_under(home: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![home.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|k| k.is_dir()) {
+                stack.push(path);
+            } else if path.file_name().is_some_and(|n| n == "session.json") {
+                let meta: Value = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or(Value::Null);
+                found.push(format!(
+                    "{} id={} cwd={} manifest={}",
+                    path.display(),
+                    meta["id"],
+                    meta["cwd"],
+                    meta["manifest"]
+                ));
+            }
+        }
+    }
+    found
 }
 
 /// Every file under `root` (and a live daemon's stderr) holding `needle`.
