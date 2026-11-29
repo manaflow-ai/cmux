@@ -395,6 +395,21 @@ jobs:
           print("CmuxMobileFFI-Package" if "CmuxMobileFFI-Package" in schemes else "CmuxMobileFFI")
           ')"
           echo "simulator $udid, scheme $scheme"
+          # Boot the iPhone before xcodebuild does, three tries: CoreSimulator on a busy host can
+          # drop the boot ("Unable to boot the Simulator ... SimLaunchHostService: Connection
+          # invalid", exit 65 in 18 s), and xcodebuild never tries a second time. Between tries
+          # the device is shut down so the next boot starts clean.
+          booted=0
+          for try in 1 2 3; do
+            if xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; then booted=1; break; fi
+            echo "::warning::simulator $udid did not boot (try $try of 3); shutting it down and trying again"
+            xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+            sleep $((try * 5))
+          done
+          if [[ "$booted" != 1 ]]; then
+            echo "::error::simulator $udid did not boot in 3 tries; the host's CoreSimulator is unwell" >&2
+            exit 1
+          fi
           xcodebuild test -scheme "$scheme" -destination "id=$udid" \
             -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP}/dd-sim" CODE_SIGNING_ALLOWED=NO
 
