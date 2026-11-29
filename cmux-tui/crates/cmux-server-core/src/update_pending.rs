@@ -62,7 +62,10 @@ mod tests {
     fn a_marker_reads_with_or_without_a_version() {
         let full = r#"{"since":7,"version":"0.1.0+1","busy":"cmux/chat","reason":"x","apply":"y"}"#;
         assert_eq!(parse(full), Some(UpdatePending { version: "0.1.0+1".into(), since: 7 }));
-        assert_eq!(parse(r#"{"since":7,"busy":"a"}"#), Some(UpdatePending { version: String::new(), since: 7 }));
+        assert_eq!(
+            parse(r#"{"since":7,"busy":"a"}"#),
+            Some(UpdatePending { version: String::new(), since: 7 })
+        );
         assert_eq!(parse("not json"), None);
         assert_eq!(parse(r#"{"version":"1"}"#), None);
     }
