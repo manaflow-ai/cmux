@@ -283,6 +283,48 @@ fn a_machine_outside_the_staged_rollout_keeps_its_build_until_pct_covers_it() {
 }
 
 #[test]
+fn our_teams_machines_take_a_ring0_build_at_zero_pct_and_customers_wait() {
+    let ours = "team_ours0000000000000000";
+    let dir = tempfile::tempdir().unwrap();
+    let paths = image(dir.path());
+    with_host_id(&paths, crate::config::BOUND_INSTANCE_FILE, "instance-a");
+    let state = State::default();
+    let ring0_only = |ring: &[String]| {
+        let mut p = payload_json(&"a".repeat(64), OLD_HOOK);
+        p["rollout"] = json!({"pct": 0});
+        p["ring0"] = json!(ring);
+        serde_json::from_value::<Payload>(p).unwrap()
+    };
+    let payload = ring0_only(&[cmux_rollout::ring0_id(ours)]);
+    // Not bound yet: no team, so it waits like a customer.
+    assert_eq!(team_id(&paths), None);
+    let held = decide(&paths, &state, &payload, TARGET).unwrap();
+    let Decision::Staged(why) = held else { panic!("expected staged, got {held:?}") };
+    assert!(why.contains("ring 0 only"), "{why}");
+    // A customer's machine waits.
+    let bound = paths.at(crate::cloud::wire::BOUND_FILE);
+    fs::create_dir_all(bound.parent().unwrap()).unwrap();
+    fs::write(&bound, json!({"team": "team_theirs00000000000000"}).to_string()).unwrap();
+    assert!(matches!(decide(&paths, &state, &payload, TARGET).unwrap(), Decision::Staged(_)));
+    // Ours takes it.
+    fs::write(&bound, json!({"team": ours, "machine": "vm_x"}).to_string()).unwrap();
+    assert_eq!(team_id(&paths).as_deref(), Some(ours));
+    let taken = decide(&paths, &state, &payload, TARGET).unwrap();
+    assert!(matches!(taken, Decision::Update(_)), "{taken:?}");
+    // No ring0 field: pct 0 holds every machine, ours too (as before ring 0).
+    let mut plain = payload_json(&"a".repeat(64), OLD_HOOK);
+    plain["rollout"] = json!({"pct": 0});
+    let plain: Payload = serde_json::from_value(plain).unwrap();
+    assert!(plain.ring0.0.is_empty());
+    assert!(matches!(decide(&paths, &state, &plain, TARGET).unwrap(), Decision::Staged(_)));
+    // A ring0 entry that is not a ring 0 id is refused with the payload.
+    let mut bad = payload_json(&"a".repeat(64), OLD_HOOK);
+    bad["ring0"] = json!([ours]);
+    let bad: Payload = serde_json::from_value(bad).unwrap();
+    assert!(bad.ring0.checked().is_err());
+}
+
+#[test]
 fn a_machine_with_no_id_waits_for_every_machine() {
     let dir = tempfile::tempdir().unwrap();
     let paths = image(dir.path());

@@ -160,6 +160,24 @@ class Payload(unittest.TestCase):
         # Only the Cloud machine channel's files.
         self.assertFalse(pointer.completes({**full, "purpose": "cmux-linux-release"}, {**early, **purpose}))
 
+    def test_ring0_is_signed_as_hashes_with_pct_zero_and_matches_cmux_rollout(self):
+        # RFD 0224 internal first: our teams take the build at 0%, the public file names no team.
+        self.assertNotIn("ring0", self.run_payload(["--binaries-dir", str(self.built)]))
+        ours = "team_" + "a" * 20
+        staged = self.run_payload(["--binaries-dir", str(self.built), "--rollout-pct", "0",
+                                   "--ring0-team", ours, "--ring0-team", ours])
+        self.assertEqual(staged["rollout"], {"pct": 0})
+        self.assertEqual(staged["ring0"], [channel.ring0_id(ours)])
+        self.assertNotIn("team_", json.dumps(staged["ring0"]))
+        # The vector cmux-rollout pins (ring0_tests.rs PINNED): both sides hash alike.
+        self.assertEqual(channel.ring0_id("team_a"), "ee3ea283e7d70fce")
+        for extra in (["--ring0-team", "not-a-team"],
+                      ["--purpose", "linux-release", "--channel", "feat-cmux-next", "--ring0-team", ours]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.run_payload(["--binaries-dir", str(self.built), *extra])
+            self.assertIn("--ring0-team", err.getvalue())
+
     def test_the_rollout_pct_is_signed_only_when_asked_and_only_for_cloud_machine(self):
         # RFD 0224 phase 3: without the flag the payload has no rollout field (every machine takes it).
         self.assertNotIn("rollout", self.run_payload(["--binaries-dir", str(self.built)]))

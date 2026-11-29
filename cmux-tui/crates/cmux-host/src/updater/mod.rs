@@ -209,7 +209,12 @@ pub fn decide(
         return Ok(Decision::RolledBack);
     }
     if !revoked
-        && let Some(why) = payload.rollout.held_back(host_id(paths).as_deref(), &payload.commit)
+        && let Some(why) = payload.ring0.held_back(
+            payload.rollout,
+            team_id(paths).as_deref(),
+            host_id(paths).as_deref(),
+            &payload.commit,
+        )
     {
         return Ok(Decision::Staged(why));
     }
@@ -234,6 +239,15 @@ pub fn host_id(paths: &Paths) -> Option<String> {
         let id = text.trim();
         (!id.is_empty()).then(|| id.to_owned())
     })
+}
+
+/// The team this machine is bound to (`bound.json`'s `team`), for ring 0; `None` when the
+/// machine is not bound yet or the file does not read (it then waits like any customer).
+pub fn team_id(paths: &Paths) -> Option<String> {
+    let text = fs::read_to_string(paths.at(crate::cloud::wire::BOUND_FILE)).ok()?;
+    let raw: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let team = raw.get("team")?.as_str()?.trim();
+    (!team.is_empty()).then(|| team.to_owned())
 }
 
 /// A build a client hands the machine itself (`cmux host update install`, the cmux NEXT

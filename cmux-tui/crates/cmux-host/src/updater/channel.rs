@@ -86,6 +86,11 @@ pub struct Payload {
     /// Missing on older files: every machine.
     #[serde(default)]
     pub rollout: cmux_rollout::Rollout,
+    /// Our own teams (as `cmux_rollout::ring0_id`), whose machines take the build at any
+    /// `rollout.pct`, 0 included: ring 0 runs a build before any customer machine does.
+    /// Missing on older files: none.
+    #[serde(default)]
+    pub ring0: cmux_rollout::Ring0,
 }
 
 impl Payload {
@@ -179,6 +184,7 @@ pub fn verify(body: &[u8], keys: &[(String, [u8; 32])], now: u64) -> Result<Payl
         return Err(format!("the channel file expired at {} (now {now})", payload.expires_at));
     }
     payload.rollout.checked().map_err(|e| format!("the payload's {e}"))?;
+    payload.ring0.checked().map_err(|e| format!("the payload's {e}"))?;
     for entry in &payload.revoked {
         if !lower_hex(entry, 40) && !lower_hex(entry, 64) {
             return Err(format!("the payload revokes {entry:?}, not a commit or a SHA-256"));

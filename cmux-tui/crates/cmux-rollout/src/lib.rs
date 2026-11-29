@@ -13,6 +13,9 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod ring0;
+pub use ring0::{RING0_MAX, Ring0, ring0_id};
+
 /// Domain separation for the bucket hash: a rollout bucket is never another hash's value.
 const DOMAIN: &[u8] = b"cmux rollout bucket v1\0";
 

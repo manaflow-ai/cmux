@@ -87,6 +87,10 @@ no time field is signed, so two signings of one build are the same bytes:
 `payload --rollout-pct N` (cloud-machine only) signs the build's staged rollout share, `"rollout": {"pct": N}`
 (cmuxterm-hq RFD 0224 phase 3): a machine takes the build when its bucket, hash(host id, commit) mod 100, is below N
 (cmux-tui/crates/cmux-rollout); without the flag the field is left out and every machine takes it, as before.
+`--ring0-team T` (repeatable, cloud-machine only) signs ring 0, `"ring0": ["<ring0_id(T)>", ...]`: a machine bound
+to one of those teams (our own) takes the build at any share, 0 included, so `--rollout-pct 0 --ring0-team ...`
+ships a build to our machines first and `step` widens it to customers (1%) only once the inventory shows it
+healthy. Entries are hashes (ring0_id, the same as cmux-rollout's), so the public file never names a team.
 
 `step` is the ring gate between those shares (RFD 0224: "Cloud steps 1 / 10 / 50 / 100, each step only after the
 inventory shows no `update-failed` from the step before"): from the channel's verified current file (--current) and
@@ -131,6 +135,14 @@ NAMES = ("cmux-tui", "cmux-tui-hook")
 LIFETIME = 30 * 24 * 3600
 # The Cloud staged rollout's shares (RFD 0224), in order; `step` moves the channel's build to the next one.
 ROLLOUT_STEPS = (1, 10, 50, 100)
+# Ring 0 (RFD 0224, internal first): cmux-rollout's ring0_id domain and bound; a change moves ring 0 everywhere.
+RING0_DOMAIN = b"cmux rollout ring0 v1\0"
+RING0_MAX = 64
+
+
+def ring0_id(team):
+    """cmux-rollout's ring0_id: SHA-256 over the domain and the team id, its first 8 bytes as lowercase hex."""
+    return hashlib.sha256(RING0_DOMAIN + team.encode()).hexdigest()[:16]
 # `step` holds a share at least this long, so the inventory has seen the machines it let in.
 ROLLOUT_STEP_MIN_SECONDS = 30 * 60
 # `step` exit code for a hold: web-ota-pointer.py SKIP, "nothing to publish".
@@ -349,6 +361,10 @@ def payload(args):
         fail("--tree-key is for --purpose linux-release")
     if args.rollout_pct is not None and (release or not 0 <= args.rollout_pct <= 100):
         fail("--rollout-pct is a share from 0 to 100 of the cloud-machine payload")
+    ring0 = sorted({ring0_id(t.strip()) for t in (args.ring0_team or []) if t.strip()})
+    if ring0 and (release or len(ring0) > RING0_MAX
+                  or not all(re.fullmatch(r"team_[a-z0-9]{20}", t.strip()) for t in args.ring0_team if t.strip())):
+        fail(f"--ring0-team is up to {RING0_MAX} team ids (team_ and 20 characters) of the cloud-machine payload")
     if args.tree_key and not re.fullmatch(r"[0-9a-f]{40}", args.tree_key):
         fail(f"bad tree key {args.tree_key!r}")
     if release and not args.binaries_dir:
@@ -414,7 +430,8 @@ def payload(args):
             "key": hashlib.sha256("\n".join(sorted(lines)).encode()).hexdigest(),
             "commit": args.commit, "committed_at": committed_at,
             "published_at": now, "expires_at": now + LIFETIME, "targets": targets,
-        } | ({"rollout": {"pct": args.rollout_pct}} if args.rollout_pct is not None else {})
+        } | ({"rollout": {"pct": args.rollout_pct}} if args.rollout_pct is not None else {}) \
+          | ({"ring0": ring0} if ring0 else {})
     with open(args.out, "wb") as out:
         out.write(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
 
@@ -583,6 +600,8 @@ def main(argv):
     p.add_argument("--tree-key", help="--purpose linux-release: name the tree's copies, cmux-tui/tree/<key>/")
     p.add_argument("--rollout-pct", type=int,
                    help="--purpose cloud-machine: sign the staged rollout share (rollout.pct); default every machine")
+    p.add_argument("--ring0-team", action="append",
+                   help="--purpose cloud-machine: a team whose machines take the build at any share (ring 0); repeatable")
     st = sub.add_parser("step", help="the Cloud machine channel's next staged rollout share, gated on the inventory")
     for name in ("--current", "--keys", "--inventory", "--out"):
         st.add_argument(name, required=True)
