@@ -687,6 +687,23 @@ class ProjectionTests(unittest.TestCase):
                                               "mode": kept, "lacks": True, "shared": False})
                 self.assertNotIn(TEAM, json.dumps(row))
 
+    def test_an_edge_no_rule_keeps_whether_the_machine_stayed_on_the_refresh_schedule(self):
+        # cmux-platform#2662: a no_rule refresh keeps the machine rechecking for 2 h; `kept` says it did.
+        for msg in ("cloud coderouter edge", "cloud platform edge"):
+            for kept in (True, False):
+                with self.subTest(msg=msg, kept=kept):
+                    row = logs.line(event({"msg": msg, "outcome": "no_rule", "machine": VM, "kept": kept}))
+                    self.assertEqual(row["log"], {"msg": msg, "outcome": "no_rule", "machine": logs.base.tag(VM),
+                                                  "kept": kept})
+                    self.assertNotIn(VM, json.dumps(row))
+
+    def test_a_stale_gateway_token_keeps_its_route_and_age_only(self):
+        # cmux-platform#2648: an expired machine token answered 503 + retry logs its route and seconds stale.
+        for route, read in (("gateway", "gateway"), ("router", "router"), ("x" * 80, "other")):
+            with self.subTest(route=route):
+                row = logs.line(event({"msg": "inference.gateway_token_stale", "route": route, "stale_s": 42}))
+                self.assertEqual(row["log"], {"msg": "inference.gateway_token_stale", "route": read, "stale_s": 42})
+
     def test_a_late_bind_line_keeps_the_agent_state_and_whether_it_was_kicked(self):
         # cmux-platform#2182: a guest unbound at 120 s is read and its stuck bind agent restarted; the line says which
         # hold it was (Noise key, restart gate, unit down) as fixed tokens, never the agent's text.

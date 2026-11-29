@@ -279,6 +279,9 @@ PLATFORM_MSGS = frozenset({
     "inference.call_shared",
     "inference.config_invalid",
     "inference.finish_failed",
+    # cmux-platform#2648 (InferenceGatewayRoute.ts staleTokenRetry): a machine token just past its expiry, answered 503
+    # and retried instead of 401; the line says which route and how many seconds stale.
+    "inference.gateway_token_stale",
     "inference.request",
     "inference.settle_failed",
     "inference.spend.read_failed",
@@ -510,11 +513,17 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "table": TOKEN, "rows": INT, "yielded": INT, "pages": INT,
                  # cloud.machine.exec_wake (cmux-platform#2791, CloudDO.ts execWake): the wake's budget, the machine's
                  # status before and after, and where it ended (running, a refusal step, or timeout:STEP).
-                 "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN}
+                 "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN,
+                 # inference.gateway_token_stale (cmux-platform#2648): seconds past the token's expiry.
+                 "stale_s": INT}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok")
+# cloud coderouter edge / cloud platform edge no_rule (cmux-platform#2662): `kept`, whether the machine stays on the
+# refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
+PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept")
+# inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
+STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
 # The step names a create or start trace marks (cmux-platform CloudCore.ts `trace.mark("...")`), each kept with its
 # ms. Any other name is dropped, so a step a newer platform adds prints nothing until it is listed here.
@@ -1389,6 +1398,8 @@ def public_log(j):
     # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
     if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
         out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
+    if msg == "inference.gateway_token_stale" and "route" in j:
+        out["route"] = j["route"] if j["route"] in STALE_TOKEN_ROUTES else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
         out["kicked"] = j["kicked"]
     if msg in SPARE_COUNT_MSGS:
