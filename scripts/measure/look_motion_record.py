@@ -43,6 +43,8 @@ sys.path.insert(0, str(ROOT / "scripts" / "cmux-next"))
 
 OUT = ROOT / ".build" / "look-motion"
 FEED = "https://files-next.cmux.com/nightly-next/appcast-arm64.xml"
+# The files host refuses urllib's default agent (403), so every request names this one.
+UA = "cmux-look-motion/1"
 # The merges the clips show: cmux#66252 (the codex look's Send/Stop morph) and cmux#66383 (liveLineTokens).
 NEEDS = {"66252": "689e1b55", "66383": "82ad24d1d"}
 AGENT_ID = "look-motion"
@@ -62,7 +64,7 @@ class Cannot(Exception):
 
 def nightly_dmg(url, into):
     if not url:
-        with urllib.request.urlopen(urllib.request.Request(FEED, headers={"Cache-Control": "no-cache"}),
+        with urllib.request.urlopen(urllib.request.Request(FEED, headers={"Cache-Control": "no-cache", "User-Agent": UA}),
                                     timeout=60) as reply:
             feed = reply.read().decode()
         import re
@@ -73,7 +75,7 @@ def nightly_dmg(url, into):
     say("dmg", url)
     EVENTS["dmg"] = url
     path = into / "in.dmg"
-    request = urllib.request.Request(url, headers={"User-Agent": "cmux-look-motion/1"})
+    request = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(request, timeout=600) as reply, open(path, "wb") as out:
         shutil.copyfileobj(reply, out)
     return path
@@ -93,8 +95,9 @@ def has_merges(bundle):
             missing.append(pr)
         elif known.returncode != 0:
             try:
-                with urllib.request.urlopen(
-                        f"https://api.github.com/repos/manaflow-ai/cmux/compare/{sha}...{commit}", timeout=60) as r:
+                with urllib.request.urlopen(urllib.request.Request(
+                        f"https://api.github.com/repos/manaflow-ai/cmux/compare/{sha}...{commit}",
+                        headers={"User-Agent": UA}), timeout=60) as r:
                     status = json.load(r).get("status")
             except OSError as error:
                 say(f"cannot tell whether {commit} has #{pr}: {error}")
