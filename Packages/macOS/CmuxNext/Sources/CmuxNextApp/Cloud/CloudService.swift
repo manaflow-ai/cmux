@@ -685,7 +685,7 @@ final class CloudService {
         return session
     }
 
-    private func dropAllMachines() {
+    func dropAllMachines() { // internal: a test signs out under an omission check
         // Account teardown must also fence a mutation that finishes after sign-out.
         // The next permitted refresh re-enables tracking for the current account.
         changes.stop()

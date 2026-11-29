@@ -16,6 +16,12 @@ struct CloudUnknownMachineConfirmTests {
         var asked: [String] = []
     }
 
+    /// Holds a record read open until the test answers it.
+    private final class Gate {
+        var waiting: CheckedContinuation<Void, Never>?
+        var answered = false
+    }
+
     /// A Cloud action naming `id`, bound like every Cloud action, whose body records the machine it ran on.
     private static func run(_ services: AppServices, id: String) async -> (refusal: String?, failure: ActionWorkFailure?, ran: String?) {
         let context = AppActionContext(services: services)
@@ -174,6 +180,35 @@ struct CloudUnknownMachineConfirmTests {
         #expect(!services.cloud.listedMachineIDs.contains(id))
     }
 
+    /// A sign-out (or team switch) while an omitted machine's record is read changes nothing after it: the check ends
+    /// with the account, and its late answer, live or not_found, neither adds nor removes a machine (2026-11-29 review).
+    @Test func aSignOutDuringAnOmissionCheckChangesNothingAfter() async throws {
+        for live in [true, false] {
+            let services = MachineIconTests.services()
+            let id = "vm-signout-\(UUID().uuidString.prefix(8))"
+            _ = MachineIconTests.cloudMachine(services, id: id)
+            let gate = Gate()
+            services.cloud.confirm.recordReader = { asked in
+                await withCheckedContinuation { gate.waiting = $0 }
+                gate.answered = true // the rest of the check runs before the test's next look (one main-actor job)
+                if live { return CloudMachine(id: asked, status: .running, displayName: "Late VM") }
+                throw Self.notFound
+            }
+            services.cloud.reconcile([], read: services.cloud.beginRecordRead())
+            try await CloudIdlePauseTests.waitUntil { gate.waiting != nil }
+            services.cloud.dropAllMachines()
+            #expect(services.cloud.confirm.omissionChecks.isEmpty, "live \(live): the account's checks end with it")
+            #expect(services.machines.session(id) == nil)
+            gate.waiting?.resume()
+            gate.waiting = nil
+            try await CloudIdlePauseTests.waitUntil { gate.answered }
+            await Task.yield()
+            #expect(services.machines.session(id) == nil, "live \(live): a late live record never brings the machine back")
+            #expect(!services.cloud.listedMachineIDs.contains(id), "live \(live)")
+            #expect(services.cloud.confirm.omissionChecks.isEmpty)
+        }
+    }
+
     // MARK: (c) the send, start, move and bring back lookups
 
     @Test func aConfirmedSessionIsListedSoASendAndTheSidebarAgree() async {
@@ -217,6 +252,23 @@ struct CloudUnknownMachineConfirmTests {
             } catch { Issue.record("listed \(listed): \(error)") }
         }
         #expect(!services.cloud.listedMachineIDs.contains("vm-sso"))
+    }
+
+    /// A move naming a machine whose record could not be read says why and keeps its Retry on that machine, never
+    /// "no such machine" (CloudMove.machine; a bring back's target and a Cloud send's machine pick use the same lookup).
+    @Test func aMoveToAnUnreadMachineSaysWhyAndKeepsItsRetry() async {
+        let services = MachineIconTests.services()
+        services.cloud.confirm.recordReader = { _ in throw CloudAppOpFailure(code: "cmux.cloud.forbidden", message: "sso required") }
+        var invocation = ActionInvocation()
+        invocation.arguments["machine"] = .string("vm-sso")
+        do {
+            let session = try await CloudMove(services: services).machine(invocation) { nil }
+            Issue.record("an unread machine is not reached: \(session.machineID)")
+        } catch let failure as CloudMove.Failure {
+            #expect(failure.message != CloudMoveStrings.noSuchMachine("vm-sso"))
+            #expect(failure.retry?.machineID == "vm-sso", "Retry keeps the machine")
+        } catch { Issue.record("\(error)") }
+        #expect(services.machines.session("vm-sso") == nil)
     }
 
     @Test func aHeldMachineNeedsNoReadForAMove() async throws {
