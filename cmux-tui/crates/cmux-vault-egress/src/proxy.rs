@@ -550,6 +550,8 @@ async fn forward(
 
 /// `headers`' placeholders filled from `policy` for `host:port`, in place; the names it used.
 /// Err: the answer when a value is not a valid header value.
+// The Err is the response sent back as is; boxing it only moves the allocation (clippy 1.95).
+#[allow(clippy::result_large_err)]
 fn fill(
     headers: &mut http::HeaderMap,
     policy: &Policy,
