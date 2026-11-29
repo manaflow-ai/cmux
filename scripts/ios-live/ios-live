@@ -154,8 +154,13 @@ host_ref_pick() {
   local top want c u mb cands=()
   top="$(git -C "$here" rev-parse --show-toplevel 2>/dev/null)" || die "$here is not in a git checkout: the host reads host.sh from a commit on origin"
   want="$(git -C "$top" hash-object "$here/host.sh")"
-  if u="$(git -C "$top" rev-parse -q --verify '@{upstream}' 2>/dev/null)" && git -C "$top" merge-base --is-ancestor HEAD "$u" 2>/dev/null; then
-    cands+=("$(git -C "$top" rev-parse HEAD)")
+  if u="$(git -C "$top" rev-parse -q --verify '@{upstream}' 2>/dev/null)"; then
+    if git -C "$top" merge-base --is-ancestor HEAD "$u" 2>/dev/null; then
+      cands+=("$(git -C "$top" rev-parse HEAD)")
+    # Local commits past the upstream: its newest pushed ancestor still has your pushed host.sh.
+    elif c="$(git -C "$top" merge-base HEAD "$u" 2>/dev/null)"; then
+      cands+=("$c")
+    fi
   fi
   mb="$(git -C "$top" merge-base HEAD origin/feat-cmux-next 2>/dev/null)" && cands+=("$mb")
   (( ${#cands[@]} > 0 )) || die "no commit on origin to take host.sh from: git fetch origin feat-cmux-next (or push this branch)"
@@ -347,8 +352,9 @@ case "$cmd" in
     top="$(git rev-parse --show-toplevel)" || die "run from a cmux checkout"
     if [[ -z "$ref" ]]; then
       pushed=""
-      if u="$(git -C "$top" rev-parse -q --verify '@{upstream}' 2>/dev/null)" && git -C "$top" merge-base --is-ancestor HEAD "$u"; then
-        pushed="$(git -C "$top" rev-parse HEAD)"
+      # The newest commit of yours that is on origin (HEAD when pushed), so only what is not pushed rides as a patch.
+      if u="$(git -C "$top" rev-parse -q --verify '@{upstream}' 2>/dev/null)"; then
+        pushed="$(git -C "$top" merge-base HEAD "$u" 2>/dev/null || true)"
       fi
       tmp="$(mktemp)"; ref="$(make_patch "$tmp" "$pushed")"; [[ -s "$tmp" ]] || { rm -f "$tmp"; tmp=""; }
     fi
