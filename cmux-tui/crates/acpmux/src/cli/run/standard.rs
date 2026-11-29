@@ -379,6 +379,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             args.host
                                 .as_deref()
                                 .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                            crate::cli::place::Agent {
+                                model: args.model.as_deref(),
+                                preset: args.preset.as_deref(),
+                            },
                         ),
                     )
                     .await?
@@ -599,6 +603,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                                 args.host
                                     .as_deref()
                                     .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                                crate::cli::place::Agent {
+                                    model: args.model.as_deref(),
+                                    preset: args.preset.as_deref(),
+                                },
                             ),
                         )
                         .await

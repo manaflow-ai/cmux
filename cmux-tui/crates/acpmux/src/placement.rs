@@ -1081,6 +1081,9 @@ pub fn place_demoting(
 #[path = "placement_cost.rs"]
 mod cost;
 
+#[path = "placement_sign_in.rs"]
+pub mod sign_in;
+
 #[cfg(test)]
 #[path = "placement_tests.rs"]
 mod tests;
