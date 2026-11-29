@@ -169,6 +169,9 @@ NOT_A_BUILD_INPUT = {
     # local-build-cache-preflight.py (reload.sh) hashes it into the SwiftPM cache key: it picks which cache a
     # build restores, never what the build makes.
     "scripts/ci/swiftpm-cache-layout",
+    # daemon_capability_needs.py (the bundle step's static capability check) names it in its docstring as
+    # its other caller: nightly_fallback_covers.py imports that script, the app build never runs it.
+    "scripts/ci/nightly_fallback_covers.py",
 }
 
 
