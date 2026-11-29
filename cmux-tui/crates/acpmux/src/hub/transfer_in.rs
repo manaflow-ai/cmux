@@ -34,10 +34,46 @@ use cmux_json::JsonSet as _;
 /// What a start here would lack of the env a move asks about (RFD 0181 B7).
 #[path = "transfer_env_ask.rs"]
 mod env_ask;
+#[cfg(test)]
+#[path = "transfer_retired_backup_tests.rs"]
+mod retired_backup_tests;
 
 /// Held by a receive, a finish and a forget, so a forget either sees the move landed or drops its
 /// receive before the finish reads it, and no receive of it starts after.
 static RECEIVES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const RETIRED_BACKUP_TAG: &str = ".replacement-retired-";
+
+/// A committed move's old store, renamed aside to be deleted (`retire_committed_backup`).
+fn is_retired_backup(name: &str) -> bool {
+    name.starts_with('.') && name.contains(RETIRED_BACKUP_TAG)
+}
+
+/// Drop a committed move's old store (`.{id}.replacement-backup`) without holding the move's
+/// freeze for the delete: deleting a whole chat store was most of `finish.finalize` (117 ms
+/// p95 in the super-highway ring). One rename moves it aside under a unique name, so the next
+/// move of the chat finds its backup path free, its state file goes, and the delete runs in
+/// the background. A daemon stopped before that delete ends sweeps the rest at its next start
+/// (`recover_staged_replacements`). When the rename fails, the delete runs here as before.
+fn retire_committed_backup(backup: &Path) {
+    let state = backup.with_extension("replacement-state.json");
+    let name = backup.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let retired = backup
+        .with_file_name(format!("{name}{RETIRED_BACKUP_TAG}{}", uuid::Uuid::now_v7().simple()));
+    if std::fs::rename(backup, &retired).is_err() {
+        let _ = std::fs::remove_dir_all(backup);
+        let _ = std::fs::remove_file(state);
+        return;
+    }
+    let _ = std::fs::remove_file(state);
+    let delete = move || {
+        let _ = crate::home_fs::remove_dir_all(&retired);
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => drop(runtime.spawn_blocking(delete)),
+        Err(_) => delete(),
+    }
+}
 
 /// How long a finish waits for its receipt's journal sync (`Hub::receipt_durable`) before it fails
 /// the move, which the source then keeps: as long as a seq's sync waits (`sync_log_through`).
@@ -210,6 +246,9 @@ impl Hub {
                 || name.ends_with(".replacement-state.json.importing")
             {
                 let _ = crate::home_fs::remove_file(entry.path());
+            } else if is_retired_backup(&name) {
+                // A committed move's old store whose delete a stop cut short.
+                let _ = crate::home_fs::remove_dir_all(entry.path());
             }
         }
         let Ok(entries) = std::fs::read_dir(root) else { return };
@@ -1001,8 +1040,7 @@ impl Hub {
                     tracing::warn!(session = %session.id, "durable transfer finalization deferred: {error:#}");
                 }
                 if let Some((_, backup)) = source_store_backup.as_ref() {
-                    let _ = std::fs::remove_dir_all(backup);
-                    let _ = std::fs::remove_file(backup.with_extension("replacement-state.json"));
+                    retire_committed_backup(backup);
                 }
                 steps.step("finalize");
                 session
