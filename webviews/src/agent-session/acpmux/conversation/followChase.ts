@@ -821,7 +821,9 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
       // under ARRIVAL_FRAME_LINES, so it never jumps.
       const timed =
         !held &&
-        (arm === "blocks" || arm === "spring" || (arm === "steady" && (sent || joinsRise || (arrived && !arrival?.sent)))) &&
+        (arm === "blocks" ||
+          arm === "spring" ||
+          (arm === "steady" && (sent || joinsRise || (arrived && !arrival?.sent)))) &&
         x !== 0;
       // A send's rows, or any move that raises the rows while a send's step plays, rise on the send
       // motion to that step's end (one motion with the bubble's entrance, `sendEase`).
