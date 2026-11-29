@@ -95,6 +95,12 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         root: std::path::PathBuf,
     }
     #[derive(Deserialize)]
+    struct Unlink {
+        executable: std::path::PathBuf,
+        links: u64,
+        timeout_ms: u64,
+    }
+    #[derive(Deserialize)]
     struct Exit {
         executable: std::path::PathBuf,
         status: i32,
@@ -109,6 +115,11 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         "staged_prewarm.read_pages" => {
             let Root { root } = de(request)?;
             Ok(json!(staged_prewarm::read_pages(&root)))
+        }
+        "staged_prewarm.await_unlinked" => {
+            let Unlink { executable, links, timeout_ms } = de(request)?;
+            let timeout = std::time::Duration::from_millis(timeout_ms);
+            Ok(json!(staged_prewarm::await_unlinked(&executable, links, timeout)))
         }
         "staged_prewarm.describe_exit" => {
             let Exit { executable, status } = de(request)?;
