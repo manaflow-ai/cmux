@@ -23,7 +23,6 @@ fn key(harness: &str) -> PoolKey {
         settings_file: Default::default(),
         model: None,
         effort: None,
-        binding: None,
     }
 }
 
