@@ -1224,9 +1224,8 @@ impl Worker {
             }
             Err(e) => log(&format!("vault: {e}")),
         }
-        // The first report carries the updater's block: after an update's restart, its swap.
-        // After a flip's or a rollback's restart, degraded until the restarted session host
-        // answers `identify` (`connect_activity`, `Session::daemon_identified`).
+        // The first report carries the updater's block: after an update's restart, its swap. After a flip's
+        // or a rollback's restart, degraded until the session host answers `identify` (`connect_activity`).
         let restarted = std::mem::take(&mut self.restarted);
         if restarted {
             log("the restart a flip or rollback queued: degraded until the session host answers");
@@ -1235,6 +1234,7 @@ impl Worker {
             .with_updater(crate::updater::look::report(&self.paths))
             .after_restart(restarted);
         let reqs = session.start(self.now());
+        super::wake_sockets::learn_peers(&self.paths, &bound.api_origin);
         self.live = Some(Live { client: CloudClient::new(http, bound, key), session });
         if let Some(bridge) = &self.bootstrap {
             bridge.enrolled();
