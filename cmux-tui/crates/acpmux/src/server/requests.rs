@@ -231,7 +231,7 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, id: &str) {
         conn.bind_mailbox_receipt(crate::session_identity::SessionReceipt::new(
             crate::session_identity::LOCAL_HOST_ID,
             s.id.clone(),
-            s.meta().agent_session_id,
+            s.read_meta(|m| m.agent_session_id.clone()),
             hub.started_at,
         ));
     }
@@ -1392,7 +1392,7 @@ async fn rename(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     crate::session_name::validate(name).map_err(RpcError::invalid_params)?;
     // A registered chat's name is its address: only `acpmux register` moves it, so no
     // client renames it away for another session to take.
-    if crate::hub::register::is_registered(&s) && s.meta().name != name {
+    if crate::hub::register::is_registered(&s) && s.read_meta(|m| m.name.clone()) != name {
         return Err(RpcError::invalid_params(
             "a registered chat is renamed only by `acpmux register NAME` from its own session",
         )
@@ -1400,7 +1400,7 @@ async fn rename(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     }
     hub.rename(&s, name.to_owned()).await?;
     // The name the rename settled on, as one edit in the synced replica (`hub/synced.rs`).
-    hub.synced_record(crate::hub::synced::title_key(&s.id), json!(s.meta().name));
+    hub.synced_record(crate::hub::synced::title_key(&s.id), json!(s.read_meta(|m| m.name.clone())));
     Ok(hub.session_summary(&s))
 }
 
@@ -2156,7 +2156,7 @@ async fn dispatch_method(
                 // clients still ask. Before the mode settles, so a Codex chat there settles in full
                 // access (`policy_mode.rs` `bridge_settle_modes`), not the asking mode a narrower
                 // policy needs.
-                let vm_boundary = s.meta().vm_boundary && hub.takes_vm_boundary().await;
+                let vm_boundary = s.read_meta(|m| m.vm_boundary) && hub.takes_vm_boundary().await;
                 if !asked_policy
                     && crate::hub::vm_boundary_peer_approves(
                         vm_boundary,
@@ -2218,7 +2218,7 @@ async fn dispatch_method(
             // `redeliver_open`): a session purged and made again under its id never runs it.
             if let Some(generation) =
                 mux_meta(&params).and_then(|m| m.get("sessionCreatedAt")).and_then(Value::as_u64)
-                && s.meta().created_at != generation
+                && s.read_meta(|m| m.created_at) != generation
             {
                 return Err(RpcError::invalid_params(
                     "this prompt was sent to an earlier session of this id; it is not run",
@@ -2301,7 +2301,7 @@ async fn dispatch_method(
             let provenance = match (provenance, caller.as_deref()) {
                 (None, Some(caller)) if !conn.is_person() && caller != s.id => {
                     hub.resolve(caller).ok().map(|from| {
-                        let name = from.meta().name;
+                        let name = from.read_meta(|m| m.name.clone());
                         // Which of its agents: a Claude Code subagent's send says so
                         // (`prompt_provenance::FROM_SUBAGENT`), within the proven session.
                         crate::prompt_provenance::with_subagent(
@@ -2343,7 +2343,7 @@ async fn dispatch_method(
             // so the transcript never shows it as the person's. Not a note a session here sends
             // itself; names are each daemon's own, so a peer's `coordinator` is another session.
             let provenance = provenance.or_else(|| {
-                let own = s.meta().name;
+                let own = s.read_meta(|m| m.name.clone());
                 let name = declared
                     .as_deref()
                     .filter(|name| conn.origin == super::Origin::Peer || *name != own)?;
@@ -3855,7 +3855,7 @@ async fn dispatch_method(
                 conn,
                 params.get("fill") == Some(&Value::Bool(true)),
                 &s.id,
-                &s.meta().cwd,
+                &s.read_meta(|m| m.cwd.clone()),
             );
             // Only the person's own view shows it (`view::shows_person`): an agent's or a CLI's read
             // holds it hidden, so it never reads a turn the person did not see (cmux#66105).
@@ -3893,7 +3893,7 @@ async fn dispatch_method(
                     },
                 );
                 let detail = hub.session_detail(&s);
-                let last = s.meta().last_seq;
+                let last = s.read_meta(|m| m.last_seq);
                 let presence = if view::a_link(conn) {
                     hub.presence.shared_snapshot(&s.id)
                 } else {
@@ -3984,7 +3984,7 @@ async fn dispatch_method(
             // Read before the page, as `_acpmux/events` does: a page that reads to the log's
             // end holds every record up to it (of the kinds asked), so a client may take
             // the page as covering it.
-            let last = s.meta().last_seq;
+            let last = s.read_meta(|m| m.last_seq);
             // The app's open names its bound: superseded tool output stays out of its page
             // (`store/superseded.rs`); the live stream is unchanged.
             // A phone's open also cuts a tool call's oversized output (`toolOutputMaxBytes`,
