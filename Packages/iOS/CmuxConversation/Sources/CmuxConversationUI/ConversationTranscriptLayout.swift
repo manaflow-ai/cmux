@@ -99,6 +99,11 @@ final class ConversationTranscriptLayout: UICollectionViewLayout {
     /// allocates attributes only for the rows UIKit asks about.
     private var cachedAttributes: [Int: UICollectionViewLayoutAttributes] = [:]
     var topPadding: CGFloat = 0
+    /// The bounds' height as of the last pass (a rotation changes it before
+    /// the pass that sees the new width).
+    private var preparedBoundsHeight: CGFloat = 0
+    /// Set while this layout moves the content offset itself.
+    private var movingOffset = false
 
     private var estimate: CGFloat {
         measuredRows > 0 ? measuredExtents / CGFloat(measuredRows) : Self.firstEstimate
@@ -114,6 +119,7 @@ final class ConversationTranscriptLayout: UICollectionViewLayout {
         // The rows on screen in the last pass, to keep their pixel phase.
         let anchors = visibleAnchors(in: bounds)
         let epoch = dataSource.transcriptMetricsEpoch()
+        let widthAnchor = bounds.width != width ? topVisibleRow(in: bounds, insetTop: collectionView.adjustedContentInset.top) : nil
         if bounds.width != width || epoch != metricsEpoch {
             width = bounds.width
             metricsEpoch = epoch
@@ -145,7 +151,43 @@ final class ConversationTranscriptLayout: UICollectionViewLayout {
         phase = keptPhase(anchors)
         contentHeight = computedContentHeight()
         cachedAttributes.removeAll(keepingCapacity: true)
+        preparedBoundsHeight = bounds.height
+        if let widthAnchor { keep(widthAnchor, in: collectionView) }
         dataSource.transcriptDidPrepare()
+    }
+
+    /// The top row a reader scrolled up sees (below the top inset) and its
+    /// distance from the top of `bounds`, unless the newest row was in view
+    /// (the controller keeps that reader on the newest message).
+    private func topVisibleRow(in bounds: CGRect, insetTop: CGFloat) -> (id: String, distance: CGFloat)? {
+        guard offsets.count > 0, offsets.count == itemIDs.count, width > 0 else { return nil }
+        guard bounds.minY + preparedBoundsHeight < contentHeight - 1 else { return nil }
+        let index = firstRow(at: bounds.minY + insetTop + 1)
+        guard index < offsets.count else { return nil }
+        return (itemIDs[index], snappedFrame(at: index).minY - bounds.minY)
+    }
+
+    /// After a width change, moves the content offset so `anchor` is as far
+    /// from the top of the view as it was: the rows rewrapped, so its top
+    /// moved, and the offset alone kept would show other rows.
+    private func keep(_ anchor: (id: String, distance: CGFloat), in collectionView: UICollectionView) {
+        guard let index = dataSource?.transcriptIndex(ofItemID: anchor.id), index < offsets.count else { return }
+        let bounds = collectionView.bounds
+        let insets = collectionView.adjustedContentInset
+        var target = bounds
+        for _ in 0..<2 {
+            target.origin.y = snappedFrame(at: index).minY - anchor.distance
+            measureRowsInView(target)
+            contentHeight = computedContentHeight()
+        }
+        let lowest = max(-insets.top, contentHeight + insets.bottom - bounds.height)
+        let y = min(max(snappedFrame(at: index).minY - anchor.distance, -insets.top), lowest)
+        cachedAttributes.removeAll(keepingCapacity: true)
+        guard abs(y - bounds.minY) > 0.25 else { return }
+        movingOffset = true
+        collectionView.contentOffset.y = y
+        movingOffset = false
+        dataSource?.transcriptDidShiftContent(by: y - bounds.minY)
     }
 
     /// Whether `edits` take `old` rows to `new` ones with every index in range.
@@ -265,6 +307,7 @@ final class ConversationTranscriptLayout: UICollectionViewLayout {
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        if movingOffset { return false }
         if newBounds.width != collectionView?.bounds.width || newBounds.height != collectionView?.bounds.height { return true }
         return hasUnmeasuredRows(around: newBounds)
     }
