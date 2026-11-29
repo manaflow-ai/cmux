@@ -107,6 +107,8 @@ cmux-terminal-client = { path = "../cmux-terminal-client", optional = true }
 cmux-git.workspace = true
 # The three-tree sync rule and the synced-revision store (link sync pull, base.rs).
 cmux-sync.workspace = true
+# `cmux link live` (cmux-tui/src/link/sync_cli/live.rs, compiled into this lib too): AutoCloud live two-way sync.
+cmux-live-sync.workspace = true
 cmux-migrate.workspace = true
 cmux-conversation.workspace = true
 cmux-process.workspace = true
@@ -253,6 +255,8 @@ zstd.workspace = true
 tar.workspace = true
 # `cmux host …`, the machine supervisor and process roles (server.md 5.1).
 cmux-host.workspace = true
+# The nightly-live channel's staged share (`rollout.pct`, hq RFD 0224): `daemon_updates::look`.
+cmux-rollout.workspace = true
 # `cmux app try`: the Screen Sharing helper a live try swaps in is checked against the installed
 # helper's designated requirement, as the share host's staging checks it (cli/app/try_cmd/helper.rs).
 cmux-signed-bundle.workspace = true
@@ -275,8 +279,9 @@ x25519-dalek.workspace = true
 tokio.workspace = true
 # Machine spend readout: one small JSON GET every few minutes from inside a
 # Cloud VM. chatmux-relay already uses reqwest for pairing bootstrap.
-# `stream`: attachment files upload from disk, never read whole.
-reqwest = { workspace = true, features = ["stream"] }
+# `stream`: attachment files upload from disk, never read whole. `form`: the Codex OAuth
+# token refresh (`inference_gateway.rs`).
+reqwest = { workspace = true, features = ["stream", "form"] }
 tempfile = "3"
 rustls.workspace = true
 url.workspace = true

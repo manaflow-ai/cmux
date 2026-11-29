@@ -58,6 +58,9 @@ rate_limited() {
   error_lines "$1" | grep -qiE 'rate limit|abuse detection|submitted too quickly' && return 0
   [[ "$status" == 403 && "$(header "$1.headers" x-ratelimit-remaining)" == 0 ]]
 }
+# The job's deadline (JOB_END_EPOCH): no rate-limit wait sleeps into the runner's kill.
+[ -f "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh"
+type job_deadline_fits >/dev/null 2>&1 || job_deadline_fits() { return 0; }
 # rate_limit_wait HEADERS ATTEMPT: sets wait_s and wait_why for the next ask, or fails when the run's bound is spent
 # or the limit lifts after it.
 rate_limit_wait() {
@@ -87,6 +90,10 @@ rate_limit_wait() {
   fi
   if ((left <= 0 || wait_s > left)); then
     wait_why="$wait_why, past this run's ${rate_limit_max}s rate-limit wait (${waited}s waited)"
+    return 1
+  fi
+  if ! job_deadline_fits "$wait_s" "re-pin GitHub read ($wait_why)" 2>/dev/null; then
+    wait_why="$wait_why, past the job's deadline (JOB_END_EPOCH)"
     return 1
   fi
   echo $((waited + wait_s)) >"$rate_limit_waited"
@@ -518,6 +525,23 @@ held_pr() {
   running="$(jq '[.[] | select(.status != "completed" and .conclusion == null)
     | select(.name | test("\\(advisory\\)$") | not)] | length' <<<"$head_runs")" || return 2
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
+  # A head far behind the tip is rebuilt at the tip on the newest release when the drift broke it: a failed check of
+  # its own while others still run would otherwise keep it. 2026-11-28: cmux#65686 sat at c55f0e5b, 53 commits behind
+  # feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the app FFI pin fell 251 min behind
+  # (goal cloud-merge-to-live-5min, bound 120). A few commits behind still holds: moving a head on every base commit
+  # is the cancel loop the hold exists to stop. An unreadable count holds. The count only moves a head past
+  # REPIN_BEHIND_MIN_AGE (its commit's age): feat-cmux-next took 111 commits from 05:00Z to 05:46Z on 2026-11-29, so
+  # 20 commits came every 8 minutes, and #66334 was moved at 04:11Z, 05:18Z, 05:22Z and 05:38Z ("b3d87ee6 is 33
+  # commits behind", 16 min after its push) before any head finished its app compile. A far-behind head with no
+  # failed check is not moved: it lands as it is. 2026-11-29: re-pin run 46239943328 moved #66334 off 12ade50a at
+  # 07:55Z for "86 commits behind ... and 67 min old" while 249 of its 250 checks were green and its land was queued
+  # at that head; the land stopped head_moved and the app FFI pin sat 333 min behind (bound 120).
+  local behind
+  behind="$(git rev-list --count "$previous..$tip" 2>/dev/null)" || behind=""
+  if (( failed > 0 )) && [[ "$behind" =~ ^[0-9]+$ ]] && (( behind >= ${REPIN_BEHIND_MAX:-20} && age >= ${REPIN_BEHIND_MIN_AGE:-40} )); then
+    echo "#$number's head ${previous:0:12} is $behind commits behind feat-cmux-next (max ${REPIN_BEHIND_MAX:-20}), $age min old (min ${REPIN_BEHIND_MIN_AGE:-40}) and has $failed failed check(s) of its own: moving it" >&2
+    return 1
+  fi
   if (( failed > 0 && running > 0 )); then
     echo "kept #$number at ${previous:0:12}: pushed $age min ago (hold $hold_min min), $failed failed check(s) with $running still running; it moves once they finish or the hold ends"
     ask_compile "$number"
