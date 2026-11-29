@@ -121,7 +121,9 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
         }
         None => "local".to_owned(),
     };
-    let call = parse(params)?;
+    let mut call = parse(params)?;
+    // A bot's squash merge credits the enrolled people it misses (fails open; bot_coauthors.py's port).
+    super::github_write_coauthors::rewrite(&mut call).await;
     let class = github_pool::write_class_of(&call.args);
     github_pool::admit_write(&caller, class)?;
     let (code, stdout, stderr) = run(&call).await?;
