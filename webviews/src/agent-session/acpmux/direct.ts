@@ -1299,7 +1299,7 @@ export class AcpmuxDirectClient {
   private frameRequest?: { cancel?: () => void };
   /// Every event since the last snapshot only grew the streaming text (`emitInFrame`).
   private frameStreamOnly = false;
-  /// The waiting snapshot already gave one frame to input; the next frame draws it (`emitInFrame`).
+  /// The waiting snapshot already gave its frame to input; a task after that frame's paint draws it (`emitInFrame`).
   private frameYielded = false;
   private socket?: WebSocket;
   private browserIdentity?: BrowserDeviceIdentity;
@@ -8824,14 +8824,15 @@ export class AcpmuxDirectClient {
     this.frameRequest = request;
     const draw = () => {
       // A frame whose snapshot only grows the streaming text gives way to a key or pointer event
-      // that waits or just ran: it draws in the next frame instead, so the key's own frame does not
-      // also re-render the whole pane and transcript for the stream (2.5 pane renders a key typed
-      // under a stream, none typed idle: bench/composer-typing.bench.ts --modes stream). Once in a
-      // row, so a stream under steady typing still draws every other frame; anything else (a row
-      // added, a turn's end, an ask) draws in its frame as before.
+      // that waits or just ran: it draws in a task after this frame paints, so the key's own frame
+      // does not also re-render the whole pane and transcript for the stream (2.4 pane renders a key
+      // typed under a stream, none typed idle: bench/composer-typing.bench.ts --modes stream). Not
+      // the next frame: that is the frame the key waits for (cmux#68674, to_frame p95 +5 ms). Once in
+      // a row; anything else (a row added, a turn's end, an ask) draws in its frame as before.
       if (this.frameStreamOnly && !this.frameYielded && this.frameSnapshot !== undefined && inputPending()) {
         this.frameYielded = true;
-        request.cancel = schedule(draw) ?? undefined;
+        const after = setTimeout(draw, 0);
+        request.cancel = () => clearTimeout(after);
         return;
       }
       this.frameYielded = false;
