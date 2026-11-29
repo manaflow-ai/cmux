@@ -20,15 +20,6 @@
 name: cmux-mobile-ffi-release
 
 on:
-  # GitHub registers a workflow that is not on the default branch (main) only
-  # once an event runs it, and `gh workflow run` answers 404 "not found on the
-  # default branch" for one it never registered (cmux-mobile-ffi.yml run
-  # 46195253810). This push of the file itself registers it, as
-  # app-ffi-release.yml's push trigger does; both jobs run only on dispatch.
-  push:
-    branches: [feat-cmux-next]
-    paths:
-      - ".github/workflows/cmux-mobile-ffi-release.yml"
   workflow_dispatch:
     inputs:
       run_id:
