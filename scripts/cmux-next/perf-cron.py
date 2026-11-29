@@ -39,6 +39,25 @@ Subcommands: fetch-state, plan, fleet-check, run-part, part-cleanup, run-linux-p
 replay-results (see each --help). Tests: scripts/cmux-next/tests/test_perf_cron.py (decisions) and test_perf_cron_io.py (GitHub, git, the
 fleet client and multi-tick runs, faked) (run them yourself; no CI job runs them).
 """
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 import argparse, collections, concurrent.futures, copy, datetime, hashlib, importlib.util, io, json, os, random, re, shutil, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request, zipfile
 
@@ -430,13 +449,14 @@ PARTS = [
      "feeds_goal": "chats-flat-at-any-length"},
     # The sim's stress ladder (webviews/bench/sim-ladder.bench.ts, goal sim-fidelity-flat-ladder in cmuxterm-hq's NOW):
     # chats and browser tabs at 1, 10 and 100, the cost per added item at 100 over at 10 on renderer CPU, script ms/s,
-    # PSS and the focused chat's frame p95 (sim_ladder.ratio_max). Its own part, under the 30-minute run cap.
+    # PSS and the focused chat's frame p95 (sim_ladder.ratio_max). Its own part, under a 45-minute run cap (the bench's
+    # 2,400 s in web-ui-suite.ts: a noisy tabs rung reads up to 180 s of windows, sim-ladder.bench.ts CPU_WINDOWS_MAX).
     # goal: both parts feed NOW's sim_ladder_marginal_ratio_max and sim_fidelity_divergence_max, so once due they go
     # right after the build (part_order). Without it a part that failed in the newest tip went behind every stale
     # part: both failed at b4a3f5019f7f (2026-11-25, "reads visible ..., not hidden", before cmux#57063), stored no
     # row, and at tip c2b1760e0a63 sat 4th and 5th of 23 Linux parts behind one controller request a tick, so the
     # two rows read the same values from 2026-11-25 02:20Z on.
-    {"name": "web-ui-ladder", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
+    {"name": "web-ui-ladder", "where": "linux", "kind": "webui", "needs": "web-ui-ladder", "run_seconds": 2700,
      "goal": "sim-fidelity-flat-ladder"},
     {"name": "web-ui-fidelity", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
      "goal": "sim-fidelity-flat-ladder"},
@@ -2724,6 +2744,11 @@ def with_read_tokens(what, read):
     raise AssertionError("unreachable")
 
 
+# GitHub answers these when it, not the request, failed; a GET reads again after each pause.
+GH_TRANSIENT = (500, 502, 503, 504)
+GH_RETRY_PAUSES = (2, 5, 10)
+
+
 def gh_request(path, method="GET", body=None, raw=False, timeout=30):
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     url = path if path.startswith("http") else f"{api}{path}"
@@ -2734,9 +2759,20 @@ def gh_request(path, method="GET", body=None, raw=False, timeout=30):
         req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-perf-cron"})
-        GH_CALLS[what] += 1
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read()
+        for attempt, pause in enumerate(GH_RETRY_PAUSES + (None,)):
+            GH_CALLS[what] += 1
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    return r.read()
+            except urllib.error.HTTPError as error:
+                # GitHub's own hiccup (500/502/503/504) answers nothing about the read: a GET tries again after a
+                # pause. 2026-11-29 run 46267584195: one 502 on a jobs read in github_busy failed the whole plan
+                # tick (base-red `check:cmux-next perf budgets / perf cron plan`). Writes are not retried.
+                if method != "GET" or error.code not in GH_TRANSIENT or pause is None:
+                    raise
+                print(f"perf-cron: {what} answered HTTP {error.code}; trying again in {pause}s "
+                      f"({attempt + 1} of {len(GH_RETRY_PAUSES)})", flush=True)
+                job_deadline.sleep(pause, what)
 
     if method == "GET":
         payload = with_read_tokens(what, call)
@@ -4332,7 +4368,7 @@ def cmd_fetch_state(o):
                 raise
             print(f"perf-cron: GitHub rate limit ({error}); waiting {error.wait} s for its reset to keep this run's result",
                   flush=True)
-            time.sleep(error.wait + LIMIT_WAIT_SLACK_S)  # sleep-ok: GitHub's named rate-limit reset time
+            job_deadline.sleep(error.wait + LIMIT_WAIT_SLACK_S, "GitHub read (rate limit)")  # sleep-ok: GitHub's named rate-limit reset time
             SPENT_TOKENS.clear()  # the soonest reset has passed: each token may answer again
             fetch_state(o.repo, o.dir)
     except RateLimited as error:

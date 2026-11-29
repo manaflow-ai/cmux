@@ -144,7 +144,7 @@ fn the_proxy_is_picked_only_for_passing_hosts() {
     let site = "cmux_egress::tests";
     let url = |u: &str| reqwest::Url::parse(u).unwrap();
     let refused = gated_proxy(&url("https://refused-proxy-test.org/x"), site, &env).unwrap();
-    assert_eq!(refused.host_str(), Some(REFUSED_PROXY_HOST));
+    assert_eq!(refused.host_str(), Some("refused-proxy-test.org.egress-refused.cmux.invalid"));
     let picked = gated_proxy(&url("https://api.github.com/x"), site, &env).unwrap();
     assert_eq!(picked.as_str(), "http://proxy.corp-gate-test.org:3128/");
     let picked = gated_proxy(&url("http://api.github.com/x"), site, &env).unwrap();
@@ -155,7 +155,10 @@ fn the_proxy_is_picked_only_for_passing_hosts() {
     // NO_PROXY never sends a refused host direct.
     let star = test_env(&[("NO_PROXY", "*"), ("ALL_PROXY", "socks5://127.0.0.1:1080")]);
     let refused = gated_proxy(&url("https://refused-proxy-test.org/"), site, &star).unwrap();
-    assert_eq!(refused.host_str(), Some(REFUSED_PROXY_HOST));
+    assert_eq!(
+        refused_by_proxy(refused.host_str().unwrap()).as_deref(),
+        Some("refused-proxy-test.org")
+    );
 }
 
 #[tokio::test]
@@ -186,12 +189,13 @@ async fn a_proxied_client_never_sends_a_refused_request_to_the_proxy() {
         .unwrap();
     let err = client.get("https://refused-proxied-test.org/").send().await.unwrap_err();
     let mut source: Option<&(dyn Error + 'static)> = Some(&err);
-    let mut found = false;
+    let mut found = None;
     while let Some(e) = source {
-        found |= e.downcast_ref::<Refused>().is_some();
+        found = found.or_else(|| e.downcast_ref::<Refused>().map(|r| r.host.clone()));
         source = e.source();
     }
-    assert!(found, "{err:?}");
+    // The refusal names the refused host, not the proxy it was sent to (2026-11-29 walk 46235855544).
+    assert_eq!(found.as_deref(), Some("refused-proxied-test.org"), "{err:?}");
     assert_eq!(accepted.load(Ordering::SeqCst), 0);
     // A listed host does go to the proxy (which hangs up).
     let _ = client.get("https://api.github.com/").send().await;
@@ -225,6 +229,33 @@ async fn a_websocket_to_an_unlisted_host_is_refused_before_connecting() {
     let text = err.to_string();
     assert!(text.contains("refused-ws-test.org"), "{text}");
     assert!(ws::checked("ws://127.0.0.1:9/x", "cmux_egress::tests").is_ok());
+}
+
+#[test]
+fn the_environments_proxy_passes_and_only_it() {
+    set_mode(Mode::Enforce);
+    let proxy = "proxy.corp-egress-proxy-test.org";
+    assert!(check(proxy, "test").is_err());
+    allow_proxies_from(|key| {
+        (key == "https_proxy").then(|| format!("http://user:secret@{proxy}:3128"))
+    });
+    assert_eq!(verdict(proxy), Verdict::Named);
+    assert!(check(proxy, "test").is_ok());
+    assert!(check("unrelated.corp-egress-proxy-test.org", "test").is_err());
+    allow_proxies_from(|_| Some("  ".to_owned()));
+    assert!(check("unrelated.corp-egress-proxy-test.org", "test").is_err());
+}
+
+/// A github.com release download redirects to GitHub's asset hosts; those hops pass in
+/// enforce mode, and another githubusercontent host does not.
+#[test]
+fn github_download_redirects_pass() {
+    set_mode(Mode::Enforce);
+    for host in GITHUB_DOWNLOAD_REDIRECTS {
+        assert_eq!(verdict(host), Verdict::Listed, "{host}");
+        assert!(check(&format!("https://{host}/x"), "cmux_egress::tests").is_ok());
+    }
+    assert_eq!(verdict("unrelated.githubusercontent.com"), Verdict::Unlisted);
 }
 
 /// NIGHTLY, DEV and staging bundles enforce; stable, rc and anything else keep the build default.
@@ -277,6 +308,16 @@ fn a_bundled_binary_reads_its_app_bundle_id() {
     std::fs::write(&loose, "").unwrap();
     assert_eq!(bundle_id_of_exe(&loose), None);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_refused_proxy_name_stands_for_its_host_and_nothing_else() {
+    assert_eq!(refused_by_proxy("x.org.egress-refused.cmux.invalid").as_deref(), Some("x.org"));
+    assert_eq!(refused_by_proxy(REFUSED_PROXY_HOST).as_deref(), Some(REFUSED_PROXY_HOST));
+    assert_eq!(refused_by_proxy("api.github.com"), None);
+    assert_eq!(refused_by_proxy("xegress-refused.cmux.invalid"), None);
+    let long = format!("{}.org", "a".repeat(240));
+    assert_eq!(refused_proxy(&long).unwrap().host_str(), Some(REFUSED_PROXY_HOST));
 }
 
 /// `mode_source_for` names the input `mode` reads: a mode word in `CMUX_EGRESS` first, then a

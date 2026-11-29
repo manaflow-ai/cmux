@@ -21,8 +21,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use cmux_scope::Scope;
 use cmux_remote_protocol::Lane;
+use cmux_scope::Scope;
 use tokio::sync::{Mutex, mpsc, watch};
 use tokio::time::Instant;
 

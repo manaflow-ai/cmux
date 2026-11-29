@@ -1836,7 +1836,7 @@ pub async fn serve_unix_with_shutdown(
                             continue;
                         }
                     };
-                    let Ok(peer) = stream.peer_cred() else { continue };
+                    let Ok(peer_uid) = cmux_unix_socket::peer_uid(&stream) else { continue };
                     let owner = unsafe { libc::geteuid() };
                     let (reader, writer) = stream.into_split();
                     let link = crate::provider::LengthDelimitedLink::new(
@@ -1847,7 +1847,7 @@ pub async fn serve_unix_with_shutdown(
                     );
                     let Some(inbound) = InboundLink::same_owner_kernel_peer(
                         Box::new(link),
-                        peer.uid(),
+                        peer_uid,
                         owner,
                     ) else {
                         continue;
