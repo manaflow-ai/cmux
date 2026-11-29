@@ -47,7 +47,7 @@ mod auto_give;
 // What Auto mode asks of a chat (`auto_session/`): its work, its record, its freeze.
 mod auto_hold;
 pub(crate) mod auto_resume;
-// Chats settle on their own: a merged or closed pull request, or idle days.
+// Chats settle alone: a merged or closed PR, idle days
 pub(crate) mod auto_settle;
 mod away_recap;
 mod background_cause;
@@ -57,6 +57,7 @@ mod background_turn_end_tests;
 mod bg_folder;
 #[cfg(all(test, unix))]
 mod bg_folder_bench;
+mod bg_handoff;
 mod bg_notify;
 mod bg_registry;
 mod bg_tasks;
@@ -148,6 +149,7 @@ pub(crate) mod github_owner;
 mod goal_tools;
 mod goal_watch;
 mod handoff;
+mod harness_end_wake;
 mod harness_key;
 pub(crate) mod harness_magic;
 mod harness_sandbox;
@@ -1821,6 +1823,9 @@ pub struct Hub {
     /// The last few `_acpmux/events` replies, kept while their chat's log is unchanged
     /// (`page_replies.rs`).
     pub(crate) page_replies: page_replies::PageReplies,
+    /// Machines whose own remote chain refused a start this daemon forwarded there, which the
+    /// automatic pick puts last while fresh (`start_refusals.rs`).
+    pub(crate) start_refusals: crate::start_refusals::StartRefusals,
 }
 
 /// What a cached closed row was built after: every row's changes (`Events::summary_generation`),
@@ -2176,6 +2181,7 @@ impl Hub {
             workflow_index: Default::default(),
             suggestion_gate,
             page_replies: Default::default(),
+            start_refusals: Default::default(),
             transfer_lease: StdMutex::new(transfer_watch::TRANSFER_LEASE),
             watched_moves: Default::default(),
             transfer_dial: StdMutex::new(None),

@@ -450,7 +450,15 @@ class Cmux:
         return self.rpc("action.run", params, timeout=90)
 
     def open(self, engine: str, url: str, near: str | None = None):
-        reply = self.action("openBrowser." + engine, target=f"tab:{near}" if near else None, url=url)
+        # Right after launch the window's first pane can still be a stand-in whose handle the daemon
+        # does not know yet; on a loaded Mac the open then fails with "unknown pane" (run 7, NIGHTLY
+        # 4620776893401). Retry that one error until the daemon has the pane, up to 60 s.
+        give_up = time.monotonic() + 60
+        while True:
+            reply = self.action("openBrowser." + engine, target=f"tab:{near}" if near else None, url=url)
+            if "unknown pane" not in json.dumps(reply.get("error") or "") or time.monotonic() > give_up:
+                break
+            time.sleep(1)
         tabs = [c for c in (reply.get("created") or []) if str(c).startswith("tab_")]
         if not tabs:
             self.log(f"open {engine}: {json.dumps(reply)[:400]}")
