@@ -304,9 +304,9 @@ mod api_compat {
         #[test]
         fn api_compat_coverage_typing_server_opaque_json_is_not_a_break() {
             let json_field = field(json!({"kind": "opaque_json"}), true);
-            let old_sdk = sdk(json!({"blob": json_field.clone()}), json!({"blob": json_field}));
+            let old_sdk = sdk(json!({"blob": json_field}), json!({"blob": json_field}));
             let old = surface_from_sdk_schema(&old_sdk);
-            let mut new_sdk = old_sdk.clone();
+            let mut new_sdk = old_sdk;
             let typed = field(
                 json!({"kind": "array", "items": {"kind": "scalar", "name": "string"}}),
                 true,

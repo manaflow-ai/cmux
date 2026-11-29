@@ -113,10 +113,10 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if args.first().is_some_and(|a| a == crate::god_fixture::SEED_CHAT_ARG) {
         return crate::god_fixture::seed_chat_main(args.get(1..).unwrap_or_default());
     }
-    // A shared MCP server's relay for a harness (`mcp_pool.rs`): no runtime, stdout is MCP's.
+    // A shared MCP server's relay for a harness, or the pool alone for a bench (`mcp_pool.rs`).
     #[cfg(unix)]
-    if args.first().is_some_and(|a| a == crate::mcp_pool::SHIM_ARG) {
-        return crate::mcp_pool::shim_main(args.get(1..).unwrap_or_default());
+    if let Some(run) = crate::mcp_pool::subcommand(&args) {
+        return run;
     }
     // Claude Code's PreToolUse hook for background shells (`bg_hook.rs`).
     if args.first().is_some_and(|a| a == crate::bg_hook::HOOK_ARG) {
@@ -251,8 +251,9 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
         crate::daemon_priority::raise();
         builder.on_thread_start(crate::daemon_priority::thread_start);
         // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
-        // which carry the same name (`daemon/runtime_stall.rs`).
-        builder.on_thread_park(crate::daemon::runtime_stall::mark_worker);
+        // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
+        builder.on_thread_park(crate::daemon::runtime_stall::parked);
+        builder.on_thread_unpark(crate::daemon::runtime_stall::unparked);
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
@@ -319,6 +320,8 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         // A flag another command takes says which, and what this one does instead; a root word
         // a command group takes names that command; under --json any other is the envelope.
         Err(e) => {
+            // A cmux word (`acpmux identify`, `acpmux pane current …`) is that cmux command.
+            crate::cli::cmux_forward::forward_cmux_word(&e, &argv, at, name);
             // Only help and errors need front-door spellings. Normal calls use the
             // unchanged engine grammar, including its canonical variant names.
             grammar = build_grammar(name == "cmux agent");

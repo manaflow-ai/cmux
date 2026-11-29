@@ -1,8 +1,8 @@
 //! Bounded JSON HTTP for the Cloud machine agent. Synchronous callers run off
 //! async executors; an owned runtime cancels requests and bodies on expiry.
 
-use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 use tokio::sync::watch;
@@ -47,10 +47,112 @@ pub struct Response {
     pub bytes: Vec<u8>,
 }
 
+/// One poster's pool: its transport and that transport's idle keep-alive connections.
+type Slot = Arc<Mutex<Option<Transport>>>;
+
 pub struct JsonPoster {
-    transport: Mutex<Option<Transport>>,
+    transport: Slot,
     allow_http: bool,
     network: watch::Receiver<u64>,
+    gate: &'static Gate,
+}
+
+/// The guest's half of a pause (paused-vm-wake, cmux-platform's pre-pause step): Freestyle resumes a paused VM on
+/// any inbound packet, and a pooled keep-alive's far-end close or a held request's late answer is one (wake_sockets
+/// on cloud-wake-echo run 46233666118: `lastrcv` 4-20 ms before each wake, on the guest's own `:443` sockets). Told a
+/// pause is coming, every poster's idle pool is closed now, while the guest still runs, so the far end's FIN and ACK
+/// land before the pause; every request in flight fails at once; and until the resume (or the bound, so a pause that
+/// never lands does not leave the host offline) no request opens a connection.
+pub struct Gate {
+    /// The quiet lasts until this wall-clock time: a guest's monotonic clock stands still while it is paused, so
+    /// a long pause whose `Resumed` is late still ends the quiet at once. `None` when the machine is not pausing.
+    quiet_until: Mutex<Option<SystemTime>>,
+    /// Every live poster's pool, to close at a pause.
+    pools: Mutex<Vec<Weak<Mutex<Option<Transport>>>>>,
+}
+
+impl Gate {
+    pub const fn new() -> Gate {
+        Gate { quiet_until: Mutex::new(None), pools: Mutex::new(Vec::new()) }
+    }
+
+    fn register(&self, slot: &Slot) {
+        let mut pools = self.pools.lock().unwrap_or_else(PoisonError::into_inner);
+        pools.retain(|pool| pool.strong_count() > 0);
+        pools.push(Arc::downgrade(slot));
+    }
+
+    /// A pause is coming: see [`Gate`]. `network` is the address-change watch every request in flight selects on.
+    /// Returns how many idle pools it closed.
+    pub fn pausing(&self, network: &watch::Sender<u64>, bound: Duration) -> usize {
+        *self.quiet_until.lock().unwrap_or_else(PoisonError::into_inner) =
+            SystemTime::now().checked_add(bound);
+        network.send_modify(|changes| *changes += 1);
+        let pools: Vec<_> = {
+            let mut pools = self.pools.lock().unwrap_or_else(PoisonError::into_inner);
+            pools.retain(|pool| pool.strong_count() > 0);
+            pools.iter().filter_map(Weak::upgrade).collect()
+        };
+        let mut closed = 0;
+        for slot in pools {
+            // A pool in use belongs to a request in flight: the bump above fails it, and it stops its own transport.
+            if let Ok(mut slot) = slot.try_lock()
+                && let Some(transport) = slot.take()
+            {
+                transport.stop();
+                closed += 1;
+            }
+        }
+        closed
+    }
+
+    /// The machine resumed: requests go out again, each on a fresh connection.
+    pub fn resumed(&self) {
+        *self.quiet_until.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Whether a request now would wake the machine mid-pause.
+    pub fn quiet(&self) -> bool {
+        let mut until = self.quiet_until.lock().unwrap_or_else(PoisonError::into_inner);
+        match *until {
+            Some(at) if SystemTime::now() < at => true,
+            Some(_) => {
+                *until = None;
+                false
+            }
+            None => false,
+        }
+    }
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Gate::new()
+    }
+}
+
+/// The machine's pause gate; see [`pausing`].
+static PAUSE: Gate = Gate::new();
+
+/// The longest a pause's quiet lasts with no resume: the platform's pause lands within seconds of its pre-pause step,
+/// and a pause that never lands must not leave the host offline.
+pub const PAUSE_QUIET_MAX: Duration = Duration::from_secs(60);
+
+/// A pause is coming ([`Gate`]): every poster's idle connection is closed now, every request in flight fails, and no
+/// request goes out until [`resumed`] or `bound` (at most [`PAUSE_QUIET_MAX`]). Returns how many idle pools it closed.
+pub fn pausing(bound: Duration) -> usize {
+    PAUSE.pausing(&NETWORK, bound.min(PAUSE_QUIET_MAX))
+}
+
+/// [`pausing`] for the longest quiet: a plain `fn()` for a hook (cmux-host's Auto mode socket hears the platform's
+/// pre-pause `{"pausing":true}`).
+pub fn pausing_now() {
+    let _ = pausing(PAUSE_QUIET_MAX);
+}
+
+/// The machine resumed: the pause's quiet ends.
+pub fn resumed() {
+    PAUSE.resumed();
 }
 
 /// Counts the machine's address changes; see [`network_changed`].
@@ -88,26 +190,41 @@ impl JsonPoster {
     }
 
     fn build(allow_http: bool) -> Result<JsonPoster, String> {
-        JsonPoster::watching(allow_http, NETWORK.subscribe())
+        JsonPoster::watching(allow_http, NETWORK.subscribe(), &PAUSE)
+    }
+
+    /// Watches `network` and `gate` instead of the machine's. Tests only.
+    #[cfg(test)]
+    pub(crate) fn allowing_http_gated(
+        network: &watch::Sender<u64>,
+        gate: &'static Gate,
+    ) -> Result<JsonPoster, String> {
+        JsonPoster::watching(true, network.subscribe(), gate)
     }
 
     /// Watches `network` instead of the machine's address changes. Tests only.
     #[cfg(test)]
     pub(crate) fn allowing_http_on(network: &watch::Sender<u64>) -> Result<JsonPoster, String> {
-        JsonPoster::watching(true, network.subscribe())
+        JsonPoster::watching(true, network.subscribe(), &PAUSE)
     }
 
     /// A poster like this one with a pool of its own: a request on it never
     /// queues behind one in flight on this poster.
     pub fn twin(&self) -> Result<JsonPoster, String> {
-        JsonPoster::watching(self.allow_http, self.network.clone())
+        JsonPoster::watching(self.allow_http, self.network.clone(), self.gate)
     }
 
-    fn watching(allow_http: bool, network: watch::Receiver<u64>) -> Result<JsonPoster, String> {
+    fn watching(
+        allow_http: bool,
+        network: watch::Receiver<u64>,
+        gate: &'static Gate,
+    ) -> Result<JsonPoster, String> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let epoch = *network.borrow();
         let transport = Transport::new(allow_http, epoch)?;
-        Ok(JsonPoster { transport: Mutex::new(Some(transport)), allow_http, network })
+        let transport = Arc::new(Mutex::new(Some(transport)));
+        gate.register(&transport);
+        Ok(JsonPoster { transport, allow_http, network, gate })
     }
 
     /// An authenticated JSON GET with POST's HTTPS, size and 20 s bounds; a
@@ -227,6 +344,10 @@ impl JsonPoster {
         headers: &[(&str, &str)],
         deadline: &RequestDeadline,
     ) -> Result<Response, String> {
+        // Mid-pause a connection's far end would answer into the paused guest and wake it: nothing goes out.
+        if self.gate.quiet() {
+            return Err("Cloud request unavailable (pausing)".into());
+        }
         // This synchronous owner is serial. Contention cannot queue a request
         // beyond its original budget.
         let mut slot = self.transport.try_lock().map_err(|_| "Cloud transport unavailable")?;
@@ -285,7 +406,7 @@ impl JsonPoster {
 
 impl Drop for JsonPoster {
     fn drop(&mut self) {
-        let slot = self.transport.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut slot = self.transport.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(transport) = slot.take() {
             transport.stop();
         }
