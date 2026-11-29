@@ -25,7 +25,7 @@ import Testing
         for index in 0..<Self.rows {
             workspaces.append([
                 "name": "workspace-\(index)",
-                "path": "/Users/someone/src/github.com/example/project-\(index)/packages/app",
+                "path": "/Users/someone/src/github.com/example-org/project-\(index)/packages/app/Sources/Main",
                 "color": "#" + String((index * 2_654_435) & 0xFFFFFF, radix: 16),
             ])
         }
