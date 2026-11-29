@@ -412,6 +412,17 @@ run > "$tmp/out" 2>&1 || fail "a proposal on the base was refused: $(cat "$tmp/o
   || fail "the Swift rewrite did not reach base-autofix-sources: $(cat "$tmp/out")"
 [[ "$(git -C "$tmp/remote.git" rev-parse base-autofix-sources^)" == "$(remote_tip)" ]] \
   || fail "the proposal is not one commit on the base"
+# With the compile gate on, the Swift rewrite stays in the repair: the push has the build fleet compile it, and
+# no proposal branch is pushed (GitHub refused base-autofix-sources even for the bare base, run 46256141765).
+setup
+printf '#!/usr/bin/env bash\necho "$2" >> %q\nexit 0\n' "$tmp/gated" > "$tmp/pass-gate.sh" && chmod +x "$tmp/pass-gate.sh"
+(cd "$tmp/bot" && echo "graph for manifest v1" > "$graph" && echo "setting rewritten" > "$setting" \
+  && git commit -q -am "chore(next): base autofix at ${base:0:12}" -m "- regenerated $graph" -m "- namespace rewrite in $setting")
+run CMUX_BASE_AUTOFIX_COMPILE_GATE="$tmp/pass-gate.sh" > "$tmp/out" 2>&1 || fail "a gated Swift rewrite failed: $(cat "$tmp/out")"
+[[ -s "$tmp/gated" ]] || fail "the gated Swift rewrite was never compiled: $(cat "$tmp/out")"
+[[ "$(remote_show "$setting")" == "setting rewritten" ]] || fail "a Swift rewrite the gate passed did not land: $(cat "$tmp/out")"
+[[ "$(remote_show "$graph")" == "graph for manifest v1" ]] || fail "the graph beside a gated rewrite did not land"
+git -C "$tmp/remote.git" rev-parse --verify -q refs/heads/base-autofix-sources >/dev/null && fail "a gated rewrite still went to a proposal"
 # The uniffi bindings (scripts/ios-ffi-bindings.sh) are generator output, no rewrite: they land on the branch.
 setup
 ffi=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift

@@ -17346,3 +17346,13 @@ CmuxNextAgentPane	extension	AcpmuxFailureCause	0	PLATFORM	0	0	Packages/macOS/Cmu
 CmuxNextSidebar	enum	RustSidebarModel	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarModel.swift	hand-written FFI wire types and calls for the sidebar_model op (Rust decides)
 CmuxNextControl	enum	AppHangsControl	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextControl/Diagnostics/AppHangsControl.swift	app.hangs control reply over the Swift main-thread watchdog (Mach thread CPU, stack symbolication)
 CmuxNextSidebar	enum	RustSidebarRules	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarRules.swift	wire structs of the Rust sidebar_rules op (cmux-layout-reducer sidebar_rules.rs) and its FFI call
+CmuxNextCloud	actor	InstallAuthClient	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	performs cmux-cloud-config install_auth effects: HTTP, signer, session, record, the shared in-flight mint; the rules are Rust
+CmuxNextCloud	enum	InstallAuthError	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	mirror of cmux-cloud-config install_auth::Error
+CmuxNextCloud	extension	Data	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	base64url encoding
+CmuxNextCloud	extension	InstallAuthError	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	log text of a failed mint
+CmuxNextCloud	extension	InstallAuthTransport	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	GET unsupported by default
+CmuxNextCloud	protocol	InstallAuthTransport	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	the HTTP exchange the app supplies
+CmuxNextCloud	protocol	InstallSigner	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	the Secure Enclave or file signer the app supplies
+CmuxNextCloud	struct	InstallProfile	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	mirror of install_auth::Profile
+CmuxNextCloud	struct	InstallRecord	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	mirror of install_auth::Record (Keychain record)
+CmuxNextCloud	struct	PublicJWK	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	public JWK of a presence key (HandPresenceKey)
