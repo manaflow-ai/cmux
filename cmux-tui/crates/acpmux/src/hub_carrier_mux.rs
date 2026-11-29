@@ -16,7 +16,11 @@
 //!   Each stream starts with [`WINDOW_BYTES`] of credit, so a slow reader stalls only its stream
 //!   and the bytes held for it stay bounded.
 //! - FIN: the sender is done writing (a half close, as TCP's). RESET: the stream ends now.
-//! - PING / PONG (stream 0): the dialer's keepalive.
+//! - PING / PONG (stream 0): the dialer's keepalive. A PONG whose payload is [`PAUSING_NOTE`],
+//!   sent unasked by the serving machine just before its VM pauses (`_acpmux/watchdog_hold`,
+//!   [`announce_pausing`]), tells the dialer to send nothing more on the circuit and not to reopen
+//!   it if it ends, until a real dial needs it: every packet resumes a paused Freestyle VM. Any
+//!   other record from the far side clears it. An older dialer reads it as a PONG and ignores it.
 //!
 //! Liveness is by event. The circuit is dropped when the relay or the far machine closes it, when
 //! a record does not parse, when the dialer's keepalive hears nothing for two periods, and when
@@ -55,6 +59,14 @@ const RESET: u8 = 6;
 const PING: u8 = 7;
 const PONG: u8 = 8;
 const HEADER: usize = 5;
+
+#[path = "hub_carrier_quiet.rs"]
+mod quiet;
+use quiet::serving;
+pub(crate) use quiet::{
+    IDLE_KEEPALIVE, KeepaliveTick, PAUSING_NOTE, PAUSING_SEND_BOUND, announce_pausing,
+    keepalive_tick,
+};
 
 /// Each stream's credit: bytes a sender may have in flight before the receiver wrote them on.
 pub(crate) const WINDOW_BYTES: u32 = 256 * 1024;
@@ -154,6 +166,9 @@ pub(crate) struct Mux {
     /// A held circuit (`hub_carrier_hold.rs`): it never idles out, so the next dial to the
     /// machine is a stream on it however long nobody dialed.
     held: AtomicBool,
+    /// The dialer's: the far machine said it is pausing ([`PAUSING_NOTE`]) and nothing came from
+    /// it since. No keepalive goes out, and a close does not reopen the circuit.
+    far_pausing: AtomicBool,
 }
 
 /// The most early bytes a stream open carries behind its OPEN ([`Mux::open`]): well inside a
@@ -191,6 +206,7 @@ impl Mux {
             open: Mutex::new(Some(crate::gauges::Held::on(&crate::gauges::links().hub_kept_open))),
             reopen: AtomicBool::new(role == Role::Dialer),
             held: AtomicBool::new(false),
+            far_pausing: AtomicBool::new(false),
         })
     }
 
@@ -210,8 +226,15 @@ impl Mux {
 
     /// Whether the circuit ended under its dialer, not by the dialer's choice: the carrier opens
     /// it again rather than leave the next dial a whole new handshake.
+    /// Not while the far machine is paused ([`Self::far_pausing`]): the reopen would wake it,
+    /// and the next real dial opens a circuit anyway.
     pub(crate) fn wants_reopen(&self) -> bool {
-        self.is_closed() && self.reopen.load(Ordering::SeqCst)
+        self.is_closed() && self.reopen.load(Ordering::SeqCst) && !self.far_pausing()
+    }
+
+    /// Whether the far machine said it is pausing and nothing came from it since.
+    pub(crate) fn far_pausing(&self) -> bool {
+        self.far_pausing.load(Ordering::SeqCst)
     }
 
     /// Hold the circuit: no idle close and no idle give-up on reopen (`hub_carrier_hold.rs`).
@@ -331,6 +354,16 @@ impl Mux {
                 continue;
             }
             let Some((kind, id, payload)) = parse(&record) else { break };
+            if self.role == Role::Dialer {
+                let pausing = kind == PONG && id == 0 && payload.as_ref() == PAUSING_NOTE;
+                if self.far_pausing.swap(pausing, Ordering::SeqCst) != pausing {
+                    tracing::info!(
+                        pausing,
+                        "hub carrier: the far machine of a kept circuit {}",
+                        if pausing { "is pausing: no keepalive to it" } else { "is back" }
+                    );
+                }
+            }
             match kind {
                 PING => {
                     if self.send(PONG, 0, &[]).await.is_err() {
@@ -715,8 +748,10 @@ impl Mux {
     }
 
     /// The dialer's keepalive and idle close, until the circuit closes or `owner` (the carrier)
-    /// is gone.
+    /// is gone. A circuit carrying a stream is pinged every `every`; an idle one only every
+    /// [`IDLE_KEEPALIVE`] ([`keepalive_tick`]), so a paused far machine is not woken twice a minute.
     async fn keep(self: Arc<Self>, owner: Weak<()>, every: Duration, idle: Duration) {
+        let mut pinged = Instant::now();
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(every) => {}
@@ -726,6 +761,17 @@ impl Mux {
                 return;
             }
             let quiet = self.quiet_for() >= idle;
+            // A paused far machine hears nothing from here: no ping, and its silence is no death.
+            let tick = if self.far_pausing() {
+                KeepaliveTick::Wait
+            } else {
+                keepalive_tick(
+                    self.streams() > 0 || self.quiet_since().elapsed() < every * 2,
+                    self.heard().elapsed(),
+                    pinged.elapsed(),
+                    every,
+                )
+            };
             // Every close says why at info: a kept circuit that ends early costs the next dial a
             // whole new handshake (0.6 s against 0.07 s), and the reason was debug-only.
             let why = if owner.upgrade().is_none() {
@@ -734,7 +780,7 @@ impl Mux {
             } else if quiet {
                 self.reopen.store(false, Ordering::SeqCst);
                 Some(format!("no stream for {} s", idle.as_secs()))
-            } else if self.heard().elapsed() >= every * 2 {
+            } else if tick == KeepaliveTick::Dead {
                 Some(format!("nothing heard for {} s", self.heard().elapsed().as_secs()))
             } else {
                 None
@@ -744,12 +790,20 @@ impl Mux {
                 self.close().await;
                 return;
             }
+            if tick != KeepaliveTick::Ping {
+                continue;
+            }
+            pinged = Instant::now();
             if let Err(e) = self.send(PING, 0, &[]).await {
                 tracing::info!("hub carrier: closing a kept circuit: its keepalive failed: {e}");
                 self.close().await;
                 return;
             }
         }
+    }
+
+    fn quiet_since(&self) -> Instant {
+        *self.quiet_since.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -784,6 +838,7 @@ pub(crate) async fn serve(
 ) {
     let mux = Mux::new(link, Role::Server, stats);
     debug_assert!(mux.role == Role::Server);
+    serving(&mux);
     mux.read(Some((incoming, from))).await;
 }
 
@@ -1128,3 +1183,11 @@ mod live {
         }
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_carrier_idle_keepalive_tests.rs"]
+mod idle_keepalive_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_carrier_far_pausing_tests.rs"]
+mod far_pausing_tests;
