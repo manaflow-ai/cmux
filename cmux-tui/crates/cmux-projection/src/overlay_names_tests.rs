@@ -148,10 +148,10 @@ fn rename_cost(names: usize) -> (f64, f64) {
 
 /// `CMUX_STRESS=1 cargo test -p cmux-projection --release stress_bench_rename -- --ignored
 /// --nocapture`. Budget: one rename beside 100k names costs under 2x the rename beside 10k (it
-/// walked every name before: ~10x). Ignored: a p50 bound is a timing a loaded default run must
-/// not read (`cmux-source-scan` timing_ratio, `source_scan_smoke`).
+/// walked every name before: ~10x). Ignored: a wall-clock bound in a default run is a shape the
+/// timing check misses (`cmux-source-scan` `timing_ratio.rs` `KNOWN_MISSES`).
 #[test]
-#[ignore = "timing bench: CMUX_STRESS=1 ... -- --ignored"]
+#[ignore = "stress bench: CMUX_STRESS=1, run by name with --ignored in release"]
 fn stress_bench_rename_beside_a_build_tree() {
     if !bench_selected() {
         eprintln!("skipped: set CMUX_STRESS=1");

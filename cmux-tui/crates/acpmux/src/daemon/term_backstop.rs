@@ -34,6 +34,7 @@ static WRITE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::ne
 
 /// The hub whose own children the hard exit ends, once there is one.
 // test-hook-allow: not a test hook; only the daemon's start sets it (`attach`, daemon.rs), to its one hub, and no test does
+// test-hook-allow: not a test hook; the process's one hub, a weak reference the daemon's start sets
 static HUB: Mutex<Option<Weak<crate::hub::Hub>>> = Mutex::new(None);
 
 fn backstop() -> Option<Duration> {

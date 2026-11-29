@@ -72,6 +72,8 @@ on:
     types: [labeled, synchronize, reopened]
     paths:
       - 'Packages/**'
+      # A package README is prose no target compiles in (tests/test_ci_docs_only_prs.py).
+      - '!Packages/**/*.md'
   workflow_dispatch:
 
 permissions: {}

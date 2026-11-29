@@ -279,16 +279,20 @@ fn a_target_keeps_the_home_its_profile_pins() {
 /// error; a family or global one that does not serve it is none.
 #[test]
 fn a_route_is_taken_as_a_spawn_takes_it() {
+    // A Claude-only route of the user's own (the built-in `cmux` route this used went with
+    // cmux#57348).
+    let routes = tempfile::tempdir().unwrap();
+    let dir = Some(routes.path());
+    let file = json!({"kind": "direct-api-key", "families": ["claude"], "secret": "keychain:work"});
+    routes::add(dir, "relay", &serde_json::from_value(file).unwrap(), false).unwrap();
     let chosen = |id: &str, scope: &'static str| Some((id.to_owned(), scope));
-    assert!(spawn_route_for(None, chosen("gone", "family"), "claude").is_err());
-    // The built-in Codex login route serves codex only (the `cmux` one left with #57348).
-    let login = routes::CODEX_LOGIN_ROUTE_ID;
-    assert!(spawn_route_for(None, chosen(login, "chat"), "claude").is_err());
-    assert!(spawn_route_for(None, chosen(login, "profile"), "claude").is_err());
-    assert!(matches!(spawn_route_for(None, chosen(login, "global"), "claude"), Ok(None)));
-    let served = spawn_route_for(None, chosen(login, "global"), "codex").unwrap();
-    assert_eq!(served.map(|(r, scope)| (r.id, scope)), Some((login.into(), "global")));
-    assert!(matches!(spawn_route_for(None, None, "claude"), Ok(None)));
+    assert!(spawn_route_for(dir, chosen("gone", "family"), "claude").is_err());
+    assert!(spawn_route_for(dir, chosen("relay", "chat"), "codex").is_err());
+    assert!(spawn_route_for(dir, chosen("relay", "profile"), "codex").is_err());
+    assert!(matches!(spawn_route_for(dir, chosen("relay", "global"), "codex"), Ok(None)));
+    let served = spawn_route_for(dir, chosen("relay", "global"), "claude").unwrap();
+    assert_eq!(served.map(|(r, scope)| (r.id, scope)), Some(("relay".into(), "global")));
+    assert!(matches!(spawn_route_for(dir, None, "claude"), Ok(None)));
 }
 
 #[test]

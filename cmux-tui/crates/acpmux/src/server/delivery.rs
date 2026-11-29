@@ -186,7 +186,7 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                     // Every other connection reads the line as it is: built once per record,
                     // shared (`HubEvent::update_line`). None: too large for one frame.
                     // Held while this connection sends it ([`crate::hub::Shared`]).
-                    // Kept for the connections still owed it (`Shared::get_or_build_for`).
+                    // Kept for the connections still owed it ([`crate::hub::Shared`]).
                     let line = ev.update_line.get_or_build_for(ev.row.fanout.owed(), || {
                         message().bounded_line_replying(None).ok()
                     });
