@@ -12,7 +12,6 @@ pub mod console;
 pub mod credproxy;
 pub mod fc;
 pub mod fleet;
-pub mod health;
 pub mod forward;
 pub mod health;
 pub mod host;
