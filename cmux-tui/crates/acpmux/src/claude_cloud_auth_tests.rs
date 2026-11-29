@@ -425,7 +425,7 @@ fn no_route(m: &Machine, var: &[(&str, &str)]) -> bool {
     let map = env.clone();
     let var = move |k: &str| map.get(k).cloned();
     let inputs = Inputs { root: &m.root, home: &m.home, var: &var, broker: false };
-    cloud_without_route(&inputs, &env, None, &m.home)
+    cloud_without_route(&inputs, &env, &Ok(None), &m.home, "s")
 }
 
 /// 2026-11-29 06:33Z and 07:04Z: a Cloud Claude whose team origin did not resolve got no pair,

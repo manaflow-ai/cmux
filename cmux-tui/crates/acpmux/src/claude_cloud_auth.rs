@@ -290,13 +290,20 @@ pub(crate) fn remote_joined_without_sign_in(
 /// no pair, key, managed credential or saved sign-in of its own. Launched anyway, it started
 /// with no `ANTHROPIC_BASE_URL` and the chat died on "Not logged in · Please run /login"
 /// (2026-11-29 06:33Z and 07:04Z); the start refuses with no route instead.
+/// A flag that could not be read (`Err`) refuses nothing here: the launch reports it itself.
 pub(crate) fn cloud_without_route(
     inputs: &Inputs<'_>,
     env: &BTreeMap<String, String>,
-    flag: Option<&Map<String, Value>>,
+    flag: &Result<Option<Map<String, Value>>, String>,
     cwd: &Path,
+    session: &str,
 ) -> bool {
-    without_sign_in(inputs, env, flag, cwd)
+    let Ok(flag) = flag else { return false };
+    let refuses = without_sign_in(inputs, env, flag.as_ref(), cwd);
+    if refuses {
+        tracing::warn!(%session, code = "claude.cloud.no_route", "claude on this Cloud machine has no model route and no sign-in of its own; refusing the start");
+    }
+    refuses
 }
 
 fn without_sign_in(
