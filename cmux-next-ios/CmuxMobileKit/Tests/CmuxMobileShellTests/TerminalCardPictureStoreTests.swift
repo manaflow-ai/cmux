@@ -22,7 +22,7 @@ import UIKit
         return snapshots
     }
 
-    /// Striped: a picture of one solid colour is a placeholder (`CardPictureGate`), never kept.
+    /// A small striped picture.
     static func picture() -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

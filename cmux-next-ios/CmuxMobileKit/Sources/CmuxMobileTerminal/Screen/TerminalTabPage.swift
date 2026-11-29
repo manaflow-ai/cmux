@@ -266,6 +266,7 @@ public struct TerminalTabCard: View {
     public var content: TerminalCardContent {
         let started = model.controller?.started == true
         return TerminalCardContent.choose(sessionStarted: started,
+                                          connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
                                           hasSnapshot: model.snapshot != nil, screenText: model.cardScreenText,
                                           screenTextIsNewer: model.cardScreenTextIsNewer)
     }
@@ -278,6 +279,9 @@ public struct TerminalTabCard: View {
                         ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))?.backgroundColor
                     ?? CmuxMobileGhosttyApp.background))
                 switch content {
+                case .connecting:
+                    TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)
+                        .placeholderBound("tabgrid.terminal.connecting", .milliseconds(1000))
                 case .screenText:
                     TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width)
                 case .snapshot, .savedFrame:
@@ -290,9 +294,7 @@ public struct TerminalTabCard: View {
                         visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
                     let crop = TerminalCardCrop(width: geo.size.width, imageHeight: image.size.height * scale,
                                                 bottomTrim: max(0, insets.bottom + composer - 6) * scale)
-                    // The newest rows and the prompt at the card's bottom edge (V5-6). A frame
-                    // from an earlier launch is the last-known page, shown as it is (not
-                    // dimmed) until the Mac's screen replaces it.
+                    // The newest rows and the prompt at the card's bottom edge (V5-6).
                     Image(uiImage: image)
                         .resizable()
                         .interpolation(.medium)
@@ -305,14 +307,29 @@ public struct TerminalTabCard: View {
                         // "the graying out of workspaces, nah let's not do that").
                         .opacity(content.drawnOpacity)
                     }
-                case .nothing:
-                    // Nothing of the terminal known yet: a picture of the tab from elsewhere (the Mac's
-                    // thumbnail) when there is one, else the terminal's background, no stand-in.
+                case .placeholder:
+                    // A picture of the tab from elsewhere (the Mac's thumbnail) when there is one,
+                    // else the labeled placeholder.
                     if let fallback {
                         Image(uiImage: fallback).resizable().interpolation(.medium)
                             .frame(width: geo.size.width, height: geo.size.width * fallback.size.height / max(1, fallback.size.width))
                             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                             .clipped()
+                    } else {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(model.programName) — \(model.title)")
+                                .foregroundStyle(Color.white.opacity(0.45))
+                            HStack(spacing: 0) {
+                                Text("$ ")
+                                Rectangle().fill(Color.white.opacity(0.85)).frame(width: 8, height: 15)
+                            }
+                        }
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.9))
+                        .padding(.horizontal, 12)
+                        .padding(.top, insets.top + 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .placeholderBound("tabgrid.terminal.placeholder", .milliseconds(1000))
                     }
                 }
             }

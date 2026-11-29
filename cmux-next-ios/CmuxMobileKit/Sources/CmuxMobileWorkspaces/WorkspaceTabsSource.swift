@@ -1358,13 +1358,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
     }
 
-    /// Reads one tab's last-known picture from disk if it is not in memory (a card appearing).
-    func warmSnapshot(_ tabID: String) {
-        guard let macID = (workspaceSnapshot ?? listedWorkspace)?.macID,
-              let key = snapshots.key(macID: macID, tabID: tabID) else { return }
-        snapshots.warm(key)
-    }
-
     /// Reads the tabs' last-known pictures from disk, nearest the active tab
     /// first, once per tab list: when the workspace is first listed, long
     /// before the grid opens, so its first frame has them.
@@ -2947,13 +2940,6 @@ struct WorkspaceTabCard: View {
     @AppStorage(CmuxMobilePreferences.Key.tabCardMonograms) private var monograms = CmuxMobilePreferences.defaultTabCardMonograms
 
     var body: some View {
-        // Its last-known picture read from disk as it appears: a tab past the list's first warm,
-        // or one evicted from memory since, still shows its picture (not a stand-in).
-        face.onAppear { source.warmSnapshot(tabID) }
-    }
-
-    @ViewBuilder
-    private var face: some View {
         // Its own tab's entry (one card re-runs when its tab changes), and
         // values only: no host or store is made here.
         if tabID == WorkspaceTabsSource.screenSharingTabID {
@@ -3043,7 +3029,7 @@ struct WorkspaceTabCard: View {
                 let snapshot = source.snapshotEntry(tab.id)
                 if let model = source.simulator(tab) {
                     let lastKnown = snapshot?.image
-                    StreamedBrowserCard(model: model, fit: true, lastKnown: lastKnown?.cgImage,
+                    StreamedBrowserCard(model: model, placeholder: "iphone", fit: true, lastKnown: lastKnown?.cgImage,
                                         lastKnownSize: snapshot?.knownPictureSize)
                         .modifier(TabCardFaceRecord(tabID: tab.id, face: model.snapshot != nil ? "snapshot" : lastKnown != nil || snapshot?.hasKnownPicture == true ? "lastKnown" : "placeholder"))
                 } else if let image = snapshot?.image {
@@ -3056,8 +3042,8 @@ struct WorkspaceTabCard: View {
                         .background(Color.black)
                         .modifier(TabCardFaceRecord(tabID: tab.id, face: "lastKnown"))
                 } else {
-                    // No picture yet: the card's background, never a stand-in glyph.
-                    Color.cmuxMobileBackground
+                    Image(systemName: "iphone").font(.system(size: 72, weight: .light)).foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .modifier(TabCardFaceRecord(tabID: tab.id, face: "placeholder"))
                 }
             }

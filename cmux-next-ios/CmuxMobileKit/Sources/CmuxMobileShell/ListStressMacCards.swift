@@ -81,8 +81,7 @@ enum ListStressMacCards {
     }
 
     /// A page-like picture, a different color for each tab: a header band and lines of "text" on
-    /// the tab's color. Never one flat color: the grid gates a one-color picture as a placeholder
-    /// (`CardPictureGate`, #54985), so a flat thumbnail would leave its card blank.
+    /// the tab's color.
     private static func png(size: CGSize, index: Int) -> Data {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

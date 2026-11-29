@@ -289,9 +289,10 @@ struct StreamedBrowserOverlay: View {
     }
 }
 
-/// The grid card: the last frame, else the tab's last-known picture, else the page's background.
+/// The grid card: the last frame, else a globe (an iPhone for a simulator tab).
 public struct StreamedBrowserCard: View {
     let model: StreamedBrowserModel
+    let placeholder: String
     /// A simulator's frame is shown whole and centred; a page's fills the width from the top.
     let fit: Bool
     /// A page's insets (`StreamedBrowserPage`'s): its picture sits where the
@@ -303,9 +304,10 @@ public struct StreamedBrowserCard: View {
     /// Persisted dimensions for a picture whose bytes are still decoding.
     let lastKnownSize: CGSize?
 
-    public init(model: StreamedBrowserModel, fit: Bool = false,
+    public init(model: StreamedBrowserModel, placeholder: String = "globe", fit: Bool = false,
                 insets: EdgeInsets? = nil, lastKnown: CGImage? = nil, lastKnownSize: CGSize? = nil) {
         self.model = model
+        self.placeholder = placeholder
         self.fit = fit
         self.insets = insets
         self.lastKnown = lastKnown
@@ -338,8 +340,13 @@ public struct StreamedBrowserCard: View {
                     Color.black.frame(width: geo.size.width,
                                       height: geo.size.width * size.height / max(1, size.width))
                 }
+            } else {
+                Image(systemName: placeholder)
+                    .font(.system(size: 72, weight: .light))
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .placeholderBound("tabgrid.stream.icon", .milliseconds(1000))
             }
-            // No frame yet: the page's background, never a stand-in glyph.
         }
     }
 }
