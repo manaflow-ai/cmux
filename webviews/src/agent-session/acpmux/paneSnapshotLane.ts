@@ -164,3 +164,35 @@ export function keepDrawnMembers(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): A
   if (!changed) return drawn;
   return (kept ?? after) as unknown as AcpmuxSnapshot;
 }
+
+/// The members a redraw drew as an older object in place of the client's equal one (`keepDrawnMembers`):
+/// each such key, with the client's object and the drawn one.
+export type KeptMembers = ReadonlyMap<string, readonly [sent: unknown, drawn: unknown]>;
+
+export const NO_KEPT_MEMBERS: KeptMembers = new Map();
+
+/// What the pane drew as `drew` kept of the client's `sent`: the members it drew as other objects.
+/// O(fields), by identity.
+export function keptMembers(sent: AcpmuxSnapshot, drew: AcpmuxSnapshot): KeptMembers {
+  if (sent === drew) return NO_KEPT_MEMBERS;
+  const client = sent as unknown as Record<string, unknown>;
+  const drawn = drew as unknown as Record<string, unknown>;
+  let kept: Map<string, readonly [unknown, unknown]> | undefined;
+  for (const key of Object.keys(drawn))
+    if (key in client && !Object.is(client[key], drawn[key])) (kept ??= new Map()).set(key, [client[key], drawn[key]]);
+  return kept ?? NO_KEPT_MEMBERS;
+}
+
+/// `next` with each member the client still holds as the object a redraw kept drawn as an older one
+/// (`keptMembers`) given as that drawn object. The client keeps the same objects while they do not
+/// change, and the pane's fast paths (streamedOnly.ts, liveSummary.ts `usageOnly`, ...) compare
+/// what the client sent with what the pane drew by identity: without this a member kept once never
+/// matched again, and every streamed chunk redrew the whole pane (each redraw keeping it again).
+/// O(kept members), by identity.
+export function asDrawnMembers(next: AcpmuxSnapshot, kept: KeptMembers): AcpmuxSnapshot {
+  if (kept.size === 0) return next;
+  const after = next as unknown as Record<string, unknown>;
+  let shown: Record<string, unknown> | undefined;
+  for (const [key, [sent, drawn]] of kept) if (Object.is(after[key], sent)) (shown ??= { ...after })[key] = drawn;
+  return (shown ?? after) as unknown as AcpmuxSnapshot;
+}

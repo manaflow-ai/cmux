@@ -5,7 +5,12 @@
 // pane. Members that hold the same data keep the drawn objects, so a redraw rebuilds only what changed.
 import { expect, test } from "bun:test";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { keepDrawnMembers } from "../src/agent-session/acpmux/paneSnapshotLane";
+import {
+  asDrawnMembers,
+  keepDrawnMembers,
+  keptMembers,
+  NO_KEPT_MEMBERS,
+} from "../src/agent-session/acpmux/paneSnapshotLane";
 
 const drawn = {
   sessionId: "s",
@@ -46,4 +51,26 @@ test("a row's text that changed is a change", () => {
 test("a member the next snapshot drops is a change", () => {
   const { peers: _gone, ...rest } = copy() as unknown as Record<string, unknown>;
   expect(keepDrawnMembers(drawn, rest as unknown as AcpmuxSnapshot)).not.toBe(drawn);
+});
+
+// A redraw that kept a member as the drawn object leaves the client holding its own equal copy: the
+// next snapshot it sends reads as the drawn object again, so the pane's identity fast paths
+// (streamedOnly.ts, liveSummary.ts `usageOnly`) still see a streamed chunk as the row's text alone.
+// Before, every chunk after such a redraw redrew the whole pane (agent-pane-stream-renders: pane 90
+// against 12 for a text stream, 102 for usage updates).
+test("after a redraw kept a member, the client's next snapshot reads it as the drawn object", () => {
+  const sent = { ...copy(), connection: "attached" } as AcpmuxSnapshot;
+  const drew = keepDrawnMembers(drawn, sent);
+  const kept = keptMembers(sent, drew);
+  expect(kept.has("peers")).toBe(true);
+  expect(kept.has("connection")).toBe(false);
+  const chunk = { ...sent, rows: [{ ...sent.rows[0]!, text: "Done. More" }] } as AcpmuxSnapshot;
+  const shown = asDrawnMembers(chunk, kept) as unknown as Record<string, unknown>;
+  const was = drew as unknown as Record<string, unknown>;
+  for (const key of Object.keys(shown)) if (key !== "rows") expect(shown[key]).toBe(was[key]);
+  expect(shown.rows).toBe(chunk.rows);
+  // A member the client changed is its own again.
+  const moved = { ...chunk, peers: ["mac", "pc"] } as AcpmuxSnapshot;
+  expect(asDrawnMembers(moved, kept).peers).toBe(moved.peers);
+  expect(asDrawnMembers(drawn, NO_KEPT_MEMBERS)).toBe(drawn);
 });
