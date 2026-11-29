@@ -116,9 +116,11 @@ class DarwinRestore(unittest.TestCase):
         cls.server.server_close()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def run_script(self, *args: str, darwin: bool = True, **env: str) -> subprocess.CompletedProcess:
+    def run_script(self, *args: str, darwin: bool = True, prepare=None, **env: str) -> subprocess.CompletedProcess:
         home = Path(tempfile.mkdtemp(dir=self.tmp))
         self.home = home
+        if prepare:
+            prepare(home)
         base = {
             "PATH": (f"{self.tmp / 'fakebin'}:" if darwin else "") + "/usr/bin:/bin",
             "HOME": str(home),
@@ -154,7 +156,18 @@ class DarwinRestore(unittest.TestCase):
         out = self.run_script("restore", "bun", "8.8.8")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("not a Freestyle runner", out.stdout)
-        self.assertFalse((self.home / ".bun").exists())
+        # No bun is put there; only the directory setup-bun's own mkdir wants.
+        self.assertFalse((self.home / ".bun" / "bin" / "bun").exists())
+        self.assertTrue((self.home / ".bun" / "bin").is_dir())
+
+    def test_dangling_bun_link_gets_its_target_back(self):
+        # base autofix 46214877420 (aws-m4pro-4): setup-bun's mkdir of ~/.bun/bin answered ENOENT.
+        out = self.run_script("restore", "bun", "8.8.8", prepare=lambda h: (h / ".bun").symlink_to(h / "gone" / "bun-home"))
+        gone = self.home / "gone" / "bun-home"
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("which was gone; made it again", out.stdout)
+        self.assertTrue((self.home / ".bun").is_symlink())
+        self.assertTrue((gone / "bin").is_dir())
 
     def test_miss_and_bad_copy_leave_setup_bun_to_run(self):
         out = self.run_script("restore", "bun", "8.8.8", TOOLCHAIN_R2_ALL="1", TOOLCHAIN_R2_URL="http://127.0.0.1:1")

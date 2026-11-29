@@ -13,12 +13,27 @@
 //!
 //! A chat leaves only when the map's entry is the one handle anybody holds (checked under the map
 //! lock after the list order lets go of its own), so no request that already holds it can change
-//! a copy nobody sees again. Off unless `ACPMUX_EVICT_IDLE_SECS` is set (0: off).
+//! a copy nobody sees again. On by default: a chat idle [`DEFAULT_EVICT_IDLE_SECS`] leaves;
+//! `ACPMUX_EVICT_IDLE_SECS` sets another period, 0 turns it off (Leo 2026-10-21: "Fix it in small
+//! PRs, defaulting to aggressive savings."). At n=1,000 it took the whole app from 0.362 to 0.230
+//! MB a chat (acpmux 233.5 to 190.3 MB).
 
 use super::*;
 
-/// The env var that turns eviction on: seconds of no use after which an idle chat leaves memory.
+/// The env var that sets eviction's period: seconds of no use after which an idle chat leaves
+/// memory (0: off; unset or unreadable: [`DEFAULT_EVICT_IDLE_SECS`]).
 pub(crate) const EVICT_IDLE_ENV: &str = "ACPMUX_EVICT_IDLE_SECS";
+
+/// How long a chat stays in memory idle when `ACPMUX_EVICT_IDLE_SECS` is unset: ten minutes, five
+/// times the agent's own idle period (`ACPMUX_IDLE_CHILD_SECS`, 2 min), so a chat put down and
+/// picked up again within a few minutes never reads back from disk.
+pub(crate) const DEFAULT_EVICT_IDLE_SECS: u64 = 600;
+
+/// Eviction's period in seconds from `ACPMUX_EVICT_IDLE_SECS`'s value: 0 is off, unset or not a
+/// number is the default.
+pub(crate) fn evict_idle_secs(value: Option<&str>) -> u64 {
+    value.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(DEFAULT_EVICT_IDLE_SECS)
+}
 
 /// The env var that caps the chats in memory: past it the reaper evicts the least recently used
 /// chats that may leave, however recently they were used (0 or unset: no cap).
@@ -47,6 +62,7 @@ pub(crate) struct Evicted {
 
 /// What a whole-set read or a create's check matches an evicted chat by: the fields of its
 /// metadata they read, nothing else.
+#[derive(Clone)]
 pub(crate) struct EvictedKeys {
     pub(super) id: String,
     pub(super) name: String,
@@ -190,10 +206,16 @@ pub(crate) struct Tier {
 
 impl Default for Tier {
     fn default() -> Self {
-        let secs = std::env::var(EVICT_IDLE_ENV).ok().and_then(|v| v.trim().parse::<u64>().ok());
+        // A unit test's hub starts with eviction off and turns it on itself (`set_after`): a test
+        // that moves the hub clock past ten minutes would otherwise see its chats leave.
+        let secs = if cfg!(test) {
+            0
+        } else {
+            evict_idle_secs(std::env::var(EVICT_IDLE_ENV).ok().as_deref())
+        };
         Self {
             rows: Default::default(),
-            after_ns: AtomicU64::new(secs.unwrap_or(0).saturating_mul(1_000_000_000)),
+            after_ns: AtomicU64::new(secs.saturating_mul(1_000_000_000)),
             evictions: AtomicU64::new(0),
             rehydrations: AtomicU64::new(0),
             cap: std::sync::atomic::AtomicUsize::new(
@@ -583,6 +605,52 @@ impl Hub {
         Ok(())
     }
 
+    /// Evicted chat `id`'s rows with `stats` as their `usageStats` (none: without it), packed
+    /// again and placed where its row was; whether it was replaced. A pass that reads an evicted
+    /// chat's usage tells its row here (`usage_view.rs`): a chat that left memory before any pass
+    /// read it kept a row with no `usageStats` for good, and one that left with stats kept them
+    /// as of that hour. Its row's other fields stay as it left: nothing else of it changed.
+    pub(super) fn set_evicted_usage(
+        &self,
+        id: &str,
+        stats: Option<&crate::protocol::session::UsageStats>,
+    ) -> bool {
+        let Some(old) = self.evicted.lock().get(id).cloned() else { return false };
+        let value = match stats.map(serde_json::to_string) {
+            Some(Ok(text)) => Some(text),
+            Some(Err(_)) => return false,
+            None => None,
+        };
+        let (Some(list), Some(full)) = (
+            with_usage_field(&old.list.text(), value.as_deref()),
+            with_usage_field(&old.full.text(), value.as_deref()),
+        ) else {
+            return false;
+        };
+        let dict = self.evicted.row_dict(&list);
+        let row = Arc::new(Evicted {
+            keys: old.keys.clone(),
+            list: PackedRow::pack(list.into(), &dict),
+            full: PackedRow::pack(full.into(), &dict),
+        });
+        // Lock order as an eviction takes them: the order, then the tier.
+        let mut order = self.list_order_lock();
+        let mut rows = self.evicted.lock();
+        // A rehydrate or another eviction since leaves this row as it is.
+        if !rows.get(id).is_some_and(|now| Arc::ptr_eq(now, &old)) {
+            return false;
+        }
+        Self::order_evict(&mut order, id, &row);
+        rows.insert(id.to_owned(), row);
+        true
+    }
+
+    /// Evicted chat `id`'s row, as the tier holds it.
+    #[cfg(test)]
+    pub(crate) fn evicted_row_for_test(&self, id: &str) -> Option<Arc<Evicted>> {
+        self.evicted.lock().get(id).cloned()
+    }
+
     /// Why chat `id` would not leave memory now (None when it would, and then it has left): what
     /// a test reads when an eviction it expects does not happen.
     #[cfg(test)]
@@ -600,6 +668,61 @@ impl Hub {
             self.evicted.rehydrations.load(Ordering::Relaxed),
         )
     }
+}
+
+/// Row `text` (a JSON object) with `usageStats` set to `stats` (JSON text), or taken out when
+/// `stats` is none; its other fields kept as written, in their order. None when it is no object.
+pub(super) fn with_usage_field(text: &str, stats: Option<&str>) -> Option<String> {
+    use serde::de::{Deserializer, MapAccess, Visitor};
+    use serde_json::value::RawValue;
+    struct Fields<'a>(Vec<(String, &'a RawValue)>);
+    impl<'de> serde::Deserialize<'de> for Fields<'de> {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct Each;
+            impl<'de> Visitor<'de> for Each {
+                type Value = Fields<'de>;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("a row object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut fields = Vec::new();
+                    while let Some(entry) = map.next_entry::<String, &'de RawValue>()? {
+                        fields.push(entry);
+                    }
+                    Ok(Fields(fields))
+                }
+            }
+            d.deserialize_map(Each)
+        }
+    }
+    const KEY: &str = "usageStats";
+    let Fields(fields) = serde_json::from_str(text).ok()?;
+    let mut out = String::with_capacity(text.len() + stats.map_or(0, str::len) + 16);
+    out.push('{');
+    let mut put = |key: &str, value: &str| {
+        if out.len() > 1 {
+            out.push(',');
+        }
+        out.push_str(&serde_json::to_string(key).unwrap_or_default());
+        out.push(':');
+        out.push_str(value);
+    };
+    let mut placed = false;
+    for (key, value) in &fields {
+        if key == KEY {
+            if let Some(stats) = stats {
+                put(key, stats);
+            }
+            placed = true;
+        } else {
+            put(key, value.get());
+        }
+    }
+    if let (false, Some(stats)) = (placed, stats) {
+        put(KEY, stats);
+    }
+    out.push('}');
+    Some(out)
 }
 
 #[cfg(test)]

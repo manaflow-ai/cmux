@@ -632,6 +632,8 @@ pub mod method {
     /// Metadata-only paths for a session's config and state files; local Unix socket only.
     pub const MUX_SESSION_FILES: &str = "_acpmux/session_files";
     pub const MUX_EVENTS: &str = "_acpmux/events";
+    /// A chat's newest agent replies, from its O(1) slot (`hub/reply_slot.rs`).
+    pub const MUX_LAST_REPLIES: &str = "_acpmux/last_replies";
     /// One GitHub action for an agent on a machine the person added, run by the Mac that lends it
     /// its `gh` login; never a credential (`github_broker.rs`).
     pub const MUX_GITHUB_ACTION: &str = "_acpmux/github_action";
@@ -687,6 +689,9 @@ pub mod method {
     /// One file or command action on another of the person's machines, from this machine's
     /// own socket only (`server/machine_files_relay.rs`).
     pub const MUX_MACHINE_FILES_CALL: &str = "_acpmux/machine_files_call";
+    /// The TCP ports listening on another of the person's machines, from this machine's own
+    /// socket only (`server/machine_ports_relay.rs`).
+    pub const MUX_MACHINE_PORTS_CALL: &str = "_acpmux/machine_ports_call";
     /// A scoped key minted by another of the person's machines, which keeps the provider's
     /// bootstrap token (`server/keys_relay.rs`).
     pub const MUX_KEYS_MINT: &str = "_acpmux/keys_mint";
@@ -777,8 +782,14 @@ pub mod method {
     /// (`hub/start_mode.rs`), for the pane's pending chat. Read only.
     pub const MUX_START_MODE: &str = "_acpmux/start_mode";
     pub const MUX_HISTORY: &str = "_acpmux/history";
+    /// A session's last replies, built where its log is (`server/requests/last.rs`): one
+    /// answer for `acpmux last`, never a page of its turn per round trip.
+    pub const MUX_LAST: &str = "_acpmux/last";
     /// One session's messages holding every word of a query, newest first (`session_search.rs`).
     pub const MUX_SESSION_SEARCH: &str = "_acpmux/session_search";
+    /// CPU time and memory of one chat's agent process tree, read on request
+    /// (`server/requests/session_resources.rs`): the app's hover cards' Memory.
+    pub const MUX_SESSION_RESOURCES: &str = "_acpmux/session_resources";
     /// Read-only pages and find for a terminal pane's exact provider session.
     pub const MUX_CHAT_TRANSCRIPT_PAGE: &str = "_acpmux/chat_transcript_page";
     pub const MUX_CHAT_TRANSCRIPT_FIND: &str = "_acpmux/chat_transcript_find";
@@ -842,6 +853,8 @@ pub mod method {
     pub const MUX_AGENT_HOME_RESOLVE: &str = "_acpmux/agent_home_resolve";
     /// The rewrite of a chat's prompt coach offer, made once (`server/prompt_coach.rs`).
     pub const MUX_PROMPT_COACH: &str = "_acpmux/prompt_coach";
+    /// Person-facing PR chip reads, scoped to the session's checked-out branch.
+    pub const MUX_PULL_REQUEST_ACTION: &str = "_acpmux/pull_request_action";
     pub const MUX_ASK: &str = "_acpmux/ask";
     /// A side session about a chat (`/btw`, `hub/btw.rs`): read-only, on a
     /// cheap model, sent the question; answers with its session id at once.
@@ -886,8 +899,10 @@ pub mod method {
     /// Hold this daemon's systemd watchdog until the machine resumes: the platform asks it just
     /// before it pauses the VM (`daemon/watchdog.rs`). This machine's own clients only.
     pub const MUX_WATCHDOG_HOLD: &str = "_acpmux/watchdog_hold";
-    /// A `dhat-heap` build writes its heap profile now and answers its bytes (`heap_profile.rs`);
-    /// bench only, `available: false` in every other build.
+    /// A `dhat-heap` build writes its heap profile now and answers its bytes (`heap_profile.rs`;
+    /// `available: false` in every other build). With `sample` in the params, any build starts,
+    /// stops or reports its sampled profile by allocation site (`heap_sample.rs`,
+    /// `acpmux daemon heap-dump`). This machine's own clients only.
     pub const MUX_HEAP_PROFILE: &str = "_acpmux/heap_profile";
     /// Fork a session through its latest completed turn (`server/fork_through.rs`).
     pub const ACP_SESSION_FORK: &str = "acp.session.fork";
@@ -1108,6 +1123,10 @@ pub mod method {
     pub const MUX_BG_LIST: &str = "_acpmux/bg/list";
     pub const MUX_BG_OUTPUT: &str = "_acpmux/bg/output";
     pub const MUX_BG_STOP: &str = "_acpmux/bg/stop";
+    /// Parked waits (`parked_wait.rs`): a chat's own tool call hands its wait to the platform,
+    /// `{sessionId, toolCallId, wakeAt}`, and takes it back, `{sessionId, toolCallId}`.
+    pub const MUX_WAIT_PARK: &str = "_acpmux/wait/park";
+    pub const MUX_WAIT_UNPARK: &str = "_acpmux/wait/unpark";
     /// A session move's wait handoff (`server/bg_rearm.rs`, `rearm.rs`), versioned:
     /// `{version: 1, sessionId, waits: [Wait]}` starts each wait again here with its remaining
     /// deadline, `{version: 1, sessionId, release: [id]}` stops those of the chat's tasks that are
@@ -1141,6 +1160,10 @@ pub mod method {
     /// The same poller's cached GET of any repository path (`pr_poller::Poller::get`):
     /// `{path, freshSecs?}` -> `{data, poller}`.
     pub const MUX_GITHUB_READ: &str = "_acpmux/github/read";
+    /// One `gh` write run for a caller on this daemon's local socket with the caller's own token,
+    /// metered against GitHub's secondary write limits (`server/github_write.rs`):
+    /// `{args, env, cwd?}` -> `{exitCode, stdout, stderr, class}`.
+    pub const MUX_GITHUB_WRITE: &str = "_acpmux/github/write";
     /// Worktree cleanup (`server/worktrees.rs`).
     pub const MUX_WORKTREE_REPORT: &str = "_acpmux/worktree/report";
     pub const MUX_WORKTREE_CLEAN: &str = "_acpmux/worktree/clean";
@@ -1334,6 +1357,11 @@ pub mod method {
     /// Sent to the prompting connection as soon as a `session/prompt` is
     /// recorded, before the turn ends: `{sessionId, promptId, turnId, queued}`.
     pub const MUX_PROMPT_ACCEPTED: &str = "_acpmux/prompt_accepted";
+    /// Sent to the prompting connection when a `session/prompt` that asked to wait for its
+    /// chat's link (`_meta.acpmux.waitForLink`) is held or kept for the link because the peer it
+    /// lives on is down: `{sessionId, promptId, peer}`. It goes once the link is back
+    /// (`server/peer_forward.rs` `wait_for_prompt_link`, `LinkWait`).
+    pub const MUX_PROMPT_HELD: &str = "_acpmux/prompt_held";
     /// To a peer daemon's link, for a record of an attached session it is not sent live (an
     /// agent request or answer, `server/delivery.rs` `deliver`): `{sessionId, seq}`, so the owner's
     /// copy (`hub/peer_snapshot.rs`) continues past that seq instead of stopping there.
@@ -1347,67 +1375,9 @@ pub mod method {
 }
 
 #[cfg(test)]
-mod bounded_tests {
-    use super::*;
-
-    /// A reply too large for one frame goes as the error reply for its id; a request or a
-    /// notification that large is its sender's to fail. Neither goes out whole.
-    #[test]
-    fn a_message_too_large_for_one_frame_never_goes_out_whole() {
-        let big = json!({"text": "x".repeat(MAX_MESSAGE_BYTES)});
-        let reply = Message::ok(json!(7), big.clone()).bounded_line().unwrap();
-        assert!(reply.len() < 1024, "{} bytes", reply.len());
-        let Message::Response { id, error: Some(e), .. } = Message::parse(&reply).unwrap() else {
-            panic!("not an error reply: {reply}");
-        };
-        assert_eq!(id, json!(7));
-        assert_eq!(e.data.unwrap()["reason"], "message.too_large");
-        assert!(Message::request(8, "session/prompt", big.clone()).bounded_line().is_err());
-        assert!(Message::notification("_acpmux/event", big).bounded_line().is_err());
-        let small = Message::ok(json!(9), json!({"ok": true}));
-        assert_eq!(small.bounded_line().unwrap(), small.to_line());
-    }
-
-    /// `line_within` is `to_line` up to its cap, byte for byte, and nothing past it: a line one
-    /// byte over is refused, and one of a frame and more is refused without being written whole.
-    #[test]
-    fn a_line_is_written_only_up_to_its_cap() {
-        let reply = Message::ok(json!(1), json!({"text": "x".repeat(1000), "n": [1, 2, 3]}));
-        let line = reply.to_line();
-        assert_eq!(reply.line_within(line.len()).as_deref(), Some(line.as_str()));
-        assert_eq!(reply.line_within(line.len() - 1), None);
-        let big = Message::ok(json!(2), json!({"text": "x".repeat(2 * MAX_MESSAGE_BYTES)}));
-        assert_eq!(big.line_within(MAX_MESSAGE_BYTES), None);
-        let refused = big.bounded_line().unwrap();
-        assert!(refused.contains("message.too_large"), "{refused}");
-        assert!(refused.len() < 1024, "{} bytes", refused.len());
-    }
-}
+#[path = "rpc_bounded_tests.rs"]
+mod bounded_tests;
 
 #[cfg(test)]
-mod line_tests {
-    use super::*;
-    use serde_json::json;
-
-    /// `to_line` writes from borrowed fields the bytes `to_value` wrote, keys in
-    /// the same order, so readers that compare lines byte for byte
-    /// (`server/list_reply.rs`) see no change.
-    #[test]
-    fn a_line_is_the_bytes_of_the_value() {
-        let error =
-            RpcError { code: -32000, message: "no".into(), data: Some(json!({"b": 1, "a": 2})) };
-        for message in [
-            Message::request(1, "session/prompt", json!({"z": 1, "a": [1, 2]})),
-            Message::notification("_acpmux/event", json!({"kind": "x"})),
-            Message::Request { id: json!(5), method: "session/cancel".into(), params: None },
-            Message::Notification { method: "_acpmux/ping".into(), params: None },
-            Message::Response { id: json!(6), result: None, error: None },
-            Message::ok(json!("id"), json!({"ok": true})),
-            Message::ok(json!(2), Value::Null),
-            Message::err(json!(3), error),
-            Message::err(json!(4), RpcError::new(-1, "bare")),
-        ] {
-            assert_eq!(message.to_line(), format!("{}\n", message.to_value()), "{message:?}");
-        }
-    }
-}
+#[path = "rpc_line_tests.rs"]
+mod line_tests;

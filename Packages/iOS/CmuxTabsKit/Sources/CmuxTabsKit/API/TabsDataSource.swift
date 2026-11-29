@@ -95,6 +95,9 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// the same pixels as the card).
     func resumeLiveContent(_ id: TabsKitTab.ID)
 
+    /// Additional items in the tab overview's More menu. Default: none.
+    func overviewMenuContent() -> AnyView
+
     /// A row above the toolbar for the active tab. Default: none.
     @ViewBuilder func accessory(for tab: TabsKitTab, context: TabsKitContentContext) -> Accessory
     /// What fills the band behind a top bar over `tab`'s page (from the screen's top to the
@@ -123,6 +126,8 @@ public protocol TabsDataSource: AnyObject, Observable {
     func reloadOrStop(_ id: TabsKitTab.ID)
     /// The page menu's groups (`TabsKitTabFeatures.pageMenu`).
     func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]]
+    /// A direct action at the trailing end of a title capsule. Default: none.
+    func titleAction(for tab: TabsKitTab) -> TabsKitMenuItem?
     /// False while a tab's live content would show nothing yet (a terminal
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
@@ -169,6 +174,7 @@ extension TabsDataSource where EditingBackground == TabsKitAddressSuggestions {
 }
 
 extension TabsDataSource {
+    public func overviewMenuContent() -> AnyView { AnyView(EmptyView()) }
     public func topBarGround(for tab: TabsKitTab) -> AnyView? { nil }
     public func thumbnail(for id: TabsKitTab.ID) -> UIImage? { nil }
     public func icon(for id: TabsKitTab.ID) -> UIImage? { nil }
@@ -189,6 +195,7 @@ extension TabsDataSource {
     public func navigate(_ id: TabsKitTab.ID, to text: String) {}
     public func reloadOrStop(_ id: TabsKitTab.ID) {}
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
+    public func titleAction(for tab: TabsKitTab) -> TabsKitMenuItem? { nil }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }

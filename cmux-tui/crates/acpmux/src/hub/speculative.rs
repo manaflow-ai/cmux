@@ -127,7 +127,7 @@ impl Hub {
             if s.check.is_none() {
                 return;
             }
-            s.generation += 1;
+            s.generation = s.generation.wrapping_add(1);
             s.generation
         };
         let session = session.clone();
@@ -150,7 +150,7 @@ impl Hub {
             let Some(command) = st.lock().unwrap_or_else(|e| e.into_inner()).check.clone() else {
                 return;
             };
-            let cwd = PathBuf::from(session.meta().cwd.clone());
+            let cwd = PathBuf::from(session.read_meta(|m| m.cwd.clone()));
             let lock = FOLDERS
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -168,26 +168,16 @@ impl Hub {
                     .ok()
                     .flatten();
             let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
-            s.pre_runs += 1;
-            s.ms_total += t.elapsed().as_millis() as u64;
+            s.pre_runs = s.pre_runs.saturating_add(1);
+            let ms = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX);
+            s.ms_total = s.ms_total.saturating_add(ms);
             if kept.is_some() {
-                s.kept += 1;
+                s.kept = s.kept.saturating_add(1);
             }
         });
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_background_or_non_string_command_is_not_read() {
-        let fg = json!({"rawInput": {"command": "cargo check"}});
-        let bg = json!({"rawInput": {"command": "cargo check", "run_in_background": true}});
-        let arr = json!({"rawInput": {"command": ["bash", "-lc", "cargo check"]}});
-        assert_eq!(bash_command(&fg).as_deref(), Some("cargo check"));
-        assert_eq!(bash_command(&bg), None);
-        assert_eq!(bash_command(&arr), None);
-    }
-}
+#[path = "speculative_tests.rs"]
+mod tests;

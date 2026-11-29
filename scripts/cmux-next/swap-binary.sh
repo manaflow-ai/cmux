@@ -83,6 +83,43 @@ fetch_commit() { # REPO SHA: SHA in REPO, fetched when missing
     || git -C "$1" fetch -q --no-tags --no-recurse-submodules "${CMUX_SWAP_BINARY_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}" "$2"
 }
 
+# fetch_local SRC REPO SHA: SHA from the local checkout REPO into SRC, for a commit only REPO has (ui-proof-look.sh's
+# commit-tree of the head onto the nightly's commit). A fleet step checkout is shallow and blobless, and its
+# upload-pack never lazy-fetches, so a plain fetch dies on the first blob it never read ("could not fetch ... from
+# promisor remote"): SHA's parents come from GitHub first, then whatever SHA's tree still lacks in REPO is fetched there
+# in one fetch per tree level, and REPO sends only the rest.
+fill_blobs() { # REPO URL: the object ids on stdin into REPO, in one fetch (git's own lazy-fetch command)
+  local ids; ids="$(cat)"
+  [[ -n "$ids" ]] || return 0
+  printf '%s\n' "$ids" | git -C "$1" -c fetch.negotiationAlgorithm=noop fetch -q --no-tags --no-write-fetch-head \
+    --no-recurse-submodules --filter=blob:none --stdin "$2"
+}
+
+fetch_local() {
+  local src="$1" repo="$2" sha="$3" url="${CMUX_SWAP_BINARY_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}" p missing
+  local tips=() parents=() # the parents SRC holds, offered as haves: a sha fetched to FETCH_HEAD is no ref, so not one by itself
+  for p in $(git -C "$repo" rev-list --no-walk --parents "$sha" 2>/dev/null | cut -s -d' ' -f2-); do
+    parents+=("$p")
+    fetch_commit "$src" "$p" && tips+=("--negotiation-tip=$p")
+  done
+  # Partial: extensions.partialclone (the step checkout), or only remote.NAME.promisor (git 2.5x's own clones).
+  if [[ -n "$(git -C "$repo" config --get-regexp '^(extensions\.partialclone|remote\..*\.promisor)$' 2>/dev/null)" ]]; then
+    for _ in $(seq 1 64); do # a missing tree hides its entries until fetched: one round per level
+      missing="$( { GIT_NO_LAZY_FETCH=1 git -C "$repo" rev-list --objects --no-walk --missing=print "$sha" 2>/dev/null
+        ((${#parents[@]})) && GIT_NO_LAZY_FETCH=1 git -C "$repo" rev-list --objects --no-walk --missing=print \
+          --filter=blob:none ${parents[@]+"${parents[@]}"} 2>/dev/null; } | sed -n 's/^?//p' | sort -u)"
+      [[ -n "$missing" ]] || break
+      fill_blobs "$repo" "$url" <<<"$missing" || return 1
+    done
+    # A thin pack deltas each changed file against the parent's version at that path, which pack-objects reads
+    # (never lazily, under upload-pack): those parent-side blobs too, the head's own changes, in one fetch.
+    for p in ${parents[@]+"${parents[@]}"}; do
+      GIT_NO_LAZY_FETCH=1 git -C "$repo" diff-tree -r --no-renames "$p" "$sha" 2>/dev/null | awk '$3 !~ /^0+$/ {print $3}'
+    done | sort -u | fill_blobs "$repo" "$url" || return 1
+  fi
+  git -C "$src" fetch -q --no-tags --no-recurse-submodules --update-shallow ${tips[@]+"${tips[@]}"} "$repo" "$sha"
+}
+
 cmd_check() {
   local from="${1:?FROM_SHA}" ref="${2:?REF}" repo
   shift 2
@@ -214,7 +251,7 @@ cmd_build() {
     # A shallow step checkout may refuse a local clone: then an empty repository that fetches REF from GitHub.
     rm -rf "$src"; git clone -q --no-checkout "$repo" "$src" 2>/dev/null || { rm -rf "$src"; git init -q "$src"; }
   fi
-  fetch_commit "$src" "$ref" || git -C "$src" fetch -q --no-tags --no-recurse-submodules "$repo" "$ref" || die "cannot fetch $ref"
+  fetch_commit "$src" "$ref" || fetch_local "$src" "$repo" "$ref" || die "cannot fetch $ref"
   ref="$(git -C "$src" rev-parse "$ref^{commit}")"
   git -C "$src" -c advice.detachedHead=false checkout -q --force --detach "$ref"
   git -C "$src" clean -qfdx
@@ -237,6 +274,7 @@ cmd_build() {
     [[ -f "$src/scripts/live-code/lib/two-pass.sh" ]] || die "$ref has no scripts/live-code/lib/two-pass.sh (no live code build)"
     # shellcheck disable=SC1091
     source "$src/scripts/live-code/lib/two-pass.sh"
+    declare -F live_code_pin_static_link >/dev/null && live_code_pin_static_link "$src/Packages/macOS/CmuxNext/Package.swift"
     defines="${defines:+$defines }$(live_code_swift_flags | paste -sd ' ' -)"
     dead_strip=NO
   fi
@@ -457,6 +495,7 @@ case "$cmd" in
   diff) cmd_diff "$@" ;;
   make) cmd_make "$@" ;;
   check-paths) check_paths ;;  # for tests: the paths on stdin a swap cannot carry
+  fetch-local) fetch_local "$@" ;; # for tests: fetch_local SRC REPO SHA
   wrapper) wrapper "$@" ;;     # for tests: the wrapper package of a checkout (wrapper SRC DIR)
   *) usage 1 ;;
 esac

@@ -25,6 +25,7 @@ import itertools
 import json
 import os
 import plistlib
+import re
 import socket
 import sys
 import time
@@ -113,8 +114,44 @@ def members(doc: dict, parent: str | None) -> list[str]:
 # ---------------------------------------------------------------- AX
 
 
+# The raw cua-driver replies behind the last empty read, so a red can say whether the driver erred or the
+# tree came back in a shape the walk does not know (cmuxs/cmux9s 11-28: empty only after the 28-tab burst).
+AX_EMPTY_RAW: list = []
+
+
+# CuaDriver stops a get_window_state walk after timeout_ms, 1000 ms unless told, and answers a partial tree
+# (cmuxterm-hq docs/handbook/probe-reads-one-window.md); 8 s is the walk budget the other probes ask for.
+WALK_TIMEOUT_MS = 8000
+# A tree_markdown row: '- [12] AXRadioButton "Mango" (Mango, Leads) [id=... actions=[...]]', the [N] only on rows
+# CuaDriver can click. cmuxs-3 and cmux9s (steps 893be863, c0f77ceb, 11-29) answered only tree_markdown, no element
+# list, so a walk that read only structured elements found none and the run stopped as a rig failure.
+MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)(?: = "([^"]*)")?(?: \(([^)]*)\))?')
+
+
+def markdown_nodes(markdown: str, window_id, snapshot_id=None) -> list:
+    """The rows of a tree_markdown answer: role, the quoted and parenthesised text as label, and the row's [N] as
+    its element_index where CuaDriver gave one, plus "SNAPSHOT:N" as its element_token when the answer named its
+    snapshot: drivers that answer only markdown take element_token and refuse element_index (step 0ad27be5,
+    11-29: "click: unknown argument element_index", so the right-click on Mango never happened)."""
+    found = []
+    for line in markdown.splitlines():
+        match = MARKDOWN_ROW.match(line)
+        if not match:
+            continue
+        words = re.findall(r'"([^"]*)"', match.group(3)) + [match.group(4) or "", match.group(5) or ""]
+        node = {"role": match.group(2), "label": " ".join(dict.fromkeys(w.strip() for w in words if w.strip())),
+                "_window": window_id, "_markdown": True}
+        if match.group(1) is not None:
+            node["element_index"] = int(match.group(1))
+            if snapshot_id:
+                node["element_token"] = f"{snapshot_id}:{match.group(1)}"
+        found.append(node)
+    return found
+
+
 def ax_elements(pid: int) -> list:
     found: list = []
+    raw: list = []
 
     def visit(node, window_id):
         if isinstance(node, dict):
@@ -126,11 +163,28 @@ def ax_elements(pid: int) -> list:
             for value in node:
                 visit(value, window_id)
 
-    for window in lkr.cua("list_windows", {"pid": pid}).get("windows") or []:
+    windows = lkr.cua("list_windows", {"pid": pid})
+    raw.append({"list_windows": str(windows)[:1500]})
+    for window in windows.get("windows") or []:
         if isinstance(window, dict) and window.get("window_id") is not None:
             state = lkr.cua("get_window_state", {"pid": pid, "window_id": window["window_id"],
-                                                 "include_screenshot": False, "max_depth": 80, "max_elements": 8000})
-            visit(state, window["window_id"])
+                                                 "include_screenshot": False, "include_accessibility_tree": True,
+                                                 "timeout_ms": WALK_TIMEOUT_MS, "max_depth": 80,
+                                                 "max_elements": 8000}, timeout=60)
+            if isinstance(state, dict) and isinstance(state.get("structuredContent"), dict):
+                state = state["structuredContent"]
+            raw.append({"window_id": window["window_id"], "keys": sorted(state) if isinstance(state, dict) else
+                        type(state).__name__, "head": str(state)[:1500]})
+            before = len(found)
+            visit({k: v for k, v in state.items() if k != "tree_markdown"} if isinstance(state, dict) else state,
+                  window["window_id"])
+            markdown = state.get("tree_markdown") if isinstance(state, dict) else None
+            if isinstance(markdown, str):
+                seen = {(str(e.get("role")), e.get("element_index")) for e in found[before:]}
+                found += [n for n in markdown_nodes(markdown, window["window_id"], snapshot_of(state))
+                          if "element_index" not in n or (n["role"], n["element_index"]) not in seen]
+    if not found:
+        AX_EMPTY_RAW[:] = raw
     return found
 
 
@@ -146,15 +200,100 @@ def labels(element: dict) -> str:
                                                          "identifier")).lower()
 
 
+ACCEPTED_ARGS = re.compile(r"accepted: ([\w, ]+)")
+
+
+def refused(reply) -> str | None:
+    """The driver's refusal text, whether it came as {"error": ...} or {"status": "refused", "refusal": {...}}."""
+    if not isinstance(reply, dict):
+        return None
+    if reply.get("status") == "refused":
+        return str((reply.get("refusal") or {}).get("message") or reply.get("refusal") or "refused")
+    return str(reply["error"]) if reply.get("error") else None
+
+
+def fresh_row(pid: int, element: dict) -> dict:
+    """ELEMENT as the window's newest snapshot names it. A snapshot token lasts only until the next walk of that
+    pid: ax_elements walks every window, so a row read from one window held a token the driver had already
+    dropped (cmux-austin-mini-1, step 7772838f, 11-29: "call get_window_state again to refresh; pid ... has no
+    current snapshot", so Mango was never right-clicked). The window is read again just before the click and the
+    row matched by role and label in that same answer."""
+    state = lkr.cua("get_window_state", {"pid": pid, "window_id": element["_window"], "include_screenshot": False,
+                                         "include_accessibility_tree": True, "timeout_ms": WALK_TIMEOUT_MS,
+                                         "max_depth": 80, "max_elements": 8000}, timeout=60)
+    if isinstance(state, dict) and isinstance(state.get("structuredContent"), dict):
+        state = dict(state["structuredContent"], **{k: v for k, v in state.items() if k != "structuredContent"})
+    markdown = state.get("tree_markdown") if isinstance(state, dict) else None
+    if not isinstance(markdown, str):
+        return element
+    rows = markdown_nodes(markdown, element["_window"], snapshot_of(state))
+    same = [r for r in rows if "element_index" in r and r["role"] == element.get("role")
+            and r["label"] == element.get("label")]
+    if not same:
+        return element
+    best = min(same, key=lambda r: abs(r["element_index"] - int(element.get("element_index") or 0)))
+    return dict(element, **{k: best[k] for k in ("element_index", "element_token") if k in best})
+
+
+SNAPSHOT_ID = re.compile(r'snapshot[_ ]id\W{0,3}([\w.-]+)')
+
+
+def snapshot_of(state) -> str | None:
+    """A get_window_state answer's snapshot id: a snapshot_id key at any depth, or "snapshot_id: X" in its text
+    (the same read scripts/ci/startup_paths.py makes)."""
+    stack = [state]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if node.get("snapshot_id"):
+                return str(node["snapshot_id"])
+            stack += list(node.values())
+        elif isinstance(node, list):
+            stack += node
+    stack = [state]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            stack += list(node.values())
+        elif isinstance(node, list):
+            stack += node
+        elif isinstance(node, str) and "snapshot" in node:
+            m = SNAPSHOT_ID.search(node)
+            if m:
+                return m.group(1)
+    return None
+
+
 def press(pid: int, element: dict, button: str = "left") -> dict:
-    if "element_token" in element or "element_index" in element:
-        token = ({"element_token": element["element_token"]} if "element_token" in element
-                 else {"element_index": element["element_index"]})
+    """Click ELEMENT by its token, then its index, then the index as a token; a refusal names the arguments the
+    driver accepts, so a key it does not take is skipped. Falls back to the frame's middle (desktop scope)."""
+    if element.get("_markdown") and element.get("_window") is not None:
+        element = fresh_row(pid, element)
+    candidates = []
+    if "element_token" in element:
+        candidates.append({"element_token": element["element_token"]})
+    if "element_index" in element:
+        candidates += [{"element_index": element["element_index"]}, {"element_token": str(element["element_index"])}]
+    accepted, tried = None, []
+    for token in candidates:
+        if accepted is not None and not set(token) <= accepted:
+            continue
         args = {"pid": pid, "window_id": element["_window"], **token}
         if button != "left":
             args["button"] = button
-        return lkr.cua("click", args)
-    f = element.get("frame") or {}
+        reply = lkr.cua("click", args)
+        why = refused(reply)
+        if not why:
+            return reply
+        tried.append(f"{next(iter(token))}: {why[:200]}")
+        listed = ACCEPTED_ARGS.search(why)
+        if listed:
+            accepted = {k.strip() for k in listed.group(1).split(",") if k.strip()}
+    f = frame_of(element)
+    if not f:
+        if candidates:
+            return {"error": "refused: " + " | ".join(tried)[:700], "role": element.get("role")}
+        return {"error": "not clickable: no index, token or frame", "role": element.get("role")}
     return lkr.cua("click", {"x": f["x"] + f["w"] / 2, "y": f["y"] + f["h"] / 2, "scope": "desktop",
                              **({"button": button} if button != "left" else {})})
 
@@ -190,6 +329,17 @@ def is_unpin_control(element: dict) -> bool:
 
 def unpin_controls(pid: int) -> list:
     return [e for e in ax_elements(pid) if is_unpin_control(e)]
+
+
+def mango_row(pid: int) -> dict | None:
+    """The Mango sidebar row: the largest framed element naming Mango, else (a markdown-only tree) the first
+    clickable row naming it that is not the window or plain text."""
+    named = [e for e in ax_elements(pid) if "mango" in labels(e)]
+    framed = [e for e in named if frame_of(e)]
+    if framed:
+        return max(framed, key=lambda e: frame_of(e)["w"] * frame_of(e)["h"])
+    return next((e for e in named if ("element_index" in e or "element_token" in e)
+                 and e.get("role") not in ("AXWindow", "AXStaticText")), None)
 
 
 # ---------------------------------------------------------------- parts
@@ -258,10 +408,24 @@ def pin_part(sock: str, daemon: str, pid: int, out: Path, scale: float) -> dict:
     steps.append({"step": "before", "placement": before, "group_members": before_members,
                   "shots": lkr.shoot(pid, folder, "00-before")})
     mark("pin: before unpin")
-    rows = [e for e in ax_elements(pid) if "mango" in labels(e) and frame_of(e)]
-    row = min(rows, key=lambda e: frame_of(e)["w"] * frame_of(e)["h"] * -1) if rows else None
+    row = mango_row(pid)
     via, reply = None, None
-    if row:
+    if row and not frame_of(row):
+        # A markdown-only tree has no frames, so the pointer cannot rest on the row: its menu's Unpin Workspace,
+        # right-clicked by index, is the path (the hover Unpin is then not read back).
+        steps.append({"step": "hover Mango", "skipped": "row has no frame (markdown tree)",
+                      "row": {k: row.get(k) for k in ("role", "label", "element_index")}})
+        menu = press(pid, row, button="right")
+        time.sleep(1.0)
+        item_ = next((e for e in ax_elements(pid) if "unpin workspace" in labels(e)
+                      and ("element_index" in e or "element_token" in e or frame_of(e))), None)
+        steps.append({"step": "right-click Mango", "reply": menu, "shots": lkr.shoot(pid, folder, "01b-menu"),
+                      "menu_unpin": bool(item_)})
+        if item_:
+            via, reply = "menu Unpin Workspace", press(pid, item_)
+        else:
+            lkr.cua("press_key", {"pid": pid, "key": "escape"})
+    elif row:
         steps.append({"step": "hover Mango", "row": {k: row.get(k) for k in ("role", "label", "title", "frame")},
                       "move": hover(row, 1.0)})
         time.sleep(1.0)
@@ -285,9 +449,12 @@ def pin_part(sock: str, daemon: str, pid: int, out: Path, scale: float) -> dict:
             else:
                 lkr.cua("press_key", {"pid": pid, "key": "escape"})
     else:
-        steps.append({"step": "find Mango row", "error": "no AX element named Mango with a frame",
-                      "sample": [{k: e.get(k) for k in ("role", "label", "title", "frame")} for e in
-                                 ax_elements(pid)[:60]]})
+        sample = [{k: e.get(k) for k in ("role", "label", "title", "frame")} for e in ax_elements(pid)[:60]]
+        steps.append({"step": "find Mango row", "error": "no AX element named Mango with a frame or index",
+                      "sample": sample, "raw_if_empty": [] if sample else list(AX_EMPTY_RAW)})
+        if not sample:
+            # Nothing to judge the app by: the driver read no tree, so this is the rig, not a red.
+            steps[-1]["rig"] = True
     steps.append({"step": "unpin", "via": via, "reply": reply})
     mark(f"pin: unpinned via {via}")
     time.sleep(1.5)
@@ -297,9 +464,9 @@ def pin_part(sock: str, daemon: str, pid: int, out: Path, scale: float) -> dict:
     steps.append({"step": "after", "placement": after, "group_members": after_members,
                   "shots": lkr.shoot(pid, folder, "02-after")})
     still_unpin = []
-    if row:
-        rows = [e for e in ax_elements(pid) if "mango" in labels(e) and frame_of(e)]
-        row2 = min(rows, key=lambda e: frame_of(e)["w"] * frame_of(e)["h"] * -1) if rows else row
+    if row and frame_of(row):
+        row2 = mango_row(pid)
+        row2 = row2 if row2 and frame_of(row2) else row
         hover(row2, 1.0)
         time.sleep(1.0)
         still_unpin = [label_of(c) for c in unpin_controls(pid)]
@@ -334,13 +501,18 @@ def main() -> int:
     if not sock:
         receipt["error"] = "the copy's control socket never answered"
     else:
-        time.sleep(4)
+        # A loaded Mac can take longer than a few seconds to give the copy's first window a tree, so read
+        # until one comes back (45 s) instead of once at 4 s; an empty tree after that is the rig, and the
+        # receipt keeps the driver's raw replies so the red says whether it erred or saw no window.
+        if not lkr.wait_for(lambda: ax_elements(pid), 45, step=3):
+            # An empty tree is the rig (cua-driver grant, memory pressure), not the app: say so, exit 3.
+            receipt["error"] = "rig: cua-driver read no accessibility elements from the copy's windows"
+            receipt["raw_if_empty"] = list(AX_EMPTY_RAW)
+            lkr.say("TRB FAIL rig: " + receipt["error"])
+            (out / "result.json").write_text(json.dumps(receipt, indent=2))
+            return 3
         scale = float(lkr.cua("get_screen_size", {}).get("scale_factor") or 2.0)
         receipt["scale"] = scale
-        try:
-            receipt["parts"].append(tabs_part(sock, pid, out, args.tabs))
-        except Exception as error:
-            receipt["parts"].append({"part": "tabs", "ok": False, "error": f"{type(error).__name__}: {error}"})
         cli = (app / hot.BIN / "cmux").resolve()
         daemon = lkr.wait_for(lambda: hot.find_socket(app, cli), 120, step=1)
         receipt["daemon_socket"] = daemon
@@ -350,10 +522,23 @@ def main() -> int:
             receipt["parts"].append(pin_part(sock, daemon, pid, out, scale))
         except Exception as error:
             receipt["parts"].append({"part": "pin", "ok": False, "error": f"{type(error).__name__}: {error}"})
+        # Tabs after pin: once 28 tabs are open the driver's tree read came back empty (11-28), and the
+        # pin step needs that tree to hover the Mango row.
+        try:
+            receipt["parts"].append(tabs_part(sock, pid, out, args.tabs))
+        except Exception as error:
+            receipt["parts"].append({"part": "tabs", "ok": False, "error": f"{type(error).__name__}: {error}"})
     receipt["ok"] = len(receipt["parts"]) == 2 and all(p.get("ok") for p in receipt["parts"])
+    rig = [p["part"] for p in receipt["parts"] if any(st.get("rig") for st in p.get("steps") or [])]
+    reds = [p["part"] for p in receipt["parts"] if not p.get("ok") and p["part"] not in rig]
     (out / "result.json").write_text(json.dumps(receipt, indent=2))
     lkr.say("TAB_READBACK " + json.dumps(receipt)[:8000])
-    return 0 if receipt["ok"] else 1
+    if receipt["ok"]:
+        return 0
+    if rig and not reds:
+        lkr.say("TRB FAIL rig: cua-driver read no accessibility tree mid-run in " + ", ".join(rig))
+        return 3
+    return 1
 
 
 if __name__ == "__main__":
