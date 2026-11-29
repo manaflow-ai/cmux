@@ -197,6 +197,7 @@ pub mod harness_limits;
 pub(crate) mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
+pub mod heap_return;
 pub mod heap_sample;
 pub mod heavy_precheck;
 pub(crate) mod home_fs;
@@ -241,6 +242,8 @@ pub mod link_v2;
 pub(crate) mod linux_sandbox;
 pub mod list_bytes;
 pub mod listener_record;
+/// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
+pub mod listening_ports;
 pub mod live_models;
 pub mod local_stream;
 pub mod log_keep;
