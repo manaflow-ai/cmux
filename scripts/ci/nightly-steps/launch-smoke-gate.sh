@@ -169,7 +169,7 @@ if silent:
     case "$soak" in
       0) printf '\nacpmux soak: pass (restarts over chats with history, every chat at once, mixed load).\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}" ;;
       1)
-        echo "::error title=nightly-next acpmux soak::the bundled acpmux stopped answering under the soak (a hung call or a runtime stall; $dir/acpmux-soak/report.json); this build is not published"
+        echo "::error title=nightly-next acpmux soak::the bundled acpmux stopped answering under the soak (a hung call, a runtime stall, or no start again over its chats; $dir/acpmux-soak/report.json); this build is not published"
         printf '\nacpmux soak: **stall**. See acpmux-soak/report.json and the stack files beside it.\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
         exit 1 ;;
       *)

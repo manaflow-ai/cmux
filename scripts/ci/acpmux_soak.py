@@ -156,7 +156,7 @@ class Soak:
                 procs[int(parts[0])] = (int(parts[1]), parts[2])
         mine = {pid for pid, (_, cmd) in procs.items() if str(self.root) in cmd}
         mine |= {procs[pid][0] for pid in list(mine) if "__agent-host" in procs.get(procs[pid][0], (0, ""))[1]}
-        if daemon in procs and "daemon run" in procs[daemon][1]:
+        if daemon in procs and "daemon run" in procs[daemon][1] and self.bin in procs[daemon][1]:
             mine.add(daemon)
         mine.discard(os.getpid())
         for pid in sorted(mine):
@@ -234,6 +234,11 @@ def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seco
                 return 3
             s.cli("daemon", "stop", seconds=90)
             if not s.start():
+                if s.late():
+                    # Its status retries were cut by the budget, not answered "down": no verdict.
+                    report.update(verdict="cannot-run",
+                                  reason=f"the {budget:.0f} s budget ran out restarting at round {r}")
+                    return 3
                 report.update(restart_failed=r)
                 break
             calls: list[tuple[str, ...]] = [("pending",), ("ls", "--all")]

@@ -35,6 +35,9 @@ if mode == "wedged" and args[:2] == ["daemon", "start"] and not os.path.exists(o
     open(os.path.join(home, "daemon.pid"), "w").write(str(daemon.pid))
 if mode == "wedged" and args[:3] == ["daemon", "stop", "--end-agents"]:
     print("the daemon did not stop", file=sys.stderr); sys.exit(1)
+if mode == "slowrestart" and args[:2] in (["daemon", "start"], ["daemon", "status"]) \
+        and os.path.exists(os.path.join(home, "restarted")):
+    time.sleep(1.5); sys.exit(1)
 if args[:2] in (["daemon", "start"], ["daemon", "status"]):
     sys.exit(1 if mode == "down" else 0)
 if args[:2] == ["daemon", "stop"]:
@@ -51,7 +54,7 @@ sys.exit(0)
 
 
 class AcpmuxSoakTests(unittest.TestCase):
-    def soak(self, mode: str, script: str = STUB) -> tuple[int, dict, Path]:
+    def soak(self, mode: str, script: str = STUB, budget: float = 600) -> tuple[int, dict, Path]:
         tmp = Path(tempfile.mkdtemp())
         stub = tmp / "acpmux"
         stub.write_text(script)
@@ -59,7 +62,7 @@ class AcpmuxSoakTests(unittest.TestCase):
         env = dict(os.environ, STUB_MODE=mode, CMUX_SOCKET_PATH="/nowhere", ACPMUX_HOME="/nowhere")
         out = tmp / "out"
         done = subprocess.run([sys.executable, "-I", str(SOAK), "--acpmux", str(stub), "--out", str(out),
-                               "--chats", "2", "--rounds", "1", "--load", "0", "--call-seconds", "2"],
+                               "--chats", "2", "--rounds", "1", "--load", "0", "--call-seconds", "2", "--budget", str(budget)],
                               env=env, capture_output=True, text=True, timeout=120)
         report = json.loads((out / "report.json").read_text()) if (out / "report.json").exists() else {}
         return done.returncode, report, out
@@ -99,6 +102,11 @@ class AcpmuxSoakTests(unittest.TestCase):
     def test_a_failure_of_the_soak_itself_could_not_run_and_never_holds_a_build(self) -> None:
         status, _, _ = self.soak("noexec")
         self.assertEqual(status, 3)
+
+    def test_a_budget_that_runs_out_while_restarting_could_not_run_and_never_holds_a_build(self) -> None:
+        status, report, _ = self.soak("slowrestart", budget=4)
+        self.assertEqual(status, 3, report)
+        self.assertIn("budget ran out restarting", report["reason"])
 
     def test_a_daemon_that_never_starts_could_not_run(self) -> None:
         status, report, _ = self.soak("down")
