@@ -6,6 +6,7 @@ import CmuxNextCompat
 import Foundation
 import Observation
 import Testing
+import CmuxNextWakeups
 @testable import CmuxNextApp
 
 /// Relaunch after Restart to Update: the first frame's tab strip read every chat tab as its workspace ("rj-chats")
