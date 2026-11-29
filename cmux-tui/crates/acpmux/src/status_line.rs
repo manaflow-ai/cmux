@@ -97,28 +97,14 @@ fn clean(line: &str) -> String {
 #[cfg(unix)]
 pub async fn run(command: &str, cwd: &Path, input: &Value) -> Result<String, String> {
     let (command, cwd) = (command.to_owned(), cwd.to_owned());
-    let mut body = serde_json::to_vec(input).unwrap_or_default();
-    if body.len() > MAX_INPUT {
-        // Written before the first read, it must fit the pipe: drop the bulky part.
-        let mut slim = input.clone();
-        if let Some(map) = slim.as_object_mut() {
-            map.remove("usage");
-        }
-        body = serde_json::to_vec(&slim).unwrap_or_default();
-        body.truncate(MAX_INPUT);
-    }
-    tokio::task::spawn_blocking(move || run_blocking(&command, &cwd, &body))
+    let body = serde_json::to_vec(input).unwrap_or_default();
+    tokio::task::spawn_blocking(move || run_blocking(&command, &cwd, body))
         .await
         .map_err(|e| format!("the status line command did not run: {e}"))?
 }
 
-/// The most of the session JSON written to the command's stdin: under a pipe's buffer, so the
-/// write never waits on a command that does not read it.
 #[cfg(unix)]
-const MAX_INPUT: usize = 32 * 1024;
-
-#[cfg(unix)]
-fn run_blocking(command: &str, cwd: &Path, body: &[u8]) -> Result<String, String> {
+fn run_blocking(command: &str, cwd: &Path, body: Vec<u8>) -> Result<String, String> {
     use std::io::{Read as _, Write as _};
     use std::os::fd::AsRawFd as _;
     let started = std::time::Instant::now();
@@ -136,8 +122,12 @@ fn run_blocking(command: &str, cwd: &Path, body: &[u8]) -> Result<String, String
     let mut child =
         cmd.spawn().map_err(|e| format!("could not start the status line command: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        // A command that exits without reading closes the pipe: that is no failure.
-        let _ = stdin.write_all(body);
+        // On a thread of its own, so a command that never reads a body bigger than the pipe's
+        // buffer cannot hold the read below past TIMEOUT: ending the group closes the pipe and the
+        // write returns. A command that exits without reading is no failure.
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&body);
+        });
     }
     let mut stdout = child.stdout.take().ok_or("the status line command has no stdout")?;
     let mut out = Vec::new();
@@ -236,6 +226,16 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(line, "seen /");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_big_body_to_a_command_that_never_reads_it_still_answers() {
+        let input = json!({"usage": "x".repeat(256 * 1024)});
+        let started = std::time::Instant::now();
+        let line = run("echo ok; sleep 30", Path::new("/"), &input).await.unwrap();
+        assert_eq!(line, "ok");
+        assert!(started.elapsed() < TIMEOUT, "the unread stdin does not hold the answer");
     }
 
     #[cfg(unix)]
