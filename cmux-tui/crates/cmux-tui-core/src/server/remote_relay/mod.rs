@@ -128,7 +128,7 @@ impl Mux {
     /// at all. An unregistered id fails closed: it is never trusted as
     /// local (a frame racing its connection's disconnect, a stray id).
     pub(super) fn is_remote_client(&self, client: u64) -> bool {
-        match self.control_clients.transport_of(client) {
+        match self.control_clients().transport_of(client) {
             // A poisoned peers lock cannot say the client has no peer
             // record: remote (fail closed).
             Some(ClientTransport::Unix | ClientTransport::WebSocket) => {
@@ -224,7 +224,7 @@ impl Mux {
     pub(super) fn cloud_mobile_client(&self, client: u64) -> bool {
         if !self.is_remote_client(client)
             || !self.cloud_token_client(client)
-            || !self.control_clients.supports_capability(
+            || !self.control_clients().supports_capability(
                 client,
                 crate::server::agent_session_attach::CLOUD_MOBILE_CHAT_CAPABILITY,
             )
@@ -268,7 +268,7 @@ impl Mux {
         if let Some(peer) = self.remote_relay().peer_checked(client).ok()? {
             return Some(Principal::Remote(peer));
         }
-        if !self.control_clients.is_owner_client(client) {
+        if !self.control_clients().is_owner_client(client) {
             return None;
         }
         // A poisoned bindings lock gives no principal, never `user_local`.
@@ -422,7 +422,7 @@ pub(super) fn handle_connection_message(
     writer: &MessageWriter,
     scheduler: &Arc<super::ConnectionSurfaceScheduler>,
 ) -> bool {
-    let transport = mux.control_clients.transport_of(client).unwrap_or(ClientTransport::Remote);
+    let transport = mux.control_clients().transport_of(client).unwrap_or(ClientTransport::Remote);
     super::handle_connection_frame(mux, client, transport, message, writer, scheduler)
 }
 
@@ -433,14 +433,15 @@ impl Mux {
     /// local trust only as a registered client (an unregistered id fails
     /// closed).
     pub(super) fn local_test_client(&self, client: u64) -> u64 {
-        if self.control_clients.transport_of(client).is_none() {
+        if self.control_clients().transport_of(client).is_none() {
             let sink = super::QueuedSink {
                 outbound: Arc::new(super::BoundedOutbound::default()),
                 control: None,
             };
-            let id = self.control_clients.register(ClientTransport::Unix, MessageWriter::new(sink));
+            let id =
+                self.control_clients().register(ClientTransport::Unix, MessageWriter::new(sink));
             let mut state =
-                self.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
+                self.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(record) = state.clients.remove(&id) {
                 state.clients.entry(client).or_insert(record);
             }
@@ -485,7 +486,7 @@ fn set_client_info(
     if capabilities.iter().flatten().any(|c| !gate::REMOTE_CAPABILITIES.contains(&c.as_str())) {
         return Err(denied());
     }
-    mux.control_clients.set_info(client, name, None, capabilities)?;
+    mux.control_clients().set_info(client, name, None, capabilities)?;
     Ok(json!({}))
 }
 

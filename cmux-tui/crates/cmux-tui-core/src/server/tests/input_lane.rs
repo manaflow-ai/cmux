@@ -41,11 +41,11 @@ fn old_path_mux() -> Arc<Mux> {
 fn attached_terminal(mux: &Arc<Mux>) -> (Arc<crate::Surface>, u64, MessageWriter) {
     let surface = mux.new_workspace(Some("typing".into()), Some((80, 24))).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&json!({"event": "test"})).unwrap();
     let stream_id = stream.id;
-    mux.control_clients.attach_surface(client, surface.id, stream).unwrap();
-    mux.control_clients.commit_surface(client, surface.id, stream_id, None).unwrap();
+    mux.control_clients().attach_surface(client, surface.id, stream).unwrap();
+    mux.control_clients().commit_surface(client, surface.id, stream_id, None).unwrap();
     (surface, client, writer)
 }
 
@@ -428,13 +428,13 @@ fn an_unattached_senders_connection_keeps_the_default_qos() {
 /// observing a terminal or a mirror attaches.
 fn read_only_viewer(mux: &Arc<Mux>, surface: SurfaceId) -> (u64, MessageWriter) {
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&json!({"event": "test"})).unwrap();
     let stream_id = stream.id;
     let lease =
-        mux.control_clients.attach_surface_with_required_lease(client, surface, stream).unwrap();
-    mux.control_clients.mark_view_lease_read_only(client, surface, &lease).unwrap();
-    mux.control_clients.commit_surface(client, surface, stream_id, None).unwrap();
+        mux.control_clients().attach_surface_with_required_lease(client, surface, stream).unwrap();
+    mux.control_clients().mark_view_lease_read_only(client, surface, &lease).unwrap();
+    mux.control_clients().commit_surface(client, surface, stream_id, None).unwrap();
     (client, writer)
 }
 

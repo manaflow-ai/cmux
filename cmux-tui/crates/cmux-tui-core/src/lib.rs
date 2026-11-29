@@ -45,6 +45,7 @@ pub mod remote_host;
 pub use cmux_tui_cloud_conversations as cloud_conversations;
 pub mod chief_brains;
 mod chief_registry;
+mod clients_port;
 mod command_context;
 mod conversation_drafts;
 mod conversation_inbox_once;

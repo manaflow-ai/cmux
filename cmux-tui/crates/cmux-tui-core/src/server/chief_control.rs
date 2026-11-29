@@ -290,7 +290,7 @@ fn disabled_unless_answered(
 
 /// The owner rule of `chief-inspect`, as an `origin.forbidden` refusal.
 pub(super) fn require_owner(mux: &Mux, client: u64) -> Result<(), ResourceError> {
-    let unix = matches!(mux.control_clients.transport_of(client), Some(ClientTransport::Unix));
+    let unix = matches!(mux.control_clients().transport_of(client), Some(ClientTransport::Unix));
     let principal = mux.conversation_principal(client);
     if unix && !mux.is_remote_client(client) && principal == LOCAL_USER {
         return Ok(());

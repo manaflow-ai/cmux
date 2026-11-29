@@ -247,7 +247,7 @@ pub(super) fn error_code(error: &anyhow::Error) -> Option<String> {
 /// The frontend user path: client kind `frontend` on a connection that
 /// derives origin `user` (the verified cmux app; never a page relay).
 fn require_frontend_user(mux: &Mux, client: u64) -> anyhow::Result<()> {
-    let state = mux.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
     let allowed = state.clients.get(&client).is_some_and(|record| {
         record.kind.as_deref() == Some("frontend") && record.origin.derive() == RequestOrigin::User
     });
@@ -263,7 +263,7 @@ pub(super) fn handle(
     writer: &MessageWriter,
 ) -> anyhow::Result<Value> {
     require_frontend_user(mux, client)?;
-    let reads = &mux.control_clients.clipboard_reads;
+    let reads = &mux.control_clients().clipboard_reads;
     match cmd {
         Command::TerminalClipboardSubscribe { terminal_ids } => {
             reads.subscribe(client, terminal_ids, writer.clone())?;
