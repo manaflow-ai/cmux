@@ -126,7 +126,7 @@ public nonisolated struct GlassMenuMaterial {
 
     /// ``menuCornerRadius`` for a surface radius of `surface`.
     public static func menuCornerRadius(surface: CGFloat) -> CGFloat {
-        DesignCore().call("menu.menuCornerRadius", CornerRequest(surface: Double(surface)), or: surface)
+        DesignCore.value("menu.menuCornerRadius", CornerRequest(surface: Double(surface)), else: surface)
     }
 
     private nonisolated struct CornerRequest: Encodable { let surface: Double }

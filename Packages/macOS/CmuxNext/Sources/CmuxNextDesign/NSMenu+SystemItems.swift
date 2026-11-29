@@ -24,9 +24,9 @@ extension NSMenu {
     public var allowsSystemItems: Bool {
         var writingTools: Bool?
         if #available(macOS 15.2, *) { writingTools = automaticallyInsertsWritingToolsItems }
-        return DesignCore().call("menu.allowsSystemItems",
-                                 SystemItemsRequest(contextMenuPlugIns: allowsContextMenuPlugIns, writingTools: writingTools),
-                                 or: true)
+        return DesignCore.value("menu.allowsSystemItems",
+                                SystemItemsRequest(contextMenuPlugIns: allowsContextMenuPlugIns, writingTools: writingTools),
+                                else: true)
     }
 
     /// `menu` with ``withoutSystemItems()``: what every view's `menu(for:)` returns, so a right-click menu

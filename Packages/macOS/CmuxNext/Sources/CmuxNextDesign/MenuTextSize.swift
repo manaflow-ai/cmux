@@ -39,7 +39,7 @@ public final class MenuTextSize {
     /// The menu font's point size at `scale` over the system's `base`: half points, as chrome text rounds
     /// (cmux-design-core `menu.textSize`).
     public static func size(base: CGFloat, scale: CGFloat) -> CGFloat {
-        DesignCore().call("menu.textSize", SizeRequest(base: Double(base), scale: Double(scale)), or: base)
+        DesignCore.value("menu.textSize", SizeRequest(base: Double(base), scale: Double(scale)), else: base)
     }
 
     private func size(_ menu: NSMenu) {
@@ -47,7 +47,7 @@ public final class MenuTextSize {
         let request = ActionRequest(base: Double(base), scale: Double(scale()), current: menu.font.map { Double($0.pointSize) },
                                     inMenuBar: mainMenu().map { Self.root(of: menu) === $0 } ?? false,
                                     wasSized: sized.contains(menu))
-        let action = DesignCore().call("menu.textSizeAction", request, or: Action(action: "keep", pointSize: nil))
+        let action = DesignCore.value("menu.textSizeAction", request, else: Action(action: "keep", pointSize: nil))
         guard let points = action.pointSize else { return }
         switch action.action {
         case "set":

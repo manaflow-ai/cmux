@@ -110,7 +110,7 @@ public nonisolated struct MenuLook: Equatable, Sendable {
     /// (`currentColor`), never a literal, except a fill the file names. The rule is cmux-design-core's
     /// `menu.webVariables`.
     public var webVariables: [String: String] {
-        DesignCore().call("menu.webVariables", LookRequest(look: self), or: [:])
+        DesignCore.value("menu.webVariables", LookRequest(look: self), else: [:])
     }
 
     /// `{look}`: the request of the `menu.*` ops that read a look.
