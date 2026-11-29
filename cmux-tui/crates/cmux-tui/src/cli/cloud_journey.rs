@@ -765,7 +765,7 @@ async fn journey(global: &GlobalArgs, args: &Args) -> Result<i32, String> {
         return Ok(finish(&j, json_out));
     };
     let machine_id = machine.id.clone();
-    j.pass("create machine", t0, &format!("{machine_id} status {}", machine.status.as_str()));
+    j.pass("create machine", t0, &created_detail(&machine));
 
     // A failed step is recorded; the machine is deleted either way.
     let _ = chat_steps(
@@ -1244,6 +1244,13 @@ fn finish(j: &Journey, json_out: bool) -> i32 {
     i32::from(failed)
 }
 
+/// The create step's detail: the machine, its status and, when the server names it, the backend serving it.
+fn created_detail(machine: &cmux_cloud_wire::CloudMachine) -> String {
+    let provider = machine.provider.clone().flatten().map(|p| format!(" provider {p}")).unwrap_or_default();
+    format!("{} status {}{provider}", machine.id, machine.status.as_str())
+}
+
 #[cfg(test)]
 #[path = "cloud_journey_tests.rs"]
 mod tests;
+

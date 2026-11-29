@@ -240,3 +240,11 @@ fn sweep_picks_stale_idle_journey_machines_only() {
         .collect();
     assert_eq!(sweep::stale(&many, now).len(), sweep::MAX_PER_RUN);
 }
+
+#[test]
+fn the_create_step_names_the_backend_when_the_server_does() {
+    let mut m = machine("vm_a", "a", "provisioning", None);
+    assert_eq!(created_detail(&m), "vm_a status provisioning");
+    m.provider = Some(Some("own-host".into()));
+    assert_eq!(created_detail(&m), "vm_a status provisioning provider own-host");
+}
