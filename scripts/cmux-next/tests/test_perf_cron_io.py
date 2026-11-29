@@ -384,11 +384,16 @@ class _LimitHandler(http.server.BaseHTTPRequestHandler):
     spent = set()
     dead = set()
     seen = []
+    flaky = 0  # answer this many requests with 502 first
 
     def do_GET(self):
         auth = self.headers.get("Authorization", "")
         _LimitHandler.seen.append(auth)
-        if auth.removeprefix("Bearer ") in _LimitHandler.spent:
+        if _LimitHandler.flaky > 0:
+            _LimitHandler.flaky -= 1
+            body = b'{"message": "Server Error"}'
+            self.send_response(502)
+        elif auth.removeprefix("Bearer ") in _LimitHandler.spent:
             body = b'{"message": "API rate limit exceeded for installation"}'
             self.send_response(403)
             self.send_header("X-RateLimit-Remaining", "0")
@@ -418,7 +423,10 @@ class TokenWalkTests(unittest.TestCase):
     and the cron read no state for hours while the CI pool Apps had their own hours."""
 
     def setUp(self):
-        _LimitHandler.spent, _LimitHandler.dead, _LimitHandler.seen = set(), set(), []
+        _LimitHandler.spent, _LimitHandler.dead, _LimitHandler.seen, _LimitHandler.flaky = set(), set(), [], 0
+        sleeps = mock.patch.object(cron, "GH_RETRY_PAUSES", (0, 0, 0))
+        sleeps.start()
+        self.addCleanup(sleeps.stop)
         cron.SPENT_TOKENS.clear()
         self.addCleanup(cron.SPENT_TOKENS.clear)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _LimitHandler)
@@ -479,6 +487,25 @@ class TokenWalkTests(unittest.TestCase):
             with self.assertRaises(cron.RateLimited) as caught:
                 cron.gh_request("/state")
         self.assertNotIn("each of", str(caught.exception))
+
+    def test_a_github_502_on_a_read_is_read_again(self):
+        # 2026-11-29 run 46267584195: one 502 on a jobs read failed the perf cron plan tick.
+        _LimitHandler.flaky = 2
+        self.assertEqual(cron.gh_request("/state"), {"ok": "Bearer job"})
+        self.assertEqual(_LimitHandler.seen, ["Bearer job"] * 3)
+
+    def test_502_past_every_retry_raises_the_502(self):
+        _LimitHandler.flaky = 10
+        with self.assertRaises(cron.urllib.error.HTTPError) as caught:
+            cron.gh_request("/state")
+        self.assertEqual(caught.exception.code, 502)
+        self.assertEqual(len(_LimitHandler.seen), len(cron.GH_RETRY_PAUSES) + 1)
+
+    def test_a_write_is_not_retried_on_a_502(self):
+        _LimitHandler.flaky = 1
+        with self.assertRaises(cron.urllib.error.HTTPError):
+            cron.gh_request("/state", method="PATCH", body={})
+        self.assertEqual(len(_LimitHandler.seen), 1)
 
     def test_a_write_stays_on_the_job_token(self):
         _LimitHandler.spent = {"job"}
