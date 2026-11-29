@@ -35,6 +35,28 @@ pub(in crate::hub) fn held_reports_full_access(
     reports.of_answer(new)
 }
 
+/// How long a pooled Claude Code's warm call may take before the pool stops waiting for it.
+const WARM_BOUND: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Warm a pooled Claude Code before a chat can take it (`claude_stdio::WARM`): one tiny side
+/// question, so the person's first prompt does not pay for the first API connection and first-call
+/// setup. It is bounded by [`WARM_BOUND`], and a refusal or timeout leaves the agent as it was
+/// (a Claude Code with no `side_question` simply starts unwarmed).
+async fn warm_claude(p: &Pooled) {
+    let started = std::time::Instant::now();
+    match p.child.request_within(crate::claude_stdio::WARM, json!({}), WARM_BOUND).await {
+        Some(Ok(_)) => tracing::debug!(
+            session = %p.session_id,
+            ms = started.elapsed().as_millis() as u64,
+            "pooled claude warmed"
+        ),
+        Some(Err(e)) => {
+            tracing::debug!(session = %p.session_id, "pooled claude warm refused: {}", e.message)
+        }
+        None => tracing::debug!(session = %p.session_id, "pooled claude warm timed out"),
+    }
+}
+
 fn pooled_host_spec(
     session_id: &str,
     draft: &SessionMeta,
@@ -42,6 +64,7 @@ fn pooled_host_spec(
     std_cmd: &std::process::Command,
     env: Vec<(String, String)>,
     translator: Option<agent_host::TranslatorSpec>,
+    codex_prompt_suggestions: bool,
 ) -> agent_host::SpawnSpec {
     let dir = pool_dir();
     let claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
@@ -52,6 +75,7 @@ fn pooled_host_spec(
         env,
         cwd: draft.cwd.clone(),
         codex_bridge: !claude && crate::codex_app_server::is_profile_launch(&profile.argv),
+        codex_prompt_suggestions,
         translator,
         socket: agent_host::socket_path(&dir, session_id),
         hosts_dir: dir,
@@ -157,7 +181,16 @@ impl Hub {
             &profile.argv,
             env.iter().map(|(k, v)| (k.as_str(), v.as_str())),
         );
-        let mut host_spec = pooled_host_spec(&session_id, draft, profile, std_cmd, env, translator);
+        let mut host_spec = pooled_host_spec(
+            &session_id,
+            draft,
+            profile,
+            std_cmd,
+            env,
+            translator,
+            // A person can claim this bridge only under the same setting it was warmed with.
+            spec.key.prompt_suggestions == Some(true),
+        );
         // The agent holder (`agent_host/custody.rs`), as for a session's own host.
         #[cfg(unix)]
         if crate::agent_host::custody::holder_on()
@@ -329,12 +362,16 @@ impl Hub {
             started: latch.clone(),
             claimed_under: None,
             codex_answer: None,
+            ready_at: Duration::ZERO,
         };
         // An off this start began under, or that began while it ran, holds though an unset
         // followed (review 73): an agent that came up in full access then is not kept.
         if latch.off() && p.runs_full_access(&spec.spawn.argv) {
             end_pooled(p).await;
             anyhow::bail!("it came up in full access, which MDM forces off");
+        }
+        if claude && crate::config::spare_warm_enabled() {
+            warm_claude(&p).await;
         }
         Ok(p)
     }
@@ -458,6 +495,25 @@ impl Hub {
     }
 
     /// End entries nobody will take (in the background).
+    /// End entries no chat took (evicted, released, idled out, over the cap, dead): each one
+    /// that ends soon after it became ready is churn for the start breaker (`breaker.rs`).
+    pub(super) fn pool_end_unused(&self, entries: Vec<Pooled>) {
+        if !entries.is_empty() {
+            let now = lock(&self.clock).now();
+            let mut breaker = lock(&self.pool.breaker);
+            for p in &entries {
+                breaker.note_unused_end(&p.key.harness, p.ready_at, now);
+            }
+        }
+        self.pool_discard(entries);
+    }
+
+    /// Whether a start of `harness` no person asked for may run now (`breaker.rs`).
+    pub(in crate::hub) fn background_start_admitted(&self, harness: &str) -> bool {
+        let now = lock(&self.clock).now();
+        lock(&self.pool.breaker).admit(harness, now)
+    }
+
     pub(super) fn pool_discard(&self, entries: Vec<Pooled>) {
         // Also called from a drop (`ClaimGuard`): without a runtime the
         // next daemon's sweep ends the host.
@@ -492,7 +548,7 @@ mod tests {
             remote: false,
         });
         let command = std::process::Command::new("opencode");
-        let spec = pooled_host_spec(&draft.id, &draft, &profile, &command, Vec::new(), None);
+        let spec = pooled_host_spec(&draft.id, &draft, &profile, &command, Vec::new(), None, false);
         assert_eq!(spec.local_kimi_expiry, Some(123456));
         assert!(spec.env.is_empty());
     }

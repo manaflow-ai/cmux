@@ -140,7 +140,12 @@ impl Hub {
             match (saving.get(&session.id), every) {
                 // One runs.
                 (Some(None), _) => return,
-                (Some(Some(at)), Some(every)) if at.elapsed() < every => return,
+                // A big checkpoint waits longer (`checkpoint::write_gap`): it is written whole.
+                (Some(Some(at)), Some(every))
+                    if at.elapsed() < super::checkpoint::write_gap(&session.id, every) =>
+                {
+                    return;
+                }
                 _ => {}
             }
             saving.insert(session.id.clone(), None);
@@ -391,10 +396,17 @@ impl Hub {
             folded = folded.max(head.seq);
             true
         });
-        if bound.is_some() && kept.is_none() {
-            kept = Some((folded, None, folds.clone(), unstarted.clone()));
-        }
-        let (mut work, host_seq_at) = folds.work.finish(scanned.is_err());
+        // Kept at the end (the usual adoption: no record past the settled one): the folds move
+        // into the checkpoint and only the work fold, which `finish` takes, is copied. The
+        // whole copy (the subagent tree is MBs in a long chat) was the restart's peak.
+        let work_fold = if bound.is_some() && kept.is_none() {
+            let work_fold = folds.work.clone();
+            kept = Some((folded, None, folds, unstarted));
+            work_fold
+        } else {
+            folds.work
+        };
+        let (mut work, host_seq_at) = work_fold.finish(scanned.is_err());
         work.processes = resumed_processes;
         // A line cut short showed it: the whole records decide, as before.
         if let Some(seq) = host_seq_at
