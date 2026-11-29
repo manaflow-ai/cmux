@@ -1,6 +1,11 @@
 //! Part of `Hub`; see `hub/mod.rs`. A closed session's exit record goes to the session that
 //! started it, once (`exit_record.rs` has the record and why).
 //!
+//! The record carries the session's death record (RFD 0179 idea 18): the close reads its turn's
+//! oldest call in flight before it kills the agent ([`Hub::death_of`]); the delivery task adds the
+//! host's pressure (`host_pressure::Meter`, never blocking a worker) and writes the record to the
+//! closed chat's own log as `mux/death_record` first, so a session with no parent keeps it too.
+//!
 //! On unless `ACPMUX_EXIT_RECORDS=0`. [`Hub::exit_record_soon`] runs inside the close
 //! (`turns/close.rs`), after the close record is written and before the lane link is retired: it
 //! reads the parent (the lane link's, else the first parent tag) and the pull requests the lane's
@@ -21,7 +26,10 @@
 
 use super::*;
 use crate::close_why::CloseRecord;
-use crate::exit_record::{ExitRecord, KIND, MAX_HOPS, parent_tag};
+use crate::exit_record::{Death, ExitRecord, HostAt, KIND, MAX_HOPS, parent_tag};
+
+/// The closed chat's own copy of its death record (module docs).
+pub(super) const DEATH_KIND: &str = "death_record";
 
 /// Tries of one delivery, waiting this long before each retry.
 const RETRY_SECS: &[u64] = &[2, 5, 15, 60];
@@ -37,9 +45,32 @@ pub(super) struct Route {
 }
 
 impl Hub {
+    /// What `session`'s turn sleeps on now: its death record without the host (module docs).
+    pub(super) fn death_of(session: &Session) -> Death {
+        let turn = session.turn.lock().unwrap();
+        let Some(t) = turn.as_ref() else { return Death::default() };
+        Death {
+            in_turn: true,
+            wchan: t.doing.wchan().map(|(id, c)| crate::protocol::session::Wchan {
+                tool_call_id: id,
+                title: c.title,
+                started_at: c.started_at,
+                bound_ms: c.bound_ms,
+            }),
+            calls_in_flight: t.doing.open_tools.len() + t.doing.open_past_cap,
+            host: None,
+        }
+    }
+
     /// Captures what the close of `session` hands its parent and sends it in the background
-    /// (module docs). Call before `lane_retire`.
-    pub(super) fn exit_record_soon(&self, session: &Arc<Session>, close: CloseRecord) {
+    /// (module docs); `death` is what it slept on ([`Hub::death_of`], read before the kill). Call
+    /// before `lane_retire`.
+    pub(super) fn exit_record_soon(
+        &self,
+        session: &Arc<Session>,
+        close: CloseRecord,
+        death: Death,
+    ) {
         if !crate::exit_record::enabled() {
             return;
         }
@@ -48,7 +79,7 @@ impl Hub {
             links.get(&session.id).map(|l| (l.parent.clone(), Self::lane_link_prs(l)))
         });
         let (link_parent, prs) = link.map_or((None, vec![]), |(p, prs)| (Some(p), prs));
-        let record = session.read_meta(|m| ExitRecord::new(m, close, prs));
+        let record = session.read_meta(|m| ExitRecord::new(m, close, prs)).with_death(death);
         let first = link_parent.or_else(|| session.read_meta(parent_tag));
         use crate::supervisor as sup;
         let acts = sup::acts() && sup::acts_on(&record);
@@ -63,9 +94,21 @@ impl Hub {
                 hub.supervisor_restart(&session, &record).await;
             });
         }
-        let Some(first) = first else { return };
+        let session = session.clone();
         self.scope.spawn_until_cancelled("exit-record", async move {
-            hub.exit_record_deliver(&record, &first, note.as_deref()).await;
+            let mut record = record;
+            let verdict = crate::host_pressure::Meter::shared().current().await;
+            record.death.host = verdict.as_ref().map(HostAt::of);
+            hub.append(
+                &session,
+                "mux",
+                DEATH_KIND,
+                json!({"promptId": record.prompt_id(), "class": record.class.as_str(),
+                       "taint": record.taint, "death": record.death}),
+            );
+            if let Some(first) = first {
+                hub.exit_record_deliver(&record, &first, note.as_deref()).await;
+            }
         });
     }
 

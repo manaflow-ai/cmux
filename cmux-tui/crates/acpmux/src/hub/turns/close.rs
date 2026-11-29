@@ -130,6 +130,9 @@ impl Hub {
                 self.remove_queued_because(session, &queued.prompt_id, Some("stopped"));
             }
         }
+        // What it sleeps on as it ends, for its death record (`exit_record.rs` `Death`): read
+        // before the kill, whose exit may end the turn.
+        let death = Self::death_of(session);
         if let Some(child) = session.child.lock().await.take() {
             if let Some(sid) = session.meta().agent_session_id {
                 let _ = tokio::time::timeout(
@@ -166,7 +169,7 @@ impl Hub {
         if let Some(record) = record
             && !session.replaced.load(Ordering::SeqCst)
         {
-            self.exit_record_soon(session, record);
+            self.exit_record_soon(session, record, death);
         }
         // Its inbox's timer stops and its senders are answered (`inbox.rs`).
         self.inbox_closed(session);

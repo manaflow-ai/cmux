@@ -145,3 +145,61 @@ async fn an_escalation_tells_the_parent_why() {
     let up = h.iter().find(|p| p.get("supervisor").is_some()).expect("escalation heard");
     assert!(up["supervisor"].as_str().unwrap().starts_with("acpmux stopped restarting it"));
 }
+
+/// A lane closed in the middle of a tool call: its death record names the call, its parent reads
+/// it, and the closed chat keeps its own copy (RFD 0179 idea 18).
+#[tokio::test]
+async fn a_lane_closed_mid_call_leaves_a_death_record() {
+    let hub = hub();
+    let parent = chat(&hub, None).await;
+    let lane = chat(&hub, Some(&parent)).await;
+    let mut turn = TurnInfo::prompted("test", "go", "turn-1", "prompt-1", Control::Web);
+    let started = now_ms().saturating_sub(15 * 60_000);
+    turn.doing.note(
+        &json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Run cargo test",
+                "kind": "execute", "rawInput": {"command": "cargo test", "timeout": 600000}}),
+        started,
+    );
+    *lane.turn.lock().unwrap() = Some(turn);
+    stop(&hub, &lane, CloseActor::new("ttl")).await;
+    let h = wait_heard(&hub, &parent).await;
+    assert_eq!(h.len(), 1, "{h:?}");
+    let death = &h[0]["record"]["death"];
+    assert_eq!(death["inTurn"], true, "{death}");
+    assert_eq!(death["wchan"]["title"], "Run cargo test");
+    assert_eq!(death["wchan"]["boundMs"], 600000);
+    assert_eq!(death["callsInFlight"], 1);
+    let kept: Vec<Value> = hub
+        .events(&lane.id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.dir == "mux" && e.kind == super::exit_notify::DEATH_KIND)
+        .map(|e| e.msg)
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0]["death"]["wchan"]["toolCallId"], "c1");
+    assert_eq!(kept[0]["class"], "killed");
+}
+
+/// A lane with no parent still keeps its death record in its own log.
+#[tokio::test]
+async fn an_orphan_keeps_its_death_record() {
+    let hub = hub();
+    let lane = chat(&hub, None).await;
+    stop(&hub, &lane, CloseActor::new("ttl")).await;
+    let mut kept = vec![];
+    for _ in 0..200 {
+        kept = hub
+            .events(&lane.id, 0, 10_000)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.dir == "mux" && e.kind == super::exit_notify::DEATH_KIND)
+            .collect();
+        if !kept.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].msg["death"]["inTurn"], false);
+}
