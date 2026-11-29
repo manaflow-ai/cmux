@@ -307,6 +307,10 @@ if [[ -n "${CMUX_TUI_CLIENT_LOCAL:-}" ]]; then
     rm -f "$DEST_DIR/$companion"
     if [[ -f "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/$companion" ]]; then
       install -m 755 "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/$companion" "$DEST_DIR/$companion"
+    elif [[ "$companion" == cmux-cloud-plugin && -f "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" && ! -L "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" ]]; then
+      # A client set whose producer stages the Cloud server by its Cargo name (the fleet
+      # recipes). Not a link: a bundle's bin/cmux-cloud from before CMUX-938 links to its cmux.
+      install -m 755 "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" "$DEST_DIR/$companion"
     fi
   done
   verify_probe

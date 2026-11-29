@@ -225,6 +225,12 @@ companion_source() {
     companion_src="$override"
   elif [[ "$source_kind" == override || "$source_kind" == tree-local-build ]]; then
     [[ -f "$(dirname "$src")/$file" ]] && companion_src="$(dirname "$src")/$file"
+    # A client set whose producer stages the Cloud server by its Cargo name (the fleet
+    # recipes): take that file, placed under the bundle's name. Not a link: a bundle's
+    # bin/cmux-cloud from before CMUX-938 is a link to its cmux.
+    if [[ -z "$companion_src" && "$file" == cmux-cloud-plugin && -f "$(dirname "$src")/cmux-cloud" && ! -L "$(dirname "$src")/cmux-cloud" ]]; then
+      companion_src="$(dirname "$src")/cmux-cloud"
+    fi
   elif [[ "$source_kind" == tree-hosted ]]; then
     state="$tree_dir/$file.sha256"
     if [[ ! -f "$state" ]]; then

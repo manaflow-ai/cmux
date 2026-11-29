@@ -612,7 +612,8 @@ ln -s cmux "$CLOUD_APP/Contents/Resources/bin/cmux-cloud"
 install_remote "$CLOUD_APP" --arch arm64 > "$TEST_DIR/cloud-arm.log" 2>&1
 cmp "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin" "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin"
 [ -x "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin" ]
-[ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ] && [ ! -L "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
+[ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
+[ ! -L "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
 [ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-app-host" ]
 cloud_manifest "$(printf '0%.0s' {1..64})"
 if install_remote "$TEST_DIR/CloudBad.app" --arch arm64 > "$TEST_DIR/cloud-bad.log" 2>&1; then
