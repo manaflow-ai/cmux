@@ -47,6 +47,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var webAuthnRefused = false
     /// Passkey hand-offs whose trigger runs now (``handOverWebAuthn(during:)``): their click is the person's.
     @ObservationIgnored var webAuthnHandOvers = 0
+    /// The fork records this page's visits as an agent's now (``applyHistoryActor()``, or copied from a popup's opener).
+    @ObservationIgnored var historyActorMarked = false
     /// An agent acted in the page (``markAgentDriven()``) since the person last took it (their input or a hand-off):
     /// its WebAuthn is refused then. An agent's reads (``markAgentReading()``) leave it as it is.
     @ObservationIgnored var webAuthnAgentActs = false
@@ -460,6 +462,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // Before any load: an agent tab's page never reaches a passkey ceremony. A new browser starts allowed.
         webAuthnRefused = false
         applyWebAuthnRefusal()
+        historyActorMarked = false
+        applyHistoryActor()
         // An address committed during creation replaces the page creation was started with (and an
         // agent tab's deferred load of that page): it is the tab's one navigation.
         let committed = loadSinceCreation
