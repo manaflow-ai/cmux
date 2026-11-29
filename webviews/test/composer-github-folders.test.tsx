@@ -624,7 +624,7 @@ test("repository search survives an outside click, Back returns, and Escape clos
   }
 });
 
-test("Cloud lists this Mac's folders with the repositories but no typed paths or Git URLs (cmux#53226)", async () => {
+test("Cloud lists this Mac's folders with the repositories but no typed paths; a Git URL row clones on the machine (cmux#53226, cmux#65405)", async () => {
   const gh = host({ "github.status": ready, "github.repos.list": installed });
   rememberAddedRepo({ fullName: "acme/api", private: true }, 2);
   rememberAddedRepo({ fullName: "acme/web", private: false }, 1);
@@ -657,10 +657,11 @@ test("Cloud lists this Mac's folders with the repositories but no typed paths or
     expect(labels(".acpmux-add-project-palette [data-source]")).toEqual([
       "GitHub repository",
       "Folder on a Cloud machine",
+      "Git URL",
       "Empty project",
     ]);
     expect(source("folders")?.querySelector(".acpmux-source-status")?.textContent).toBe("None yet");
-    expect(source("url")).toBeNull();
+    expect(source("url")).not.toBeNull();
     expect(source("browse")).toBeNull();
     await press(source("folders")!);
     expect(message()).toBe("No Cloud folders yet");
