@@ -1971,7 +1971,12 @@ mod tests {
                 assert_eq!(renamed.credential_instance.as_deref(), Some(instance.as_str()));
 
                 remove_with(route_dir, dir.path(), id, Some(&instance), |_| Ok(()), |e| e).unwrap();
-                assert!(bindings(dir.path()).disconnected_credentials[id].contains(&instance));
+                // The withdrawal is a marker beside the backups (`write_disconnect`), which
+                // `bindings_with_disconnects` reads; the bindings file alone does not hold it.
+                assert!(
+                    bindings_with_disconnects(dir.path()).disconnected_credentials[id]
+                        .contains(&instance)
+                );
             }
         }
     }
