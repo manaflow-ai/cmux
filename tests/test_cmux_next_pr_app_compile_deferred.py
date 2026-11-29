@@ -79,7 +79,7 @@ class AppCompileDeferredTest(unittest.TestCase):
                    "needs.path_route.outputs.native": "false", "needs.path_route.outputs.macos": "false",
                    "needs.path_route.outputs.mac_release": "false"}
         sys.path.insert(0, str(ROOT / "tests"))
-        from test_cmux_next_checks_workflow import evaluate
+        from cmux_next_expr import evaluate
         for name in ("app-compile-placement", "app-compile-fleet"):
             self.assertFalse(evaluate(self.jobs[name]["if"], context), name)  # before
             self.assertTrue(evaluate(self.jobs[name]["if"], {**context, "needs.path_route.outputs.app_compile_land": "true"}), name)
