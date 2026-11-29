@@ -42,7 +42,7 @@ CMUX_TUI_HOSTED_UNREADABLE_READS (default 3) failed reads in a row the script
 stops waiting, prints the read's error and the run URL, and exits with status
 5. The run is not cancelled.
 
-Fail fast (--filter and --full): the first job that fails cancels the rest of the run, so a
+Fail fast (--full): the first job that fails cancels the rest of the run, so a
 red run ends at its first failure instead of running every other job on (each
 job's "Fail fast (cancel the run)" step). The script then reports the failure
 at once, with no wait for a CI rescue. --no-fail-fast runs every job to its
