@@ -565,7 +565,10 @@ class LandAffectedRouteTest(unittest.TestCase):
         old = os.environ.get("CI_IOS_FAST_VERDICT")
         os.environ["CI_IOS_FAST_VERDICT"] = "0"
         try:
-            self.assertNotIn("pr-pipeline.yml", self.route([KIT + "Package.swift"])[0])
+            # pr-pipeline.yml may still start for another reason (the affected tier's egress-scan gate); the
+            # switch only takes the ios fast verdict out of it.
+            start, why = self.route([KIT + "Package.swift"])
+            self.assertNotIn("ios fast verdict", why.get("pr-pipeline.yml", "") if "pr-pipeline.yml" in start else "")
         finally:
             if old is None:
                 os.environ.pop("CI_IOS_FAST_VERDICT")
