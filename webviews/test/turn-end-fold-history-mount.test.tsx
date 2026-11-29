@@ -101,7 +101,14 @@ test("a turn's fold builds no row above the view that the commit before it had n
     });
   const mounted = () =>
     new Set([...host.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")].map((node) => node.dataset.rowId!));
-  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  // A painted frame, not a fixed time: jsdom (pretendToBeVisual) runs requestAnimationFrame callbacks on its
+  // frame clock, so the transcript's frame-deferred mounts have run once a few frames have passed.
+  const frames = (count: number) =>
+    new Promise<void>((resolve) => {
+      const step = (left: number) => (left === 0 ? resolve() : dom.window.requestAnimationFrame(() => step(left - 1)));
+      step(count);
+    });
+  const settle = () => act(() => frames(4));
   try {
     await render([...history, prompt, ...steps], true);
     await settle();
