@@ -132,7 +132,11 @@ def run_claude(arm: dict, env_vars: dict, instruction: str, model: str, max_turn
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(armsmod.mcp_config(arm, env_vars), f)
         cfg = f.name
+    # --bare: a lean boot. No hooks, LSP, plugin sync, auto-memory, CLAUDE.md discovery, keychain reads or
+    # background prefetches; the route still comes from managed settings. With no session file or slash commands,
+    # boot to init on a lane VM went from 14.2 s to 6.8 s median (6 runs each).
     cmd = [os.environ.get("CUEVAL_CLAUDE", "claude"), "-p", instruction,
+           "--bare", "--no-session-persistence", "--disable-slash-commands",
            "--mcp-config", cfg, "--strict-mcp-config",
            "--tools", "",  # no built-in tools: the computer-use server is the only way to act
            "--allowedTools", f"mcp__{server}",
