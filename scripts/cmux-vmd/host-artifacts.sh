@@ -72,6 +72,9 @@ rootfs_ext4() { # TARBALL GUEST_BIN OUT
       r="$WORK/root"; mkdir "$r"
       zstd -dc "$TARBALL" | tar -x --numeric-owner --xattrs -p -f - -C "$r"
       [ -x "$r/sbin/init" ] || [ -L "$r/sbin/init" ] || { echo "host-artifacts: rootfs has no /sbin/init" >&2; exit 1; }
+      # An image exported from a running machine carries that machine'\''s remote session state (lifecycle fence,
+      # runtime.json, socket locks). A fresh machine reading it refuses to start its session host, so drop it here.
+      rm -rf "$r"/root/.local/state/cmux/remote/sessions "$r"/home/*/.local/state/cmux/remote/sessions
       install -D -m 0755 -o 0 -g 0 "$GUEST" "$r/usr/local/bin/cmux-vmd-guest"
       install -d -m 0755 "$r/etc/systemd/system/multi-user.target.wants"
       printf "%s\n" "$UNIT" > "$r/etc/systemd/system/cmux-vmd-guest.service"
