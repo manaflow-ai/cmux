@@ -67,7 +67,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             self.inner = inner
             self.dialer = dialer
         }
-        var transport: TransportKind { inner.transport }
+        var transport: CmuxMobileTransport.TransportKind { inner.transport }
         var states: AsyncStream<LinkState> { inner.states }
         var connectedPath: LinkPathKind? { inner.connectedPath }
         func openChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
@@ -90,7 +90,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         }
     }
 
-    func dial(_ endpoint: LinkEndpoint, transport: TransportKind, accessToken: String) async throws -> any MacLink {
+    func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
         let mock = MockMacLink(transport: transport) { service, data in
             guard service == "daemon" else { return [] }
             return data.split(separator: 0x0A).compactMap { request -> Data? in
