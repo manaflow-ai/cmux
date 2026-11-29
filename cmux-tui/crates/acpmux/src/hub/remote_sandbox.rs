@@ -1404,7 +1404,7 @@ impl Hub {
         plan: crate::claude_stdio::SpawnPlan,
     ) -> Result<(crate::claude_stdio::SpawnPlan, std::borrow::Cow<'p, HarnessProfile>), RpcError>
     {
-        if !session.meta().remote_origin {
+        if !session.read_meta(|m| m.remote_origin) {
             return Ok((plan, std::borrow::Cow::Borrowed(profile)));
         }
         let refused = |why: Refused| why.error();
@@ -1478,7 +1478,10 @@ impl Hub {
         // Whatever supplied the plan (including `sr claude proxy`), the
         // inner program is frozen before the sandbox runs it.
         plan.program = super::resolve::remote_executable(&plan.program)?;
-        super::resolve::refuse_remote_cwd_executable(&plan.program, &session.meta().cwd)?;
+        super::resolve::refuse_remote_cwd_executable(
+            &plan.program,
+            &session.read_meta(|m| m.cwd.clone()),
+        )?;
         // Every host sandboxes, a Cloud VM included: nothing on the machine (its
         // `/etc/cmux/vm-kind`, `/srv/team`, config.json's `vmHost`) skips the probe
         // and canary below, since the agent can write all of them (`vm_host.rs`).
@@ -1528,7 +1531,8 @@ impl Hub {
                 crate::linux_sandbox::bwrap::probe(&path)
                     .map_err(|e| format!("bwrap unavailable: {e}"))?;
             }
-            let bound = Bound::for_session(&session.meta().cwd, &session.id, endpoint)?;
+            let bound =
+                Bound::for_session(&session.read_meta(|m| m.cwd.clone()), &session.id, endpoint)?;
             let plan = if linux {
                 #[cfg(target_os = "linux")]
                 {
