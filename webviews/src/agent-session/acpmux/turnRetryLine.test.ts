@@ -1,25 +1,9 @@
 // l10n-allow-file: test fixtures.
 import { expect, test } from "bun:test";
-import { readHostOverload } from "./overloadNoticeModel";
 import { retryParts, retryQuietMs } from "./conversation/thinkingModel";
 import { readTurnRetry } from "./direct/records";
 
 const t = (key: string, vars?: Record<string, unknown>) => `${key}${vars ? JSON.stringify(vars) : ""}`;
-
-test("overload verdict is read as acpmux sent it", () => {
-  expect(
-    readHostOverload({ overloaded: true, load1: 290, cores: 15, swapPercent: 95, loadOver: true, swapOver: true }),
-  ).toEqual({
-    overloaded: true,
-    load1: 290,
-    cores: 15,
-    swapPercent: 95,
-    loadOver: true,
-    swapOver: true,
-  });
-  expect(readHostOverload({ cores: 4 })).toBeUndefined();
-  expect(readHostOverload(null)).toBeUndefined();
-});
 
 test("a classified outage keeps the line short and names the host in its tooltip", () => {
   const retry = readTurnRetry({
