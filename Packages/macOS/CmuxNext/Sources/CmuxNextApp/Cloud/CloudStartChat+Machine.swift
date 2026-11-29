@@ -153,8 +153,7 @@ extension CloudStartChat {
             }, carriesConnection: connection != nil,
                 family: endpoint ? (start.harness ?? "claude") : CloudSetup.family(of: start.harness),
                 ahead: (cloud.spareReadiness.takeRouteReport(machineID, scope: cloud.account, instance: AcpmuxRemotePersonKeys.shared.instance(machine: machineID)) ?? readAhead).flatMap { session.machine.status == .running && session.machine.pendingChange == nil ? $0 : nil },
-                requiresCredentialCapability: endpoint,
-                ownSignIn: { await cloud.setup.readClaudeMachineLogin?(machineID) == true }) { @MainActor [services] in _ = await CloudMachineUpdates.updateNow(machineID, services: services) } // checked first: updated only when it lacks what a start uses
+                requiresCredentialCapability: endpoint, ownSignIn: { await cloud.setup.readClaudeMachineLogin?(machineID) == true }) { @MainActor [services] in _ = await CloudMachineUpdates.updateNow(machineID, services: services) } // checked first: updated only when it lacks what a start uses
             timeline?.mark("machine.route")
             return (session, plan, choice.claudeAuth == .team && connection == nil ? .team : nil)
         } }

@@ -156,7 +156,7 @@ public struct CloudMachineRoute: Sendable {
     /// `ANTHROPIC_BASE_URL` and died on "Not logged in · Please run /login" (2026-11-29 06:33Z and 07:04Z), so the start
     /// ends with ``routeUnavailable(machine:)`` instead (``refusesUnreported(_:family:carriesConnection:)``).
     public func prepare(serves: @MainActor () -> Bool = { true }, carriesConnection: Bool = false, family: String? = nil, ahead: String? = nil,
-                        requiresCredentialCapability: Bool = false, ownSignIn: @MainActor () async -> Bool = { false },
+                        requiresCredentialCapability: Bool = false, ownSignIn: (@MainActor () async -> Bool)? = nil,
                         _ update: @escaping @Sendable () async -> Void) async throws {
         let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
         var checked: (verdict: Verdict, agent: Agent?)?
@@ -175,7 +175,7 @@ public struct CloudMachineRoute: Sendable {
         }
         if let route = checked {
             if Self.starts(route.verdict, agent: route.agent, carriesConnection: carriesConnection),
-               !Self.refusesUnreported(route.verdict, family: family, carriesConnection: carriesConnection) || (await ownSignIn()) {
+               !Self.refusesUnreported(route.verdict, family: family, carriesConnection: carriesConnection) || (await ownSignIn?() == true) {
                 logger.info("cloud start chat: \(machineID ?? "", privacy: .public) already serves this start (\(route.verdict.rawValue, privacy: .public), \(route.agent?.summary ?? "no agent", privacy: .public)); no update")
                 return
             }
@@ -193,7 +193,7 @@ public struct CloudMachineRoute: Sendable {
         } catch let refused as Refused {
             if requiresCredentialCapability, !(await serves()) { throw tooOldFailure }
             if refused.verdict == .unsupported {
-                if Self.refusesUnreported(refused.verdict, family: family, carriesConnection: carriesConnection), !(await ownSignIn()) {
+                if Self.refusesUnreported(refused.verdict, family: family, carriesConnection: carriesConnection), await ownSignIn?() != true {
                     logger.info("cloud start chat: \(machineID ?? "", privacy: .public) has no model-route report after its update and its Claude has no working sign-in; refusing with no route")
                     throw Self.routeUnavailable(machine: machineID ?? "")
                 }
