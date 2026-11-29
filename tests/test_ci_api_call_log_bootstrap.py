@@ -56,6 +56,11 @@ def gh_calls(text: str) -> list[list[str]]:
 
 
 
+
+def pull_request_target(doc: object) -> bool:
+    on = (doc.get(True, doc.get("on")) if isinstance(doc, dict) else None) or {}
+    return "pull_request_target" in ([on] if isinstance(on, str) else list(on))
+
 class Bootstrap(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="api-call-log-boot-"))
@@ -181,6 +186,10 @@ class Bootstrap(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             doc = yaml.safe_load(path.read_text())
             value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
+            if not value and pull_request_target(doc):
+                # A pull_request_target job holds the base's secrets; its workspace may be the pull request's
+                # code, so it need not source a script from it. Those without the log stay without it.
+                continue
             if not value or "scripts/ci/api_call_log/env.sh" not in str(value):
                 missing.append(path.name)
         self.assertEqual(missing, [], "these workflows' jobs never load the API call log: set the top-level "
