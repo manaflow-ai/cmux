@@ -115,8 +115,13 @@ impl Watches {
                     );
                     let mut d = delivery(w, pid.clone(), text, next.is_none());
                     // The time it was due: its wake keeps no cold batch (`cold_wake.rs`).
-                    d.request["_meta"]["acpmux"][crate::hub::cold_wake::WATCH_DUE_AT_META] =
-                        json!(*at);
+                    if let Some(meta) = d
+                        .request
+                        .pointer_mut("/_meta/acpmux")
+                        .and_then(serde_json::Value::as_object_mut)
+                    {
+                        meta.insert(crate::hub::cold_wake::WATCH_DUE_AT_META.into(), json!(*at));
+                    }
                     s.pending.entry(pid.clone()).or_insert(d);
                     fired.push(pid);
                 }
