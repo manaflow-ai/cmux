@@ -44,6 +44,14 @@ import UIKit
         /// The row's top on screen, relative to the visible top (negative: above it, under the bar).
         func top(_ id: String) -> CGFloat { table.rectForRow(at: indexPath(id)).minY - table.contentOffset.y - table.adjustedContentInset.top }
         func height(_ id: String) -> CGFloat { table.rectForRow(at: indexPath(id)).height }
+        /// The row's top as the reader sees it now, mid-animation too: the row's and the list's presentation
+        /// layers (the model values when nothing animates). Nil when the row has no cell on screen.
+        func shownTop(_ id: String) -> CGFloat? {
+            guard let cell = table.cellForRow(at: indexPath(id)) else { return nil }
+            let row = cell.layer.presentation()?.frame ?? cell.frame
+            let origin = table.layer.presentation()?.bounds.minY ?? table.bounds.minY
+            return row.minY - origin - table.adjustedContentInset.top
+        }
         func next(_ id: String) -> String { ids[ids.firstIndex(of: id)! + 1] }
         func layout(_ id: String) -> FeedRowLayout? { (table.cellForRow(at: indexPath(id)) as? FeedRowCell)?.layout }
         /// The list's DEBUG trace (what moved it), oldest first.
@@ -117,17 +125,19 @@ import UIKit
     // MARK: Checking
 
     /// Runs `change` on row `id`, then checks that what must stay (`holds`) never moved on screen: right after
-    /// the change, on every layout pass after it (16 ms apart) and once settled. Keeping the row's top, the
-    /// list must not have moved for another row either (no `restore` in its trace): such a move, which the
-    /// table's update end put back a turn later, moved the row's text for a moment. `resizes`: the row's
-    /// height must change.
+    /// the change, on every layout pass after it (16 ms apart, where it is laid out and where the reader sees it
+    /// mid-animation) and once settled. Keeping the row's top, the list must not have moved for another row
+    /// either (no `restore` in its trace): such a move, which the table's update end put back a turn later,
+    /// moved the row's text for a moment. `resizes`: the row's height must change.
     static func check(_ host: Host, _ id: String, _ what: String, holds: Holds, resizes: Bool = true,
                       sourceLocation: SourceLocation = #_sourceLocation, _ change: () async -> Void) async {
         let keptID = holds == .rowTop ? id : host.next(id)
         let before = host.top(keptID), heightBefore = host.height(id), offsetBefore = host.table.contentOffset.y
         let traced = Set(host.trace)
         var worst: CGFloat = 0
-        func sample() { if abs(host.top(keptID) - before) > abs(worst) { worst = host.top(keptID) - before } }
+        func sample() {
+            for top in [host.top(keptID), host.shownTop(keptID)].compactMap({ $0 }) where abs(top - before) > abs(worst) { worst = top - before }
+        }
         await change()
         sample()
         await host.settle(sample: sample)
