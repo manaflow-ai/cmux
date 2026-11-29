@@ -28,7 +28,30 @@ const MAX_IMPORT_URL_BYTES: i64 = 8_192;
 const MAX_IMPORT_TITLE_BYTES: i64 = 1_024;
 const MAX_IMPORT_TAB_BYTES: i64 = 1_024;
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
+
+/// The page search's substring index: every three letters of each visit's folded `search` text
+/// (FTS5 trigram, rowids only), kept by triggers. A word of three letters or more is found by its
+/// trigrams; `LIKE` then tests the few rows they name, so a rare word no longer scans the log.
+/// Older daemons keep it current too: their writes fire the same triggers.
+const VISITS_FTS_SQL: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS visits_fts USING fts5(
+       search, content = 'visits', content_rowid = 'id', tokenize = 'trigram',
+       detail = none, columnsize = 0);
+     CREATE TRIGGER IF NOT EXISTS visits_fts_insert AFTER INSERT ON visits BEGIN
+       INSERT INTO visits_fts(rowid, search) VALUES (NEW.id, NEW.search); END;
+     CREATE TRIGGER IF NOT EXISTS visits_fts_delete AFTER DELETE ON visits BEGIN
+       INSERT INTO visits_fts(visits_fts, rowid, search) VALUES ('delete', OLD.id, OLD.search);
+     END;
+     CREATE TRIGGER IF NOT EXISTS visits_fts_update AFTER UPDATE OF id, search ON visits BEGIN
+       INSERT INTO visits_fts(visits_fts, rowid, search) VALUES ('delete', OLD.id, OLD.search);
+       INSERT INTO visits_fts(rowid, search) VALUES (NEW.id, NEW.search); END;";
+
+/// The fewest letters the trigram index can find.
+const INDEXED_WORD: usize = 3;
+
+/// The most index hits that drive a search. Past it the words are common, so the newest-first
+/// scan meets its limit early and stays the faster plan.
+const INDEX_DRIVE_CAP: i64 = 2048;
 
 /// SQL for a new stable visit id: 128 bits from SQLite's CSPRNG, as lowercase hex.
 const NEW_UID_SQL: &str = "lower(hex(randomblob(16)))";
@@ -216,6 +239,15 @@ impl VisitStore {
         if !searchable {
             transaction.execute_batch("ALTER TABLE visits ADD COLUMN search TEXT")?;
         }
+        let indexed = transaction
+            .prepare("SELECT 1 FROM sqlite_master WHERE name = 'visits_fts'")?
+            .exists([])?;
+        transaction.execute_batch(VISITS_FTS_SQL)?;
+        if !indexed {
+            // A log from before the index: index the text it has; `fill_search` below writes the
+            // rest through the update trigger.
+            transaction.execute_batch("INSERT INTO visits_fts(visits_fts) VALUES ('rebuild')")?;
+        }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
         let store = Self { connection };
@@ -321,29 +353,84 @@ impl VisitStore {
         limit: usize,
         actor_filter: ActorFilter,
     ) -> Result<Vec<Visit>, HistoryError> {
-        let mut sql = String::from(
-            "SELECT id, url, title, visit_time_ms, tab, actor, session_id, uid FROM visits WHERE visit_time_ms >= ?",
-        );
-        let mut bindings = vec![Sql::Integer(filter.after_ms.unwrap_or(0))];
+        self.visits_matching_capped(filter, limit, actor_filter, INDEX_DRIVE_CAP)
+    }
+
+    /// The trigram expression of `filter`'s words of [`INDEXED_WORD`] letters or more, when the
+    /// index names at most `cap` visits for it: every row holding all the words is among them.
+    fn index_drive(
+        &self,
+        filter: &SearchFilter<HistoryKind>,
+        cap: i64,
+    ) -> Result<Option<String>, HistoryError> {
+        let mut trigrams = Vec::new();
+        for word in &filter.words {
+            let letters: Vec<char> = fold(word).chars().collect();
+            for window in letters.windows(INDEXED_WORD) {
+                let trigram: String = window.iter().collect();
+                if !trigrams.contains(&trigram) {
+                    trigrams.push(trigram);
+                }
+            }
+        }
+        if trigrams.is_empty() {
+            return Ok(None);
+        }
+        // One single-token phrase per trigram (`detail = none` keeps no positions); `LIKE` then
+        // tests the order.
+        let expression = trigrams
+            .iter()
+            .map(|trigram| format!("\"{}\"", trigram.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let hits: i64 = self.connection.prepare_cached(
+            "SELECT count(*) FROM (SELECT 1 FROM visits_fts WHERE visits_fts MATCH ?1 LIMIT ?2)",
+        )?
+        .query_row(params![expression, cap.saturating_add(1)], |row| row.get(0))?;
+        Ok((hits <= cap).then_some(expression))
+    }
+
+    fn visits_matching_capped(
+        &self,
+        filter: &SearchFilter<HistoryKind>,
+        limit: usize,
+        actor_filter: ActorFilter,
+        cap: i64,
+    ) -> Result<Vec<Visit>, HistoryError> {
+        let columns = "v.id, v.url, v.title, v.visit_time_ms, v.tab, v.actor, v.session_id, v.uid";
+        let mut bindings = Vec::new();
+        // A rare word: the index's few hits drive the query (`CROSS JOIN` keeps that order), and
+        // the same `LIKE` filters below decide. A common one: the newest-first scan.
+        let mut sql = match self.index_drive(filter, cap)? {
+            Some(expression) => {
+                bindings.push(Sql::Text(expression));
+                format!(
+                    "SELECT {columns} FROM visits_fts CROSS JOIN visits v ON v.id = visits_fts.rowid \
+                     WHERE visits_fts MATCH ? AND v.visit_time_ms >= ?"
+                )
+            }
+            None => format!("SELECT {columns} FROM visits v WHERE v.visit_time_ms >= ?"),
+        };
+        bindings.push(Sql::Integer(filter.after_ms.unwrap_or(0)));
         if let Some(before) = filter.before_ms {
-            sql.push_str(" AND visit_time_ms < ?");
+            sql.push_str(" AND v.visit_time_ms < ?");
             bindings.push(Sql::Integer(before));
         }
         // The `search` column is folded, so the words are too.
         for word in &filter.words {
-            sql.push_str(" AND search LIKE ? ESCAPE '\\'");
+            sql.push_str(" AND v.search LIKE ? ESCAPE '\\'");
             bindings.push(Sql::Text(format!("%{}%", escape_like(&fold(word)))));
         }
         for word in &filter.excluded {
-            sql.push_str(" AND search NOT LIKE ? ESCAPE '\\'");
+            sql.push_str(" AND v.search NOT LIKE ? ESCAPE '\\'");
             bindings.push(Sql::Text(format!("%{}%", escape_like(&fold(word)))));
         }
         match actor_filter {
-            ActorFilter::Mine => sql.push_str(" AND actor = 'person'"),
-            ActorFilter::Agents => sql.push_str(" AND actor = 'agent'"),
+            ActorFilter::Mine => sql.push_str(" AND v.actor = 'person'"),
+            ActorFilter::Agents => sql.push_str(" AND v.actor = 'agent'"),
             ActorFilter::All => {}
         }
-        sql.push_str(" ORDER BY visit_time_ms DESC, id DESC LIMIT ?");
+        sql.push_str(" ORDER BY v.visit_time_ms DESC, v.id DESC LIMIT ?");
         bindings.push(Sql::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
         let mut statement = self.connection.prepare(&sql)?;
         let rows = statement.query_map(params_from_iter(bindings), |row| {
@@ -936,3 +1023,7 @@ fn move_aside(path: &Path) -> Result<(), HistoryError> {
 #[cfg(test)]
 #[path = "visits_summaries_tests.rs"]
 mod summaries_tests;
+
+#[cfg(test)]
+#[path = "visits_index_tests.rs"]
+mod index_tests;

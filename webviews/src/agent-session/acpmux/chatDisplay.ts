@@ -58,6 +58,7 @@ import {
   resolveChatFontFaces,
 } from "./chatFontFaces";
 import { configureStatusVerbs } from "./statusVerbs";
+import { configureLiveLineTokens } from "./conversation/liveLineTokens";
 import { hiddenSessionInfoSections, type PickableSessionInfoSection } from "./session-info/shownSections";
 import { configureKeyStyle } from "../../ui/keyStyle";
 import { configureChatLayout } from "./chatLayout";
@@ -686,6 +687,7 @@ export function chatPartAttributes(display: ChatDisplay): Record<string, string 
 export function setChatDisplay(value: unknown): void {
   raw = (value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Values) } : {}) as Values;
   configureStatusVerbs(raw);
+  configureLiveLineTokens(raw);
   configureChatLayout(raw);
   configureThinkingLook(raw);
   configureStreamingStyle(raw);
