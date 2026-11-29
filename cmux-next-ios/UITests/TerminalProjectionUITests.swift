@@ -47,6 +47,21 @@ final class TerminalProjectionUITests: XCTestCase {
         }
     }
 
+    /// The host-grid probe (`hostgrid ... tuiclip=<top>-<bottom> tuihost=<top>+<height> ... lift=<n> header=<n>`)
+    /// says the grid's row 0 sits unclipped at the area's top: no keyboard lift, no pinned header, and the
+    /// host whose top row is row 0 starts at the clip's top.
+    static func rowZeroInPlace(_ label: String) -> Bool {
+        var fields: [Substring: Substring] = [:]
+        for part in label.split(separator: " ") {
+            guard let eq = part.firstIndex(of: "=") else { continue }
+            fields[part[..<eq]] = part[part.index(after: eq)...]
+        }
+        guard let clip = fields["tuiclip"]?.split(separator: "-").first.flatMap({ Int($0) }),
+              let host = fields["tuihost"]?.split(separator: "+").first.flatMap({ Int($0) }),
+              fields["lift"] == "0", fields["header"] == "0", fields["shift"] == "0" else { return false }
+        return host == clip
+    }
+
     private func counts(_ label: String) -> Counts? {
         // p.<stage>.mac<n>.wide<n>.rs<n>.ret<n>.nar<n>.kbb<n>
         var out = Counts()
@@ -339,6 +354,12 @@ final class TerminalProjectionUITests: XCTestCase {
         let field = app.textViews["terminal.composer.field"]
 
         func assertHeader(_ state: String) {
+            // A grid that fits whole shows row 0 in place: no lift, no pinned
+            // header (TerminalGridSizing.keyboardPlacement). The probe's
+            // `lift=0 header=0` with the host at the clip's top is that state;
+            // only a clipped grid needs the pinned header (#56858 made the
+            // keyboard-down 50x40 grid fit, so it is unclipped there).
+            if !header.waitForExistence(timeout: 2), Self.rowZeroInPlace(probe.label) { return }
             XCTAssertTrue(header.waitForExistence(timeout: 5), "Claude Code row 0 is not visible at \(state)\n\(probe.label)")
             XCTAssertTrue(header.isHittable, "Claude Code row 0 is clipped at \(state)\n\(probe.label)")
             XCTAssertGreaterThan(header.frame.height, 0, "Claude Code header has no height at \(state)")
