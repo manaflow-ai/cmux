@@ -36,7 +36,9 @@ await requireBrowserLane("model-menu-submenu-up.test.ts", async () => {
   }
 
   const ENTRY = "agent-pane.composer-pickers";
-  const VARIANT = "closed";
+  // The compact menu is Model Picker Style Menu's (#58140); the default opens the one shared
+  // columns picker (#55848). model-menu is the closed Codex rail under Menu (its play is not run).
+  const VARIANT = "model-menu";
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
