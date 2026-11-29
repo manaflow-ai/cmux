@@ -6,7 +6,8 @@ import XCTest
 ///
 /// The read-back of that ask (ask-6045d9eaa3) on the shipped code: the phone
 /// is turned to landscape and each step checks one thing, with a screenshot:
-///   e. a wide Markdown table in an agent chat scrolls sideways under a left swipe.
+///   e. a wide Markdown table in an agent chat scrolls sideways under a left swipe (the chat,
+///      pushed on Home, stays portrait).
 /// Steps a-c (the terminal tab, its neighbours and the top bar kept landscape)
 /// and d (Wide terminal output) went with the terminal's landscape and Wide.
 /// "Landscape" is the app's own window: wider than tall. Every step is a
@@ -54,12 +55,9 @@ final class LandscapeUITests: XCTestCase {
         // (step 224a96b3 landed on the subagent table), and the list drops the off-screen
         // table's cells from the tree, so its header was never found.
         settle(0.5)
-
-        XCUIDevice.shared.orientation = .landscapeLeft
-        settle(2.0)
-        let landscape = isLandscape(app)
-        print("LANDSCAPE e landscape=\(landscape) size=\(size(app))")
-        XCTAssertTrue(landscape, "the agent chat turns landscape: \(size(app))")
+        // An agent chat pushed on Home stays portrait (only terminal pages turn with the phone):
+        // the table is read back sideways in portrait, where it is wider than the screen too.
+        print("LANDSCAPE e size=\(size(app))")
 
         let header = app.staticTexts["Run"].firstMatch
         let end = app.staticTexts["END-COLUMN"].firstMatch

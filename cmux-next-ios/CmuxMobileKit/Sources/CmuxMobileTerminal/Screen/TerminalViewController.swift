@@ -495,7 +495,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let base = theme.backgroundColor
         view.backgroundColor = base
         overrideUserInterfaceStyle = theme.interfaceStyle
-        composerHost?.overrideUserInterfaceStyle = theme.interfaceStyle
         bottomBacking.backgroundColor = base
         tuiBelowCover.backgroundColor = base
         bottomFade.gradient.colors = [base.withAlphaComponent(0).cgColor, base.cgColor]
@@ -642,10 +641,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // composer (in light mode inside a workspace they drew light glass
         // over the black grid).
         keyBar.overrideUserInterfaceStyle = .dark
-        // The composer fills with the terminal theme's background (Leo,
-        // 2026-11-22: "dont draw unnecessary attention by making it light"),
-        // so its text and hairline take the theme's look, light or dark.
-        composer.overrideUserInterfaceStyle = terminalInterfaceStyle
+        composer.overrideUserInterfaceStyle = .dark
         jumpRow.overrideUserInterfaceStyle = .dark
         composer.sizingOptions = [.intrinsicContentSize]
         jumpRow.sizingOptions = [.intrinsicContentSize]
@@ -1179,7 +1175,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         super.viewIsAppearing(animated)
         registerEdgeEffectScrollView()
         #if DEBUG
-        ComposerProof.start(self, screen: "terminal")
         frameLog.start()
         TerminalScrollBench.install(self)
         #endif
@@ -1564,14 +1559,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// pill's glass, CMUX-10 review).
     private func updateBottomBacking() {
         bottomBacking.isHidden = !dock.showsKeyRow && !dock.showsComposer && jumpRowHeight == 0
-    }
-
-    /// Where the rows end: the stack's top, less the attachment strip's reach
-    /// above the field's own height. The strip draws over the rows behind it;
-    /// adding or removing attachments moves no row (Leo, 2026-11-23: "no
-    /// shift, nothing.").
-    private var contentBottomEdge: CGFloat {
-        bottomStack.frame.minY + (dock.showsComposer ? model.composerField.stripOverlap : 0)
     }
 
     private var composerGrowth: CGFloat {
@@ -3090,7 +3077,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Insets: content starts under the toolbar and ends above the composer.
         let top = chromeTop
         // The last row rests 8 pt above the composer card (SPEC M3).
-        var bottom = TerminalDocumentLayout.bottomInset(pageHeight: bounds.height, composerTop: contentBottomEdge)
+        var bottom = TerminalDocumentLayout.bottomInset(pageHeight: bounds.height, composerTop: bottomStack.frame.minY)
         // A grid shorter than the page pins to the top: its last row rests
         // above the letterbox, not on the composer.
         let pins = pinsHostGrid
@@ -5500,22 +5487,4 @@ final class FlingAnimator {
         if abs(velocity) < 8 { stop() }
     }
 }
-
-#if DEBUG
-/// `-cmux-mobile-composer-proof`: the composer's cap and the strip's zero shift
-/// (`ComposerProof`, ComposerHeightCapUITests).
-extension TerminalViewController: ComposerProofHost {
-    var proofView: UIView { view }
-    var proofCardFrame: CGRect { composerHost.view.convert(composerHost.view.bounds, to: nil) }
-    var proofContentY: CGFloat? { scrollView.convert(CGPoint.zero, to: nil).y }
-    func proofSetText(_ text: String) { model.composerText = text }
-    func proofSetAttachments(_ count: Int) {
-        model.attachments = (0..<count).map { ComposerAttachment(kind: .file, name: "proof-\($0).log", byteCount: 4_096) }
-    }
-    func proofSetKeyboard(_ up: Bool) {
-        if up { model.focusComposer() } else { view.endEditing(true) }
-    }
-    var proofField: ComposerReturnTextView? { model.composerField.view }
-}
-#endif
 #endif

@@ -341,7 +341,7 @@ private struct ToastHost: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .frame(minHeight: 36)
-                .cmuxMobileFloatingGlass(in: .capsule)
+                .glassEffect(.regular, in: .capsule)
                 .padding(.top, 8)
                 .transition(.opacity.combined(with: .offset(y: -12)))
                 .id(value.id)

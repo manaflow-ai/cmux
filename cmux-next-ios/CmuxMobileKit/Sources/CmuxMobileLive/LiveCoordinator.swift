@@ -357,16 +357,10 @@ public final class LiveCoordinator {
                     self?.chatSessionChanged(id: summary.id, macID: summary.macID)
                 }
             }
-            // A tab this phone just bound opens on its chat before the tree lists the bind (which then changes nothing).
-            let listed = owner?.tree?.agentTabs[summary.id]?.session
-            if listed != nil { self.boundHere[key] = nil }
-            let session = listed ?? self.boundHere[key]
+            let session = owner?.tree?.agentTabs[summary.id]?.session
             self.sourcedSessions[key] = (tabID: summary.id, macID: summary.macID, session: session, provisional: false)
             guard let owner, let session else {
-                // The first send starts the chat in this tab, on the tab's own Mac.
-                let macName: String? = owner?.name ?? self.link.target?.name
-                let start: UnboundAgentSource.Start? = owner.map { self.unboundStart($0, summary: summary, key: key) }
-                return UnboundAgentSource(summary: summary, macName: macName, start: start)
+                return UnboundAgentSource(summary: summary, macName: owner?.name ?? self.link.target?.name)
             }
             return self.agentSource(owner, session: session, summary: scoped)
         }
@@ -379,31 +373,6 @@ public final class LiveCoordinator {
         // Which chat each terminal agent shows, read now: an offline relaunch opens on its kept turns.
         if let kept = transcriptCache?.terminalChats { Task { await kept.load() } }
         watchNetwork()
-    }
-
-    /// A tab this phone just bound to the chat it started (its first send), until the Mac's tree
-    /// lists the bind: its chat opens on that session meanwhile. Gone with the tab's store.
-    @ObservationIgnored var boundHere: [String: String] = [:]
-
-    /// Starts the chat in tab `summary`, then rebuilds its store on the bound session.
-    /// The replacement store adopts the first message with its original prompt id and shows
-    /// any send failure on that same message.
-    private func unboundStart(_ owner: MacSession, summary: AgentSessionSummary, key: String) -> UnboundAgentSource.Start {
-        { [weak self, weak owner] (_: String, _: [AgentAttachment]) async throws in
-            guard let self, let owner else { throw WorkspaceCreationError("Not connected", isForPerson: true) }
-            let session = try await owner.creation.startUnboundChat(tabID: summary.id, harness: summary.harness)
-            self.bindFirst(session: session, summary: summary, key: key)
-        }
-    }
-
-    func bindFirst(session: String, summary: AgentSessionSummary, key: String,
-                   directory: AgentSessionDirectory = .shared) {
-        boundHere[key] = session
-        sourcedSessions[key] = nil
-        directory.invalidate(id: summary.id, macID: summary.macID)
-        // Rebuilding adopts the first message under its original prompt id. Sending its text
-        // again here would mint another id and make the Mac execute the same message twice.
-        _ = directory.store(for: summary)
     }
 
     /// A tab's new chat source: a loading one keeps the earlier loading source's held prompts; a
@@ -1691,64 +1660,43 @@ final class PendingAgentSource: AgentSessionSource {
 }
 
 /// An agent tab with no acpmux session yet: a new chat on the Mac that has
-/// not had its first message. It shows as a new chat, and its first send starts
-/// the chat from the phone, in this tab (``LiveWorkspaceCreationBackend/startUnboundChat``;
-/// Leo, 2026-11-18: "you should be able to just start the chat right there");
-/// once the tab is bound the coordinator rebuilds the store live on its session.
+/// not had its first message. The Mac starts a chat's session from its own
+/// first send (the daemon starts only `registry:` tabs), so the phone says so;
+/// once the Mac binds the session the coordinator rebuilds the store live.
 @MainActor
 final class UnboundAgentSource: AgentSessionSource {
-    /// Starts the tab's chat and sends it the first message (through the bound chat, which then shows);
-    /// nil when the phone cannot (no link to the tab's Mac). Throws, with nothing sent, when the chat did not start.
-    typealias Start = @MainActor (_ text: String, _ attachments: [AgentAttachment]) async throws -> Void
-
     let summary: AgentSessionSummary
     let macName: String
-    private let start: Start?
-    /// A start is running: a second send waits for it rather than starting another chat.
-    private var starting = false
 
-    init(summary: AgentSessionSummary, macName: String?, start: Start? = nil) {
+    init(summary: AgentSessionSummary, macName: String?) {
         self.summary = summary
         self.macName = macName ?? summary.macName
-        self.start = start
     }
 
-    /// Why a send could not start the chat, with no link to the tab's Mac.
-    static func notConnected(mac: String) -> String {
-        "Connect to \(mac) to start this chat."
+    static func notStarted(agent: String, mac: String) -> String {
+        "\(agent) hasn't started in this tab. Send the first message from cmux on \(mac); the chat continues here."
     }
 
     private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
 
     func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
+        continuation.yield(.clientError(Self.notStarted(agent: summary.agentName, mac: macName)))
         continuations.append(continuation)
         return stream
     }
 
-    /// The first message starts the chat; a start that fails hands the draft back here with why
-    /// (once bound, the chat on screen is the session's, which hands back a failed send itself).
+    /// A prompt can't start the chat from the phone: say why again, and give the prompt back to
+    /// the composer (one held while the chat loaded comes here once the tree says it is unbound).
     func send(_ intent: AgentClientIntent) {
-        guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { return }
-        let notSent = { [weak self] (reason: String) in
-            for continuation in self?.continuations ?? [] {
-                continuation.yield(.promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: reason))
-            }
+        let message = Self.notStarted(agent: summary.agentName, mac: macName)
+        let event: AgentSessionEvent
+        if case .prompt(let text, let attachments, _, let promptID, _) = intent {
+            event = .promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: message)
+        } else {
+            event = .clientError(message)
         }
-        guard let start else { return notSent(Self.notConnected(mac: macName)) }
-        guard !starting else { return notSent("\(summary.agentName) is still starting. Send again in a moment.") }
-        starting = true
-        for continuation in continuations { continuation.yield(.historyLoading(true)) }
-        // task-owner: one start; the bound chat replaces this one on screen
-        Task { [weak self] in
-            do {
-                try await start(text, attachments)
-            } catch {
-                notSent((error as? WorkspaceCreationError)?.message ?? String(describing: error))
-                for continuation in self?.continuations ?? [] { continuation.yield(.historyLoading(false)) }
-            }
-            self?.starting = false
-        }
+        for continuation in continuations { continuation.yield(event) }
     }
 
     var artifactSource: any ArtifactSource {

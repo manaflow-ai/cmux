@@ -46,17 +46,6 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
         case notSent
     }
 
-    /// The key the turn's rows were drawn under before the Mac named the turn: the bubble this phone
-    /// drew as it sent (`localSend`) keeps its rows when the Mac's turn takes its place, so the
-    /// bubble is never taken out and put in again.
-    public var localKey: String?
-
-    /// What the transcript keys the turn's own rows by (its prompt bubble, working line, footer).
-    public var rowKey: String { localKey ?? id }
-
-    /// Drawn as sent, not yet recorded on the Mac.
-    public var isUnconfirmed: Bool { localSend != nil }
-
     public init(id: String, prompt: String, promptID: String? = nil, attachments: [AgentAttachment] = [], promptAt: Date) {
         self.id = id
         self.prompt = prompt
@@ -244,9 +233,6 @@ public final class AgentChatStore {
     public private(set) var summary: AgentSessionSummary
     public private(set) var turns: [AgentTurn] = []
     public private(set) var queue: [QueuedPrompt] = []
-    /// Messages with files on their way to the Mac, oldest first: each shows at once with its
-    /// upload's progress until the Mac echoes it (`userMessage`) or it comes back (`promptNotSent`).
-    public private(set) var outgoing: [OutgoingMessage] = []
     public private(set) var availableCommands: [ACPAvailableCommand] = []
     public private(set) var configOptions: [ACPConfigOption] = []
     public private(set) var models: [ACPModelInfo] = []
@@ -457,13 +443,6 @@ public final class AgentChatStore {
     /// Set by the composer when it took its place without motion (the chat opened on its
     /// history): the bottom stack's next height lands at once too (then cleared).
     @ObservationIgnored var placeBottomStackInstantly = false
-    /// Set by the composer when its draft gained or lost a line: the bottom stack's next
-    /// height change moves on `ComposerLineMotion` (then cleared).
-    @ObservationIgnored var lineMotionPending = false
-    #if os(iOS)
-    /// The new-chat entrance (`NewChatEntrance`) plays once per chat: which parts already did.
-    @ObservationIgnored var newChatEntrance = NewChatEntrance.Played()
-    #endif
     private var currentMessageID: String?
     /// Retained output belongs to the failed attempt, even when chunks carry no message ID.
     private var startsNewAttempt = false
@@ -526,7 +505,6 @@ public final class AgentChatStore {
             var turn = AgentTurn(id: id, prompt: text, promptID: promptID, attachments: attachments, promptAt: Date())
             turn.localSend = .sending
             turns.append(turn)
-            justSent = (id, ProcessInfo.processInfo.systemUptime)
         } else {
             return
         }
@@ -612,14 +590,14 @@ public final class AgentChatStore {
         var carriedIDs: Set<String> = []
         for turn in turns {
             if let local = turn.localSend, let promptID = turn.promptID,
-               !deletedSends.contains(promptID), carriedIDs.insert(promptID).inserted {
+               carriedIDs.insert(promptID).inserted {
                 waiting.append(WaitingMessage(prompt: turn.prompt, promptID: promptID,
                                               attachments: turn.attachments, promptAt: turn.promptAt,
                                               localSend: local))
             }
             for item in turn.items {
                 guard case .steer(let message) = item, !seenPromptIDs.contains(message.promptID),
-                      !deletedSends.contains(message.promptID), carriedIDs.insert(message.promptID).inserted else { continue }
+                      carriedIDs.insert(message.promptID).inserted else { continue }
                 waiting.append(WaitingMessage(prompt: message.text, promptID: message.promptID,
                                               attachments: message.attachments, promptAt: message.at,
                                               localSend: .sending, steer: true))
@@ -861,9 +839,6 @@ public final class AgentChatStore {
         resendable = nil
         let promptID = resend ?? UUID().uuidString.lowercased()
         keepSent(attachments, promptID: promptID)
-        if !attachments.isEmpty, !outgoing.contains(where: { $0.id == promptID }) {
-            outgoing.append(OutgoingMessage(id: promptID, text: text, attachments: attachments))
-        }
         // One of the agent's own slash commands waits for the turn and runs as its own.
         let steers = steer && !Self.commandWaitsForTurn(text, harness: summary.harness, commands: availableCommands)
         #if DEBUG && os(iOS)
@@ -873,17 +848,6 @@ public final class AgentChatStore {
                             promptID: promptID, resend: resend != nil))
         // Drawn now, before the Mac answers: the chat feels connected while the link comes back.
         if !source.isReadOnly { showSent(text, attachments: attachments, promptID: promptID, steer: steers) }
-    }
-
-    /// The row key of the turn the last send drew and when: its rows settle in on the send's
-    /// motion instead of fading in, in every transcript that shows them first within a moment.
-    @ObservationIgnored private var justSent: (key: String, at: TimeInterval)?
-
-    /// The row key of the turn drawn as sent within the last second (nil when there is none).
-    /// Every transcript showing this store reads it; each shows a row as new only once.
-    func justSentRowKey(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
-        guard let justSent, now - justSent.at < 1 else { return nil }
-        return justSent.key
     }
 
     #if DEBUG && os(iOS)
@@ -1179,33 +1143,6 @@ public final class AgentChatStore {
     }
 
     /// Resume (the Mac's Resume over a paused queue): acpmux runs the held prompts again.
-    /// Stops a message on its way, at any stage (uploading, waiting for the link or a retry,
-    /// being written): it comes back to the composer (`promptNotSent`) to edit and send again,
-    /// as a new message.
-    public func cancelSend(promptID: String) {
-        stoppedSends.insert(promptID)
-        source.send(.cancelSend(promptID: promptID))
-    }
-
-    /// Deletes a message on its way: its row goes now and nothing comes back to the composer.
-    public func deleteSend(promptID: String) {
-        deletedSends.insert(promptID)
-        outgoing.removeAll { $0.id == promptID }
-        dropLocal(promptID)
-        source.send(.deleteSend(promptID: promptID))
-    }
-
-    /// Send now: a message waiting on a retry goes at once.
-    public func retrySend(promptID: String) {
-        source.send(.retrySend(promptID: promptID))
-    }
-
-    /// Messages the person stopped: one that comes back is sent again as a new message (a
-    /// stopped one may have been taken off the Mac's queue under its id).
-    @ObservationIgnored private var stoppedSends: Set<String> = []
-    /// Messages the person deleted: one that comes back anyway is dropped.
-    @ObservationIgnored private var deletedSends: Set<String> = []
-
     public func resumeQueue() {
         guard queuePaused else { return }
         source.send(.resumeQueue)
@@ -1321,13 +1258,11 @@ public final class AgentChatStore {
             #endif
             retryRequested = false
             currentMessageID = nil
-            outgoing.removeAll { $0.id == promptId }
             reached(promptId)
             // The Mac's record of a message drawn at once: its turn takes the bubble's place.
             landed(promptId)
             // This phone's waiting bubbles stay after the Mac's turns, in the order sent.
             var waiting = takeWaitingBubbles()
-            let shown = waiting.first { $0.id == Self.localTurnID(promptId) }
             waiting.removeAll { $0.id == Self.localTurnID(promptId) }
             defer { if !waiting.isEmpty { turns += waiting } }
             if gapFiller != nil { gapLeftQueue.insert(promptId) }
@@ -1352,13 +1287,11 @@ public final class AgentChatStore {
                 if let last = lastRecordedIndex {
                     turns[last].items.removeAll { if case .steer(let m) = $0 { m.promptID == promptId } else { false } }
                 }
-                let sent = Self.sentAttachments(sentAttachments[promptId], recorded: attachments)
                 promptedTurnID = turnId
                 startsNewAttempt = false
-                var turn = AgentTurn(id: turnId, prompt: text, promptID: promptId, attachments: sent, promptAt: at)
-                // The prompt this phone drew as it sent it: this turn keeps that bubble's rows.
-                turn.localKey = shown?.id
-                turns.append(turn)
+                turns.append(AgentTurn(id: turnId, prompt: text, promptID: promptId,
+                                       attachments: Self.sentAttachments(sentAttachments[promptId], recorded: attachments),
+                                       promptAt: at))
             }
             // The turn holds them now.
             sentAttachments[promptId] = nil
@@ -1559,31 +1492,7 @@ public final class AgentChatStore {
             awaitsPermissionReply = false
             retryRequested = false
             clientError = message
-        case .promptUploading(let promptID, let progress):
-            guard let index = outgoing.firstIndex(where: { $0.id == promptID }) else { break }
-            // Steps hop to the main actor one by one: an older one that lands late is dropped.
-            if let shown = outgoing[index].progress, shown.name == progress.name, shown.attempt == progress.attempt,
-               shown.sent > progress.sent, progress.phase == .sending { break }
-            outgoing[index].progress = progress
-        case .pendingSends(let rows):
-            let shown = Dictionary(rows.map { ($0.promptID, $0) }, uniquingKeysWith: { first, _ in first })
-            // A text message's row is the outbox's alone; one with files stays until its echo.
-            outgoing.removeAll { $0.attachments.isEmpty && shown[$0.id] == nil }
-            for index in outgoing.indices {
-                let row = shown[outgoing[index].id]
-                outgoing[index].waiting = row?.waiting ?? false
-                outgoing[index].canSendNow = row?.canSendNow ?? false
-                outgoing[index].stopping = row?.stopping ?? false
-            }
-            for row in rows where !deletedSends.contains(row.promptID) && !outgoing.contains(where: { $0.id == row.promptID }) {
-                outgoing.append(OutgoingMessage(id: row.promptID, text: row.text, attachments: [],
-                                                waiting: row.waiting, canSendNow: row.canSendNow, stopping: row.stopping))
-            }
         case .promptNotSent(let text, let attachments, let promptID, let reason):
-            outgoing.removeAll { $0.id == promptID }
-            if deletedSends.remove(promptID) != nil { break }
-            let stopped = stoppedSends.remove(promptID) != nil
-            defer { if stopped, resendable?.promptID == promptID { resendable = nil } }
             // The transcript already showed it run: only its reply was lost.
             guard !seenPromptIDs.contains(promptID) else { break }
             if reason == Self.unreachableNotice {
@@ -2280,41 +2189,8 @@ extension AgentChatStore {
         awaitsFirstPrompt || isStarting && !isOffline && summary.status != .disconnected
     }
 
-    /// The loading state's words show. A start says so at once (the person just asked for
-    /// it); a chat catching up or reconnecting shows only its spinner, and its words only after
-    /// ``QuietStatusGate/threshold`` (Leo's quiet-connection rule: no "Loading" sentence for a
-    /// wait that ends in a moment; iOS release bar read-back, 2026-11-22, shot 14).
-    public var loadingTextShows: Bool { showsStarting || quietStatus.isShown }
-
     /// "Starting Claude…"; the Mac's default agent, not named yet, is "Starting chat…".
     public static func startingText(_ summary: AgentSessionSummary) -> String {
         summary.harness.isEmpty ? "Starting chat…" : "Starting \(summary.agentName)…"
-    }
-}
-
-/// A message the phone is sending (``AgentChatStore/outgoing``): one with files from the tap, a
-/// text one while it waits.
-public struct OutgoingMessage: Identifiable, Equatable, Sendable {
-    public let id: String
-    public let text: String
-    public let attachments: [AgentAttachment]
-    /// The current file's upload; nil until its first step.
-    public var progress: AgentUploadProgress?
-    /// Not gone yet past the quiet threshold (the link, a backoff, a "not now").
-    public var waiting: Bool
-    /// Send now is offered.
-    public var canSendNow: Bool
-    /// Stopped after it may have reached the Mac: its removal is awaited.
-    public var stopping: Bool
-
-    public init(id: String, text: String, attachments: [AgentAttachment], progress: AgentUploadProgress? = nil,
-                waiting: Bool = false, canSendNow: Bool = false, stopping: Bool = false) {
-        self.id = id
-        self.text = text
-        self.attachments = attachments
-        self.progress = progress
-        self.waiting = waiting
-        self.canSendNow = canSendNow
-        self.stopping = stopping
     }
 }

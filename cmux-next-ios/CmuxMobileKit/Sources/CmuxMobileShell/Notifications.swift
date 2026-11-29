@@ -200,8 +200,6 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
         LaunchMarks.shared.mark("did_finish_launching")
         defer { LaunchMarks.shared.mark("did_finish_launching_done") }
         UNUserNotificationCenter.current().delegate = self
-        // An agent chat pushed on Home or the Feed turns with the phone, like a workspace's chat tab page.
-        AgentChatPageOrientation.shared.onChange = { ScreenSharingOrientation.shared.tabPage("pushed-agent-chat", shows: $0) }
         // The App Group resolves once, off the main thread (its lookup is a synchronous XPC).
         PushAppGroup.prime()
         PushReplies.shared.registerCategories()

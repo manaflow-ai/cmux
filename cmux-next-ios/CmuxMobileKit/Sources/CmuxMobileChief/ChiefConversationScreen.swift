@@ -3,7 +3,6 @@ import CmuxConversationCore
 import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxConversationUI
-import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileSupport
 import SwiftUI
@@ -153,7 +152,6 @@ struct ChiefConversationController: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> ChiefConversationContainer {
         let conversation = ConversationViewController(store: session.store, options: options,
                                                       keyboard: context.environment.mobileKeyboardFrameTracker)
-        conversation.dismissesKeyboardAfterSend = { CmuxMobilePreferences.dismissKeyboardAfterSend() }
         // A screen rebuilt in place (a new store) takes over the old one's
         // composer now, before either appears or disappears: SwiftUI may show
         // the new one before the old one leaves.
@@ -483,8 +481,9 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     // MARK: Chief's streaming reply
 
     /// The streaming reply bubble and status line (``ChiefLiveBubble``),
-    /// over the end of the transcript. The reply text, status line and details
-    /// take touches in their own bounds. The rest passes through to the transcript.
+    /// over the end of the transcript. Only the status line and its details
+    /// take touches (``ChiefLiveHitArea``); everywhere else the transcript
+    /// under it scrolls and takes long-presses as usual.
     private let liveHitArea = ChiefLiveHitArea()
     private lazy var liveBubble: UIHostingController<ChiefLiveBubble> = {
         let host = UIHostingController(rootView: ChiefLiveBubble(session: session, hitArea: liveHitArea))

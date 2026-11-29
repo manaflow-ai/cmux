@@ -35,17 +35,12 @@ struct ChatComposer: View {
     /// shown over the composer (the draft stays). Empty: none offered.
     var cmuxCommands: [CmuxSlashCommand] = []
     var runCmuxCommand: (@MainActor (CmuxSlashCommand, String) async -> String?)?
-    /// Where the screen reads how far the attachment strip reaches above the
-    /// field's own height (the transcript's inset leaves it out).
-    var fieldRef: ComposerFieldRef?
     @State private var showPhotos = false
     @AppStorage(ComposerFooterFactsMode.key) private var footerFactsMode = ComposerFooterFactsMode.off.rawValue
     private let voice = AgentVoiceLauncher.shared
     @State private var showFiles = false
     @State private var showCamera = false
     @State private var photoItems: [PhotosPickerItem] = []
-    /// Picked videos Photos is still copying out (a large one takes seconds): a chip each.
-    @State private var preparingVideos = 0
     @State private var optimizingImageIDs = Set<String>()
     /// An attachment tapped before sending: previewed full screen.
     @State private var preview: FilePreviewRequest?
@@ -383,22 +378,13 @@ struct ChatComposer: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !collapsed {
-                // Strip and text share the cap: the field gives the strip its
-                // height, and the transcript's inset leaves out what reaches above
-                // the field's own height, so no row moves (Leo, 2026-11-23: "simply
-                // have it within the top part of the composer. the inner area grows
-                // at the top. no shift, nothing.").
-                if !attachments.isEmpty || preparingVideos > 0 {
+                if !attachments.isEmpty {
                     attachmentStrip
-                        .frame(height: ComposerHeightCap.stripHeight, alignment: .top)
                 }
                 // Return starts a new line, the send button sends; a hardware
                 // keyboard's Return sends, Shift-Return starts a new line.
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
-                                  onPasteAttachments: pasteAttachments,
-                                  stripReserve: ComposerHeightCap.stripReserve(hasAttachments: !attachments.isEmpty || preparingVideos > 0),
-                                  fieldRef: fieldRef,
-                                  onLineChange: { store.lineMotionPending = true })
+                                  onPasteAttachments: pasteAttachments)
                     .padding(.horizontal, 16)
                     .padding(.top, 14)
                     .padding(.bottom, 6)
@@ -406,7 +392,6 @@ struct ChatComposer: View {
             }
             HStack(spacing: 8) {
                 plusMenu
-                if voice.placement == .leading { voiceButton }
                 if collapsed {
                     // One placeholder: the collapsed capsule reads the same as the field it opens.
                     Text(placeholder)
@@ -430,11 +415,8 @@ struct ChatComposer: View {
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
                 // button (ChatGPT's composer); while the agent runs it sits beside Stop.
-                // Hidden unless turned on in Settings → Composer (Leo, 2026-11-22: "im
-                // hiding this by default"); "Left of Field" puts it after +.
-                let voiceInSend = voice.placement == .sendButton
-                if primaryState == .empty || primaryState == .stop, voiceInSend { voiceButton }
-                if primaryState != .empty || !voiceInSend { primaryButton }
+                if primaryState == .empty || primaryState == .stop, voice.isAvailable { voiceButton }
+                if primaryState != .empty || !voice.isAvailable { primaryButton }
             }
             .padding(.horizontal, 8)
             // CMUX-46: the collapsed "Reply to <agent>" capsule is the 44 pt row plus 2 pt each
@@ -801,18 +783,8 @@ struct ChatComposer: View {
         LoadFrameProbe.shared?.event("send")
         #endif
         store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
-        // A send that glides (`ChatSendMotion`): the field clears and shrinks on the spring the
-        // sent bubble glides in on (the transcript's `ChatSendSettle`), as one motion. Otherwise
-        // a multi-line draft shrinks to one line on the line motion, with the transcript.
-        if ChatSendMotion.current != .off {
-            withAnimation(.cmuxMobileSmooth.unlessReduceMotion) {
-                text = ""
-                attachments = []
-            }
-        } else {
-            withAnimation(ComposerLineMotion.animation.unlessReduceMotion) { text = "" }
-            attachments = []
-        }
+        text = ""
+        attachments = []
         sendCount += 1
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
     }
@@ -829,18 +801,6 @@ struct ChatComposer: View {
                         attachments.removeAll { $0.id == attachment.id }
                     }
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
-                }
-                if preparingVideos > 0 {
-                    HStack(spacing: 6) {
-                        CmuxSpinner().controlSize(.small)
-                        Text(preparingVideos == 1 ? "Preparing video…" : "Preparing \(preparingVideos) videos…")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 56)
-                    .background(Color.cmuxMobileFill, in: .rect(cornerRadius: 12, style: .continuous))
-                    .accessibilityElement(children: .combine)
-                    .transition(.opacity)
                 }
             }
             .padding(.horizontal, 12)
@@ -892,7 +852,7 @@ struct ChatComposer: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
-        .cmuxMobileFloatingGlass(in: .rect(cornerRadius: 20, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
         .padding(.horizontal, 12)
     }
 
@@ -924,7 +884,7 @@ struct ChatComposer: View {
                 .accessibilityLabel(Text("Mention \(artifact.reference)"))
             }
         }
-        .cmuxMobileFloatingGlass(in: .rect(cornerRadius: 20, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
         .padding(.horizontal, 12)
     }
 
@@ -943,10 +903,8 @@ struct ChatComposer: View {
     private func loadPhotos(_ items: [PhotosPickerItem]) async {
         for item in items {
             if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-                preparingVideos += 1
                 let started = ContinuousClock.now
                 let picked = try? await item.loadTransferable(type: PickedMovie.self)
-                preparingVideos -= 1
                 let elapsed = ContinuousClock.now - started
                 PickedMovie.log.info("pick ms=\(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000) ok=\(picked != nil)")
                 guard let movie = picked else {
@@ -1053,7 +1011,7 @@ struct QueuedPromptsView: View {
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 40)
-        .cmuxMobileFloatingGlass(in: .capsule)
+        .glassEffect(.regular, in: .capsule)
         .accessibilityElement(children: .contain)
     }
 
@@ -1087,7 +1045,7 @@ struct QueuedPromptsView: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 40)
-                .cmuxMobileFloatingGlass(in: .capsule)
+                .glassEffect(.regular, in: .capsule)
         }
         .accessibilityIdentifier("chat.queued")
     }
