@@ -5,8 +5,9 @@
 // frame with 2,000 rows. Chrome's model: a change repaints what it damages.
 //
 // When a snapshot differs from the one the pane drew only in that row's text (`textOnly`), the
-// pane keeps its snapshot and the row's newer value goes here; the transcript reads it
-// (`useStreamingRow`) and draws that one row. Any other change goes through the pane as before and
+// pane keeps its snapshot and the row's newer value goes here; that one row reads it
+// (`useLiveStreamingRow`, in RowFrame) and redraws itself, so the transcript does not re-render
+// per chunk. Any other change goes through the pane as before and
 // clears this store in the same turn, so the pane's own rows are the truth again. The store holds
 // one value; nothing else owns it.
 import { startTransition, useLayoutEffect, useMemo, useRef, useState } from "react";
