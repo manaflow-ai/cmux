@@ -116,7 +116,10 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
 
     public var errorDescription: String? {
         switch code {
-        case "app.model_connection", Self.connectionKeyRefusedCode:
+        case "app.model_connection":
+            // The generic "temporarily unavailable" covers several causes on this Mac's side; its code goes beside it.
+            if let detail, let reason, reason.hasPrefix("acpmux.") || reason == "credential.unavailable" { "\(detail) (\(reason))" } else { detail }
+        case Self.connectionKeyRefusedCode:
             detail
         case "agent_session.personal_connection_on_team_vm":
             RefusalStrings.text("handlers.refusal.agentRemoteStart.personalConnectionOnTeamVm", "Personal connections run only on your own Cloud machine.")
