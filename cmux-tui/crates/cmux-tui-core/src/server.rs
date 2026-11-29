@@ -141,7 +141,6 @@ mod agent_cli_job;
 mod agent_inventory;
 #[cfg(unix)]
 mod agent_session_attach;
-pub(crate) use agent_session_attach::ENDPOINT_HARNESS_CAPABILITIES;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
@@ -164,7 +163,8 @@ pub use agent_session_attach::{
 };
 #[cfg(unix)]
 pub(crate) use agent_session_attach::{
-    close_chat_shares, close_listed_chat_shares, close_unlisted_chat_shares, open_chat_shares,
+    ENDPOINT_HARNESS_CAPABILITIES, close_chat_shares, close_listed_chat_shares,
+    close_unlisted_chat_shares, open_chat_shares,
 };
 #[cfg(unix)]
 pub use machine_chats::machine_chats;
