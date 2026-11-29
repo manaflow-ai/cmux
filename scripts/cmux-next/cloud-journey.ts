@@ -1856,8 +1856,28 @@ export function preclaimLoginMode(spare: string | null, machine: string | null =
   return spare !== null && machine === spare ? "preclaim" : "post-bind";
 }
 
-/** The guest check that the claude login the preclaim installed is the machine's own (agent-auth.sh); prints own-login. */
-export const OWN_LOGIN_CHECK = ". /etc/cmux/agent-auth.sh >/dev/null 2>&1 && HOME=/home/cmux cmux_agent_has_own_login claude && echo own-login";
+/** The guest check that the `provider` login the preclaim installed is the machine's own (agent-auth.sh); prints own-login. */
+export function ownLoginCheck(provider: "claude" | "codex"): string {
+  return `. /etc/cmux/agent-auth.sh >/dev/null 2>&1 && HOME=/home/cmux cmux_agent_has_own_login ${provider} && echo own-login`;
+}
+
+/**
+ * Why --preclaim-login copies no login onto the spare, or null when it copies one. A Codex stub leg copies its made-up
+ * sign-in, which the stub's model provider needs on the machine before warm-home starts the agent there: without the
+ * copy the leg had no prepared spare and skipped warm-home ("no keyed spare was ready for the reserved home chat").
+ * A real Codex leg copies none: the app copies no login onto a spare (CloudSpareWarm.swift).
+ */
+export function preclaimSkipReason(o: { agent: string; provider?: "claude" | "codex"; modelStub: boolean; login: string; gatewayAny: boolean; skipped: boolean }): string | null {
+  if (!o.provider) return `agent ${o.agent}: no login to copy`;
+  if (o.provider === "codex" && !o.modelStub) return `agent ${o.agent}: a real Codex leg has no spare copy (the app copies none)`;
+  if (o.gatewayAny) return "--gateway: the chat machine gets no login";
+  if (!o.login) return "no login to copy";
+  if (o.skipped) return "--skip";
+  return null;
+}
+
+/** The Claude own-login check (ownLoginCheck). */
+export const OWN_LOGIN_CHECK = ownLoginCheck("claude");
 
 /**
  * One exec that runs the installer on a staged credential, removes the staged file whatever the installer answered,
@@ -1893,7 +1913,7 @@ async function installPreclaimLogin(api: Api, machine: string, exec: Exec, progr
  * A spare warmed for the account with the person's login copied onto it on spare.ready, as the app's SpareReady path.
  * `readyFrame` and `spareRow` time its refill to ready (preclaimRefillToReady); both null with no spare.
  */
-export type PreparedSpare = { spare: string | null; generation: unknown; leaseId: string | null; request: Record<string, unknown>; readyFrame?: unknown; spareRow?: unknown; warmReason?: string | null; phases?: PreclaimPhases };
+export type PreparedSpare = { spare: string | null; generation: unknown; leaseId: string | null; request: Record<string, unknown>; readyFrame?: unknown; spareRow?: unknown; warmReason?: string | null; phases?: PreclaimPhases; provider?: "claude" | "codex" };
 
 /**
  * Where one spare's preclaim time went, each phase's own ms in order (prepareSpareLogin): the warm that names the spare,
@@ -2006,7 +2026,10 @@ export async function prepareSpareLogin(a: {
   index: number;
   journey: Journey;
   readyBudgetMs?: number;
+  /** Whose login `login` is; Claude unless named. */
+  provider?: "claude" | "codex";
 }): Promise<PreparedSpare> {
+  const provider = a.provider ?? "claude";
   const phases: PreclaimPhases = {};
   let mark = Date.now();
   const lap = (name: keyof PreclaimPhases) => { const now = Date.now(); phases[name] = now - mark; mark = now; };
@@ -2029,7 +2052,7 @@ export async function prepareSpareLogin(a: {
     spareRow = ready0.row ?? (await waitForSpareReady(a.api, spare, 300_000, { frame: () => new Promise<never>(() => {}) })).row;
     lap("row");
     // The own-login check rides the install's exec (preclaimInstallCommand): install covers both now.
-    const own = await installPreclaimLogin(a.api, spare, exec, a.programs, a.login, a.index, a.ownerScope, OWN_LOGIN_CHECK);
+    const own = await installPreclaimLogin(a.api, spare, exec, a.programs, a.login, a.index, a.ownerScope, ownLoginCheck(provider));
     lap("install");
     if (!own.includes("own-login")) throw new Error(`preclaim ${a.index}: guest receipt missing before claim`);
     if (copy.generation) {
@@ -2037,11 +2060,18 @@ export async function prepareSpareLogin(a: {
       lap("installed_warm");
     }
   }
-  return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), phases };
+  return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), phases, provider };
 }
 
-/** Whether the claim answer's machine carries the login the spare's copy installed (warm-spare loginReceipt). */
+/**
+ * Whether the claim answer's machine carries the login the spare's copy installed (warm-spare loginReceipt).
+ * The ledger keeps Claude receipts only (spare_warm.rs COPIED_PROVIDER): the app copies no login onto a spare
+ * (CloudSpareWarm.swift), so a Codex receipt would always say not installed. A Codex stub leg copies its auth.json
+ * only so the stub's model provider has a sign-in; its proof is the install's own-login check on this same machine
+ * (prepareSpareLogin throws without it), so the claimed spare is the receipt.
+ */
 export async function spareLoginReceipt(cmux: string, api: Pick<Api, "origin" | "bearer" | "team">, stateDir: string, installToken: string, prepared: PreparedSpare, machine: string): Promise<boolean> {
+  if (prepared.provider === "codex") return prepared.spare === machine;
   if (!prepared.generation) return false;
   const receipt = await runWarmSpare(cmux, api, stateDir, installToken, { ...prepared.request, loginReceipt: { machine, provider: "claude" } }).catch(() => ({} as Record<string, any>));
   return receipt.installed === true;
@@ -4821,6 +4851,17 @@ export const WARM_HOME_COMMAND =
   'else set --; fi; ' +
   '"$@" "$c" acp --json warm-home --wait 2>/dev/null; true';
 
+/**
+ * WARM_HOME_COMMAND for the run's agent. Claude's is the bare command. Any other harness names its shape as
+ * spare_shapes.rs warm_home_command does (`--shape 'codex:MODEL'`): a bare warm-home warms the default harness,
+ * so a Codex leg's chat found no Codex agent waiting.
+ */
+export function warmHomeCommand(harness: string, model = ""): string {
+  if (!harness || harness === "claude") return WARM_HOME_COMMAND;
+  const shape = model ? `${harness}:${model}` : harness;
+  return WARM_HOME_COMMAND.replace("warm-home --wait", `warm-home --wait --shape ${shq(shape)}`);
+}
+
 /** The guest-side read of tickets consumed by an app-style home start. */
 export const CLAIMED_MARKERS_COMMAND =
   'for f in "$HOME"/chats/.claimed-*; do [ -f "$f" ] && basename "$f"; done | sort';
@@ -6717,11 +6758,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (preclaimLoginCmux && !reuse) {
       const t0 = Date.now();
       const name = "preclaim login (spare.ready)";
-      if (provider !== "claude" || !login || gatewayAny || only.has("login") || only.has("chat")) {
-        J.skip(name, provider !== "claude" ? `agent ${agent}: the spare copy is Claude's` : gatewayAny ? "--gateway: the chat machine gets no login" : !login ? "no login to copy" : "--skip");
+      const skipWhy = preclaimSkipReason({ agent, provider, modelStub, login, gatewayAny, skipped: only.has("login") || only.has("chat") });
+      if (skipWhy !== null || !provider) {
+        J.skip(name, skipWhy ?? `agent ${agent}: no login to copy`);
       } else {
         try {
-          if (!validLogin("claude", login)) throw new Error("CLAUDE_CODE_OAUTH_TOKEN is not a `claude setup-token` login");
+          if (!validLogin(provider, login)) throw new Error(provider === "codex" ? "the Codex login is not a ChatGPT sign-in (auth.json with tokens)" : "CLAUDE_CODE_OAUTH_TOKEN is not a `claude setup-token` login");
           preclaimStateDir = mkdtempSync(path.join(tmpdir(), "cmux-preclaim-login-"));
           const scopeTeam = team ?? install.team ?? String(user?.personal_team ?? user?.team ?? "");
           // The platform the app sends a warm to: client-config's platform_origin, as the burst does. The API host
@@ -6737,7 +6779,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const { prepared: got, wait } = await waitForReadySpare(() => prepareSpareLogin({
             api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token,
             request: { platform, account, scope, currentScope: scope }, wireTeam,
-            programs: loginPrograms(readFileSync(INSTALLER_SWIFT, "utf8"), "claude", Boolean(team)), login,
+            programs: loginPrograms(readFileSync(INSTALLER_SWIFT, "utf8"), provider, Boolean(team)), login, provider,
             ownerScope: team ? "owner or team" : "owner", index: 0, journey: J, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           prepared = got;
@@ -6803,7 +6845,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         J.record({ step: name, status: "skip", ms: 0, detail: "no keyed spare was ready for the reserved home chat" });
       } else {
         try {
-          const warm = await directExec(api, prepared.spare, J)(WARM_HOME_COMMAND, 60_000);
+          const warm = await directExec(api, prepared.spare, J)(warmHomeCommand(harness, askedModel), 60_000);
           const answer = parseWarmHomeAnswer(warm.stdout);
           J.record({ step: name, status: answer.state === "ready" ? "pass" : "skip", ms: Date.now() - t0, detail: answer.reason });
         } catch (error) {
