@@ -3162,6 +3162,7 @@ async fn dispatch_method(
         method::MUX_AUTO_SESSION_SET
         | method::MUX_AUTO_SESSION_MOVE
         | method::MUX_CHAT_MOVE
+        | method::MUX_SHARE_FORK_LAND
         | method::MUX_AUTO_SESSION_LEFTOVER
         | method::MUX_AUTO_SESSION_WAKE
         | method::MUX_AUTO_SESSION_TRANSCRIPT => {

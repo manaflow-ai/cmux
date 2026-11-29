@@ -181,6 +181,8 @@ pub(super) mod residency;
 mod wait_handoff;
 pub use residency::IdlePolicyKind;
 pub(crate) mod chat_export;
+// A guest's fork of someone's shared chat, landed as a new chat (RFD 0115 step 4).
+pub(crate) mod share_fork_land;
 mod idle_digest;
 mod idle_governor;
 pub(crate) mod image_size;

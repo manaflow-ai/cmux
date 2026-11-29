@@ -55,6 +55,13 @@ pub(super) async fn request(
     if m == method::MUX_CHAT_MOVE {
         return chat_move(hub, conn, params).await;
     }
+    // A guest's fork of someone's shared chat lands as a new chat of the person's, in their Cloud.
+    if m == method::MUX_SHARE_FORK_LAND {
+        if !persons(conn) {
+            return Err(conn.person_only("landing a fork of a shared chat"));
+        }
+        return crate::hub::share_fork_land::land(hub, params).await;
+    }
     let (ask, what) = match m {
         method::MUX_AUTO_SESSION_SET => (Ask::Set, "switching Auto mode"),
         method::MUX_AUTO_SESSION_MOVE => (Ask::Move, "moving a chat"),
