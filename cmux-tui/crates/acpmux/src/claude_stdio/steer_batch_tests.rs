@@ -158,7 +158,11 @@ async fn the_persons_steer_and_one_read_now_are_written_at_once() {
     q.settle(&t).await;
     let texts: Vec<String> = q.waiting.iter().map(text_of).collect();
     assert_eq!(texts.len(), 3, "{texts:?}");
-    assert!(texts[0] == "use Rust" && texts[1] == "stop now", "{texts:?}");
+    assert!(
+        texts[0] == "use Rust"
+            && texts[1] == format!("stop now{}", super::steer_batch::STEP_STOPPED_NOTE),
+        "{texts:?}"
+    );
     assert!(texts[2].starts_with("2 messages from 2 sessions"), "{texts:?}");
 }
 
