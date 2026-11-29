@@ -164,7 +164,10 @@ fn selected_extra(row: &Map<String, Value>, state: &str) -> Value {
         &["startedAt", "prompt", "notice", "activity", "stalledSince", "turnId"],
     );
     retain(values.get_mut("lastTurn"), &["status", "endedAt"]);
-    retain(values.get_mut("createdBy"), &["kind", "workspace", "session", "via", "launcher", "host"]);
+    retain(
+        values.get_mut("createdBy"),
+        &["kind", "workspace", "session", "via", "launcher", "host"],
+    );
     retain(values.get_mut("pullRequest"), &["number", "title", "state", "reviewReady", "checks"]);
     retain(values.get_mut("coldArchive"), &["archivedAt", "messages"]);
     retain(

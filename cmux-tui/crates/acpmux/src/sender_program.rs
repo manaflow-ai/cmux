@@ -295,15 +295,15 @@ pub fn launch(lookup: impl Fn(u32) -> Option<ProcArgs>, pid: u32) -> Launch {
         let Some(p) = lookup(at) else { break };
         match program_of(&p.argv) {
             Step::Found(name, path) if out.launcher.is_none() => {
-                out.launcher =
-                    found(&name, path.as_deref()).and_then(|v| Some(v["name"].as_str()?.to_owned()));
+                out.launcher = found(&name, path.as_deref())
+                    .and_then(|v| Some(v["name"].as_str()?.to_owned()));
             }
             Step::Stop(boundary) => {
                 if SSH.contains(&boundary.as_str()) {
                     out.via = Some("ssh");
                 } else if out.launcher.is_none() {
-                    out.launcher = found(&boundary, None)
-                        .and_then(|v| Some(v["name"].as_str()?.to_owned()));
+                    out.launcher =
+                        found(&boundary, None).and_then(|v| Some(v["name"].as_str()?.to_owned()));
                 }
                 break;
             }
