@@ -1737,7 +1737,7 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
             .ssh
             .connection_share
             .auth_clock()
-            .map_or(Duration::ZERO, |clock| clock.excluded(Instant::now()))
+            .map_or(Duration::ZERO, |clock| clock.excluded(std::time::Instant::now()))
     }
 
     /// Every route this client can authenticate on but the link's own. Without the route race
