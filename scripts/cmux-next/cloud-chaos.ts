@@ -499,8 +499,15 @@ export class ChatClient {
     }
   }
   /** `phases` as one detail clause: `dial 1602, identify 40, ... ms`, or "" before any. */
+  /**
+   * The guest's own split of `start`, as its `agent-session-start` answer gave it (`timings_ms`,
+   * cmux-tui-core agent_session_start.rs StartTimings::wire): its numeric steps, in the answer's order.
+   */
+  startSplit: Array<[string, number]> = [];
   phaseLine(): string {
-    return this.phases.length ? `phases: ${this.phases.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms` : "";
+    if (!this.phases.length) return "";
+    const split = this.startSplit.length ? `; guest start: ${this.startSplit.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms` : "";
+    return `phases: ${this.phases.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms${split}`;
   }
   readonly dial: DialLike;
   private ready: Promise<void>;
@@ -559,7 +566,12 @@ export class ChatClient {
   async start(harness: string): Promise<any> {
     if (this.surface === null) throw new Error("start before openTab");
     const credentials = this.ctx.credentials ? { credentials: this.ctx.credentials } : {};
-    return this.phase("start", () => this.dial.request({ cmd: "agent-session-start", surface: this.surface, harness, vm_kind: "owner", ...credentials }, 120_000));
+    const reply = await this.phase("start", () => this.dial.request({ cmd: "agent-session-start", surface: this.surface, harness, vm_kind: "owner", ...credentials }, 120_000));
+    const timings = reply?.data?.timings_ms;
+    if (timings && typeof timings === "object") {
+      this.startSplit = Object.entries(timings).filter((e): e is [string, number] => typeof e[1] === "number");
+    }
+    return reply;
   }
 
   /**
