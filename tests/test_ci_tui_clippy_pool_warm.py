@@ -33,7 +33,8 @@ class ClippyPoolWarmTest(unittest.TestCase):
 
     def test_on_unless_variable_is_0(self) -> None:
         _, locate = step(self.steps, "pool-warm")
-        self.assertIn("vars.CI_TUI_CLIPPY_POOL_WARM != '0'", locate["if"])
+        # #66772 reads a default-on switch through format('{0}', ...) so an unset variable compares as '' (on).
+        self.assertIn("format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0'", locate["if"])
         self.assertIn("startsWith(runner.name, 'cmux-runner-pool-')", locate["if"])
         self.assertTrue(locate.get("continue-on-error"))
 

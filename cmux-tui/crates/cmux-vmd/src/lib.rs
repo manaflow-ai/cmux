@@ -15,6 +15,7 @@ pub mod fleet;
 pub mod forward;
 pub mod host;
 pub mod ingress;
+pub mod ledger;
 pub mod net;
 pub mod ownhost;
 pub mod place;
