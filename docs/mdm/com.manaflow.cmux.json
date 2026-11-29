@@ -8462,6 +8462,12 @@
       "title" : "Update Channel",
       "type" : "string"
     },
+    "updates.checkExtensions" : {
+      "default" : false,
+      "description" : "Checks your installed extensions for new versions every few hours and sends a notification when one is available.",
+      "title" : "Check for Extension Updates",
+      "type" : "boolean"
+    },
     "updates.checkIntervalSeconds" : {
       "default" : 3600,
       "description" : "Check Every",
