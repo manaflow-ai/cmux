@@ -208,6 +208,10 @@ pub enum PeerNotice {
         session: Value,
         kind: String,
         seq: u64,
+        /// The same chat's changes the peer sent with this one (`earlier` on the wire,
+        /// `server/session_patch.rs` `EARLIER_KINDS`), oldest first: each announced as its own
+        /// change, with this row, before it.
+        earlier: Vec<(String, u64)>,
     },
     Notification {
         method: String,
