@@ -179,7 +179,9 @@ class WorkflowShape(unittest.TestCase):
             with self.subTest(job=key):
                 # The panic ratchet builds cmux-tui twice, as cmux-tui-spec.yml's clippy job (40) does once. The gates
                 # job's own budget (--budget-seconds) ends a stalled gate with its reason well inside its 25.
-                limit = {"panic-ratchet": 40, "fast-gates": 25}.get(key, 15)
+                # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
+                # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
+                limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-rust": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
