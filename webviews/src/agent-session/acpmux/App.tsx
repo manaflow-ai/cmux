@@ -471,7 +471,7 @@ import {
   withAnswered,
 } from "./conversation/waitingAskStore";
 import { turnPreviewUrl, turnServedUrl } from "./conversation/previewUrl";
-import { canFork, forksAnyTurn, forkRefusal, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
+import { canFork, forksAnyTurn, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
 import { callChipHost } from "./chips/host";
 import { type SaveDocument } from "./conversation/ArtifactPanel";
 import { useArtifactCoversPane } from "./conversation/artifactPanelModel";
@@ -681,7 +681,8 @@ import { canContinueIn, reviewingHandoff } from "./handoff/continueIn";
 import { importedPrompt, parseImportedSession } from "./importSession";
 import { useCheckpoints } from "./checkpoints/controller";
 import { PermissionPanel } from "./permissions/Panel";
-import { groupAskedCalls } from "./permissions/askRows";
+import { groupAskedCalls, groupsHoldStack } from "./permissions/askRows";
+import { usePermissionUpkeep } from "./permissions/upkeep";
 import { withoutQuietThoughts } from "./conversation/thoughts";
 import { checkpointStrings } from "./checkpoints/strings";
 import { QUICK_MESSAGES, useEscapeToDismiss, type PaneSurface } from "./paneSurface";
@@ -1866,10 +1867,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A turn end of the settled view acpmux opened the chat from stands in until the rows hold one
   // (cmuxterm-hq#9655): the fork is offered from the chat's first settled frame.
   const forkSeq = latestForkSeq(snapshot.rows) ?? newestSettledForkSeq(snapshot.settled);
-  /// Whether `/fork` forks now: Fork Conversation's rule (`forkRefusal`), so a working chat forks
-  /// as it is now and an idle one through its latest finished turn.
-  // `forkSeq`, not forkRefusal's rows alone: the settled view's turn end stands in (cmuxterm-hq#9655).
-  const slashForkable = forkRefusal(snapshot) !== "unavailable" && (snapshot.isWorking || forkSeq !== undefined);
   const forkAny = forksAnyTurn(snapshot);
   const tryAnotherApproachInFlight = useRef<Promise<void> | undefined>(undefined);
   // One machine rewind at a time: a second while one runs is refused, so its button says so.
@@ -6991,6 +6988,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// What the new chat shown leaves when its tab opens another chat (set below, cmux#32276).
   const newChatLeftover = useRef<() => { leave: () => void; cancel: () => void } | undefined>(() => undefined);
   const heldBack = useRef<{ text: string; attachments: ComposerAttachment[] }[] | undefined>(undefined);
+  /// A start an earlier page of this pane sent that failed (cloudStartResume.ts): its prompt comes back in the
+  /// composer once, as the sending page's failure puts it back, so Retry sends it again and nothing is lost.
+  const resumedPromptBack = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!cloudStart?.resumed || cloudStart.state !== "failed" || resumedPromptBack.current === cloudStart.key) return;
+    resumedPromptBack.current = cloudStart.key;
+    if (cloudStart.task) restoreComposerDraft(composerHandle, heldBack, cloudStart.task, []);
+  }, [cloudStart]);
   /// Quote in Reply picks made while no composer is mounted (a Sandboxed receipt or a handoff review
   /// in its place): they go in after the draft, in order, when it mounts (composerRestore.ts).
   const heldQuotes = useRef<string[] | undefined>(undefined);
@@ -7938,7 +7943,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The composer's commands, merged once per change to what they read: a record that moves only
   // the rows keeps them (before, every snapshot merged the catalog again, mergedCommands 96 ms a
   // replay window under load, goal renderer-main-busy).
-  const sideOffered = sideChatRefusal(snapshot, sidePlace) === undefined;
   const hasSummary = snapshot.summary !== undefined && snapshot.summary !== null;
   const composerCommands = useMemo(() => {
     const enabledCmuxActions = new Set<CmuxCommand["action"]>([
@@ -7959,11 +7963,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // /rename is the header's Rename on a chat's own tab; Quick Chat's panel is no tab to rename.
     if (snapshot.sessionId && !quick) enabledCmuxActions.add("rename");
     if (!quick) enabledCmuxActions.add("cd");
-    // A working chat offers /fork as Fork Conversation does: a fork of the chat as it is now
-    // (forkToTarget), never "unavailable" until the turn ends (cmux#59876).
-    if (slashForkable) enabledCmuxActions.add("fork");
-    // A working chat offers /side too: its fork is of the chat as it is now (#38042).
-    if (sideOffered) enabledCmuxActions.add("side");
+    // /side and /fork (one action, cmux#65863) are listed in every started chat, whatever its
+    // fork state: a chat that cannot fork right now (no finished turn yet, reconnecting, Quick
+    // Chat's panel) says why when either is sent (cmuxCommandRefusal), instead of the menu
+    // reading "No matching commands" for a command the person knows. A working chat forks as it
+    // is now (#38042).
+    if (snapshot.sessionId) enabledCmuxActions.add("side");
     if (continueAvailable) enabledCmuxActions.add("continue");
     // Reserve /btw even with the kill switch off: it must never become a steer or queued prompt.
     if (snapshot.sessionId && !isSideSession && !quick) enabledCmuxActions.add("btw");
@@ -7976,8 +7981,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     hasSummary,
     snapshot.sessionId,
     quick,
-    slashForkable,
-    sideOffered,
     continueAvailable,
     isSideSession,
     extensionCommands,
@@ -8649,8 +8652,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// What a cmux-owned command's refusal rule reads (cmuxCommandRefusal), for the chat or New Tab.
   const commandState = (fresh: boolean) => ({
     summary: !fresh && !!snapshot.summary,
-    forkable: !fresh && slashForkable,
-    sideFork: sideChatRefusal(snapshot, sidePlace),
+    sideFork: sideChatRefusal(snapshot, sidePlace, forkSeq),
     sideAvailable: !fresh && sidePlace !== undefined,
     canContinue: !fresh && canContinue,
     sideSessions: opensSideSessions,
@@ -9044,7 +9046,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   if (!quick && filesAt) commands.toggleFiles = () => runSplitAction(HEADER_ACTIONS.files, filesAt, "toggle");
   if (!quick && (previewUrl || litSplits.includes(HEADER_ACTIONS.preview)))
     commands.togglePreview = () => togglePreview(previewUrl);
-  // Ctrl-B's move, while it has something to move; queueing's toggle, as a queued row's ⋯ menu has it.
+  // Ctrl-B's move, while it has something to move; queueing's toggle, as a queued row's right-click menu has it.
   // The bridge runs these only while the client and this render still show the palette's chat
   // (`header:` above), so chat A's row never moves B's work or opens B's Session Info.
   if (!quick && (foreground.length > 0 || foregroundAgent)) commands.runInBackground = runInBackground;
@@ -10604,10 +10606,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return callNative<void>("chat.new", readOnlyContinuationRequest);
   }, []);
   const secret = snapshot.secret;
-  const hasPermissionGroups = Boolean(
-    snapshot.permissionGroups?.supported &&
-    (snapshot.permissionGroups.groups.length > 0 || snapshot.permissionGroups.error),
-  );
+  // The grouped permissions' chat-wide work runs here, not in the panel, which draws only while a
+  // group waits or a line shows: Revoke after Always, with nothing left to draw, still revokes.
+  const permissionActions = {
+    onRetry: () => void callNative("chat.permission_group.retry", {}),
+    onRevoke: () => void callNative("chat.permission_chat.revoke", {}),
+    onRefresh: () => void callNative("chat.permission_groups.refresh", {}),
+  };
+  const permissionStill = usePermissionUpkeep(snapshot.permissionGroups, permissionActions);
+  const hasPermissionGroups = groupsHoldStack(snapshot.permissionGroups, permissionStill);
   const trustOpen = Boolean(trustAsk.ask && (trustAsk.ask.state !== "decided" || trustAsk.ask.level === "untrusted"));
   // The trust question folds out on the fold's clock when it is answered (conversation/fold.ts), so
   // the stack's top and the transcript's rows over it travel together, instead of the stack dropping
@@ -10753,19 +10760,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       {hasPermissionGroups && snapshot.permissionGroups && (
         <PermissionPanel
           state={snapshot.permissionGroups}
-          working={snapshot.isWorking}
           onRespond={(groupId, revision, decision) => {
             void callNative("chat.permission_group.respond", { groupId, revision, decision });
           }}
-          onRetry={() => {
-            void callNative("chat.permission_group.retry", {});
-          }}
-          onRevoke={() => {
-            void callNative("chat.permission_chat.revoke", {});
-          }}
-          onRefresh={() => {
-            void callNative("chat.permission_groups.refresh", {});
-          }}
+          {...permissionActions}
+          still={permissionStill}
         />
       )}
       {(individualPermission || childAsk || secret || toolCards.length > 0) && (
