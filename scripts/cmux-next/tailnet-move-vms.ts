@@ -21,7 +21,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { Api, CHAT_START_SIZE, directExec, listAllMachines, passwordSignIn, resolveBackend, STACK, waitMachine, type Exec } from "./cloud-journey";
+import { Api, CHAT_START_SIZE, directExec, listAllMachines, passwordSignIn, resolveBackend, STACK, transientMachineError, waitMachine, type Exec } from "./cloud-journey";
 
 const NAME_PREFIX = "cmux-test-";
 const CHECK_MARK = "-tailnet-move";
@@ -39,6 +39,30 @@ const asRoot = (cmd: string) => `if [ "$(id -u)" = 0 ]; then sh -c ${shq(cmd)}; 
 const secrets: string[] = [];
 const redact = (s: string) => secrets.reduce((acc, x) => (x ? acc.split(x).join("[redacted]") : acc), s).replace(/(tskey|hskey)-[A-Za-z0-9_-]+/g, "$1-[redacted]");
 const say = (s: string) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${redact(s)}`);
+
+/**
+ * Staging's VM API answers 502/503 vm_unavailable ("overloaded") for a minute or two at a time; run 46203051263 had
+ * both VMs on the tailnet and failed on one such answer. A thrown exec naming one is sent again for up to `budgetMs`;
+ * any other error, and every answered command (whatever its exit code), passes through unchanged.
+ */
+export function retryTransient(exec: Exec, budgetMs = 180_000, waitMs = 5_000): Exec {
+  return (command, timeoutMs) => againOnTransient("exec", () => exec(command, timeoutMs), budgetMs, waitMs);
+}
+
+/** Calls `call` again while it throws a transient machine error, for up to `budgetMs`; anything else passes through. */
+export async function againOnTransient<T>(what: string, call: () => Promise<T>, budgetMs = 180_000, waitMs = 5_000): Promise<T> {
+  const t0 = Date.now();
+  for (let tries = 1; ; tries++) {
+    try {
+      return await call();
+    } catch (error) {
+      const text = String((error as Error)?.message ?? error);
+      if (!transientMachineError(text) || Date.now() - t0 + waitMs >= budgetMs) throw error;
+      say(`${what} answered ${text.slice(0, 120)} (try ${tries}); again in ${waitMs / 1000} s`);
+      await new Promise((res) => setTimeout(res, waitMs));
+    }
+  }
+}
 
 async function must(exec: Exec, cmd: string, timeoutMs = 120_000): Promise<string> {
   const r = await exec(cmd, timeoutMs);
@@ -110,7 +134,7 @@ async function backend(api: Api, run: string, side: "a" | "b", loginServer: stri
   const t0 = Date.now();
   const machine = await createMachine(api, name, `tailnet-move-${run}-${side}`, label);
   await waitMachine(api, machine, (m) => m?.status === "running" && Boolean(m?.host), 300_000);
-  const exec = directExec(api, machine, { secrets });
+  const exec = retryTransient(directExec(api, machine, { secrets }));
   for (let i = 0; ; i++) {
     const r = await exec("true", 30_000).catch((e) => ({ code: -1, stdout: "", stderr: String((e as Error).message) }));
     if (r.code === 0) break;
@@ -130,8 +154,11 @@ async function backend(api: Api, run: string, side: "a" | "b", loginServer: stri
     for i in $(seq 1 50); do [ -S ${SOCK} ] && break; sleep 0.2; done; test -S ${SOCK}`), 180_000);
   // The key goes over the API's file write, never a command line, 0600, and is gone after `tailscale up`.
   const k = key();
-  const w = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path: KEY, dataBase64: Buffer.from(k).toString("base64"), mode: 0o600 }, 60_000);
-  if (w.status < 200 || w.status >= 300 || w.body?.ok === false) throw new Error(`${name}: fs/write key: HTTP ${w.status} ${String(w.body?.error?.code ?? "")}`);
+  // Run 46216881698 lost this write to one 502 vm_unavailable; the same unused key is written again.
+  await againOnTransient("fs/write", async () => {
+    const w = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path: KEY, dataBase64: Buffer.from(k).toString("base64"), mode: 0o600 }, 60_000);
+    if (w.status < 200 || w.status >= 300 || w.body?.ok === false) throw new Error(`${name}: fs/write key: HTTP ${w.status} ${String(w.body?.error?.code ?? "")}`);
+  });
   const up = await exec(asRoot(`chmod 600 ${KEY}; ${DIR}/bin/tailscale --socket=${SOCK} up --login-server=${shq(loginServer)} --auth-key=file:${KEY} --hostname=backend-${side} --accept-dns=false --timeout=120s; rc=$?; rm -f ${KEY}; exit $rc`), 180_000);
   if (up.code !== 0) {
     const log = await exec(asRoot(`tail -30 ${DIR}/tailscaled.log`), 30_000).catch(() => ({ stdout: "" }));
@@ -183,7 +210,7 @@ async function down(run: string): Promise<void> {
   const api = await signIn(run);
   const rows = (await listAllMachines((p) => api.read("cloud.machine.list", p))).filter((r) => live(r) && (r?.name === machineName(run, "a") || r?.name === machineName(run, "b")));
   for (const r of rows) {
-    const exec = directExec(api, idOf(r), { secrets });
+    const exec = retryTransient(directExec(api, idOf(r), { secrets }), 60_000);
     const lo = await exec(asRoot(`[ -S ${SOCK} ] && ${DIR}/bin/tailscale --socket=${SOCK} logout; rm -f ${KEY}; true`), 60_000).catch((e) => ({ code: -1, stdout: "", stderr: String((e as Error).message) }));
     await api.deleteMachine(idOf(r), `tailnet-move-${run}-delete-${idOf(r)}`);
     say(`${r.name} ${idOf(r)}: logout exit ${lo.code}, deleted`);
@@ -191,15 +218,17 @@ async function down(run: string): Promise<void> {
   if (rows.length === 0) say("no machines of this run to delete");
 }
 
-const cmd = process.argv[2];
-const run = arg("--run");
-try {
-  if (!run) throw new Error("--run ID is required");
-  if (cmd === "up") await up(run);
-  else if (cmd === "down") await down(run);
-  else throw new Error("usage: tailnet-move-vms.ts up|down --run ID ...");
-  process.exit(0);
-} catch (e) {
-  console.error(`tailnet-move-vms ${cmd}: ${redact(String((e as Error)?.message ?? e).slice(0, 3000))}`);
-  process.exit(1);
+if (import.meta.main) {
+  const cmd = process.argv[2];
+  const run = arg("--run");
+  try {
+    if (!run) throw new Error("--run ID is required");
+    if (cmd === "up") await up(run);
+    else if (cmd === "down") await down(run);
+    else throw new Error("usage: tailnet-move-vms.ts up|down --run ID ...");
+    process.exit(0);
+  } catch (e) {
+    console.error(`tailnet-move-vms ${cmd}: ${redact(String((e as Error)?.message ?? e).slice(0, 3000))}`);
+    process.exit(1);
+  }
 }
