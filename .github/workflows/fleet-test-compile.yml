@@ -218,8 +218,13 @@ jobs:
           if ! [[ -f "$reader" ]] || ! grep -q '"test-compile"' "$reader"; then
             no_verdict "the trusted compile result reader predates the test-compile read"
           fi
+          # --no-record 60: a head the controller does not trust (no tip sighting, no verified cmux-next run) gets 404
+          # on every read, and the controller never submits its compile however long the job waits: 03:00-04:44Z
+          # 2026-11-29, 45 of 82 runs held this Linux runner 5 min, then said "the tip check has no record of this head
+          # after 300 s" and passed with no verdict (job 141205977684), about 3.4k runner-min a day. A trusted head
+          # answers on the first read. Leo: "de facto, im asking for 99% fewer minutes of ci time, period."
           word="$(python3 "$reader" --sha "$REF" --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase test-compile \
-            --packages "$packages" --wait 3600 --no-record 300 2>"$RUNNER_TEMP/fleet-result.err")" || word=none
+            --packages "$packages" --wait 3600 --no-record 60 2>"$RUNNER_TEMP/fleet-result.err")" || word=none
           why=""
           if [[ -f "$RUNNER_TEMP/fleet-result.err" ]]; then
             cat "$RUNNER_TEMP/fleet-result.err" >&2
