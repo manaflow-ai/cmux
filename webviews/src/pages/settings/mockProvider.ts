@@ -3187,6 +3187,7 @@ export function mockDevicesState(): DevicesState {
         body: "This Mac leaves your devices. You can sign in again later.",
         confirm: "Remove",
       },
+      kind: "mac-studio",
     },
     others: [
       {
@@ -3201,6 +3202,7 @@ export function mockDevicesState(): DevicesState {
         sharesText: null,
         access: "full",
         removeConfirm: removeConfirm("Aziz's iPhone"),
+        kind: "iphone",
       },
       {
         id: "dev-macbook",
@@ -3215,6 +3217,7 @@ export function mockDevicesState(): DevicesState {
         access: "ask",
         screenAction: { kind: "view", title: "View screen", disabled: true },
         removeConfirm: removeConfirm("MacBook Pro"),
+        kind: "macbook",
       },
     ],
     sharing: {
