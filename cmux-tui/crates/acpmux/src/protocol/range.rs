@@ -172,6 +172,9 @@ pub fn agent_host_incompatible(
     let mut data = typed(recovery, details);
     if let Some(fields) = data.as_object_mut() {
         fields.insert("message".to_owned(), json!(message));
+        // Readers from before the typed error read these two at the top level.
+        fields.insert("hostProtocol".to_owned(), json!([theirs.min, theirs.max]));
+        fields.insert("hostBuild".to_owned(), json!(host_build));
     }
     (message, data)
 }

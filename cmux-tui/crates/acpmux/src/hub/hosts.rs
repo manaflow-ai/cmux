@@ -10,6 +10,7 @@ use super::person::ANSWERED_BY_SLOT;
 use super::*;
 use crate::agent::{Attached, HostKind, LateHostKind};
 use crate::agent_host::{self, Liveness};
+use crate::protocol::range;
 use cmux_json::JsonSet as _;
 use futures_util::StreamExt;
 
@@ -829,17 +830,8 @@ impl Hub {
                     hold.take();
                     return Ok(());
                 }
-                // Typed `version.incompatible` (`protocol/range.rs`), so the chat says which side to
-                // update; `hostProtocol` and `hostBuild` stay for readers from before.
-                let (_, mut detail) = crate::protocol::range::agent_host_incompatible(
-                    (agent_host::PROTOCOL_MIN, agent_host::PROTOCOL_MAX),
-                    (min, max),
-                    &host_build,
-                );
-                if let Some(fields) = detail.as_object_mut() {
-                    fields.insert("hostProtocol".to_owned(), json!([min, max]));
-                    fields.insert("hostBuild".to_owned(), json!(host_build));
-                }
+                let ours = (agent_host::PROTOCOL_MIN, agent_host::PROTOCOL_MAX);
+                let (_, detail) = range::agent_host_incompatible(ours, (min, max), &host_build);
                 self.mark_unadoptable(session, detail);
                 return Ok(());
             }

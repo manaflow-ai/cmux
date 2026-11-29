@@ -1812,7 +1812,7 @@ impl ChildAgent {
                     (min, max),
                     &host_build,
                 );
-                let recovery = data["recovery"].as_str().unwrap_or_default();
+                let recovery = data.get("recovery").and_then(Value::as_str).unwrap_or_default();
                 return Err(anyhow!(
                     "{message} ({}): {recovery}",
                     crate::recovery::kind::VERSION_INCOMPATIBLE
