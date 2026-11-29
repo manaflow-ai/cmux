@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 const LOG_SEGMENT: u64 = 8 << 20;
 
 fn hub(sessions: &Path) -> Arc<Hub> {
+    hub_with(sessions, LOG_SEGMENT)
+}
+
+fn hub_with(sessions: &Path, segment: u64) -> Arc<Hub> {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
@@ -15,7 +19,7 @@ fn hub(sessions: &Path) -> Arc<Hub> {
     }))
     .unwrap();
     cfg.store.mode = crate::config::StoreMode::Memory;
-    Hub::new(cfg, Box::new(LocalStore::new(sessions.to_owned(), LOG_SEGMENT).unwrap()))
+    Hub::new(cfg, Box::new(LocalStore::new(sessions.to_owned(), segment).unwrap()))
 }
 
 fn chat(hub: &Hub, id: &str) -> Arc<Session> {
@@ -217,6 +221,7 @@ fn a_failed_seal_is_followed_by_a_whole_pack() {
     std::fs::write(&path, b"{ not a manifest").unwrap();
     grow(&hub, &session, &sessions, (9 << 20) + (512 << 10), &mut text);
     assert!(hub.seal_pack(id).is_err());
+    assert_eq!(work_dirs(&hub, id), Vec::<String>::new(), "a failed seal leaves no scratch");
     assert!(!hub.pack_checked.lock().unwrap().contains_key(id), "a failed seal is forgotten");
     std::fs::write(&path, good).unwrap();
     let again = hub.seal_pack(id).unwrap().unwrap();
@@ -285,4 +290,226 @@ fn a_purged_chat_is_not_packed_and_is_forgotten() {
     hub.pack_checked.lock().unwrap().insert("no-such-chat".to_owned(), 1);
     assert!(hub.seal_pack("no-such-chat").unwrap().is_none());
     assert!(!hub.pack_checked.lock().unwrap().contains_key("no-such-chat"));
+}
+
+/// The `work-*` folders in chat `id`'s pack store.
+fn work_dirs(hub: &Hub, id: &str) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(hub.pack_store(id).unwrap().root())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("work-"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// A seal that ends leaves no scratch in the chat's `history-pack`; one a daemon was killed in
+/// (SIGKILL halfway through writing its lines, as a NIGHTLY's take-over or a crash does) is
+/// removed by the next daemon's start, and by the chat's next seal, and so is a `work-<uuid>`
+/// of a build that named them without a pid. Scratch of a daemon still running (this one) and
+/// the pack itself stay. Leo's Mac held 24 GB of these in one chat (5 folders, 11-26 to 11-27).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_interrupted_seals_scratch_is_removed_at_restart_and_a_finished_one_leaves_none() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let hub = hub(&sessions);
+    let id = "pack-grows-scratch";
+    let session = chat(&hub, id);
+    let mut text = Text(13);
+    grow(&hub, &session, &sessions, (4 << 20) + (1 << 20), &mut text);
+    assert!(hub.seal_pack(id).unwrap().is_some());
+    assert_eq!(work_dirs(&hub, id), Vec::<String>::new(), "a finished seal leaves no scratch");
+    grow(&hub, &session, &sessions, (8 << 20) + (1 << 20), &mut text);
+    assert!(hub.seal_pack(id).unwrap().unwrap().extended);
+    assert_eq!(work_dirs(&hub, id), Vec::<String>::new(), "an extending seal leaves none");
+    let packed = manifest(&hub, id).unwrap();
+
+    let store = hub.pack_store(id).unwrap().root().to_owned();
+    let killed_mid_seal = || {
+        // A daemon killed with SIGKILL halfway through writing a seal's lines.
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(r#"d="$1/work-$$-seal-x"; mkdir "$d"; head -c 1048576 /dev/zero > "$d/history.ndjson"; kill -9 $$"#)
+            .arg("sh")
+            .arg(&store)
+            .status()
+            .unwrap();
+        assert!(!status.success());
+    };
+    killed_mid_seal();
+    super::transfer_out::note_started();
+    // A build before pids were in the names, long before this daemon began.
+    let legacy = store.join("work-019ac1f2a3b47c5d8e9f0a1b2c3d4e5f");
+    std::fs::create_dir(&legacy).unwrap();
+    std::fs::write(legacy.join("history.ndjson"), vec![b'x'; 1 << 20]).unwrap();
+    let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    std::fs::File::open(&legacy).unwrap().set_modified(long_ago).unwrap();
+    // One of this daemon (it runs), and one unowned but dated after this daemon began.
+    let own = store.join(format!("work-{}-seal-live", std::process::id()));
+    let fresh = store.join("work-019ac1f2a3b47c5d8e9f0a1b2c3d4e60");
+    for d in [&own, &fresh] {
+        std::fs::create_dir(d).unwrap();
+    }
+    let later = std::time::SystemTime::now() + Duration::from_secs(3600);
+    std::fs::File::open(&fresh).unwrap().set_modified(later).unwrap();
+    assert_eq!(work_dirs(&hub, id).len(), 4);
+
+    // A daemon's start (`store_load.rs`) sweeps every chat's pack store.
+    hub.sweep_all_pack_work();
+    let want = vec![
+        fresh.file_name().unwrap().to_string_lossy().into_owned(),
+        own.file_name().unwrap().to_string_lossy().into_owned(),
+    ];
+    let started = Instant::now();
+    while work_dirs(&hub, id) != want {
+        assert!(started.elapsed() < Duration::from_secs(30), "left: {:?}", work_dirs(&hub, id));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let kept = manifest(&hub, id).unwrap();
+    assert_eq!(kept.segments.len(), packed.segments.len(), "the pack itself is kept");
+    assert_eq!(kept.lines, packed.lines);
+
+    // A daemon killed sealing while this one runs (a take-over's overlap): the chat's next
+    // seal removes its scratch before writing its own, and leaves none of its own.
+    killed_mid_seal();
+    grow(&hub, &session, &sessions, (9 << 20) + (512 << 10), &mut text);
+    assert!(hub.seal_pack(id).unwrap().is_some());
+    assert_eq!(work_dirs(&hub, id), want);
+    std::fs::remove_dir(&own).unwrap();
+}
+
+/// A whole pack of a log larger than a piece (`whole_piece`, 6 MiB in tests) runs in pieces,
+/// each saving its sealed segments, and makes the same pack one pass over the export does;
+/// it leaves no lines file behind.
+#[test]
+fn a_whole_pack_runs_in_pieces_and_is_the_one_pass_pack() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let hub = hub(&sessions);
+    let id = "pack-grows-pieces";
+    let session = chat(&hub, id);
+    let mut text = Text(17);
+    grow(&hub, &session, &sessions, (18 << 20) + (1 << 20), &mut text);
+    let through = session.read_meta(|m| m.last_seq);
+    let store = hub.pack_store(id).unwrap();
+    let work = root.path().join("whole");
+    let (manifest, stats, _) = hub.pack_through(&session, through, &store, &work).unwrap();
+    let raw = log_bytes(&sessions, id);
+    assert!(stats.encoded_bytes > raw.min(stats.raw_bytes), "one piece only: {stats:?}");
+    assert_eq!(stats.kept_segments, 0, "{stats:?}");
+    assert!(!work.join("history.ndjson").exists(), "the lines file is removed");
+
+    let want = export_lines(&hub, &session, root.path());
+    let fresh = pack::Store::new(root.path().join("fresh"));
+    let file = root.path().join("export.ndjson");
+    let (one_pass, _) = pack::pack(&fresh, id, &[file], &pack::Params::default(), true).unwrap();
+    assert_eq!(manifest, one_pass, "the pieces make the one-pass pack");
+    let mut back = Vec::new();
+    pack::Pack::open(&store, id).unwrap().cat(&mut back).unwrap();
+    assert!(back == want, "the pack reads back as the export's lines");
+
+    // A pack after it keeps every sealed segment the pieces saved.
+    let (_, again, _) = hub.pack_through(&session, through, &store, &work).unwrap();
+    assert_eq!(again.kept_segments as usize, sealed(&Some(one_pass)), "{again:?}");
+}
+
+/// The duress number (`--ignored`, prints; `ACPMUX_DURESS_SESSION=<a session folder>`): a whole
+/// pack of a copy of a real chat's log: its time, the most scratch its work folder held, and the
+/// process's peak memory (VmHWM).
+#[test]
+#[ignore]
+fn duress_whole_pack_of_a_real_chat() {
+    // A copy of a real chat (`ACPMUX_DURESS_SESSION`), or one grown here to
+    // `ACPMUX_DURESS_SYNTH_MB` with `ACPMUX_DURESS_SEGMENT_MB` log segments (CI has no real chat).
+    let src = std::env::var("ACPMUX_DURESS_SESSION").ok().map(PathBuf::from);
+    let synth_mb: Option<u64> =
+        std::env::var("ACPMUX_DURESS_SYNTH_MB").ok().map(|v| v.parse().unwrap());
+    if src.is_none() && synth_mb.is_none() {
+        return;
+    }
+    let id = src
+        .as_ref()
+        .map_or("duress-synth".into(), |s| s.file_name().unwrap().to_string_lossy().into_owned());
+    let root =
+        tempfile::tempdir_in(std::env::var("ACPMUX_DURESS_TMP").unwrap_or("/tmp".into())).unwrap();
+    let sessions = root.path().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    // The store refuses a group-writable ancestor; the temp folder takes the umask.
+    use std::os::unix::fs::PermissionsExt;
+    for d in [root.path(), sessions.as_path()] {
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let segment: u64 = std::env::var("ACPMUX_DURESS_SEGMENT_MB")
+        .map_or(LOG_SEGMENT, |v| v.parse::<u64>().unwrap() << 20);
+    let hub = hub_with(&sessions, segment);
+    let session = if let Some(src) = &src {
+        let st =
+            std::process::Command::new("cp").arg("-a").arg(src).arg(sessions.join(&id)).status();
+        assert!(st.is_ok_and(|s| s.success()));
+        let _ = std::fs::remove_dir_all(sessions.join(&id).join("history-pack"));
+        let meta = hub.store.load(&id).unwrap().expect("a meta");
+        let session = hub.make_session(meta);
+        hub.sessions.lock().unwrap().insert(id.clone(), session.clone());
+        session
+    } else {
+        let session = chat(&hub, &id);
+        let grown = Instant::now();
+        grow(&hub, &session, &sessions, synth_mb.unwrap() << 20, &mut Text(0x9e37_79b9_7f4a_7c15));
+        println!(
+            "DURESS grew {} MB in {:.1}s",
+            log_bytes(&sessions, &id) >> 20,
+            grown.elapsed().as_secs_f64()
+        );
+        session
+    };
+    super::PRODUCTION_SIZES.with(|c| c.set(true));
+    let through = session.read_meta(|m| m.last_seq);
+    let store = hub.pack_store(&id).unwrap();
+    let work = root.path().join("work");
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = {
+        let (work, done) = (work.clone(), done.clone());
+        std::thread::spawn(move || {
+            let mut peak = 0u64;
+            while !done.load(Ordering::Relaxed) {
+                fn size(p: &Path) -> u64 {
+                    std::fs::read_dir(p)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| match e.metadata() {
+                            Ok(m) if m.is_dir() => size(&e.path()),
+                            Ok(m) => m.len(),
+                            Err(_) => 0,
+                        })
+                        .sum()
+                }
+                let n = size(&work);
+                peak = peak.max(n);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            peak
+        })
+    };
+    let started = Instant::now();
+    let (manifest, stats, _) = hub.pack_through(&session, through, &store, &work).unwrap();
+    let took = started.elapsed();
+    done.store(true, Ordering::Relaxed);
+    let peak = watcher.join().unwrap();
+    let hwm = std::fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .find(|l| l.starts_with("VmHWM"))
+        .unwrap_or("")
+        .to_owned();
+    println!(
+        "DURESS log={} MB seq={through} segments={} took={:.1}s peak_scratch={} MB {hwm} encoded={} MB",
+        log_bytes(&sessions, &id) >> 20,
+        manifest.segments.len(),
+        took.as_secs_f64(),
+        peak >> 20,
+        stats.encoded_bytes >> 20,
+    );
 }

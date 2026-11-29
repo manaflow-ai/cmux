@@ -339,8 +339,16 @@ export class CreateAdmissionQueue {
   private canTake(slots: Map<string, Slot>, settings: CreateAdmissionSettings, background: boolean, tenant?: string): boolean {
     if (slots.size >= settings.cap) return false;
     if (background && backgroundHeld(slots) >= backgroundCap(settings.cap)) return false;
-    if (tenant !== undefined && [...slots.values()].filter((slot) => slot.tenant === tenant).length >= backgroundCap(settings.cap)) return false;
+    // A tenant's share (cap - 1) keeps one slot for another tenant. It binds only while another tenant waits: with
+    // nobody else queued, a slot the tenant may not take sits idle. Staging 2026-11-29 09:12-09:32Z: vm_create rows
+    // showed admitInFlight 2 with admitQueued 11-15 (one team's creates queued, a third slot idle), waits to 155 s.
+    if (tenant !== undefined && this.otherTenantWaiting(tenant) && [...slots.values()].filter((slot) => slot.tenant === tenant).length >= backgroundCap(settings.cap)) return false;
     return true;
+  }
+
+  /** Whether any waiter belongs to a tenant other than `tenant` (a waiter with no tenant counts as another). */
+  private otherTenantWaiting(tenant: string): boolean {
+    return this.waiters.some((waiter) => waiter.tenant !== tenant);
   }
 
   private take(slots: Map<string, Slot>, holder: string, startedMs: number, now: number, settings: CreateAdmissionSettings, background = false, tenant?: string) {

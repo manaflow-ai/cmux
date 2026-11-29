@@ -41,7 +41,7 @@ pub(super) const OWNER_WAIT: Duration = Duration::from_secs(35);
 pub(super) const FILES: &[(&str, &str)] = &[
     ("cmux-tui", "cmux"),
     ("cmux-tui-app-host", "cmux-app-host"),
-    ("cmux-tui-cloud-server", "cmux-cloud"),
+    ("cmux-tui-cloud-server", "cmux-cloud-plugin"),
     ("cmux-tui-browser-host", "cmux-browser-host"),
     ("cmux-tui-host", "cmux-tui-host"),
     ("cmux-tui-holder", "cmux-holder"),

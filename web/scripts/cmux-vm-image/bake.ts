@@ -110,6 +110,7 @@ import {
   AGENT_TOOLS_PROFILE,
   agentToolsDaemonEnv,
   agentToolsFiles,
+  agentToolsCmuxCheckCommand,
   agentToolsLinkCommand,
   browserChromiumPath,
   imageToolsSmokeCommand,
@@ -1094,7 +1095,7 @@ async function installAgentTools(ctx: Ctx): Promise<void> {
   const files = agentToolsFiles(lock);
   for (const phase of browserRoleBakePhases(lock)) await L.step(vm, phase.name, phase.command);
   for (const file of files) await writeGuestFile(vm, file.path, file.text, file.mode);
-  ctx.result.agentTools = (await L.step(vm, "agent-tools-link", `sh -n ${AGENT_TOOLS_PROFILE} && ${agentToolsLinkCommand(browserChromiumPath(lock))}`)).trim().split("\n").at(-2);
+  await L.step(vm, "agent-tools-link", `sh -n ${AGENT_TOOLS_PROFILE} && ${agentToolsLinkCommand(browserChromiumPath(lock))}`);
   await L.step(vm, "image-tools-smoke", imageToolsSmokeCommand());
   await L.step(vm, "agent-tools-desktop", rdSetupCommand());
 }
@@ -1398,16 +1399,49 @@ export const INVENTORY_STEP_BUDGET_MS = 600_000;
 export const SYFT_GOMEMLIMIT = "1800MiB";
 export const SYFT_MEMORY_MAX = "2560M";
 
+/**
+ * The bounds above are for the base-size guest (3.9 GB). inventory.ts grows the builder to 8 GiB before the scan, but a
+ * fixed 1800MiB soft limit left syft no more room there: rolls 46230316940 and 46254450007 (2026-11-29) ran the scan
+ * past its 600 s budget with no output after its first line, where roll 46244050158 finished in 88 s on the same tree
+ * (33239 components). A Go heap held at its soft limit spends its time collecting garbage, so the bounds follow the
+ * guest's memory: this share of MemTotal, never under the floors above.
+ */
+export const SYFT_GOMEMLIMIT_SHARE_PCT = 45;
+export const SYFT_MEMORY_MAX_SHARE_PCT = 65;
+
+/** Seconds between the scan's progress lines (syft-progress), so a scan that runs out of its budget shows what it was
+ * doing: syft's resident memory, what it read, the guest's memory and IO pressure. */
+export const SYFT_PROGRESS_EVERY_S = 60;
+
 /** The detached SBOM scan: syft under its memory bounds (a guest without systemd-run gets only the Go limit). */
 export function sbomScanCommand(out: string, skip: readonly string[]): string {
-  const cap = `systemd-run --scope --quiet -p MemoryMax=${SYFT_MEMORY_MAX} -p MemorySwapMax=0`;
+  const floorGml = Number.parseInt(SYFT_GOMEMLIMIT, 10);
+  const floorMax = Number.parseInt(SYFT_MEMORY_MAX, 10);
+  // The sampler's sleep is its own child: on TERM it kills that too, so no orphan sleep holds the step's stdout open.
+  const progress = [
+    "z=; trap 'kill $z 2>/dev/null; exit 0' TERM;",
+    `while :; do sleep ${SYFT_PROGRESS_EVERY_S} & z=$!; wait $z;`,
+    "p=$(pgrep -o -x syft 2>/dev/null);",
+    'rss=$(awk \'/^VmRSS:/ {print int($2/1024)}\' "/proc/$p/status" 2>/dev/null);',
+    'rd=$(awk \'/^read_bytes:/ {print int($2/1048576)}\' "/proc/$p/io" 2>/dev/null);',
+    "avail=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo);",
+    "pm=$(awk '/^some/ {print $2}' /proc/pressure/memory 2>/dev/null); pi=$(awk '/^some/ {print $2}' /proc/pressure/io 2>/dev/null);",
+    'echo "syft-progress $(( $(date +%s) - t ))s rss=${rss:-?}MiB read=${rd:-?}MiB avail=${avail}MiB psi_mem_${pm:-?} psi_io_${pi:-?}";',
+    "done",
+  ].join(" ");
+  const cap = 'systemd-run --scope --quiet -p MemoryMax=${max}M -p MemorySwapMax=0';
   return [
     "t=$(date +%s)",
+    "mem=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null)",
+    `gml=$(( \${mem:-0} * ${SYFT_GOMEMLIMIT_SHARE_PCT} / 100 )); [ "$gml" -ge ${floorGml} ] || gml=${floorGml}`,
+    `max=$(( \${mem:-0} * ${SYFT_MEMORY_MAX_SHARE_PCT} / 100 )); [ "$max" -ge ${floorMax} ] || max=${floorMax}`,
     `cap=""; if ${cap} true > /dev/null 2>&1; then cap="${cap}"; fi`,
-    'echo "syft-cap ${cap:+cgroup ' + SYFT_MEMORY_MAX + '} gomemlimit ' + SYFT_GOMEMLIMIT + '"',
+    'echo "syft-cap ${cap:+cgroup ${max}M} gomemlimit ${gml}MiB"',
+    `( ${progress} ) & sampler=$!`,
     "s=0",
-    `cd / && $cap env SYFT_CHECK_FOR_APP_UPDATE=false GOMEMLIMIT=${SYFT_GOMEMLIMIT} HOME=${out}-syft ${out}-syft/syft scan dir:/ --select-catalogers +javascript-package-cataloger --exclude './proc/**' --exclude './sys/**' --exclude './dev/**' --exclude './run/**' --exclude './tmp/**' ${skip.map((p) => `--exclude ${sq(`.${p}/**`)}`).join(" ")} -o cyclonedx-json=${out}/sbom.cdx.json -q || s=$?`,
-    `if [ "$s" -ne 0 ]; then [ "$s" -eq 137 ] && echo "syft killed (status 137): its ${SYFT_MEMORY_MAX} memory cap or the step budget" >&2; exit "$s"; fi`,
+    `cd / && $cap env SYFT_CHECK_FOR_APP_UPDATE=false GOMEMLIMIT=\${gml}MiB HOME=${out}-syft ${out}-syft/syft scan dir:/ --select-catalogers +javascript-package-cataloger --exclude './proc/**' --exclude './sys/**' --exclude './dev/**' --exclude './run/**' --exclude './tmp/**' ${skip.map((p) => `--exclude ${sq(`.${p}/**`)}`).join(" ")} -o cyclonedx-json=${out}/sbom.cdx.json -q || s=$?`,
+    'kill "$sampler" 2>/dev/null',
+    'if [ "$s" -ne 0 ]; then [ "$s" -eq 137 ] && echo "syft killed (status 137): its ${max}M memory cap or the step budget" >&2; exit "$s"; fi',
     "echo syft-secs $(( $(date +%s) - t ))",
     `gzip -9f ${out}/sbom.cdx.json`,
   ].join("\n");
@@ -1457,7 +1491,7 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
 export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
   const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
   if (options.layered) return head;
-  return [...head, ...(options.agentTools ? ["installAgentTools"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
+  return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
 }
 
 /** The system layer of a layered bake, or every step of a full bake, from the provider base (before the snapshot). */
@@ -1481,6 +1515,7 @@ async function baseSteps(ctx: Ctx): Promise<void> {
     teamVmDirs: async () => { ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim(); },
     configureRoles: () => configureRoles(ctx),
     installAgentTools: () => installAgentTools(ctx),
+    checkAgentToolsCmux: () => checkAgentToolsCmux(ctx),
     installGraduated: () => installGraduated(ctx),
     prefillDepCaches: () => prefillDepCaches(ctx),
     installDevTree: () => installDevTree(ctx),
@@ -1500,6 +1535,11 @@ async function baseSteps(ctx: Ctx): Promise<void> {
  * The agents layer reruns what reads agent pins (roles manifest, agent-tools links); the app layer reruns
  * what reads cmux-tui, and the finalize, as a full bake runs them.
  */
+/** The tool dir's cmux (agents layer's link to the app layer's cmux-tui) runs; records its version. */
+async function checkAgentToolsCmux(ctx: Ctx): Promise<void> {
+  ctx.result.agentTools = (await ctx.L.step(ctx.vm, "agent-tools-cmux", agentToolsCmuxCheckCommand())).trim().split("\n").at(-2);
+}
+
 async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
   const { vm, L, lock } = ctx;
   const programs = bakedPrograms(lock).filter((p) => isAppProgram(p.name) === (layer === "app"));
@@ -1517,6 +1557,7 @@ async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
     return;
   }
   await wireCmuxTui(ctx);
+  if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);
   await installChiefHost(ctx);
   await installHostConfig(ctx);
   await startDaemon(ctx);
