@@ -53,7 +53,6 @@ fn adopted_claude_alarm_waits_for_confirmed_edit_and_shares_its_evidence() {
 }
 
 #[test]
-#[test]
 fn a_codex_read_parsed_from_a_loop_never_titles_its_shell_variable() {
     let item = json!({
         "command": ["/bin/zsh", "-lc", "for f in a.md b.md; do cat $f; done"],
