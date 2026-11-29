@@ -432,9 +432,9 @@ _cmux_private_path_chain_resolved() {
 _cmux_private_path_node() {
     builtin emulate -L zsh
     local current="$1"
-    # In-process glob qualifiers (lstat), never $(/usr/bin/find ...): each
+    # In-process glob qualifiers (lstat), never a forked /usr/bin/find: each
     # forked subshell is a place an orphaned login shell (revoked tty, PPID 1)
-    # spins forever waiting on its child, the same way the old $(realpath)
+    # spins forever waiting on its child, the same way the old forked realpath
     # here did (2026-11-29, about 5 cores per ultra). U = owned by our euid,
     # u0 = owned by root, f:go-w: = no group or other write, t = sticky.
     local -a node
