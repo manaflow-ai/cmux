@@ -194,6 +194,11 @@ pub(super) fn record_of(
     });
     if let Some(view) = view {
         record.keep_in_cloud = view.keep_in_cloud;
+        // The Cloud machine that holds it, for `cmux chat pause|resume`; a laptop or nobody: none.
+        record.machine = match &view.holder {
+            Holder::Vm(machine) => Some(machine.clone()),
+            Holder::Device(_) | Holder::Parked => None,
+        };
     }
     // Moving: this holder is giving the chat, or the store still tells the wish.
     let wished = view.and_then(|view| view.moving.as_ref()).map(|wish| wish.to);

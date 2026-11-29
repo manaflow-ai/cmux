@@ -77,6 +77,7 @@ fn is_git_pack(path: &str) -> bool {
 }
 
 /// The most files one readahead batch asks for, by default ([`crate::tune::readahead_files`]).
+#[cfg(test)]
 const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 /// The most entries one readahead pick looks at, skipped ones included, so a fault never walks a
 /// big folder for nothing.
