@@ -38,6 +38,25 @@ tree_used=exact
 # catches a tree whose builds are done and whose manifest is uploading (publish to R2 takes about 2 min).
 fallback_wait="${CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS:-240}"
 [[ "$fallback_wait" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS must be whole seconds" >&2; exit 2; }
+# The bound counts from the prefetch's start (app-prefetch-pending-cmux-tui.sh writes started_epoch), not from
+# here: this step runs after the compile on the one signing Mac, inside the nightly-next-one-push slot, and
+# the prefetch has polled for the same tree the whole compile. NIGHTLY 46210843601 (2026-11-29) compiled for
+# 560 s, then this step waited 230 s more for tree 0ab4ebe2 and still bundled the fallback tree, so the slot
+# held 4 min for nothing. Leo, 2026-11-25: "the publishing notarizing step, like that doesn't need to take
+# over the entire machine ... Just keep the train going like 24/7". After a compile longer than the bound
+# this is one look (wait 0), which still takes a tree published during the compile; the next nightly
+# ships a later one. Patch for the slot time; the root fix is a tree published before the compile ends.
+wait_now="$fallback_wait"
+started_file="$RUNNER_TEMP/cmux-tui-prefetch/started_epoch"
+if [[ -f "$RUNNER_TEMP/nightly-helper-builds/cmux-tui-client.pid" && -f "$started_file" ]]; then
+  started="$(head -c 20 "$started_file" | tr -dc 0-9)"
+  if [[ -n "$started" ]]; then
+    elapsed=$(( $(date +%s) - started ))
+    (( elapsed < 0 )) && elapsed=0
+    wait_now=$(( fallback_wait > elapsed ? fallback_wait - elapsed : 0 ))
+    echo "the prefetch has waited ${elapsed} s for the tree beside the compile; ${wait_now} s of the ${fallback_wait} s bound remain"
+  fi
+fi
 # This step runs on the signing Mac: with a fallback tree in hand, two unreadable runs answers in a row
 # (about 5 min) bundle it rather than hold that Mac for the whole bound (await-tree-client.sh's notes).
 unreadable_checks="${CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS:-2}"
@@ -75,6 +94,23 @@ search_fallback_now() {
   fallback_commit="$commit" fallback_key="$key"
   echo "::notice title=cmux-tui client::resolve had no fallback tree; found tree $key of ${source:-?} (published by $commit) now"
 }
+# Nothing is published or building the tree, and the search found no older one: request the tree
+# (request-tree-publish.sh: cmux-tui-tree-request.yml, then cmux-tui-artifacts.yml on the branch), wait up to
+# CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS (default 1500, inside the nightly's 30 min bound) for the build
+# commit's tree, and search for an older one again. Sets cmux_tui_commit, client_key and tree_used.
+request_own_tree() {
+  local wait_s="${CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS:-1500}"
+  [[ "$wait_s" =~ ^[0-9]+$ ]] && (( wait_s > 0 )) || return 1
+  (( ${#c[@]} > 0 )) || return 1
+  scripts/cmux-next/request-tree-publish.sh "$CMUX_TUI_CLIENT_KEY" "${c[${#c[@]}-1]}" || return 1
+  if cmux_tui_commit="$(CMUX_TUI_TREE_CLIENT_WAIT_SECONDS="$wait_s" scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${c[@]}")"; then
+    echo "::warning title=cmux-tui client::tree $CMUX_TUI_CLIENT_KEY was not published and had no publisher; this nightly requested one and bundles it"
+    tree_used=exact
+    return 0
+  fi
+  search_fallback_now "the requested publisher of tree $CMUX_TUI_CLIENT_KEY ended" || return 1
+  cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
+}
 if [[ "$TREE_PENDING" == true ]]; then
   read -r -a c <<<"$TREE_CANDIDATES"
   fallback_commit="" fallback_key=""
@@ -84,18 +120,23 @@ if [[ "$TREE_PENDING" == true ]]; then
     search_fallback_now "TREE_FALLBACK='${TREE_FALLBACK:-}'" || true
   fi
   if [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off && "$fallback_commit" =~ ^[0-9a-f]{40}$ && "$fallback_key" =~ ^[0-9a-f]{40}$ ]]; then
-    if cmux_tui_commit="$(CMUX_TUI_TREE_CLIENT_WAIT_SECONDS="$fallback_wait" CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS="$unreadable_checks" CMUX_TUI_TREE_CLIENT_REBUILD_ENDS="$rebuild_ends" CMUX_TUI_TREE_CLIENT_FAILED_ENDS="$failed_ends" CMUX_TUI_TREE_CLIENT_COMPILING_ENDS="$compiling_ends" scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${c[@]}")"; then
+    if cmux_tui_commit="$(CMUX_TUI_TREE_CLIENT_WAIT_SECONDS="$wait_now" CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS="$unreadable_checks" CMUX_TUI_TREE_CLIENT_REBUILD_ENDS="$rebuild_ends" CMUX_TUI_TREE_CLIENT_FAILED_ENDS="$failed_ends" CMUX_TUI_TREE_CLIENT_COMPILING_ENDS="$compiling_ends" scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${c[@]}")"; then
       echo "::notice title=cmux-tui client::exact tree $CMUX_TUI_CLIENT_KEY of the build commit, from ${cmux_tui_commit:0:12}"
     else
       cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
-      echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY is not published after a ${fallback_wait} s bounded wait (or its publisher is rebuilding a failed macOS leg); bundling the newest published tree $fallback_key (published by $fallback_commit) instead"
+      echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY is not published within the ${fallback_wait} s bound (${wait_now} s of it here, the rest beside the compile) (or its publisher is rebuilding a failed macOS leg); bundling the newest published tree $fallback_key (published by $fallback_commit) instead"
     fi
   else
     echo "no fallback tree (TREE_FALLBACK='${TREE_FALLBACK:-}', CMUX_TUI_TREE_CLIENT_FALLBACK=${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}); waiting for tree $CMUX_TUI_CLIENT_KEY" >&2
     if ! cmux_tui_commit="$(scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${c[@]}")"; then
-      search_fallback_now "the wait for tree $CMUX_TUI_CLIENT_KEY failed" || exit 1
-      cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
-      echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY will not be published; bundling the newest published tree $fallback_key (published by $fallback_commit) instead"
+      if search_fallback_now "the wait for tree $CMUX_TUI_CLIENT_KEY failed"; then
+        cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
+        echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY will not be published; bundling the newest published tree $fallback_key (published by $fallback_commit) instead"
+      else
+        # No tree, no fallback and no publisher: ask for one and wait for it inside the nightly's bound
+        # (NIGHTLY 46157002388 and every nightly after it failed here for 100+ min until a person dispatched).
+        request_own_tree || exit 1
+      fi
     fi
   fi
 fi

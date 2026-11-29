@@ -180,6 +180,7 @@ members = [
     "crates/cmux-customize",
     "crates/cmux-customize-recipes",
     "crates/cmux-theme-tokens",
+    "crates/cmux-transcript-view",
     "crates/cmux-theme-pack",
     "crates/cmux-image-linear",
     "crates/cmux-app-manifest",
@@ -252,6 +253,7 @@ members = [
     "crates/cmux-embed-macros",
     "crates/cmux-redact",
     "crates/cmux-repro",
+    "crates/cmux-rollout",
 ]
 default-members = [
     "crates/acpmux",
@@ -376,6 +378,7 @@ default-members = [
     "crates/cmux-customize",
     "crates/cmux-customize-recipes",
     "crates/cmux-theme-tokens",
+    "crates/cmux-transcript-view",
     "crates/cmux-theme-pack",
     "crates/cmux-image-linear",
     "crates/cmux-app-manifest",
@@ -500,6 +503,7 @@ cmux-tcp-listeners = { path = "crates/cmux-tcp-listeners" }
 cmux-tag-cache = { path = "crates/cmux-tag-cache" }
 cmux-install-check = { path = "crates/cmux-install-check" }
 cmux-signed-envelope = { path = "crates/cmux-signed-envelope" }
+cmux-rollout = { path = "crates/cmux-rollout" }
 cmux-cas = { path = "crates/cmux-cas" }
 cmux-web-pieces = { path = "crates/cmux-web-pieces" }
 cmux-projection = { path = "crates/cmux-projection" }

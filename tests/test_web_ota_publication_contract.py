@@ -152,7 +152,9 @@ class WebOTAPublicationContractTests(unittest.TestCase):
         upload = next(s for s in jobs["publish"]["steps"] if s.get("name") == "Upload the cas/1 objects to R2")
         self.assertIs(upload["continue-on-error"], True)
         # The objects first, cas.json (which the pointer step reads) last.
-        self.assertTrue(upload["run"].rstrip().splitlines()[-2].lstrip().startswith('up "$dir/cas.json"'))
+        # Its last upload is cas.json; the conflict check and the summary line may follow it.
+        uploads = [line.lstrip() for line in upload["run"].splitlines() if line.lstrip().startswith("up ")]
+        self.assertTrue(uploads[-1].startswith('up "$dir/cas.json"'), uploads[-1])
         self.assertIn('--cas "$dir/cas.json"', pointer_step())
 
     def test_a_rate_limited_pr_api_falls_back_to_git_and_keeps_the_fork_rule(self):
