@@ -235,7 +235,7 @@ async fn list_follow_bench() {
     }
 }
 
-/// A hello's wait while whole watches build their lists, as on fs-agent-lane-28
+/// A hello's wait while whole watches build their lists, as on one lane host
 /// (2026-11-29T12:15Z: three watches held workers 47 s, and the daemon bench's connect answered in
 /// 1.2 to 5.3 s). Two workers, as a loaded host leaves the daemon, and four peer links reading
 /// whole watches of 11,000 chats over and over; a new connection's `initialize` is timed meanwhile.

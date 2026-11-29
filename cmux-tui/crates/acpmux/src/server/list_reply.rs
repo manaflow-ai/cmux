@@ -141,7 +141,7 @@ async fn whole_read(
         let _parse = crate::parse_budget::permit().await;
         // Every row is built here, and masked for a peer: off the runtime's workers
         // (`qos::off_worker`), so a watch's list never queues a hello, a status or another chat's
-        // attach behind it. fs-agent-lane-28, 2026-11-29T12:15Z: three watches held a worker
+        // attach behind it. One lane host, 2026-11-29T12:15Z: three watches held a worker
         // 47 s (one 22.5 s), and the daemon's own bench answered in 1.2 to 5.3 s.
         crate::qos::off_worker(|| {
             within_limit(raw, LIST_PAGE_BYTES, |budget| {
