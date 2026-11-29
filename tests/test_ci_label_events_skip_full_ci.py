@@ -88,6 +88,10 @@ REACTS: dict[str, str] = {
     "cmux-next-batch.yml": "debounce only; hold and landing labels change batch eligibility",
     "cmux-next-media.yml": "labeled-only; its jobs already run only for media-tour / no-media-tour",
     "cmux-next-motion-golden.yml": "its job already runs only when motion-golden is the label added",
+    "fleet-test-compile.yml": "its plan job runs only when ready-to-land is the label added (the land handoff "
+    "compile); compile needs plan, and a labeled run keeps a concurrency group of its own",
+    "ios-launch-tti-hosted.yml": "its measure job runs on a label event only when launch-tti is the label added; any "
+    "other label gets a concurrency group of its own",
     "cloud-resume-matrix.yml": "its plan job runs only for the resume-matrix labels (or the body marker on a "
     "non-label event); every other job needs plan",
 }
