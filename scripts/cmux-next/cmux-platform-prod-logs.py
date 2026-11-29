@@ -377,6 +377,7 @@ PLATFORM_MSGS = frozenset({
     "mesh.device.intent_pending",
     "mesh.device.mesh_unknown",
     "mesh.device.unavailable",
+    "mesh.authority.unavailable",
     "mesh.hub.slow",
     "mesh.hub.unavailable",
     "mesh.node.detached",
@@ -991,6 +992,11 @@ WORK_MACHINE_SKIPPED = frozenset({"no_plan", "agent_is_enough", "max_active", "m
 WORK_MACHINE_POLICIES = frozenset({"current", "aggressive", "turn_end", "deployment"})
 
 
+# cmux-platform Authority.ts authorityCall: the TeamDO/DomainDO call a mesh.authority.unavailable names. "member_role"
+# reads as an id (the `member_` prefix) to base.typed, so the op prints only as one of these fixed words.
+MESH_AUTHORITY_OPS = frozenset({"member_role", "sign_in_rules", "sso_session", "domain_owner"})
+
+
 def work_machine(j):
     """cloud.work_machine.*'s typed projection: ids hashed, sizes and timings as ints, a fixed why and pause policy."""
     msg = j["msg"]
@@ -1365,6 +1371,8 @@ def public_log(j):
         power = power_split(j.get("power"))
         if power is not None:
             out["power"] = power
+    if msg == "mesh.authority.unavailable" and "op" in j:
+        out["op"] = j["op"] if isinstance(j["op"], str) and j["op"] in MESH_AUTHORITY_OPS else "other"
     if msg == "cloud.create.trace":
         out.pop("kind", None)
         if j.get("kind") in CREATE_KINDS:

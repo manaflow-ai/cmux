@@ -871,6 +871,19 @@ class NeverBoundTests(unittest.TestCase):
         for msg in ("cloud.create.submit", "cloud.start.submit", "cloud.start.trace"):
             self.assertIn(msg, logs.PLATFORM_MSGS)
 
+    def test_a_mesh_503_keeps_its_op_kind_and_type(self):
+        """Lane VM daemons got ~610 503 mesh.authority_unavailable 2026-11-29 12:00-15:10Z; cmux-platform#2831 logs
+        `mesh.authority.unavailable` with which authority call failed and how (Mesh.ts hubFailure kinds)."""
+        for msg, op in (("mesh.authority.unavailable", "member_role"), ("mesh.hub.unavailable", None)):
+            fields = {"msg": msg, "kind": "overloaded", "type": "error", "retried": False}
+            if op:
+                fields["op"] = op
+            row = logs.line(event(fields))
+            self.assertEqual(row["log"]["kind"], "overloaded", msg)
+            self.assertEqual(row["log"].get("op"), op, msg)
+        odd = logs.line(event({"msg": "mesh.authority.unavailable", "op": "member_9f3a2b1c7d", "kind": "reset"}))
+        self.assertEqual(odd["log"]["op"], "other")
+
     def test_a_create_trace_keeps_why_it_ran_as_a_fixed_word(self):
         """cmux-vm's create queue (3 slots, development and staging) refused 61 of 69 creates 2026-11-28 01:36-01:48Z;
         cmux-platform#2507's create trace `kind` says who filled it. Only its fixed words are kept."""
