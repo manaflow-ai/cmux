@@ -33,6 +33,13 @@ on:
 
 permissions: {}
 
+# A tip push keys on its sha and never cancels: the window's first push must run (base-coalesce.yml decides the
+# skips), and a pending run replaced by a newer one would drop that window. A pr-router.yml call is held by the
+# caller's group (whose same-head handoffs queue on purpose), so it takes its own run's group here.
+concurrency:
+  group: nightly-pr-build-${{ github.workflow == 'nightly pr build' && github.event_name == 'push' && github.sha || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: false
+
 jobs:
   # One run per 30-minute window on the tip: the first push of each window runs the jobs below over every commit
   # since the last tip this ran on (needs.coalesce.outputs.base); the window's other pushes skip them, no runner
@@ -275,7 +282,7 @@ jobs:
         if: ${{ steps.compile.outputs.passed == 'true' || steps.verdict.outputs.passed == 'true' }}
         run: mkdir -p "$RUNNER_TEMP/nightly-pr-build-pass" && echo "$KEY" > "$RUNNER_TEMP/nightly-pr-build-pass/key"
       - name: Save the pass
-        if: ${{ steps.compile.outputs.passed == 'true' || steps.verdict.outputs.passed == 'true' }}
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (steps.compile.outputs.passed == 'true' || steps.verdict.outputs.passed == 'true') }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/nightly-pr-build-pass
@@ -325,7 +332,7 @@ jobs:
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         run: mkdir -p "$RUNNER_TEMP/nightly-pr-build-pass" && echo "$KEY" > "$RUNNER_TEMP/nightly-pr-build-pass/key"
       - name: Save the pass
-        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (steps.cache.outputs.cache-hit != 'true') }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/nightly-pr-build-pass
