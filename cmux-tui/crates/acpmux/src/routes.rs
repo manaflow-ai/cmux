@@ -1960,7 +1960,10 @@ mod tests {
                 assert_eq!(renamed.credential_instance.as_deref(), Some(instance.as_str()));
 
                 remove_with(route_dir, dir.path(), id, Some(&instance), |_| Ok(()), |e| e).unwrap();
-                assert!(bindings(dir.path()).disconnected_credentials[id].contains(&instance));
+                assert!(
+                    bindings_with_disconnects(dir.path()).disconnected_credentials[id]
+                        .contains(&instance)
+                );
             }
         }
     }

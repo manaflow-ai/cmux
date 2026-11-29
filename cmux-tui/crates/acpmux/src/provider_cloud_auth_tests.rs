@@ -98,7 +98,11 @@ async fn an_own_login_keeps_own_mode() {
     std::fs::write(m.home.join(".gemini/oauth_creds.json"), "{}").unwrap();
     assert_eq!(mode(&m, Provider::Gemini, &[], Some(BOTH)).await, Mode::Own("login"));
     std::fs::create_dir_all(m.home.join(".grok")).unwrap();
-    std::fs::write(m.home.join(".grok/auth.json"), r#"{"t":"x"}"#).unwrap();
+    std::fs::write(
+        m.home.join(".grok/auth.json"),
+        r#"{"https://auth.x.ai::fixture":{"refresh_token":"r"}}"#,
+    )
+    .unwrap();
     assert_eq!(mode(&m, Provider::Grok, &[], Some(BOTH)).await, Mode::Own("login"));
     // GROK_HOME moves the store: an empty one there is no sign-in.
     let other = m.root.join("grok-home");

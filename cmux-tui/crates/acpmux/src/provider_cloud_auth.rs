@@ -316,7 +316,14 @@ where
             Provider::Antigravity => google_switch(),
             Provider::Grok => false,
         };
-        if switched || provider.endpoint_vars().iter().any(|k| var(k).is_some()) {
+        // The Google switches are a choice only when `true` (above): a saved key route's own
+        // launch sets them `false` (`gemini_key_env`), which points Gemini nowhere new.
+        let endpoint = provider
+            .endpoint_vars()
+            .iter()
+            .filter(|k| !matches!(**k, "GOOGLE_GENAI_USE_VERTEXAI" | "GOOGLE_GENAI_USE_GCA"))
+            .any(|k| var(k).is_some());
+        if switched || endpoint {
             return Mode::Own("endpoint");
         }
     }

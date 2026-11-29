@@ -911,7 +911,9 @@ mod tests {
         };
         let command = harness_command("codex", &codex, &std::env::temp_dir(), None, None).unwrap();
         let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
-        assert_eq!(args[0], "app-server");
+        // Every `-c` override sits before `app-server` (cmux#48354, `harness_limits::launch_args`).
+        let sub = args.iter().position(|arg| arg == "app-server").unwrap();
+        assert_eq!(&args[sub..], ["app-server", "--stdio"]);
         assert!(args.iter().any(|arg| arg.contains("backend-api/codex")));
         assert!(args.iter().all(|arg| !arg.contains("fixture-chatgpt-token")));
         let env: std::collections::BTreeMap<_, _> =
