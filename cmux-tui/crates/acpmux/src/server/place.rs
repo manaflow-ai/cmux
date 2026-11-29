@@ -525,7 +525,7 @@ const CPU_READING_MAX_AGE_NS: u64 = 10 * 60 * 1_000_000_000;
 /// (none on the first, or past `CPU_READING_MAX_AGE_NS`). One process scan per placement.
 async fn share_usage(hub: &Hub, percent: u8) -> local_share::Usage {
     let (live, starting) =
-        hub.share_sessions(crate::store::now_ms(), local_share::STARTING_WINDOW_MS);
+        share_sessions(hub, crate::store::now_ms(), local_share::STARTING_WINDOW_MS);
     let mut roots = vec![std::process::id()];
     for s in &live {
         if let Some(Some(pid)) = s.agent_root_pid(std::time::Duration::from_millis(50)).await {
@@ -575,4 +575,28 @@ async fn share_usage(hub: &Hub, percent: u8) -> local_share::Usage {
     .await;
     let (used_cores, used_ram_bytes) = read.unwrap_or((None, None));
     local_share::Usage { percent, used_cores, used_ram_bytes, live: count, starting }
+}
+
+/// This host's sessions as the local share counts them: those whose agent runs, and how many
+/// were made within `window_ms` of `now_ms` and run no agent yet (starts in flight, each one
+/// lane against the share).
+fn share_sessions(
+    hub: &Hub,
+    now_ms: u64,
+    window_ms: u64,
+) -> (Vec<std::sync::Arc<crate::hub::Session>>, u64) {
+    use crate::store::SessionStatus;
+    let (mut live, mut starting) = (Vec::new(), 0);
+    for s in hub.session_handles() {
+        match s.read_meta(|m| (m.status, m.created_at)) {
+            (SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting, _) => {
+                live.push(s)
+            }
+            (SessionStatus::Idle, made) if now_ms.saturating_sub(made) <= window_ms => {
+                starting += 1
+            }
+            _ => {}
+        }
+    }
+    (live, starting)
 }
