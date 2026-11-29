@@ -58,6 +58,7 @@ import {
   resolveChatFontFaces,
 } from "./chatFontFaces";
 import { configureStatusVerbs } from "./statusVerbs";
+import { configureLiveLineTokens } from "./conversation/liveLineTokens";
 import { hiddenSessionInfoSections, type PickableSessionInfoSection } from "./session-info/shownSections";
 import { configureKeyStyle } from "../../ui/keyStyle";
 import { configureChatLayout } from "./chatLayout";
@@ -249,6 +250,11 @@ export const MODEL_PICKER_ORDER_KEY = "agentPane.display.modelPickerOrder";
 /// turns it on. Not part of ChatDisplay.
 export const MODEL_PICKER_STYLE_KEY = "agentPane.display.modelPickerStyle";
 export type ModelPickerStyle = "list" | "menu";
+/// Settings > Agent Chat > Only This Chat's Agent Updates (harnessUpdateList.ts `ownOnly`): the model
+/// menus' update footer offers the chat's own agent CLI alone, as a one-agent app's model menu does
+/// (the Claude Code app lists no Codex update; customize-app-profiles). Off by default: every
+/// outdated agent CLI (Leo 2026-11-12, ask-3fdf0982ec). A look turns it on. Not part of ChatDisplay.
+export const OWN_HARNESS_UPDATES_KEY = "agentPane.display.ownHarnessUpdatesOnly";
 /// The viewer's picks the page makes and the host keeps (`pane.setDisplay`): the modules that own
 /// them read them with `pickedDisplayValue` and follow `subscribeChatDisplay`.
 const PICKED_KEYS = [MODEL_CHIP_ICON_KEY, QUEUEING_KEY, MODEL_PICKER_ORDER_KEY] as const;
@@ -605,6 +611,7 @@ const quoteFamily = (name: string) => (/[,\s]/.test(name) && !name.includes(",")
 let current = DEFAULT_CHAT_DISPLAY;
 let raw: Values = {};
 let minimapOn = false;
+let renderPipelineOn = false;
 let statusPillsOn = false;
 let headerBreadcrumbOn = false;
 let subagentOfOn = false;
@@ -628,6 +635,7 @@ let sessionInfoHidden: readonly PickableSessionInfoSection[] = NO_HIDDEN_SECTION
 let environmentCardOn = false;
 let changesPillOn = false;
 let modelPickerStyle: ModelPickerStyle = "list";
+let ownHarnessUpdatesOnly = false;
 /// The PICKED_KEYS values as JSON, so a change to one of them alone reaches its listeners.
 let picked = "[]";
 /// Whether a `display` value came (the host's, or the page's own change): until then the picks are
@@ -675,10 +683,72 @@ export function chatPartAttributes(display: ChatDisplay): Record<string, string 
   };
 }
 
-/// The host's `display` event: the page follows at once.
+/// The page's own changes to a held key (HELD_KEYS) the host may not have echoed yet: the value and when the hold ends.
+/// The host echoes a write a second or more later, and an echo of an earlier write can land after a
+/// newer change (tucking the hat, then bringing it back): without the hold, that stale echo undid the
+/// newer change and the next echo redid it, so the hat tucked and untucked again and its entrance
+/// played twice. While the hold lasts the page's value wins over the host's for that key; when it
+/// ends, the host's last value counts again.
+const held = new Map<string, { value: unknown; until: number }>();
+/// Longer than the host's slowest echo seen (about 3.3 s after the write).
+const HOLD_MS = 5_000;
+/// The keys held: a toggle the person flips by hand whose flip plays motion (the hat's tuck). Any other
+/// key follows the host at once, so a change from Settings, the CLI or another pane shows at once.
+const HELD_KEYS: ReadonlySet<string> = new Set([TRAY_TUCKED_KEY]);
+let heldTimer: ReturnType<typeof setTimeout> | undefined;
+/// The host's last `display` value, as it sent it.
+let hostValues: Values = {};
+
+/// The host's values with the page's held changes on top; drops the holds that ended.
+function withHeld(values: Values): Values {
+  if (held.size === 0) return values;
+  const now = Date.now();
+  const next = { ...values };
+  for (const [key, mine] of held) {
+    if (mine.until <= now) held.delete(key);
+    else if (mine.value === null || mine.value === undefined) delete next[key];
+    else next[key] = mine.value;
+  }
+  return next;
+}
+
+/// When the last hold ends, the host's last value shows again (a change made elsewhere meanwhile).
+function scheduleHoldEnd(): void {
+  if (heldTimer !== undefined) clearTimeout(heldTimer);
+  heldTimer = undefined;
+  if (held.size === 0) return;
+  const last = Math.max(...[...held.values()].map((mine) => mine.until));
+  heldTimer = setTimeout(
+    () => {
+      heldTimer = undefined;
+      // Only the keys whose hold ended take the host's last value; every other key stays as shown (an
+      // edit still waiting for its write, a value another pane sent).
+      const now = Date.now();
+      const next = { ...raw };
+      for (const [key, mine] of held) {
+        if (mine.until > now) continue;
+        held.delete(key);
+        if (key in hostValues) next[key] = hostValues[key];
+        else delete next[key];
+      }
+      showChatDisplay(next);
+      scheduleHoldEnd();
+    },
+    Math.max(0, last - Date.now()),
+  );
+}
+
+/// The host's `display` event: the page follows at once, except for its own changes still held.
 export function setChatDisplay(value: unknown): void {
-  raw = (value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Values) } : {}) as Values;
+  hostValues = (value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Values) } : {}) as Values;
+  showChatDisplay(withHeld(hostValues));
+}
+
+/// Shows `values` as the chat's keys.
+function showChatDisplay(values: Values): void {
+  raw = values;
   configureStatusVerbs(raw);
+  configureLiveLineTokens(raw);
   configureChatLayout(raw);
   configureThinkingLook(raw);
   configureStreamingStyle(raw);
@@ -689,6 +759,7 @@ export function setChatDisplay(value: unknown): void {
   const nextHighContrastArm = experimentArm(highContrastLook);
   const next = resolveChatDisplay(highContrastLookValues(readingValues, nextHighContrastArm));
   const minimap = raw[CHAT_MINIMAP_KEY] === true;
+  const renderPipeline = raw["experiments.chat_render_pipeline"] === true;
   const statusPills = raw[CHAT_LIST_STATUS_PILLS_KEY] === true;
   const headerBreadcrumb = raw[HEADER_BREADCRUMB_KEY] === true;
   const subagentOf = raw[SUBAGENT_OF_KEY] === true;
@@ -726,6 +797,7 @@ export function setChatDisplay(value: unknown): void {
   const environmentCard = raw[ENVIRONMENT_CARD_KEY] === true;
   const changesPill = raw[CHANGES_PILL_KEY] === true;
   const pickerStyle: ModelPickerStyle = raw[MODEL_PICKER_STYLE_KEY] === "menu" ? "menu" : "list";
+  const ownUpdates = raw[OWN_HARNESS_UPDATES_KEY] === true;
   const pickedNow = JSON.stringify(PICKED_KEYS.map((key) => raw[key] ?? null));
   const first = !received;
   received = true;
@@ -751,6 +823,7 @@ export function setChatDisplay(value: unknown): void {
     sameLook &&
     !facesChanged &&
     minimap === minimapOn &&
+    renderPipeline === renderPipelineOn &&
     statusPills === statusPillsOn &&
     headerBreadcrumb === headerBreadcrumbOn &&
     subagentOf === subagentOfOn &&
@@ -770,6 +843,7 @@ export function setChatDisplay(value: unknown): void {
     environmentCard === environmentCardOn &&
     changesPill === changesPillOn &&
     pickerStyle === modelPickerStyle &&
+    ownUpdates === ownHarnessUpdatesOnly &&
     sameHiddenSections
   )
     return;
@@ -780,7 +854,9 @@ export function setChatDisplay(value: unknown): void {
   environmentCardOn = environmentCard;
   changesPillOn = changesPill;
   modelPickerStyle = pickerStyle;
+  ownHarnessUpdatesOnly = ownUpdates;
   minimapOn = minimap;
+  renderPipelineOn = renderPipeline;
   statusPillsOn = statusPills;
   headerBreadcrumbOn = headerBreadcrumb;
   subagentOfOn = subagentOf;
@@ -829,6 +905,11 @@ const WRITE_DELAY_MS = 250;
 /// App's route to the host.
 export function registerChatDisplayHost(write: DisplayHost | undefined): void {
   displayHost = write;
+  // With no host, nothing echoes: no change of the page's waits for one.
+  if (!write) {
+    held.clear();
+    scheduleHoldEnd();
+  }
 }
 
 /// A change from the page's own popover: shows at once (the host's event confirms it). `null`
@@ -837,8 +918,12 @@ export function changeChatDisplay(key: string, value: unknown): void {
   const next = { ...raw };
   if (value === null || value === undefined) delete next[key];
   else next[key] = value;
-  setChatDisplay(next);
+  showChatDisplay(next);
   if (!displayHost) return;
+  if (HELD_KEYS.has(key)) {
+    held.set(key, { value: value ?? null, until: Date.now() + HOLD_MS });
+    scheduleHoldEnd();
+  }
   const pending = unsent.get(key);
   if (pending !== undefined) clearTimeout(pending);
   const write = displayHost;
@@ -902,12 +987,16 @@ export function notePickedElsewhere(key: (typeof PICKED_KEYS)[number], value: un
   const next = { ...raw };
   if (value === null || value === undefined) delete next[key];
   else next[key] = value;
-  setChatDisplay(next);
+  showChatDisplay(next);
 }
 /// Tests: the page starts again as a new page does, with no `display` value yet.
 export function resetChatDisplayForTests(): void {
   for (const pending of unsent.values()) clearTimeout(pending);
   unsent.clear();
+  held.clear();
+  if (heldTimer !== undefined) clearTimeout(heldTimer);
+  heldTimer = undefined;
+  hostValues = {};
   displayHost = undefined;
   raw = {};
   chatDetail = "normal";
@@ -947,6 +1036,9 @@ export const promptCoachEnabled = (): boolean => promptCoachOn;
 const promptCoachSnapshot = () => promptCoachOn;
 export const usePromptCoachOn = (): boolean =>
   useSyncExternalStore(subscribe, promptCoachSnapshot, promptCoachSnapshot);
+const renderPipelineSnapshot = () => renderPipelineOn;
+export const useChatRenderPipeline = (): boolean =>
+  useSyncExternalStore(subscribe, renderPipelineSnapshot, renderPipelineSnapshot);
 const sessionInfoHiddenSnapshot = () => sessionInfoHidden;
 /// The Session Info sections the person turned off (`agentPane.display.sessionInfo.sections.<id>`
 /// false): SessionInfo.tsx draws none of them. Not part of ChatDisplay: no transcript row moves.
@@ -965,6 +1057,10 @@ const sendScrollsToTopSnapshot = () => sendScrollsToTopOn;
 export const useSendScrollsToTop = (): boolean =>
   useSyncExternalStore(subscribe, sendScrollsToTopSnapshot, sendScrollsToTopSnapshot);
 const modelPickerStyleSnapshot = () => modelPickerStyle;
+const ownHarnessUpdatesSnapshot = () => ownHarnessUpdatesOnly;
+/// Whether the model menus' update footer offers the chat's own agent alone (OWN_HARNESS_UPDATES_KEY).
+export const useOwnHarnessUpdatesOnly = (): boolean =>
+  useSyncExternalStore(subscribe, ownHarnessUpdatesSnapshot, ownHarnessUpdatesSnapshot);
 /// What a click on the model chip opens (MODEL_PICKER_STYLE_KEY): the harness columns or the compact menu.
 export const useModelPickerStyle = (): ModelPickerStyle =>
   useSyncExternalStore(subscribe, modelPickerStyleSnapshot, modelPickerStyleSnapshot);

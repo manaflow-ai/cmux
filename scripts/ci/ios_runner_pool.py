@@ -481,7 +481,8 @@ def sim_free(load: IOSLoad, capacity: int) -> int:
     return capacity - taken - load.ios_since
 
 
-def live_owned_pool(pools: Sequence[str], runners: Sequence[Mapping[str, Any]] | None) -> str:
+def live_owned_pool(pools: Sequence[str], runners: Sequence[Mapping[str, Any]] | None, *,
+                    held_waits: bool = False, log: Callable[[str], None] = lambda message: None) -> str:
     """The first pin pool an online runner carries with the simulator label; `pools[0]` when unlisted.
 
     A label routes while one online runner carries it (pr_runner_pool.routing_slots). `runner: owned`
@@ -490,6 +491,13 @@ def live_owned_pool(pools: Sequence[str], runners: Sequence[Mapping[str, Any]] |
     unread listing (None: no route token, or the call failed) keeps the first pool: the listing
     failing is not the pool failing. An empty listing is an answer: no runner carries the pin, so
     the pick refuses as it does when every carrier is offline.
+
+    `held_waits` is a caller with no fallback route (the cmux-next lane: its jobs must run on the minis). GitHub
+    lists a carrier its mini's gate holds off (capacity units, a fleet lease, a host lock) as offline, the same as a
+    dead one (hq handbook owned-job-waits-unrescued.md), so under load every carrier reads offline for minutes at a
+    time. Refusing there turns a busy fleet into a red run (feat-cmux-next run 46207146302: 0 of 13 registered
+    online, green 5 minutes later), so such a caller queues on the first pin pool that has registered carriers, as
+    any job on a busy owned label waits. Only no registered carrier at all still refuses.
     """
     if runners is None:
         return pools[0]
@@ -503,6 +511,11 @@ def live_owned_pool(pools: Sequence[str], runners: Sequence[Mapping[str, Any]] |
             if runner.get("status") == "online":
                 return pool
     counts = ", ".join(f"{pool} 0 of {registered[pool]} registered" for pool in pools)
+    held = next((pool for pool in pools if registered[pool]), None)
+    if held_waits and held:
+        log(f"::warning title=owned pool::every carrier of the pin pools is held off or offline ({counts}); "
+            f"queueing on {held} until a carrier listens")
+        return held
     raise ValueError(f"runner: {OWNED_CHOICE} refused: no online runner carries an owned pool for "
                      f"{pr_runner_pool.PR_XCODE_VARIABLE} with {SIM_LABEL} ({counts}); bring one online "
                      "or pin an Xcode the fleet carries")
@@ -531,6 +544,7 @@ def resolve(
     log: Callable[[str], None] = lambda message: None,
     fork: bool = False,
     list_runners: Callable[[], Sequence[Mapping[str, Any]] | None] | None = None,
+    held_waits: bool = False,
 ) -> Route:
     """The route for one run, from its inputs and variables. Raises ValueError on a refused request."""
     config = LANES[lane]
@@ -558,7 +572,7 @@ def resolve(
         if not pools:
             raise ValueError(f"runner: {OWNED_CHOICE} needs {pr_runner_pool.PR_XCODE_VARIABLE} to name an "
                              "Xcode version (/Applications/Xcode_<version>.app)")
-        pool = live_owned_pool(pools, list_runners() if list_runners else None)
+        pool = live_owned_pool(pools, list_runners() if list_runners else None, held_waits=held_waits, log=log)
         log(f"runner: {OWNED_CHOICE} -> {pool} with {SIM_LABEL}")
         return Route(pool, retry_label(default), True)
     if blocker:
@@ -595,6 +609,17 @@ def resolve(
             if free and free.pool and free.sim:
                 log(f"live: {label} has an idle {SIM_LABEL} runner and simulator capacity")
                 return Route(label, retry_label(default), True)
+        # Every pool is full: the fast verdict is one simulator step (glaeda classes pr-pipeline's ios-fast so), so
+        # it takes a mini's sim-first runner when one is idle, as the sim-first lanes do, instead of Blacksmith's
+        # queue and a cold build (cmux#61812: 6 min queued on blacksmith-6vcpu-macos-26, then 645 s).
+        sim_first = pr_runner_pool.sim_first_label(pr_xcode_app)
+        pools = pr_runner_pool.owned_pools(pr_xcode_app)
+        standard = load.pipeline_pools.get(pools[0]) if pools else None
+        if (lane == "pipeline" and needed and sim_first and standard is not None and pools[0] in limits.order
+                and standard.sim_first >= needed):
+            log(f"no configured pool has a free {SIM_LABEL} runner and simulator; {standard.sim_first} {sim_first} "
+                f"free -> {sim_first}")
+            return Route(sim_first, retry_label(default), True)
         log(f"no configured pool has a free {SIM_LABEL} runner and simulator; staying on {default}")
         return starved(default)
     if load.live is not None:
@@ -881,7 +906,8 @@ def build_route(route: Route, *, lane: str, swift_package: str | None, sim_first
 def live_free(runners: Sequence[Mapping[str, Any]], pool: str, recent: Sequence[Mapping[str, Any]], *,
               now: dt.datetime, capacity: int, placements: Placements | None = None,
               jobs: Mapping[int, Sequence[Mapping[str, Any]]] | None = None,
-              sim_first_label: str = "", idle_sim_only: bool = False) -> LiveFree:
+              sim_first_label: str = "", idle_sim_only: bool = False,
+              sim_first_runners: Sequence[Mapping[str, Any]] | None = None) -> LiveFree:
     """The pool's idle runners and its free simulator minis, less what in-flight iOS runs will take.
 
     `recent` are the in-flight runs of the last SIM_WINDOW_MINUTES and `jobs`
@@ -906,7 +932,7 @@ def live_free(runners: Sequence[Mapping[str, Any]], pool: str, recent: Sequence[
     charged = sum(item.sims for item in holds)
     # One sim-first runner per mini, offline while its simulator is taken; a
     # running simulator job's mini is left out in case the listing lags it.
-    first_hosts = sim_first_hosts(runners, sim_first_label)
+    first_hosts = sim_first_hosts(runners if sim_first_runners is None else sim_first_runners, sim_first_label)
     first_hosts -= frozenset().union(*(item.sim_hosts for item in holds))
     return LiveFree(pool=max(0, idle[pool] - sum(item.machines for item in holds)),
                     sim=max(0, sim_room - charged),
@@ -1093,6 +1119,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     parser.add_argument("--seed-cache", default="", help="the workflow's seed_cache input")
     parser.add_argument("--upload", default="", help="'true' for an App Store upload")
     parser.add_argument("--called", default="", help="'true' when another workflow called this one")
+    parser.add_argument("--held-waits", default="",
+                        help="'1' when the caller has no fallback route: a pin pool whose registered carriers are "
+                             "all held off queues instead of refusing")
     args = parser.parse_args(argv)
     args.variable = runner_variable(args.variable)
     repository = env.get("GH_REPO") or env.get("GITHUB_REPOSITORY") or ""
@@ -1168,8 +1197,12 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
                             continue
                         members = [r for r in runners if pr_runner_pool.carries_office_pool_label(r, label)]
                         if members:
+                            # The standard pool also counts its minis' idle sim-first runners (the whole listing:
+                            # that runner carries no pool label), for when no pool has room (resolve()).
+                            first = pr_runner_pool.sim_first_label(args.pr_xcode_app) if label == pools[0] else ""
                             available[label] = live_free(members, label, recent, now=now, capacity=capacity,
-                                                         placements=placements, jobs=jobs, idle_sim_only=True)
+                                                         placements=placements, jobs=jobs, idle_sim_only=True,
+                                                         sim_first_label=first, sim_first_runners=runners)
                     if available:
                         return IOSLoad(None, pipeline_pools=available)
                     raise RuntimeError("no runner carries a configured pipeline simulator pool")
@@ -1238,6 +1271,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             seed_cache=args.seed_cache,
             measure=measure, now=now, log=log, fork=args.fork.strip() == "true",
             list_runners=list_runners,
+            held_waits=args.held_waits.strip() in ("1", "true"),
         )
     except ValueError as error:
         print(f"::error::{error}", file=sys.stderr)

@@ -357,7 +357,7 @@ async fn an_interrupted_seals_scratch_is_removed_at_restart_and_a_finished_one_l
     assert_eq!(work_dirs(&hub, id).len(), 4);
 
     // A daemon's start (`store_load.rs`) sweeps every chat's pack store.
-    hub.sweep_pack_work();
+    hub.sweep_all_pack_work();
     let want = vec![
         fresh.file_name().unwrap().to_string_lossy().into_owned(),
         own.file_name().unwrap().to_string_lossy().into_owned(),

@@ -644,6 +644,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "chats export",
+        &[
+            ("Export every chat on this device", "acpmux chats export --all -o chats.json"),
+            ("Export one chat to stdout", "acpmux chats export codex:019a2b3c"),
+        ],
+    ),
+    (
         "chats open",
         &[
             ("Open a chat again", "acpmux chats open claude-code:5f0c2a9e"),
@@ -746,8 +753,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ("Ask for full control instead of view-only", "acpmux share-host link --control"),
         ],
     ),
-    ("router", &[("Start the local CodeRouter", "acpmux router serve")]),
-    ("router serve", &[("Start the local router listeners", "acpmux router serve")]),
     (
         "exec-router",
         &[
