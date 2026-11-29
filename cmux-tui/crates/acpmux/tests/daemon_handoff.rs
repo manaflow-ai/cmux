@@ -685,6 +685,7 @@ fn a_restart_whose_answer_was_lost_still_ends_as_a_restart_in_place() {
     let began = Instant::now();
     let out = daemon_env::acpmux(home)
         .args(["daemon", "restart"])
+        .env("ACPMUX_HOME", home)
         .env("ACPMUX_SOCKET", &socket)
         .env("ACPMUX_TEST_LOSE_SHUTDOWN_ANSWER", "1")
         .output()
