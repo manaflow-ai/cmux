@@ -142,6 +142,116 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
         },
       },
     },
+    "shots-before-clone": {
+      note: "shots: before #63855, clone",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.folder_missing",
+          message:
+            "~/paint is not ready on the machine: its bootstrap failed (step repository, repository failed). Read ~/.cmux/bootstrap/bootstrap.log on the machine: cmux cloud file-read --target machine:paint-dev --path ~/.cmux/bootstrap/bootstrap.log",
+        },
+      },
+    },
+    "shots-after-clone": {
+      note: "shots: after #63855, clone",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.clone_failed",
+          message:
+            "The repository did not clone on the Cloud machine, so ~/paint is not there: fatal: repository 'https://github.com/acme/paint.git/' not found",
+          surface: { what: "repoDidNotClone", next: "repoAccess" },
+        },
+      },
+    },
+    "shots-before-machine": {
+      note: "shots: before #63855, machine",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.start_failed",
+          message: "Couldn't start paint-dev: the machine did not become ready.",
+        },
+      },
+    },
+    "shots-after-machine": {
+      note: "shots: after #63855, machine",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.start_failed",
+          message: "Couldn't start paint-dev: the machine did not become ready.",
+          surface: { what: "machineDidNotStart", next: "retry" },
+        },
+      },
+    },
+    "shots-before-usage": {
+      note: "shots: before #63855, usage",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.agent_start_failed",
+          message: "Claude Code exited: You've hit your limit · resets 5pm",
+        },
+      },
+    },
+    "shots-after-usage": {
+      note: "shots: after #63855, usage",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.agent_start_failed",
+          message: "Claude Code exited: You've hit your limit · resets 5pm",
+          surface: { what: "agentOutOfUsage", next: "waitForUsage" },
+        },
+      },
+    },
+    "shots-before-login": {
+      note: "shots: before #63855, login",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.agent_start_failed",
+          message: "Claude Code exited: Invalid API key · Please run /login",
+        },
+      },
+    },
+    "shots-after-login": {
+      note: "shots: after #63855, login",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud.agent_start_failed",
+          message: "Claude Code exited: Invalid API key · Please run /login",
+          surface: { what: "agentNotSignedIn", next: "agentSignIn" },
+        },
+      },
+    },
     "failed-open": {
       note: "A failed step opens the startup disclosure so the failed row and host details are immediately visible.",
       props: {
