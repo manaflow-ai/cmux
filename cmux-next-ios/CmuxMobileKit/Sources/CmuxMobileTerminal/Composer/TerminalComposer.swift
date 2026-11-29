@@ -28,10 +28,6 @@ struct TerminalComposer: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showCamera = false
     private let voice = AgentVoiceLauncher.shared
-    /// The + menu's Autocorrect toggle, remembered across launches (off by
-    /// default; Settings → Terminal shows the same key).
-    @AppStorage(CmuxMobilePreferences.Key.terminalComposerAutocorrect)
-    private var autocorrect = CmuxMobilePreferences.defaultTerminalComposerAutocorrect
 
     #if DEBUG
     /// The accessibility probes are opt-in so ordinary debug UI tests keep the same
@@ -158,33 +154,22 @@ struct TerminalComposer: View {
     /// + as in Messages, Slack, ChatGPT, Claude and Discord: the menu adds
     /// photos, files, a paste and the camera, not only files (a paperclip
     /// reads as "attach a file", Mail's meaning). Classic's order: Photo
-    /// Library, Choose Files, Paste; then Camera. Last, the Autocorrect
-    /// toggle (Leo, 2026-11-24: "an autocorect toggle in the terminal
-    /// composer would be good"), so the menu shows even with no Mac to take
-    /// attachments.
+    /// Library, Choose Files, Paste; then Camera.
     private var attachMenu: some View {
         Menu {
-            if model.attachmentsAvailable {
-                Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
-                Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
-                Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
-                Section {
-                    if TerminalCameraPicker.isAvailable {
-                        Button("Camera", systemImage: "camera") { showCamera = true }
-                    } else {
-                        Button {} label: {
-                            Label("Camera", systemImage: "camera")
-                            Text("No camera on this device")
-                        }
-                        .disabled(true)
-                    }
-                }
-            }
+            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
+            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
+            Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
             Section {
-                Toggle(isOn: $autocorrect) {
-                    Label("Autocorrect", systemImage: "textformat.abc")
+                if TerminalCameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") { showCamera = true }
+                } else {
+                    Button {} label: {
+                        Label("Camera", systemImage: "camera")
+                        Text("No camera on this device")
+                    }
+                    .disabled(true)
                 }
-                .accessibilityIdentifier("terminal.composer.autocorrect")
             }
         } label: {
             Image(systemName: "plus")
@@ -212,7 +197,7 @@ struct TerminalComposer: View {
             }
         } leading: {
             HStack(spacing: 0) {
-                attachMenu
+                if model.attachmentsAvailable { attachMenu }
                 if voice.placement == .leading, let source = model.voiceSource { TerminalComposerVoiceSlot(source: source, ink: look.ink) }
             }
         } field: {
@@ -231,7 +216,6 @@ struct TerminalComposer: View {
                 onReturn: { send() },
                 shouldInsert: { model.composerShouldInsert($0) },
                 onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil,
-                autocorrect: autocorrect,
                 stripReserve: ComposerHeightCap.stripReserve(hasAttachments: !model.attachments.isEmpty),
                 fieldRef: model.composerField
             )
