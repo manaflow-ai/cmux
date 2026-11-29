@@ -68,10 +68,9 @@
 .ui-positioner{z-index:var(--layer-dropdown);outline:none}
 .acpmux-chat-menu-popover .ui-submenu-chevron{flex:none;margin-inline-start:auto;width:6px;height:6px;border-block-start:1.5px solid currentColor;border-inline-end:1.5px solid currentColor;transform:rotate(45deg);opacity:.6}
 .acpmux-chat-menu-popover .ui-submenu-chevron:dir(rtl){transform:rotate(-45deg)}
-/* Changes open on the right, beside the transcript, at every width: never over the chat (Leo, 2026-10-31: "why does it
-   still not open to the right"). The chat keeps 44% of the pane, and at least 320px while the pane has 640px.
-   test/agent-pane-changes-placement.test.ts keeps it so. */
-.acpmux-stage{container-type:inline-size}
+/* .acpmux-stage is no size container: it held the in-page Changes view (gone since 5c388eb6, Changes open in a diff
+   tab), and a size container over the transcript makes WebKit restyle every row on each width step of a pane drag
+   (conversation.css .acpmux-scroll, test/css-invalidation-scope.test.ts). */
 
 /* Keep status text out of sizing: long translations and error details never move the tools. */
 .acpmux-header-status-slot{--acpmux-header-control-height:26px;position:relative;flex:1 1 0;min-width:0;height:26px}

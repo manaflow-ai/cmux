@@ -606,8 +606,18 @@ try {
                   ticks: document.querySelectorAll(".acpmux-minimap__tick").length,
                 });
                 for (const sel of hides) if (!sel.includes("{")) counts[sel] = count(sel);
+                // Size containers (a query container restyles its subtree when its width changes).
+                const containers: string[] = [];
+                for (const el of document.querySelectorAll<HTMLElement>("*")) {
+                  const cs = getComputedStyle(el);
+                  if (cs.containerType && cs.containerType !== "normal")
+                    containers.push(`${el.tagName.toLowerCase()}.${[...el.classList].join(".")}[${cs.containerType}${cs.containerName && cs.containerName !== "none" ? " " + cs.containerName : ""}] n=${el.getElementsByTagName("*").length}`);
+                }
+                (counts as Record<string, unknown>).containers = containers;
                 const arms = ["control", ...hides];
                 const ms: Record<string, number[]> = Object.fromEntries(arms.map((a) => [a, []]));
+                const st: Record<string, number[]> = Object.fromEntries(arms.map((a) => [a, []]));
+                const deep = document.querySelector(".acpmux-scroll") as HTMLElement;
                 const style = document.createElement("style");
                 document.head.append(style);
                 let w = 900;
@@ -619,7 +629,10 @@ try {
                     void root.offsetHeight; // style for the arm, outside the timing
                     root.style.width = `${(w = w === 900 ? 640 : 900) - 7}px`;
                     const t0 = performance.now();
+                    void getComputedStyle(deep).color; // style only
+                    const t1 = performance.now();
                     void document.body.offsetHeight;
+                    st[arm]!.push(t1 - t0);
                     ms[arm]!.push(performance.now() - t0);
                   }
                 style.remove();
@@ -627,7 +640,9 @@ try {
                   [...xs].sort((a, b) => a - b)[Math.floor(q * (xs.length - 1))]!;
                 return {
                   counts,
-                  layout: Object.fromEntries(arms.map((a) => [a, { p50: pct(ms[a]!, 0.5), p95: pct(ms[a]!, 0.95) }])),
+                  layout: Object.fromEntries(
+                    arms.map((a) => [a, { p50: pct(ms[a]!, 0.5), p95: pct(ms[a]!, 0.95), style_p50: pct(st[a]!, 0.5) }]),
+                  ),
                 };
               },
               (process.env.DRAG_BENCH_PROBE || "").split("|").filter(Boolean),
