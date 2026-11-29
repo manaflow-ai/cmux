@@ -63,26 +63,26 @@ extension AgentPaneView {
     /// Starts this pane's open record where its loading state begins; a pane already drawn starts none.
     func beginOpenTiming(kind: AgentPaneOpenTiming.Kind) {
         guard !model.hasPainted else { return }
-        openTiming = AgentPaneOpenTiming(kind: kind)
-        openTimingTimer.schedule(after: AgentPaneOpenTiming.notLoadedAfter) { @MainActor [weak self] in
+        loadingView.openTiming = AgentPaneOpenTiming(kind: kind)
+        loadingView.openTimingTimer.schedule(after: AgentPaneOpenTiming.notLoadedAfter) { @MainActor [weak self] in
             self?.reportOpenNotLoaded()
         }
     }
 
     private func reportOpenNotLoaded() {
-        guard var timing = openTiming, !model.hasPainted else { return }
+        guard var timing = loadingView.openTiming, !model.hasPainted else { return }
         let line = timing.notLoadedLine(waits: model.openWaits, handshake: model.hasHandshake,
                                         documentDrew: page.map(\.hasPainted), engine: engineName, session: model.sessionId)
         AgentPaneOpenTiming.logger.error("\(line, privacy: .public)")
         timing.markReportedNotLoaded()
-        openTiming = timing
+        loadingView.openTiming = timing
     }
 
     /// Ends the open record at the page's first paint.
     func endOpenTiming() {
-        openTimingTimer.cancel()
-        guard let timing = openTiming else { return }
-        openTiming = nil
+        loadingView.openTimingTimer.cancel()
+        guard let timing = loadingView.openTiming else { return }
+        loadingView.openTiming = nil
         let line = timing.paintedLine(ms: timing.elapsedMs(), waits: model.openWaits, keptTail: model.paintedFromKeptTail,
                                       engine: engineName, session: model.sessionId)
         AgentPaneOpenTiming.logger.notice("\(line, privacy: .public)")

@@ -50,6 +50,10 @@ public final class AgentPaneLoadingView: NSView {
     private(set) var markTurn = 0
     private let paintTimer = DemandTimer(owner: "agentPane.paintCheck")
     private var onGiveUp: (@MainActor () -> Void)?
+    /// The pane's open, from this loading state to its page's first paint, logged in every build (``AgentPaneOpenTiming``).
+    var openTiming: AgentPaneOpenTiming?
+    /// Reports an open still unpainted at ``AgentPaneOpenTiming/notLoadedAfter``.
+    let openTimingTimer = DemandTimer(owner: "agentPane.openTiming")
     /// Whether the page's bridge is up: it answered the handshake, so it speaks for itself.
     var pageIsAlive: (@MainActor () -> Bool)?
     /// Whether this cover may show the busy mark. Every loading chat shows it (cmux#48605); only a

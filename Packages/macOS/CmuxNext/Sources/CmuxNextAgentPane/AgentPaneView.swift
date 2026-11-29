@@ -188,10 +188,6 @@ public final class AgentPaneView: NSView {
     public let loadingView = AgentPaneLoadingView()
     /// The page's last frame over each later document until it paints (`AgentPaneView+DocumentCover`).
     public let documentCover = AgentPaneDocumentCover()
-    /// This pane's open, from its loading state to its first paint, logged in every build (``AgentPaneOpenTiming``).
-    var openTiming: AgentPaneOpenTiming?
-    /// Reports an open still unpainted at ``AgentPaneOpenTiming/notLoadedAfter``.
-    let openTimingTimer = DemandTimer(owner: "agentPane.openTiming")
     /// The chat's own ground under its page, from the turn the pane is made (``AgentPaneGround``).
     let ground = AgentPaneGround()
     /// The page lies outside the window until it draws the chat a tab adopted it for
