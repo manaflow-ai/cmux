@@ -330,6 +330,23 @@ jobs:
         if: ${{ steps.proved.outputs.go == 'true' }}
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      # The record's two writes (the comment, the PR body's visual-diff line) go out on cmux-bot: the CI pool's
+      # tokens are read-only, so GitHub refused every post on them ("Resource not accessible by integration
+      # (addComment)", run 46250069353), and the gate trusts cmux-bot[bot] (proof_record.DEFAULT_BOTS), never
+      # github-actions[bot]. ios_verify.py uses it for those writes only and scrubs it from the head's scripts.
+      - name: Mint the cmux-bot post token
+        id: post-token
+        if: ${{ steps.proved.outputs.go == 'true' && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-issues: write
+          permission-pull-requests: write
       - name: Run cmux ios verify and post the record
         id: verify
         if: ${{ steps.proved.outputs.go == 'true' }}
@@ -341,6 +358,7 @@ jobs:
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN }}
+          CMUX_IOS_VERIFY_POST_TOKEN: ${{ steps.post-token.outputs.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: 120
           # The CI Stack (dev) agent account (docs/ci/ios-e2e.md), so a pair-e2e step runs with
           # `cmux-ci run --sign-in agent`: without it ios_verify stops before the step (an unsigned one fails at
@@ -354,6 +372,12 @@ jobs:
           # --queue-timeout below (the queue_timeout input, 600 s, 120 s from the requeue) takes precedence and parks
           # the head; this bound is ios_verify.py's fallback when no flag is given.
           IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
+          # A step without --sign-in goes `cmux-ci run --report-check NAME --detach` and this job ends (exit 76, no
+          # record, the gate stays pending) instead of waiting on the simulator queue (p90 315 min, 11-29): 46 of 197
+          # runs in 23:10-03:10Z held this runner to the 150 min timeout. The step's check run, when it ends,
+          # dispatches this workflow again (cmux-next-ios-verify-resume.yml on main), which reads the finished
+          # step by its key and posts the record. A signed-in pair-e2e step cannot detach and keeps the bound above.
+          IOS_VERIFY_DETACH: "1"
           # Where the test shards run (cmux#66380). The fleet `simulator` queue waited 215 min p50 for a test step
           # (319 steps to 02:09Z 11-29) while warm ios-live slots on the same Macs sat free; auto takes a warm slot
           # (a lease, no fleet queue) and falls back to the fleet when none is free or the slot tooling fails before
@@ -405,6 +429,7 @@ jobs:
             # from the run summaries (an ios-live slot run carries slot_wait_s; a fleet run, its step id).
             python3 -I scripts/ci/ios_verify_routes.py "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY" || true
           fi
+          [[ "$rc" == 76 ]] && { echo "::notice title=cmux ios verify (auto)::steps detached in the fleet queue; their check runs dispatch this verify again when they end, which posts the record (cmux/ios-fast stays pending)"; echo "steps detached in the fleet queue: the record posts when they end" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
           # 5: the proof was made and GitHub refused its post even after retries; ios_verify.py kept it on this runner
           # and printed `--repost DIR`. A rerun of this job posts the kept proof first and re-attaches to the same steps.

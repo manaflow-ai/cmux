@@ -718,6 +718,7 @@ usage: cmux cloud start-chat [--prompt TEXT] [--agent AGENT] [--model MODEL]
                              [--environment ENV]
                              [--provider gcp|own-host|freestyle]
                              [--name VM | --target vm:VM_ID]
+                             [--chat-name NAME [--force]]
                              [--wait] [--timeout SECONDS] [--make-room]
                              [--no-focus] [--json]
 
@@ -763,6 +764,12 @@ older name; both run the same start.
                      One that doesn't connect or start its agent within
                      90 s is deleted and the chat starts on a fresh one,
                      once
+  --chat-name NAME   The chat's own name (its row in every list, `cmux chat
+                     send NAME`), apart from the VM's --name; set before the
+                     first prompt. A name another chat on the VM holds is
+                     refused (chat.name_taken) and the new chat archived
+  --force            With --chat-name: take the first free NAME-2 to NAME-9
+                     instead; the answer's chat_name says which
   --environment ENV  Boot the new machine in this Cloud environment (its
                      env_ id or its name); not with --target
   --provider NAME    Use gcp, own-host or freestyle for a new machine; omitted keeps

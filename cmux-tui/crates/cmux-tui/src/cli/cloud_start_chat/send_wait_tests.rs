@@ -26,6 +26,7 @@ fn existing(wait: bool) -> Request {
         timings: false,
         no_focus: false,
         repo: None,
+        chat_name: None,
     }
 }
 

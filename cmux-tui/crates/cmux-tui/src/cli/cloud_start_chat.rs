@@ -89,6 +89,7 @@ const TAKES_VALUE: &[&str] = &[
     "--provider",
     "--account",
     "--name",
+    "--chat-name",
     "--target",
     "--timeout",
     "--repo",
@@ -158,6 +159,9 @@ pub(super) struct Request {
     /// `--repo OWNER/NAME [--ref REF]`: the machine clones it for the chat (its Add repository,
     /// chat_cd.rs) and the chat goes on in the clone before its first prompt is sent.
     pub repo: Option<(String, Option<String>)>,
+    /// `--chat-name NAME [--force]`: the chat's own name on the machine (its row in every list,
+    /// `cmux chat send NAME`), apart from `--name`, which names the machine.
+    pub chat_name: Option<ChatName>,
 }
 
 // One `Parsed` is made per command line and taken apart at once, so the size gap between `Help`
@@ -277,6 +281,7 @@ pub(super) fn send_existing(
         timings: false,
         no_focus: false,
         repo: None,
+        chat_name: None,
     };
     let mut runner = SelfRunner::new(global);
     // With CMUX_CLOUD_ACCESS_TOKEN and no app named, the exec goes through the cmux API (direct.rs).
@@ -395,6 +400,7 @@ pub(super) fn wait_on(
         timings: false,
         no_focus: false,
         repo: None,
+        chat_name: None,
     };
     let answer = json!({
         "machine_id": machine_id,
@@ -581,6 +587,7 @@ pub(super) fn parse(
     let mut allow_large = false;
     let mut timings = false;
     let mut no_focus = false;
+    let (mut chat_name, mut force) = (None, false);
     let mut timeout = DEFAULT_TIMEOUT;
     let mut timeout_given = false;
     let (mut effort, mut mode, mut no_folder) = (None, None, false);
@@ -618,6 +625,8 @@ pub(super) fn parse(
             "--provider" => provider = Some(provider_word(&value()?)?),
             "--account" => account = Some(value()?),
             "--name" => name = Some(value()?),
+            "--chat-name" => chat_name = Some(value()?),
+            "--force" => force = true,
             "--target" => target = Some(value()?),
             "--timeout" => {
                 timeout = super::chat_send::timeout_value(&value()?)?.min(MAX_TIMEOUT);
@@ -704,6 +713,19 @@ pub(super) fn parse(
             "--provider makes a new machine; not with --target, whose provider cannot be verified",
         ));
     }
+    let chat_name = match chat_name.map(|word| word.trim().to_owned()) {
+        Some(name) => {
+            acpmux::session_name::validate(&name)
+                .map_err(|why| UsageError::new(format!("--chat-name {name:?}: {why}")))?;
+            Some(ChatName { name, force })
+        }
+        None if force => {
+            return Err(UsageError::new(
+                "--force takes a chat name another chat holds: give it with --chat-name NAME",
+            ));
+        }
+        None => None,
+    };
     let machine = match (name, target) {
         (Some(_), Some(_)) => return Err(UsageError::new("give --name or --target, not both")),
         (Some(name), None) if name.trim().is_empty() => {
@@ -740,6 +762,7 @@ pub(super) fn parse(
         timings,
         no_focus,
         repo,
+        chat_name,
     })))
 }
 
@@ -1166,6 +1189,12 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     }
     if request.no_focus {
         words.push("--no-focus".to_owned());
+    }
+    if let Some(chat) = &request.chat_name {
+        words.push(format!("--chat-name {}", shell_quote(&chat.name)));
+        if chat.force {
+            words.push("--force".to_owned());
+        }
     }
     words.push("--json".to_owned());
     words.join(" ")
@@ -1882,8 +1911,13 @@ fn steps(
         return outcome;
     }
     // The composer's effort and mode picks, on the session before anything is sent to it.
-    if let Err(outcome) = apply_settings(runner, request, machine_id, session, &answer, deadline) {
-        return outcome;
+    match apply_settings(runner, request, machine_id, session, &answer, deadline) {
+        Err(outcome) => return outcome,
+        Ok(Some(name)) => {
+            answer.set("chat_name", json!(name));
+            progress.chat = Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
+        }
+        Ok(None) => {}
     }
     // `--repo`: the clone, and the chat in it, before anything is sent (in_clone).
     let (session, tab) = match &request.repo {
@@ -2125,64 +2159,6 @@ fn machine_on_account(
     ))
 }
 
-/// The `acp session set` script for `request`'s effort and mode on `session` (after
-/// [`GUEST_PRELUDE`]), or None when neither is asked. Mode first: a harness may offer other
-/// efforts in another mode. The first refusal stops it, its words under `@@set`.
-pub(super) fn settings_script(request: &Request, session: &str) -> Option<String> {
-    let sets: Vec<String> = [("mode", &request.mode), ("effort", &request.effort)]
-        .into_iter()
-        .filter_map(|(key, value)| {
-            value.as_ref().map(|value| {
-                format!(
-                    "\"$c\" acp session set {} {} 2>&1",
-                    shell_quote(session),
-                    shell_quote(&format!("{key}={value}"))
-                )
-            })
-        })
-        .collect();
-    if sets.is_empty() {
-        return None;
-    }
-    Some(format!("{GUEST_PRELUDE}echo @@set; {}; x=$?; echo \"@@exit $x\"", sets.join(" && ")))
-}
-
-/// Step 3b, `--effort` and `--mode` on the new session (the composer's picks, applied as its
-/// chip would), in one exec before the first prompt. A refusal fails the start with the chat's
-/// answer so far, so nothing runs at an effort or in a mode that was not asked for.
-fn apply_settings(
-    runner: &mut dyn Runner,
-    request: &Request,
-    machine_id: &str,
-    session: &str,
-    answer: &Value,
-    deadline: Deadline,
-) -> Result<(), Outcome> {
-    let Some(script) = settings_script(request, session) else { return Ok(()) };
-    if deadline.passed(runner) {
-        return Err(out_of_time(request, &Machine::Target(machine_id.to_owned()), answer.clone()));
-    }
-    let refused = |words: String| {
-        failed(
-            "chat.settings_refused",
-            format!(
-                "the chat started, but its effort or mode was not set: {}; nothing was sent \
-                 (`cmux chat send {session} TEXT` sends it as it is)",
-                words.trim()
-            ),
-            json!({"answer": answer, "effort": request.effort, "mode": request.mode}),
-            1,
-        )
-    };
-    let ran =
-        settings_exec::exec_settings(runner, machine_id, &script, deadline).map_err(refused)?;
-    let reported = sections(&ran);
-    if reported.get("exit").map(|code| code.trim()) == Some("0") {
-        return Ok(());
-    }
-    Err(refused(reported.get("set").cloned().unwrap_or_default()))
-}
-
 /// Step 4, the prompt to `session` on `machine_id`: inside the command when it fits there, else from
 /// a file on the machine; then, with `--wait`, its turn (step 5). `answer` is the answer so far. Each
 /// step starts only before `deadline`, as in [`steps`].
@@ -2402,6 +2378,7 @@ pub(super) fn send(
         timings: false,
         no_focus: false,
         repo: None,
+        chat_name: None,
     };
     send_to(runner, &request, machine_id, session)
 }
@@ -3636,6 +3613,10 @@ mod recover;
 mod refusal;
 use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 mod settings_exec;
+use settings_exec::{apply_settings, settings_script};
+mod chat_name;
+pub(super) use chat_name::ChatName;
+use chat_name::{name_refused, name_script, name_tries};
 mod start_fault;
 use folder::local_folder;
 use internal::link_wait;

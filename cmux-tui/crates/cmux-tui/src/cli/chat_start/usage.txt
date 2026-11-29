@@ -69,7 +69,11 @@ names another target:
                      a clone of it already there is used as it is. A Cloud chat
                      (--on cloud|vm|vm:...) starts in the VM's clone of OWNER/NAME on
                      GitHub (~/chats/<chat>/NAME) before its first prompt
-  --name NAME        The chat's name (a chat here)
+  --name NAME        The chat's name, here or on a Cloud VM (the VM's own name is
+                     --on vm:NAME or vm:new:NAME); a name another chat on that VM
+                     holds is refused
+  --force            With --name on a Cloud VM: take the first free NAME-2 to NAME-9
+                     when another chat there holds NAME
   --prompt TEXT      A first prompt (`-` reads it from stdin); a Cloud chat needs one
   --brief FILE       The first prompt, read from FILE (instead of --prompt); a missing
                      or empty file starts nothing. The prompt ends with a typed

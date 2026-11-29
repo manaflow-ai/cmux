@@ -1459,7 +1459,9 @@ def row_typed_sdk(ctx: Ctx) -> dict:
         (folder / "src/main.ts").write_text(source + probe)
     broken = typecheck(folder) if source else {"exit": None, "output": "no scaffold"}
     word = f"{ctx.token} typed"
-    edited = source.replace('"All done"', json.dumps(word))
+    # A drawn text: the scaffold's first task title ("All done" draws only once every task is done; the
+    # scaffold starts at 1 of 3, so editing it changed nothing on screen).
+    edited = source.replace('"Review pull requests"', json.dumps(word), 1)
     if source:
         (folder / "src/main.ts").write_text(edited)
     shot = ctx.ext(["ext", "shot", str(folder), "--json", "--out", str(ctx.work / "typed-sdk.png")])
@@ -1600,14 +1602,25 @@ def row_servers(ctx: Ctx) -> dict:
     not_served = "server_unavailable" in unavailable["stderr"] or "server_unapproved" in unavailable["stderr"]
     checks = {"installed": install["installed"],
               "unavailable_without_server": unavailable["exit"] not in (0, None) and not_served,
-              "no_credential_refused": "apps.server_credential" in refused["none"]["said"],
-              "made_up_credential_refused": "apps.server_credential" in refused["made_up"]["said"],
               "cli_cannot_approve": refused_with(cli_approve, "apps.gesture_required", "origin")}
+    skipped: dict = {}
+    if approved_at_install:
+        checks |= {"no_credential_refused": "apps.server_credential" in refused["none"]["said"],
+                   "made_up_credential_refused": "apps.server_credential" in refused["made_up"]["said"]}
+    else:
+        # Without server:execute (granted only by the person's install card) the gate refuses every server
+        # before its credential is read (cmux-tui-core apps/servers.rs, `apps.server_unapproved`): that refusal
+        # is proven here; the credential refusals are unreachable, so unproven, never failed or passed.
+        checks["unapproved_server_refused"] = all(
+            "refused: apps.server_unapproved" in r["said"] and r["exit"] not in (0, None) for r in refused.values())
+        skipped = {k: "needs server:execute, granted only by the person's install card"
+                   for k in ("no_credential_refused", "made_up_credential_refused")}
     if servers is not None:  # the daemon lists external servers for Settings > Extensions (cmux#63365)
         checks["listed_in_settings"] = bool(entry) and entry.get("kind") == "external"
     result = {"install": install, "approved_at_install": approved_at_install, "settings_entry": entry,
               "settings_lists_servers": servers is not None, "unavailable": unavailable, "refused": refused,
-              "cli_approve": cli_approve, "user_approve": {k: v for k, v in asked_user.items() if k != "data"}}
+              "cli_approve": cli_approve, "user_approve": {k: v for k, v in asked_user.items() if k != "data"},
+              **({"skipped_checks": skipped} if skipped else {})}
     if not credential:
         result["unproven"] = ("served leg needs the person's approval: server:execute granted "
                               f"({approved_at_install}) and a credential approved in the cmux app (origin user, "
