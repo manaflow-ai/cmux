@@ -64,7 +64,7 @@ public final class RemoteDesktopHostLeases {
     public nonisolated func link(machine: String) -> TabLink { TabLink(leases: self, machine: machine) }
 
     /// One desktop tab's sessions of a machine, as their carrier opens and ends them.
-    public struct TabLink: Sendable {
+    public nonisolated struct TabLink: Sendable {
         let leases: RemoteDesktopHostLeases
         let machine: String
 
