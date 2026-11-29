@@ -5,6 +5,7 @@
 //! index whenever a word has three letters, -1 never uses it), and the index matches the log.
 
 use proptest::prelude::*;
+use rusqlite::types::Value as Sql;
 
 use super::*;
 
