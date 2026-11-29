@@ -2323,7 +2323,6 @@ jobs:
       key: ${{ steps.key.outputs.key }}
       legacy_key: ${{ steps.key.outputs.legacy_key }}
       superseded: ${{ steps.current.outputs.stale }}
-      published: ${{ steps.published.outputs.published }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -2595,27 +2594,6 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
         run: scripts/ci/cmux-tui-test-target.sh save
-
-      # Whether the tree this job tested is published by now, by this run or another run of the key (a same-key
-      # publisher). publish-tree-tested marks it then: tree_ready and tree-owner-wait's unmarked were read before
-      # that publisher finished, so run 46255018654 passed the tests at 11:30Z, its own publish-tree never ran,
-      # and no run wrote the marker; the feat-cmux-next channel sat on beeabbc2 for 7 h (2026-11-29).
-      - name: Check whether the tested tree is published
-        id: published
-        if: steps.key.outputs.key != '' && steps.marked.outputs.marked != 'true'
-        continue-on-error: true
-        env:
-          KEY: ${{ steps.key.outputs.key }}
-        run: |
-          set -euo pipefail
-          completion="$(curl -fsSL --proto '=https' --connect-timeout 5 --max-time 20 \
-            "https://files.cmux.com/cmux-tui/tree/$KEY/completion.json?daemon-tests=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" 2>/dev/null)" || completion=""
-          if [[ -n "$completion" ]] && [[ "$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("key", ""))' <<<"$completion" 2>/dev/null)" == "$KEY" ]]; then
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            echo "Tree $KEY is published; publish-tree-tested marks it."
-          else
-            echo "Tree $KEY is not published yet."
-          fi
 
   # Failed feat-cmux-next and cmux-tui-pin-* push runs are retried by main's
   # cmux-tui-artifacts-retry.yml after they complete (workflow_run fires only
@@ -5338,9 +5316,17 @@ jobs:
     needs: [tree-preflight, tree-owner-wait, publish-tree, cmux-next-daemon-tests]
     # Any OS: the Linux gate's pass marks the tree (Leo, 2026-10-26), and the
     # marker names the OS it ran on.
-    # always(), not !cancelled(): the marker records only that this key's tests passed, so a run cancelled after
-    # they did (its darwin build superseded or timed out) still writes it for a tree published by any run.
-    if: ${{ always() && (needs.publish-tree.result == 'success' || needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.unmarked == 'true' || needs.cmux-next-daemon-tests.outputs.published == 'true') && needs.cmux-next-daemon-tests.result == 'success' && needs.cmux-next-daemon-tests.outputs.key == needs.tree-preflight.outputs.key }}
+    # The marker records only that this key's daemon tests passed, so it is written on a pass whether or not the
+    # tree is published yet, by this run or any other. Every reader checks publication itself first
+    # (completion.json or source.json: cmux-tui-point-channel.sh, cmux_tui_channel_keeper.py tree_state,
+    # tree-commit-marker.sh daemon_tested, and the tree_ready-gated preflight and owner-wait reads). Gating the
+    # write on publication lost the marker for good: run 46255018654 passed at 11:30Z, a same-key run published
+    # at 14:04Z, after this run had ended, and the feat-cmux-next channel sat on beeabbc2 for 7 h (2026-11-29).
+    # always(), not !cancelled(): a run cancelled after the tests passed (its darwin build superseded or timed
+    # out) still writes it. A superseded test job has no key output, so the key match keeps it from marking.
+    # A pull_request run keeps the earlier publication gate (it never publishes, and a fork's run has no R2
+    # secrets), so the widening adds no event that reaches the artifacts environment.
+    if: ${{ always() && needs.cmux-next-daemon-tests.result == 'success' && needs.cmux-next-daemon-tests.outputs.key == needs.tree-preflight.outputs.key && (github.event_name != 'pull_request' || needs.publish-tree.result == 'success' || needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.unmarked == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:

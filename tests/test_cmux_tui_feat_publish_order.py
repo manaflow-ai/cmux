@@ -472,25 +472,32 @@ def main():
             _check(not evaluate(marker["if"], failed), f"{event} {ref}: no marker when the daemon tests are {result}")
         other_key = dict(base, **{f"needs.{DAEMON}.outputs.key": "0" * 40})
         _check(not evaluate(marker["if"], other_key), f"{event} {ref}: no marker when the tested key differs")
-    # A tree another run of the key published (a same-key publisher) is marked once this run's tests pass, even
-    # when this run's own publish never ran and it was cancelled after: run 46255018654 (2026-11-29) passed the
-    # tests, lost the key to run 46255185854's publish, and no run wrote the marker, so the channel sat for 7 h.
+    # A pass marks the tree whether or not it is published yet, by this run or any other, and even when the run
+    # was cancelled after: run 46255018654 (2026-11-29) passed the tests at 11:30Z, its own publish never ran,
+    # a same-key run published at 14:04Z after it ended, and no run wrote the marker, so the channel sat 7 h.
+    # Every reader checks publication itself (tests/test_cmux_tui_point_channel.py, the channel keeper).
     marker_if = " ".join(str(marker["if"]).split())
     _check(marker_if.startswith("${{ always() &&") and "cancelled()" not in marker_if,
            "publish-tree-tested runs on a cancelled run (always(), not !cancelled())")
-    _check("published" in all_jobs[DAEMON].get("outputs", {})
-           and any(step.get("id") == "published" for step in all_jobs[DAEMON]["steps"]),
-           "the daemon tests report whether the tested tree is published")
     for ref in ("refs/heads/feat-cmux-next", "refs/heads/cmux-tui-pin-0123456789ab"):
-        same_key = context(ref, daemon_result="success")
-        same_key.update({"needs.tree-owner-wait.outputs.unmarked": "false",
-                         f"needs.{DAEMON}.outputs.published": "true",
-                         **{f"needs.{name}.result": "skipped" for name in tree_publishers}})
-        _check(evaluate(marker["if"], same_key), f"{ref}: a tree another run of the key published gets its marker")
-        unpublished = dict(same_key, **{f"needs.{DAEMON}.outputs.published": ""})
-        _check(not evaluate(marker["if"], unpublished), f"{ref}: an unpublished tree gets no marker")
-        failed = dict(same_key, **{f"needs.{DAEMON}.result": "cancelled"})
-        _check(not evaluate(marker["if"], failed), f"{ref}: no marker for a published tree whose tests did not pass")
+        for event in ("push", "workflow_dispatch"):
+            unpublished = context(ref, event=event, daemon_result="success")
+            unpublished.update({"needs.tree-owner-wait.outputs.unmarked": "false",
+                                **{f"needs.{name}.result": "skipped" for name in tree_publishers}})
+            _check(evaluate(marker["if"], unpublished),
+                   f"{event} {ref}: a pass marks the tree before any run published it")
+            for result in ("failure", "cancelled", "skipped"):
+                failed = dict(unpublished, **{f"needs.{DAEMON}.result": result})
+                _check(not evaluate(marker["if"], failed), f"{event} {ref}: no marker when the tests are {result}")
+            superseded = dict(unpublished, **{f"needs.{DAEMON}.outputs.key": ""})
+            _check(not evaluate(marker["if"], superseded), f"{event} {ref}: a superseded test job (no key) marks nothing")
+    # A pull request run keeps the publication gate: it never publishes, and a fork's run has no R2 secrets.
+    pr = context("refs/pull/1/merge", event="pull_request", daemon_result="success")
+    pr.update({"needs.tree-owner-wait.outputs.unmarked": "false",
+               **{f"needs.{name}.result": "skipped" for name in tree_publishers}})
+    _check(not evaluate(marker["if"], pr), "a pull request run marks no unpublished tree")
+    _check(evaluate(marker["if"], dict(pr, **{"needs.tree-preflight.outputs.tree_ready": "true"})),
+           "a pull request run still marks a published tree its tests passed")
     marker_steps = [step for step in all_jobs["publish-tree-tested"]["steps"]
                     if "cmux-tui-mark-daemon-tested.sh" in step.get("run", "")]
     writers = [name for name, job in all_jobs.items()
