@@ -237,6 +237,10 @@ extension FFIMacLink: BrowserStreamOpening {
         try await openChannel(service: "localhost", args: ["port": String(port)])
     }
 
+    func openLocalhost(port: UInt16, machine: String) async throws -> any LinkChannel {
+        try await openChannel(service: "localhost", args: ["port": String(port), "machine": machine])
+    }
+
     func openSiteData(tab: String, url: String) async throws -> any LinkChannel {
         try await openChannel(service: "site-data", args: ["surface": tab, "url": url, "trigger": "open_on_iphone"])
     }

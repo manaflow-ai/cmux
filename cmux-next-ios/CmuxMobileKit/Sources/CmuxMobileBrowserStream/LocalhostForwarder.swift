@@ -19,6 +19,10 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "localhost-forw
 public final class LocalhostForwarder {
     /// Opens one connection to `port` on the Mac `macID`'s loopback (nil: the focused Mac).
     public typealias Open = @Sendable (_ macID: String?, _ port: UInt16) async throws -> any LinkChannel
+    /// Opens one connection to `port` through the Mac `macID`: on its own loopback when
+    /// `machine` is nil, else on the owner's Cloud machine `machine` (PROTOCOL.md `localhost`
+    /// `machine`, `localhost-machine-v1`).
+    public typealias OpenOn = @Sendable (_ macID: String?, _ machine: String?, _ port: UInt16) async throws -> any LinkChannel
 
     public enum Failure: Error, Equatable {
         /// Something on this iPhone already listens on the port.
@@ -31,13 +35,18 @@ public final class LocalhostForwarder {
 
     private final class Forward {
         var macID: String?
+        /// The Cloud machine the port is on, reached through `macID` (nil: the Mac itself).
+        var machine: String?
         /// `127.0.0.1:<port>`: required, since `localhost` falls back to it.
         var v4: NWListener?
         /// `[::1]:<port>`: best effort (`localhost` tries it first).
         var v6: NWListener?
         /// The bind in flight: a second caller for the port waits for it.
         var binding: Task<Result<Void, Failure>, Never>?
-        init(macID: String?) { self.macID = macID }
+        init(macID: String?, machine: String?) {
+            self.macID = macID
+            self.machine = machine
+        }
 
         var isUp: Bool { v4?.state == .ready }
 
@@ -48,7 +57,7 @@ public final class LocalhostForwarder {
         }
     }
 
-    private let open: Open
+    private let open: OpenOn
     private var forwards: [UInt16: Forward] = [:]
     /// Listeners are down while the app is in the background or unlinked.
     private var suspended = false
@@ -71,28 +80,41 @@ public final class LocalhostForwarder {
     }
     private(set) var counts = Counts()
 
+    /// Forwards to Macs' own loopback only (a forward naming a Cloud machine is refused).
     public init(open: @escaping Open) {
-        self.open = open
+        self.open = { macID, machine, port in
+            guard machine == nil else {
+                throw LinkError(code: "unknown_service", message: "This Mac does not forward Cloud machine ports")
+            }
+            return try await open(macID, port)
+        }
+    }
+
+    /// Forwards to Macs' loopback and, through a Mac, to the owner's Cloud machines.
+    public init(openOn: @escaping OpenOn) {
+        self.open = openOn
     }
 
     /// The ports forwarded now (listening or waiting to listen again).
     public var ports: Set<UInt16> { Set(forwards.keys) }
 
-    /// Whether `port` forwards to a Mac other than `macID` now.
-    public func forwardsElsewhere(_ port: UInt16, than macID: String?) -> Bool {
-        forwards[port].map { $0.macID != macID } ?? false
+    /// Whether `port` forwards to a Mac (or Cloud machine) other than `macID`'s (`machine`'s) now.
+    public func forwardsElsewhere(_ port: UInt16, than macID: String?, machine: String? = nil) -> Bool {
+        forwards[port].map { $0.macID != macID || $0.machine != machine } ?? false
     }
 
-    /// Forwards `port` to `macID`'s loopback: returns once this iPhone listens on it.
-    public func forward(port: UInt16, macID: String?) async throws(Failure) {
+    /// Forwards `port` to `macID`'s loopback, or to the Cloud machine `machine` through
+    /// `macID`: returns once this iPhone listens on it.
+    public func forward(port: UInt16, macID: String?, machine: String? = nil) async throws(Failure) {
         guard port != 0 else { throw .unavailable("port 0") }
         let forward: Forward
         if let existing = forwards[port] {
             existing.macID = macID
+            existing.machine = machine
             if existing.isUp { return }
             forward = existing
         } else {
-            forward = Forward(macID: macID)
+            forward = Forward(macID: macID, machine: machine)
             forwards[port] = forward
         }
         // Unlinked or in the background: nothing to forward to now.
@@ -251,9 +273,10 @@ public final class LocalhostForwarder {
         counts.accepted += 1
         guard let forward = forwards[port], !suspended else { return connection.cancel() }
         let open = open
+        let machine = forward.machine
         let opened = { @Sendable (macID: String?, port: UInt16) async throws -> any LinkChannel in
             await MainActor.run { self.counts.opened += 1 }
-            return try await open(macID, port)
+            return try await open(macID, machine, port)
         }
         let refusal = await Self.pump(connection, port: port, macID: forward.macID, open: opened) { @Sendable in
             await MainActor.run { self.counts.refused += 1 }
