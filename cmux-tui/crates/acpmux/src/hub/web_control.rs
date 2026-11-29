@@ -322,7 +322,7 @@ impl Hub {
                 &m,
                 control,
                 device,
-                super::auto_resume::is_daemon_resume(provenance),
+                is_daemon_resume(provenance),
             )
             .and_then(|()| {
                 if cloud_mobile && control == Control::Web && !self.cloud_mobile_mode_asks(&m) {
@@ -418,7 +418,7 @@ impl Hub {
     }
 
     /// `web_control_verdict`; `daemon_resume`: the prompt is the daemon's own automatic
-    /// continuation of a turn it already admitted (`auto_resume::is_daemon_resume`). D13 judges
+    /// continuation of a turn it already admitted (`is_daemon_resume`). D13 judges
     /// who sends a prompt, and no device sends this one: the continuation is acpmux's own words.
     /// A cut turn that ran as Web (a paired phone's steer raised it, or its record is gone and
     /// reads as Web) would otherwise be refused on a chat this machine started, and the chat sat
@@ -725,3 +725,13 @@ pub enum Control {
 #[cfg(test)]
 #[path = "web_control_mode_write_tests.rs"]
 mod mode_write_tests;
+
+/// Whether a prompt's provenance is the daemon's own automatic continuation (`kind: auto_resume`),
+/// not a person's retry (`manual`). Only the daemon and the local socket can give a provenance
+/// (`prompt_provenance::of`), never a Web client or a peer.
+pub(crate) fn is_daemon_resume(provenance: Option<&Value>) -> bool {
+    provenance.is_some_and(|p| {
+        p.get("kind").and_then(Value::as_str) == Some("auto_resume")
+            && p.get("manual") != Some(&Value::Bool(true))
+    })
+}

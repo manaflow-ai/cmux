@@ -263,16 +263,6 @@ pub(in crate::hub) fn row_last_turn(
     Some(held)
 }
 
-/// Whether a prompt's provenance is the daemon's own automatic continuation (`kind: auto_resume`),
-/// not a person's retry (`manual`). Only the daemon and the local socket can give a provenance
-/// (`prompt_provenance::of`), never a Web client or a peer.
-pub(crate) fn is_daemon_resume(provenance: Option<&Value>) -> bool {
-    provenance.is_some_and(|p| {
-        p.get("kind").and_then(Value::as_str) == Some("auto_resume")
-            && p.get("manual") != Some(&Value::Bool(true))
-    })
-}
-
 /// The slash command a cut prompt was, when its continuation must send it again rather than
 /// ask the agent to go on: `/compact` (with or without instructions). Asking a chat whose
 /// compaction failed to "continue" sends its whole context again and the compaction is lost.
