@@ -51,6 +51,7 @@ on:
       - scripts/cmux-next/cloud-journey-repo-seed.ts
       - scripts/cmux-next/cloud-journey-ci.sh
       - scripts/cmux-next/cloud-start-chat-headless.ts
+      - scripts/cmux-next/cloud-start-chat-joined.ts
       - scripts/cmux-next/cloud-journey-cargo-key.sh
       # The AutoCloud readiness step: mark, instant start, sync (the storage sync probe it runs).
       - scripts/cmux-next/autocloud-readiness.ts
@@ -308,6 +309,34 @@ jobs:
           CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
           TARGET: staging
         run: bun scripts/cmux-next/cloud-start-chat-headless.ts
+      # Joined-machine placement through the first reply (scripts/cmux-next/cloud-start-chat-joined.ts): the
+      # agent test account's own team turns joined placement on, this runner joins as its machine with this pull
+      # request's acpmux and serves pods, and `cmux cloud start-chat --wait` must land on it (placement joined, a
+      # start-<hex> slot) and reply. Placement goes back off, every credential is revoked and every slot stopped.
+      # A report, not a gate, until it has run green on staging.
+      - name: Build this pull request's acpmux (joined placement)
+        id: build-acpmux
+        if: ${{ !cancelled() && steps.build-cmux-tui.outcome == 'success' }}
+        continue-on-error: true
+        working-directory: cmux-tui
+        run: |
+          cargo build --locked -p acpmux --bin acpmux
+          target_dir="$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)"
+          test -x "$target_dir/debug/acpmux"
+          echo "path=$target_dir/debug/acpmux" >> "$GITHUB_OUTPUT"
+      - name: Joined placement start-chat (staging, this pull request's CLI and acpmux)
+        if: ${{ !cancelled() && steps.build-acpmux.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
+          ACPMUX_PATH: ${{ steps.build-acpmux.outputs.path }}
+          TARGET: staging
+        run: |
+          if ! command -v bwrap >/dev/null 2>&1; then sudo apt-get install -y bubblewrap || true; fi
+          bun scripts/cmux-next/cloud-start-chat-joined.ts
       # AutoCloud readiness (scripts/cmux-next/autocloud-readiness.ts): mark, instant start and sync as three
       # pass/fail rows, from one storage sync probe run with this pull request's daemon as the laptop. A report,
       # not a gate: its rows go to the job summary and the artifact, and its red never fails the job.
