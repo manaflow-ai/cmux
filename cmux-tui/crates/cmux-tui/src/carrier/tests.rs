@@ -154,6 +154,23 @@ fn detail_codes_are_short_tokens_and_never_the_text() {
         ("link transport failed: the daemon closed the link before its welcome", "no_welcome"),
         ("link transport failed: the daemon closed the link before link-ready", "no_link_ready"),
         ("link transport failed: the ssh link ended (ssh exit 255)", "exit_255"),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Error: wireguard hub /h: socks reply \
+             0x04 (host unreachable): no WireGuard handshake with the VM (CONNECT to \
+             [fd00::7]:22) Connection closed by UNKNOWN port 65535'",
+            "wg_no_handshake",
+        ),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Error: wireguard hub /h: socks reply \
+             0x06 (TTL expired): TCP connect timed out after the WireGuard handshake (CONNECT \
+             to [fd00::7]:22)'",
+            "wg_connect_timeout",
+        ),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Connection timed out during banner \
+             exchange'",
+            "exit_255",
+        ),
         ("link transport failed: the ssh link ended (ssh signal 9)", "signal_9"),
         ("opening lane interactive on ssh://h did not finish within 15000 ms", "open_timeout"),
         ("network changed", "network_changed"),
