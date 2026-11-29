@@ -1998,6 +1998,7 @@ jobs:
           python3 tests/test_ci_hot_verify_record_post_token.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
+          python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py

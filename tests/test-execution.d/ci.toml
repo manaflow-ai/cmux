@@ -1249,6 +1249,10 @@ path = "tests/test_ci_rust_workspaces_land_head.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_rust_cache_never_saves_a_linked_target.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_rust_workspaces_reads_past_post_merge.py"
 lane = "linux-guard"
 

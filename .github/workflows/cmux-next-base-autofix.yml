@@ -1245,6 +1245,12 @@ jobs:
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
+      - name: Drop a cargo target restored as a link
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: bash scripts/ci/drop-linked-cargo-target.sh cmux-tui/target
+
       - name: Download the webviews formatting patch
         if: needs.webviews-fmt.result == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

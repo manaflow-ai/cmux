@@ -1142,6 +1142,12 @@ jobs:
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
+      - name: Drop a cargo target restored as a link
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: bash scripts/ci/drop-linked-cargo-target.sh cmux-tui/target
+
       # The clippy base seed (below) is built under the fleet step's CARGO_HOME, and Cargo fingerprints a registry
       # crate by its absolute source path: under ~/.cargo the seed's registry units would all recheck, so read it under
       # the seed's path (the seed writer's step, cmux-tui-clippy-seed.yml). Before the R2 key: the registry lands there.
@@ -1349,6 +1355,12 @@ jobs:
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
+
+      - name: Drop a cargo target restored as a link
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: bash scripts/ci/drop-linked-cargo-target.sh cmux-tui/target
 
       # A cmux-runner-pool slot shows cargo every host thread (up to 96) under a 24 GiB memory.max, so
       # clippy-driver/rustc on acpmux (lib test) got SIGKILLed (batch clippy job 141038960720, 2026-11-28).
