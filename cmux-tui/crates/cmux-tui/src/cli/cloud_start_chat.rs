@@ -92,6 +92,7 @@ const TAKES_VALUE: &[&str] = &[
     "--chat-name",
     "--target",
     "--timeout",
+    "--topic",
 ];
 
 /// Which machine the chat starts on.
@@ -142,6 +143,8 @@ pub(super) struct Request {
     /// `--make-room`: at a machine cap, free the machine the refusal offers (cap.rs [`cap::room`])
     /// and start again once.
     pub make_room: bool,
+    /// `--topic T`: the address (`topic:T`) it claims once started (chat_start/topic.rs).
+    pub topic: Option<String>,
     /// A deadline a caller already holds (the carrier fault drill's one `--timeout`): every step is bounded by it,
     /// with or without a prompt and `--wait`. `None`: [`Deadline::of`] reads `--timeout` from the run's start.
     pub until: Option<Instant>,
@@ -270,6 +273,7 @@ pub(super) fn send_existing(
         wait,
         timeout: timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT),
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -387,6 +391,7 @@ pub(super) fn wait_on(
         wait: true,
         timeout: timeout.min(MAX_TIMEOUT),
         make_room: false,
+        topic: None,
         account: None,
         bounded: false,
         until: None,
@@ -577,6 +582,7 @@ pub(super) fn parse(
     let mut target = None;
     let mut wait = false;
     let mut make_room = false;
+    let mut topic = None;
     let mut allow_large = false;
     let mut timings = false;
     let mut no_focus = false;
@@ -620,6 +626,7 @@ pub(super) fn parse(
             "--chat-name" => chat_name = Some(value()?),
             "--force" => force = true,
             "--target" => target = Some(value()?),
+            "--topic" => topic = Some(super::chat_start::topic::address(&value()?)?),
             "--timeout" => {
                 timeout = super::chat_send::timeout_value(&value()?)?.min(MAX_TIMEOUT);
                 timeout_given = true;
@@ -745,6 +752,7 @@ pub(super) fn parse(
         wait,
         timeout,
         make_room,
+        topic,
         bounded: timeout_given,
         until: None,
         allow_large,
@@ -758,38 +766,7 @@ pub(super) fn parse(
 pub(super) const NO_FOLDER_WITH_FOLDER: &str = "--no-folder starts the chat in a fresh folder of its own on the machine; not with --cwd or \
      --from-folder";
 
-/// `--effort`'s or `--mode`'s word: 1 to 64 letters, digits, `.`, `_` or `-`, not starting with
-/// `-` (the ids harnesses give their efforts and modes: `high`, `xhigh`, `acceptEdits`, `plan`).
-pub(super) fn setting_word(flag: &str, word: &str) -> Result<String, UsageError> {
-    let value = word.trim();
-    let ok = (1..=64).contains(&value.len())
-        && !value.starts_with('-')
-        && value.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-    if ok {
-        Ok(value.to_owned())
-    } else {
-        let example = if flag == "--effort" { "low, medium, high, xhigh or max" } else { "plan" };
-        Err(UsageError::new(format!("{flag} {word:?}: a value such as {example}")))
-    }
-}
-
-/// `--model`'s word, checked as the machine's daemon checks `agent-session-start`'s `model`
-/// (cmux-tui-core agent_session_start.rs): 1 to 200 bytes, not starting with `-`, no space,
-/// control character, quote, backslash, `$` or brace.
-pub(super) fn model_word(word: &str) -> Result<String, UsageError> {
-    let model = word.trim();
-    let ok = (1..=200).contains(&model.len())
-        && !model.starts_with('-')
-        && !model.chars().any(|c| c.is_whitespace() || c.is_control())
-        // 0x22 and 0x27 are the double and single quote (as bytes: a quote character literal
-        // reads as an open string to check-resource-api-boundary.py's CLI literal scan).
-        && !model.bytes().any(|b| matches!(b, b'{' | b'}' | b'$' | b'\\' | 0x22 | 0x27));
-    if ok {
-        Ok(model.to_owned())
-    } else {
-        Err(UsageError::new(format!("--model {word:?}: a model id such as claude-haiku-5-5")))
-    }
-}
+pub(super) use setting_words::{model_word, setting_word};
 
 /// One run of this binary: its exit code and what it printed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1870,6 +1847,14 @@ fn steps(
         }
         Ok(None) => {}
     }
+    // `--topic`: claimed on the machine before its first prompt goes (chat_start/topic.rs).
+    super::chat_start::topic::claim(
+        runner,
+        request.topic.as_deref(),
+        machine_id,
+        session,
+        &mut answer,
+    );
 
     let Some(prompt) = request.prompt.as_deref() else {
         // No prompt: the chat is ready once start-session returned; `--wait` has no turn to wait on.
@@ -2249,6 +2234,7 @@ pub(super) fn send(
         wait: false,
         timeout: DEFAULT_TIMEOUT,
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -3465,6 +3451,7 @@ mod no_connection;
 mod recover;
 use no_connection::app_failure;
 mod refusal;
+mod setting_words;
 use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 mod settings_exec;
 use settings_exec::{apply_settings, settings_script};
