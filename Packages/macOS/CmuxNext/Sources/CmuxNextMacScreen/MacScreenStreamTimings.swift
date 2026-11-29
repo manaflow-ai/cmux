@@ -63,8 +63,22 @@ nonisolated struct MacScreenFrameTimings: Equatable, Sendable {
     /// Frames whose presented handler ran with no presented time from macOS (the window hidden or
     /// off screen): never on the glass, so left out of Present and Decode + Present.
     private(set) var unpresented = 0
+    /// The decoded picture's luma (Y plane) variance: of the first frame sampled, and of the newest one
+    /// (sampled every ``lumaEvery`` frames). Zero is a flat picture (all black or one colour); a real
+    /// screen reads well above it. The same measure `cmux-rd view` reports (`lumaVariance`).
+    private(set) var firstLumaVariance: Double?
+    private(set) var lumaVariance: Double?
+    /// Sample luma on the first frame and every this many after it: cheap (a 64 x 64 grid) and fresh.
+    static let lumaEvery = 30
+    var wantsLuma: Bool { total % Self.lumaEvery == 0 }
     private var lastPresentedNanos: UInt64?
     private var lastFrame: UInt32?
+
+    /// One luma sample of the picture about to be presented.
+    mutating func sampledLuma(_ variance: Double) {
+        if firstLumaVariance == nil { firstLumaVariance = variance }
+        lumaVariance = variance
+    }
 
     /// A frame (`frame`, the host's number for it, released at `releasedAtNanos` and decoded at
     /// `decodedAtNanos`) reached the presenter at `nowNanos` (all `DispatchTime` uptime) and `now`.
