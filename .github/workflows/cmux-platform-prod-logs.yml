@@ -18,16 +18,20 @@ on:
         options: [cmux-platform-production, cmux-platform-staging, cmux-platform-development, cmux-vm-production, cmux-vm-staging]
         default: cmux-platform-production
       id:
-        description: "One exact machine (vm_...) or team (team_...) id, or `window` (the only id for cmux-vm-*) for the whole window's id-free counts by minute, outcome, route, status and msg. Missing or conflicting identities are never kept."
+        description: "One exact machine (vm_...) or team (team_...) id, `team_of:vm_...` (the team that machine's own lines name), `window` (the only id for cmux-vm-*, with `count`) for the whole window's id-free counts by minute, outcome, route, status and msg, or `count` for whole days of id-free counts by day of each needle (each one of the reader's own msg literals). Missing or conflicting identities are never kept."
         required: true
       start:
-        description: "UTC window start, e.g. 2026-11-15T13:20:00Z (empty: 30 minutes ago)"
+        description: "UTC window start, e.g. 2026-11-15T13:20:00Z (empty: 30 minutes ago; for `count`, `days` ago)"
         required: false
         default: ""
       minutes:
         description: "window length in minutes (1-60)"
         required: false
         default: "30"
+      days:
+        description: "`count` only: whole days to count (1-7, Workers Logs keep 7)"
+        required: false
+        default: "7"
       needles:
         description: "Required comma-separated search terms within the exact id scope; stored hashed"
         required: true
@@ -49,7 +53,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     environment: cmux-next-production
-    timeout-minutes: 10
+    # A `count` reads up to 7 days in 6-hour chunks per needle; a window read takes a minute.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

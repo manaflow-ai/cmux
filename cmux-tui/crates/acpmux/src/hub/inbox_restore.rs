@@ -25,7 +25,7 @@ impl Hub {
     /// read on each restart's first prompt, a cost that grew with the chat (cmux#51494: 85 ms
     /// of a 4 GB chat's first send after a restart, 157 ms after the next, 3 ms at 1 MB).
     pub(in crate::hub) fn restore_inbox(&self, session: &Session) {
-        let point = self.read_inbox_point(session);
+        let mut point = self.read_inbox_point(session);
         // Every record through `through` is in the journal: a point saved at it skips them.
         let through = self.settled_seq(session);
         let carry = self.inbox_point_saves(session);
@@ -52,9 +52,6 @@ impl Hub {
             Default::default();
         let kinds = Self::INBOX_KINDS;
         let mut visit = |e: EventRecord| {
-            if carry && e.seq <= through {
-                seen.push(e.clone());
-            }
             counts.restore(&e);
             let ids = || {
                 let ids = e.msg.get("promptIds").and_then(Value::as_array).cloned();
@@ -100,6 +97,7 @@ impl Hub {
                         waited: e.msg.get(crate::prompt_provenance::WAITED)
                             == Some(&Value::Bool(true)),
                         gather: super::super::cold_wake::requested(provenance.as_ref()),
+                        watch_due: super::super::cold_wake::due_wake(provenance.as_ref()),
                         at: e.at,
                         within: crate::prompt_provenance::within(provenance.as_ref()),
                         text: field("text").to_owned(),
@@ -155,15 +153,21 @@ impl Hub {
                 }
                 _ => {}
             }
+            // Moved in once the record is read, not cloned first: a chat's point holds every
+            // record its inbox is built from, and a clone of each at every chat's restore held
+            // the whole history twice at once.
+            if carry && e.seq <= through {
+                seen.push(e);
+            }
             true
         };
         // The point's records first, in their log order, then the log past it. And what was
         // changed here but is not in the journal yet (`scan_for_rebuild`).
-        let scanned = match &point {
+        let scanned = match point.as_mut() {
             Some(p) => {
-                p.records.iter().cloned().for_each(|e| {
+                for e in std::mem::take(&mut p.records) {
                     visit(e);
-                });
+                }
                 self.scan_for_rebuild_after(session, p.seq, kinds, &mut visit)
             }
             None => self.scan_for_rebuild(session, kinds, &mut visit),
@@ -243,8 +247,14 @@ impl Hub {
         // (`inbox_deadline.rs`), else they wait for a turn nothing starts.
         let any_new = inbox.items.iter().any(|i| !i.noticed && !folded(i));
         let point = carry.then(|| inbox_point::InboxPoint::of(&inbox, through, counts, seen));
+        // Not `archive_aged_inbox`: it reads `session.inbox()`, which waits on `inbox_load`, held
+        // by the caller of this restore (`Session::inbox`): that call never returns, and every
+        // later reader of the chat's inbox waits behind it on a runtime worker.
+        let archive = self.age_out_restored(session, &mut inbox);
         drop(inbox);
-        self.archive_aged_inbox(session);
+        if let Some((dir, lines)) = archive {
+            self.write_archive(session, &dir, lines);
+        }
         if let Some(point) = point {
             self.save_inbox_point(session, point);
         }

@@ -58,6 +58,12 @@ div.acpmux-edited {
 .acpmux-edited .acpmux-edited-chevron {
   padding: 0;
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): the chevron read 1.77:1. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-edited .acpmux-edited-chevron {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
 .acpmux-edited .acpmux-edited-chevron > svg {
   flex: none;
 }

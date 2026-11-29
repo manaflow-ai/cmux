@@ -1,13 +1,13 @@
 /** Recovery is confined to an intent's exact unique slug, authorized by its retained create proof. */
-import { Effect, Either, Option, Redacted, Schema } from "effect";
+import { Effect, Either, Fiber, Option, Redacted, Schema } from "effect";
 import { UpstreamId } from "../lib/ids.ts";
 import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
-import { PROVIDER_CREATE_BUDGET_MS, type CreateAdmissionClient } from "../limits/create-admission.ts";
+import { CREATE_DEADLINE_MARGIN_MS, PROVIDER_CREATE_ANSWER_WAIT_MS, PROVIDER_CREATE_BUDGET_MS, type CreateAdmissionClient } from "../limits/create-admission.ts";
 import { upstreamIdOf } from "../proofs/tenant-owns-resource.ts";
 import { vmImageEvidenceOf } from "../proofs/vm-image.ts";
 import { initialNetworkBody } from "./initial-network.ts";
-import { makeUpstreamHttp } from "./live-http.ts";
-import { CREATE_QUEUE_FULL, resourceFloorsReached, UpstreamError, UpstreamVm, type SizeRequest, type UpstreamClientService } from "./client.ts";
+import { makeUpstreamHttp, type CallTrail } from "./live-http.ts";
+import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_QUEUE_FULL, resourceFloorsReached, UpstreamError, UpstreamVm, type SizeRequest, type UpstreamClientService } from "./client.ts";
 import type { UpstreamConfig } from "./live.ts";
 import { pendingVmCreationEvidenceOf, cancellingVmCreationEvidenceOf, type VmCreationEvidence } from "../proofs/vm-creation.ts";
 import { upstreamName } from "./naming.ts";
@@ -40,6 +40,13 @@ const sameIdleTimeout = (reported: number | null | undefined, requested: number)
  * and then kept its disk forever. Production (and local tests) keep exactly what was asked: a user's machine is never
  * timed out here.
  */
+/**
+ * A disk grow needs a running VM. One asked of a VM the provider still reports "starting" (a Cloud chat grows its disk
+ * right after the machine first answers, and a VM recovered by its slug can still be booting, while the provider's state
+ * can lag: production 2026-11-26 01:08-01:29Z, 18 such 409s) waits for it, at most this many reads.
+ */
+export const GROW_START_POLLS = 30;
+export const DEFAULT_START_POLL_MS = 2_000;
 export const NON_PRODUCTION_AUTO_DELETE_SECONDS = 24 * 3600;
 const AUTO_DELETED_ENVIRONMENTS: ReadonlySet<Environment> = new Set<Environment>(["staging", "preview"]);
 
@@ -85,12 +92,12 @@ const providerTimings = (answer: unknown): { readonly providerTotalMs?: number; 
  * budget, or no slot came within it) fails the create before anything is sent. A queue that cannot be reached does
  * not stop creates: the create is sent as it was before the queue existed, and the line says so.
  */
-const admitSend = (admission: CreateAdmissionClient | undefined, holder: string, phases: TimedPhases | undefined, background: boolean, deadlineAt?: number): Effect.Effect<Effect.Effect<void>, UpstreamError> => {
+export const admitSend = (admission: CreateAdmissionClient | undefined, holder: string, phases: TimedPhases | undefined, background: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare" | "start"): Effect.Effect<Effect.Effect<void>, UpstreamError> => {
   if (admission === undefined) return Effect.succeed(Effect.void);
   if (background && phases !== undefined) phases["admitBackground"] = true;
-  return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, deadlineAt))).pipe(
+  return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, tenant, deadlineAt, takes))).pipe(
     Effect.matchEffect({
-      onFailure: () => logTimedEvent("vm_create_admission_unavailable", { vmId: holder }).pipe(Effect.as(Effect.void)),
+      onFailure: () => logTimedEvent("vm_create_admission_unavailable", { vmId: holder }).pipe(Effect.flatMap(() => Effect.fail(new UpstreamError({ operation: CREATE_QUEUE_FULL, status: null })))),
       onSuccess: (outcome) => {
         if (phases !== undefined) {
           phases["admitInFlight"] = outcome.inFlight;
@@ -109,8 +116,67 @@ const admitSend = (admission: CreateAdmissionClient | undefined, holder: string,
 };
 
 /**
- * How long a provider create may hold its create slot (limits/create-admission.ts), its background polls included:
- * past this, the create is given up as unanswered and its slot goes to the next create. PATCH, not a fix at the
+ * The operation a create fails with when the VM it took over (found at its exact slug after a cut or failed send, or by
+ * a resumed creation's first read) has none of the TLS edge rule its create carried, and was deleted for it.
+ *
+ * Production 2026-11-29 (vault probe run 46234525670, vm_3a8e1bbc940f51c1fc7c): the machine came up, but
+ * coderouter.cmux.internal never resolved in it ("GET /cmux/v1/providers answered 0 (URLError(gaierror))"), so the probe
+ * could not arm and was red. That hour's vm_create lines have creates cut at 45 s while the provider still answered
+ * 202, then taken over by their slug ("createCut": true, "recovered": true). The rules ride in the create's body
+ * (initial-network.ts), and the provider can replace a rule but not add one (cmux-platform CoderouterEdge.ts), so a VM
+ * made without its rule never gets it. Kept, it boots a machine whose edge names never resolve (cause A). The rule is
+ * read back by the VM and each domain the create sent,
+ * and a VM missing any is deleted and the create fails under this name: the platform sends the create once more under a
+ * fresh key (vmapi/CloudProvider.ts EDGE_RULE_REMAKE), never under this one, whose VM is gone. A rule that is present
+ * leaves the VM as it was, and the platform's edge_dns line then says whether the name resolved (cause B if not).
+ * A read the provider did not answer is no answer: the VM is kept and the line says `unknown`.
+ * A VM with no rule whose create began under TAKEOVER_SETTLE_MS ago may still be finishing: it is kept, the line says
+ * `deferred`, and the create fails CREATE_EDGE_RULE_PENDING for the same key to read it again. Delete and remake is the
+ * patch; the cause fix is not cutting an accepted create (createAnswerBy) and adopting only a finished one (this wait).
+ * (The operation name, CREATE_EDGE_RULE_MISSING, is in client.ts.)
+ */
+const RULE_PAGE = 64;
+const RULE_MAX = 256;
+const RuleList = Schema.Struct({ rules: Schema.Array(Schema.Unknown), totalCount: Schema.NonNegativeInt });
+const RuleOf = Schema.Struct({ domain: Schema.String, source: Schema.Struct({ vmId: Schema.String }) });
+const decodeRuleOf = Schema.decodeUnknownOption(RuleOf);
+/** The TLS rule domains a create body carried (its HTTPS proxies and allowlist names), each once. */
+export const sentRuleDomains = (body: unknown): ReadonlyArray<string> => {
+  const rules = field(field(body, "tls"), "rules");
+  if (!Array.isArray(rules)) return [];
+  return [...new Set(rules.map((rule) => field(rule, "domain")).filter((domain): domain is string => typeof domain === "string"))];
+};
+/** Whether the provider holds a TLS rule for `domain` sourced from VM `vmId` (`GET /v5/tls?vmId=&domain=`, paged). */
+const ruleHeld = (http: ReturnType<typeof makeUpstreamHttp>, vmId: string, domain: string) => Effect.gen(function* () {
+  const invalid = () => new UpstreamError({ operation: "readTakeoverRule", status: null });
+  let offset = 0;
+  while (offset < RULE_MAX) {
+    const query = new URLSearchParams({ vmId, domain, limit: String(RULE_PAGE), offset: String(offset) });
+    const page = yield* http.json("readTakeoverRule", "GET", `/v5/tls?${query}`).pipe(
+      Effect.flatMap(Schema.decodeUnknown(RuleList)), Effect.mapError((error) => error instanceof UpstreamError ? error : invalid()),
+    );
+    for (const value of page.rules) {
+      const rule = decodeRuleOf(value);
+      if (Option.isSome(rule) && rule.value.domain === domain && rule.value.source.vmId === vmId) return true;
+    }
+    offset += page.rules.length;
+    if (offset >= page.totalCount || page.rules.length === 0) return false;
+  }
+  return yield* Effect.fail(invalid());
+});
+
+/**
+ * How long after its send began a taken-over VM with no rule is still treated as a create in progress, and kept: the
+ * longest an accepted create is polled for (PROVIDER_CREATE_ANSWER_WAIT_MS, createAnswerBy) and a margin for the
+ * provider's own last step. The 45 s cut took over VMs whose create had not finished; deleting those would be a retry,
+ * not the fix. Past it the create is over, and a VM still missing its rule never gets it: deleted, CREATE_EDGE_RULE_MISSING.
+ */
+export const TAKEOVER_SETTLE_MS = PROVIDER_CREATE_ANSWER_WAIT_MS + 30_000;
+
+/**
+ * How long a provider create may hold its create slot (limits/create-admission.ts), and how long its POST may go
+ * unanswered: past this, a create with no answer at all is given up and its slot goes to the next create. A create the
+ * provider accepted (202) keeps being polled past it, up to createAnswerBy, without its slot. PATCH, not a fix at the
  * cause: the cause is the provider holding some creates before it starts them.
  *
  * Staging 2026-11-27 (ask-6b8661d57a), 3 or fewer in flight:
@@ -128,6 +194,17 @@ const admitSend = (admission: CreateAdmissionClient | undefined, holder: string,
  * create given up here, so a later "recovered" under the same key counts a held create the provider did make.
  */
 export const CREATE_SEND_TIMEOUT_MS = PROVIDER_CREATE_BUDGET_MS;
+
+/**
+ * Until when a create the provider accepted (202) is polled for its answer: PROVIDER_CREATE_ANSWER_WAIT_MS after the
+ * send, held under the caller's deadline by CREATE_DEADLINE_MARGIN_MS, and never sooner than the slot's 45 s (the cut
+ * before this change). Production 2026-11-29 06:25-06:39Z (cmuxterm-hq#40301): 37 of 81 vm_create rows were
+ * failedStep createVm with sendStatus 202, lastPollStatus 202, 7-12 polls and createMs 43-45 s: accepted creates still
+ * in progress, cut at CREATE_SEND_TIMEOUT_MS and answered 503; 9 ok creates were such VMs found on a retry. Polling
+ * them longer sends nothing new: the provider keeps working on an accepted create whether we poll it or not.
+ */
+export const createAnswerBy = (sentAt: number, deadlineAt: number | undefined): number =>
+  Math.max(sentAt + PROVIDER_CREATE_BUDGET_MS, Math.min(sentAt + PROVIDER_CREATE_ANSWER_WAIT_MS, deadlineAt === undefined || !Number.isFinite(deadlineAt) ? Number.POSITIVE_INFINITY : deadlineAt - CREATE_DEADLINE_MARGIN_MS));
 /** A create the provider is still working on after this long answers 202 and is polled, within the send timeout. */
 export const CREATE_BACKGROUND_AFTER_SECS = 20;
 
@@ -279,47 +356,116 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       imageId === null || !readFirst ? Effect.succeed(Either.void) : timedPhase(phases, "verifyImageMs", Effect.either(verifyImage(imageId))),
     ], { concurrency: "unbounded" });
     if (phases !== undefined) phases["recovered"] = Option.isSome(existing);
+    let tookOverAfterSend = false;
+    let sendBeganAt: number | null = null;
     const created = Option.isSome(existing) ? existing.value : yield* Effect.gen(function* () {
       if (Either.isLeft(imageVerdict)) return yield* Effect.fail(imageVerdict.left);
-      // A provider create slot (limits/create-admission.ts) is taken before the send begins, so a refusal sent
-      // nothing and the same key's retry starts clean, like a failed image read above.
-      const release = yield* admitSend(config.createAdmission, spec.cmuxId, phases, spec.background === true, spec.deadlineAt);
+      // Every check that can refuse this send runs before the provider create slot (limits/create-admission.ts) is
+      // taken: a retry the send fence would refuse never holds a slot a person's create is waiting for. PATCH, not
+      // the root fix: the slots fill because the provider holds creates to the 45 s cut (CREATE_SEND_TIMEOUT_MS).
+      yield* journal.checkSend();
+      // The slot is taken before the send begins, so a refusal sent nothing and the same key's retry starts clean,
+      // like a failed image read above. beginSend still decides in the ledger's transaction (a race since checkSend).
+      const release = yield* admitSend(config.createAdmission, spec.cmuxId, phases, spec.background === true || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined, caller.value.tenantId, spec.deadlineAt, spec.background === true ? "spare" : "create");
       const token = yield* journal.beginSend().pipe(Effect.onError(() => release));
       // Staging, 2026-11-27 05:51-06:01Z: in a burst of creates the provider held POST /v5/vms past the 120 s cut, 13
       // creates failed at createMs 120000 with no VM yet under the slug to recover, and the caller's retries ran a
       // journey's create past its 300 s bound. As a background request it answers 202 after 60 s and the stored
       // answer (the VM) is polled, so a slow create is still one create with its answer. A create with no answer at all
-      // in CREATE_SEND_TIMEOUT_MS, polls included, gives its slot back (see that constant).
-      return yield* timedPhase(phases, "createMs", http.json("createVm", "POST", "/v5/vms", sent, { timeoutMs: CREATE_SEND_TIMEOUT_MS, backgroundUntil: Date.now() + CREATE_SEND_TIMEOUT_MS, backgroundAfterSecs: CREATE_BACKGROUND_AFTER_SECS }).pipe(
+      // in CREATE_SEND_TIMEOUT_MS gives its slot back (see that constant). One the provider accepted (202) gives its
+      // slot back at the same 45 s but is polled on until createAnswerBy: a slow create answers once, not 503.
+      // What the provider answered, on the vm_create line however the create ends (CallTrail: statuses and ms only).
+      const trail: CallTrail = {};
+      const keepTrail = Effect.sync(() => { if (phases !== undefined) phases["send"] = { ...trail }; });
+      // The slot goes back at PROVIDER_CREATE_BUDGET_MS even while an accepted create is still polled, or when the call
+      // ends, whichever is first: once, and a release begun by the timer is not cut by the call's own end. The send
+      // runs uninterruptible and a fork inherits that, so the sleep is made interruptible or every create waits 45 s.
+      let given = false;
+      const giveBack = Effect.suspend(() => { if (given) return Effect.void; given = true; return release; });
+      const slotTimer = yield* Effect.fork(Effect.interruptible(Effect.sleep(PROVIDER_CREATE_BUDGET_MS)).pipe(Effect.zipRight(Effect.uninterruptible(giveBack))));
+      const sentAt = Date.now();
+      sendBeganAt = sentAt;
+      return yield* timedPhase(phases, "createMs", http.json("createVm", "POST", "/v5/vms", sent, { timeoutMs: CREATE_SEND_TIMEOUT_MS, backgroundUntil: createAnswerBy(sentAt, spec.deadlineAt), backgroundAfterSecs: CREATE_BACKGROUND_AFTER_SECS, trail }).pipe(
+        Effect.ensuring(keepTrail),
         Effect.tap(keep),
         Effect.tap((body) => Effect.sync(() => { if (phases !== undefined) Object.assign(phases, providerTimings(body)); })),
         Effect.flatMap(decode), Effect.flatMap(checkedSent),
       )).pipe(
-        Effect.ensuring(release),
+        Effect.ensuring(Fiber.interrupt(slotTimer).pipe(Effect.zipRight(giveBack))),
         // A rejection counts only once the exact slug also answers 404: a 409 may mean the slug already exists.
-        Effect.tapError((error) => Effect.sync(() => { if (phases !== undefined && error.status === null) phases["createCut"] = true; })),
+        Effect.tapError((error) => Effect.sync(() => {
+          if (phases === undefined) return;
+          if (error.status === null) phases["createCut"] = true;
+          phases["failStatus"] = error.status ?? "none";
+          if (error.kind !== undefined) phases["failKind"] = error.kind;
+        })),
         Effect.catchAll((error) => timedPhase(phases, "recoverAfterMs", recover).pipe(Effect.flatMap((found) => Option.isSome(found)
-          ? Effect.sync(() => { if (phases !== undefined) phases["recovered"] = true; return found.value; })
+          ? Effect.sync(() => { tookOverAfterSend = true; if (phases !== undefined) phases["recovered"] = true; return found.value; })
           : definitelyRejected(error.status) ? journal.rejected(token).pipe(Effect.zipRight(Effect.fail(error))) : Effect.fail(error)))),
       );
     });
+    // A VM this create did not see made, found at its slug instead (a first read of a resumed creation, or the read
+    // after a cut or failed send), is held to the TLS rules the create carried (CREATE_EDGE_RULE_MISSING). One
+    // vm_create_takeover line per such VM says which way it went: rulePresent true/false/"unknown" and the action.
+    const domains = tookOverAfterSend || Option.isSome(existing) ? sentRuleDomains(sent) : [];
+    if (domains.length > 0) {
+      const via = Option.isSome(existing) ? "first_read" : "after_send";
+      const held = yield* timedPhase(phases, "takeoverRuleMs", Effect.forEach(domains, (domain) => ruleHeld(http, created.id, domain), { concurrency: 4 }).pipe(Effect.either));
+      const missing = Either.isRight(held) ? held.right.filter((present) => !present).length : null;
+      const rulePresent = missing === null ? "unknown" : missing === 0;
+      // Adopt only a finished create: a VM with no rule whose create (this attempt's send, or an earlier attempt's under
+      // this key) may still be in progress is left alone, and the key's retry reads it again (TAKEOVER_SETTLE_MS).
+      const begunAt = sendBeganAt ?? journal.sentAt ?? null;
+      const settling = rulePresent === false && begunAt !== null && Date.now() - begunAt < TAKEOVER_SETTLE_MS;
+      const discarded = settling ? "deferred" as const : rulePresent === false
+        ? yield* http.json("discardRulelessVm", "DELETE", `/v5/vms/${encodeURIComponent(created.id)}`).pipe(
+            Effect.as("discarded" as const),
+            Effect.catchAll((error) => Effect.succeed(error.status === 404 ? "discarded" as const : "discard_failed" as const)),
+          )
+        : "kept" as const;
+      const takeover = { via, rulePresent, rules: domains.length, ...(missing === null ? {} : { missing }), action: discarded,
+        ...(begunAt === null ? {} : { sendAgeMs: Math.max(0, Date.now() - begunAt) }),
+        ...(Either.isLeft(held) ? { readStatus: held.left.status ?? "none" } : {}) };
+      if (phases !== undefined) phases["takeover"] = takeover;
+      yield* logTimedEvent("vm_create_takeover", { vmId: spec.cmuxId, ...takeover });
+      if (settling) return yield* Effect.fail(new UpstreamError({ operation: CREATE_EDGE_RULE_PENDING, status: null }));
+      if (rulePresent === false) return yield* Effect.fail(new UpstreamError({ operation: CREATE_EDGE_RULE_MISSING, status: null }));
+    }
     const joined = networkId === null ? null : joinedOn(answer, networkId);
     const path = `/v5/vms/${encodeURIComponent(created.id)}`;
     const discard = http.json("discardVm", "DELETE", path).pipe(Effect.ignore);
-    const grow = (size: SizeRequest) => {
+    // A resize keeps the provider's status (failedStatus on the vm_create line); only an unreadable answer has none.
+    const asResizeError = (error: unknown) => error instanceof UpstreamError ? new UpstreamError({ operation: "resizeVm", status: error.status }) : new UpstreamError({ operation: "resizeVm", status: null });
+    const readVm = http.json("resizeVm", "GET", path).pipe(Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(asResizeError));
+    const grow = (size: SizeRequest) => journal.active.pipe(Effect.zipRight(Effect.gen(function* () {
+      // A VM found at its slug (a same-key retry's first read, or the read after a cut create) can still be "starting":
+      // its create is in flight at the provider, and a disk grow needs a running VM, so the grow was refused and the
+      // create answered 503 (staging 2026-11-29 09:16-09:22Z, after the deploy of 3d251b07: every recovered create that
+      // failed, failed at vm-provider.resizeVm). The grow waits for it, as the resize endpoint does (live.ts resizeVm),
+      // and sizes itself from the read that found it running. A VM the create answered with is grown at once, as before.
+      let current: UpstreamVm = created;
+      const growsDisk = () => size.diskMib !== undefined && size.diskMib > current.resources.storage;
+      const foundAtSlug = Option.isSome(existing) || tookOverAfterSend;
+      let reads = 0;
+      for (; foundAtSlug && growsDisk() && current.state === "starting" && reads < GROW_START_POLLS; reads += 1) {
+        yield* Effect.sleep(config.startPollMs ?? DEFAULT_START_POLL_MS);
+        current = yield* readVm;
+      }
+      if (phases !== undefined && reads > 0) phases["growStartReads"] = reads;
       const growth: Record<string, number> = {};
-      if (size.vcpus !== undefined && size.vcpus > created.resources.cpu) growth["cpu"] = size.vcpus;
-      if (size.memoryMib !== undefined && size.memoryMib > created.resources.memory) growth["memory"] = size.memoryMib;
-      if (size.diskMib !== undefined && size.diskMib > created.resources.storage) growth["storage"] = size.diskMib;
-      return journal.active.pipe(Effect.zipRight(Object.keys(growth).length === 0 ? Effect.succeed(created) : timedPhase(phases, "resizeMs", http.json("resizeVm", "POST", `${path}/resize`, growth, { timeoutMs: 120_000 }).pipe(
-        Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(() => new UpstreamError({ operation: "resizeVm", status: null })),
+      if (size.vcpus !== undefined && size.vcpus > current.resources.cpu) growth["cpu"] = size.vcpus;
+      if (size.memoryMib !== undefined && size.memoryMib > current.resources.memory) growth["memory"] = size.memoryMib;
+      if (size.diskMib !== undefined && size.diskMib > current.resources.storage) growth["storage"] = size.diskMib;
+      if (Object.keys(growth).length === 0) return current;
+      return yield* timedPhase(phases, "resizeMs", http.json("resizeVm", "POST", `${path}/resize`, growth, { timeoutMs: 120_000 }).pipe(
+        Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(asResizeError),
         Effect.flatMap((vm) => resourceFloorsReached(vm, size) ? Effect.succeed(vm) : Effect.fail(new UpstreamError({ operation: "resizeVm", status: null }))),
-        Effect.catchAll((error) => http.json("resizeVm", "GET", path).pipe(
-          Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(() => error),
+        Effect.catchAll((error) => readVm.pipe(
+          Effect.mapError(() => error),
           Effect.flatMap((vm) => resourceFloorsReached(vm, size) ? Effect.succeed(vm) : Effect.fail(error)),
         )),
-      ))));
-    };
+      ));
+    })));
     return { upstreamId: created.id, vm: created, discard, grow, joined };
   });
 };

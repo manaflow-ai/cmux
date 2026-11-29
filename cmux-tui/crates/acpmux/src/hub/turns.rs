@@ -2,6 +2,7 @@
 
 use super::auto_resume::RefusedRules;
 use super::exit_reason::explains_exit;
+use super::inbox::Route;
 use super::transcript::REPLAY_CHARS;
 use super::*;
 use crate::close_why::{CloseActor, CloseRecord, CloseWhy};
@@ -13,38 +14,13 @@ use super::message_events::{
     name_kept_message, name_message, record_message_context,
 };
 
+mod agent_blocks;
 mod close;
 mod controls;
 mod finish;
 mod prompt_entry;
 
-/// What the agent of `session` is sent for `blocks`: model-sized copies of its large images
-/// (`model_copies.rs`), then [`acp_prompt_blocks`]. No copy is made, or kept, for a turn a remote
-/// device controls: it is read from this machine's disk as the prompt's sender, who was local.
-pub(super) async fn agent_blocks(
-    hub: &Hub,
-    session: &Session,
-    blocks: &[Value],
-) -> Result<Vec<Value>, RpcError> {
-    let web = || session.turn().is_some_and(|t| t.control == Control::Web);
-    if web() {
-        return acp_prompt_blocks(session, blocks);
-    }
-    let family = session.meta().family;
-    let copied = crate::model_copies::add(&session.id, family.as_deref(), blocks).await;
-    // Tests only: a Stop or a remote device comes while the copies are made.
-    #[cfg(test)]
-    {
-        let seam = hub.copy_seam.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some((arrived, release)) = seam {
-            let _ = arrived.send(());
-            let _ = release.await;
-        }
-    }
-    #[cfg(not(test))]
-    let _ = hub;
-    acp_prompt_blocks(session, if web() { blocks } else { &copied })
-}
+pub(super) use agent_blocks::agent_blocks;
 
 /// A prompt not written to its agent: a Stop came while its model-sized copies were made, or
 /// while its agent started.
@@ -99,7 +75,7 @@ pub(super) fn acp_prompt_blocks(
     session: &Session,
     blocks: &[Value],
 ) -> Result<Vec<Value>, RpcError> {
-    let is_claude = session.meta().family.as_deref() == Some("claude");
+    let is_claude = session.read_meta(|m| m.family.clone()).as_deref() == Some("claude");
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         if block.get("type").and_then(Value::as_str) != Some("document") || is_claude {
@@ -114,7 +90,7 @@ pub(super) fn acp_prompt_blocks(
             )
             .collect();
         let safe_name = if safe_name.is_empty() { "document.pdf" } else { &safe_name };
-        let root = pdf_attachments_root(&session.meta().cwd);
+        let root = pdf_attachments_root(&session.read_meta(|m| m.cwd.clone()));
         // The chat's own folder, so deleting the chat deletes its PDFs (`remove_pdf_attachments`).
         let dir = pdf_attachments_dir(&root, &session.id).ok_or_else(|| {
             RpcError::internal("cannot create PDF attachment directory: bad session id")
@@ -545,8 +521,8 @@ impl Hub {
                 }
             }
         };
-        // Another agent's message goes into the chat's inbox, never a turn or a steer of its own
-        // (`inbox.rs`). It can be accepted even while startup holds the child lock.
+        // Another agent's message goes to the chat's inbox, never a turn or steer of its own
+        // (`inbox.rs`), accepted even while startup holds the child lock.
         let route = self.inbox_route(
             session,
             &prompt_id,
@@ -558,11 +534,11 @@ impl Hub {
             opts.agent.as_deref(),
             opts.inbox,
         );
-        // Held until this prompt ends: its turn, or its refusal (`inbox.rs`).
+        // Held until this prompt ends: its turn or refusal (`inbox.rs`).
         let first_work = match route {
-            super::inbox::Route::First(first) => Some(first),
-            super::inbox::Route::Plain => None,
-            super::inbox::Route::Inbox(agent, class) => {
+            Route::First(first) => Some(first),
+            Route::Plain => None,
+            Route::Inbox(agent, class, given) => {
                 admission.enter("inbox");
                 // The inbox's acceptance callback commits this delivery after its journal write.
                 return Box::pin(self.inbox_accept(
@@ -572,6 +548,7 @@ impl Hub {
                     &prompt_id,
                     &agent,
                     class,
+                    given,
                     opts.thread.as_deref(),
                     opts.provenance.as_ref(),
                     opts.human_authenticated,
@@ -601,27 +578,7 @@ impl Hub {
                 let _ = release.await;
             }
         }
-        // A prompt that cannot reach any agent (none running, and its folder or harness is gone)
-        // is refused before it is recorded (`cold_prompt_check`, after steer-only's refusal).
         admission.enter("agent");
-        // Release the child mutex before probing the host. A delivery awaiting acceptance
-        // stays in setup until the enclosing answer deadline queues it durably. Treating a
-        // timed-out probe as live here would publish "started" before dispatch can proceed.
-        // Restored/daemon prompts have no acceptance waiter; bound their probe separately.
-        let probe = async {
-            let child = session.child.lock().await.clone();
-            match child {
-                Some(child) => child.is_alive().await,
-                None => false,
-            }
-        };
-        let live = if admission.queue_due().is_some() {
-            probe.await
-        } else {
-            tokio::time::timeout(super::prompt_admission::ADMISSION_BOUND, probe)
-                .await
-                .unwrap_or(true)
-        };
         let text = prompt_text(&blocks);
         let running = session.turn();
         // Another agent's message to a turn past its cap waits for the next turn (`turn_cap.rs`).
@@ -695,10 +652,6 @@ impl Hub {
             }
             return Err(super::turn_cap::steer_unavailable(capped));
         }
-        if !live {
-            admission.enter("cold_check");
-            self.cold_prompt_check(session).await?;
-        }
         if steer_now && session.moving().is_some() {
             return Err(super::queue::moving_error(session));
         }
@@ -744,8 +697,7 @@ impl Hub {
             }
             return steered;
         }
-        // An automatic continuation runs only while its chat still ends on the cut turn: no await
-        // from here to `queue_slot`'s choice, so it never joins the queue (`auto_resume.rs`).
+        // An automatic continuation runs only while its chat still ends on the cut turn.
         let after_turn = opts.after_turn.clone();
         let fired = opts.fired;
         super::auto_resume::check_cut(
@@ -754,6 +706,91 @@ impl Hub {
             false,
             opts.provenance.as_ref(),
         )?;
+        // Opportunistic updates can use a quiet gap before the next prompt.
+        // A required change is handled under the turn claim, including for the restored queue.
+        if fired.is_none()
+            && running.is_none()
+            && session.respawn_when_quiet.load(Ordering::SeqCst)
+            && !session.respawn_required.load(Ordering::SeqCst)
+        {
+            // Own the quiet check in a detached task. Once the census commits hibernation,
+            // `hibernate_held` takes the child slot and its kill may outlive this admission's
+            // three-second answer bound. Dropping a directly awaited future there would cancel
+            // after `slot.take()` and leave `detaching` set with the old host alive. A spawned
+            // owner continues the committed teardown after this prompt defers; a queued prompt
+            // also makes the task's final eligibility check refuse a new hibernation.
+            // task-owner: one quiet restart teardown for this session; admission only bounds the
+            // JoinHandle wait while the spawned owner finishes the committed kill.
+            let quiet_restart = {
+                let hub = Arc::clone(self);
+                let session = Arc::clone(session);
+                self.scope.spawn_named("quiet-restart-teardown", async move {
+                    hub.end_quiet_stale(&session, "prompt-restart", None).await
+                })
+            };
+            // Acceptance callers defer through the enclosing admission deadline. Restored
+            // prompts have no acceptance waiter, so bound their join separately.
+            let result = if admission.queue_due().is_some() {
+                Some(quiet_restart.await)
+            } else {
+                tokio::time::timeout(super::prompt_admission::ADMISSION_BOUND, quiet_restart)
+                    .await
+                    .ok()
+            };
+            match result {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => {
+                    tracing::warn!(
+                        session = %session.id,
+                        ?error,
+                        "prompt quiet-restart census task failed"
+                    );
+                }
+                None => {
+                    tracing::warn!(
+                        session = %session.id,
+                        "prompt quiet-restart census lapsed during admission"
+                    );
+                }
+            }
+        }
+        // The quiet restart above may have hibernated the child. Re-read both pieces of
+        // admission state after that await so a cold prompt cannot reuse the pre-hibernation
+        // liveness result or steer a turn that no longer exists.
+        let running = session.turn();
+        // Release the child mutex before probing the host. A delivery awaiting acceptance
+        // stays in setup until the enclosing answer deadline queues it durably. Treating a
+        // timed-out probe as live here would publish "started" before dispatch can proceed.
+        // Restored/daemon prompts have no acceptance waiter; bound their probe separately.
+        let probe = async {
+            let child = session.child.lock().await.clone();
+            match child {
+                Some(child) => child.is_alive().await,
+                None => false,
+            }
+        };
+        let live = if admission.queue_due().is_some() {
+            probe.await
+        } else {
+            tokio::time::timeout(super::prompt_admission::ADMISSION_BOUND, probe)
+                .await
+                .unwrap_or(true)
+        };
+        if !live {
+            admission.enter("cold_check");
+            self.cold_prompt_check(session).await?;
+        }
+        // The quiet handoff and live check above may await long enough for a person's prompt to
+        // take the turn lock. A continuation must recheck its cut immediately before queueing so
+        // it cannot join behind a newer turn that superseded it during those awaits.
+        if after_turn.is_some() {
+            super::auto_resume::check_cut(
+                session,
+                after_turn.as_deref(),
+                false,
+                opts.provenance.as_ref(),
+            )?;
+        }
         // The person's steer to an agent that steers, sent while no turn showed yet: another
         // prompt holds the turn and is still starting (its agent spawning, its uploads read), so
         // this one queues behind it, and steers in once that turn shows (`queue.rs`
@@ -850,6 +887,23 @@ impl Hub {
             drop(guard);
             return Err(e);
         }
+        // The preceding turn can install a fallback while this prompt is in the queue.
+        // Check after claiming the turn, including for a prompt restored after admission defers.
+        if session.respawn_required.load(Ordering::SeqCst) {
+            let restart = async {
+                self.wait_required_prompt_restart(
+                    session,
+                    cancels,
+                    no_queue || after_turn.is_some(),
+                )
+                .await?;
+                self.cold_prompt_check(session).await
+            };
+            if let Err(e) = Box::pin(restart).await {
+                self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
+                return Err(e);
+            }
+        }
         // What its queue entry holds now (`queue_edit.rs` may edit a prompt that waited).
         let (mut blocks, control, trust_gate, cloud_mobile) =
             (run.blocks.clone(), run.control, run.trust_gate, run.cloud_mobile);
@@ -892,6 +946,7 @@ impl Hub {
                 &prompt_id,
                 &turn_id,
                 client,
+                run.provenance.as_ref(),
             )
             .await
         {
@@ -1291,6 +1346,7 @@ impl Hub {
                 &prompt_id,
                 &turn_id,
                 client,
+                run.provenance.as_ref(),
             )
             .await
         {
@@ -1395,6 +1451,15 @@ impl Hub {
             self.prefetch_into(session, &text, &turn_id, &mut blocks).await;
         } else {
             *session.prefetch.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        // A person's first prompt that is a task asks for a plan and a stop (`plan_first.rs`).
+        if !resumed
+            && person
+            && session.meta.lock().unwrap_or_else(|e| e.into_inner()).turn_count == 1
+            && super::forum::slash_command(&blocks).is_none()
+            && let Some(block) = super::plan_first::start(&session.id, &turn_id, &text)
+        {
+            blocks.push(block);
         }
         // A turn rule that matches this prompt, and the end rule the last turn left (`turn_rules.rs`).
         if !resumed && let Some(said) = self.turn_rules_start(session, &text) {
@@ -1592,15 +1657,7 @@ impl Hub {
             } else {
                 None
             };
-            // A chat on a Cloud machine, or one a remote connection started, never falls over
-            // onto the local CodeRouter, nor names it in its error: the machine is signed in from
-            // the Mac (Leo, 2026-10-31: "STOP USING CODEROUTER").
-            if let Some(to) = &target
-                && self.no_coderouter_fallback(session, to).await
-            {
-                target = None;
-            }
-            // Its route cannot start (a local router that is down): the chat stays where it is
+            // Its route cannot start (a route whose key is missing): the chat stays where it is
             // rather than moving onto a profile every later turn fails on (`fallback_start.rs`).
             if let Some(to) = &target
                 && let Some(why) = Box::pin(self.route_refusal(&session.meta(), to)).await
@@ -1609,7 +1666,7 @@ impl Hub {
                 target = None;
             }
             if let Some(to) = target {
-                let from = session.meta().harness;
+                let from = session.read_meta(|m| m.harness.clone());
                 // Before the failover is logged: a /context answer the old agent sends from here
                 // on is not logged after it as the fallback's.
                 if let Some(old) = session.child.lock().await.as_ref() {
@@ -1658,6 +1715,7 @@ impl Hub {
                             &prompt_id,
                             &turn_id,
                             client,
+                            run.provenance.as_ref(),
                         )
                         .await
                     {
@@ -1712,7 +1770,7 @@ impl Hub {
                         }
                         // Its start read the chat ready: the turn runs on.
                         self.set_status(session, NotWaiting::Running);
-                        if let Some(sid2) = session.meta().agent_session_id {
+                        if let Some(sid2) = session.read_meta(|m| m.agent_session_id.clone()) {
                             // A Stop since this turn began: not written. That is one while its
                             // copies were made (as the first), and one while the chat had no
                             // agent between the two, which found none to cancel (`cancel.rs`).
@@ -1801,7 +1859,7 @@ impl Hub {
         if let Some((to, why)) = unstartable
             && let Err(e) = &result
         {
-            let from = session.meta().harness;
+            let from = session.read_meta(|m| m.harness.clone());
             self.append(
                 session,
                 "mux",
