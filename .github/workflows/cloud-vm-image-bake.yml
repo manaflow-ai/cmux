@@ -122,7 +122,7 @@ on:
       qcow2: { type: boolean, required: false, default: false }
       roll: { type: boolean, required: false, default: false }
       cmux_tui_commit: { type: string, required: false, default: "" }
-      # The pre-merge canary (cloud-vm-image-canary.yml, pull_request_target): this trusted checkout of the base
+      # The pre-merge canary (cloud-vm-image-canary.yml, on a PR into feat-cmux-next): this trusted checkout of the base
       # takes only the PR's guest payload at canary_head_sha (files the bake writes into the builder VM, plus the
       # input lock), commits it locally so the layer keys see it, and bakes + smokes it. No PR code runs on the runner.
       canary_pr: { type: string, required: false, default: "" }
