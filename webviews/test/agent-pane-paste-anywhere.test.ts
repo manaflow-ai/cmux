@@ -68,6 +68,9 @@ await requireBrowserLane("agent-pane-paste-anywhere.test.ts", async () => {
     await page.locator(PROMPT).waitFor();
     await page.waitForFunction(() => document.activeElement?.classList.contains("ProseMirror"));
     await page.keyboard.type("compare the retry policies");
+    // Send stays disabled while the chat's sign-in preflight reads (App.tsx authBlock, "Checking…"),
+    // and a Return then keeps the draft: press it once Send takes it, as a person does.
+    await page.locator("button.acpmux-send:not([disabled])").waitFor();
     await page.keyboard.press("Enter");
     const bubble = page.locator(".cv-user__bubble", { hasText: "compare the retry policies" });
     await bubble.waitFor();
@@ -156,11 +159,12 @@ await requireBrowserLane("agent-pane-paste-anywhere.test.ts", async () => {
             plain: '![Screenshot · 778×696]([image] "Screenshot · 778×696")',
           }),
         ).toBe(true);
-        // The image goes in the prompt at the caret (the default inline view), not the strip as well.
-        const chips = page.locator(`${PROMPT} [data-inline-attachment] img`);
+        // The image is one chip in the tray (the default strip view, #55723: "an attachment shows
+        // once, in the tray"), never the copied `<img>` or its markdown in the text.
+        const chips = page.locator(".acpmux-attachments .acpmux-attachment-image img");
         await chips.first().waitFor();
         expect(await chips.count()).toBe(1);
-        expect(await page.locator(".acpmux-attachments .acpmux-attachment-image").count()).toBe(0);
+        expect(await page.locator(`${PROMPT} img:visible`).count()).toBe(0);
         expect(await promptText(page)).toBe("");
         expect(await inPrompt(page)).toBe(true);
         await page.close();
@@ -174,10 +178,10 @@ await requireBrowserLane("agent-pane-paste-anywhere.test.ts", async () => {
           html: '<img src="https://example.com/shot.png" alt="Screenshot · 778×696">',
           plain: 'see ![Screenshot · 778×696]([image] "Screenshot · 778×696")',
         });
-        const chips = page.locator(`${PROMPT} [data-inline-attachment] img`);
+        const chips = page.locator(".acpmux-attachments .acpmux-attachment-image img");
         await chips.first().waitFor();
         expect(await chips.count()).toBe(1);
-        expect(await page.locator(".acpmux-attachments .acpmux-attachment-image").count()).toBe(0);
+        expect(await page.locator(`${PROMPT} img:visible`).count()).toBe(0);
         expect((await promptText(page)).trim()).toBe("see");
         await page.close();
       });

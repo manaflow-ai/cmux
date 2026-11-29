@@ -42,7 +42,7 @@ import type { CapacityWaitState } from "./capacityWait";
 import type { VideoInfo } from "./composer/videoAttachments";
 import type { AttachmentSource } from "./attachments";
 import type { HarnessIconSpec } from "../shared/harnessIcons";
-import type { ChatUnavailable } from "./chatUnavailable";
+import type { ChatOpenRefusal, ChatUnavailable } from "./chatUnavailable";
 import type { ChatPresence, Participant } from "./multiplayer/participants";
 import { editedPaths } from "./toolPaths";
 import type { PermissionClientState } from "./permissions/protocol";
@@ -846,6 +846,9 @@ export type AcpmuxRow = {
   doingSendSession?: string;
   doingDraft?: boolean;
   untimed?: boolean;
+  /// The live line under a running turn's "Working for" header (turns.ts `shapeLiveTurn`,
+  /// `sentHeader`): that header says what the chat waits on, so the line does not say it again.
+  headed?: boolean;
   /// The live line's turn, by its prompt's row id (conversation/thinkingVerbs.ts): kept from send to
   /// the echo, so the line's verb stays one word for the whole turn.
   verbKey?: string;
@@ -1573,6 +1576,10 @@ export type AcpmuxSnapshot = {
   /// Composer only: this new chat's first send starts it on a Cloud machine (Cloud picked as where
   /// it runs, `cloud.startChat`), not on this Mac. That machine decides the chat's start mode.
   startsOnCloud?: true;
+  /// Composer only: Auto is picked as where this new chat runs, and its first send may start it on a
+  /// Cloud machine. Its model picker is Cloud's (cloudAgentPick.ts), as with Cloud picked: one pick for
+  /// Cloud and Auto, apart from This Mac's; where Auto runs it here, it starts on that same pick.
+  cloudPicker?: true;
   /// Composer only, with `startsOnCloud`: the permission mode picked for that Cloud start
   /// (cloudModePick.ts), which the send carries (`CloudStart.mode`).
   cloudStartMode?: string;
@@ -1734,6 +1741,10 @@ export type AcpmuxSnapshot = {
       effort?: string;
       modelSource?: StartSource;
       effortSource?: StartSource;
+      /** New Tab's own start model when it differs from `model`: the same chain without the saved
+       * default a pick in a chat rewrites (Leo 2026-11-27: "it should purely just be new tab").
+       * Empty when nothing below that pick names a model. */
+      newTab?: { model?: string; modelSource?: StartSource };
     };
     /** A profile from the chat's folder (`<folder>/.cmux/harnesses/<id>.toml`), with its state:
      * enabled, waiting for the user's Enable, waiting for the folder's Trust answer, or broken
@@ -1799,6 +1810,7 @@ export type AcpmuxSnapshot = {
   /** A `cmux://session/<id>` link named this session and the daemon has none: the pane says so
    * instead of showing another chat. Unset once a session is selected. */
   missingSession?: string;
+  openRefusal?: ChatOpenRefusal;
   /** Why `missingSession` is not here: deleted, or on a machine that is not connected (or still
    * connecting, which the pane shows as loading). chatUnavailable.ts. */
   unavailable?: ChatUnavailable;

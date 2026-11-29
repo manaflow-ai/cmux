@@ -252,30 +252,50 @@ comes to you."
         if let Some(display) = display {
             provenance.set(DISPLAY, json!(display));
         }
-        // A task end that went well starts no turn of its own when it is a coordinator's, or
-        // when the subagent that started it ended before it ([`holds_end`]): it waits in the
-        // chat's inbox and goes with the next turn it takes (`inbox_page_rule.rs`), or its
-        // deadline brings it. One that failed wakes the chat, as does the lead's own end in a
-        // chat not on the list. Left in the inbox it counts as sent: the log restores it, and a
-        // send again finds it there.
         let prompt_id = format!("{PROMPT_PREFIX}{id}");
         let ok = notice.get("severity").and_then(Value::as_str) == Some("info");
-        let listed = self.page_rule_lists(&session.meta().name);
-        // The lead's own exit-0 end in an idle plain chat that ran a turn waits too, but only
-        // [`OWN_END_HOLD_MS`]: ends that come close together, or with another message, wake the
-        // chat once ([`end_hold`]). Into a running turn it steers at the next tool step as
-        // before, and a chat that never ran a turn takes it as its first work.
+        // An exit-0 end whose command handed off, in an idle chat, starts no turn
+        // (`bg_handoff.rs`).
         let idle = session.turn().is_none() && session.meta().turn_count > 0;
-        let hold = end_hold(ok, listed, ended.is_some(), idle);
+        if super::bg_handoff::drops_end(dir, id, ok, idle, &mark) {
+            return;
+        }
+        let end = TaskEnd { prompt_id, text, provenance, ok, orphan: ended.is_some() };
+        self.deliver_task_end(session, end, move || {
+            if let Err(e) = crate::home_fs::write(&mark, b"") {
+                tracing::warn!(mark = %mark.display(), "a task end was not marked sent: {e}");
+            }
+        })
+        .await;
+    }
+
+    /// Brings task end `end` to chat `session`. `taken` runs once the chat holds it or took it,
+    /// never for a send that failed. Shared by the daemon's tasks (above) and the ends of a
+    /// harness's own background processes that its harness never brings back
+    /// (`harness_end_wake.rs`).
+    pub(super) async fn deliver_task_end(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        end: TaskEnd,
+        taken: impl FnOnce() + Send + 'static,
+    ) {
+        let TaskEnd { prompt_id, text, mut provenance, ok, orphan } = end;
+        // An ok end starts no turn when it is a coordinator's or its subagent ended first
+        // ([`holds_end`]): it waits in the inbox for the next turn or its deadline, and counts
+        // as sent there. A failed one wakes the chat, as does the lead's own end off the list.
+        let listed = self.page_rule_lists(&session.meta().name);
+        // The lead's own exit-0 end in an idle chat waits [`OWN_END_HOLD_MS`] ([`end_hold`]);
+        // into a running turn it steers in.
+        let idle = session.turn().is_none() && session.meta().turn_count > 0;
+        let hold = end_hold(ok, listed, orphan, idle);
         if let Some(within) = hold.flatten() {
             provenance.set(crate::prompt_provenance::WITHIN, json!(within));
         }
         if hold.is_some() && self.inbox_hold_end(session, &prompt_id, &text, &provenance) {
-            if let Err(e) = crate::home_fs::write(&mark, b"") {
-                tracing::warn!(mark = %mark.display(), "a held task end was not marked: {e}");
-            }
+            taken();
             return;
         }
+        let id = prompt_id.clone();
         let opts = PromptOptions {
             prompt_id: Some(prompt_id),
             // A send the chat took before a restart is answered from its log, never run again.
@@ -284,11 +304,7 @@ comes to you."
             agent: Some(SENDER.to_owned()),
             class: Some(crate::prompt_class::PromptClass::Result),
             // Taken (or a duplicate of one taken): never sent again.
-            on_accepted: Some(Box::new(move |_| {
-                if let Err(e) = crate::home_fs::write(&mark, b"") {
-                    tracing::warn!(mark = %mark.display(), "a sent task end was not marked: {e}");
-                }
-            })),
+            on_accepted: Some(Box::new(move |_| taken())),
             ..PromptOptions::default()
         };
         let blocks = vec![json!({"type": "text", "text": text})];
@@ -296,10 +312,24 @@ comes to you."
         if let Err(e) = self.prompt_with(session, blocks, SENDER, true, opts).await {
             // Held for a person who resumes the pair: it goes in then.
             if e.data.as_ref().is_none_or(|d| d["held"] != true) {
-                tracing::warn!(session = %session.id, task = %id, "a task's end: {}", e.message);
+                tracing::warn!(session = %session.id, prompt = %id, "a task's end: {}", e.message);
             }
         }
     }
+}
+
+/// A task's end on its way to its chat ([`Hub::deliver_task_end`]).
+pub(super) struct TaskEnd {
+    /// Its prompt id, `bg-done-` then the task's.
+    pub(super) prompt_id: String,
+    /// The notice's text, as the agent reads it.
+    pub(super) text: String,
+    /// The notice's provenance (`prompt_provenance::notice`).
+    pub(super) provenance: Value,
+    /// It went well (exit 0).
+    pub(super) ok: bool,
+    /// The subagent that started it ended before it.
+    pub(super) orphan: bool,
 }
 
 impl Hub {

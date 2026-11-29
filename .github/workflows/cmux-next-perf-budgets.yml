@@ -346,6 +346,10 @@ jobs:
       # The Linux part asked of the build controller instead (vars.CMUX_NEXT_PERF_CRON_LINUX_CONTROLLER=1): the
       # linux-request job's name is the request; a part joins linux_matrix only after its requests went unanswered.
       linux_request: ${{ steps.plan.outputs.linux_request }}
+      # A goal's Linux part asked of the controller at the newer tip side_sha while the measurement in flight (sha) has
+      # only Mac parts left (perf-cron.py side_linux_pick); its Mac pass keeps its host.
+      side_sha: ${{ steps.plan.outputs.side_sha }}
+      side_request: ${{ steps.plan.outputs.side_request }}
       mac_parts: ${{ steps.plan.outputs.mac_parts }}
       result_parts: ${{ steps.plan.outputs.result_parts }}
       worker: ${{ steps.plan.outputs.worker }}
@@ -355,6 +359,7 @@ jobs:
       step_minutes: ${{ steps.plan.outputs.step_minutes }}
       job_minutes: ${{ steps.plan.outputs.job_minutes }}
       frame_pacing: ${{ steps.plan.outputs.frame_pacing }}
+      harness_parity: ${{ steps.plan.outputs.harness_parity }}
       # The one place the Linux parts' runner label is computed: every linux leg runs on it, and its rows carry it as
       # their host (rows are compared only within one runner class). A part measures the machine it runs on, so it
       # takes a one-job VM of one machine type (cmuxterm-hq runner_pool.py PERF_JIT_LABEL: n2d-standard-8, on-demand,
@@ -574,6 +579,26 @@ jobs:
             echo "Asked the build controller for Linux part \`$PART\` at \`${SHA:0:12}\` on an idle Linux pool worker;"
             echo "its result starts a new run of this workflow."; } >> "$GITHUB_STEP_SUMMARY"
 
+  # A goal's Linux part at the newer tip, beside a measurement whose Linux parts are done and whose Mac parts may take
+  # many hours (perf-cron.py side_linux_pick, SIDE_STALE_HOURS): the same request to the controller, at side_sha; its
+  # result's report stores the part's rows at side_sha and leaves the measurement in flight alone (store_side).
+  linux-side-request:
+    name: perf cron request ${{ needs.plan.outputs.side_sha }} ${{ needs.plan.outputs.side_request }}
+    needs: plan
+    if: ${{ needs.plan.outputs.side_request != '' && needs.plan.outputs.side_sha != '' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Ask the build controller for the goal's Linux part at the newer tip
+        env:
+          SHA: ${{ needs.plan.outputs.side_sha }}
+          PART: ${{ needs.plan.outputs.side_request }}
+        run: |
+          { echo "### perf cron Linux side request"; echo
+            echo "Asked the build controller for goal Linux part \`$PART\` at the newer tip \`${SHA:0:12}\`, beside"
+            echo "the Mac pass in flight; its result starts a new run of this workflow."; } >> "$GITHUB_STEP_SUMMARY"
+
   linux:
     name: perf cron part (Linux) ${{ matrix.part }}
     needs: plan
@@ -771,6 +796,17 @@ jobs:
           set -euo pipefail
           gh workflow run cmux-next-frame-pacing.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f ref=feat-cmux-next
           echo "Started the frame-pacing bench on feat-cmux-next." >> "$GITHUB_STEP_SUMMARY"
+
+      # The acpmux harness parity gate (cmux#65869), once a day: it waits in the fleet's exclusive queue on its own.
+      - name: Start the acpmux harness parity gate on feat-cmux-next
+        if: ${{ !cancelled() && needs.plan.outputs.harness_parity == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh workflow run acpmux-harness-parity-nightly.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next
+          echo "Started the acpmux harness parity gate on feat-cmux-next." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the state for the next tick
         if: ${{ steps.report.outputs.changed == 'true' }}

@@ -92,6 +92,7 @@ export function SubagentGroupHeader({
   const language = usePaneLanguage();
   const agents = row.subagents ?? [];
   const now = useNow(agents.some(ticking));
+  const span = groupElapsed(agents, now);
   const controls = expanded ? agents.map((agent) => `${row.id}:${agent.id}`).join(" ") : undefined;
   return (
     <button type="button" className="cv-subagents" aria-expanded={expanded} aria-controls={controls} onClick={onToggle}>
@@ -104,7 +105,7 @@ export function SubagentGroupHeader({
       <span className="cv-subagents__text">
         <span className="cv-subagents__title">{groupLabel(t, language, agents)}</span>
       </span>
-      <Clock className="cv-subagents__time" text={formatDuration(groupElapsed(agents, now))} />
+      {span !== undefined && <Clock className="cv-subagents__time" text={formatDuration(span)} />}
       <Icon name={expanded ? "disclosure.expanded" : "disclosure.collapsed"} size={12} />
     </button>
   );

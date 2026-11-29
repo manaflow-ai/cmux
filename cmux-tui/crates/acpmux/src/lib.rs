@@ -14,6 +14,7 @@
 // there, code only its Unix paths reach is unused on Windows.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
+pub mod abi_compat;
 pub mod abi_hello;
 pub mod accept_errors;
 pub(crate) mod acp_key_auth;
@@ -60,6 +61,7 @@ pub mod chat_size_fixture;
 pub mod chatgpt;
 pub mod chats;
 pub mod ci_log_cache;
+pub mod cited_memory;
 pub mod class;
 pub mod claude_auth;
 mod claude_cloud_auth;
@@ -156,6 +158,7 @@ pub mod journal_replay;
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
+pub mod parked_wait;
 pub mod spec_exec;
 mod subscription_store;
 mod subscriptions;
@@ -194,6 +197,8 @@ pub mod harness_limits;
 pub(crate) mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
+pub mod heap_return;
+pub mod heap_sample;
 pub mod heavy_precheck;
 pub(crate) mod home_fs;
 #[cfg(test)]
@@ -237,6 +242,8 @@ pub mod link_v2;
 pub(crate) mod linux_sandbox;
 pub mod list_bytes;
 pub mod listener_record;
+/// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
+pub mod listening_ports;
 pub mod live_models;
 pub mod local_stream;
 pub mod log_keep;
@@ -332,6 +339,7 @@ pub mod plan_build_records;
 mod platform;
 pub mod pr_poller;
 pub mod pricing;
+mod private_file;
 pub mod probe_cleanup;
 pub mod probe_prompt;
 pub mod proc_exit;
@@ -367,7 +375,6 @@ pub mod review_brief;
 pub mod route_account;
 mod route_probe;
 pub mod route_shadow;
-mod router_socket;
 pub mod routes;
 pub mod rows;
 pub mod rpc;
@@ -439,6 +446,7 @@ pub mod sr2_priority;
 pub mod ssh_config_hosts;
 pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
+pub mod start_refusals;
 pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;

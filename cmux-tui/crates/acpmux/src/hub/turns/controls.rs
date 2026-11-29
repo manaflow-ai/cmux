@@ -3,16 +3,6 @@
 use super::*;
 
 impl Hub {
-    /// Whether the failover onto profile `to` is skipped because it runs through the local
-    /// CodeRouter (the built-in `cmux` profile or route) and this chat is on a Cloud machine or
-    /// came over a remote connection (`fallback_start::coderouter_fallback_skipped`).
-    pub(super) async fn no_coderouter_fallback(&self, session: &Session, to: &str) -> bool {
-        let cfg = self.config.read().await;
-        let Some(profile) = cfg.harnesses.get(to) else { return false };
-        let remote = session.meta().remote_origin;
-        super::fallback_start::coderouter_fallback_skipped(cfg.cloud_host, remote, to, profile)
-    }
-
     /// The profile to fall over to, when the current one names one that exists.
     pub(super) async fn fallback_profile(&self, session: &Session) -> Option<String> {
         let cfg = self.config.read().await;
@@ -315,6 +305,25 @@ impl Hub {
         session: &Arc<Session>,
         model_id: &str,
     ) -> Result<Value, RpcError> {
+        self.set_model_with_restart_policy(session, model_id, false).await
+    }
+
+    /// Automatic capacity changes must preserve work below a turn. A harness that takes
+    /// its model at spawn is restarted only through the quiet gates and process census.
+    pub(in crate::hub) async fn set_model_automatically(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        model_id: &str,
+    ) -> Result<Value, RpcError> {
+        self.set_model_with_restart_policy(session, model_id, true).await
+    }
+
+    async fn set_model_with_restart_policy(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        model_id: &str,
+        automatic: bool,
+    ) -> Result<Value, RpcError> {
         // Every switch (ACP `session/set_model`, `acpmux session set model=`, a fork's or a
         // start's model) as the catalog names it: `fable-5.2` runs as `claude-fable-5-2`.
         let model_id = &self.rewrite_session_model(session, model_id, "set_model").await?;
@@ -343,6 +352,17 @@ impl Hub {
         if at_spawn {
             session.meta.lock().unwrap().model_request = Some(model_id.to_owned());
             self.save_meta_answered(session)?;
+            if automatic {
+                self.respawn_when_quiet_required(session);
+                self.append(
+                    session,
+                    "mux",
+                    "model",
+                    json!({"modelId": model_id, "atSpawn": true, "applied": "whenQuiet"}),
+                );
+                super::start_defaults::model_applied(session, model_id);
+                return Ok(json!({"applied": "whenQuiet"}));
+            }
             // A switch never stops a running turn or cuts an open permission prompt (Leo
             // 2026-10-22: "switching model/harness/whatever shouldnt immediately stop
             // things"): the agent restarts on the new model when the turn ends, as a route

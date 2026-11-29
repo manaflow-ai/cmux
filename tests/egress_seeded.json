@@ -47,9 +47,6 @@
   "cmux_cloud_environment::client_config": {
    "test": "cmux-tui/crates/cmux-cloud-environment/tests/seeded_secret.rs::the_client_config_fetch_carries_no_person_state"
   },
-  "cmux_coderouter": {
-   "test": "cmux-tui/crates/cmux-coderouter/tests/seeded_secret.rs::the_scoped_key_stays_local_and_the_bearer_rides_only_in_authorization"
-  },
   "cmux_git_cache::archive_probe": {
    "none": "GETs of a GitHub release or codeload archive URL (redirect not followed, or an If-None-Match with the stored ETag) with the cmux-git-cache user-agent: no token, cookie or person data"
   },
@@ -131,8 +128,14 @@
   "cmux_tui::cli::cloud_journey": {
    "todo": true
   },
+  "cmux_tui::cli::cloud_pair_invite_watch": {
+   "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_pair_invite_watch_tests.rs::seeded_watch_secret_rides_only_in_the_subprotocol"
+  },
   "cmux_tui::cli::cloud_start_chat::direct": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/direct_seeded_tests.rs::seeded_secrets_ride_only_where_the_cmux_api_needs_them"
+  },
+  "cmux_tui::cli::cloud_wire_watch": {
+   "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_wire_watch_tests.rs::seeded_secrets_ride_only_where_the_wire_needs_them"
   },
   "cmux_tui::cli::customize::pr": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/customize/pr_tests.rs::seeded_layer_fetch_sends_no_credential"

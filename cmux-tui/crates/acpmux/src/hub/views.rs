@@ -881,6 +881,7 @@ impl Hub {
             spawn_tool_call_id: lineage.as_ref().and_then(|l| l.tool_call_id.clone()),
             created_by: m.created_by.clone(),
             pull_requests: m.pull_requests.clone(),
+            taint: super::taint::letters(&m.taint),
             started_by: m.subsession.as_ref().map(|l| l.started_by.clone()),
             short_name: m.subsession.as_ref().map(|l| l.short_name.clone()),
             depth: lineage.as_ref().map_or(0, |l| l.depth),
@@ -926,22 +927,32 @@ impl Hub {
             steering: session.steering.load(Ordering::SeqCst),
             // Ctrl-B moves its work: by the kind its harness started as (`processes.rs`).
             backgrounds_work: session.backgrounds_work.load(Ordering::SeqCst),
-            turn: turn.map(|t| TurnSummary {
-                stalled_since: super::activity::stalled_since(
-                    t.started_at,
-                    heard_at,
-                    t.doing.tool_in_flight(),
-                    crate::store::now_ms(),
-                    stall_after,
-                ),
-                started_at: t.started_at,
-                client: t.client,
-                // Another agent's message as its sender and words, not its envelope; masked.
-                prompt: t.masked_preview,
-                turn_id: t.turn_id,
-                prompt_id: t.prompt_id,
-                turn_seq: t.turn_seq,
-                activity: t.doing.activity,
+            turn: turn.map(|t| {
+                let now = crate::store::now_ms();
+                TurnSummary {
+                    stalled_since: super::activity::stalled_since(
+                        t.started_at,
+                        heard_at,
+                        t.doing.tool_in_flight(),
+                        now,
+                        stall_after,
+                        t.doing.past_bound_since(now),
+                    ),
+                    started_at: t.started_at,
+                    client: t.client,
+                    // Another agent's message as its sender and words, not its envelope; masked.
+                    prompt: t.masked_preview,
+                    turn_id: t.turn_id,
+                    prompt_id: t.prompt_id,
+                    turn_seq: t.turn_seq,
+                    wchan: t.doing.wchan().map(|(id, c)| crate::protocol::session::Wchan {
+                        tool_call_id: id,
+                        title: c.title,
+                        started_at: c.started_at,
+                        bound_ms: c.bound_ms,
+                    }),
+                    activity: t.doing.activity,
+                }
             }),
             queue: session
                 .queue()
@@ -1150,16 +1161,16 @@ impl Hub {
         extras
             .push(("hostBuildDiffers", json!(host_build_differs(host_build.as_deref(), build()))));
         extras.push(("hostBuild", json!(host_build)));
-        // Its agent restarts on its profile's new launch when the turn ends (`profile_respawn.rs`).
-        extras.push((
-            "respawnPending",
-            json!(
-                session
-                    .profile_respawn
-                    .load(Ordering::SeqCst)
-                    .then_some(super::profile_respawn::PROFILE_CHANGED)
-            ),
-        ));
+        // A profile change keeps its specific reason; route, credential, gateway, capacity and
+        // stale-host changes expose the generic quiet wait so a long-lived background task is
+        // visible while it safely finishes (`idle.rs`).
+        let profile_pending = session
+            .profile_respawn
+            .load(Ordering::SeqCst)
+            .then_some(super::profile_respawn::PROFILE_CHANGED);
+        let quiet_pending =
+            session.respawn_when_quiet.load(Ordering::SeqCst).then_some("restart when quiet");
+        extras.push(("respawnPending", json!(profile_pending.or(quiet_pending))));
         // The usage rules it breaks (`usage_warnings.rs`), read from `usageStats` in `render_row`.
         let limits = *self.usage_limits.lock().unwrap_or_else(|e| e.into_inner());
         RowInputs { summary, extras, notice, with_tools, limits }
@@ -1360,8 +1371,9 @@ impl Hub {
             "handoffs": crate::daemon::handoffs(),
             // What kind of device this machine is (`cmux-device-kind`), so the app draws This
             // Mac with its own glyph (a Mac mini as a Mac mini) beside the peers' `health.device`.
-            "device": cmux_device_kind::this_device().kind.as_str(),
-            "deviceSymbol": cmux_device_kind::this_device().kind.symbol(),
+            // The kind its person chose, else its hardware's (`cmux-device-kind` shown_kind).
+            "device": cmux_device_kind::shown_kind().as_str(),
+            "deviceSymbol": cmux_device_kind::shown_kind().symbol(),
             // Whether this run holds a person key, and its id (`hub/person.rs`):
             // the app checks that a daemon it started with a key still runs.
             "personKey": self.person.has_key(),

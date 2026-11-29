@@ -149,7 +149,7 @@ jobs:
           scope=(--pr-scope)
           [ "${CI_TOOLING_TESTS_PR_SCOPE:-1}" = 0 ] && scope=()
           if ! python3 scripts/ci/tooling_steps.py route --workflow .github/workflows/cmux-next-guards.yml \
-              --job tooling-tests --changed-files "$RUNNER_TEMP/changed.txt" "${added[@]}" --event pull_request "${scope[@]}" \
+              --job tooling-tests --changed-files "$RUNNER_TEMP/changed.txt" ${added[@]+"${added[@]}"} --event pull_request ${scope[@]+"${scope[@]}"} \
               --github-output "$RUNNER_TEMP/tooling.out" --summary "$GITHUB_STEP_SUMMARY"; then
             echo "::warning title=tooling-tests selection::tooling_steps.py failed; tooling-tests runs every step."
             printf 'tooling_all=true\ntooling_steps=\n' > "$RUNNER_TEMP/tooling.out"
@@ -299,6 +299,7 @@ jobs:
           python3 tests/test_cmux_next_fast_gates.py
           python3 tests/test_ci_entry_logs.py
           python3 tests/test_ci_check_huge_files.py
+          python3 tests/test_ci_palette_coverage_gate.py
 
       - name: A scheduled dispatch runs the whole Swift suite on the feat-cmux-next tip
         id: tt-tip-swift-suite

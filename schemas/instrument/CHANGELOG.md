@@ -7,6 +7,12 @@ system (cmuxterm-hq RFD 0034). A version moves when a token's Instrument value o
 Semver for a design system: a patch moves no pixel (a source, a note, a renamed path); a minor applies
 pending values (a default moves, the pending list shrinks); a major changes a seed or a rule.
 
+## 0.2.0 (2026-11-28)
+
+`ink.pill` is gone with the surface it drew. The running turn's "Waiting for you" line no longer sits on a pill
+tinted with the needs-you mark (`.cv-waiting__pill`): its words stand alone in the line's own tone, and the
+needs-you mark is the question card's grey icon. A minor: pixels move (the tinted pill is no longer drawn).
+
 ## 0.1.4 (2026-11-26)
 
 `ink.shortcut` follows the key hint to `webviews/src/ui/keyHint.css`. cmux#57918 drew every web shortcut through

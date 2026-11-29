@@ -24,7 +24,8 @@ import { useAgentProgress } from "../subagents/agentProgressStore";
 import { foreignHarness, isRepeatedAgentKind, SUBAGENT_FALLBACK } from "../subagents/agentIdentityModel";
 import { subagentProgress } from "../subagents/subagentProgress";
 import { namedAction } from "../subagents/trayDetail";
-import { useNow, ticking } from "../subagents/subagentGroupModel";
+import { useNow, ticking, knownElapsed } from "../subagents/subagentGroupModel";
+import { formatDuration } from "../conversation/turns";
 import { agentTone } from "../subagents/agentTones";
 import type { Subagent } from "../subagents/subagentFold";
 import { subsessionResumeRow } from "../subagents/resumeState";
@@ -237,7 +238,8 @@ export function SubagentsSection({
       now,
       working: Boolean(retrying(agent)),
       // How long it has run (subagentGroupModel.ts `elapsed`): one waiting on work of its own still counts.
-      since: agent.startedAt,
+      // None when that time is unknown, as `knownElapsed` says it (cmux#65887).
+      since: knownElapsed(agent, now) === undefined ? undefined : agent.startedAt,
       until: awaitsOwnWork(agent) ? undefined : agent.endedAt,
       ticks: ticking(agent),
       task: agent.task,

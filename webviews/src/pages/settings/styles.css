@@ -2962,7 +2962,7 @@ button.menu-disclosure {
   background: var(--accent-soft);
 }
 
-.computer-use-mode:focus-within {
+.computer-use-mode:has(:focus-visible) {
   outline: 2px solid var(--border-strong);
   outline-offset: -2px;
 }
@@ -3579,7 +3579,7 @@ button.menu-disclosure {
   );
   position: absolute;
   /* Set by eye from the concentric point (Lucas): 11 px from the top, 16 px from the right. */
-  inset-block-start: calc(var(--models-dialog-close-inset) - 9px);
+  inset-block-start: calc(var(--models-dialog-close-inset) - var(--ds-space-2) - var(--cmux-hairline));
   inset-inline-end: calc(var(--models-dialog-close-inset) - 4px);
   border-radius: 50%; /* radius-allow: circular dialog close control */ /* concentric-allow: reviewed optical inset from the dialog corner */
 }
@@ -4910,7 +4910,7 @@ button.menu-disclosure {
 }
 
 /* The row, card or connection a deep link landed on (settingsLinks.ts): ringed while
- * LinkLanding.tsx holds the attribute (LINK_HIGHLIGHT_MS). */
+ * linkLandingModel.ts holds the attribute (LINK_HIGHLIGHT_MS). */
 [data-link-target] {
   outline: var(--cmux-focus-ring-width, 1.5px) solid var(--ds-color-focus);
   outline-offset: 2px;

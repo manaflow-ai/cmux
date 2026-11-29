@@ -2547,10 +2547,20 @@ pre.cv-math-source {
   --cmux-scroller-fade-in: var(--agent-motion-in, 120ms);
   --cmux-scroller-fade-out: var(--agent-motion-move, 180ms);
   /* Transcript arrivals follow Claude Code's softer standard step. Reuse the host-scaled move token
-     so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. */
-  --agent-motion-arrive: var(--agent-motion-move, var(--cmux-motion-standard, 180ms));
+     so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. A look
+     may give arrivals their own step (--cmux-motion-arrive, 0 to 600 ms; 0 lands rows in place);
+     off or reduced motion drops it (below), so the host's clock rules again. */
+  --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms)));
   /* Its width is what a row's 100cqw reads. */
   container-type: inline-size;
+}
+/* Off or reduced motion keeps cmux's arrival clock, whatever a look sets (the guaranteed-invalid
+   value, so the read above falls back to the host's move token). */
+:root[data-agent-motion="off"],
+:root[data-agent-motion="reduced"],
+:root[data-cmux-motion="off"],
+:root[data-cmux-motion="reduced"] {
+  --cmux-motion-arrive: initial;
 }
 /* Where Session Info lies over the chat, the transcript leaves its box out (session-info/chatCut.ts):
    nothing scrolls behind its glass, so it never flickers under a scroll (Leo, 2026-11-03). Only the
@@ -6975,7 +6985,7 @@ a.cv-sha:focus-visible {
   width: 8px;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: var(--acpmux-needs-you-mark);
+  background: var(--acpmux-attention-mark);
 }
 .cv-settings-ask-chip__label {
   min-width: 0;
@@ -7534,7 +7544,7 @@ a.cv-sha:focus-visible {
  * read as lag (Leo, 2026-11-09: "thinking, tool calls, etc... cannot lag nor can they take long").
  * A zero token (motion off, the minimal motion under load) makes it zero. */
 .cv-fresh {
-  animation: cv-enter-fade var(--cmux-motion-stream, var(--agent-motion-in, 120ms))
+  animation: cv-enter-fade var(--cmux-motion-stream, var(--agent-motion-in, 120ms)) /* motion-allow: the look sets the word fade (cmux.agentPane.style/1, #62388); unset, the micro step */
     var(--cmux-ease-stream, var(--agent-ease-out, ease-out)) both;
 }
 
@@ -8851,98 +8861,11 @@ article.acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
 }
 /* The running turn's line while the chat waits on the person (waitingOn.ts) has no colour of its
    own: no white, the line's own tone and the live spot's one shimmer, as "Thinking" (Leo,
-   2026-11-22: "this is still white. stop having white things"). It holds still: no clock.
-   The Thinking line's form of it (Thinking.tsx), as Claude desktop's "Needs your input" (Leo,
-   2026-11-05): a ringed dot in the attention mark's colour, then the words on a pill tinted with it,
-   under the live spot's one shimmer like every status there (Leo, 2026-11-22). The mark is the one needs-input colour (styles.css --acpmux-needs-you-mark). */
+   2026-11-22: "this is still white. stop having white things"). It holds still: no clock. No
+   coloured dot and no tinted pill either: the words alone, as the fold's "Waiting for you" line
+   (WorkingFor.tsx) and the question card's muted "Needs your input" header draw it. */
 .cv-thinking.cv-waiting {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
-}
-.cv-waiting__pill {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  height: var(--ds-control-icon);
-  padding: 0 var(--ds-space-2);
-  box-sizing: border-box;
-  /* Small-radius rects, not capsules (agent-pane-no-capsules.test.ts). */
-  border-radius: var(--ds-radius-control);
-  background: color-mix(in srgb, var(--acpmux-needs-you-mark) var(--instrument-ink-pill, 16%), transparent);
-  /* The words in the needs-you ink (the mark toward the text), not the raw mark on its own tint: the
-     raw mark was 2.64:1 in light; the dot keeps the mark's hue. */
-  color: var(--acpmux-needs-you-ink);
-  line-height: var(--ds-control-icon);
-}
-/* The ringed dot on the 12px glyph step: an 8px dot in the mark's colour inside a 2px ring of it. */
-.cv-needs-input-glyph {
-  flex: none;
-  width: var(--grid-glyph);
-  height: var(--grid-glyph);
-  border-radius: 50%;
-  background: radial-gradient(
-    circle closest-side,
-    var(--acpmux-needs-you-mark) 66%,
-    color-mix(in srgb, var(--acpmux-needs-you-mark) 30%, transparent) 67%
-  );
-}
-/* Once answered the dot stays a moment before the Thinking words and shrinks into them, its room
-   closing with it, so the words slide back to the line's start (Leo, 2026-11-05: "it, like, shrinks
-   the thing, the circle into the Thinking... portion afterwards which is cute"). The motion's
-   standard step; with motion off or reduced it is not drawn at all. */
-.cv-needs-input-glyph.is-answered {
-  align-self: center;
-  margin-inline-end: var(--ds-space-2);
-  animation: cv-needs-input-answered var(--agent-motion-arrive, 80ms) var(--cmux-ease-out) both;
-}
-@keyframes cv-needs-input-answered {
-  from {
-    transform: scale(1);
-  }
-  to {
-    width: 0;
-    margin-inline: 0;
-    transform: scale(0);
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-needs-input-glyph.is-answered {
-    display: none;
-  }
-}
-:root:is([data-agent-motion="off"], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .cv-needs-input-glyph.is-answered {
-  display: none;
-}
-/* An ask that opens under a line already drawn: the dot grows in from nothing, its room opening with
-   it (the 8px gap too), so the pill's words slide over in the same motion rather than jump (Leo,
-   2026-11-08: "I mostly just meant the yellow circle thing"). The house settle curve and step
-   (180 ms); with motion off or reduced the dot is simply there. */
-.cv-needs-input-glyph.is-asked {
-  animation: cv-needs-input-asked var(--cmux-motion-settle, 180ms) var(--cmux-ease-settle) both;
-}
-@keyframes cv-needs-input-asked {
-  from {
-    width: 0;
-    margin-inline-end: -8px;
-    transform: scale(0);
-    opacity: 0;
-  }
-  to {
-    transform: scale(1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-needs-input-glyph.is-asked {
-    animation: none;
-  }
-}
-:root:is([data-agent-motion="off"], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .cv-needs-input-glyph.is-asked {
-  animation: none;
 }
 
 /* The live line while the harness retries a failed model request (Thinking.tsx `retryParts`): the

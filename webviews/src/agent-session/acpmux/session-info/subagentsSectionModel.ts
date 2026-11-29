@@ -7,7 +7,7 @@ import { awaitsOwnWork, type Subagent } from "../subagents/subagentFold";
 import { running } from "../subagents/subagentGroupModel";
 import { subagentStatus, type SubagentStatus } from "../summary/subagentStatusListModel";
 import { orderedSessions, sessionStatus } from "./childSessionRowsModel";
-import { countParts, countText, live, type CountPart } from "../summary/LiveCount";
+import { countParts, countText, live, type CountPart } from "../summary/countParts";
 
 /// Running lines shown before "Show more", as Claude Code desktop's panel caps its list.
 export const SUBAGENTS_SHOWN = 5;

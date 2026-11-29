@@ -107,6 +107,50 @@ impl Remote for ServiceEnv<'_> {
 /// `--json daemon status` (or the last reply, from none).
 const AWAIT_DAEMON: &str = r#"i=0; while :; do s=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); case "$s" in *'"pid":'*) break;; esac; [ "$i" -ge 30 ] && break; i=$((i+1)); sleep 1; done; printf '%s\n' "$s""#;
 
+/// How long after its first answer a restarted daemon on a pushed build must still answer, as
+/// the same process, for the update to keep the build ([`settle_verdict`]). 2026-11-28: every
+/// channel build for hours answered its first `daemon status` and then parked all its runtime
+/// workers 2 to 9 s later (its inbox restore took a std mutex its caller held), so the check
+/// passed, every host kept the build, and each next build did the same: placement was dead
+/// fleet-wide. A build that fails this is rolled back and marked, as one that never answered.
+const SETTLE_SECS: u64 = 30;
+/// Sets [`SETTLE_SECS`] for one run (0: off).
+pub(crate) const SETTLE_ENV: &str = "ACPMUX_UPDATE_SETTLE_SECS";
+
+/// [`SETTLE_ENV`], else [`SETTLE_SECS`]; tests run with none unless they set it.
+fn settle_secs() -> u64 {
+    std::env::var(SETTLE_ENV).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(if cfg!(test) {
+        0
+    } else {
+        SETTLE_SECS
+    })
+}
+
+/// Waits `secs`, then prints the daemon's `--json daemon status` (a wedged daemon's CLI gives up
+/// on its hello and prints `"running": false`).
+fn settle_script(secs: u64) -> String {
+    format!("sleep {secs}; ~/.local/bin/acpmux --json daemon status 2>/dev/null")
+}
+
+/// Why the daemon that answered `first` did not answer as the same process `secs` later, in
+/// `again`; None when it did.
+fn settle_verdict(first: &str, again: &str, secs: u64) -> Option<String> {
+    let pid = |s: &str| {
+        serde_json::from_str::<Value>(s.trim())
+            .ok()
+            .and_then(|v| v.get("pid").and_then(Value::as_u64))
+    };
+    match (pid(first), pid(again)) {
+        (Some(a), Some(b)) if a == b => None,
+        (Some(a), Some(b)) => Some(format!(
+            "the restarted daemon (pid {a}) was gone {secs} s after its first answer (pid {b} answers)"
+        )),
+        _ => Some(format!(
+            "the restarted daemon answered, then did not {secs} s later (a wedged runtime answers nothing)"
+        )),
+    }
+}
+
 /// Separates the parts of [`probe_script`]'s output, on a line of its own
 /// (after an empty one: a part need not end its last line).
 const PROBE_SPLIT: &str = "ACPMUX_PROBE";
@@ -249,7 +293,9 @@ pub(crate) const RESTART_WINDOW: &str = "restartWindow";
 /// daemon unit's [`RESTART_WINDOW_ENV`] from [`SERVICE_ENV`], then the
 /// shell's, else [`RESTART_WINDOW_SECS`]); `$acpmux_nw` 1 (`--now`) turns the check
 /// off; a stamp from the host's future (its clock went back) never holds it
-/// off for good; and a daemon that does not answer has nothing to wake. A
+/// off for good; and a daemon that does not run has nothing to wake, while one
+/// that runs but does not answer yet (its `daemon.lock` pid lives: still loading
+/// its sessions) is held like one that answers. A
 /// rollback never runs it: it puts `acpmux.prev` back without an install.
 pub(crate) fn restart_window_check() -> String {
     format!(
@@ -262,12 +308,20 @@ pub(crate) fn restart_window_check() -> String {
   [ -n "$acpmux_ws" ] || acpmux_ws=$(printf '%s' "${{{RESTART_WINDOW_ENV}-}}" | tr -cd '0-9')
   [ -n "$acpmux_ws" ] || acpmux_ws={RESTART_WINDOW_SECS}
   acpmux_age=$((acpmux_now - acpmux_rs)); [ "$acpmux_age" -lt "$acpmux_ws" ] || return 1
-  case "$("$HOME/.local/bin/acpmux" --json daemon status 2>/dev/null)" in *'"pid": null'*|*'"pid":null'*) return 1;; *'"pid":'*) ;; *) return 1;; esac
+  acpmux_up= acpmux_st=
+  case "$("$HOME/.local/bin/acpmux" --json daemon status 2>/dev/null)" in *'"pid": null'*|*'"pid":null'*) ;; *'"pid":'*) acpmux_up=1;; esac
+  if [ -z "$acpmux_up" ]; then
+    # Not answering is not "not running": a daemon still loading its sessions holds daemon.lock
+    # before it answers (a fleet lane VM, 2026-11-28: ~270 sessions, 8+ min; every pass restarted it).
+    acpmux_dp=$(head -n 1 {REMOTE_HOME}/daemon.lock 2>/dev/null | tr -cd '0-9')
+    [ -n "$acpmux_dp" ] && kill -0 "$acpmux_dp" 2>/dev/null || return 1
+    acpmux_st="; its daemon (pid $acpmux_dp) is still starting"
+  fi
   acpmux_nx=$((acpmux_rs + acpmux_ws))
   # The case stays out of a $( ): the macOS sh (bash 3.2) refuses the whole script otherwise.
   case "$(uname -s 2>/dev/null)" in Linux*) acpmux_nt=$(date -u -d "@$acpmux_nx" +%H:%MZ 2>/dev/null);; *) acpmux_nt=$(date -u -r "$acpmux_nx" +%H:%MZ 2>/dev/null);; esac
   [ -n "$acpmux_nt" ] || acpmux_nt='?'
-  acpmux_why="restart window: last update restart $((acpmux_age / 60)) min ago; next after $acpmux_nt (--now restarts it now)"
+  acpmux_why="restart window: last update restart $((acpmux_age / 60)) min ago${{acpmux_st-}}; next after $acpmux_nt (--now restarts it now)"
 }}
 acpmux_window_refuses() {{
   acpmux_window || return 1
@@ -391,7 +445,7 @@ fn answering_build(status: &str) -> Option<String> {
 /// a session list. The turn of the session `caller` (the one this command
 /// runs in, on this daemon) does not count: it runs the update and never
 /// ends first. A permission it waits on still does.
-fn busy_sessions(ls: &str, caller: Option<&str>) -> Option<Vec<String>> {
+pub fn busy_sessions(ls: &str, caller: Option<&str>) -> Option<Vec<String>> {
     let v: Value = serde_json::from_str(ls.trim()).ok()?;
     let busy = v
         .get("sessions")?
@@ -883,11 +937,10 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     }
     // A running daemon an update restarted within the host's window (its
     // timer, or a `host update` from any machine) is left alone, nothing
-    // installed. The host's install step refuses it too (`push_update`), for
-    // a pusher that never asks; asking first only saves the copy.
-    if probe.build.is_some()
-        && let Some(why) = probe.window.clone()
-    {
+    // installed, answering or still starting (the host's check decides). The
+    // host's install step refuses it too (`push_update`), for a pusher that
+    // never asks; asking first only saves the copy.
+    if let Some(why) = probe.window.clone() {
         return up.end(Outcome::Busy, RESTART_WINDOW, why);
     }
     // The host's install step refuses a binary of an older commit than its
@@ -1238,6 +1291,26 @@ fn restart_checked(remote: &dyn Remote, script: &str, want: Option<&str>) -> Res
     }
     if let Some(why) = abi_gap(&status) {
         return failed(migrating, false, "abiIncompatible", why);
+    }
+    // A pushed build answers once more after it settles ([`settle_secs`]); a rollback's old
+    // build is not held to it, so a rollback stays as quick as it was.
+    let settle = if want.is_some() { settle_secs() } else { 0 };
+    if settle > 0 {
+        let again = match remote.exec(&settle_script(settle), None) {
+            Ok(out) if !out.ok && lost_the_host_text(&out.stderr) => {
+                return lost(failed(migrating, false, "noAnswer", out.stderr.trim().to_owned()));
+            }
+            Ok(out) => out.stdout,
+            Err(e) if !e.is::<LockLost>() && lost_the_host(&e) => {
+                return lost(failed(migrating, false, "noAnswer", e.to_string()));
+            }
+            Err(e) => {
+                return failed(migrating, false, lock_lost_or(&e, "noAnswer"), e.to_string());
+            }
+        };
+        if let Some(why) = settle_verdict(&status, &again, settle) {
+            return failed(migrating, false, "noAnswer", why);
+        }
     }
     let auto_update_off = take_auto_update_off(&out.stdout).1;
     let in_place = out.stdout.lines().find_map(|l| l.strip_prefix(IN_PLACE)).map(str::to_owned);

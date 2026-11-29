@@ -33,6 +33,7 @@ import {
 import { t } from "../strings";
 import { SettingRow } from "./SettingRow";
 import { rangeFill } from "../format";
+import { rangeDrag } from "../../../ui/rangeRelease";
 
 const EXACT: ReadonlyArray<keyof typeof PAIRS> = ["sidebarRowHeight", "tabHeight", "itemCornerRadius", "iconSize"];
 
@@ -104,6 +105,8 @@ function Slider({
       <span>{label}</span>
       <input
         type="range"
+        // Ends a drag whose release the page never hears (rangeRelease.ts).
+        {...rangeDrag()}
         aria-label={label}
         name={name}
         min={range.min}

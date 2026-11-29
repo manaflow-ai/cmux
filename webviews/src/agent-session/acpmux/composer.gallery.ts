@@ -186,6 +186,16 @@ const SEND_ARRIVES = {
 const MODEL_BUTTON = { selector: MODEL_PICKER };
 const MODEL_DETAIL = ".acpmux-model .acpmux-model-detail:not(.acpmux-fit-label)";
 
+/** A right-click on a queued row's text: the row's menu (Steer, Edit message, side chat, queueing, moves, Delete). */
+async function openQueuedRowMenu(ctx: PlayContext, id: string) {
+  const text = ctx.find({ selector: `.acpmux-queued[data-prompt-id="${id}"] .acpmux-queued-text` });
+  const box = text.getBoundingClientRect();
+  text.dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box.left + 40, clientY: box.top + 10 }),
+  );
+  await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
+}
+
 async function openModelMenu(ctx: PlayContext) {
   await ctx.click(MODEL_BUTTON);
   await ctx.waitFor(() => ctx.document.querySelector('.acpmux-quick-menu [role="menuitemradio"]'));
@@ -2127,25 +2137,23 @@ export default agentPaneEntry({
         ],
       }),
     },
-    // Leo, 2026-10-21 ("this is what ChatGPT has"): each queued row shows Steer, the trash can and ⋯.
+    // Each queued row shows Steer, the pencil and the trash can; no ⋯ menu (2026-11-28).
     "queued-actions": {
-      note: "Play: the pointer over a queued prompt shows its actions as ChatGPT and Codex do: Steer (its ↪ glyph and its word), a trash can that deletes it, and ⋯; plain glyphs, a soft pill on hover only. Focus in the row shows them too.",
+      note: "Play: the pointer over a queued prompt shows its actions: Steer (its ↪ glyph and its word), a pencil that takes it back into the composer to edit, and a trash can that deletes it; plain glyphs, a soft pill on hover only. Focus in the row shows them too.",
       snapshot: { ...steering(true), queue: waiting.slice(0, 2) },
       play: async (ctx) => {
         await ctx.hover({ selector: '.acpmux-queued[data-prompt-id="q1"] .acpmux-queued-text' });
       },
     },
     "queued-actions-menu": {
-      note: "Play: ⋯ on a queued prompt opens the composer menus' glass menu: Edit message, Open in side chat (where the chat opens side chats) and Turn off queueing.",
+      note: "Play: a right-click on a queued prompt opens its menu: Steer, Edit message, Open in side chat (where the chat opens side chats), Turn off queueing, the moves and Delete.",
       snapshot: { ...steering(true), queue: waiting.slice(0, 2) },
       play: async (ctx) => {
-        await ctx.hover({ selector: '.acpmux-queued[data-prompt-id="q1"] .acpmux-queued-text' });
-        await ctx.click({ selector: '.acpmux-queued[data-prompt-id="q1"] [data-menu="queued-more"]' });
-        await ctx.waitFor(() => ctx.document.querySelector('.acpmux-queued-more [role="menuitem"]'));
+        await openQueuedRowMenu(ctx, "q1");
       },
     },
     "queued-cancel-edit": {
-      note: "Play: the x on an unread queued prompt withdraws it from the queue and restores its text in the composer; it is a real cancel-and-edit, so the queued row disappears.",
+      note: "Play: the pencil on an unread queued prompt withdraws it from the queue and restores its text in the composer; it is a real cancel-and-edit, so the queued row disappears.",
       snapshot: chat(working, {
         isWorking: true,
         queue: [
@@ -2174,11 +2182,11 @@ export default agentPaneEntry({
       snapshot: chat(working, { isWorking: true, queue: [withVideos, { id: "q2", prompt: "And update the README" }] }),
     },
     "queued-images-edit": {
-      note: "Play: Edit message (the ⋯ menu) on a queued prompt with images: each thumbnail shows its remove control; removing one and saving keeps the other.",
+      note: "Play: Edit message (the right-click menu) on a queued prompt with images: each thumbnail shows its remove control; removing one and saving keeps the other.",
       snapshot: chat(working, { isWorking: true, queue: [pictured, { id: "q2", prompt: "And update the README" }] }),
       native: { "chat.queue.edit": { ok: true } },
       play: async (ctx) => {
-        await ctx.click({ selector: '.acpmux-queued[data-prompt-id="q1"] [data-menu="queued-more"]' });
+        await openQueuedRowMenu(ctx, "q1");
         await ctx.click({ role: "menuitem", name: /^Edit message/ });
         await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-queued-image-remove").length === 2);
       },
@@ -3193,8 +3201,24 @@ export default agentPaneEntry({
         );
       },
     },
+    "slash-fork-side-always-listed": {
+      note: "Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read \"No matching commands\"); sending one says why.",
+      snapshot: chat([user("hello", 2)], { canFork: false, commands: [] }),
+      play: async (ctx) => {
+        await ctx.click({ selector: "[contenteditable='true']" });
+        for (const name of ["fork", "side"]) {
+          await ctx.type(`/${name}`);
+          await ctx.waitFor(() =>
+            Array.from(ctx.document.querySelectorAll(".acpmux-slash-name")).some(
+              (node) => node.textContent === `/${name}`,
+            ),
+          );
+          for (let index = 0; index <= name.length; index += 1) await ctx.press("Backspace");
+        }
+      },
+    },
     "slash-menu-cmux-descriptions": {
-      note: "Play: type /; import starts a new chat with the transcript as its first prompt, fork opens a new chat, and side reads as fork does (a side chat, no argument hint).",
+      note: "Play: type /; import starts a new chat with the transcript as its first prompt, and fork and side both fork into a side chat (one command, the same words, no argument hint).",
       snapshot: chat([...finished.slice(0, -1), summary(9, { status: "completed", seq: 12 })], { commands: [] }),
       play: async (ctx) => {
         await ctx.click({ selector: "[contenteditable='true']" });
@@ -3210,12 +3234,11 @@ export default agentPaneEntry({
           row(name)?.getAttribute("aria-description");
         if (said("import") !== "Start a new chat with this transcript as its first prompt")
           throw new Error("/import description does not explain the transcript's first prompt");
-        if (said("fork") !== "Fork this turn into a new chat tab")
-          throw new Error("/fork description does not describe its new chat");
-        // /side reads as /fork does (#43977): the same wording, and no dim argument hint between
-        // its name and its description.
-        if (said("side") !== "Fork this turn into a side chat")
-          throw new Error("/side description does not match /fork's wording");
+        // /fork is /side by another name (cmux#65863), and /side reads as /fork does (#43977): the
+        // same wording, and no dim argument hint between its name and its description.
+        for (const name of ["fork", "side"])
+          if (said(name) !== "Fork this turn into a side chat")
+            throw new Error(`/${name} does not say it forks into a side chat`);
         for (const name of ["fork", "side"])
           if (row(name)?.querySelector(".acpmux-slash-hint"))
             throw new Error(`/${name} shows an argument hint the other row does not`);

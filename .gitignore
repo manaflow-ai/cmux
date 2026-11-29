@@ -50,6 +50,9 @@ node_modules/
 tests/visual_output/
 tests/visual_report.html
 experiments/*/target/
+# every Cargo crate's build output, wherever the crate sits (14 crates had none: an unignored 624 MB
+# first-party-apps/cloud/server/target/ kept a lane wip-dirty 14 h, its checkpoint bundle too large to push)
+target/
 
 # Stale pre-rebrand Rust TUI build dir (renamed to cmux-tui/; old checkouts may
 # still have an untracked mux/target). mux/ itself is the mux brain host.

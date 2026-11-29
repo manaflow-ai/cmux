@@ -348,7 +348,7 @@
   transform-origin: var(--transform-origin);
 }
 /* An agent reports as many modes as it has: a list taller than this scrolls inside, as the + menu's
-   does (styles.css), and only its rows near view draw (menuWindow.tsx). --popup-scroll-cap is the
+   does (styles.css), and only its rows near view draw (menuWindow.ts). --popup-scroll-cap is the
    bound for popupHost.ts. Claude Code's and Codex's few modes never reach it. */
 .ui-popup.acpmux-access-menu {
   --popup-scroll-cap: 420px;
@@ -463,7 +463,6 @@
    step smaller (the tokens on the composer's root). + is a 16 px glyph in a 28 px button at Default,
    so the button keeps the row's inset. The provider mark is the model chip's first child. New Tab's +
    is outside a bar and drew 18 px before. */
-:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) .acpmux-picker-button > :is(.acpmux-icon, .agent-mark):first-child {
   width: var(--acpmux-composer-glyph);
   height: var(--acpmux-composer-glyph);
@@ -514,13 +513,23 @@
   font-size: var(--text-control);
   line-height: var(--text-control--line-height);
 }
-/* The trailing glyphs, Send (and Stop in its slot) and the mic, one size and one line weight in
-   both looks and on New Tab (newtab/screen.css restates the tokens). */
+/* The composer's action glyphs, + and the trailing Send (and Stop in its slot) and mic, one size and
+   one line weight in both looks and on New Tab (newtab/screen.css restates the tokens). #52622 drew +
+   at the shield's 18 px with the icons' 1.25 line, so it stood bigger and brighter than Stop and the mic
+   beside it (cmux#66236; the person: "it needs to be the same size and same color as the other icons").
+   test/composer-icon-parity.test.ts keeps every rule that sizes + on these tokens. */
+:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button > .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) :is(.acpmux-send, .acpmux-mic) > .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) .acpmux-send > .acpmux-send-layer > .acpmux-icon {
   width: var(--acpmux-composer-trail-glyph);
   height: var(--acpmux-composer-trail-glyph);
   stroke-width: var(--acpmux-composer-trail-stroke);
+}
+/* +'s glyph is its button's only child, so the chips' chevron rule (`.acpmux-picker-button
+   .acpmux-icon:last-child`, styles.css) held it muted and it never lit under the pointer as the mic's
+   does. It draws in its button's ink. */
+:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button > .acpmux-icon {
+  color: inherit;
 }
 /* Resume's ▶ is a plain line glyph beside the mic, never a filled disc (cmux#51039; the person,
    2026-11-22: "i dont like how jarring this button is here for resuming the session? we should make
@@ -1757,15 +1766,11 @@
   align-items: center;
   height: var(--acpmux-composer-control);
 }
-/* Claude Code's +: a bare glyph at rest, a step over the other icons (ask-bfa9b41590, Leo 2026-11-23: "our +
-   symbol is too small"), with no edge (Lucas 2026-11-23). Its hover chip's corner is the box's minus the inset
-   (--acpmux-plus-chip-radius), so the two stay concentric. The round look (codex) draws its own +. */
+/* Claude Code's +: a bare glyph at rest with no edge (Lucas 2026-11-23). Its hover chip's corner is the box's
+   minus the inset (--acpmux-plus-chip-radius), so the two stay concentric. The round look (codex) draws its own
+   +. Its glyph is the trailing glyphs' (the rule beside Send's and the mic's below, cmux#66236). */
 :is(.acpmux-composer:not([data-composer-look="codex"]), .nt-composer) .acpmux-composer-plus .acpmux-picker-button {
   border-radius: var(--acpmux-plus-chip-radius); /* radius-allow: concentric with the composer's corner */
-}
-:is(.acpmux-composer:not([data-composer-look="codex"]), .nt-composer) .acpmux-composer-plus .acpmux-picker-button .acpmux-icon {
-  width: var(--acpmux-shield-box);
-  height: var(--acpmux-shield-box);
 }
 .acpmux-composer-extension-tools,
 .acpmux-composer-extension-buttons {

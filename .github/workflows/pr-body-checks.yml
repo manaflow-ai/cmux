@@ -221,4 +221,4 @@ jobs:
           if grep -q -- '--only' scripts/ci/ci_steps.py; then
             only=(--only "capture design-spec perf-section cloud-backend")
           fi
-          python3 scripts/ci/ci_steps.py run --job advisory --label "$LABEL" "${only[@]}"
+          python3 scripts/ci/ci_steps.py run --job advisory --label "$LABEL" ${only[@]+"${only[@]}"}

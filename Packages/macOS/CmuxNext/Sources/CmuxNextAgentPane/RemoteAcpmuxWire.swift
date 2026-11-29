@@ -67,6 +67,10 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     public typealias ChatOwned = @Sendable () async -> Bool
     /// A one-shot Cloud repository request on the tab's owning daemon connection.
     public typealias CloudRepository = @Sendable (String, [String: any Sendable], Duration?) async throws -> Data
+    /// Runs one allowed call an agent in the chat made on its machine (``CloudCallerPolicy``,
+    /// cmux#66086) on the workspace and tab that show the chat here; answers its JSON result.
+    /// It throws an ``AgentSessionRemoteError`` the agent reads when the write fails.
+    public typealias HostCall = @Sendable (CloudCallerPolicy.Action) async throws -> [String: String]
     public typealias CloudRepositoryStart = @Sendable (UInt64, String, [String: any Sendable], Duration?) async throws -> Data
 
     /// `agent-session-start-owner-cloud-v1`: on a Cloud VM, `vm_kind: "owner"` starts any agent (the
@@ -132,6 +136,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private let host: String?
     private let chatNoted: ChatNoted?
     private let chatOwned: ChatOwned?
+    private let hostCall: HostCall?
     private let milestone: Milestone?
     /// The daemon's own store host (`registry:<id>`) when the tab's `host` names another (an
     /// `install:` tab of that machine): its links are noted under both, so a lookup by either finds them.
@@ -142,10 +147,12 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     public init(client: any AgentSessionRemoteClient, session: String, host: String? = nil, linksAlias: String? = nil,
                 trust: Trust? = nil, ownerCloud: OwnerCloud? = nil, cloudRepository: CloudRepository? = nil,
                 cloudRepositoryStart: CloudRepositoryStart? = nil, machineSignIn: Bool = true,
-                claudeSignedIn: (@Sendable () async -> Void)? = nil, chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil) {
+                claudeSignedIn: (@Sendable () async -> Void)? = nil, chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil,
+                hostCall: HostCall? = nil) {
         start = nil
         self.chatNoted = chatNoted
         self.chatOwned = chatOwned
+        self.hostCall = hostCall
         milestone = nil
         servesLogin = false
         self.machineSignIn = machineSignIn
@@ -168,10 +175,11 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                 cloudRepositoryStart: CloudRepositoryStart? = nil, servesLogin: Bool = false, servesSide: Bool = false,
                 machineSignIn: Bool = true, machineLogin: MachineLogin? = nil,
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, milestone: Milestone? = nil,
-                chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil) {
+                chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil, hostCall: HostCall? = nil) {
         self.start = start
         self.chatNoted = chatNoted
         self.chatOwned = chatOwned
+        self.hostCall = hostCall
         self.milestone = milestone
         self.servesLogin = servesLogin && machineSignIn
         self.machineSignIn = machineSignIn
@@ -791,6 +799,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             guard let presence = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   names(presence["sessionId"]) else { return }
             notify("_acpmux/presence", presence)
+        case .hostCall(let data):
+            hostCalled(data)
         case .closed(let reason):
             Self.logger.info("remote agent attachment ended reason=\(reason, privacy: .public)")
             // The page reconnects (a fresh wire and daemon connection) and replays from the
@@ -799,6 +809,48 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             // task-owner: ends the ended attachment's daemon connection; nothing waits on it
             Task { await client.close() }
             state.withLock { $0.onClose }?(1012, reason)
+        }
+    }
+
+    // MARK: Host calls
+
+    /// One call an agent in the chat made on its machine (cmux#66086): checked here against
+    /// ``CloudCallerPolicy`` (the machine is never trusted), run on the chat's own place through
+    /// ``hostCall``, and answered on the attachment. A read-only view, a machine that is not the
+    /// person's own and a wire with no executor refuse every call.
+    private func hostCalled(_ data: Data) {
+        guard let call = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let callID = (call["callId"] as? NSNumber)?.uint64Value,
+              let operation = call["operation"] as? String,
+              let client = state.withLock({ $0.client }) else { return }
+        let params = call["params"] as? [String: Any] ?? [:]
+        let verdict: CloudCallerPolicy.Verdict = isReadOnly ? .deny(code: Self.readOnly, message: "a read-only view of a chat takes no calls from it")
+            : CloudCallerPolicy().decide(operation: operation, params: params)
+        let hostCall = hostCall, chatOwned = chatOwned
+        // task-owner: one policy check, write and answer per call; its reply ends it
+        Task {
+            let answer: (result: Data?, code: String?, message: String?)
+            switch verdict {
+            case .deny(let code, let message):
+                answer = (nil, code, message)
+            case .allow(let action):
+                if let chatOwned, await !chatOwned() {
+                    answer = (nil, "cloud_policy.not_owner", "only a chat on the person's own Cloud machine may act on this Mac")
+                } else if let hostCall {
+                    do {
+                        let result = try await hostCall(action)
+                        answer = (Self.json(result), nil, nil)
+                    } catch let error as AgentSessionRemoteError {
+                        answer = (nil, error.code, error.message)
+                    } catch {
+                        answer = (nil, "cloud_policy.failed", String(describing: error))
+                    }
+                } else {
+                    answer = (nil, "cloud_policy.unavailable", "this cmux app takes no calls from chats on that machine")
+                }
+            }
+            Self.logger.info("cloud chat call operation=\(operation, privacy: .public) answered=\(answer.code ?? "ok", privacy: .public)")
+            try? await client.hostReply(callID: callID, result: answer.result, errorCode: answer.code, errorMessage: answer.message)
         }
     }
 

@@ -232,6 +232,8 @@ public actor AgentSessionAttachClient {
         var btw = false
         /// `agent-session-page-bytes-v1`.
         var pageBytes = false
+        /// `agent-session-host-call-v1` (cmux#66086).
+        var hostCall = false
     }
 
     /// A start that needs the app's person key in that machine's acpmux (cx-0w0jj): `instance`
@@ -417,7 +419,8 @@ public actor AgentSessionAttachClient {
         return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["accepted"] as? Bool == true
     }
 
-    /// `timings_ms`'s known phases as whole milliseconds (``machineTimings(_:)``'s names), `acpmux_started` as 0 or 1.
+    /// `timings_ms`'s known phases as whole milliseconds (``machineTimings(_:)``'s names), `acpmux_started` and
+    /// `session_new_warm` (the agent came warm from acpmux's pool; absent when the machine does not say) as 0 or 1.
     static func machinePhases(_ value: Any?) -> [String: Int]? {
         guard let timings = value as? [String: Any] else { return nil }
         var phases: [String: Int] = [:]
@@ -425,9 +428,10 @@ public actor AgentSessionAttachClient {
             if let ms = timings.first(where: { $0.key == name })?.value as? NSNumber { phases[name] = max(0, ms.intValue) }
         }
         if let started = timings.first(where: { $0.key == "acpmux_started" })?.value as? Bool { phases["acpmux_started"] = started ? 1 : 0 }
+        if let warm = timings.first(where: { $0.key == "session_new_warm" })?.value as? Bool { phases["session_new_warm"] = warm ? 1 : 0 }
         return phases.isEmpty ? nil : phases
     }
-    static let machinePhaseNames = ["keyed_gate", "acpmux_connect", "checks", "session_new", "settle", "bind", "total"]
+    static let machinePhaseNames = ["keyed_gate", "acpmux_connect", "checks", "session_new", "settle", "bind", "total", "agent_home"]
 
     /// The `cloud` category the Cloud probe's log stream reads (cmuxterm-hq cloud_chat_app_probe.py APP_LOG_PREDICATE).
     private static let startLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.start")
@@ -439,6 +443,7 @@ public actor AgentSessionAttachClient {
         var parts = machinePhaseNames.compactMap { name in (timings.first { $0.key == name }?.value as? NSNumber).map { "\(name) \($0.int64Value) ms" } }
         guard !parts.isEmpty else { return nil }
         if let started = timings.first(where: { $0.key == "acpmux_started" })?.value as? Bool { parts.append("acpmux_started \(started ? "yes" : "no")") }
+        if let warm = timings.first(where: { $0.key == "session_new_warm" })?.value as? Bool { parts.append("session_new_warm \(warm ? "yes" : "no")") }
         return parts.joined(separator: ", ")
     }
 
@@ -796,6 +801,20 @@ public actor AgentSessionAttachClient {
             throw AgentSessionAttachError(code: "agent_session.refused", message: "agent-session-side answered no session")
         }
         return data
+    }
+
+    /// `agent-session-host-reply` (`agent-session-host-call-v1`, cmux#66086): this app's answer to call `callID`,
+    /// its JSON `result`, or a refusal's code and message the agent reads.
+    public func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws {
+        _ = try await liveTransport()
+        guard served.hostCall else { return }
+        var params: [String: any Sendable] = ["call_id": callID]
+        if let errorCode {
+            params["error"] = ["code": errorCode, "message": errorMessage ?? errorCode] as [String: String]
+            _ = try await call("agent-session-host-reply", params)
+        } else {
+            _ = try await call("agent-session-host-reply", params, json: ["result": result ?? Data("{}".utf8)])
+        }
     }
 
     /// `agent-session-typing` (`agent-session-presence-v1`): the person starts or stops typing in
@@ -1181,13 +1200,16 @@ public actor AgentSessionAttachClient {
                             steer: identity.supports(DaemonCapability.agentSessionSteer.rawValue),
                             queueDecision: identity.supports(DaemonCapability.agentSessionQueueDecision.rawValue),
                             btw: identity.supports(DaemonCapability.agentSessionBtw.rawValue),
-                            pageBytes: identity.supports(DaemonCapability.agentSessionPageBytes.rawValue))
+                            pageBytes: identity.supports(DaemonCapability.agentSessionPageBytes.rawValue),
+                            hostCall: mode == .attach && identity.supports(DaemonCapability.agentSessionHostCall.rawValue))
             _ = try await DaemonConnection.perform(
                 // `agent-session-presence-v1` echoed: the daemon then streams presence (an app
                 // from before it would end its attachment on an event it does not know).
                 // A teammate's team machine names the member by its signed id and shows this name.
                 SetClientInfoRequest(name: mode.clientInfoName, kind: mode.clientInfoKind,
-                                     capabilities: served.presence ? [DaemonCapability.agentSessionPresence.rawValue] : [],
+                                     capabilities: (served.presence ? [DaemonCapability.agentSessionPresence.rawValue] : [])
+                                        // The daemon then sends an agent's calls on this chat to this app (cmux#66086).
+                                        + (served.hostCall ? [DaemonCapability.agentSessionHostCall.rawValue] : []),
                                      personName: identity.supports(DaemonCapability.agentSessionMember.rawValue) ? personName : nil),
                 on: transport, timeout: requestTimeout)
         } catch {

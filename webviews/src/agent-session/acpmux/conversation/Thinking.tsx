@@ -7,12 +7,9 @@
 // status and no Cancel (Leo, 2026-11-01), so the line keeps one place and one look from send to
 // the first output (cx-ncc.58). Only the status is the live region. While the chat waits on the person (an
 // ask above the composer, waitingOn.ts), the line says that instead, with no time, under the same sweep (Leo, 2026-11-22: all in the thinking spot glimmers):
-// never "Thinking" while the agent is blocked on them. It reads as Claude desktop's "Needs your input"
-// pill: the attention dot and the words on a tinted pill. Once answered, the dot shrinks into the
-// Thinking line that takes its place (Leo, 2026-11-05: "there's a little animation that plays. It,
-// like, shrinks the thing, the circle into the Thinking... portion afterwards which is cute"), and
-// when an ask opens under a line already drawn, the dot grows in the same way (Leo, 2026-11-08: "I
-// mostly just meant the yellow circle thing. I thought that was cute").
+// never "Thinking" while the agent is blocked on them. The words alone, in the line's own tone, as
+// every other status there: no coloured dot and no tinted pill, as the question card's own header
+// (question/QuestionCard.tsx) draws "Needs your input".
 import {
   type RefObject,
   useContext,
@@ -36,6 +33,7 @@ import { RunningTime } from "./RunningTime";
 import { BackgroundHint } from "./BackgroundHint";
 import { useSubsessionInfo } from "../subagents/subsessions";
 import { LiveShimmer } from "./LiveShimmer";
+import { WaitingWords } from "./WaitingWords";
 import { ThinkingGlyph } from "./ThinkingGlyph";
 import { JumpDots } from "./JumpDots";
 import { useThinkingLook } from "./thinkingLook";
@@ -44,7 +42,7 @@ import { slotVariant, useSlotVariant } from "../../../slots/registry";
 import { thinkingIndicatorSlot, type ThinkingIndicatorProps } from "../../../slots/thinkingIndicator";
 import { DefaultThinkingIndicator } from "../../../slots/thinkingIndicator/DefaultThinkingIndicator";
 import { formatDuration, spanDuration } from "./turns";
-import { WAITING_LABEL, type WaitingOn, WaitingOnContext } from "./waitingOn";
+import { WaitingOnContext } from "./waitingOn";
 import { usePageNow as useTicking } from "../../../ui/pageClock";
 import { WorkingCountsContext, workingParts } from "./workingForModel";
 import { motionAllowed } from "../subagents/trayMotionModel";
@@ -529,48 +527,6 @@ function arriveMs(node: Element): number {
 /// wait never reads as that long a think or call. All shimmer. While text streams (`quietKey` moves) the
 /// line stays where it is and reads "Writing": it never leaves and comes back mid-turn (Leo,
 /// 2026-11-04: "it appears and disappears????").
-/// The longest the dot's grow or shrink lasts, should it never end (motion off draws no animation).
-const SETTLE_MS = 400;
-
-/// True from the render the chat stops waiting on the person until the dot's shrink ends (`done`)
-/// or SETTLE_MS passes: the line draws the shrinking dot before its words for that long.
-function useAnswered(waiting: WaitingOn | undefined): [boolean, () => void] {
-  const [answered, setAnswered] = useState(false);
-  const was = useRef(waiting);
-  useLayoutEffect(() => {
-    const before = was.current;
-    was.current = waiting;
-    if (waiting || !before) {
-      setAnswered(false);
-      return;
-    }
-    setAnswered(true);
-    const timer = setTimeout(() => setAnswered(false), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [waiting]);
-  return [answered, () => setAnswered(false)];
-}
-
-/// True from the render the chat starts waiting on the person, under a line already drawn, until the
-/// dot's grow ends (`done`) or SETTLE_MS passes. A line that mounts waiting (a chat opened mid-ask)
-/// draws the dot still: only an ask that opens while the person watches grows in.
-function useAsked(waiting: WaitingOn | undefined): [boolean, () => void] {
-  const [asked, setAsked] = useState(false);
-  const was = useRef(waiting);
-  useLayoutEffect(() => {
-    const before = was.current;
-    was.current = waiting;
-    if (!waiting || before) {
-      setAsked(false);
-      return;
-    }
-    setAsked(true);
-    const timer = setTimeout(() => setAsked(false), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [waiting]);
-  return [asked, () => setAsked(false)];
-}
-
 /// The words inside the live line's `<output>`. The thinking indicator is a theme slot
 /// (schemas/theme/slots.json `chat.thinkingIndicator`); a named step is the line's own. While the slot
 /// draws cmux's default variant, both are ONE `LiveShimmer` here, so the shimmer band is one element
@@ -619,6 +575,7 @@ function ThinkingLine({
   waitAt,
   turnTotal = false,
   untimed = false,
+  headed = false,
   verbKey,
   quietKey,
   quietAt,
@@ -677,6 +634,8 @@ function ThinkingLine({
   /// finished step's own time when it has one, so no wait reads as that long a think or call.
   turnTotal?: boolean;
   untimed?: boolean;
+  /// Under a running turn's "Working for" header (turns.ts): the header says what the chat waits on.
+  headed?: boolean;
   /// The turn's prompt id, used to keep one playful verb for the whole turn when Rotate is on.
   verbKey?: string;
   quietKey?: string;
@@ -703,8 +662,6 @@ function ThinkingLine({
   const thinkingGlyph = useThinkingLook().glyph;
   const waiting = useContext(WaitingOnContext);
   const { jumpButton } = useThinkingLook();
-  const [answered, settled] = useAnswered(waiting);
-  const [asked, grown] = useAsked(waiting);
   const startLook = starting && !waiting ? experimentArm(agentStartLook) : "thinking";
   // A reply that paused only a moment is still being written; one silent for longer is the agent
   // thinking before its next step, which reads "Thinking" (Leo, 2026-11-03).
@@ -913,8 +870,6 @@ function ThinkingLine({
   const moved = useLineMoved(lineRef, [
     below,
     waiting,
-    asked,
-    answered,
     decorative,
     compacting,
     label,
@@ -931,8 +886,12 @@ function ThinkingLine({
   ]);
   useRollOutWidth(lineRef, roll.turns, moved);
   useCountGlide(lineRef, roll.turns, moved);
-  // The question card already asks for an answer above the composer.
-  if (waiting === "question") return null;
+  // The question card already asks for an answer above the composer. Under a running turn's "Working
+  // for" header (`headed`, turns.ts), that header already says what the chat waits on ("Waiting for
+  // you: allow this?", WorkingFor.tsx), so the live line does not say it a second time (Lucas,
+  // 2026-11-28). With no header over it (another clock arm, a background turn, a prompt with no turn
+  // yet) the line keeps the words: nothing else says them.
+  if (waiting === "question" || (waiting && headed)) return null;
   // A model the harness cannot reach: said calmly in the line's own box, so nothing moves when it
   // starts or ends (Leo, 2026-11-03). What the chat waits on the person for still comes first.
   if (retry && !waiting && retrying) {
@@ -999,26 +958,12 @@ function ThinkingLine({
       data-text-roll={waiting || roll.turns === 0 ? undefined : roll.turns % 2 ? "odd" : "even"}
     >
       {waiting ? (
-        <output className={`cv-thinking ${SHIMMER_CLASS} cv-waiting`} data-waiting={waiting}>
-          <span
-            className={`cv-needs-input-glyph${asked ? " is-asked" : ""}`}
-            aria-hidden="true"
-            onAnimationEnd={asked ? grown : undefined}
-          />
-          <span className="cv-waiting__pill">
-            <span className="cv-shimmer__row">
-              <LiveShimmer label={t(WAITING_LABEL[waiting])} />
-            </span>
-          </span>
-        </output>
+        <WaitingWords waiting={waiting} />
       ) : (
         <span className="cv-shimmer__row">
           {/* A look's thinking dots before the words (thinkingLook.ts `glyph`, unset by default). */}
           {thinkingGlyph && <ThinkingGlyph className="cv-thinking-glyph" doc={thinkingGlyph} trigger={glyphTrigger} />}
-          {activityDots && jumpButton === "dots" && !done && !answered && <JumpDots inline />}
-          {answered && (
-            <span className="cv-needs-input-glyph is-answered" aria-hidden="true" onAnimationEnd={settled} />
-          )}
+          {activityDots && jumpButton === "dots" && !done && <JumpDots inline />}
           {/* The words before, rolling out above: drawn from attributes, so no reader, Find or copy
               meets them twice (conversation.css `cv-roll-out`); keyed by the change, so each rolls. */}
           {roll.out && (

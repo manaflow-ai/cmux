@@ -26,7 +26,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: cmux-next-sidebar-bench-${{ github.event.pull_request.number || github.ref }}
+  group: cmux-next-sidebar-bench-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -81,7 +81,7 @@ jobs:
             if [[ -f "$tests/$suite.swift" ]]; then suites+=("$suite"); else echo "$suite is not on $REF: skipped"; fi
           done
           if [[ ${#suites[@]} -eq 0 ]]; then echo "no sidebar bench on $REF"; exit 0; fi
-          filter="$(IFS=,; echo "${suites[*]}")"
+          filter="$(IFS=,; echo "${suites[*]-}")"
           status=0
           "$client" run --class light --script scripts/ci/package-test-lane.sh --ref "$REF" \
             --arg=suite --arg=Packages/macOS/CmuxNext --arg="$filter" --no-supersede \

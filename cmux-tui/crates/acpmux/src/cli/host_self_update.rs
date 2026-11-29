@@ -33,7 +33,8 @@
 //! After acpmux's step, the cmux-tui beside it (the one the `chief` harness
 //! runs) is brought to the same R2 tree (`host_self_update_tui.rs`).
 
-use super::super::host_auto_update::NO_AUTO_UPDATE;
+use super::super::SYSTEMD_LINGERING;
+use super::super::host_auto_update::{NO_AUTO_UPDATE, install_script, take_auto_update_off};
 use super::super::host_lock::Lease;
 use super::super::{REMOTE_HOME, Remote, RemoteOut};
 use super::{
@@ -60,6 +61,12 @@ use rd::{RdOutcome, RdPaths};
 
 #[path = "host_self_update_tui.rs"]
 pub(super) mod tui;
+
+#[path = "host_self_update_ring.rs"]
+pub(crate) mod ring_tick;
+
+#[path = "host_self_update_bundle.rs"]
+pub(crate) mod bundle_tick;
 
 #[path = "host_update_watch.rs"]
 pub(super) mod watch;
@@ -447,6 +454,8 @@ impl Paths {
 }
 
 /// What [`prepare`] found, before anything on the host changed.
+// One value per update pass, moved once: its size costs nothing worth a box.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Prepared {
     /// Automatic updates are off ([`Paths::off`]).
     Off,
@@ -1149,6 +1158,47 @@ pub(crate) async fn self_update(
             eprintln!("acpmux: fast-patch refused: {why}");
         }
     };
+    // The signed config ring first: flags move even when the build does not (RFD 0224 hot
+    // patches). Fetching it never fails the update; only its signed hold flag holds it.
+    let ring_now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let ring_keys = cmux_signed_envelope::config_ring::trusted_keys();
+    let ring = ring_tick::tick(&paths.home, &R2_FETCH, &ring_keys, channel, ring_now).await;
+    if !json_out && let Some(line) = ring.line(channel) {
+        eprintln!("acpmux: {line}");
+    }
+    // The ring's kill switch holds the timer's run; a run asked for by hand still updates.
+    if !now && let Some(why) = ring_tick::hold(&paths.home, channel, ring_now) {
+        refuse(run, &why);
+        return skipped(channel, "held", &why, None, json_out);
+    }
+    // The channel's signed patch bundle for this build, kept only while the daemon answers
+    // (RFD 0224 phase 5); held by the same kill switch. It never fails the update; `--json`
+    // carries it as `patchBundle`.
+    let base = installed_build(&paths.installed);
+    let bundle_state = bundle_tick::state(&paths.home, paths.target);
+    let installed = paths.installed.clone();
+    let bundle = bundle_tick::tick(
+        &paths.home,
+        &R2_FETCH,
+        &ring_keys,
+        channel,
+        paths.target,
+        base.as_deref().and_then(build_commit),
+        ring_now,
+        &mut || {
+            bundle_tick::daemon_probe(
+                &installed,
+                &bundle_state,
+                cmux_signed_envelope::patch_bundle::HEALTH_BOUND,
+            )
+        },
+    )
+    .await;
+    if !json_out && let Some(line) = bundle.line() {
+        eprintln!("acpmux: {line}");
+    }
     let controller =
         Controller::configured().map(|url| Controller { url, fetch: &CONTROLLER_FETCH });
     let prepared = match prepare(&paths, &R2_FETCH, controller.as_ref(), channel).await {
@@ -1201,11 +1251,17 @@ pub(crate) async fn self_update(
         refuse(run, &why);
         bail!("fast-patch refused: {why}");
     }
-    let up = apply(&LocalRemote, &plan, paths.target, now || plan.revoked_installed.is_some());
+    let mut up = apply(&LocalRemote, &plan, paths.target, now || plan.revoked_installed.is_some());
     crate::update_inventory::record_in(
         &paths.home,
         inventory_run(channel, &plan, &up, &paths.installed),
     );
+    // An update that restarted the daemon installed the timer with the
+    // restart (`linux_restart`); one that did not (`current`, `busy`) checks
+    // for it here, still under the plan's lease.
+    if !up.outcome.failed() && up.outcome != Outcome::Updated {
+        up.auto_update_off = ensure_timer(&plan.lease.fence(&LocalRemote));
+    }
     let tui = refresh_tui(&paths, &R2_FETCH, &plan, &up).await;
     let name = crate::hand::pair::hostname();
     let fast_patch_line = run.map(|run| {
@@ -1231,12 +1287,19 @@ pub(crate) async fn self_update(
             "updated": [up.to_json(&name, LocalRemote.host())],
             "cmuxRd": plan.rd.json(),
             "cmuxTui": tui.json(),
+            "configRing": ring.json(channel),
+            "patchBundle": bundle.json(),
         }));
     } else {
         if up.outcome.failed() {
             eprintln!("{name} (local): {}", up.line());
         } else {
             println!("{name} (local): {}", up.line());
+        }
+        if up.outcome != Outcome::Updated
+            && let Some(why) = &up.auto_update_off
+        {
+            eprintln!("{name} (local): auto-update off: {why}");
         }
         print_rd(&plan.rd, false);
         if let Some(line) = tui.line() {
@@ -1281,6 +1344,31 @@ pub(super) fn inventory_run(
         "prevBuild": installed_build(&prev_of(installed)),
         "revokedInstalled": plan.revoked_installed,
     })
+}
+
+/// Installs `acpmux-update.timer` ([`install_script`]) on this host when it
+/// is not running and the daemon runs under `acpmux.service` in a user
+/// manager that lingers: what an update's restart does (`linux_restart`), for
+/// a host whose binary is already the channel's. fs-agent-lane-44 to 47
+/// (2026-11-27) got acpmux and `acpmux.service` from their image, never from
+/// an acpmux restart, so they had no timer; every `host self-update` found
+/// the binary current and installed nothing, and the hosts never followed
+/// the channel by themselves. A running timer costs one `is-active`. Why the
+/// host is left without it, when it is (a unit acpmux did not write, a
+/// failed write); nothing for the opt-out ([`NO_AUTO_UPDATE`]).
+pub(super) fn ensure_timer(remote: &dyn Remote) -> Option<String> {
+    match remote.exec(&timer_script(), None) {
+        Ok(out) => take_auto_update_off(&out.stdout).1,
+        Err(e) => Some(format!("checking acpmux-update.timer failed: {e:#}")),
+    }
+}
+
+/// [`ensure_timer`]'s script.
+fn timer_script() -> String {
+    format!(
+        "if systemctl --user is-active --quiet acpmux-update.timer; then :\nelif systemctl --user show-environment >/dev/null 2>&1 && systemctl --user is-active --quiet acpmux.service && {SYSTEMD_LINGERING}; then\n{}fi\n",
+        install_script()
+    )
 }
 
 /// cmux-rd's line, when there is one to print (`--json` carries it as `cmuxRd`).

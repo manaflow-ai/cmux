@@ -6854,6 +6854,36 @@ first console ack or client read the store records. The window is the retained
 ledger (`window.since_ms`, the oldest agent notice in it), so a restart keeps
 the numbers and the cost stays constant.
 
+Each row also carries `delivery`: `null` until the app reports what it did
+with that notification's desktop banner (see `record-notification-delivery`),
+then `object{desktop:"shown"|"suppressed", reason:string|null, at_ms:uint64}`.
+It is memory only, for notifications posted this daemon run.
+
+### record-notification-delivery
+
+| Field | Value |
+| --- | --- |
+| name | `record-notification-delivery` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `notification-ack-v1` |
+
+The app's report of what it did with a notification's desktop banner, so a
+poster can later read whether its notice was shown. Memory only; the record
+goes with the notification when the ledger evicts or clears it. Not on the
+agent or remote allowlists, so an agent cannot write its own receipt.
+
+Params: `notification` (uint64, required: the event number from `notify`);
+`desktop` (`"shown"` or `"suppressed"`, required); `reason` (optional, one of
+`viewed`, `typing`, `muted`, `quiet-hours`, `desktop-never`, `app-active`,
+`poster-no-banner`, `permission-denied`, `incognito`, `digest`). An unknown
+`desktop` or `reason`, or a notification not posted this run, is an error.
+
+Result:
+
+```text
+object{id:string, notification:uint64, desktop:"shown"|"suppressed", reason:string|null}
+```
+
 ### set-tab-pinned
 
 | Field | Value |
@@ -11142,6 +11172,38 @@ other param (a session, a model, `inline`, `_meta`) is `agent_session.bad_reques
 The side question approves reads on this machine, so only the chat's owner asks
 one: an observation attachment gets `agent_session.read_only`, and a teammate's
 or link guest's attachment, or the Cloud mobile carrier's, `agent_session.not_trusted`.
+
+### agent-session-host-call
+
+`agent-session-host-call-v1` (advertised with `agent-session-attach-v1`,
+cmux#66086): an agent in a chat whose acpmux runs on this machine asks the app
+that shows the chat for one v2 operation on the chat's own place there (a Cloud
+chat renaming the Mac workspace that shows it). This daemon only carries the
+call; the app decides with its own allowlist (`CloudCallerPolicy`) and refuses
+everything else.
+
+- `{id, cmd:"agent-session-host-call", agent_session, operation, params}` from a
+  process on this machine (a local unix connection; a remote link, a WebSocket
+  or a teammate's proxied link is `agent_session.not_trusted`) goes, as the
+  stream event `agent-session-host-call {surface, call:{callId, operation,
+  params}}`, to the owner's live, writable attachment of that session whose
+  connection echoed `agent-session-host-call-v1` in `set-client-info`. It answers
+  `{result}` once the app replied, or `{refused:{code, message}}`: the app's
+  refusal as worded, `host_call.no_app` when no such attachment exists, or
+  `host_call.timeout` after 15 seconds. `operation` is lowercase words, `.` and
+  `_` (at most 64 bytes) and `params` an object of at most 16 KiB, else
+  `agent_session.bad_request`; at most 64 calls wait at once (`agent_session.limit`).
+- `{id, cmd:"agent-session-host-reply", surface, call_id, result | error:{code,
+  message}}` is the app's answer, accepted only from the connection and tab the
+  call went to and only once (else `agent_session.not_attached`). The Native
+  owner carrier admits it; the call verb is never remote.
+
+The cmux CLI and MCP server on a machine no app owns carry the chat's own-place
+calls this way (`cmux-tui` `cli/cloud_host_call.rs`): an agent session
+(`CMUX_AGENT_SESSION`) with no terminal here, calling `workspace.rename`,
+`tab.rename`, `notification.create`, `workspace_status.*`,
+`workspace_progress.*`, `workspace_log.append`, `workspace.get` or `tab.get` with
+no id. With `host_call.no_app` the call runs on this machine as before.
 
 ### agent-session-context
 

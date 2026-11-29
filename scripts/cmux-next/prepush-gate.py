@@ -182,8 +182,9 @@ changes a "committed" generator's generator, inputs or outputs (generated-files.
 --check) and the checkout is the pushed head with no uncommitted edits, the generator's --check runs there; a stale
 one is run for real (the fix lands in the checkout) and the push is refused until the rewritten files are committed.
 
-Not here (they stay on CI and the fleet): the other generators (cargo, node and gofmt ones), god files,
-the app size cap, script tests, Swift and Rust builds and tests.
+Not here (they stay on CI and the fleet): the other generators (cargo, node and gofmt ones), god types and Rust
+function counts, the app size cap, script tests, Swift and Rust builds and tests. A file the push grows past its
+god-file line budget is only named, never refused (god_file_warning).
 
   scripts/cmux-next/prepush-gate.py                  # what HEAD adds over the integration branch it left
   scripts/cmux-next/prepush-gate.py --base A --head B  # exactly what B adds over A
@@ -3752,13 +3753,20 @@ def deferred_ci_layers(pushed_lines: list[str]) -> frozenset[str]:
 # backup/cmux-tp-mutedtokens.noindex, over arch-ratchet rows). The layers about what GitHub runs for any pushed branch
 # with the repo's secrets (its workflows: they parse, each job is bounded, a reusable call stays within its caller's
 # permissions) still judge them. Checkpoint `-wip` refs are not backups: the fleet opens draft PRs from them.
+# The WIP net's backup of a checkout the gate refused is one (lane/backup/<branch>-<host>-wip, leo-workspace
+# tools/wip_checkpoint.py backup_push): under lane/ because a lane VM's broker takes no other name, ending in -wip
+# because no first-push draft is opened for such a ref (lane_gh_auto_draft.side_ref), and never the head of a PR.
+# lane/cold-activation-865-next, 2026-11-28: the arch ratchet (CmuxNextApp +13 lines) refused every
+# checkpoint of lane/cold-activation-865-next-wip from 02:00Z to 14:17Z, so 3 commits were only on that VM's disk 12 h.
 BACKUP_PUSH_PREFIX = "refs/heads/backup/"
+WIP_BACKUP_PREFIX, WIP_BACKUP_SUFFIX = "refs/heads/lane/backup/", "-wip"
 BACKUP_PUSH_LAYERS = frozenset({"workflows", "job-bounds", "reusable-perms"})
 
 
 def backup_only_push(pushed_lines: list[str]) -> bool:
-    """True when every pushed ref with commits is under refs/heads/backup/ (BACKUP_PUSH_PREFIX); a line the gate
-    cannot read, a push with no commits, or any other ref beside them is False (every layer runs)."""
+    """True when every pushed ref with commits is under refs/heads/backup/ (BACKUP_PUSH_PREFIX) or is a WIP-net backup
+    (refs/heads/lane/backup/<name>-wip); a line the gate cannot read, a push with no commits, or any other ref beside
+    them is False (every layer runs)."""
     refs = []
     for line in pushed_lines:
         parts = line.split()
@@ -3769,7 +3777,9 @@ def backup_only_push(pushed_lines: list[str]) -> bool:
         if set(parts[1]) == {"0"}:
             continue  # a delete sends no commits
         refs.append(parts[2])
-    return bool(refs) and all(ref.startswith(BACKUP_PUSH_PREFIX) and len(ref) > len(BACKUP_PUSH_PREFIX)
+    return bool(refs) and all((ref.startswith(BACKUP_PUSH_PREFIX) and len(ref) > len(BACKUP_PUSH_PREFIX))
+                              or (ref.startswith(WIP_BACKUP_PREFIX) and ref.endswith(WIP_BACKUP_SUFFIX)
+                                  and len(ref) > len(WIP_BACKUP_PREFIX) + len(WIP_BACKUP_SUFFIX))
                               for ref in refs)
 
 
@@ -4310,6 +4320,103 @@ def perf_cron_tests(repo: Path, ranges: list) -> None:
                 "-p 'test_perf_cron*.py'.")
 
 
+# God files at push time (warns, never refuses). CI's god-file steps (check-no-godfiles.sh, warn-only since Lawrence
+# 2026-10-10) run only in the full-ci `cmux-next checks` job, so a file a push grew past its budget showed up there,
+# after the PR's tests, and the move commit paid a second CI round. 2026-11-28, Aziz's sidebar PRs (cmux#64304,
+# cmux#64305): SidebarListView+Layout.swift (750), SidebarListView.swift (547) and GroupHeaderRowView.swift (830 to
+# 855) were flagged at 18:49, moved at 19:27 and CI ran again until 20:02 and 20:26: about 1 h 20 min per PR that
+# this line, printed at the push, saves (Leo 2026-11-29: "i felt like aziz was taking too long in his own
+# verification loops"). The hook never runs code the push controls, so this counts lines from git objects itself
+# rather than run the pushed check-no-godfiles.sh: each changed file's line count (wc -l) against its file budget
+# (the script's limits: Swift 400, Swift tests 600, Rust 1000, Rust tests 1500) or its godfile-baseline.tsv row at
+# the base. A file over that allowance that the push grew (or added) is named; one it left alone or shrank is not.
+# Swift god types and Rust function counts stay CI's (they span files or need a parser).
+GOD_FILE_PATH = re.compile(r"^(?:Packages/macOS/CmuxNext/(?:Sources|Tests)/.+\.swift|cmux-tui/.+\.rs)$")
+GOD_FILE_BASELINE = "scripts/cmux-next/godfile-baseline.tsv"
+GOD_FILE_SLACK_PCT = 20  # CI's GODFILES_WARN_SLACK: past budget + 20% CI's step reports a failure (shown as a warning)
+GOD_FILE_SHOWN = 8
+
+
+def god_file_budget(path: str) -> int:
+    """check-no-godfiles.sh's line limit for PATH (a GOD_FILE_PATH match)."""
+    if path.endswith(".swift"):
+        return 600 if "/Tests/" in path else 400
+    if re.search(r"/(tests|benches|examples)/", path) or re.search(r"(^|/|_)tests\.rs$", path):
+        return 1500
+    return 1000
+
+
+def _blob_lines(repo: Path, rev: str, paths: list[str]) -> dict[str, int | None]:
+    """wc -l of each REV:PATH (None: no such blob), from one `git cat-file --batch` stream."""
+    if not paths:
+        return {}
+    proc = subprocess.run(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
+                          input="".join(f"{rev}:{p}\n" for p in paths).encode(), capture_output=True, timeout=60)
+    out, at, found = proc.stdout, 0, {}
+    for path in paths:
+        end = out.index(b"\n", at)
+        header = out[at:end].split()
+        at = end + 1
+        if len(header) != 3 or header[1] != b"blob":
+            found[path] = None
+            continue
+        size = int(header[2])
+        found[path] = out[at:at + size].count(b"\n")
+        at += size + 1
+    return found
+
+
+def god_file_rows(repo: Path, base: str, head: str, paths: list[str]) -> list[str]:
+    """One line per PATH that HEAD has over its allowance and longer than BASE has it (or new)."""
+    paths = sorted(p for p in paths if GOD_FILE_PATH.match(p))
+    if not paths:
+        return []
+    allowed: dict[str, int] = {}
+    raw = git(repo, "cat-file", "-p", f"{base}:{GOD_FILE_BASELINE}", check=False).decode(errors="replace")
+    for row in raw.splitlines():
+        cells = row.split("\t")
+        if len(cells) >= 3 and cells[0] == "rust-file" and cells[2].isdigit():
+            allowed[cells[1]] = int(cells[2])
+    before, after = _blob_lines(repo, base, paths), _blob_lines(repo, head, paths)
+    rows = []
+    for path in paths:
+        now, was = after.get(path), before.get(path)
+        budget = god_file_budget(path)
+        allowance = max(budget, allowed.get(path, 0))
+        if now is None or now <= allowance or (was is not None and now <= was):
+            continue
+        ceiling = allowance + budget * GOD_FILE_SLACK_PCT // 100
+        grew = "new" if was is None else f"{was} -> {now}"
+        tier = "past CI's hard ceiling" if now > ceiling else "ratchet debt on CI"
+        rows.append(f"{path}: {now} lines ({grew}; allowance {allowance}, {tier} {ceiling})")
+    return rows
+
+
+def god_file_warning(repo: Path, ranges: list) -> list[str]:
+    """Name the files each pushed head grew past check-no-godfiles.sh's line budget; never refuses. Returns the rows."""
+    rows: list[str] = []
+    for own in ranges:
+        try:
+            changed = [{p for p in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", b, a)
+                        .decode().split("\0") if p} for b, a in [(own.base, own.head), *own.before]]
+            found = god_file_rows(repo, own.base, own.head, sorted(set.intersection(*changed)))
+        except (Exception, SystemExit) as error:  # SystemExit: git() exits on a failed git call
+            log(f"prepush-gate: WARNING: god-file line check skipped for {own.head[:12]} ({type(error).__name__}: {error}).")
+            continue
+        if not found:
+            continue
+        rows += found
+        log(f"prepush-gate: WARNING (never refuses): {own.head[:12]} grows {len(found)} file(s) past the god-file line "
+            "budget; the full-ci `cmux-next checks` job flags them (check-no-godfiles.sh), and moving code out after "
+            "that costs another CI round. Split now, before the PR's tests run:")
+        for row in found[:GOD_FILE_SHOWN]:
+            log(f"  {row}")
+        if len(found) > GOD_FILE_SHOWN:
+            log(f"  ... and {len(found) - GOD_FILE_SHOWN} more")
+        log("  Check a change by hand: bash scripts/cmux-next/check-no-godfiles.sh --base origin/feat-cmux-next --file PATH")
+    return rows
+
+
 # guardrails.py loads count-swift-code-lines.py (CI's lexer) from the installed copy: an old one counts
 # source lines unlike CI's check-app-size.sh. push_range.py decides which commits are the push's own, for the
 # gate, guardrails.py and arch-ratchet.py alike. The arch_rules/*.py modules are compared as a folder
@@ -4815,7 +4922,8 @@ def _main(argv: list[str] | None = None) -> int:
     backup_push = args.pre_push and only is None and backup_only_push(pushed_lines)
     if backup_push:
         only = set(BACKUP_PUSH_LAYERS)
-        log("prepush-gate: every pushed ref is under backup/ (saved work, no pull request): the code-quality layers "
+        log("prepush-gate: every pushed ref is under backup/ or lane/backup/...-wip (saved work, no pull request): "
+            "the code-quality layers "
             "and the arch ratchet are skipped; the workflow checks (" + ", ".join(sorted(BACKUP_PUSH_LAYERS))
             + ") still run.")
     for own in ranges:
@@ -4852,6 +4960,10 @@ def _main(argv: list[str] | None = None) -> int:
         perf_cron_tests(repo, ranges)  # names the perf cron tests a push changes; never refuses
         if args.timings:
             log(f"  {time.monotonic() - t0:5.2f}s  perf cron (named, not run)")
+        t0 = time.monotonic()
+        god_file_warning(repo, ranges)  # names the files a push grows past the god-file budget; never refuses
+        if args.timings:
+            log(f"  {time.monotonic() - t0:5.2f}s  god-file lines (warned, never refused)")
         t0 = time.monotonic()
         guarded = compile_trailer(repo, compile_ranges(repo, pushed_lines, push_range, args.remote), trusted_scripts) or guarded
         if args.timings:

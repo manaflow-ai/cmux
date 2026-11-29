@@ -255,3 +255,22 @@ fn the_installed_host_unit_is_the_repositorys() {
     assert!(HOST_UNIT_TEXT.contains("ExecStart=%h/.local/bin/cmux-rd linux-host run"));
     assert!(HOST_UNIT_TEXT.contains("RestartPreventExitStatus=78"));
 }
+
+#[test]
+fn a_host_on_the_cloud_agent_display_takes_its_cookie() {
+    let home = std::env::temp_dir().join(format!("cmux-rd-agent-xauth-{}", std::process::id()));
+    let dir = home.join(".cache/cmux-display");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cookie = dir.join("Xauthority-99");
+    std::fs::write(&cookie, b"cookie").unwrap();
+    assert_eq!(agent_display_xauthority(Some(":99"), None, &home), Some(cookie.clone()));
+    assert_eq!(agent_display_xauthority(Some(":99"), Some(""), &home), Some(cookie.clone()));
+    // The session's or --xauthority's cookie wins.
+    assert_eq!(agent_display_xauthority(Some(":99"), Some("/run/x"), &home), None);
+    // Another display, a remote one, or none: no cookie.
+    assert_eq!(agent_display_xauthority(Some(":100"), None, &home), None);
+    assert_eq!(agent_display_xauthority(Some("remote:99"), None, &home), None);
+    assert_eq!(agent_display_xauthority(None, None, &home), None);
+    std::fs::remove_file(&cookie).unwrap();
+    std::fs::remove_dir_all(&home).unwrap();
+}
