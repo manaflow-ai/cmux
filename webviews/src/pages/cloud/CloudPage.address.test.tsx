@@ -41,6 +41,8 @@ const settle = async () => {
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope: globals });
+});
+
 const addressOf = () =>
   [...document.querySelectorAll(".cloud-fields dt")]
     .find((dt) => dt.textContent === strings.t("field.address"))
