@@ -27,7 +27,7 @@ extension DaemonCreatedObject {
 
 extension SurfaceCreated {
     var createdObjects: [DaemonCreatedObject] {
-        .made(by: "surface", CreatedReply(surface: surface.description, terminalId: terminalID?.rawValue))
+        DaemonCreatedObject.made(by: "surface", CreatedReply(surface: surface.description, terminalId: terminalID?.rawValue))
     }
 }
 
@@ -53,7 +53,7 @@ extension NewColumnRequest: DaemonCreatingRequest {
 
 extension NewScreenWithSpecRequest: DaemonCreatingRequest {
     public func createdObjects(in response: Response) -> [DaemonCreatedObject] {
-        .made(by: "screen-with-spec", CreatedReply(
+        DaemonCreatedObject.made(by: "screen-with-spec", CreatedReply(
             surface: response.surface.description, terminalId: response.terminalID?.rawValue,
             screen: response.screen?.description))
     }
@@ -66,7 +66,7 @@ extension CreateTerminalRequest: DaemonCreatingRequest {
     /// say if it made the workspace: it leaves a workspace that has the key as it is, and that workspace is named
     /// too. Each caller asks with a new key (`WorkspaceCreation.create`), so the named workspace is one the run made.
     public func createdObjects(in response: CreateTerminalResult) -> [DaemonCreatedObject] {
-        .made(by: "create-terminal", askedWorkspace: createWorkspace == true, CreatedReply(
+        DaemonCreatedObject.made(by: "create-terminal", askedWorkspace: createWorkspace == true, CreatedReply(
             key: response.key.rawValue, surface: response.surface?.description,
             terminalId: response.terminalID.rawValue))
     }
@@ -74,7 +74,7 @@ extension CreateTerminalRequest: DaemonCreatingRequest {
 
 extension NewFrontendBrowserTabRequest: DaemonCreatingRequest {
     public func createdObjects(in response: Response) -> [DaemonCreatedObject] {
-        .made(by: "browser-tab", CreatedReply(surface: response.surface.description))
+        DaemonCreatedObject.made(by: "browser-tab", CreatedReply(surface: response.surface.description))
     }
 }
 
@@ -82,13 +82,13 @@ extension CreateWorkspaceRequest: DaemonCreatingRequest {
     public func createdObjects(in response: WorkspaceMutationResult) -> [DaemonCreatedObject] {
         // The first tab a `create-workspace {first_tab}` made is created too (Open Desktop's `created` names it).
         // The pinned rule names only the workspace; its first tab is the `surface` rule's tab.
-        .made(by: "create-workspace", CreatedReply(key: response.key.rawValue))
-            + (response.firstTab.map { .made(by: "surface", CreatedReply(surface: $0.surface.description)) } ?? [])
+        DaemonCreatedObject.made(by: "create-workspace", CreatedReply(key: response.key.rawValue))
+            + (response.firstTab.map { DaemonCreatedObject.made(by: "surface", CreatedReply(surface: $0.surface.description)) } ?? [])
     }
 }
 
 extension CreateTabGroupRequest: DaemonCreatingRequest {
     public func createdObjects(in response: TabGroupResult) -> [DaemonCreatedObject] {
-        .made(by: "create-tab-group", CreatedReply(groupId: (response.group?.id ?? response.groupID)?.rawValue))
+        DaemonCreatedObject.made(by: "create-tab-group", CreatedReply(groupId: (response.group?.id ?? response.groupID)?.rawValue))
     }
 }
