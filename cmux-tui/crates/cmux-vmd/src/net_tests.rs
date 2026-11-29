@@ -100,6 +100,25 @@ fn internet_blocks_v6_ranges_that_reach_private_v4() {
 }
 
 #[test]
+fn edge_path_is_the_slots_own() {
+    let s = Slot { n: 64 };
+    assert_eq!(
+        edge_input_rule(&s),
+        format!(
+            "ip saddr 10.201.1.2 ip daddr 10.201.1.1 tcp dport {} accept",
+            crate::edge::EDGE_PORT
+        )
+    );
+    let ns = edge_ns_table(&s);
+    assert!(ns.contains("iifname \"tap0\" ip saddr 172.16.0.2 ip daddr 172.16.0.1 tcp dport 443 dnat ip to 10.201.1.1:15443"), "{ns}");
+    // The host table admits slot traffic to the host only through the edge map, then drops.
+    let host = host_table(&Limits::default());
+    let edge = host.find("vmap @edge_in").unwrap();
+    let drop = host[edge..].find("iifname \"vmdh*\" drop").unwrap();
+    assert!(drop > 0);
+}
+
+#[test]
 fn allow_lists_never_reach_blocked_ranges() {
     let rules = egress_rules(
         &Slot { n: 1 },
