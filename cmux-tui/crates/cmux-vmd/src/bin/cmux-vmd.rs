@@ -6,6 +6,7 @@
 //!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
 //!          [--forward-auth-config JSON] [--ingress-listen ADDR]
 //!          [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]
+//!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
 //! ```
 //!
@@ -30,6 +31,7 @@ async fn main() -> Result<()> {
     let mut ingress_tls_listen: Option<String> = None;
     let mut ingress_tls_cert: Option<PathBuf> = None;
     let mut ingress_tls_key: Option<PathBuf> = None;
+    let mut forward_bind: std::net::IpAddr = std::net::Ipv4Addr::LOCALHOST.into();
     let mut credproxy_rules: Option<PathBuf> = None;
     let mut credproxy_port: u16 = 7071;
     let mut args = std::env::args().skip(1);
@@ -50,7 +52,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM] [--forward-bind IP]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -73,6 +75,7 @@ async fn main() -> Result<()> {
             "--warm-slots" => cfg.warm_slots = value.parse()?,
             "--max-mem-mib" => cfg.max_mem_mib = value.parse()?,
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
+            "--forward-bind" => forward_bind = value.parse()?,
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
@@ -151,7 +154,7 @@ async fn main() -> Result<()> {
             }
         });
     }
-    let app = cmux_vmd::server::router_with(host, own, Some(ingress), token);
+    let app = cmux_vmd::server::router_with(host, own, Some(ingress), token, forward_bind);
     axum::serve(listener, app).await?;
     drop(listeners);
     Ok(())
