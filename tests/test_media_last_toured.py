@@ -64,5 +64,24 @@ class ChooseTests(unittest.TestCase):
         self.assertEqual(len(seen), 5)
 
 
+class FailureTests(unittest.TestCase):
+    def test_a_failed_gh_names_its_stderr(self):
+        import subprocess
+        exc = subprocess.CalledProcessError(1, ["gh", "api", "x"], stderr="gh: HTTP 403: Resource not accessible\n(x)\n")
+        said = m.failure(exc)
+        self.assertIn("HTTP 403: Resource not accessible (x)", said)
+        self.assertIn("CalledProcessError", said)
+
+    def test_bytes_and_none_stderr(self):
+        import subprocess
+        self.assertIn("HTTP 502", m.failure(subprocess.CalledProcessError(1, ["gh"], stderr=b"HTTP 502")))
+        self.assertEqual(m.failure(ValueError("bad json")), "ValueError('bad json')")
+
+    def test_long_stderr_is_bounded(self):
+        import subprocess
+        said = m.failure(subprocess.CalledProcessError(1, ["gh"], stderr="x" * 5000))
+        self.assertLess(len(said), 400)
+
+
 if __name__ == "__main__":
     unittest.main()

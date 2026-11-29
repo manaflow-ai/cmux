@@ -314,6 +314,7 @@ mod dedupe_search;
 pub(crate) use dedupe::enabled as dedupe_enabled;
 #[cfg(test)]
 pub(crate) use dedupe::enabled_with as dedupe_enabled_with;
+pub(crate) use dedupe::{CodexShell as DedupeCodexShell, enabled_now as dedupe_enabled_now};
 mod dedupe_shell;
 mod dir_rules;
 /// Whether path rules are on now, for the harness-magic stamp (`hub/harness_magic.rs`).
@@ -420,6 +421,11 @@ const MAX_FAILED_AGENTS: usize = 64;
 /// `stop_task` control request. The answer is `{}` once Claude Code took it;
 /// the task's end arrives as its own event.
 pub const STOP_TASK: &str = "_acpmux/claude/stop_task";
+
+/// The hub's `_meta` key on a steer sent now (`_meta.steerNow`) that is the person's own words
+/// (`hub/steer_end.rs`): its line says nothing after them (`steer_batch.rs` `STEP_STOPPED_NOTE`
+/// tells an agent no one asked for the stop, which only an agent's or acpmux's message may say).
+pub const PERSON_STEER_NOW: &str = "personSteerNow";
 
 /// The internal ACP request that moves Claude Code's running work to the
 /// background (Ctrl-B, `hub/processes.rs`), `{sessionId, toolCallId?}`:
