@@ -1,22 +1,7 @@
 {
  "about": "Outbound sites in cmux NEXT that do not go through the egress gate. Only shrinks; tests/test_egress_gate.py keeps it exact.",
- "ungated": 4,
- "file_count": 4,
- "by_language": {
-  "rs": 4
- },
- "files": {
-  "cmux-tui/crates/acpmux/src/byo_endpoint.rs": {
-   "reqwest-client": 1
-  },
-  "cmux-tui/crates/acpmux/src/subscriptions/oauth.rs": {
-   "client-builder": 1
-  },
-  "cmux-tui/crates/cmux-projection/src/repo_archive.rs": {
-   "reqwest-client": 1
-  },
-  "cmux-tui/crates/cmux-vmd/src/provider.rs": {
-   "reqwest-client": 1
-  }
- }
+ "ungated": 0,
+ "file_count": 0,
+ "by_language": {},
+ "files": {}
 }

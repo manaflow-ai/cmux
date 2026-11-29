@@ -87,7 +87,7 @@ pub(super) async fn handle(
 fn of_workspace(hub: &Hub, workspace: &str) -> Vec<Arc<Session>> {
     hub.sessions()
         .into_iter()
-        .filter(|s| s.meta().workspace_id.as_deref() == Some(workspace))
+        .filter(|s| s.read_meta(|m| m.workspace_id.clone()).as_deref() == Some(workspace))
         .collect()
 }
 

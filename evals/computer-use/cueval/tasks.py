@@ -77,6 +77,66 @@ def _wait_port(port: int, timeout: float = 10.0) -> None:
             time.sleep(0.05)
 
 
+def wait_system_alerts(when: str) -> list[dict]:
+    """Every macOS system alert seen until none is up (bounded, CUEVAL_SYSTEM_ALERT_WAIT_S), logged, never clicked
+    (one may be a permission prompt someone must answer)."""
+    bound = float(os.environ.get("CUEVAL_SYSTEM_ALERT_WAIT_S", "10"))
+    deadline = time.monotonic() + bound
+    seen: dict[str, dict] = {}
+    while True:
+        now = penv.mac_system_alerts()
+        for w in now:
+            seen.setdefault(w["window_id"], dict(w))
+        open_ids = {w["window_id"] for w in now}
+        for wid, w in seen.items():
+            w["still_open"] = wid in open_ids
+        if not open_ids or time.monotonic() > deadline:
+            break
+        time.sleep(0.25)
+    for w in seen.values():
+        print(f"  system alert {when}: {w['app_id']} {w['title']!r} "
+              f"({'still open after ' + str(bound) + ' s' if w['still_open'] else 'closed'})", flush=True)
+    return list(seen.values())
+
+
+def warm_apps(tasks: list[dict]) -> list[str]:
+    """The macOS apps the tasks' resets open that are not running yet (Finder always is)."""
+    want = []
+    for t in tasks:
+        for step in t.get("setup", []):
+            app = step.get("app") or ("browser" if penv.web_app_kind(step.get("fixture") or "") else None)
+            if app and app != "finder" and app in penv.MAC_APPS and app not in want:
+                want.append(app)
+    return [a for a in want if not penv._pids(penv.MAC_APPS[a][1])]
+
+
+def prewarm(tasks: list[dict], work: str) -> list[dict]:
+    """Launch, once before the first trial, each app the tasks open and quit it again (macOS).
+
+    A person's Mac has opened Safari and TextEdit before; the bench's fresh VM has not, so the first trial of a run
+    paid the cold launch inside its reset (background-person-typing t0: reset_s 7.78 against 2.49 and 1.97, the
+    browser window mapping after the person fixture took focus, focus_lost 2) and met any first-launch system
+    alert mid-trial. Here those happen outside every trial, are timed, and each alert seen is logged and kept in
+    prewarm.json, not hidden. Nothing stays open: the trial still opens its own fresh copy."""
+    out = []
+    os.makedirs(work, exist_ok=True)
+    for app in warm_apps(tasks):
+        t0 = time.monotonic()
+        row = {"app": app}
+        try:
+            h = penv.start_app(app, [], work)
+            row["windows"] = len(penv.mac_new_windows(h, timeout=float(os.environ.get("CUEVAL_PREWARM_S", "20"))))
+            row["launch_s"] = round(time.monotonic() - t0, 2)
+            row["system_alerts"] = wait_system_alerts(f"at prewarm of {app}")
+            penv.stop_app(h)
+        except Exception as e:  # a warm-up that fails leaves the run as it was: cold
+            row["error"] = f"{type(e).__name__}: {e}"
+        print(f"  prewarm {app}: {row.get('launch_s')} s, {len(row.get('system_alerts') or [])} system alert(s)"
+              + (f", {row['error']}" if row.get("error") else ""), flush=True)
+        out.append(row)
+    return out
+
+
 def get_path(obj: Any, path: str) -> Any:
     for part in path.split(".") if path else []:
         if isinstance(obj, list):
@@ -124,6 +184,41 @@ class PointerSampler(threading.Thread):
         return {"readable": True, "max_drift": drift, "samples": len(self.samples)}
 
 
+class AlertSampler(threading.Thread):
+    """Every macOS system alert seen while the agent runs: app_id, window_id, title, first and last second seen.
+
+    The reset wait sees only alerts up before the person is armed, and the check reads only the ones still up at
+    the end; background-person-typing t0 on NIGHTLY 6c189111 lost focus to com.apple.UserNotificationCenter after
+    Save with both lists empty, so the alert came and went mid-trial and nothing named it."""
+
+    def __init__(self, interval: float = 1.0):
+        super().__init__(daemon=True)
+        self.interval = interval
+        self.seen: dict[str, dict] = {}
+        self._halt = threading.Event()
+        self._t0 = time.monotonic()
+
+    def run(self):
+        while not self._halt.is_set():
+            try:
+                now = penv.mac_system_alerts()
+            except Exception:  # noqa: BLE001: a failed read is one missed sample, not a failed trial
+                now = []
+            at = round(time.monotonic() - self._t0, 1)
+            for w in now:
+                row = self.seen.setdefault(w["window_id"], {**w, "first_s": at})
+                row["last_s"] = at
+            self._halt.wait(self.interval)
+
+    def stop(self) -> list[dict]:
+        self._halt.set()
+        self.join(timeout=10)
+        for w in self.seen.values():
+            print(f"  system alert during trial: {w['app_id']} {w['title']!r} seen {w['first_s']}-{w['last_s']} s",
+                  flush=True)
+        return list(self.seen.values())
+
+
 class TaskEnv:
     """One trial's environment: work dir, fixtures, apps, snapshots, pointer sampler."""
 
@@ -138,6 +233,7 @@ class TaskEnv:
         self.states: dict[str, str] = {}
         self.snapshots: dict[str, str] = {}
         self.sampler: PointerSampler | None = None
+        self.alert_sampler: AlertSampler | None = None
         self.pointer: dict = {}
 
     def render(self, value: Any) -> Any:
@@ -252,28 +348,15 @@ class TaskEnv:
         if not self.fake:
             self.sampler = PointerSampler()
             self.sampler.start()
+            if self.task.get("person_present") and penv.platform_name() == "macos":
+                self.alert_sampler = AlertSampler()
+                self.alert_sampler.start()
 
     def _wait_system_alerts(self) -> list[dict]:
         """A macOS system alert (com.apple.UserNotificationCenter and kin) up before the person is armed takes
         focus from it mid-run, and the loss read as the agent's (background_unsafe). Log every one seen and wait,
         bounded, for it to go: never click it, since it may be a permission prompt someone must answer."""
-        bound = float(os.environ.get("CUEVAL_SYSTEM_ALERT_WAIT_S", "10"))
-        deadline = time.monotonic() + bound
-        seen: dict[str, dict] = {}
-        while True:
-            now = penv.mac_system_alerts()
-            for w in now:
-                seen.setdefault(w["window_id"], dict(w))
-            open_ids = {w["window_id"] for w in now}
-            for wid, w in seen.items():
-                w["still_open"] = wid in open_ids
-            if not open_ids or time.monotonic() > deadline:
-                break
-            time.sleep(0.25)
-        for w in seen.values():
-            print(f"  system alert at reset: {w['app_id']} {w['title']!r} "
-                  f"({'still open after ' + str(bound) + ' s' if w['still_open'] else 'closed'})", flush=True)
-        return list(seen.values())
+        return wait_system_alerts("at reset")
 
     def _settle_person(self, timeout: float = 5.0, quiet: float = 0.6) -> int | None:
         """Wait until the person holds focus and nothing has moved it for `quiet` seconds, then arm the fixture.
@@ -341,6 +424,11 @@ class TaskEnv:
         if self.sampler:
             self.pointer = self.sampler.stop()
             self.sampler = None
+        if self.alert_sampler:
+            during = self.alert_sampler.stop()
+            self.alert_sampler = None
+            if during:
+                self.system_alerts["during"] = during
 
     def teardown(self) -> None:
         self.stop_sampling()

@@ -432,6 +432,7 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
             slow_ok: false,
             from_snapshot: false,
             as_harness: None,
+            send_env: Vec::new(),
         };
         let outcome = move_one(&client, "chat", &args, repo.path(), &mut targets).await;
         assert_eq!(outcome.error_code, expected);
@@ -716,6 +717,7 @@ async fn after_turn_waits_at_most_its_timeout_and_names_the_chat_and_step() {
         from: None,
         from_snapshot: false,
         as_harness: None,
+        send_env: Vec::new(),
     };
     let mut src = MoveEnd::new("source", &client, None);
     let e = match begin_waiting(&mut src, "chat", "Chat", None, &args, None).await {
@@ -1109,6 +1111,7 @@ fn outcome(name: &str, error: Option<&str>) -> Outcome {
         interrupts: None,
         arrival_key: None,
         reachable: None,
+        env_lacking: Vec::new(),
     }
 }
 
@@ -1228,6 +1231,7 @@ fn from_a_hub_machine_names_its_chats_on_that_machine() {
         from: Some("vm-b".into()),
         from_snapshot: false,
         as_harness: None,
+        send_env: Vec::new(),
     };
     from_hub_machine(&mut args, "vm-b");
     assert_eq!(args.sessions, vec!["vm-b/01a21a8f", "other-host/abc"]);
