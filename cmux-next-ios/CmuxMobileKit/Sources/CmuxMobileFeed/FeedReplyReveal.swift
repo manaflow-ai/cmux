@@ -1,3 +1,6 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 /// Where the Feed's list rests while a row's reply field has the keyboard (Aziz's recording,
@@ -28,6 +31,16 @@ enum FeedReplyReveal {
         }
         guard shift != 0 else { return offset }
         return min(max(offset + shift, minOffset), max(minOffset, maxOffset))
+    }
+
+    /// The line the field rests `gap` above (`offset`'s `keyboardTop`), in the list's content coordinates.
+    /// A docked keyboard: its top, or the list's bottom less the host's inset (`systemInset`: the bars, or
+    /// the keyboard's safe area) when the host already ends the list at the keyboard. No docked keyboard
+    /// (a hardware keyboard, a floating one): the list's visible bottom, above the host's inset and the
+    /// list's own (`ownInset`, the New Task room), so the field still comes into view.
+    static func limit(keyboardTop: CGFloat?, listBottom: CGFloat, systemInset: CGFloat, ownInset: CGFloat) -> CGFloat {
+        guard let keyboardTop else { return listBottom - systemInset - ownInset }
+        return min(keyboardTop, listBottom - systemInset)
     }
 
     /// The list's own bottom inset. With the keyboard up: what it covers of the list beyond the

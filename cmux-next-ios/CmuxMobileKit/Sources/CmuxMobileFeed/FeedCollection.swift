@@ -1324,22 +1324,26 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     /// Moves the list as little as it can so row `id`'s reply field shows `FeedReplyReveal.gap` above the
-    /// keyboard: not at all when it already does, or when no keyboard is up. Runs in the caller's animation.
+    /// keyboard: not at all when it already does. With no docked keyboard (a hardware keyboard, a floating
+    /// one), a field that has the keyboard shows above the list's bars and its New Task room; a field that
+    /// does not have it yet waits for the keyboard's frame. Runs in the caller's animation.
     private func revealReply(_ id: String) {
-        guard let list = collectionView, let top = keyboardTop(list), let indexPath = dataSource?.indexPath(for: id),
+        guard let list = collectionView, let indexPath = dataSource?.indexPath(for: id),
               let item = items[id], let composer = layouts.cached(key(for: item))?.composer else { return }
+        let top = keyboardTop(list)
+        guard top != nil || cell(id)?.replyFocused == true else { return }
         let row = list.rectForRow(at: indexPath)
         let field = composer.offsetBy(dx: row.minX, dy: row.minY)
         let inset = list.adjustedContentInset
         let minOffset = -inset.top
         let y = FeedReplyReveal.offset(
             field: field, offset: list.contentOffset.y, visibleTop: list.contentOffset.y + inset.top,
-            // The keyboard's top, or the list's own bottom when the host already ends it there.
-            keyboardTop: min(top, list.bounds.maxY - (inset.bottom - list.contentInset.bottom)),
+            keyboardTop: FeedReplyReveal.limit(keyboardTop: top, listBottom: list.bounds.maxY,
+                                               systemInset: inset.bottom - list.contentInset.bottom, ownInset: list.contentInset.bottom),
             minOffset: minOffset, maxOffset: list.contentSize.height + inset.bottom - list.bounds.height
         )
         guard abs(y - list.contentOffset.y) > 0.25 else { return }
-        trace("reply \(id) field \(Int(field.minY - list.contentOffset.y))-\(Int(field.maxY - list.contentOffset.y)) keyboard \(Int(top - list.contentOffset.y)) offset \(Int(list.contentOffset.y))->\(Int(y))")
+        trace("reply \(id) field \(Int(field.minY - list.contentOffset.y))-\(Int(field.maxY - list.contentOffset.y)) keyboard \(top.map { "\(Int($0 - list.contentOffset.y))" } ?? "none") offset \(Int(list.contentOffset.y))->\(Int(y))")
         list.contentOffset.y = y
     }
 

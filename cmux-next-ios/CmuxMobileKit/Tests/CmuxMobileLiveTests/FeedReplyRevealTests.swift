@@ -57,6 +57,31 @@ import Testing
         #expect(Self.rest(field) == Self.offset + (300 - 103 - FeedReplyReveal.gap))
     }
 
+    @Test func theLimitIsTheKeyboardOrTheListsVisibleBottom() {
+        // The recording's list: 932 pt tall at offset 1000, over an 83 pt tab bar.
+        let listBottom = Self.offset + 932
+        // A keyboard over the list: its top.
+        #expect(FeedReplyReveal.limit(keyboardTop: Self.keyboardTop, listBottom: listBottom, systemInset: 83, ownInset: 264) == Self.keyboardTop)
+        // A host that ends the list at the keyboard (the list 539 pt tall, no inset of its own): the list's bottom.
+        #expect(FeedReplyReveal.limit(keyboardTop: Self.offset + 585, listBottom: Self.offset + 539, systemInset: 0, ownInset: 0) == Self.offset + 539)
+        // No docked keyboard (a hardware keyboard): above the tab bar and the 68 pt New Task room.
+        #expect(FeedReplyReveal.limit(keyboardTop: nil, listBottom: listBottom, systemInset: 83, ownInset: 68) == Self.offset + 932 - 83 - 68)
+    }
+
+    @Test func withAHardwareKeyboardALowFieldStillComesIntoView() {
+        // The field at 760-800, under the New Task button (it starts at 932 - 83 - 68 = 781) and no
+        // keyboard on screen: up until it ends 12 pt above the button's room.
+        let field = Self.field(screenY: 760)
+        let limit = FeedReplyReveal.limit(keyboardTop: nil, listBottom: Self.offset + 932, systemInset: 83, ownInset: 68)
+        let rested = FeedReplyReveal.offset(field: field, offset: Self.offset, visibleTop: Self.visibleTop, keyboardTop: limit,
+                                            minOffset: -103, maxOffset: 10_000)
+        #expect(field.maxY - rested == 781 - FeedReplyReveal.gap)
+        // A field already clear of the room moves nothing.
+        let clear = Self.field(screenY: 600)
+        #expect(FeedReplyReveal.offset(field: clear, offset: Self.offset, visibleTop: Self.visibleTop, keyboardTop: limit,
+                                       minOffset: -103, maxOffset: 10_000) == Self.offset)
+    }
+
     @Test func theKeyboardReplacesTheNewTaskRoom() {
         // No keyboard: the New Task button's room.
         #expect(FeedReplyReveal.bottomInset(keyboardUp: false, covered: 0, systemInset: 83, room: 68) == 68)
