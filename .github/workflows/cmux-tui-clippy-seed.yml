@@ -12,6 +12,10 @@ name: cmux-tui clippy base seed
 #
 # Cost: at most one run per SEED_INTERVAL_MINUTES, plus one per push that changes a cargo key input, and it is
 # incremental over the newest delta (an unchanged crate is not rechecked). One group, never cancelled while it runs.
+# 30 minutes, not 120 (2026-11-29): each run also writes the base clippy verdict that lets a fleet clippy-changed step
+# skip a base red, and a base red lives about 1-3 h (router_socket 68 min, rings 2 h 23 min), so at 120 one was often
+# fixed before a verdict recorded it while ~580 s steps failed on it. ~36 more runs a day at ~6 min each (~220 min)
+# against ~1,000 lint min per base-red window.
 
 on:
   push:
@@ -24,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SEED_INTERVAL_MINUTES: "120"
+  SEED_INTERVAL_MINUTES: "30"
 
 jobs:
   due:

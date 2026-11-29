@@ -93,6 +93,11 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         if let Some(tools) = crate::session_manifest::tools_shown(m.manifest.as_ref()) {
             obj.insert("manifestTools".into(), tools);
         }
+        // This daemon's derive counts (`session_manifest::derives_shown`): counts only, and only
+        // with the manifest on, so a move's check can tell the target re-derived nothing.
+        if let Some(derives) = crate::session_manifest::derives_shown() {
+            obj.insert("manifestDerives".into(), derives);
+        }
     }
     // One message carries it whole, its largest fields trimmed if need be: a detail refused
     // as too large is refused again on every read (`hub/reply_fit.rs`).
