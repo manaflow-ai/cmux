@@ -717,13 +717,13 @@ impl Hub {
             let spec = hub.pool_spec_in(harness, preset, cwd, None, &shape).await?;
             if trust_gate && let Some(paths) = hub.trust_gate() {
                 let folder = spec.draft.cwd.to_string_lossy().into_owned();
-                let family =
-                    spec.draft.family.clone().unwrap_or_else(|| spec.draft.harness.clone());
-                if !hub.folder_trusted_cwd(paths, folder, family, trust_web).await {
-                    return Err(RpcError::invalid_params(
-                        "trust.pending: answer the trust question for the folder first",
-                    )
-                    .with_data(json!({"reason": "trust.pending"})));
+                // Claude for a claude-stdio launcher (cmux#66062); the refusal names the folder.
+                let family = hub.session_trust_family(&spec.draft).await;
+                if !hub.folder_trusted_cwd(paths, folder.clone(), family, trust_web).await {
+                    return Err(RpcError::invalid_params(format!(
+                        "trust.pending: answer the trust question for the folder first ({folder})"
+                    ))
+                    .with_data(json!({"reason": "trust.pending", "cwd": folder})));
                 }
             }
             let key = spec.key.clone();
