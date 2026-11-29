@@ -2402,6 +2402,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2690,6 +2691,7 @@ dependencies = [
  "cmux-cloud-config",
  "cmux-conversation",
  "cmux-feed-push-core",
+ "cmux-home-rules",
  "cmux-mobile-core",
  "cmux-rd-screen",
  "serde",
