@@ -23,21 +23,6 @@ use std::path::{Path, PathBuf};
 /// repo root, its count, and what the RFD says it becomes.
 const GATES: &[(&str, usize, &str)] = &[
     (
-        "cmux-tui/crates/cmux-relay/src/relay.rs",
-        1,
-        "CMXR relay: forward any version in the supported range, so a relay deploy cannot end older apps' sessions",
-    ),
-    (
-        "cmux-tui/crates/cmux-remote-protocol/src/frame.rs",
-        1,
-        "CMXR frame header: decode accepts min..=max",
-    ),
-    (
-        "cmux-tui/crates/cmux-remote/src/crypto.rs",
-        1,
-        "CMXR prelude: carries proto {min,max} and caps; pick the highest common version",
-    ),
-    (
         "cmux-tui/crates/cmux-remote/src/services.rs",
         1,
         "terminal-host selection over CMXR: accept the range",
@@ -51,11 +36,6 @@ const GATES: &[(&str, usize, &str)] = &[
         "cmux-tui/crates/cmux-tui-core/src/provider_management.rs",
         2,
         "provider management: range plus capabilities before its first bump",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui/src/session/remote.rs",
-        1,
-        "remote session: accept the daemon's range; skew_refusal only outside it",
     ),
 ];
 

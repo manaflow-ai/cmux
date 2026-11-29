@@ -29,7 +29,12 @@
 //! listed as provisioning or starting, is waited on while it boots, read again every [`BOOT_EVERY`]; once it
 //! runs it gets [`UP_BOUND`] to connect and start its agent; all of it within [`COLD_BOUND`] of the start. A machine
 //! already running at the bound (the 11-17 bad image pin: running, its session host never on the relay) is given up
-//! there, as before.
+//! there, as before, unless the app's link to it holds (the row's `linked`): that machine is up and its start is
+//! under way, so it too gets one [`UP_BOUND`], within [`COLD_BOUND`]. Production, 2026-11-29 (cmux
+//! `cloud-chat-proof`, run 46245954782): a cold machine (created 37.8 s, linked 23.0 s later, approvals keyed
+//! restart 17.5 s) was running and linked at the 90 s bound; the run deleted it about 2 s before the app's start on
+//! it answered ok (start 20.9 s, at about 100 s), and the retry's machine then lost its start to its own approvals
+//! restart (`daemon.restarting`), so the run failed though its first machine worked.
 
 use std::time::{Duration, Instant, SystemTime};
 
@@ -113,6 +118,8 @@ pub(super) struct Boot {
     booting: bool,
     /// Any read found it booting (the answer's `booted`).
     waited: bool,
+    /// A read already gave the machine its one [`UP_BOUND`] (running after booting, or running and linked).
+    upped: bool,
     /// What the last read saw of the machine (the answer's `stage`), so a give-up names where it stopped:
     /// `creating` (its create still on its way), its listed status, `not listed`, `list unread`, or `start` when
     /// no read was made (the start answered or stopped before its bound).
@@ -124,8 +131,10 @@ pub(super) struct Boot {
 enum Seen {
     /// Its create is still on its way, or it is listed as provisioning or starting: it is coming up.
     Booting,
-    /// Listed as running.
+    /// Listed as running, with no link of the app's to it (or a row that does not say).
     Running,
+    /// Listed as running, and the app's link to its daemon holds (the row's `linked`): up, its start under way.
+    Linked,
     /// Listed as deleting or deleted: the app gave the machine up itself (its start refused it, e.g. Claude's model
     /// route not on the machine) and is about to answer why. Production, 2026-11-29 03:30Z (cmuxterm-hq
     /// `cloud-chat-replies-production`, run 46217072103): the run gave up here and answered `cloud.machine_stuck`
@@ -148,13 +157,15 @@ impl Boot {
             cap,
             booting: false,
             waited: false,
+            upped: false,
             stage: "start".to_owned(),
         }
     }
 
     /// The start's new end, asked when its `until` came with it still running: [`BOOT_EVERY`] on while the machine
-    /// boots, [`UP_BOUND`] on once it runs after booting, never past `cap`. `None` gives the machine up: running
-    /// already at the bound (a hang, not a boot), running for its whole [`UP_BOUND`], or `cap` reached.
+    /// boots, [`UP_BOUND`] on once it runs after booting or is found running and linked (once), never past `cap`.
+    /// `None` gives the machine up: running unlinked already at the bound (a hang, not a boot), running for its whole
+    /// [`UP_BOUND`], or `cap` reached.
     pub(super) fn later(&mut self, runner: &mut dyn Runner) -> Option<Instant> {
         if runner.now() >= self.cap {
             return None;
@@ -167,12 +178,17 @@ impl Boot {
                 self.waited = true;
                 now + BOOT_EVERY
             }
-            Seen::Running if self.booting => {
+            Seen::Running | Seen::Linked if self.booting => {
                 self.booting = false;
+                self.upped = true;
+                now + UP_BOUND
+            }
+            Seen::Linked if !self.upped => {
+                self.upped = true;
                 now + UP_BOUND
             }
             Seen::Deleting => now + BOOT_EVERY,
-            Seen::Running | Seen::Other => return None,
+            Seen::Running | Seen::Linked | Seen::Other => return None,
         };
         let next = next.min(self.cap);
         (next > now).then(|| {
@@ -196,9 +212,10 @@ impl Boot {
         }
         let rows = |key: &str| at(&listed, key).as_array().cloned().unwrap_or_default();
         let named = |row: &Value, key: &str| at(row, key).as_str() == Some(self.name.as_str());
-        if let Some(row) = rows("machines").iter().find(|row| named(row, "title")) {
+        if let Some(row) = titled(rows("machines"), &self.name).first() {
             at(row, "status").as_str().unwrap_or("no status").clone_into(&mut self.stage);
             return match at(row, "status").as_str() {
+                Some("running") if at(row, "linked").as_bool() == Some(true) => Seen::Linked,
                 Some("running") => Seen::Running,
                 // The app lists a create's machine as provisioning until its daemon connects or the list
                 // says otherwise (CloudMachineSession `effectiveStatus`); starting is a machine on its way up.
@@ -270,6 +287,8 @@ pub(super) fn stuck(
 struct Released {
     /// Its id, when the app listed it.
     machine_id: Option<String>,
+    /// The other machines with its title deleted with it ([`release_once`]): the chat's work machine.
+    also: Vec<String>,
     /// It is gone: deleted now, or never listed by a list that read cleanly and no create of it on its way.
     gone: bool,
     /// Why it is not gone.
@@ -279,9 +298,16 @@ struct Released {
 }
 
 impl Released {
+    fn not_gone(machine_id: Option<String>, error: Value) -> Self {
+        Self { machine_id, also: Vec::new(), gone: false, error: Some(error), guest: None }
+    }
+
     fn json(&self, name: &str, why: &Value) -> Value {
         let mut row = json!({"machine_name": name, "machine_id": self.machine_id, "why": why,
                              "deleted": self.gone, "error": self.error});
+        if let (false, Some(fields)) = (self.also.is_empty(), row.as_object_mut()) {
+            fields.insert("also_deleted".to_owned(), json!(self.also));
+        }
         if let (Some(guest), Some(fields)) = (&self.guest, row.as_object_mut()) {
             fields.insert("guest".to_owned(), guest.clone());
         }
@@ -431,8 +457,36 @@ fn kept(released: &Released) -> Option<&str> {
     released.error.as_ref().and_then(|error| at(error, "kept").as_str())
 }
 
-/// One delete of the machine named `name` this run made: its id from the app's list, then `cloud kill-machine`.
-/// `guest` empty: the machine is asked [`LOOK`] first, and the answer kept there.
+/// Every machine in `machines` titled `name`, the agent machine first: the one the Cloud service made first.
+///
+/// A chat's work machine (cmux-platform `CloudDO.startWorkMachine`) is made with the chat's own create params, so it
+/// has the agent machine's title, and it is made after the agent machine's claim. Rows the service gave no creation
+/// time keep their list order, after the dated ones.
+fn titled(machines: Vec<Value>, name: &str) -> Vec<Value> {
+    let mut rows: Vec<Value> =
+        machines.into_iter().filter(|row| at(row, "title").as_str() == Some(name)).collect();
+    rows.sort_by_key(|row| made_ms(row).unwrap_or(i64::MAX));
+    rows
+}
+
+/// When the Cloud service says `row`'s machine was made, in milliseconds since the epoch.
+fn made_ms(row: &Value) -> Option<i64> {
+    ["created_at", "createdAt"].iter().find_map(|key| match row.get(*key)? {
+        // The app lists seconds; the service's own rows are milliseconds.
+        Value::Number(n) => n.as_f64().map(|n| if n < 1e11 { n * 1000.0 } else { n } as i64),
+        Value::String(text) => cmux_chat_index::time::parse_rfc3339_ms(text),
+        _ => None,
+    })
+}
+
+/// One delete of every machine named `name` this run made: their ids from the app's list, then `cloud kill-machine`
+/// for each, the agent machine first ([`titled`]). `guest` empty: the agent machine is asked [`LOOK`] first, and the
+/// answer kept there.
+///
+/// A chat's work machine has the agent machine's title. Deleting only the first row with the title left the agent
+/// machine running or paused, counting against the team's machines, whenever the work machine was listed first; the
+/// agent machine's delete takes its work machine with it (cmux-platform `CloudDO.afterOp`), never the reverse. So the
+/// agent machine is deleted first, then any machine with the title still listed.
 fn release_once(
     runner: &mut dyn Runner,
     name: &str,
@@ -440,35 +494,22 @@ fn release_once(
     deadline: Deadline,
     run_began: Option<SystemTime>,
 ) -> Released {
-    let listed = match step_result(&runner.cmux(&words(&["cloud", "list-machines", "--json"]))) {
+    let listed = match list_machines(runner) {
         Ok(listed) => listed,
-        Err(error) => {
-            return Released { machine_id: None, gone: false, error: Some(error), guest: None };
-        }
+        Err(error) => return Released::not_gone(None, error),
     };
     let rows = |key: &str| at(&listed, key).as_array().cloned().unwrap_or_default();
-    if at(&listed, "loaded").as_bool() == Some(false)
-        || listed.pointer("/account/signed_in").and_then(Value::as_bool) == Some(false)
-    {
-        return Released {
-            machine_id: None,
-            gone: false,
-            error: Some(json!({"message": "the machine list is not available"})),
-            guest: None,
-        };
-    }
     let named = |row: &Value, key: &str| at(row, key).as_str() == Some(name);
-    let Some((id, row)) =
-        rows("machines").into_iter().find(|row| named(row, "title")).and_then(|row| {
-            let id = at(&row, "machine_id").as_str().map(str::to_owned)?;
-            Some((id, row))
-        })
-    else {
+    let found: Vec<(String, Value)> = titled(rows("machines"), name)
+        .into_iter()
+        .filter_map(|row| Some((at(&row, "machine_id").as_str()?.to_owned(), row)))
+        .collect();
+    let Some((id, row)) = found.first().cloned() else {
         // A create of it still on its way has no id to delete yet: it is not gone. Its row says how far it got.
         let creating = rows("creating").into_iter().find(|row| named(row, "name"));
         if let Some(row) = creating {
             let error = json!({"message": "its create is still on its way", "creating": listed_facts(&row)});
-            return Released { machine_id: None, gone: false, error: Some(error), guest: None };
+            return Released::not_gone(None, error);
         }
         // A list whose last read failed (production 2026-11-29 06:11Z "Durable Object is overloaded") may omit a
         // create that lands later. Calling that machine gone made the retry create a second one under the same
@@ -478,35 +519,70 @@ fn release_once(
         {
             let message =
                 format!("its create is maybe still on its way: the machine list reports {reason}");
-            return Released {
-                machine_id: None,
-                gone: false,
-                error: Some(json!({"message": message, "list_error": reason})),
-                guest: None,
-            };
+            return Released::not_gone(None, json!({"message": message, "list_error": reason}));
         }
-        return Released { machine_id: None, gone: true, error: None, guest: None };
-    };
-    if guest.is_none() {
-        let mut found = look(runner, &id, deadline);
-        if let Some(said) = look_said(&found) {
-            runner.say(&format!("Machine `{name}` before its delete: {said}"));
-        }
-        if let Some(fields) = found.as_object_mut() {
-            fields.insert("listed".to_owned(), listed_facts(&row));
-        }
-        *guest = Some(found);
-    }
-    if let Some(reason) = keep_reason(&row, guest.as_ref(), run_began) {
-        runner.say(&format!("Machine `{name}` ({id}) didn't come up, but it was kept: {reason}"));
         return Released {
-            machine_id: Some(id),
-            gone: false,
-            error: Some(json!({"message": format!("it was kept: {reason}"), "kept": reason})),
+            machine_id: None,
+            also: Vec::new(),
+            gone: true,
+            error: None,
             guest: None,
         };
+    };
+    if guest.is_none() {
+        let mut seen = look(runner, &id, deadline);
+        if let Some(said) = look_said(&seen) {
+            runner.say(&format!("Machine `{name}` before its delete: {said}"));
+        }
+        if let Some(fields) = seen.as_object_mut() {
+            fields.insert("listed".to_owned(), listed_facts(&row));
+        }
+        *guest = Some(seen);
     }
-    release_id(runner, &id)
+    // One kept machine keeps them all: a kept agent machine's work machine is its chat's.
+    let kept = found.iter().enumerate().find_map(|(index, (kept_id, row))| {
+        let looked = if index == 0 { guest.as_ref() } else { None };
+        keep_reason(row, looked, run_began).map(|reason| (kept_id.clone(), reason))
+    });
+    if let Some((kept_id, reason)) = kept {
+        runner.say(&format!(
+            "Machine `{name}` ({kept_id}) didn't come up, but it was kept: {reason}"
+        ));
+        let error = json!({"message": format!("it was kept: {reason}"), "kept": reason});
+        return Released::not_gone(Some(kept_id), error);
+    }
+    let mut released = release_id(runner, &id);
+    if !released.gone || found.len() == 1 {
+        return released;
+    }
+    // The agent machine's delete may already have taken the rest: what the list still names is deleted here.
+    let mut left: Vec<String> = found[1..].iter().map(|(id, _)| id.clone()).collect();
+    if let Ok(listed) = list_machines(runner) {
+        let still = titled(at(&listed, "machines").as_array().cloned().unwrap_or_default(), name);
+        let still: Vec<&str> =
+            still.iter().filter_map(|row| at(row, "machine_id").as_str()).collect();
+        left.retain(|other| still.contains(&other.as_str()));
+    }
+    for other in left {
+        let gone = release_id(runner, &other);
+        if !gone.gone {
+            // Named, so the caller deletes the machine that is left; the agent machine is gone.
+            return Released::not_gone(Some(other), gone.error.unwrap_or(Value::Null));
+        }
+        released.also.push(other);
+    }
+    released
+}
+
+/// `cloud list-machines`' answer, or why it is not one to read: a failed call, a list not loaded, or signed out.
+fn list_machines(runner: &mut dyn Runner) -> Result<Value, Value> {
+    let listed = step_result(&runner.cmux(&words(&["cloud", "list-machines", "--json"])))?;
+    if at(&listed, "loaded").as_bool() == Some(false)
+        || listed.pointer("/account/signed_in").and_then(Value::as_bool) == Some(false)
+    {
+        return Err(json!({"message": "the machine list is not available"}));
+    }
+    Ok(listed)
 }
 
 /// How much earlier than the run's start a machine's listed creation may be and still be this run's: the clocks of
@@ -532,12 +608,7 @@ fn keep_reason(
     if chats > 0 {
         return Some(format!("it has {chats} chat(s) on it"));
     }
-    let made_ms = ["created_at", "createdAt"].iter().find_map(|key| match row.get(*key)? {
-        // The app lists seconds; the service's own rows are milliseconds.
-        Value::Number(n) => n.as_f64().map(|n| if n < 1e11 { n * 1000.0 } else { n } as i64),
-        Value::String(text) => cmux_chat_index::time::parse_rfc3339_ms(text),
-        _ => None,
-    })?;
+    let made_ms = made_ms(row)?;
     let began_ms = run_began?
         .checked_sub(MADE_SLACK)?
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -551,13 +622,14 @@ fn release_id(runner: &mut dyn Runner, id: &str) -> Released {
     let target = format!("machine:{id}");
     let kill = ["cloud", "kill-machine", "--target", target.as_str(), "--confirm", "--json"];
     match step_result(&runner.cmux(&words(&kill))) {
-        Ok(_) => Released { machine_id: Some(id.to_owned()), gone: true, error: None, guest: None },
-        Err(error) => Released {
+        Ok(_) => Released {
             machine_id: Some(id.to_owned()),
-            gone: false,
-            error: Some(error),
+            also: Vec::new(),
+            gone: true,
+            error: None,
             guest: None,
         },
+        Err(error) => Released::not_gone(Some(id.to_owned()), error),
     }
 }
 
