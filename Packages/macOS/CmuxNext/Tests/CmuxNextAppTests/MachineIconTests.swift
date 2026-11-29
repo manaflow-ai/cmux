@@ -307,19 +307,19 @@ struct MachineIconTests {
         tree.personal = PersonalState(sessions: records(icon: "🚀"))
         services.machines.local.store.apply(snapshot: tree)
 
-        let before = services.machines.sessionIDsByMachineBuilds
+        let before = services.machines.local.store.personal.sessionIDsByKeyBuilds
         let elapsed = ContinuousClock().measure {
             for _ in 0..<50 { _ = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile) }
         }
         print("HANG-371c4a73e0 50 passes, 40 down machines, 2041 records: \(elapsed)")
-        #expect(services.machines.sessionIDsByMachineBuilds - before == 1, "50 passes over 40 down machines build the index once")
+        #expect(services.machines.local.store.personal.sessionIDsByKeyBuilds - before == 1, "50 passes over 40 down machines build the index once")
         #expect(services.machines.icon(machine: "vm-down7") == "🚀")
         #expect(services.machines.sessionID(machine: "vm-down0") == "s-vm-down0", "the first record naming a machine wins, as the scan did")
 
         tree.personal = PersonalState(sessions: records(icon: "🦊"))
         services.machines.local.store.apply(snapshot: tree)
         #expect(services.machines.icon(machine: "vm-down7") == "🦊", "a changed record list is read again")
-        #expect(services.machines.sessionIDsByMachineBuilds - before == 2)
+        #expect(services.machines.local.store.personal.sessionIDsByKeyBuilds - before == 2)
     }
 
     /// Until `SessionRegistrar`'s `put-session` lands, the machine has a `registry_id` but no home
