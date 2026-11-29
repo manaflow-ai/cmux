@@ -71,6 +71,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/migrate_journey_key.py
+            .gitmodules
           sparse-checkout-cone-mode: false
       - name: Hash the migrate journey's inputs
         id: key

@@ -278,6 +278,11 @@ SHARED_GROUP_ALLOWED = {
     # replay (a dispatch with a head) is keyed by that head.
     ("cmux-next-head-compile.yml",
      "cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}"),
+    # #65833: gate-fallback is no runs-on fallback route but the eval's fail-by-default gate.json upload. The run is a
+    # daily dispatch of the branch tip, grouped by targets and worker so one Mac's runs queue; a newer pending run of
+    # the same targets measures a newer tip, so replacing the older pending one loses no head.
+    ("screen-stream-eval.yml",
+     "screen-stream-eval-${{ inputs.targets || 'rd,webrtc' }}-${{ inputs.worker || 'default' }}"),
 }
 
 
