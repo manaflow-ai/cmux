@@ -219,6 +219,12 @@ final class FeedArrivalShiftUITests: XCTestCase {
         let arrived = Self.number("arrived", in: reading)
         XCTAssertGreaterThan(samples, 30, "\(which.rawValue) [\(load)]: the shift measure judged \(samples) frames: \(reading)")
         if liveHz > 0 { XCTAssertGreaterThan(arrivals, 0, "\(which.rawValue) [\(load)]: no row arrived: \(reading)") }
+        if which == .restJustBelowTop {
+            // The case is rows arriving while the list rests 12 pt below the top: they must arrive, and
+            // the list must be judged there (aee7db2c: an arrival put the list at the top, 40 frames, 2 arrivals).
+            XCTAssertGreaterThanOrEqual(arrivals, 10, "\(which.rawValue) [\(load)]: only \(Int(arrivals)) rows arrived below the top: \(reading)")
+            XCTAssertGreaterThanOrEqual(samples, 300, "\(which.rawValue) [\(load)]: only \(Int(samples)) frames judged below the top: \(reading)")
+        }
         if which == .restAfterFling || which == .creepingFinger {
             XCTAssertGreaterThan(arrived, 0, "\(which.rawValue) [\(load)]: the probe never reached the case's moment (no row asked for): \(reading)")
         }
