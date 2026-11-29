@@ -281,6 +281,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_cargo_workspace.py
 
+      - name: Validate fast checks restore no source mtime onto a target built since the record
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fast_checks_mtime_restore.py
+
       - name: Validate guard failure attribution
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_guard_attribution.py

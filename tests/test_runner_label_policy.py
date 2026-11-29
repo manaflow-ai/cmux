@@ -305,7 +305,7 @@ class NightlyRunnerVariable(unittest.TestCase):
 
 class NightlySlotVariable(unittest.TestCase):
     def test_only_a_nightly_slot_label_is_allowed(self) -> None:
-        # nightly.yml's decide and the scheduled nightly-next canary and launch smoke's Mac jobs take
+        # The scheduled nightly-next canary and launch smoke's Mac jobs take
         # CI_NIGHTLY_NEXT_BUILD_RUNNER whole as runs-on.
         self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_NEXT_BUILD_RUNNER": "glaeda-nightly-std-xcode-26.6"}), [])
         self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_NEXT_BUILD_RUNNER": ""}), [])
@@ -370,11 +370,9 @@ class NextNightlyCapabilityGuard(unittest.TestCase):
 class MainNightlyBootstrapGuard(unittest.TestCase):
     SELECTOR = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                 "github.ref == 'refs/heads/main' && "
-                "(startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && "
-                "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6') || "
+                "'glaeda-nightly-std-xcode-26.6' || "
                 "github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && github.run_attempt == 1 && "
-                "(startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && "
-                "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6') || "
+                "'glaeda-nightly-std-xcode-26.6' || "
                 "'blacksmith-2vcpu-ubuntu-2404' }}")
 
     def check(self, *, selector=SELECTOR, job="decide", workflow="nightly.yml",
