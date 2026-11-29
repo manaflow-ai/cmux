@@ -55,6 +55,7 @@ use super::cloud_start_chat::{self, Machine};
 use super::{GlobalArgs, OutputMode, UsageError};
 use cmux_cloud_start_core::machine_repo::Repo;
 
+mod brief;
 mod local_repo;
 
 /// This command's flags that take the next word as their value.
@@ -74,6 +75,10 @@ const TAKES_VALUE: &[&str] = &[
     "--timeout",
     "--attach",
     "--environment",
+    "--brief",
+    "--done-merged",
+    "--done-in-nightly",
+    "--done-readback",
 ];
 
 /// `--wait` and `--no-wait` take no value in `cmux chat …` and `cloud start-chat` (unlike
@@ -116,7 +121,8 @@ const LIST_VMS: &str = "run `cmux vm ls` for your VMs, or use --on vm:new";
 
 pub(super) const USAGE: &str = "\
 usage: cmux chat [--on TARGET] [--environment ENV] [--harness HARNESS] [--model MODEL]
-                 [--effort EFFORT] [--mode MODE]
+                 [--effort EFFORT] [--mode MODE] [--brief FILE] [--done-merged TEXT]
+                 [--done-in-nightly TEXT] [--done-readback TEXT]
                  [--cwd DIR | --from-folder DIR | --no-folder] [--repo URL] [--name NAME]
                  [--attach FILE]... [-w] [--timeout DURATION] [--json] [[--prompt] TEXT]
 
@@ -176,12 +182,20 @@ names another target:
                      new empty folder on the VM
   --no-folder        A Cloud chat with no folder, as the composer's No folder: a new
                      folder of its own on the VM (~/chats/<chat>), nothing copied;
-                     not with --cwd, --from-folder or --repo  --repo URL         A chat here in a clone of URL: OWNER/NAME on GitHub or any https
+                     not with --cwd, --from-folder or --repo
+  --repo URL         A chat here in a clone of URL: OWNER/NAME on GitHub or any https
                      git URL (GitLab's too), @REF for a branch, tag or commit. Cloned
                      with your git into ~/cmux/repos/HOST/OWNER/NAME, or --cwd DIR;
                      a clone of it already there is used as it is
   --name NAME        The chat's name (a chat here)
   --prompt TEXT      A first prompt (`-` reads it from stdin); a Cloud chat needs one
+  --brief FILE       The first prompt, read from FILE (instead of --prompt); a missing
+                     or empty file starts nothing. The prompt ends with a typed
+                     done-when (## Done when (schema brief/v1)) unless it has one
+  --done-merged TEXT, --done-in-nightly TEXT, --done-readback TEXT
+                     The done-when's clauses (what merged ends the work, whether it
+                     must reach the nightly app, who gets the readback); a clause
+                     left out gets its default, and the block ends with a decide line
   --allow-large      Copy --from-folder even past 20 GB or 500,000 files (a Cloud chat)
   -w, --wait         Wait for the chat's turn to end and print the reply
   --timings          Where a Cloud chat's start went, as a table on stderr
@@ -204,6 +218,7 @@ EXAMPLES
   cmux agents chat new --on cloud --harness claude --effort low -- 'What is 1+1?'
                                             (the same start, by agents chat new's name)
   cmux chat --on vm:dev --cwd /home/cmux/work --prompt 'Run the tests' --json
+  cmux chat --on auto --brief brief.md --done-merged 'cmux#123 merged' --done-readback me
 
 With --wait the answer has session_id, workspace_id, tab_id and reply, here
 and in Cloud; on another machine (--on MACHINE), session_id and reply. The chat goes on with cmux chat send TEXT --wait, cmux chat wait
@@ -252,6 +267,11 @@ pub(super) struct Start {
     pub allow_large: bool,
     /// `--timings`: a Cloud chat's `stages` as a table on stderr (`cloud start-chat --timings`).
     pub timings: bool,
+    /// `--brief FILE`: the first prompt, read from FILE when the chat starts (brief.rs).
+    pub brief: Option<String>,
+    /// `--done-merged|--done-in-nightly|--done-readback`: the typed done-when the first prompt
+    /// ends with (brief.rs).
+    pub done: brief::DoneWhen,
 }
 
 // Parsed once per `cmux chat` run and matched at once: the size of `Run` costs nothing, and a
@@ -354,6 +374,8 @@ pub(super) fn parse_with(
         timeout: None,
         allow_large: false,
         timings: false,
+        brief: None,
+        done: brief::DoneWhen::default(),
     };
     let mut index = 0;
     while let Some(word) = words.get(index).map(String::as_str) {
@@ -438,6 +460,19 @@ pub(super) fn parse_with(
             "--no-wait" => start.wait = false,
             "--allow-large" => start.allow_large = true,
             "--timings" => start.timings = true,
+            "--brief" => {
+                if start.brief.is_some() {
+                    return Err(UsageError::new("give --brief once"));
+                }
+                start.brief = Some(value()?);
+            }
+            "--done-merged" | "--done-in-nightly" | "--done-readback" => {
+                let text = brief::clause(&value()?)
+                    .ok_or_else(|| UsageError::new(format!("{flag} needs a value")))?;
+                if let Some(slot) = start.done.slot(flag) {
+                    *slot = Some(text);
+                }
+            }
             _ => return Err(UsageError::new(format!("unexpected argument {word:?}"))),
         }
         index += 1;
@@ -954,6 +989,9 @@ where
 }
 
 fn run(global: &GlobalArgs, mut start: Start) -> i32 {
+    if let Err(error) = brief::settle(&mut start, brief::read_file, read_stdin) {
+        return usage_failure(&error, global.output);
+    }
     // `--on auto` asks by name for what a start naming no target gets (auto_place.rs).
     if start.on.as_deref().is_some_and(|on| on.trim().eq_ignore_ascii_case(auto_place::AUTO)) {
         start.on = None;
