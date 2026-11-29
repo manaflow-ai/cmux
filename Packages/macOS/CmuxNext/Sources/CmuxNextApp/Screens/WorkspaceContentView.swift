@@ -26,9 +26,6 @@ final class WorkspaceContentView: NSView {
     /// Parked in its window (``ParkingContainer``): set with `isHidden` by `WindowRootView`, so it is
     /// redundant while hidden parking is the only parking.
     private(set) var isParkedOffScreen = false
-    /// The size it had when it hid (`WindowRootView.withdraw`): its pages drew at that size last. A window that laid it
-    /// out at a new size while it is hidden (`WindowController.presettleLikelyNext()`) changes its frame, not this.
-    var hiddenAtSize: NSSize?
 
     /// Parks or shows this workspace's subtree. Observers hear it only while the view is not hidden
     /// (``AppKit/NSView/notifyParkingChange()``): hidden parking sets this after hiding and clears it
@@ -43,7 +40,6 @@ final class WorkspaceContentView: NSView {
     /// Showing a hidden parked view shows it (the side-by-side view unhides companions directly).
     override var isHidden: Bool {
         willSet { if !newValue, isHidden, isParkedOffScreen { isParkedOffScreen = false } }
-        didSet { if !isHidden { hiddenAtSize = nil } }
     }
 
     init(layoutView: NSView, bar: TabStripView) {

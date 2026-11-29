@@ -7,7 +7,7 @@ import Testing
 
 /// Leo 2026-11-29: "i leave a tab then resize another tab and then i go back and then it re-renders instead of simply
 /// already being at hte new position". A workspace hid at its old size and was laid out only when shown; once a resize
-/// ends, the one parked most recently now takes the window's size while hidden, and no other parked one does.
+/// ends, the one hidden last now takes the window's size while hidden (`HiddenWorkspacePresettle`), and no other does.
 @MainActor struct PresettleAfterResizeTests {
     private static func tree(_ keys: [String]) -> DaemonTree {
         var tree = DaemonTree(registryID: "s-local", workspaces: keys.enumerated().map { index, key in
@@ -44,35 +44,36 @@ import Testing
         }
         let older = try #require(controller.parked["k0"])
         let next = try #require(controller.parked["k1"])
+        let presettle = controller.root.presettle
+        let host = controller.root.contentHost
         controller.root.layoutSubtreeIfNeeded()
-        let before = controller.root.contentHost.bounds.size
+        let before = host.bounds.size
         #expect(next.contentView.isHidden && next.contentView.frame.size == before)
-        // Shown again at the size it hid at: nothing to settle.
-        #expect(controller.likelyNextParked == nil)
-        #expect(!controller.presettleLikelyNext())
+        // Hidden at the window's size: nothing to settle.
+        #expect(!presettle.settle(in: host))
+        #expect(presettle.hiddenSize(of: next.contentView) == before)
+        #expect(presettle.hiddenSize(of: older.contentView) == nil, "only the workspace hidden last is settled")
 
         let window = try #require(controller.window)
-        window.setContentSize(NSSize(width: 1300, height: 820))
+        let settles = presettle.settles
+        window.setContentSize(NSSize(width: 1300, height: 820)) // queues the settle (windowDidResize)
         controller.root.layoutSubtreeIfNeeded()
-        let after = controller.root.contentHost.bounds.size
+        let after = host.bounds.size
         #expect(after != before)
-        #expect(controller.likelyNextParked === next, "the most recently parked workspace is the one a switch back shows")
-
-        let presettles = WindowController.presettles
-        #expect(controller.presettleLikelyNext())
-        #expect(WindowController.presettles == presettles &+ 1)
+        _ = presettle.settle(in: host) // the queued task may have run already
+        #expect(presettle.settles == settles &+ 1, "one resize settles one workspace once")
         #expect(next.contentView.isHidden, "settling showed the workspace")
-        #expect(next.contentView.frame.size == after, "the likely next workspace kept its old size while hidden")
-        #expect(next.contentView.hiddenAtSize == before, "the size it hid at must stay: its chats drew nothing hidden")
-        #expect(older.contentView.frame.size == before, "an older parked workspace was laid out too: the cost grows with them")
+        #expect(next.contentView.frame.size == after, "the workspace hidden last kept its old size while hidden")
+        #expect(presettle.hiddenSize(of: next.contentView) == before, "the size it hid at must stay: its chats drew nothing hidden")
+        #expect(older.contentView.frame.size == before, "an older hidden workspace was laid out too: the cost grows with them")
         // Settled once: a second pass finds nothing.
-        #expect(controller.likelyNextParked == nil)
-        #expect(!controller.presettleLikelyNext())
+        #expect(!presettle.settle(in: host))
+        #expect(presettle.settles == settles &+ 1)
 
         // Shown, it forgets the size it hid at.
         state.showWorkspace("k1")
         controller.showWorkspace(requested: state.workspaceID)
         #expect(!next.contentView.isHidden)
-        #expect(next.contentView.hiddenAtSize == nil)
+        #expect(presettle.hiddenSize(of: next.contentView) == nil)
     }
 }
