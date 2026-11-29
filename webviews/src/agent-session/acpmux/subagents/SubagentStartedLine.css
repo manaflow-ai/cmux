@@ -2,8 +2,15 @@
    column every iconed row's words share (transcript-status-text-column.test.ts,
    transcript-row-alignment.test.ts): the chip's inline inset hangs into the gap after the icon, as a
    received line's sender does (AgentTag.css .cv-received__from). */
-.cv-subagent-started .cv-agent-tag.cv-subagent-started__lead.is-open {
-  margin-inline-start: calc(-1 * var(--ds-space-1));
+/* Every name chip's words sit where plain words would, 8px from an icon or the next word: its pad
+   hangs into the gaps on both sides (TranscriptActivityRow.css keeps that pad and its hover pill
+   uncut). A line that ends on a name (ar "انتهى {name}") widens its clip box past that name's pad. */
+.cv-subagent-started .cv-agent-tag.is-open {
+  margin-inline: calc(-1 * var(--ds-space-1));
+}
+.cv-subagent-started[data-name-ends] .cv-agent-activity__sentence {
+  padding-inline-end: var(--ds-space-1);
+  margin-inline-end: calc(-1 * var(--ds-space-1));
 }
 .cv-subagent-started .cv-agent-tag.cv-subagent-started__lead.is-plain {
   margin-inline-start: calc(-1 * var(--cv-disclosure-gap));
@@ -74,25 +81,44 @@
   color: inherit;
   border-radius: 999px;
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): the face keeps its tone, so it lays the stronger backing (2:1 before). */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-subagent-started__face {
+  background-image: var(--ui-picture-backing-strong);
+}
 .cv-subagent-started__face:disabled {
   cursor: default;
 }
+/* One step between faces, the line's own gap: the first face in the icon column and the rest on the
+   same 24px pitch, then the count 8px on, as every icon's words are. */
 .cv-subagent-started__faces {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-1, 4px);
-  margin-inline-end: var(--ds-space-2, 8px);
+  gap: var(--cv-tool-gap);
   vertical-align: middle;
 }
 /* In a narrow pane the icons that do not fit drop whole, as the composer hat's kinds do, and the
    count's words stay whole: the strip wraps onto a line it never shows. It used to shrink with no
    wrap, which sliced the third icon down the middle in a 280px pane (Leo, 2026-11-23: "the fuck are
-   these cutting off into ellipses so soon anyways?"). One face's height (AgentIdentity size 14). */
+   these cutting off into ellipses so soon anyways?"). One face's height (AgentIdentity size 16), and
+   its clip box a half step past it on every side, where a face's badge hangs at whichever corner the
+   look puts it (senderBadge.ts: 2px at 16): a wrapped face starts a gap below, still out of sight. */
 .cv-subagent-started .cv-agent-activity__sentence > .cv-subagent-started__faces {
   flex: 0 1 auto;
   flex-wrap: wrap;
-  height: var(--cmux-menu-icon-size);
+  align-content: flex-start;
+  box-sizing: content-box;
+  height: var(--cv-row-glyph);
+  padding: var(--grid-half-step);
+  margin: calc(-1 * var(--grid-half-step));
   overflow: hidden;
+}
+/* Once they all finished, the faces sit closer: 5px apart, the strip pulled into the icon gap so the
+   first face (icon column) and the rest share one 21px pitch; the count stays 8px after. */
+.cv-subagent-started[data-ended] .cv-agent-activity__sentence > .cv-subagent-started__faces {
+  --cv-finished-face-gap: 5px;
+  column-gap: var(--cv-finished-face-gap);
+  margin-inline-start: calc(var(--cv-finished-face-gap) - var(--cv-tool-gap) - var(--grid-half-step));
 }
 .cv-subagent-started__more {
   flex: none;

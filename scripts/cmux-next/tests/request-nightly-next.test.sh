@@ -89,6 +89,10 @@ if [[ "\$url" == https://gh-events.cmux.com/compile-checks/v1/* ]]; then
     down) printf 000; exit 7 ;;
     404) printf 404; exit 0 ;;
     429|503) printf "\$st"; exit 0 ;;
+    superseded:*)
+      printf '{"sha": "%s", "repo": "o/r", "recipe_version": 2, "configuration": "release-onone", "state": "superseded", "superseded_by": "%s"}\n' \
+        "\$c" "\${st#superseded:}" > "\${out:-/dev/stdout}"
+      printf 200; exit 0 ;;
   esac
   printf '{"sha": "%s", "repo": "o/r", "recipe_version": 2, "configuration": "release-onone", "state": "%s"}\n' "\$c" "\$st" > "\${out:-/dev/stdout}"
   printf 200; exit 0
@@ -327,6 +331,28 @@ for word in fail running; do
   grep -q "${covered:0:12}: not prechecked yet" <<<"$out" || fail "the $word covering tip must leave it pending:" "$out"
   run_id=$((run_id + 1))
 done
+# The controller names the covering check (hq#35798): it is read first, so a pending commit between
+# them no longer hides its pass. Shape of 2026-11-28: c6a61b31 read "no verdict" while 735222b6, four
+# first-parent commits on and listing it in Covers, had passed; the walk stopped at 08f09f55 (queued).
+echo running > "$TMP/precheck/$checked"
+git_q -C "$src" checkout -q --detach "$checked"
+echo after > "$src/cmux-tui/a"
+git_q -C "$src" add -A
+git_q -C "$src" commit -m "the covering push tip, checked and passed"
+covering=$(git -C "$src" rev-parse HEAD)
+git_q -C "$src" update-ref refs/heads/feat-cmux-next "$covering"
+git_q -C "$src" checkout -q --detach "$covered"
+echo "superseded:$covering" > "$TMP/precheck/$covered"
+RUN_ID=$run_id request --sha "$covered" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$covered" || fail "a superseded commit whose named covering check passed must be promoted past a pending commit:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "superseded by ${covering:0:12}" <<<"$out" || fail "the named covering check must be in the precheck reason:" "$out"
+run_id=$((run_id + 1))
+# A named check that is not after it on the branch is not read as covering it.
+echo "superseded:$head" > "$TMP/precheck/$covered"
+RUN_ID=$run_id request --sha "$covered" --release-compile-green
+[[ "$status" == 0 ]] && ! dispatched "$covered" || fail "a named check that is not a descendant must not cover it:" "$out" "$(cat "$TMP/gh.log")"
+run_id=$((run_id + 1))
+rm -f "$TMP/precheck/$checked" "$TMP/precheck/$covered"
 git_q -C "$src" update-ref -d refs/heads/feat-cmux-next
 git_q -C "$src" checkout -q --detach "$head"
 
@@ -959,12 +985,22 @@ echo '[{"status":"completed","conclusion":"success","event":"push"}]' > "$TMP/gh
 RUN_ID=129 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && backfilled && ! dispatched "$pending" \
   || fail "a tip whose only run succeeded without a tree must be backfilled:" "$out" "$(cat "$TMP/gh.log")"
-# A green backfill dispatch that published nothing is not re-dispatched every tick.
-for run in '{"status":"completed","conclusion":"failure","event":"push"}' '{"status":"in_progress","conclusion":null,"event":"push"}' \
+# A cancelled push run (base-coalesce's held window or the queued-run supersede)
+# built nothing too: it counts as no run (2026-11-29: the feed sat on one commit
+# from 03:23 to past 05:00Z behind a tip whose only run was cancelled).
+echo '[{"status":"completed","conclusion":"cancelled","event":"push"}]' > "$TMP/gh-runs-json"
+RUN_ID=131 request --tree-ready "$pending"
+[[ "$status" == 0 ]] && backfilled && ! dispatched "$pending" \
+  || fail "a tip whose only run is a cancelled push must be backfilled:" "$out" "$(cat "$TMP/gh.log")"
+# A green backfill dispatch that published nothing is not re-dispatched every tick,
+# and neither is a cancelled one; a skipped backfill says why.
+for run in '{"status":"completed","conclusion":"cancelled","event":"workflow_dispatch"}' \
+           '{"status":"completed","conclusion":"failure","event":"push"}' '{"status":"in_progress","conclusion":null,"event":"push"}' \
            '{"status":"completed","conclusion":"success","event":"workflow_dispatch"}'; do
   echo "[$run]" > "$TMP/gh-runs-json"
   RUN_ID=130 request --tree-ready "$pending"
-  [[ "$status" == 0 ]] && ! backfilled || fail "a tip run $run must still count (no backfill):" "$out" "$(cat "$TMP/gh.log")"
+  [[ "$status" == 0 ]] && ! backfilled && grep -q "backfill: not dispatching for the tip" <<<"$out" \
+    || fail "a tip run $run must still count (no backfill, with a reason):" "$out" "$(cat "$TMP/gh.log")"
 done
 rm -f "$TMP/gh-runs-json"
 echo 1 > "$TMP/gh-runs"

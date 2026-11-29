@@ -1,12 +1,12 @@
 // The background picker's scope (cx-t2x.5): Change Background… on a workspace opens the picker for
 // that workspace, which can keep its own background over appearance.background.
 import { Button } from "../../../ui/Button";
-import { watchPress } from "../../../ui/pressRelease";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "../context";
 import type { WorkspaceBackground } from "../ops";
 import { t } from "../strings";
 import { rangeFill } from "../format";
+import { rangeDrag } from "../../../ui/rangeRelease";
 
 /** The tile that clears a workspace's own background, so it follows All Workspaces again. */
 export const FOLLOW_ID = "follow";
@@ -119,14 +119,6 @@ export function WorkspaceOpacity({
     if (pending.current !== null) store.previewWorkspaceBackground(background.workspace, undefined);
   };
   useEffect(() => () => endOnLeave.current(), []);
-  // The slider's press, followed to its end wherever the page hears it (pressRelease.ts): every end
-  // releases, as its pointerup did.
-  const stopPress = useRef<() => void>(undefined);
-  const releaseRef = useRef(release);
-  useLayoutEffect(() => {
-    releaseRef.current = release;
-  });
-  useEffect(() => () => stopPress.current?.(), []);
   return (
     <div className="rows">
       <div className="row" data-workspace-opacity="">
@@ -161,22 +153,14 @@ export function WorkspaceOpacity({
                   if (keySave.current !== null) clearTimeout(keySave.current);
                   keySave.current = setTimeout(release, KEY_SAVE_MS);
                 }}
-                onPointerDown={(event) => {
-                  dragging.current = true;
-                  stopPress.current?.();
-                  stopPress.current = watchPress(event.currentTarget.ownerDocument, {
-                    pointerId: event.pointerId,
-                    end: () => {
-                      stopPress.current = undefined;
-                      dragging.current = false;
-                      releaseRef.current();
-                    },
-                  });
-                }}
-                onBlur={() => {
-                  dragging.current = false;
-                  release();
-                }}
+                // A drag on the thumb ends on its mouseup, with no pointerup (rangeRelease.ts).
+                {...rangeDrag({
+                  start: () => (dragging.current = true),
+                  end: () => {
+                    dragging.current = false;
+                    release();
+                  },
+                })}
               />
               {stored !== null && (
                 <Button variant="ghost" size="sm" type="button" className="link-button" onClick={() => void save(null)}>
