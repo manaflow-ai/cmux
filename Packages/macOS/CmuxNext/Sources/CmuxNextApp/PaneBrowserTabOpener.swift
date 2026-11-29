@@ -37,7 +37,8 @@ struct PaneBrowserTabOpener {
     /// refused or closed first; `then` is not called. Only when ``opensInSplit`` holds.
     func open(url: URL?, engine requested: String?, inherited: String?, adopting child: (any BrowserTab)?, // perf-hot: 10ms new-tab (the key's turn of every new browser tab)
               background: Bool, profile: String?, notice: String?, opener: SurfaceID?,
-              placementOwner: Bool = false, split: BrowserTabSplitRequest? = nil, then: (@MainActor (SurfaceID) -> Void)?) -> Bool {
+              placementOwner: Bool = false, split: BrowserTabSplitRequest? = nil, machine: String? = nil,
+              then: (@MainActor (SurfaceID) -> Void)?) -> Bool {
         let services = controller.services
         var target = url
         // chrome://history and chrome://bookmarks open cmux's pages; chrome://settings opens Settings
@@ -133,7 +134,7 @@ struct PaneBrowserTabOpener {
                     let surface = try await pageRequests.openers.open(opener, foreground: !background, in: model,
                                                                       browserTabs: browserTabs) { after in
                         try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice,
-                                                   activate: !background && !beside, after: after)
+                                                   activate: !background && !beside, after: after, machine: machine)
                     }
                     if let child { pageRequests.adopt(child, surface: surface) }
                     if beside {

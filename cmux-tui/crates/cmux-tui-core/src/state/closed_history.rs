@@ -1192,9 +1192,8 @@ pub(super) fn frontend_browser_record(
         title: None,
         favicon_url: None,
         profile_id: tab["browser_profile_id"].as_str().map(str::to_string),
-        // The app that shows the reopened tab claims it.
-        owner: None,
-        machine: None,
+        owner: None, // The app that shows the reopened tab claims it.
+        machine: tab["machine"].as_str().map(str::to_string),
     })
 }
 

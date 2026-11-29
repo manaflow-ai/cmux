@@ -1425,10 +1425,9 @@ fn window_projection_migrates_to_unadopted_records_that_the_app_adopts() {
     assert_eq!(read(&mux, "window_record.list", json!({})).as_array().unwrap().len(), 1);
 }
 
-/// A frontend browser record carries the install id of the app that hosts
-/// it: set at creation or by `tab.update {owner}`, shown as `extra.owner`
-/// on the tab snapshot and its `session.events` restatement, and refused on
-/// a tab that is not frontend-rendered.
+/// A frontend browser record carries its host app's install id: set at creation or by
+/// `tab.update {owner}`, shown as `extra.owner` on the tab snapshot and its `session.events`
+/// restatement, and refused on a tab that is not frontend-rendered.
 #[test]
 fn frontend_browser_owner_is_set_by_the_app_and_shown_on_the_tab() {
     let mux = Mux::new_for_test("state-browser-owner", SurfaceOptions::default());
