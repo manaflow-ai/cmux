@@ -3,9 +3,9 @@
 # Mac's own display and on a 120 Hz CGVirtualDisplay (scripts/ci/frame-pacing/vdisplay.m), one PRESENT_PROBE
 # {json} line per path and display. Measures why the screen-share gate's Screen stage is one frame over a vsync.
 #   cmux-ci run --class exclusive --measurement --display --label measure \
-#     --script scripts/measure/screen-stream-eval/present-probe.sh --ref <sha> [--arg=samples=60] --timeout 900
+#     --script scripts/measure/present-probe.sh --ref <sha> [--arg=samples=60] --timeout 900
 set -uo pipefail
-cd "$(dirname "$0")/../../.." || exit 3
+cd "$(dirname "$0")/../.." || exit 3
 samples=60
 for arg in "$@"; do
   case "$arg" in

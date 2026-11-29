@@ -121,6 +121,9 @@ final class Sink: NSObject, SCStreamOutput {
 
 let sink = Sink()
 var stream: SCStream?
+/// False when ScreenCaptureKit could not start (no Screen Recording grant): only Metal's presentedTime is measured.
+var captured = true
+var sckError: String?
 
 func set(_ white: Bool) -> (commit: UInt64, presented: UInt64?) {
     switch path {
@@ -174,22 +177,26 @@ func measure() {
         white.toggle()
         let done = DispatchSemaphore(value: 0)
         var display: UInt64 = 0
-        sink.lock.lock()
-        sink.waiting = (white, 0, { display = $0; done.signal() })
-        sink.lock.unlock()
+        if captured {
+            sink.lock.lock()
+            sink.waiting = (white, 0, { display = $0; done.signal() })
+            sink.lock.unlock()
+        }
         let target = white
         let (commit, at) = DispatchQueue.main.sync { set(target) }
+        if let at { presented.append(ms(Int64(bitPattern: at &- commit))) }
+        if !captured { continue }
         if done.wait(timeout: .now() + 0.5) == .timedOut {
             missed += 1
             sink.lock.lock(); sink.waiting = nil; sink.lock.unlock()
             continue
         }
         shown.append(ms(Int64(bitPattern: display &- commit)))
-        if let at { presented.append(ms(Int64(bitPattern: at &- commit))) }
     }
     var out: [String: Any] = ["path": path, "hz": hz, "mode_hz": Int(modeHz.rounded()), "display": wantedID,
                               "n": shown.count, "missed": missed, "commit_to_display_ms": pct(shown)]
     if !presented.isEmpty { out["presented_ms"] = pct(presented) }
+    if let sckError { out["sck_error"] = sckError }
     let data = try! JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
     print(String(decoding: data, as: UTF8.self))
     exit(0)
@@ -213,7 +220,9 @@ Task {
         try await s.startCapture()
         stream = s
     } catch {
-        fail("SCK: \(error.localizedDescription.replacingOccurrences(of: "\"", with: "'"))")
+        // Still measure Metal's own presentedTime; the AppKit and layer paths then have no number.
+        captured = false
+        sckError = error.localizedDescription
     }
     try? await Task.sleep(nanoseconds: 1_000_000_000)
     Thread.detachNewThread(measure)
