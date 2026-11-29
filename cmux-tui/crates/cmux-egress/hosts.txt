@@ -29,10 +29,10 @@ accounts.google.com
 # when: when you add Vercel AI Gateway in Settings > Models, or an agent uses your Vercel AI Gateway key
 # off: remove the Vercel AI Gateway key in Settings > Models
 ai-gateway.vercel.sh
-# the Google Vertex AI API, when you add Google Vertex AI in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Google Vertex AI key; the key alone when Settings reads its model list
-# when: when you add Google Vertex AI in Settings > Models, or an agent uses your Google Vertex AI key
-# off: remove the Google Vertex AI key in Settings > Models
+# Google Vertex AI, when you give an agent (Gemini, Antigravity) a Google Cloud Vertex key
+# sends: your prompts, the files and output the agent sends, and your Google Cloud key
+# when: when an agent uses your Vertex key
+# off: remove the Google Cloud key
 aiplatform.googleapis.com
 # cmux's chat relay API on staging, only when chosen
 # sends: your chatmux session's messages and your account token
