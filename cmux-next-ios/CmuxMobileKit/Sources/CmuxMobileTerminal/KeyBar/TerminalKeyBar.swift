@@ -5,24 +5,23 @@ import SwiftUI
 
 /// The key row (classic cmux iOS's accessory toolbar): pinned at the leading
 /// edge the keyboard key, the joystick and the compose key; then a scroller
-/// of keys that hug their labels, in `KeyBarLayout`'s order (classic's, with
-/// the arrows before the agent launchers), ending in Hide Toolbar.
+/// of keys that hug their labels, in classic's order, ending in Hide Toolbar.
 /// It shows whether or not the keyboard is up. Each key is its own Liquid
 /// Glass cap (classic: `.glass()` / `.prominentGlass()`), in cmux NEXT's
 /// small-radius shape; there is no bar behind them.
 struct TerminalKeyBar: View {
     let model: TerminalModel
-    var layout: KeyBarLayout = .current
     /// Scroller keys clipped at its edges (`KeyBarClipping`): hidden from
     /// accessibility, offered as row actions.
     @State private var clipped = KeyBarClippedKeys()
 
     var body: some View {
         ScrollView(.horizontal) {
-            // Its own view, fed only reference types and a plain enum, so
-            // SwiftUI skips the ~30 glass keys' bodies when the bar's body
-            // runs again with the same inputs.
-            KeyBarScrollerKeys(model: model, layout: layout, clipped: clipped)
+            // Its own view, fed only reference types: the per-frame
+            // `scrolled` updates below re-evaluate this bar's body, but
+            // SwiftUI skips the ~30 glass keys' bodies when their inputs are
+            // unchanged (they were rebuilt every scroll frame: the lag).
+            KeyBarScrollerKeys(model: model, clipped: clipped)
         }
         .scrollIndicators(.hidden)
         // At rest a key an edge cuts is not drawn (`KeyBarClipping.isWhole`):
@@ -64,7 +63,7 @@ struct TerminalKeyBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("More keys")
         .accessibilityActions {
-            ForEach(layout.scroller.filter { clipped.keys.contains($0) }, id: \.self) { key in
+            ForEach(KeyBarKey.row.filter { clipped.keys.contains($0) }, id: \.self) { key in
                 Button(key.accessibilityLabel) { model.keyBar(key) }
             }
         }
@@ -98,16 +97,15 @@ final class KeyBarClippedKeys {
     }
 }
 
-/// The scroller's keys (`KeyBarLayout`), ending in Hide Toolbar.
+/// The scroller's keys, in classic's order, ending in Hide Toolbar.
 struct KeyBarScrollerKeys: View {
     let model: TerminalModel
-    let layout: KeyBarLayout
     let clipped: KeyBarClippedKeys
 
     var body: some View {
         GlassEffectContainer(spacing: 0) {
             HStack(spacing: TerminalDockMetrics.keySpacing) {
-                ForEach(layout.scroller, id: \.self) { key in
+                ForEach(KeyBarKey.row, id: \.self) { key in
                     KeyBarScrollerKey(key: key, model: model, clipped: clipped)
                 }
             }
