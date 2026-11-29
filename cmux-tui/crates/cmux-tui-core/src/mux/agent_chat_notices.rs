@@ -353,8 +353,8 @@ impl Mux {
                 && row
                     .surface
                     .is_some_and(|row_surface| tabs.iter().any(|(tab, _)| *tab == row_surface))
-                && row.title == notice.title
-                && row.body == notice.body
+                && (row.title == notice.title && row.body == notice.body
+                    || notice.failure.is_some() && row.title.ends_with("stopped responding"))
         }) {
             return;
         }
@@ -1425,7 +1425,7 @@ impl Chat {
                             subtitle: (code != FailureCode::Other).then(|| code.code().to_owned()),
                             body: short(text, MAX_BODY_CHARS),
                             level: NotificationLevel::Error,
-                            restated: false,
+                            restated: before.is_none(), // a dead daemon's lost notice told it
                             failure: Some(code),
                         });
                     }
