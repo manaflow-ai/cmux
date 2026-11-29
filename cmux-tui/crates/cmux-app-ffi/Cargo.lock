@@ -514,6 +514,7 @@ dependencies = [
  "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
