@@ -259,7 +259,17 @@ export const BENCHES: readonly Bench[] = [
   {
     name: "sim-ladder-500",
     file: "sim-ladder.bench.ts",
-    args: ["--axes", "tabs", "--tabs-rungs", "50,200,500", "--freeze-tabs", "--sessions", "3000", "--row-prefix", "sim_ladder_500"],
+    args: [
+      "--axes",
+      "tabs",
+      "--tabs-rungs",
+      "50,200,500",
+      "--freeze-tabs",
+      "--sessions",
+      "3000",
+      "--row-prefix",
+      "sim_ladder_500",
+    ],
     timeoutMs: 2_400_000,
     ownPart: true,
   },
