@@ -69,9 +69,66 @@ pub(crate) fn read_stdin_line(allow_empty: bool) -> Result<Option<Zeroizing<Stri
         }
         parse_line(&bytes).map(Some).map_err(|_| malformed())
     }
+    // No poll(2) on a Windows pipe: a reader thread reads to EOF and the caller waits for it
+    // within the same two seconds. A writer that never closes leaves the thread blocked in its
+    // read; the command fails and exits, which ends it. Before this the branch refused every
+    // value, so `acpmux host join` on Windows always failed (run 46287435480).
     #[cfg(not(unix))]
     {
-        Err(malformed())
+        use std::io::Read;
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(2);
+        // Each chunk read, then None at EOF; an Err on a failed read.
+        let (sent, got) =
+            std::sync::mpsc::sync_channel::<std::io::Result<Option<Zeroizing<Vec<u8>>>>>(8);
+        std::thread::Builder::new()
+            .name("join-stdin".into())
+            .spawn(move || {
+                let mut input = std::io::stdin().lock();
+                loop {
+                    let mut chunk = Zeroizing::new(vec![0u8; 512]);
+                    let read = match input.read(&mut chunk) {
+                        Ok(0) => Ok(None),
+                        Ok(count) => {
+                            chunk.truncate(count);
+                            Ok(Some(chunk))
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(e) => Err(e),
+                    };
+                    let last = !matches!(read, Ok(Some(_)));
+                    if sent.send(read).is_err() || last {
+                        return;
+                    }
+                }
+            })
+            .map_err(|_| malformed())?;
+        let mut bytes = Zeroizing::new(Vec::new());
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match got.recv_timeout(left) {
+                Ok(Ok(Some(chunk))) => {
+                    bytes.extend_from_slice(&chunk);
+                    if bytes.len() as u64 > MAX_BYTES {
+                        return Err(malformed());
+                    }
+                }
+                Ok(Ok(None)) => break,
+                Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => return Err(malformed()),
+                Err(RecvTimeoutError::Timeout) => {
+                    return if bytes.is_empty() && allow_empty {
+                        Ok(None)
+                    } else {
+                        Err(malformed())
+                    };
+                }
+            }
+        }
+        if bytes.is_empty() && allow_empty {
+            return Ok(None);
+        }
+        parse_line(&bytes).map(Some).map_err(|_| malformed())
     }
 }
 

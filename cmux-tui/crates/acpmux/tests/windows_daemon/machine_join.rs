@@ -210,7 +210,14 @@ fn daemon_service_installs_and_removes_the_logon_task() {
     let xml = String::from_utf8_lossy(&registered.stdout).to_string();
     assert!(xml.contains("<LogonTrigger>"), "{xml}");
     assert!(xml.contains("<Arguments>daemon start</Arguments>"), "{xml}");
-    assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"), "{xml}");
+    // Task Scheduler's export leaves out a setting at its default, and LeastPrivilege is the
+    // default run level: the registered task shows no <RunLevel> at all (run 46287435480). Only
+    // an elevated one is written out, so the task runs unelevated when none is there.
+    assert!(!xml.contains("HighestAvailable"), "{xml}");
+    assert!(
+        !xml.contains("<RunLevel>") || xml.contains("<RunLevel>LeastPrivilege</RunLevel>"),
+        "{xml}"
+    );
     assert_eq!(service("status")["installed"], true);
     // Again: the same XML, nothing re-registered.
     assert_eq!(service("install")["changed"], false);
