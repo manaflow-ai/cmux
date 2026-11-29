@@ -134,9 +134,16 @@ extension LiveCoordinator {
         session.workspaces.onNotification = { [weak session] post in session?.terminalFeed.notificationPosted(post) }
         let outputMac = session.macID
         session.workspaces.onTerminalOutput = { [weak self] tab in self?.onTerminalOutput?(tab, outputMac) }
-        session.acpmux.onWatchEvent = { [weak session] event in
+        session.acpmux.onWatchEvent = { [weak self, weak session] event in
             guard let session else { return }
             let hub = session.acpmux
+            // The chats are ready the moment the list is in, which is before `bind` returns (it
+            // still seeds the pending prompts): a failure the bind before left says nothing from
+            // here on, not only once this bind returns (#46669's follow made that gap a read).
+            if hub.isReady, session.chatsError != nil {
+                session.chatsError = nil
+                self?.phaseChanged(session)
+            }
             session.feed.handle(event, sessions: hub.sessions)
             // One chat's event updates that chat's entries; only a whole list rebuilds them. Each
             // event used to rebuild both maps over every chat on the main actor (about 30,000
@@ -1007,8 +1014,10 @@ extension LiveCoordinator {
                 replica.close()
                 return
             }
+            // The bar's words come from the Mac's shared presence (``ChiefSession/macPresence``):
+            // "offline" only while the link is not up, never a copy set here.
+            session.macPresenceSource = { [weak self] id in self?.store.macPresence(id) ?? .untracked }
             session.use(replica)
-            session.status = ChiefSources.macOfflineReason
         }
     }
 
@@ -1031,6 +1040,7 @@ extension LiveCoordinator {
         // Try Again on Chief's unavailable bar opens the channel again on this link.
         session.reconnect = { [weak self] in self?.retryChief() }
         session.macName = owner.name
+        session.macPresenceSource = { [weak self] id in self?.store.macPresence(id) ?? .untracked }
         // A file a Chief message links to previews from this Mac (absolute paths only).
         let fileScope = ArtifactThumbnailOwner.remote(accountID: userID, macID: owner.macID, resource: "chief")
         session.fileSource = LinkFileArtifactSource(macName: owner.name, baseDirectory: nil,
@@ -1141,6 +1151,15 @@ extension LiveCoordinator {
         return listed != built
     }
 
+    /// The Mac sent its workspaces: a "didn't send its workspaces" left by the deadline on a slow
+    /// first load no longer stands, so Diagnostics drops it with no Retry (Leo, 2026-11-27: "An error
+    /// set by a timeout clears when the next good data arrives").
+    func workspacesArrived(_ session: MacSession) {
+        guard session.daemonError != nil else { return }
+        session.daemonError = nil
+        updateDiagnostics(session)
+    }
+
     private func apply(_ tree: DaemonTree, session: MacSession) {
         let macID = session.macID
         guard sessions[macID] === session else { return }
@@ -1159,12 +1178,11 @@ extension LiveCoordinator {
                 sourcedSessions[key] = (tabID: used.tabID, macID: used.macID, session: bound, provisional: false)
                 continue
             }
-            let listedSession = tree.agentTabs[used.tabID]?.session
-            chatSessionChanged(id: used.tabID, macID: used.macID,
-                               carryWaiting: !(used.session != nil && listedSession != nil && used.session != listedSession))
+            chatSessionChanged(id: used.tabID, macID: used.macID)
         }
         store.replaceWorkspaces(macID: macID, with: tree.workspaces)
         store.handleMacData(.received(count: tree.workspaces.count), macID: macID)
+        workspacesArrived(session)
         // Rows of tabs and workspaces closed on the Mac or on this phone leave the Feed.
         feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: macID)
         session.fedData = true
@@ -1248,6 +1266,9 @@ extension LiveCoordinator {
         // A closed (idle) link cannot reattach: its terminals say so until it opens again.
         // Not while the team is still starting (a cold launch before its first list):
         // nothing has dialed yet, so nothing has failed.
+        // The link's own phase is the source ``AppStore/macPresence(_:)`` is built from, so it is
+        // read here directly: a presence read can trail the phase and hold the tabs "online"
+        // through a drop, which leaves them unattached when the link returns.
         let offline = LinkOutageClock.terminalsOffline(phase, down: down, teamStarted: registeredTeamID != nil)
         session.terminalsOffline = offline
         session.terminals.removeAll { $0.session == nil }
@@ -1313,44 +1334,18 @@ extension LiveCoordinator {
         }
     }
 
-    /// One line per linked Mac for its section header and Settings. "Offline" shows only once
-    /// the link has been down for the shared quiet bound (`QuietStatusGate.threshold`); a link
-    /// that heals within it never says a word.
+    /// One line per linked Mac for its section header and Settings.
     private func statusLines() -> [String: String] {
         var status: [String: String] = [:]
-        let now = instants.now()
         for session in sessions.values {
-            guard let target = session.link.target else { continue }
-            let phase = session.link.phase
-            let quietOver = session.linkDownSince.map { now - $0 >= QuietStatusGate.threshold } ?? false
-            var line = phase.statusLine(macName: target.name, media: session.link.media, block: session.link.networkBlock)
-            if phase != .signedOut, !quietOver { line = nil }
+            guard let target = session.link.target,
+                  let line = session.link.phase.statusLine(macName: target.name, media: session.link.media,
+                                                           block: session.link.networkBlock) else { continue }
             // Keep the section header actionable and calm. Raw acpmux/daemon
             // failures belong in diagnostics, never in the normal status line.
-            if session.outdated {
-                status[target.macID] = line.map { "\($0) · Update cmux on this Mac" } ?? "Update cmux on this Mac"
-            } else if let line {
-                status[target.macID] = line
-            }
+            status[target.macID] = session.outdated ? "\(line) · Update cmux on this Mac" : line
         }
         return status
-    }
-
-    /// Reads the status lines again when a down link reaches the quiet bound, so its
-    /// "Offline" appears then (nothing else changes at that instant).
-    private func scheduleQuietStatus(_ session: MacSession) {
-        session.quietStatusTask?.cancel()
-        session.quietStatusTask = nil
-        guard let since = session.linkDownSince else { return }
-        let wait = QuietStatusGate.threshold - (instants.now() - since)
-        guard wait > .zero else { return }
-        session.quietStatusTask = Task { [weak self] in
-            guard let clock = self?.clock else { return }
-            do { try await clock.sleep(for: wait) } catch { return }
-            guard let self else { return }
-            let status = self.statusLines()
-            if status != self.store.macLinkStatus { self.store.macLinkStatus = status }
-        }
     }
 
     private func updateDiagnostics(_ session: MacSession) {
@@ -1373,13 +1368,13 @@ extension LiveCoordinator {
         updateMacState(session)
         updateTerminalsOffline(session)
         updateNetworkReturnWatch()
-        scheduleQuietStatus(session)
         let status = statusLines()
         if status != store.macLinkStatus { store.macLinkStatus = status }
         // The banner speaks for the focused Mac only: another Mac's link
         // shows in its own section header.
         guard session === focused else { return }
         let phase = session.link.phase
+        bannerTask?.cancel()
         let name = session.link.target?.name ?? "Mac"
         // A link coming up or coming back shows nothing until it took longer than
         // the shared 10 s bound (QuietStatusGate.threshold); a state with an
@@ -1392,20 +1387,30 @@ extension LiveCoordinator {
         case .signedOut:
             bannerHold.show(.signedOut)
         case .connected:
-            // Back: the banner just goes. No "Connected" flash after a reconnect (audit 20,
-            // ceremony): the live rows say it, and a flapping link flashed it every time.
-            bannerHold.show(nil)
+            // "Connected" only answers a banner that was on screen; a held one never showed.
+            if everConnected, let shown = banner, shown != .connected {
+                bannerHold.show(.connected)
+                bannerTask = Task { [weak self, clock] in
+                    do { try await clock.sleep(for: .milliseconds(1500)) } catch { return }
+                    self?.bannerHold.show(nil)
+                }
+            } else {
+                bannerHold.show(nil)
+            }
+            everConnected = true
             if let macID = session.link.target?.macID { connectedMacIDs.insert(macID) }
-        case .connecting:
-            // Dialing or redialing: nothing until it has lasted the quiet bound, then the
-            // one "Can't reach" chip with Retry (a blip never draws a word).
-            bannerHold.hold(ConnectionBannerState.connectionFailed.identified(session.macID), for: QuietStatusGate.threshold)
+        case .connecting(_, let attempt):
+            if attempt == 1, !everConnected {
+                bannerHold.hold(.connecting(to: name, identity: session.macID), for: QuietStatusGate.threshold)
+            } else {
+                bannerHold.hold(.reconnecting(to: name, identity: session.macID), for: QuietStatusGate.threshold)
+            }
         case .waiting(let transport, let attempt, let reason, _):
             let state = Self.waitingBanner(
                 macName: name, transport: transport, reason: reason, attempt: attempt,
                 wasConnected: session.link.target.map { connectedMacIDs.contains($0.macID) } ?? false,
                 relayAvailable: relayAvailable, identity: session.macID)
-            if state == ConnectionBannerState.connectionFailed.identified(session.macID) {
+            if state == .reconnecting(to: name, identity: session.macID) {
                 bannerHold.hold(state, for: QuietStatusGate.threshold)
             } else {
                 bannerHold.show(state)
@@ -1413,17 +1418,24 @@ extension LiveCoordinator {
         }
     }
 
+    /// Redial attempts after a lost link that still read "Reconnecting"
+    /// (about the first half minute of the backoff); later ones say why.
+    nonisolated static let reconnectingAttempts = 6
+
     /// The banner while a redial waits out its backoff. An offline Mac is not
-    /// a connection failure: presence says so, and it shows at once. Any other
-    /// wait is the link redialing on its own: "Offline · Retry", held for the
-    /// shared quiet bound (`bannerHold`), so a lost link that comes
-    /// back within it draws nothing. Transport and relay details stay in
-    /// Settings diagnostics.
+    /// a connection failure. A Mac a link was connected to is being
+    /// reconnected (the machine keeps retrying), so a lost link reads
+    /// "Reconnecting", not "Can't reach", which reads as giving up, for the
+    /// first `reconnectingAttempts` attempts. Longer failures offer a retry;
+    /// transport and relay details stay in Settings diagnostics.
     nonisolated static func waitingBanner(macName: String, transport _: CmuxMobileTransport.TransportKind, reason: String,
-                                          attempt _: Int, wasConnected _: Bool,
+                                          attempt: Int, wasConnected: Bool,
                                           relayAvailable _: Bool?, identity: String? = nil) -> ConnectionBannerState {
         if reason == LinkController.reason(LinkError(code: "offline", message: "")) {
             return .macOffline(macName, identity: identity)
+        }
+        if wasConnected, attempt <= reconnectingAttempts {
+            return .reconnecting(to: macName, identity: identity)
         }
         return .connectionFailed.identified(identity)
     }

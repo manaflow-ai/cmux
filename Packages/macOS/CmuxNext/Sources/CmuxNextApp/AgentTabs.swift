@@ -202,7 +202,7 @@ final class AgentTabStore {
     var seenLive: Set<AgentTabKey> = []
     /// The tree each opened or shown tab belongs to, so a tab closed out of sight (by the CLI,
     /// another client, its pane closing) lets its view state go once that tree is live without it.
-    var tabStores: AgentTabMap<DaemonStore> = .init()
+    var tabStores: AgentTabMap<DaemonStore> = .init(); var openedInPane: AgentTabMap<PaneID> = .init() // and the pane each opened in, until a pane lists it (workspace(holding:))
     var watches: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// Chats outside any pane (onboarding's first task), weakly held, so
     /// they get customization changes too.
@@ -592,7 +592,10 @@ final class AgentTabStore {
             (views[tabKey], kept.customization, kept.shortcuts) = (kept, customization.current, shortcuts)
             pageSettings.apply(to: kept)
             customization.start()
-            if let turn = pendingTurns.removeValue(forKey: tabKey) { kept.revealTurn(turn) }
+            let turn = pendingTurns.removeValue(forKey: tabKey)
+            // An open on a subagent moves the kept page to it; with none, the page and its record stay as they were.
+            if let opened = AgentPaneShownSubagent(reveal: turn, session: session) { kept.model.shownSubagent = opened }
+            if let turn { kept.revealTurn(turn) }
             wire(kept.model, key: key, machine: tabKey.machine)
             track(key, in: store, machine: tabKey.machine)
             onPageBuilt?(key)

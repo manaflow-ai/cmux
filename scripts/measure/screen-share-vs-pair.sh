@@ -62,13 +62,20 @@
 #             gains `-maxhz`. Pair it with max-fps=120 so the viewer asks for the rate.
 # max-fps=N   the viewer's asked frame rate (--max-fps; default 60). The label gains `-fpsN` when not 60.
 #             Each row records host_env; host=nightly runs the NIGHTLY's helper, which may not read either.
+# vt-power-efficient=0|1  CMUX_RD_VT_POWER_EFFICIENT=0|1 on the host's serve: VideoToolbox's MaximizePowerEfficiency
+#             hint off or on (cmux-encode videotoolbox.rs; unset: the shipping default). The label gains `-pw0`/`-pw1`.
+# timing-log=1  keep the host's CMUX_RD_TIMING_LOG frame lines of every key attempt (idr_reason, target_kbps,
+#             the frame's times) as host-timing.jsonl in report.tgz (screen-share-vs.py --keep-timing).
+# mode=encode-ab  no viewer and no partner=: run cmux-tui/crates/cmux-rd-host/scripts/encode-gap-ab.sh on this Mac
+#             (VideoToolbox encode back to back vs 150 ms key-press gaps, the power hint unset/0/1) and put its
+#             encode-gap-ab.jsonl and log in report.tgz.
 # Exit: 0 measured, 1 the run failed, 2 bad arguments, 3 the partner is unreachable or the tools did not build.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
-mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0
+mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" timing_log=0
 for arg in "$@"; do
   case "$arg" in
-    mode=probe|mode=run) mode="${arg#mode=}" ;;
+    mode=probe|mode=run|mode=encode-ab) mode="${arg#mode=}" ;;
     partner=*) partner="${arg#partner=}" ;;
     partner-ip=*) partner_ip="${arg#partner-ip=}" ;;
     loss=*) loss="${arg#loss=}" ;;
@@ -89,6 +96,8 @@ for arg in "$@"; do
     scene=bars|scene=text|scene=noise|scene=churn) scene="${arg#scene=}" ;;
     stats-ms=*) stats_ms="${arg#stats-ms=}" ;;
     marker-log=0|marker-log=1) marker_log="${arg#marker-log=}" ;;
+    vt-power-efficient=0|vt-power-efficient=1) vt_power="${arg#vt-power-efficient=}" ;;
+    timing-log=0|timing-log=1) timing_log="${arg#timing-log=}" ;;
     *) echo "screen-share-vs-pair.sh: unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -100,7 +109,19 @@ done
 [[ -z "$scene" || "$source" == synthetic ]] || { echo "scene= needs source=synthetic" >&2; exit 2; }
 [[ "$role" == host || -n "$peer_token" ]] || { echo "role=viewer needs peer-token=" >&2; exit 2; }
 [[ "$role" == viewer ]] && mode=run partner=peer
-[[ -n "$mode" ]] || { echo "screen-share-vs-pair.sh: mode=probe or mode=run" >&2; exit 2; }
+[[ -n "$mode" ]] || { echo "screen-share-vs-pair.sh: mode=probe, mode=run or mode=encode-ab" >&2; exit 2; }
+if [[ "$mode" == encode-ab ]]; then
+  # The host encode A/B alone: no partner, no viewer, no rig.
+  out=artifacts/screen-share-vs-pair
+  work=$(mktemp -d "${TMPDIR:-/tmp}/ssvp.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  mkdir -p "$out"
+  echo "SSVP encode-ab on $(hostname -s) at $(git rev-parse --short HEAD)"
+  FAST_CHECKS_OUT="$work" bash cmux-tui/crates/cmux-rd-host/scripts/encode-gap-ab.sh 2>&1 | tee "$work/encode-gap-ab.log"
+  ab=${PIPESTATUS[0]}
+  tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls encode-gap-ab.jsonl encode-gap-ab.log 2>/dev/null)
+  exit "$ab"
+fi
 [[ "$partner" =~ ^[a-z0-9-]+$ ]] || { echo "screen-share-vs-pair.sh: partner= is a fleet Mac name" >&2; exit 2; }
 [[ -z "$partner_ip" || "$partner_ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "partner-ip= is an IPv4 address" >&2; exit 2; }
 [[ "$loss" =~ ^[0-9]{1,2}([.][0-9]{1,3})?$ ]] || { echo "loss= is a percentage below 100" >&2; exit 2; }
@@ -125,11 +146,20 @@ urllib.request.urlopen(urllib.request.Request(sys.argv[1] + "/done", data=b"{}",
     headers={"X-Eval-Token": open(sys.argv[2]).read().strip()}), timeout=10).close()' "$viewer_url" "$work/peer-token" || true
   viewer_url=""
 }
-trap 'viewer_done; rm -rf "$work"' EXIT
+# rig_quit: the launcher's rig (and its peer relay) ends with this step, on every exit.
+rig_pid="" rig_root=""
+rig_quit() {
+  [[ -n "$rig_pid" ]] || return 0
+  python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "quit"}' >/dev/null 2>&1
+  for _ in $(seq 1 50); do kill -0 "$rig_pid" 2>/dev/null || break; sleep 0.2; done
+  kill "$rig_pid" 2>/dev/null; wait "$rig_pid" 2>/dev/null
+  rig_pid=""
+}
+trap 'viewer_done; rig_quit; [[ -n "$rig_root" ]] && rm -rf "$rig_root"; rm -rf "$work"' EXIT
 mkdir -p "$out"
 self=$(hostname -s)
 self_ip=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)
-pack() { tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls run.jsonl run.log probe.txt rig.log 2>/dev/null); }
+pack() { tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls run.jsonl run.log probe.txt rig.log host-timing.jsonl 2>/dev/null); }
 
 {
   echo "SSVP self $self ip=${self_ip:-?} user=$(id -un)"
@@ -145,7 +175,6 @@ except OSError as e:
     print("errno=%s %s %s" % (e.errno, errno.errorcode.get(e.errno or 0, "?"), e.strerror or type(e).__name__))' "$1" "$2"
 }
 peer_port=4181
-rig_root=""
 if [[ -n "$peer_token" ]]; then
   printf '%s\n' "$peer_token" >"$work/peer-token"; chmod 600 "$work/peer-token"
   # Each cmux-ci step has its own HOME, so the two halves share no home-relative --root: both use one
@@ -181,22 +210,55 @@ fi
 target=""
 [[ -n "$peer_token" ]] && [[ -z "$partner_ip" ]] && { echo "peer-token= needs partner-ip=" >&2; exit 2; }
 via_args=(--via ssh)
+if [[ -n "$peer_token" && "$source" == screen ]]; then
+  # source=screen: the rig (it starts the host and posts the input) runs in the launcher app's grants, which a
+  # step's own processes lack (screen-stream-eval.sh rig=); the legs reach it at --root. It starts before the
+  # viewer is dialed: its peer_relay child makes that dial, below.
+  mkdir -p "$rig_root" && chmod 700 "$rig_root"
+  bash scripts/measure/screen-stream-eval.sh "rig=$rig_root" >"$work/rig.log" 2>&1 &
+  rig_pid=$!
+  up=0
+  for _ in $(seq 1 600); do  # up to 2 min: the first run on a Mac installs the launcher
+    python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "ping"}' 2>/dev/null | grep -q '"ok": *true' && { up=1; break; }
+    kill -0 "$rig_pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  echo "SSVP rig up=$up $(grep -m1 SCREEN-STREAM-EVAL-RIG "$work/rig.log")" | tee -a "$work/probe.txt"
+  if [[ "$up" != 1 ]]; then
+    tail -20 "$work/rig.log" | tee -a "$work/probe.txt"
+    pack; exit 3
+  fi
+fi
 if [[ -n "$peer_token" ]]; then
   # The viewer half starts with its step: wait for its server up to 30 min (it may queue behind the host's).
   url="http://$partner_ip:$peer_port"
+  # The step's own sockets to the LAN get EHOSTUNREACH where macOS Local Network privacy denies this step's
+  # python (2026-11-29: the host half "SSVP peer ... [Errno 65] No route to host" while its viewer served, and
+  # the same host's launcher-held rig reached the LAN). With the rig up, every /run and /done goes through its
+  # peer_relay child on 127.0.0.1, which dials the viewer with the launcher's Local Network grant.
+  if [[ -n "$rig_pid" ]]; then
+    relay=$(python3 -I "$vs" rig-call --root "$rig_root" "{\"cmd\": \"peer_relay\", \"to\": \"$url\"}" 2>&1)
+    echo "SSVP relay ${relay:0:300}" | tee -a "$work/probe.txt"
+    relay_port=$(printf '%s' "$relay" | python3 -I -c 'import json, sys; r = json.load(sys.stdin); print(r["port"] if r.get("ok") else "")' 2>/dev/null)
+    [[ "$relay_port" =~ ^[0-9]+$ ]] || { echo "SSVP no peer relay from the rig" | tee -a "$work/probe.txt"; pack; exit 3; }
+    url="http://127.0.0.1:$relay_port"
+  fi
   # Each try's last line names its error (`URLError ... [Errno 65] No route to host` is macOS Local Network
   # privacy refusing this step the LAN; a refused or timed-out connect is a viewer not up yet).
-  echo "SSVP tcp $partner_ip:22 $(tcp_check "$partner_ip" 22)" | tee -a "$work/probe.txt"
+  echo "SSVP tcp $partner_ip:22 $(tcp_check "$partner_ip" 22) (this step's own socket)" | tee -a "$work/probe.txt"
   echo "SSVP route $(route -n get "$partner_ip" 2>&1 | awk '/gateway|interface/ {printf "%s ", $0}' | tr -s ' ')" \
     | tee -a "$work/probe.txt"
   unreach=0
   for _ in $(seq 1 360); do
     got=$(python3 -I - "$url" "$work/peer-token" <<'PY' 2>&1 | tail -1
-import json, sys, urllib.request
+import json, sys, urllib.error, urllib.request
 token = open(sys.argv[2]).read().strip()
 req = urllib.request.Request(sys.argv[1] + "/run", method="POST", headers={"X-Eval-Token": token},
                              data=json.dumps({"cmd": "hostname -s", "timeout": 10}).encode())
-res = json.loads(urllib.request.urlopen(req, timeout=10).read())
+try:
+    res = json.loads(urllib.request.urlopen(req, timeout=45).read())
+except urllib.error.HTTPError as e:  # the relay's 502 carries the dial's own error
+    sys.exit("HTTP %s %s" % (e.code, e.read().decode(errors="replace")[-300:]))
 print(res["out"].strip() if res.get("rc") == 0 else "rc=%s" % res.get("rc"))
 PY
     )
@@ -282,25 +344,6 @@ if [[ "$host" == nightly ]]; then
   echo "SSVP host NIGHTLY ${version:-?} $dmg helper=$helper helper_version=${helper_version:-?}" | tee -a "$work/probe.txt"
 fi
 
-# source=screen over the peer route: the rig (it starts the host and posts the input) runs in the launcher app's
-# grants, which a step's own processes lack (screen-stream-eval.sh rig=); the legs reach it at --root.
-rig_pid=""
-if [[ "$source" == screen && -n "$rig_root" ]]; then
-  mkdir -p "$rig_root" && chmod 700 "$rig_root"
-  bash scripts/measure/screen-stream-eval.sh "rig=$rig_root" >"$work/rig.log" 2>&1 &
-  rig_pid=$!
-  up=0
-  for _ in $(seq 1 600); do  # up to 2 min: the first run on a Mac installs the launcher
-    python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "ping"}' 2>/dev/null | grep -q '"ok": *true' && { up=1; break; }
-    kill -0 "$rig_pid" 2>/dev/null || break
-    sleep 0.2
-  done
-  echo "SSVP rig up=$up $(grep -m1 SCREEN-STREAM-EVAL-RIG "$work/rig.log")" | tee -a "$work/probe.txt"
-  if [[ "$up" != 1 ]]; then
-    tail -20 "$work/rig.log" | tee -a "$work/probe.txt"
-    kill "$rig_pid" 2>/dev/null; rm -rf "$rig_root"; pack; exit 3
-  fi
-fi
 link=wired loss_args=() profile_args=() suffix=
 [[ "$host_ip_kind" == tailnet ]] && link=wired-tailnet
 [[ -n "$profile" ]] && { profile_args=(--encode-profile "$profile"); suffix="-$profile"; }
@@ -310,6 +353,8 @@ env_args=() rate_args=()
 [[ "$marker_log" == 1 ]] && rate_args+=(--marker-log)
 [[ -n "$queue_depth" ]] && { env_args+=(--host-env "CMUX_RD_SCK_QUEUE_DEPTH=$queue_depth"); suffix+="-q$queue_depth"; }
 [[ "$max_refresh" == 1 ]] && { env_args+=(--host-env CMUX_RD_MAC_MAX_REFRESH=1); suffix+="-maxhz"; }
+[[ -n "$vt_power" ]] && { env_args+=(--host-env "CMUX_RD_VT_POWER_EFFICIENT=$vt_power"); suffix+="-pw$vt_power"; }
+[[ "$timing_log" == 1 ]] && rate_args+=(--keep-timing "$work/host-timing.jsonl")
 [[ "$max_fps" != 60 ]] && suffix+="-fps$max_fps"
 if [[ "$loss" != 0 ]]; then
   link="loss${loss}" loss_args=(--host-test-loss "$loss")
@@ -330,13 +375,9 @@ for kind in ${inputs//,/ }; do
   cat "$work/run-$kind.jsonl" >>"$work/run.jsonl" 2>/dev/null
   [[ "$leg" == 0 ]] || rc=$leg
 done
-if [[ -n "$rig_pid" ]]; then
-  python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "quit"}' >/dev/null 2>&1
-  for _ in $(seq 1 50); do kill -0 "$rig_pid" 2>/dev/null || break; sleep 0.2; done
-  kill "$rig_pid" 2>/dev/null; wait "$rig_pid" 2>/dev/null
-fi
+viewer_done  # the viewer half ends now, not at its hold (through the relay, so before the rig quits)
+rig_quit
 [[ -n "$rig_root" ]] && rm -rf "$rig_root"
-viewer_done  # the viewer half ends now, not at its hold
 echo "SSVP done rc=$rc host=$self ($host) viewer=$partner link=$link inputs=$inputs at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 pack
 [[ "$rc" == 0 ]] || exit 1

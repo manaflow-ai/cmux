@@ -7,7 +7,6 @@ import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
 import CmuxSpinner
-import GameController
 import SwiftUI
 import UIKit
 
@@ -20,18 +19,6 @@ struct ChatRestingStack: Codable, Equatable {
     /// Before any tab measured its stack: the transcript's long-standing defaults (a 96 pt
     /// stack resting 80 pt above the page's bottom).
     static let fallback = ChatRestingStack(height: 96, bottomGap: 80)
-}
-
-/// A transcript's reading place: the row at the top of the visible part, by its row id, and how
-/// far the view is scrolled past that row's top, in points.
-public struct ChatReadingAnchor: Equatable, Sendable {
-    public var row: String
-    public var offset: Double
-
-    public init(row: String, offset: Double) {
-        self.row = row
-        self.offset = offset
-    }
 }
 
 /// View state of one open agent chat, shared by its transcript and its
@@ -47,12 +34,6 @@ public final class AgentChatSurface {
     }
     /// Told when the draft changes: a workspace tab keeps it on disk (`ComposerDraftStore`).
     @ObservationIgnored public var onTextChange: (@MainActor (String) -> Void)?
-    /// Where the reader was when the app last ran (a workspace tab's chat, `LastPlaceMemory`):
-    /// applied once, when the transcript first lays out its cached rows, instead of the newest
-    /// turn. A row that is not among them leaves the chat on its newest turn.
-    @ObservationIgnored public var restoreAnchor: ChatReadingAnchor?
-    /// Told when the reader comes to rest: the row at the top, or nil on the newest turn.
-    @ObservationIgnored public var onReadingAnchor: (@MainActor (ChatReadingAnchor?) -> Void)?
     /// The transcript holds its rows as they are (the page is shown as a
     /// small card on the tab grid): streamed changes wait and apply in one
     /// reload when this goes back to false, or on `refreshHeldTranscript()`.
@@ -131,8 +112,6 @@ public final class AgentChatSurface {
     /// here; nil when it ran (or opened its screen), else the refusal to show (the draft stays).
     func run(_ command: CmuxSlashCommand, args: String, store: AgentChatStore) async -> String? {
         let canFork = tabActions != nil
-        // A terminal's Chat face: its session runs in the terminal, which neither forks nor hands off from here.
-        if store.terminalRoute != nil, command != .status { return AgentChatStore.terminalCommandNotice }
         switch command {
         case .status:
             showStatus = true
@@ -235,11 +214,6 @@ public final class AgentChatSurface {
     /// it from the keyboard layout guide in the keyboard's own animation.
     public internal(set) var stackHeight: CGFloat?
     public internal(set) var stackMaxY: CGFloat?
-    /// The composer's text view: the stack's reported height leaves out how
-    /// far its attachment strip reaches above the field (`ComposerFieldRef`).
-    @ObservationIgnored let composerField = ComposerFieldRef()
-    /// The bottom stack as drawn, its attachment strip included (`ComposerProof`).
-    @ObservationIgnored var drawnStackFrame: CGRect = .zero
     /// A workspace tab's composer stack at rest (the keyboard down), as its transcript placed it
     /// last. The tab's grid card and its page both place the newest turn from this one value
     /// (`restingTranscriptBottomInset`), so a card opens into its page without a jump.
@@ -289,16 +263,6 @@ public final class AgentChatSurface {
     /// (the transcript's inset follows it in the same frame).
     @ObservationIgnored var stackHeightFrame: ((CGFloat) -> Void)?
     @ObservationIgnored var drawnStackHeight: CGFloat?
-    /// The spring the bottom stack's current height change rides; the transcript's inset
-    /// takes the same one so the two move as one.
-    @ObservationIgnored var stackMotion: StackMotion = .smooth
-    enum StackMotion: String {
-        /// `.cmuxMobileSmooth` (0.35 s): collapse, expand, attachments, the queue.
-        case smooth
-        /// `ComposerLineMotion`: the draft gained or lost a line.
-        case line
-        var seconds: TimeInterval { self == .line ? ComposerLineMotion.seconds : 0.35 }
-    }
     /// Rows the person opened or closed (the transcript's cells are reused).
     let disclosures = ChatDisclosures()
 
@@ -520,10 +484,7 @@ public struct AgentChatScreen: View {
         switch store.summary.status {
         case .running: .cmuxMobileWarning
         case .waiting: .cmuxMobileWarning
-        // A dropped link dims the dot only once the outage outlasted the quiet bound
-        // (``AgentChatStore/quietStatus``); a reconnect inside it shows nothing.
-        case .disconnected: store.quietStatus.isShown ? Color(uiColor: .tertiaryLabel) : .cmuxMobileSuccess
-        case .closed: Color(uiColor: .tertiaryLabel)
+        case .disconnected, .closed: Color(uiColor: .tertiaryLabel)
         default: .cmuxMobileSuccess
         }
     }
@@ -593,7 +554,7 @@ public struct AgentChatTranscript: View {
                     return .handled
                 }
             },
-            empty: AnyView(AgentChatEmptyState(store: store, entrance: true)),
+            empty: AnyView(AgentChatEmptyState(store: store)),
             dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,
             // Both placements: the controller hosts the circle at a fixed
             // size, 4 pt above the stack's top (verify/jump-button.md).
@@ -683,9 +644,6 @@ extension AgentChatTranscript {
 /// Centered in the space between the header and the composer.
 struct AgentChatEmptyState: View {
     let store: AgentChatStore
-    /// The live chat plays the new-chat entrance (`NewChatEntrance`); a still (a tab card's
-    /// preview) draws the greeting at rest.
-    var entrance = false
 
     var body: some View {
         if store.isLoadingHistory && !store.hasTurns || store.awaitsFirstPrompt {
@@ -693,39 +651,17 @@ struct AgentChatEmptyState: View {
             // (New Task's) is on its way: never the new-chat prompt.
             AgentChatLoadingState(store: store)
         } else if store.isNewChat {
-            NewChatGreeting(store: store, entrance: entrance)
+            VStack(spacing: 12) {
+                // The agent's own mark (the Claude or Codex logo), not a generic glyph.
+                AgentBrandMark(agent: store.summary.harness, size: 24, style: .brand)
+                    .frame(width: 48, height: 48)
+                    .background(Color.cmuxMobileSurfaceRaised, in: .circle)
+                Text("What should \(store.summary.agentName) do?").font(.title3.weight(.semibold))
+                Text("\(store.summary.workspaceTitle) on \(store.summary.macName)").font(.subheadline).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .accessibilityElement(children: .combine)
         }
-    }
-}
-
-/// The new-chat prompt: the agent's mark, "What should <agent> do?" and where it runs, settling
-/// in on the entrance's spring the first time the chat shows (`NewChatEntrance`).
-struct NewChatGreeting: View {
-    let store: AgentChatStore
-    private let style: NewChatEntrance.Style
-    @State private var settled: Bool
-
-    init(store: AgentChatStore, entrance: Bool) {
-        self.store = store
-        style = NewChatEntrance.Style.current
-        _settled = State(initialValue: !entrance || store.newChatEntrance.greeting || UIAccessibility.isReduceMotionEnabled)
-    }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            // The agent's own mark (the Claude or Codex logo), not a generic glyph.
-            AgentBrandMark(agent: store.summary.harness, size: 24, style: .brand)
-                .frame(width: 48, height: 48)
-                .background(Color.cmuxMobileSurfaceRaised, in: .circle)
-                .newChatEntrance(.mark, style: style, settled: settled)
-            Text("What should \(store.summary.agentName) do?").font(.title3.weight(.semibold))
-                .newChatEntrance(.title, style: style, settled: settled)
-            Text("\(store.summary.workspaceTitle) on \(store.summary.macName)").font(.subheadline).foregroundStyle(.secondary)
-                .newChatEntrance(.detail, style: style, settled: settled)
-        }
-        .multilineTextAlignment(.center)
-        .accessibilityElement(children: .combine)
-        .releasesNewChatEntrance($settled) { [store] in store.newChatEntrance.greeting = true }
     }
 }
 
@@ -739,44 +675,34 @@ struct AgentChatLoadingState: View {
     var body: some View {
         VStack(spacing: 12) {
             CmuxSpinner()
-            // The words keep their room while hidden, so they fade in later without moving the
-            // spinner (``AgentChatStore/loadingTextShows``).
             Text(Self.text(store))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .opacity(store.loadingTextShows ? 1 : 0)
-                .animation(.cmuxMobileSmooth.unlessReduceMotion, value: store.loadingTextShows)
         }
         .multilineTextAlignment(.center)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(Self.text(store)))
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("agentChat.loadingHistory")
         .loadProbePlaceholder()
     }
 }
 
-/// Kept rows show while the chat is away from the Mac or catches up with it, and nothing floats
-/// over the composer: its kind (connecting) does not paint (``ConnectionChip/Kind/paints``;
-/// Leo, 2026-11-24: "all the connecting... indicators ... nah let's not do that"). The view stays
-/// so the store's line keeps one place to land if a state that paints is ever routed here. An overlay, never
-/// in the stack, so it pushes nothing up (Leo, 2026-11-21: "these messages should
-/// not be pushing up the text ... a symbol or short thing, not a sentence. stop
-/// layout shifting").
+/// Kept rows show while the chat is away from the Mac or catches up with it; after
+/// ``QuietStatusGate/threshold`` one quiet line by the composer says so
+/// (``AgentChatStore/connectionLine``). Never a pill over the rows.
 struct AgentChatConnectionLine: View {
     let store: AgentChatStore
 
     var body: some View {
-        Group {
-            if let line = store.connectionLine {
-                ConnectionChip(.init(.connecting, sentence: line), downSince: nil) // the store held it (QuietStatusGate)
-                    .padding(.leading, 20)
-                    .alignmentGuide(.top) { $0[.bottom] + 8 }
-                    .accessibilityIdentifier("agentChat.connectionLine")
-                    .placeholderBound("chat.connection.chip", .milliseconds(0))
-                    .transition(.opacity)
-            }
+        if let line = store.connectionLine {
+            Text(verbatim: line)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .accessibilityIdentifier("agentChat.connectionLine")
+                .allowsHitTesting(false)
+                .transition(.opacity)
         }
-        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: store.connectionLine)
     }
 }
 
@@ -796,9 +722,9 @@ struct AgentChatJumpButton: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(width: metrics.smallCircle, height: metrics.smallCircle)
-                        // Floating glass with the theme's veil, so transcript text under it never reads
-                        // through the arrow (an opaque stock disc was a black dot on the Mac's picture).
-                        .cmuxMobileFloatingGlass(in: .circle, interactive: true)
+                        .background(Color.cmuxMobileBackground.opacity(0.72), in: .circle)
+                        // A tinted glass disc, so transcript text under it never reads through the arrow.
+                        .glassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
                         // The 36 pt disc in a 44 pt target.
                         .frame(width: metrics.glassButton, height: metrics.glassButton)
                         .overlay(alignment: .topTrailing) {
@@ -806,7 +732,7 @@ struct AgentChatJumpButton: View {
                                 CmuxSpinner(tint: .primary)
                                     .controlSize(.mini)
                                     .frame(width: metrics.workingIndicatorBadge, height: metrics.workingIndicatorBadge)
-                                    .cmuxMobileFloatingGlass(in: .circle)
+                                    .background(Color.cmuxMobileBackground, in: .circle)
                                     .allowsHitTesting(false)
                                     .accessibilityHidden(true)
                             }
@@ -837,24 +763,16 @@ public struct AgentChatBottomStack: View {
     /// queued prompts) and their spacing.
     @State private var composerOffset: CGFloat = 0
     nonisolated private static let stackSpace = "AgentChatBottomStack"
-    /// The composer has settled into place (`NewChatEntrance`): false only while a new chat's
-    /// composer rises in. Typing works throughout; the motion is render only.
-    @State private var composerSettled: Bool
-    private let entranceStyle: NewChatEntrance.Style
 
     public init(store: AgentChatStore, surface: AgentChatSurface) {
-        self.init(store: store, surface: surface, bottomPadding: 8)
+        self.store = store
+        self.surface = surface
     }
 
     init(store: AgentChatStore, surface: AgentChatSurface, bottomPadding: CGFloat) {
         self.store = store
         self.surface = surface
         self.bottomPadding = bottomPadding
-        entranceStyle = NewChatEntrance.Style.current
-        // Only a new chat's first showing rises in; a chat with history, one still loading it,
-        // or a second visit draws the composer in place.
-        _composerSettled = State(initialValue: !store.isNewChat || store.awaitsFirstPrompt || store.newChatEntrance.composer
-            || UIAccessibility.isReduceMotionEnabled)
     }
 
     public var body: some View {
@@ -872,14 +790,11 @@ public struct AgentChatBottomStack: View {
                             .padding(.vertical, 9)
                     }
                     .buttonStyle(.cmuxPressFillCapsule)
-                    .cmuxMobileFloatingGlass(in: .capsule)
+                    .glassEffect(.regular, in: .capsule)
                     .transition(.opacity.combined(with: .offset(y: 8)))
                     .accessibilityHint("Dismiss")
                 }
-                if !store.outgoing.isEmpty {
-                    OutgoingMessagesView(store: store)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
+                AgentChatConnectionLine(store: store)
                 if !store.queue.isEmpty {
                     QueuedPromptsView(store: store, text: $surface.text)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -892,7 +807,7 @@ public struct AgentChatBottomStack: View {
                     // A new card is a new view: a password typed for one command never stays for the next.
                     .id(ask.id)
                     .padding(16)
-                    .cmuxMobileFloatingGlass(in: .rect(cornerRadius: 28, style: .continuous))
+                    .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
                     .padding(.horizontal, 12)
                     .chatReadyMarkOnShow()
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
@@ -904,7 +819,7 @@ public struct AgentChatBottomStack: View {
 
                     }
                     .padding(12)
-                    .cmuxMobileFloatingGlass(in: .rect(cornerRadius: 28, style: .continuous))
+                    .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
                     .padding(.horizontal, 12)
                     .chatReadyMarkOnShow()
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
@@ -915,33 +830,17 @@ public struct AgentChatBottomStack: View {
                                  placeholderOverride: replying ? "Tell \(store.summary.agentName) what to do instead" : nil,
                                  denyingPermission: replying,
                                  suggestionsCeiling: surface.stackCeiling.map { $0 + composerOffset },
-                                 // A terminal's Chat face forks and hands off nothing: its session runs in the terminal.
-                                 cmuxCommands: CmuxSlashCommand.allCases.filter {
-                                     store.terminalRoute == nil ? ($0 != .fork || surface.tabActions != nil) : $0 == .status
-                                 },
+                                 cmuxCommands: CmuxSlashCommand.allCases.filter { $0 != .fork || surface.tabActions != nil },
                                  runCmuxCommand: { [surface, store] command, args in
                                      await surface.run(command, args: args, store: store)
-                                 },
-                                 fieldRef: surface.composerField)
+                                 })
                         .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.stackSpace)).minY }) { offset in
                             if composerOffset != offset { composerOffset = offset }
                         }
                         // The layout-shift count: the drawn composer must not move or resize in
                         // its dock on its own (the offline-send stall flipped it between one and
-                        // two rows every frame). Before the entrance, which is render only.
+                        // two rows every frame).
                         .layoutShiftTracked(inHost: "composer")
-                        // The space between the composer and a raised keyboard is darkened from the
-                        // card's middle down, as the ChatGPT and Claude iOS apps draw it (Leo,
-                        // 2026-11-23: "they properly darken the ... space between the ios composer
-                        // and the built in keyboard"). The band runs on under the keyboard, which
-                        // covers it, so it never shows an edge while the keyboard moves.
-                        .background(alignment: .top) {
-                            KeyboardSkirt(shown: surface.composerFocused && GCKeyboard.coalesced == nil)
-                        }
-                        // After the geometry reader: the entrance is render only, so the stack's
-                        // measured place (the transcript's inset, the keyboard pin) is the resting one.
-                        .newChatEntrance(.composer, style: entranceStyle, settled: composerSettled)
-                        .releasesNewChatEntrance($composerSettled) { [store] in store.newChatEntrance.composer = true }
                         // Collapsed or open: the capsule a chat with turns opens on builds no text field.
                         .chatReadyMarkOnShow()
                         .transition(.opacity)
@@ -952,28 +851,14 @@ public struct AgentChatBottomStack: View {
             // button is not in this stack: counting it moved the margin,
             // which moved the distance, which toggled the button (a layout
             // loop that flickered and could hang after a tab zoom).
-            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { drawn in
-                // The attachment strip draws over the transcript's last rows:
-                // adding or removing one moves no row (Leo, 2026-11-23: "no
-                // shift, nothing."; `ComposerHeightCapUITests`).
-                surface.drawnStackFrame = drawn
-                let overlap = surface.composerField.stripOverlap
-                let frame = CGRect(x: drawn.minX, y: drawn.minY + overlap, width: drawn.width,
-                                   height: max(0, drawn.height - overlap))
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
                 surface.bottomStackTop = frame.minY
                 if surface.stackHeight != frame.height { surface.stackHeight = frame.height }
                 if surface.stackMaxY != frame.maxY { surface.stackMaxY = frame.maxY }
-                // A line the draft gained or lost moves on the line motion, field and
-                // transcript together; the stack's other changes on `.cmuxMobileSmooth`.
-                let lineMotion = store.lineMotionPending && reportedHeight != frame.height
-                if reportedHeight != frame.height { store.lineMotionPending = false }
                 if reportedHeight != frame.height {
-                    // Interpolated on the composer's spring (`.cmuxMobileSmooth`, or
-                    // `ComposerLineMotion` for a line): the reporter below hands the
-                    // transcript every frame, and the transcript's own spring takes the
-                    // same length (`surface.stackMotion`).
-                    let spring = (lineMotion ? ComposerLineMotion.animation : Animation.cmuxMobileSmooth).unlessReduceMotion
-                    surface.stackMotion = lineMotion ? .line : .smooth
+                    // Interpolated on the composer's spring (`.cmuxMobileSmooth`):
+                    // the reporter below hands the transcript every frame.
+                    let spring = Animation.cmuxMobileSmooth.unlessReduceMotion
                     if reportedHeight == 0 || store.placeBottomStackInstantly || spring == nil {
                         store.placeBottomStackInstantly = false
                         reportedHeight = frame.height
@@ -995,9 +880,6 @@ public struct AgentChatBottomStack: View {
                 surface.drawnStackHeight = height
                 surface.stackHeightFrame?(height)
             })
-            // Floats just above the stack, never in it: showing it moves
-            // neither the composer nor the transcript's rows.
-            .overlay(alignment: .topLeading) { AgentChatConnectionLine(store: store) }
             // As in Messages, a downward swipe on the composer takes the
             // keyboard down (the transcript's interactive dismissal covers
             // drags that start above it).
@@ -1023,27 +905,6 @@ public struct AgentChatBottomStack: View {
                 withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { surface.showPermissionChoices() }
             }
         }
-    }
-}
-
-/// The darkened band from a composer's middle down to and under the system keyboard
-/// (`Color.cmuxMobileKeyboardSkirt`). Shown while the composer has focus and no hardware keyboard is
-/// attached (one leaves no software keyboard to sit on). Draws only; touches pass through.
-struct KeyboardSkirt: View {
-    var shown: Bool
-    /// How far the band runs on below the composer: past the gap and into the keyboard's area.
-    static let reach: CGFloat = 400
-
-    var body: some View {
-        GeometryReader { proxy in
-            Color.cmuxMobileKeyboardSkirt
-                .frame(width: proxy.size.width, height: proxy.size.height / 2 + Self.reach)
-                .offset(y: proxy.size.height / 2)
-                .opacity(shown ? 1 : 0)
-                .animation(.cmuxMobileSmooth.unlessReduceMotion, value: shown)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -1530,7 +1391,7 @@ struct AnswerActionRow: View {
                     withAnimation(.cmuxMobileSnap.unlessReduceMotion) { copied = false }
                 }
             }
-            .cmuxMobileSensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
+            .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
                 new && CmuxMobileTheme.standard.haptics.isEnabled
             }
             if still {

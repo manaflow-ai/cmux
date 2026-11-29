@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: pool-build-path-${{ github.ref }}
+  group: pool-build-path-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -97,4 +97,6 @@ jobs:
       - name: cargo check --workspace --all-targets
         if: ${{ steps.reach.outputs.hit == 'true' }}
         working-directory: ${{ env.ROOT }}
-        run: PATH="$HOME/.cargo/bin:$PATH" cargo check --locked --workspace --all-targets
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          PATH="$HOME/.cargo/bin:$PATH" cargo check --locked --workspace --all-targets
