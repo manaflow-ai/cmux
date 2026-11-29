@@ -127,6 +127,7 @@ on:
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
       - "schemas/sidebar-region-layout/vectors.json"
+      - "schemas/sidebar-row-rules/vectors.json"
       - "schemas/settings/source/notifications.json"
       - "schemas/settings/source/page-layout.json"
       - "docs/mdm/cmux-example.mobileconfig"
@@ -600,6 +601,12 @@ jobs:
       - name: acpmux protocol changes need compat rules
         working-directory: cmux-tui
         run: cargo run --locked -p cmux-api-compat --bin api-compat-check -- --acpmux
+
+      # spec/api-registry.json: one row per daemon surface (hq RFD versioned-method-registry).
+      # Fails when a spec's methods drift from its row or a method-list spec has no row.
+      - name: Every daemon surface is in the API registry
+        working-directory: cmux-tui
+        run: cargo run --locked -p cmux-api-compat --bin api-compat-check -- --registry
 
   # spec/acpmux-protocol.json is generated from acpmux's protocol registry, and
   # webviews' build generates its TS types from that committed IR. Only
@@ -1887,7 +1894,7 @@ jobs:
           fi
           echo "warm target: restore took $(( $(date +%s) - start )) s"
 
-      # The same warm target on a cmux-runner-pool slot (vars.CI_TUI_CLIPPY_POOL_WARM=1; unset keeps the R2
+      # The same warm target on a cmux-runner-pool slot (on by default; vars.CI_TUI_CLIPPY_POOL_WARM=0 keeps the R2
       # restore below). cmux-linux now lands on pool runners, which mount no sticky disk, so the steps above are
       # skipped and every run restored the stripped R2 build: job 141070887031 (2026-11-28) compiled 519 crates
       # for clippy (405 workspace units: the strip drops them and the checkout's fresh mtimes dirty the rest;
@@ -1901,7 +1908,7 @@ jobs:
       # saves to R2 (the strip below), so R2 stays built from restored R2 content and feat-cmux-next runs alone.
       - name: Locate the pool warm clippy target
         id: pool-warm
-        if: ${{ vars.CI_TUI_CLIPPY_POOL_WARM == '1' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
+        if: ${{ vars.CI_TUI_CLIPPY_POOL_WARM != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -2129,7 +2136,13 @@ jobs:
             fi
           }
           if [[ $run_acpmux == 1 ]]; then check acpmux-tui -p acpmux-tui --lib frame_work; fi
-          if [[ $run_tui == 1 ]]; then check cmux-tui -p cmux-tui-lib --lib frame_work; fi
+          # The cmux_tui library is the cmux-tui-lib package's since #60340, and cmux-tui's before it. A probe
+          # or replay checks out an older tree with this run's steps (run 46204386392 probed 0c898483ac, which
+          # predates the split: "package ID specification `cmux-tui-lib` did not match any packages"), so the
+          # package is the one the checked-out tree has.
+          tui_lib=cmux-tui-lib
+          [[ -f crates/cmux-tui-lib/Cargo.toml ]] || tui_lib=cmux-tui
+          if [[ $run_tui == 1 ]]; then check cmux-tui -p "$tui_lib" --lib frame_work; fi
           if [[ $run_acpmux == 0 && $run_tui == 0 ]]; then
             echo "No acpmux or cmux-tui input changed; skipping the frame work contracts." >> "$GITHUB_STEP_SUMMARY"
           fi
