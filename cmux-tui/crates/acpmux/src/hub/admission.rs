@@ -518,12 +518,13 @@ impl Hub {
         );
         // The connected peers as the placement engine weighs them, once for the move
         // and the warning.
-        let warm_spare =
-            super::admission_scale_up::warm_spare_on(registry.as_ref(), |k| std::env::var(k).ok());
+        let warm_spare = super::admission_scale_up::warm_spare_on(registry.as_deref(), |k| {
+            std::env::var(k).ok()
+        });
         let mut peers = (reason.is_some()
             || verdict.over.is_some()
             || (warm_spare && verdict.last_slot.is_some()))
-        .then(|| self.peer_verdict(registry.as_ref()));
+        .then(|| self.peer_verdict(registry.as_deref()));
         let peer_room = peers
             .as_ref()
             .is_some_and(|verdict| super::admission_scale_up::room_elsewhere(verdict).is_some());
@@ -554,7 +555,7 @@ impl Hub {
             // Subscribe before triggering the provider so a fast join cannot be missed.
             let peer_states = self.peer_states();
             let states = peer_states.subscribe();
-            let (trigger, result) = self.scale_up_wait(over, registry.as_ref(), held.as_deref());
+            let (trigger, result) = self.scale_up_wait(over, registry.as_deref(), held.as_deref());
             scaling_up = trigger.scaling();
             if scaling_up && let Some(result) = result {
                 // Tell the caller now that a machine is being added and its start waits for it.
@@ -569,7 +570,7 @@ impl Hub {
                 )
                 .await;
                 if joined {
-                    let refreshed = self.peer_verdict(registry.as_ref());
+                    let refreshed = self.peer_verdict(registry.as_deref());
                     if super::admission_scale_up::room_elsewhere(&refreshed).is_some() {
                         peers = Some(refreshed);
                         auto_joined = true;
@@ -581,7 +582,7 @@ impl Hub {
                 .as_ref()
                 .is_some_and(|verdict| super::admission_scale_up::room_elsewhere(verdict).is_none())
         {
-            let (trigger, _) = self.scale_up_wait(over, registry.as_ref(), held.as_deref());
+            let (trigger, _) = self.scale_up_wait(over, registry.as_deref(), held.as_deref());
             scaling_up = trigger.scaling();
         } else if let Some(last) = verdict.last_slot.as_ref()
             && super::admission_scale_up::wants_warm_spare(warm_spare, true, peer_room)
@@ -590,7 +591,7 @@ impl Hub {
             // connected host has room, so one machine is asked for now, ahead of the next
             // start. The run's single flight and cooldown keep it to one; once it joins, a
             // peer has room and nothing more is asked.
-            let (trigger, _) = self.scale_up_wait(last, registry.as_ref(), held.as_deref());
+            let (trigger, _) = self.scale_up_wait(last, registry.as_deref(), held.as_deref());
             tracing::info!(
                 live = last.live,
                 max = last.max,
