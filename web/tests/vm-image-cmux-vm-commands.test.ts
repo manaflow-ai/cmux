@@ -691,5 +691,6 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
       namer.kill("SIGKILL");
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+    // The bound is writers()'s own child bound: the scan reads every process on the host.
+  }, 30_000);
 });
