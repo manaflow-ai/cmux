@@ -266,6 +266,7 @@ pub(crate) mod outbox;
 mod outbox_open_tests;
 #[cfg(test)]
 pub(crate) mod outbox_oracle;
+pub(crate) mod outbox_reserve;
 pub(crate) mod outbox_stats;
 mod own_host;
 #[cfg(test)]
