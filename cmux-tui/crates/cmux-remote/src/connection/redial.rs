@@ -65,7 +65,10 @@ impl ClientConnection {
         result
     }
 
-    pub(super) async fn reconnect_once(&self, group: Arc<dyn LinkGroup>) -> Result<(), ConnectionError> {
+    pub(super) async fn reconnect_once(
+        &self,
+        group: Arc<dyn LinkGroup>,
+    ) -> Result<(), ConnectionError> {
         let round = self.begin_redial().await?;
         let established = self.establish_redial(&round, group.clone(), true).await?;
         self.commit_redial(&round, group, established).await
