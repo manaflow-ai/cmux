@@ -5438,6 +5438,29 @@ class TypingLoadPartTests(unittest.TestCase):
     def test_its_rows_route_to_the_part(self):
         self.assertEqual(cron.part_for_row("typing.agentpane.L4.after_frame"), "typing-load")
 
+    def test_a_ladder_part_runs_only_where_the_suite_lists_its_entry(self):
+        # ea55962b89f8 (2026-11-29): the bench file and the sim-ladder and sim-fidelity entries, no sim-ladder-500.
+        old = 'name: "sim-ladder",\n file: "sim-ladder.bench.ts"\n name: "sim-fidelity",\n'
+        new = old + '  name: "sim-ladder-500",\n'
+        self.assertEqual(cron.suite_bench_of("web-ui-ladder-500"), "sim-ladder-500")
+        self.assertIsNone(cron.suite_bench_of("motion"))
+        self.assertTrue(cron.suite_has_bench(old, "sim-ladder"))
+        self.assertFalse(cron.suite_has_bench(old, "sim-ladder-500"))
+        self.assertTrue(cron.suite_has_bench(new, "sim-ladder-500"))
+        self.assertFalse(cron.suite_has_bench(None, "sim-ladder-500"), "no suite file at the commit")
+        self.assertFalse(cron.suite_has_bench(new, None))
+
+        def git(args, **_kw):
+            if args[3] == "show" and args[4].endswith("web-ui-suite.ts"):
+                return mock.Mock(returncode=0, stdout=new if args[4].startswith("new") else old)
+            return mock.Mock(returncode=0, stdout="")
+        with mock.patch.object(cron.subprocess, "run", git):
+            at_old, at_new = cron.supported_parts_at("old"), cron.supported_parts_at("new")
+        self.assertIn("web-ui-ladder", at_old)
+        self.assertIn("web-ui-fidelity", at_old)
+        self.assertNotIn("web-ui-ladder-500", at_old, "the part is not planned where the suite cannot run it")
+        self.assertIn("web-ui-ladder-500", at_new)
+
     def test_the_part_runs_only_where_the_bench_has_the_load_modes(self):
         def git(args, **_kw):
             if args[3] == "show" and args[4].endswith("typing-frame-bench.py"):
