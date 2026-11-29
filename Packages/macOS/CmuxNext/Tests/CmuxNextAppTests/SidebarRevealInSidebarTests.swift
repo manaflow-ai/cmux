@@ -153,6 +153,7 @@ struct SidebarRevealInSidebarTests {
         Motion.reduceMotionOverride = true
         defer { Motion.reduceMotionOverride = nil }
         _ = NSApplication.shared
+        let windowsBefore = Set(NSApp.windows.map(ObjectIdentifier.init))
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
@@ -169,6 +170,8 @@ struct SidebarRevealInSidebarTests {
         defer {
             controller.teardown()
             controller.window?.close()
+            // The window's popup panels (a NativePopupPanel the reveal leaves) close with the test that opened them.
+            for opened in NSApp.windows where !windowsBefore.contains(ObjectIdentifier(opened)) { opened.close() }
         }
         let window = try #require(controller.window)
         let sidebar = controller.sidebar.container.sidebarView
