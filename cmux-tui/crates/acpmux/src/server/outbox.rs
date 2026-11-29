@@ -608,12 +608,23 @@ async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value
             RpcError::invalid_params(format!("no delivery {id}"))
                 .with_data(json!({"reason": "outbox.unknown", "deliveryId": id}))
         })?;
-        let retrying = first && delivery.state == State::Queued && delivery.attempts > 0;
+        let retrying = first
+            && (delivery.state == State::Queued && delivery.attempts > 0 || hub_waiting(&delivery));
         if delivery.settled() || retrying || tokio::time::Instant::now() >= deadline {
             return Ok(delivery.status());
         }
         let _ = tokio::time::timeout_at(deadline, changed).await;
     }
+}
+
+/// A delivery the team hub did not take when the send was made (`mesh_send::post_or_queue`: a 5xx,
+/// no answer within `INLINE_WAIT`, a shut gate) and that only the outbox's relay posts again: its
+/// first attempt may be a probe that waits the whole `RELAY_WAIT` on a hub that holds requests
+/// (`hubslow`), so a sender's quick wait learns nothing more by waiting for it. Before, `send
+/// --no-wait` waited its full 500 ms on every send whose delivery was mid-probe (hubslow send p99
+/// 521 ms on the duress bench, 24 of 100 sends; `all` 748 ms with the CPU-starved start).
+fn hub_waiting(delivery: &Delivery) -> bool {
+    !delivery.settled() && delivery.relay_post.is_some() && delivery.error.is_some()
 }
 
 /// `own`, the status of `delivery`, or, once the mesh relay took it, the hub's message's: `own`

@@ -364,6 +364,36 @@ async fn a_send_after_a_stalled_hubs_window_is_not_the_probe() {
     assert!(stub.posts.lock().unwrap().len() > 1, "the queued deliveries' retries probe");
 }
 
+/// `acpmux send --no-wait` asks `send_status` for up to 500 ms of the first attempt
+/// (`firstAttempt`); a delivery the hub did not take is mid-probe on a hub that holds requests, so
+/// the answer must not wait for it (duress bench `hubslow`: the CLI's send p99 521 ms, 24 of 100
+/// sends, with the daemon's own answer at 9 ms).
+#[tokio::test(start_paused = true)]
+async fn a_quick_status_of_a_hub_queued_send_does_not_wait_for_the_probe() {
+    let script = vec![Answer::Stall; 100_000];
+    let (hub, _stub) = setup(StubHub { script: Mutex::new(script.into()), ..StubHub::default() });
+    let mut waited = Vec::new();
+    for n in 0..40 {
+        let params = request(&format!("far-host/lane-{n}"), &format!("prompt-quick-{n}"));
+        let (answer, _, _) = timed_send(&hub, params).await;
+        let id = answer.unwrap()["deliveryId"].as_str().unwrap().to_owned();
+        let began = tokio::time::Instant::now();
+        let status = call(
+            &hub,
+            method::MUX_SEND_STATUS,
+            json!({"deliveryId": id, "waitMs": 500, "firstAttempt": true}),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(status["status"].as_str(), Some("queued" | "delivering")), "{status}");
+        if began.elapsed() >= Duration::from_millis(50) {
+            waited.push((n, began.elapsed()));
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+    assert!(waited.is_empty(), "quick statuses that waited on the hub: {waited:?}");
+}
+
 /// A batch to two recipients, one the hub does not know and one while it answers 503: each keeps
 /// its own row (`acpmux_mcp_send.rs` sends a batch as one `send_queue` per recipient). The
 /// unknown name fails with the hub's reason, the other is queued and delivered.
