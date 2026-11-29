@@ -53,6 +53,8 @@ final class CEFPaneHost {
     var popupWindow: Int32?
     /// Closes `popupWindow`'s tab when no panel attached the window in time (`closeUnattachedPopupWindow`).
     var popupAttachDeadline: DemandTimer?
+    /// Each adopted page's one commit check (`adoptedCommitBudget`), by browser, until it fires.
+    var adoptedCommitDeadlines: [Int32: DemandTimer] = [:]
 
     let lifecycleTrace: BrowserLifecycleTrace
     let contextMenus: BrowserContextMenuBuilder
