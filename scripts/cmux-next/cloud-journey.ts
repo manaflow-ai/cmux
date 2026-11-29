@@ -2736,7 +2736,7 @@ export function tailFacts(tail: string): string {
     if (!TAIL_WHY_KINDS.has(kind)) continue;
     const m = r.msg ?? {};
     const text = kind === "claude.system.api_retry"
-      ? `attempt ${m.attempt ?? "?"}/${m.max_retries ?? "?"} ${m.error ?? ""}`.trim()
+      ? `attempt ${m.attempt ?? "?"}/${m.max_retries ?? "?"}${m.error_status != null ? ` HTTP ${m.error_status}` : ""} ${m.error ?? ""}`.trim()
       : String(m.error ?? m.text ?? m.code ?? m.status ?? JSON.stringify(m)).trim();
     why.delete(kind);
     why.set(kind, text.slice(-160));
