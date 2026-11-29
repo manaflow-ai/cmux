@@ -87,8 +87,6 @@ await requireBrowserLane("agent-pane-stream-renders.test.ts", async () => {
           }),
         kind,
       )) as Record<string, any>;
-      console.log('TPR '+JSON.stringify(await page.evaluate(() => (globalThis as any).__tpr)));
-      console.log('TPR150 '+JSON.stringify(await page.evaluate(() => { const a=(globalThis as any).__tprS150 ?? []; return [a[0], a[1], a[Math.floor(a.length/2)], a.at(-1)]; })));
       await page.close();
       const renders = (run.renders ?? {}) as Record<string, number>;
       // A row's content (VirtualTranscript.tsx RowContent, `content:<id>`) is what draws a streamed
@@ -117,8 +115,12 @@ await requireBrowserLane("agent-pane-stream-renders.test.ts", async () => {
         expect(report.transcript, "transcript renders during usage updates").toBeLessThanOrEqual(STRUCTURAL);
         return;
       }
-      // The streaming row drew the stream.
-      expect(busiest[1]).toBeGreaterThan(20);
+      // The streaming row drew the stream. A thought streams under the running turn's closed "Working
+      // for" (liveTurnWork `folded`, the fold shut): no row draws its chunks, only the live line hears
+      // them (liveThought.ts `thoughtOnly`), so no row renders per chunk either.
+      if (kind === "thought")
+        expect(busiest[1], "a row rendered per hidden thought chunk").toBeLessThanOrEqual(STRUCTURAL);
+      else expect(busiest[1]).toBeGreaterThan(20);
       // The transcript renders when a row's height changes (a new line, which the reply's reveal
       // moves frame by frame), never for the chunk itself: before, each chunk rendered it about twice
       // (bench/delta-renders.bench.ts: 1.9 to 2.2 per chunk), once to copy its rows.
