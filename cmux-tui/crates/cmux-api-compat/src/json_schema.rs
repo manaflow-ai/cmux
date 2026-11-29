@@ -265,3 +265,22 @@ fn is_null_schema(schema: &Value) -> bool {
 #[cfg(test)]
 #[path = "json_schema_tests.rs"]
 mod tests;
+
+/// The values of a union whose every variant is an enum or a literal, in order and without
+/// repeats; `None` when any variant is another kind.
+fn enum_values(variants: &[Value]) -> Option<Vec<Value>> {
+    let mut values: Vec<Value> = Vec::new();
+    for variant in variants {
+        let these = match variant.get("kind").and_then(Value::as_str)? {
+            "enum" => variant.get("values")?.as_array()?.clone(),
+            "literal" => vec![variant.get("value")?.clone()],
+            _ => return None,
+        };
+        for value in these {
+            if !values.contains(&value) {
+                values.push(value);
+            }
+        }
+    }
+    Some(values)
+}
