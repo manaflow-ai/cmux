@@ -31,11 +31,7 @@ enum WindowProfiles {
     static func visible(_ members: [String], profile: ProfileID, machines: MachineRegistry) -> [String] {
         // No rooms, or none pinning or following anything while `default` shows: every member shows, none is read.
         guard let membership = membership(machines), profile != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return members }
-        var lookup = WorkspaceLookup(machines.local.store) { machines.remoteDaemons.map(\.store) }
-        return members.filter { id in
-            guard let (workspace, store) = lookup.find(id), let session = store.registryID else { return true }
-            return membership.contains(RoomMembership.Workspace(workspace, session: session), in: profile)
-        }
+        return membership.visible(members, in: profile, local: machines.local.store) { machines.remoteDaemons.map(\.store) }
     }
 
     /// `visible` without the workspaces whose close is under way (`ClosingWorkspaces`), unless none would be left; plus `keeping`, a member just sent here whose pin has not landed (notify-banner-click).
@@ -67,8 +63,6 @@ enum WindowProfiles {
     static func workspaces(of daemon: DaemonService, in room: ProfileID, machines: MachineRegistry) -> [WorkspaceModel] {
         // No rooms, or none pinning or following anything while `default` shows: no workspace's session or key is read.
         guard let membership = membership(machines), room != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return daemon.store.workspaces }
-        // Qualified by the daemon that lists them, never looked up again by id (field hangs 68046daecf, 8037fb8209).
-        guard let session = daemon.store.registryID else { return daemon.store.workspaces }
-        return daemon.store.workspaces.filter { membership.contains(RoomMembership.Workspace($0, session: session), in: room) }
+        return membership.listed(daemon.store, in: room)
     }
 }

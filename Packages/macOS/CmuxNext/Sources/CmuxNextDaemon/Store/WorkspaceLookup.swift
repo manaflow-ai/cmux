@@ -27,3 +27,22 @@ public struct WorkspaceLookup {
         return nil
     }
 }
+
+extension RoomMembership {
+    /// Of `ids`, the ones room `profile` shows; an id no store lists yet shows. One ``WorkspaceLookup`` for the pass.
+    @MainActor public func visible(_ ids: [String], in profile: ProfileID, local: DaemonStore,
+                                   remotes: @escaping () -> [DaemonStore]) -> [String] {
+        var lookup = WorkspaceLookup(local, remotes: remotes)
+        return ids.filter { id in
+            guard let (workspace, store) = lookup.find(id), let session = store.registryID else { return true }
+            return contains(Workspace(workspace, session: session), in: profile)
+        }
+    }
+
+    /// The workspaces of `store` that room `profile` shows, each qualified by `store` itself: never looked up again by id
+    /// (field hangs 68046daecf, 8037fb8209). A store with no registry id yet shows all of them.
+    @MainActor public func listed(_ store: DaemonStore, in profile: ProfileID) -> [WorkspaceModel] {
+        guard let session = store.registryID else { return store.workspaces }
+        return store.workspaces.filter { contains(Workspace($0, session: session), in: profile) }
+    }
+}
