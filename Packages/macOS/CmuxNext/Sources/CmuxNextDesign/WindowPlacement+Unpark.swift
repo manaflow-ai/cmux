@@ -12,17 +12,28 @@ extension WindowPlacement {
     public static func unparkForPerson() -> Bool {
         guard noActivate, let test = testScreen else { return false }
         let screens = NSScreen.screens
+        // Only the park display hides windows: a test screen the person sees (a screenshot launch's) keeps them.
         guard let park = screenIndex(test: test, parent: nil, count: screens.count),
+              isParkDisplay(screens[park].localizedName),
               let target = screens.indices.first(where: { $0 != park }) else { return false }
         testScreen = nil // shell windows keep no frame on the test screen from now on (`containedOnTestScreen`)
         noActivate = false
         (NSApp as? any ActivationRefusing)?.refusesActivation = false
-        let windows = NSApp.orderedWindows.filter { $0.isVisible && $0.styleMask.contains(.titled) }
+        // Minimized windows come along (they would come back on the park display); a full screen window keeps its Space.
+        let windows = NSApp.orderedWindows.filter {
+            ($0.isVisible || $0.isMiniaturized) && $0.styleMask.contains(.titled) && !$0.styleMask.contains(.fullScreen)
+        }
         let frames = unparkedFrames(windows.map(\.frame), parked: screens[park].frame, visible: screens[target].visibleFrame)
         for (window, frame) in zip(windows, frames) { if let frame { window.setFrame(frame, display: true) } }
         NSApp.activate() // focus-route: the person reopened the copy (a Dock click on its icon)
         return true
     }
+
+    /// The name `scripts/cmux-next/park-display.m` gives the park display.
+    public nonisolated static let parkDisplayName = "cmux parked windows"
+
+    /// Whether a screen with this `localizedName` is the park display.
+    public nonisolated static func isParkDisplay(_ name: String) -> Bool { name == parkDisplayName }
 
     /// Where a parked copy's windows go on the person's reopen: each window on the park screen (`parked`, the test
     /// screen's frame) moves to `visible`, a screen the person sees, keeping its size (shrunk to fit), centered and

@@ -328,7 +328,7 @@ or the copy's pid ending). Windows there still draw, so a window shot (`screenca
 `get_window_state`) and a window recording (`media/record-window.swift`) see them; a capture of the main display
 does not. A person who reopens a parked copy (a click on its SIM icon in the Dock, or an open of the running app)
 takes it over: its windows move to their screen, and it activates and takes the keys as any app does
-(`WindowManager.unparkForPerson`). Where the copy opens:
+(`WindowPlacement.unparkForPerson`; only the park display, by its name). Where the copy opens:
 
 | | windows | focus |
 |---|---|---|

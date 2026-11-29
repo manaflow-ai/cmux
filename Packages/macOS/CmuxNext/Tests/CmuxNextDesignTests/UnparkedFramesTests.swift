@@ -36,4 +36,11 @@ import Testing
                                                     parked: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: Self.visible)
         #expect(frames == [nil])
     }
+
+    /// Only the park display counts as parked: a real screen used as a launch's test screen never unparks.
+    @Test func onlyTheParkDisplayIsParked() {
+        #expect(WindowPlacement.isParkDisplay("cmux parked windows"))
+        #expect(!WindowPlacement.isParkDisplay("Studio Display XDR"))
+        #expect(!WindowPlacement.isParkDisplay("Built-in Retina Display"))
+    }
 }
