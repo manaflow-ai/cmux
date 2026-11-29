@@ -1466,11 +1466,11 @@
       "issue": "https://github.com/manaflow-ai/cmuxterm-hq/issues/25939"
     },
     "agent-pane.turn-transitions#arrive-tool-swap-quick": {
-      "count": 1,
+      "count": 10,
       "issue": "https://github.com/manaflow-ai/cmuxterm-hq/issues/25939"
     },
     "agent-pane.turn-transitions#arrive-tool-swap-shipped": {
-      "count": 1,
+      "count": 10,
       "issue": "https://github.com/manaflow-ai/cmuxterm-hq/issues/25939"
     },
     "agent-pane.turn-transitions#arrive-tool-swap-slide": {

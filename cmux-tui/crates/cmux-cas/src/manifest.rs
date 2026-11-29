@@ -79,7 +79,9 @@ impl Manifest {
     /// The manifest of every regular file under `root` (symlinks and empty directories are not
     /// carried; a web bundle and a binary have neither).
     pub fn of_dir(root: &Path, chunk: impl FnMut(Id, &[u8]) -> Result<()>) -> Result<Self> {
-        Self::build(&read_tree(root)?, chunk)
+        let mut files = BTreeMap::new();
+        walk(root, root, &mut files)?;
+        Self::build(&files, chunk)
     }
 
     /// Its JSON bytes, the ones its id hashes.
@@ -136,13 +138,6 @@ pub(crate) fn check_path(path: &str) -> Result<()> {
         return Err(format!("path {path:?} is not a relative path inside the tree").into());
     }
     Ok(())
-}
-
-/// Every regular file under `root`: `path -> (bytes, exec)`, as [`Manifest::of_dir`] reads it.
-pub fn read_tree(root: &Path) -> Result<BTreeMap<String, (Vec<u8>, bool)>> {
-    let mut files = BTreeMap::new();
-    walk(root, root, &mut files)?;
-    Ok(files)
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, (Vec<u8>, bool)>) -> Result<()> {

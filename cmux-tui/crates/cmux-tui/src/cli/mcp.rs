@@ -60,7 +60,6 @@ mod upstream;
 mod upstream_listing;
 mod usage_insights_tool;
 mod v2_tools;
-mod vault_tools;
 mod video_tools;
 mod watch;
 mod workflow;
@@ -266,7 +265,7 @@ pub(super) trait Backend {
         Err(CallFailure::local(
             FailureKind::NotRun,
             "repo.unavailable",
-            "This server has no Cloud machine daemon connection for repository actions.",
+            "Connect to the Cloud machine and retry.",
         ))
     }
 
@@ -1265,9 +1264,6 @@ impl<B: Backend> Server<B> {
         }
         if keys_tools::owns(name) {
             return Ok(self.call_keys(name, &arguments));
-        }
-        if vault_tools::owns(name) {
-            return Ok(self.call_vault(name, &arguments));
         }
         if name == open_tool::NAME {
             if !self.actions_loaded {
