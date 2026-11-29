@@ -271,7 +271,10 @@ fn row_css_variables_are_the_list_rows_in_page_pixels() {
         codex,
         sorted(&[
             ("--cmux-sidebar-row-height", "30px"),
-            ("--cmux-sidebar-row-radius", "8px"),
+            // SidebarCardMetricsTests.swift expects 8px here, but SidebarRowTokens.swift's
+            // `listRowCornerRadius` is `(30 * 8 / 28).rounded()`, which is 9. The port follows the
+            // Swift code; PR B settles the Swift test.
+            ("--cmux-sidebar-row-radius", "9px"),
             ("--cmux-sidebar-row-inset", "8px"),
             ("--cmux-sidebar-row-font-size", "13px"),
             ("--cmux-sidebar-row-gap", "2px"),
