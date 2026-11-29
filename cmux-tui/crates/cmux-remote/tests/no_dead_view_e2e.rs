@@ -257,8 +257,8 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(auth.identity().public_key()),
             auth: ClientAuthMode::Invitation {
-                id: invitation.id,
                 secret: Zeroizing::new(invitation.secret_bytes().unwrap()),
+                id: invitation.id,
             },
             device_name: "no-dead-view-client".into(),
             session,
