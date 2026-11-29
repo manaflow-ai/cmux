@@ -249,12 +249,13 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
     for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
     const first = browsers.values().next().value!;
     // Thirty finished turns, of which attach sends only the newest records: a short first page with
-    // older history to load. The older page is answered ten minutes late, so its spinner stays for the turn.
+    // older history to load. Each read is answered 45 s late, so the older page's spinner stays for the turn.
     pane = await papercutPane(() => current ?? first, {
       turns: 30,
       running: false,
       attachPage: 4,
-      eventsLatencyMs: 600_000,
+      eventsLatencyMs: 45_000,
+      ready: ".acpmux-row",
     });
   });
   afterAll(async () => {
@@ -262,7 +263,18 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
     for (const browser of browsers.values()) await browser.close();
   });
 
-  type Report = { step: string; drops: string[]; moves: number; stray: number; strays: string[] };
+  type Report = { step: string; drops: string[]; moves: number; stray: number; strays: string[]; state: string };
+  /// The scroller and the older history's spinner (it stands in the room above the rows), for the log.
+  const viewState = (page: Page) =>
+    page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+      const spinner = document.querySelector<HTMLElement>(
+        ".acpmux-spacer > :not(.acpmux-thread):not(.acpmux-stand-ins)",
+      );
+      const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")];
+      const first = rows[0]?.getBoundingClientRect().top ?? Number.NaN;
+      return `top ${Math.round(scroller.scrollTop)} height ${scroller.scrollHeight} spinner ${spinner ? Math.round(parseFloat(spinner.style.top)) : "-"} first row ${Math.round(first)} rows ${rows.length}`;
+    });
   const run = async (engine: string, seeded: boolean): Promise<Report[]> => {
     current = browsers.get(engine)!;
     const turn = `${engine}-${++serial}`;
@@ -291,6 +303,7 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
           moves,
           stray: follow.worst,
           strays: follow.stray.slice(0, 3).map(({ label, dy }) => `${label} ${dy}px`),
+          state: await viewState(page),
         });
         if (step === "background starts") expect(await page.locator(".acpmux-running-tray").count()).toBeGreaterThan(0);
       }
@@ -299,9 +312,9 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
       );
       for (const report of reports)
         console.log(
-          `hat-no-jump ${engine}${seeded ? " (seeded)" : ""} ${report.step}: ${report.drops.length} drops of ${report.moves} row moves, stray ${report.stray}px ${report.drops.slice(0, 2).join("; ")} ${report.strays.join("; ")}`.slice(
+          `hat-no-jump ${engine}${seeded ? " (seeded)" : ""} ${report.step}: ${report.drops.length} drops of ${report.moves} row moves, stray ${report.stray}px [${report.state}] ${report.drops.slice(0, 2).join("; ")} ${report.strays.join("; ")}`.slice(
             0,
-            400,
+            480,
           ),
         );
       expect(await page.locator(".acpmux-scroll").innerText()).toContain("The New Tab chip is gone");
