@@ -47,7 +47,10 @@ set -euo pipefail
 base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
 slot="${IOS_LIVE_SLOT:-}"
 person="${IOS_LIVE_PERSON:-}"
-slot_count="${IOS_LIVE_SLOTS_PER_HOST:-3}"
+# host.conf: what the last slot-take said about this host (its slot count, how many slots the warm keeper keeps
+# at the tip and how often), so the launchd supervisor, which has no client env, keeps the same numbers.
+host_conf() { sed -n "s/^$1=\([0-9]*\)\$/\1/p" "$base_root/host.conf" 2>/dev/null | tail -n 1 || true; }
+slot_count="${IOS_LIVE_SLOTS_PER_HOST:-$(host_conf slots)}"; slot_count="${slot_count:-3}"
 root="$base_root"
 repo_url="https://github.com/manaflow-ai/cmux.git"
 # A fleet Mac's full git mirror, which its build steps already borrow (scripts/ci/ios-sim-fetch-commit.sh).
@@ -202,11 +205,11 @@ checkout() {
     fi
   fi
   if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
-    git -C "$src" fetch -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch -q origin "$branch" || true
+    git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.
     git -C "$src" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 \
       || [[ "$(git -C "$src" remote get-url origin)" == "$repo_url" ]] \
-      || git -C "$src" -c protocol.version=2 fetch -q --no-tags "$repo_url" "$ref" 2>/dev/null || true
+      || git -C "$src" -c protocol.version=2 fetch --no-recurse-submodules -q --no-tags "$repo_url" "$ref" 2>/dev/null || true
     sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}")" || die "no commit $ref on origin (push it, or use a feat-cmux-next ancestor)"
   fi
   git -C "$src" checkout -q --detach -f "$sha"
@@ -560,7 +563,8 @@ sys.exit(0 if json.load(open(sys.argv[1])).get("until", 0) > time.time() else 1)
 # rebuilt with `up` at nice 10, then `test build` warms its test DerivedData; the lease goes back when it ends.
 # One warm build per host at a time, and at most one start per IOS_LIVE_WARM_EVERY seconds (default 1800).
 warm_tick() {
-  local want="${IOS_LIVE_WARM_SLOTS:-1}" every="${IOS_LIVE_WARM_EVERY:-1800}" stamp="$base_root/logs/warm.stamp" n d tip base
+  local want="${IOS_LIVE_WARM_SLOTS:-$(host_conf warm_slots)}" every="${IOS_LIVE_WARM_EVERY:-$(host_conf warm_every)}" stamp="$base_root/logs/warm.stamp" n d tip base
+  want="${want:-1}"; every="${every:-1800}"
   [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 ]] || return 0
   # Only a host that serves slots (an agent took one here), never a person-only or test host.
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
@@ -591,8 +595,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 # checkout's host.sh (any call copies its own to bin/host.sh) never takes supervision away.
 plist_label=com.cmux.ios-live.supervise
 # Raise it with any change the running supervisor must pick up (slot-take installs a higher one; 1: warm keeper,
-# 2: Homebrew rustup for its FFI builds).
-supervisor_version=2
+# 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts).
+supervisor_version=3
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -649,7 +653,7 @@ cmd="${1:-status}"; shift || true
 # Commands that change the device or its app run one at a time per device, under its drive lock:
 # a caller who is admitted waits for the one before it (a person slot has no timed lease to wait on).
 case "$cmd" in
-  erase|up|swap|swift|undo|relaunch|tap|type)
+  erase|up|swap|swift|phone-build|phone-patch|undo|relaunch|tap|type)
     if [[ "${IOS_LIVE_LOCKED:-}" != "$drive_lock" ]]; then
       admit "${1:-}"
       with_lock wait "$drive_lock" bash "$self" "$cmd" "$@"
@@ -675,6 +679,15 @@ case "$cmd" in
     running_v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$base_root/bin/supervise-host.sh" 2>/dev/null || true; } | head -n 1)"
     if [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && "$(uname -s)" == Darwin ]] && (( ${running_v:-0} < supervisor_version )); then
       (supervise_install) >&2 || true
+    fi
+    # The client's counts for this host, kept for the supervisor (host.conf). Written only when they change.
+    conf="slots=$slot_count"
+    [[ -z "${IOS_LIVE_WARM_SLOTS:-}" ]] || conf="$conf
+warm_slots=$IOS_LIVE_WARM_SLOTS"
+    [[ -z "${IOS_LIVE_WARM_EVERY:-}" ]] || conf="$conf
+warm_every=$IOS_LIVE_WARM_EVERY"
+    if [[ "$(cat "$base_root/host.conf" 2>/dev/null)" != "$conf" ]]; then
+      printf '%s\n' "$conf" >"$base_root/host.conf.tmp" && mv "$base_root/host.conf.tmp" "$base_root/host.conf"
     fi
     slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "${3:-}" ;;
   _warm-one)  # _warm-one N TIP: slot N rebuilt at TIP and its test tree warmed, under the ios-live-warm lease (warm_tick)
@@ -804,6 +817,32 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
   test-summary)  # test-summary ID: the run's SUMMARY.md, else its step log's tail
     tdir="$root/tests/${1:?test-summary ID}"
     if [[ -s "$tdir/SUMMARY.md" ]]; then cat "$tdir/SUMMARY.md"; else tail -n 60 "$tdir/step.log" 2>/dev/null; tail -n 20 "$tdir/run.log" 2>/dev/null; fi ;;
+
+  phone-build)  # phone-build OWNER: the running base's live code build for a real iPhone (iphoneos, unsigned), in phone/
+    # The phone's own Mac pulls it, signs it for its phone and installs it (ios-live phone build): no build there.
+    owner="${1:?phone-build OWNER}"
+    has_live_code || die "this base has no live code (scripts/live-code/ios-sim.sh)"
+    phone_base="$(state_get base)"; [[ -n "$phone_base" ]] || die "nothing is up yet: ios-live up first"
+    checkout "$phone_base" >/dev/null
+    t0=$(now_ms); log="$root/logs/phone-build-$(date -u +%Y%m%dT%H%M%SZ).log"
+    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" LIVE_CODE_IOS_SDK=iphoneos bash scripts/live-code/ios-sim.sh build "$root/phone" Demo) \
+      >"$log" 2>&1 || { tail -30 "$log"; die "phone live code build failed (log $log)"; }
+    state_set phone_base="$phone_base" phone_build_ms=$(( $(now_ms) - t0 )) >/dev/null
+    echo "phone-app $(cat "$root/phone/app-path")"
+    echo "phone-base $phone_base" ;;
+
+  phone-patch)  # phone-patch OWNER BASE PATCH: compile the patch's Swift files for the phone build, unsigned, into phone/stage
+    owner="${1:?}"; ref="${2:?}"; patch="$(abs "${3:?}")"
+    phone_base="$(state_get phone_base)"; [[ -n "$phone_base" && -f "$root/phone/xcodebuild.log" ]] || die "no phone build here: ios-live phone build"
+    want="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
+    [[ "$want" == "$phone_base" ]] || die "your base ${ref:0:12} is not the phone build's ${phone_base:0:12}: ios-live phone build again"
+    checkout "$phone_base" "$patch" >/dev/null
+    files=()
+    while IFS= read -r f; do files+=("$src/$f"); done < <(git -C "$src" diff --name-only HEAD -- 'cmux-next-ios/*.swift')
+    [[ ${#files[@]} -gt 0 ]] || die "the patch changes no Swift file of cmux-next-ios"
+    for f in "${files[@]}"; do [[ -f "$f" ]] || die "$f is new or deleted: that needs a phone build"; done
+    rm -rf "$root/phone/stage" && mkdir -p "$root/phone/stage"
+    python3 "$src/scripts/live-code/patch.py" --log "$root/phone/xcodebuild.log" --live "$root/phone/stage" --unsigned "${files[@]}" ;;
 
   undo)  # undo OWNER [--all]: take back live code edits; only a live code build has any
     owner="${1:?}"
