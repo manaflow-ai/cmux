@@ -133,6 +133,45 @@ async fn a_redial_gives_up_on_a_dead_network_within_three_seconds() {
     );
 }
 
+/// reconnect-production run 46272711310: a link reconnect after a drop failed
+/// with `opening lane interactive on ssh://walk-remote did not finish within
+/// 15 s`. With connection sharing on, the open first starts the shared
+/// master, and that master dialed with the caller's 15 s ConnectTimeout while
+/// the link's own ssh got the redial's 3 s. A redial's master gets the 3 s too.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_redial_that_opens_the_shared_master_gives_it_the_redial_timeout() {
+    let directory = tempfile::tempdir().unwrap();
+    let (ssh, args) = fake_ssh(directory.path(), "ssh: connect to host: Operation timed out");
+    let provider = SshProvider::new(SshProviderConfig {
+        ssh_binary: ssh,
+        extra_args: vec!["-oBatchMode=yes".into(), "-oConnectTimeout=15".into()],
+        connection_share: crate::ssh_control::SshConnectionShare::new(),
+        ..SshProviderConfig::default()
+    })
+    .unwrap();
+    let group = provider
+        .connect(ConnectRequest {
+            endpoint: url::Url::parse("ssh://host.example").unwrap(),
+            session: cmux_remote_protocol::SessionId::ZERO,
+            lane_policy: cmux_remote_protocol::LanePolicy::Single,
+            routing: std::collections::BTreeMap::new(),
+        })
+        .await
+        .unwrap();
+    let open = |generation| {
+        group.open(LinkRequest { lane: cmux_remote_protocol::Lane::Interactive, generation })
+    };
+
+    // The fake ssh exits at once, so each master fails to start and the open says so.
+    assert!(open(0).await.is_err());
+    assert!(open(1).await.is_err());
+
+    let runs = std::fs::read_to_string(&args).unwrap();
+    assert!(runs.lines().all(|run| run.contains("ControlMaster=yes")), "{runs}");
+    assert_eq!(connect_timeouts(&args), ["ConnectTimeout=15", "ConnectTimeout=3"]);
+}
+
 /// A host slow to send its banner is not a dead network: once ssh says
 /// so, redials keep the caller's timeout, as acpmux's peer does.
 #[cfg(unix)]
