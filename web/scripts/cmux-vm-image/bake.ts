@@ -242,11 +242,12 @@ export function tmpWritersCommand(dirs: readonly string[] = ["/tmp", "/var/tmp"]
     'printf \'%s\\n\' "$left" | while IFS= read -r p; do',
     '  echo "written after clean: $p $(stat -c \'owner=%U:%G mtime=%y\' -- "$p" 2>&1)"',
     '  if command -v fuser >/dev/null 2>&1; then fuser -v "$p" 2>&1 | sed \'s/^/  fuser: /\'; fi',
-    '  for fd in /proc/[0-9]*/fd/*; do',
-    '    t="$(readlink "$fd" 2>/dev/null)" || continue',
-    '    case "$t" in "$p"|"$p"/*) pid="${fd#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] || echo "  open by pid $pid: $(tr \'\\0\' \' \' < "/proc/$pid/cmdline" 2>/dev/null)";; esac',
+    // One find lists every fd's target and one grep picks the command lines that name the file:
+    // a readlink per fd and a tr per process took 12.7 s on a 2,100-process host (web batch 46202220997).
+    "  find /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -printf '%h %l\\n' 2>/dev/null | while IFS=' ' read -r d t; do",
+    '    case "$t" in "$p"|"$p"/*) pid="${d#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] || echo "  open by pid $pid: $(tr \'\\0\' \' \' < "/proc/$pid/cmdline" 2>/dev/null)";; esac',
     "  done | sort -u",
-    '  for c in /proc/[0-9]*/cmdline; do',
+    '  for c in $(grep -lF -- "$p" /proc/[0-9]*/cmdline 2>/dev/null); do',
     '    pid="${c#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] && continue',
     '    cmd="$(tr \'\\0\' \' \' < "$c" 2>/dev/null)" || continue',
     '    case "$cmd" in *"$p"*) echo "  named by pid $pid: $cmd";; esac',

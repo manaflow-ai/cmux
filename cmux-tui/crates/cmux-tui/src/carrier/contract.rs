@@ -362,6 +362,17 @@ pub(super) fn detail_code(detail: &str) -> Option<String> {
     if let Some(code) = digits_after("(close ") {
         return Some(code);
     }
+    // ssh exits 255 for any failure of its own; when `cmux wg dial` (its
+    // ProxyCommand) said which tunnel hop failed (`provider::socks::
+    // hub_reply_reason`, in ssh's stderr), that hop is the code instead.
+    for (marker, word) in [
+        ("no wireguard handshake with the vm", "wg_no_handshake"),
+        ("tcp connect timed out after the wireguard handshake", "wg_connect_timeout"),
+    ] {
+        if lower.contains(marker) {
+            return Some(word.into());
+        }
+    }
     // How an ssh run exited when its link ended (`the ssh link ended (ssh
     // exit 255)`): 255 is ssh's own failure, any other the remote command's.
     if let Some(code) = digits_after("(ssh exit ") {
@@ -514,6 +525,16 @@ pub(super) fn phases_line_on(
         times.lanes,
         elapsed.as_millis()
     )
+}
+
+/// `line` (a phases line, newline-ended) with ` ticket_split=<name:ms,...>` last when the
+/// platform split the ticket, so readers that take the earlier fields by key read it as before.
+pub(super) fn with_ticket_split(mut line: String, split: Option<&str>) -> String {
+    if let Some(split) = split {
+        let at = line.len() - usize::from(line.ends_with('\n'));
+        line.insert_str(at, &format!(" ticket_split={split}"));
+    }
+    line
 }
 
 /// The carriers line, appended only to the connect log after an attempt's
