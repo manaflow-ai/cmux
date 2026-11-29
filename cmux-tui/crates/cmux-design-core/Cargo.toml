@@ -17,8 +17,6 @@ base64 = { workspace = true }
 plist = { version = "1.10", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# Swift `String.count` (grapheme clusters) in the popup model's length limits; cmux-app-ffi links it already.
-unicode-segmentation = { workspace = true }
 # Colour math (ThemeRGB port: mix, alpha, compositing, luminance, OKLab) the derived tokens reuse.
 cmux-theme-tokens = { workspace = true }
 # The two-tone pairings and the frame tone share already live in cmux-config (theme_file::two_tone,
