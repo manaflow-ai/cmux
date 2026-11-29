@@ -2946,10 +2946,7 @@ jobs:
             .github/actions/fleet-client
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
-            scripts/ci/reset-stale-submodules.sh
           persist-credentials: false
-      - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
-        run: scripts/ci/reset-stale-submodules.sh
       - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
         continue-on-error: true
         timeout-minutes: 3
