@@ -39,9 +39,9 @@ const register = (s: UserState, k: number) =>
 
 describe("KRL notices are bounded by their TTL", () => {
   it("a head past the size limit from stale notices heals on its next install.register", () => {
-    const full = seed(7_000, 3)
+    const full = seed(8_000, 3)
     expect(utf8Length(JSON.stringify(full))).toBeGreaterThan(STATE_MAX_BYTES)
-    expect(stateFull(JSON.stringify(full), "user:test", "install.register")).toMatch(/ssh_revoke_pending \d+\/7003/)
+    expect(stateFull(JSON.stringify(full), "user:test", "install.register")).toMatch(/ssh_revoke_pending \d+\/8003/)
     const r = register(full, 1)
     expect(r.ok, JSON.stringify(r).slice(0, 300)).toBe(true)
     if (!r.ok) return
