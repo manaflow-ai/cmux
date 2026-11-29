@@ -2214,7 +2214,10 @@ class PipelineTest(unittest.TestCase):
         self.assertIn('scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests"',
                       decide["run"])
         self.assertIs(decide["continue-on-error"], True)
-        self.assertEqual(decide["env"], {"GH_TOKEN": "${{ github.token }}"})
+        # #67012: the base-red read goes out as its own App's pushed actions-read token, github.token when it is unset
+        # and as the fallback when it is refused.
+        self.assertEqual(decide["env"], {"GH_TOKEN": "${{ secrets.BASE_RED_READ_TOKEN || github.token }}",
+                                         "GH_TOKEN_FALLBACK": "${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}"})
         for part in ("github.event_name == 'pull_request'", "format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0'",
                      "!(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"):
             self.assertIn(part, decide["if"])

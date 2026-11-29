@@ -267,6 +267,10 @@ class WorkflowTests(unittest.TestCase):
             steps = jobs[job]["steps"]
             ids = {step.get("id") for step in steps if "download-run-artifact.py" in str(step.get("run", ""))}
             for step in steps:
+                # A dSYM download, not #67107's scripts/ci pack download: that one is continue-on-error and the
+                # host's git mirror, then the checkout, back it, so a refused call cannot fail the job.
+                if "dsym" not in str(step.get("name", "")).lower():
+                    continue
                 if "download-artifact@" in str(step.get("uses", "")) and not any(
                         f"steps.{i}.outcome" in str(step.get("if", "")) for i in ids if i):
                     bare.append(f"{job}: {step.get('name')}")
