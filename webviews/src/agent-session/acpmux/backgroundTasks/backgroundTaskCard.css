@@ -1,9 +1,0 @@
-/* A background command's body (BackgroundTaskCard.tsx BackgroundTaskBody): the chat's Shell block. */
-.acpmux-bg-card__body-inner {
-  min-width: 0;
-  padding: 0 var(--ds-space-2) var(--ds-space-2);
-}
-/* In the composer hat the tail already sits under the row's title: no inset of its own. */
-.acpmux-running-tray__tail .acpmux-bg-card__body-inner {
-  padding: 0;
-}
