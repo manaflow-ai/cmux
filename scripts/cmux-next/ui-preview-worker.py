@@ -149,6 +149,7 @@ HEAVY_SCENES = {
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
     "action-menus": "cmux-ui-actions",  # CmuxNextActions: ActionsUiScene
     "accounts-section": "cmux-ui-accounts",  # CmuxNextAccounts: AccountsUiScene
+    "palette-commands": "cmux-ui-palette",  # CmuxNextPalette: PaletteUiScene
 }
 HEAVY_HOST_SOURCES = {
     "UiHomeHost": ("chief-teleport",),
@@ -160,6 +161,7 @@ HEAVY_HOST_SOURCES = {
     "UiCloudHost": ("env-secrets",),
     "UiActionsHost": ("action-menus",),
     "UiAccountsHost": ("accounts-section",),
+    "UiPaletteHost": ("palette-commands",),
 }
 ALL_SWIFT_SCENES = SHELL_SCENES + tuple(HEAVY_SCENES)
 SWIFT_SCENES = {
@@ -177,6 +179,7 @@ SWIFT_SCENES = {
     "CmuxNextCloudUI": ("env-secrets",),
     "CmuxNextActions": ("action-menus",),
     "CmuxNextAccounts": ("accounts-section",),
+    "CmuxNextPalette": ("palette-commands",),
 }
 # A host that links CmuxNext's CmuxGhosttyKit binary target needs the prebuilt GhosttyKit.xcframework at the tree's
 # root (HomeEngine's, AgentPane's, MacScreen's, Browser's and Layout's closures do not).
