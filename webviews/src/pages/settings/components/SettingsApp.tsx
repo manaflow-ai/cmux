@@ -1,5 +1,5 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
 import { CLOUD_MODELS_FOCUS, parseLocation, sectionHref } from "../router";
@@ -30,7 +30,7 @@ import { configureKeyStyle, KEY_STYLE_KEY, SHORTCUT_LAYOUT_KEY } from "../../../
 /// The doctor's banner lives in its card's module, a chunk read with its section (cardModules.tsx),
 /// so the page's startup script carries no card (lazyCards.test.ts): the banner reads it when drawn.
 const DoctorNoticeSlot = lazy(() =>
-  import("./CustomizeDoctorCard").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
+  import("./DoctorNotice").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
 );
 
 /**
