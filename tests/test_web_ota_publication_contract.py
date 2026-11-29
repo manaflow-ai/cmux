@@ -152,6 +152,7 @@ class WebOTAPublicationContractTests(unittest.TestCase):
         upload = next(s for s in jobs["publish"]["steps"] if s.get("name") == "Upload the cas/1 objects to R2")
         self.assertIs(upload["continue-on-error"], True)
         # The objects first, cas.json (which the pointer step reads) last.
+        # Its last upload is cas.json; the conflict check and the summary line may follow it.
         uploads = [line.lstrip() for line in upload["run"].splitlines() if line.lstrip().startswith("up ")]
         self.assertTrue(uploads[-1].startswith('up "$dir/cas.json"'), uploads[-1])
         self.assertIn('--cas "$dir/cas.json"', pointer_step())
