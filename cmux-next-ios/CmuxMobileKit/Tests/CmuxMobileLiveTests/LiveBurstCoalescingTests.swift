@@ -231,6 +231,8 @@ import Testing
 
     // MARK: Watch events: one pending sync a frame
 
+    #if os(iOS)  // MacSession is iOS only, as its file is: the kit's macOS swift test builds this file too.
+
     /// A burst of acpmux watch events (a busy Mac's agents streaming) maps every session's asks
     /// and titles into the workspace rows once, at the next frame (each one mapped them all).
     @Test func watchEventsInOneFrameMapPendingAsksOnce() {
@@ -247,4 +249,5 @@ import Testing
         session.schedulePendingSync()
         #expect(frames.count == 2, "the next frame's events schedule again")
     }
+    #endif
 }
