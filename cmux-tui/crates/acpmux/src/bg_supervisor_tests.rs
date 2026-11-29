@@ -86,13 +86,24 @@ fn a_gate_runs_the_command_only_once_opened() {
         supervise(open, wakes.clone(), false).await;
         let mut closed = start(spec(&dir, "closed", "echo ran", true), "m-closed".into()).unwrap();
         closed.close_gate();
-        supervise(closed, wakes, true).await;
+        supervise(closed, wakes.clone(), false).await;
+        // A closed gate and a stop at once (an unanswered start): the stop's SIGTERM may reach
+        // the shell before it reads the gate, so its exit is either; the command never runs.
+        let mut stopped =
+            start(spec(&dir, "stopped", "echo ran", true), "m-stopped".into()).unwrap();
+        stopped.close_gate();
+        supervise(stopped, wakes, true).await;
     });
     let open = bg_run::read_record(&dir, "open").unwrap();
     assert_eq!(open.exit_code, Some(7));
+    assert!(output(&dir, "open").contains("ran"));
     let closed = bg_run::read_record(&dir, "closed").unwrap();
     assert_eq!(closed.exit_code, Some(GATE_CLOSED));
-    assert!(closed.stopped);
+    assert!(!output(&dir, "closed").contains("ran"));
+    let stopped = bg_run::read_record(&dir, "stopped").unwrap();
+    assert!(stopped.stopped);
+    assert!(stopped.ended_at.is_some() || stopped.exit_code.is_some() || stopped.signal.is_some());
+    assert!(!output(&dir, "stopped").contains("ran"));
 }
 
 #[test]
