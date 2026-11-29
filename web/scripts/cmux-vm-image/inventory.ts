@@ -42,21 +42,41 @@ export function retriesInventory(error: unknown, attempt: number): boolean {
  * provider call, 114 ms in the smoke's resize-sm-to-md): the scan writes only its outputs under /tmp.
  */
 export const INVENTORY_SHAPE = { cpu: 4, memoryMb: 8192 } as const;
+/** How long growForInventory waits for the guest to show INVENTORY_SHAPE before it scans as it is. */
+export const INVENTORY_GROW_WAIT_MS = 30_000;
 
 /** Grows the inventory target to INVENTORY_SHAPE unless it is already that size (a large-image bake leaves its builder
  * grown, and resize only grows). A refused or failed resize is logged and the scan runs as it is. */
-export async function growForInventory(vm: Vm, log: (line: string) => void, shape: (vm: Vm) => Promise<GuestShape> = guestShape): Promise<void> {
-  const t0 = Date.now();
+export async function growForInventory(
+  vm: Vm,
+  log: (line: string) => void,
+  shape: (vm: Vm) => Promise<GuestShape> = guestShape,
+  wait: { sleep?: (ms: number) => Promise<unknown>; now?: () => number; budgetMs?: number } = {},
+): Promise<void> {
+  const now = wait.now ?? Date.now;
+  const t0 = now();
+  // The guest sees a little less memory than it was given (3915 MB of 4096 at base size).
+  const grown = (s: GuestShape) => s.cpu >= INVENTORY_SHAPE.cpu && s.memoryMb >= INVENTORY_SHAPE.memoryMb * 0.85;
   try {
     const before = await shape(vm);
-    // The guest sees a little less memory than it was given (3915 MB of 4096 at base size).
-    if (before.cpu >= INVENTORY_SHAPE.cpu && before.memoryMb >= INVENTORY_SHAPE.memoryMb * 0.85) {
+    if (grown(before)) {
       log(`INVENTORY shape ${JSON.stringify(before)} kept`);
       return;
     }
     await vm.resize({ cpu: Math.max(before.cpu, INVENTORY_SHAPE.cpu), memory: Math.max(Math.ceil(before.memoryMb / 1024) * 1024, INVENTORY_SHAPE.memoryMb) });
-    const after = await shape(vm).catch(() => "unread");
-    log(`INVENTORY shape ${JSON.stringify(before)} -> ${JSON.stringify(after)} in ${Date.now() - t0} ms`);
+    // The guest shows hotplugged vCPUs and memory a few seconds after the call returns (guestViewMs 3010 in the smoke's
+    // resize-sm-to-md). Rolls 46216043066 and 46230316940 read the shape 286/407 ms after it and scanned at 2 vCPU:
+    // the second's cold full-bake tree then ran the sbom past its 600 s budget. Wait as growToShape does, bounded.
+    let after: GuestShape | "unread" = await shape(vm).catch(() => "unread" as const);
+    while (after === "unread" || !grown(after)) {
+      if (now() - t0 >= (wait.budgetMs ?? INVENTORY_GROW_WAIT_MS)) {
+        log(`WARN inventory guest still ${JSON.stringify(after)} ${now() - t0} ms after the resize to ${INVENTORY_SHAPE.cpu} vCPU / ${INVENTORY_SHAPE.memoryMb} MB, scanning as it is`);
+        return;
+      }
+      await (wait.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(500);
+      after = await shape(vm).catch(() => "unread" as const);
+    }
+    log(`INVENTORY shape ${JSON.stringify(before)} -> ${JSON.stringify(after)} in ${now() - t0} ms`);
   } catch (error) {
     log(`WARN inventory resize to ${INVENTORY_SHAPE.cpu} vCPU / ${INVENTORY_SHAPE.memoryMb} MB failed, scanning as it is: ${String(error)}`);
   }
