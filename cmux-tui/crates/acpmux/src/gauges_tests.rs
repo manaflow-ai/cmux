@@ -196,7 +196,7 @@ fn runtime_spawn_blocker(block: Duration) {
 #[test]
 fn a_late_wake_on_an_overloaded_host_keeps_the_canary_backed_off() {
     let ms = Duration::from_millis;
-    let quiet = Duration::from_secs(60);
+    let quiet = CanaryQuiet::of(Duration::from_secs(60));
     // Past the idle sleep's allowance (10 ms plus 2% of 4 s).
     let late = |overloaded| canary_late(ms(150), overloaded);
     assert_eq!(
@@ -205,17 +205,17 @@ fn a_late_wake_on_an_overloaded_host_keeps_the_canary_backed_off() {
     );
     assert_eq!(
         canary_next(CANARY_IDLE_PERIOD, late(false), Duration::ZERO, quiet),
-        (CANARY_PERIOD, Duration::ZERO),
+        (CANARY_PERIOD, CanaryQuiet::NONE),
         "on a free host a late wake is still a block"
     );
     assert_eq!(
         canary_next(CANARY_IDLE_PERIOD, late(true), ms(200), quiet),
-        (CANARY_PERIOD, Duration::ZERO),
+        (CANARY_PERIOD, CanaryQuiet::NONE),
         "busy workers are a block on any host"
     );
     // Two quiet minutes on an overloaded host cost what they cost on a free one.
-    let (mut period, mut quiet, mut wakes) = (CANARY_PERIOD, Duration::ZERO, 0);
-    while quiet < Duration::from_secs(120) && wakes < 20_000 {
+    let (mut period, mut quiet, mut wakes) = (CANARY_PERIOD, CanaryQuiet::NONE, 0);
+    while quiet.span < Duration::from_secs(120) && wakes < 20_000 {
         (period, quiet) = canary_next(period, canary_late(ms(68), true), Duration::ZERO, quiet);
         wakes += 1;
     }
@@ -236,8 +236,8 @@ fn host_overload_reads_the_load_average_against_the_cores() {
 #[test]
 fn the_canary_backs_off_through_macos_timer_slack() {
     let ms = Duration::from_millis;
-    let (mut period, mut quiet, mut wakes) = (CANARY_PERIOD, Duration::ZERO, 0);
-    while quiet < Duration::from_secs(120) && wakes < 20_000 {
+    let (mut period, mut quiet, mut wakes) = (CANARY_PERIOD, CanaryQuiet::NONE, 0);
+    while quiet.span < Duration::from_secs(120) && wakes < 20_000 {
         let late = if period <= ms(160) { ms(7) } else { ms(4) };
         (period, quiet) = canary_next(period, late, Duration::ZERO, quiet);
         wakes += 1;
@@ -247,11 +247,11 @@ fn the_canary_backs_off_through_macos_timer_slack() {
     // A block well past the slack still snaps it back.
     assert_eq!(
         canary_next(CANARY_IDLE_PERIOD, ms(200), Duration::ZERO, quiet),
-        (CANARY_PERIOD, Duration::ZERO)
+        (CANARY_PERIOD, CanaryQuiet::NONE)
     );
     assert_eq!(
         canary_next(CANARY_PERIOD, ms(15), Duration::ZERO, quiet),
-        (CANARY_PERIOD, Duration::ZERO)
+        (CANARY_PERIOD, CanaryQuiet::NONE)
     );
 }
 
@@ -259,13 +259,13 @@ fn the_canary_backs_off_through_macos_timer_slack() {
 fn the_canary_backs_off_only_after_a_quiet_second_and_snaps_back_on_work() {
     let ms = Duration::from_millis;
     let mut period = CANARY_PERIOD;
-    let mut quiet = Duration::ZERO;
+    let mut quiet = CanaryQuiet::NONE;
     let mut wakes = 0;
     // Quiet: 10 ms wakes for the first second, then doubling to the idle period.
-    while quiet < Duration::from_secs(120) {
+    while quiet.span < Duration::from_secs(120) {
         (period, quiet) = canary_next(period, Duration::ZERO, Duration::from_micros(20), quiet);
         wakes += 1;
-        if quiet < CANARY_QUIET_BEFORE_BACKOFF {
+        if quiet.span < CANARY_QUIET_BEFORE_BACKOFF {
             assert_eq!(period, CANARY_PERIOD, "backed off after {quiet:?} of quiet");
         }
     }
@@ -278,14 +278,17 @@ fn the_canary_backs_off_only_after_a_quiet_second_and_snaps_back_on_work() {
     // A late wake or busy workers put it back at 10 ms with no quiet left.
     assert_eq!(
         canary_next(CANARY_IDLE_PERIOD, ms(200), Duration::ZERO, quiet),
-        (CANARY_PERIOD, Duration::ZERO)
+        (CANARY_PERIOD, CanaryQuiet::NONE)
     );
     assert_eq!(
         canary_next(CANARY_IDLE_PERIOD, Duration::ZERO, ms(50), quiet),
-        (CANARY_PERIOD, Duration::ZERO)
+        (CANARY_PERIOD, CanaryQuiet::NONE)
     );
     // Steady work keeps it at 10 ms.
-    assert_eq!(canary_next(CANARY_PERIOD, Duration::ZERO, ms(1), Duration::ZERO).0, CANARY_PERIOD);
+    assert_eq!(
+        canary_next(CANARY_PERIOD, Duration::ZERO, ms(1), CanaryQuiet::NONE).0,
+        CANARY_PERIOD
+    );
 }
 
 /// A backed-off canary on a runtime of `workers` that starts quiet, its watch looking every
@@ -302,7 +305,7 @@ fn idle_canary(
         .enable_time()
         .build()
         .unwrap();
-    let quiet = (CANARY_IDLE_PERIOD, Duration::from_secs(60));
+    let quiet = (CANARY_IDLE_PERIOD, CanaryQuiet::of(Duration::from_secs(60)));
     runtime.spawn(canary_from(ring, quiet, Duration::from_millis(50)));
     std::thread::sleep(Duration::from_millis(200));
     let metrics = runtime.metrics();
@@ -351,4 +354,31 @@ fn an_idle_worker_keeps_the_worker_lag_small() {
     let max = canary_max_ms(None, Duration::from_millis(400));
     // Timer granularity is 1 ms; the bound leaves a loaded CI host room.
     assert!(max < 100.0, "the canary woke {max} ms late on an idle runtime");
+}
+
+/// An idle daemon with a thousand chats still runs routine tasks: a 3 ms sweep twice a second,
+/// on top of the canary's own 20 us wake. Judged per 10 ms wake, the sweep's tick was "work" and
+/// reset the quiet span, so the canary never backed off and idle acpmux woke 200-330 times a
+/// second (infinite-items n1000, 2026-11-29). Under 1% busy over the quiet span is quiet.
+#[test]
+fn routine_tasks_under_one_percent_let_the_canary_back_off() {
+    let ms = Duration::from_millis;
+    let (mut period, mut quiet, mut wakes, mut clock) =
+        (CANARY_PERIOD, CanaryQuiet::NONE, 0, Duration::ZERO);
+    while clock < Duration::from_secs(120) && wakes < 20_000 {
+        let before = clock;
+        clock += period;
+        let sweeps = (clock.as_millis() / 500) - (before.as_millis() / 500);
+        let busy = Duration::from_micros(20) + ms(3) * sweeps as u32;
+        (period, quiet) = canary_next(period, Duration::ZERO, busy, quiet);
+        wakes += 1;
+    }
+    assert_eq!(period, CANARY_IDLE_PERIOD, "never backed off: {wakes} wakes");
+    assert!(wakes < 200, "{wakes} wakes in two idle minutes");
+    // Work over 1% of the span still keeps it at 10 ms.
+    let (mut period, mut quiet) = (CANARY_PERIOD, CanaryQuiet::NONE);
+    for _ in 0..500 {
+        (period, quiet) = canary_next(period, Duration::ZERO, Duration::from_micros(200), quiet);
+        assert_eq!(period, CANARY_PERIOD);
+    }
 }

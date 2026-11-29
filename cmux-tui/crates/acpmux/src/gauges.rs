@@ -566,24 +566,50 @@ pub const CANARY_TIMER_SLACK: Duration = Duration::from_millis(10);
 /// How long the runtime stays quiet before the canary starts to back off.
 pub const CANARY_QUIET_BEFORE_BACKOFF: Duration = Duration::from_secs(1);
 
+/// The quiet the canary has seen since its last snap back to [`CANARY_PERIOD`]: how long, and how
+/// much of it the runtime's workers spent busy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CanaryQuiet {
+    pub span: Duration,
+    pub busy: Duration,
+}
+
+impl CanaryQuiet {
+    pub const NONE: Self = Self { span: Duration::ZERO, busy: Duration::ZERO };
+
+    /// A quiet span with no busy time in it.
+    pub fn of(span: Duration) -> Self {
+        Self { span, busy: Duration::ZERO }
+    }
+}
+
 /// The canary's next sleep after a wake that slept `slept` and came `late`, while the runtime's
 /// workers were busy for `busy` of it, and the runtime has been quiet for `quiet` before it. Work
-/// (workers busy over 1% of the time slept) or a late wake (over [`CANARY_TIMER_SLACK`] plus 2% of
-/// the sleep, so the system's timer slack and a coalesced idle timer are not read as a block) puts it back at [`CANARY_PERIOD`]; a second of
-/// quiet starts doubling it to [`CANARY_IDLE_PERIOD`]. Returns the sleep and the new quiet span.
+/// or a late wake (over [`CANARY_TIMER_SLACK`] plus 2% of the sleep, so the system's timer slack
+/// and a coalesced idle timer are not read as a block) puts it back at [`CANARY_PERIOD`]; a second
+/// of quiet starts doubling it to [`CANARY_IDLE_PERIOD`]. Returns the sleep and the new quiet.
+///
+/// Work is busy time over 1% of the quiet span so far, or over 1% of the sleep (of a second, for a
+/// sleep under one) in this one wake. Judged per 10 ms wake, 1% was 100 us: the canary's own wake
+/// (a worker unparked, the others searching for work) plus any routine task in that tick passed
+/// it, so with a thousand chats open the quiet span never reached a second, the canary stayed at
+/// 10 ms for good and an idle acpmux woke about 200-330 times a second (infinite-items n1000,
+/// c52 lane, 2026-11-29).
 pub fn canary_next(
     slept: Duration,
     late: Duration,
     busy: Duration,
-    quiet: Duration,
-) -> (Duration, Duration) {
-    let worked = busy > slept / 100;
+    quiet: CanaryQuiet,
+) -> (Duration, CanaryQuiet) {
+    let span = quiet.span.saturating_add(slept);
+    let busy_in_span = quiet.busy.saturating_add(busy);
+    let worked = busy > slept.max(CANARY_QUIET_BEFORE_BACKOFF) / 100 || busy_in_span > span / 100;
     let held = late > CANARY_TIMER_SLACK + slept / 50;
     if worked || held {
-        return (CANARY_PERIOD, Duration::ZERO);
+        return (CANARY_PERIOD, CanaryQuiet::NONE);
     }
-    let quiet = quiet.saturating_add(slept);
-    if quiet < CANARY_QUIET_BEFORE_BACKOFF {
+    let quiet = CanaryQuiet { span, busy: busy_in_span };
+    if span < CANARY_QUIET_BEFORE_BACKOFF {
         return (CANARY_PERIOD, quiet);
     }
     ((slept.max(CANARY_PERIOD) * 2).min(CANARY_IDLE_PERIOD), quiet)
@@ -735,14 +761,14 @@ pub const CANARY_THREAD: &str = "lag-canary";
 /// time per wake. Backed off to [`CANARY_IDLE_PERIOD`], it hands the quiet runtime to an
 /// [`IdleWatch`] and wakes no runtime worker until the watch sees one run.
 pub async fn worker_lag_canary(ring: &'static WorkerLag) {
-    canary_from(ring, (CANARY_PERIOD, Duration::ZERO), CANARY_IDLE_PERIOD).await;
+    canary_from(ring, (CANARY_PERIOD, CanaryQuiet::NONE), CANARY_IDLE_PERIOD).await;
 }
 
 /// [`worker_lag_canary`] from a given sleep and quiet span, its idle watch looking every
 /// `watch_every` (tests look more often than 4 s).
 async fn canary_from(
     ring: &'static WorkerLag,
-    (mut period, mut quiet): (Duration, Duration),
+    (mut period, mut quiet): (Duration, CanaryQuiet),
     watch_every: Duration,
 ) {
     let metrics = tokio::runtime::Handle::current().metrics();
