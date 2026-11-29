@@ -112,6 +112,8 @@ def parse_claude_stream(lines: list[str], times: list[float] | None = None) -> T
                     if t is not None:
                         last_t = t
         elif kind == "result":
+            if t is not None:  # the answer is complete here; what follows is process teardown
+                tr.meta["t_result"] = t
             tr.meta.update(duration_ms=ev.get("duration_ms"), duration_api_ms=ev.get("duration_api_ms"),
                            model_ids=sorted((ev.get("modelUsage") or {}).keys()))
             tr.turns = ev.get("num_turns", tr.turns)
@@ -143,7 +145,17 @@ def run_claude(arm: dict, env_vars: dict, instruction: str, model: str, max_turn
            "--append-system-prompt", prompt_text(),
            "--output-format", "stream-json", "--verbose",
            "--max-turns", str(max_turns), "--model", model]
-    return _run_and_parse(cmd, timeout, log, parse_claude_stream)
+    return _run_and_parse(cmd, timeout, log, parse_claude_stream, done=_claude_done)
+
+
+def _claude_done(line: str) -> bool:
+    """The stream's last event: the answer is complete, the rest is Claude Code shutting down."""
+    if '"result"' not in line:
+        return False
+    try:
+        return json.loads(line).get("type") == "result"
+    except ValueError:
+        return False
 
 
 # ---------------------------------------------------------------- Codex
@@ -195,8 +207,13 @@ def run_codex(arm: dict, env_vars: dict, instruction: str, model: str, max_turns
     return tr
 
 
-def _run_and_parse(cmd: list[str], timeout: float, log: str, parse) -> Transcript:
-    """Run the agent, timestamping each stdout line as it arrives (for per-call latency)."""
+def _run_and_parse(cmd: list[str], timeout: float, log: str, parse, done=None) -> Transcript:
+    """Run the agent, timestamping each stdout line as it arrives (for per-call latency).
+
+    done(line) names the stream's final event. Once it arrives the answer is complete, so the
+    agent is stopped instead of waited on: Claude Code's own shutdown (closing the MCP server,
+    flushing telemetry) took 0.67 s p50 per trial (27 trials, 6c189111), time no person waits
+    for. exit_s records how long the agent took to stop after it."""
     import threading
     with open(log + ".cmd", "w") as f:
         f.write(" ".join(shlex.quote(c) for c in cmd) + "\n")
@@ -207,17 +224,33 @@ def _run_and_parse(cmd: list[str], timeout: float, log: str, parse) -> Transcrip
     with open(err_path, "w") as errf:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, stdin=subprocess.DEVNULL, text=True, bufsize=1)
 
+        finished = threading.Event()
+
         def pump():
             for line in p.stdout:
                 times.append(round(time.monotonic() - t0, 3))
                 lines.append(line.rstrip("\n"))
+                if done is not None and done(line):
+                    finished.set()
+            finished.set()
         reader = threading.Thread(target=pump, daemon=True)
         reader.start()
+        code = None
+        timed_out = not finished.wait(timeout=timeout)
+        t_done = time.monotonic()
+        if timed_out:
+            p.kill()
+        elif p.poll() is None:
+            p.terminate()  # the answer is in; Claude Code exits on SIGTERM, its MCP server on stdin EOF
         try:
-            code = p.wait(timeout=timeout)
+            code = p.wait(timeout=5)
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
+        if not timed_out and code is not None and code < 0 and done is not None and any(done(ln) for ln in lines):
+            code = 0  # stopped by us after its final event, not a crash
+        exit_s = round(time.monotonic() - t_done, 3)
+        if timed_out:
             code = None
         reader.join(timeout=5)
     with open(log, "w") as f:  # raw stream, image data replaced by its size
@@ -229,6 +262,7 @@ def _run_and_parse(cmd: list[str], timeout: float, log: str, parse) -> Transcrip
         err = f.read()
     tr = parse(lines, times)
     tr.meta["agent_wall_s"] = round(time.monotonic() - t0, 2)
+    tr.meta["exit_s"] = exit_s
     if code is None:
         tr.error = "timeout"
     elif code != 0 and tr.error is None and not tr.final_text:
