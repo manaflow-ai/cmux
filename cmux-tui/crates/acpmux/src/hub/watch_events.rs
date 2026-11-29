@@ -356,7 +356,8 @@ fn initial(until: &[String], filter: Filter, key: &str, c: &mut Cursor, found: &
         // the text fired minutes later, at the helper's hibernation, on that old turn.
         if filter.is_some() && matches!(state, "ready" | "done") {
             c.last_resolve = if c.turn_mark.is_empty() {
-                format!("turn:{}", s["lastTurn"]["turnId"])
+                let turn = s.pointer("/lastTurn/turnId").unwrap_or(&Value::Null);
+                format!("turn:{turn}")
             } else {
                 c.turn_mark.clone()
             };
