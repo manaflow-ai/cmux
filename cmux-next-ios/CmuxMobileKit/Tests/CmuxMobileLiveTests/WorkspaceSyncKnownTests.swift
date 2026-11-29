@@ -21,6 +21,9 @@ import Testing
         let first = try await sync.listNow()
         #expect(first.workspaces.count == 1_000)
         let wholeLists = channel.wholeReplies
+        // The bind's own check after its setup joined the first list (it may have listed twice,
+        // by scheduling); counted from here, each list below is exactly one answer.
+        let unchangedBefore = channel.unchangedReplies
         let publishedBefore = published
         // The phone asked with `{}` before it held a revision, then with the revision it got.
         #expect(channel.knownSent.first?.isEmpty == true)
@@ -32,7 +35,7 @@ import Testing
         let elapsed = clock.now - started
         let bytes = channel.listBytes - before
         #expect(channel.wholeReplies == wholeLists, "a list of the held tree read the whole tree again")
-        #expect(channel.unchangedReplies == 5)
+        #expect(channel.unchangedReplies - unchangedBefore == 5)
         #expect(channel.knownSent.last?["tree_revision"] as? String == channel.treeRevision)
         #expect(bytes < 5 * 400, "unchanged answers took \(bytes) bytes")
         #expect(published == publishedBefore, "an unchanged answer republished the tree")
