@@ -151,7 +151,8 @@ class PersistedFormatsTest(unittest.TestCase):
         (self.root / "cmux-tui/persisted-formats/host-record/v1.json").unlink()
         self.assert_error("v1.json: deleted")
         registry = self.root / "cmux-tui/persisted-formats/formats.toml"
-        registry.write_text(REGISTRY.replace("floor = 1", "floor = 2"), encoding="utf-8")
+        registry.write_text(REGISTRY.replace("floor = 1", "floor = 2\ndowngrade = \"refuses\"\n"
+                                             "downgrade_note = \"a v1 build leaves a v2 record alone\""), encoding="utf-8")
         self.assertEqual(self.errors(), [])
 
     def test_version_going_down_fails(self) -> None:
