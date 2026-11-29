@@ -260,7 +260,7 @@ extension CloudHandlers {
         // An id no Cloud machine has is an own machine (an acpmux peer) named without `--names`: say that, as before.
         bind("cloudDeliverSecrets", registry, context, reason: { nil }, gone: { _ in CloudStrings.secretNamesRequired }) { invocation in try deliverSecrets(invocation, context) }
         // One chat only, in acpmux's memory (CloudHandlers+ChatSecrets); no sign-in, this Mac's own daemon.
-        bind("agentPane.deliverSecrets", registry, context, reason: { nil }) { invocation in try deliverSecretsToChat(invocation, context) }
+        bind("agentPane.deliverSecrets", registry, reason: { nil }) { invocation in try deliverSecretsToChat(invocation, context) }
         bind("palette.cloud.status", registry, context, reason: reason) { invocation in
             let session = try machine(invocation, context); guard session.machine.allows(.stats) else { throw operationUnavailable }
             answer("machine status", invocation, context) {
