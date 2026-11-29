@@ -1,8 +1,9 @@
 """The degenerate lab runs its nightly matrix once a UTC day: a refused runs read is not a "no".
 
 Run 46240936015 (08:05Z 2026-11-29) got "API rate limit exceeded" on its own runs list, planned the
-lab anyway and ran the whole matrix a third time that day. The step now tries each read three times
-and, before FAIL_OPEN_FROM_HOUR, skips the lab when a read is still refused.
+lab anyway and ran the whole matrix a third time that day. The step now reads once
+(no retry loop on the shared GITHUB_TOKEN budget) and, before FAIL_OPEN_FROM_HOUR, skips the lab
+when a read is refused.
 """
 
 from __future__ import annotations
@@ -72,11 +73,11 @@ class DegenerateLabOnceADay(unittest.TestCase):
         self.assertNotIn("hit=true", out)
         self.assertIn("planning the lab", stdout)
 
-    def test_a_refused_read_is_tried_three_times(self) -> None:
+    def test_a_refused_read_is_tried_once(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             calls = Path(d) / "calls"
             run(f'echo x >> {calls}; exit 1', hour=8)
-            self.assertEqual(len(calls.read_text().split()), 3)
+            self.assertEqual(len(calls.read_text().split()), 1)
 
     def test_a_marked_run_skips_the_lab(self) -> None:
         gh = 'case "$*" in *workflows/*) echo 41;; *runs/41/jobs*) echo success;; esac'
