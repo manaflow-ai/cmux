@@ -55,14 +55,6 @@ impl Mux {
         }
     }
 
-    /// Read the personal rows under the registry lock.
-    pub(crate) fn personal_read<T>(
-        &self,
-        read: impl FnOnce(&WorkspaceRegistry) -> anyhow::Result<T>,
-    ) -> anyhow::Result<T> {
-        read(&self.workspace_registry.lock().unwrap())
-    }
-
     pub(crate) fn personal_mutation<T>(
         &self,
         mutation: impl FnOnce(&mut WorkspaceRegistry) -> anyhow::Result<(T, bool)>,
