@@ -490,7 +490,7 @@ async fn a_doc_is_created_suggested_into_and_accepted_through_the_rpc() {
     assert!(opened["result"].get("body").is_none(), "known revision: {opened}");
     assert_eq!(opened["result"]["viewers"].as_array().unwrap().len(), 1, "{opened}");
 
-    let edit = json!({"start": 5, "end": 5, "text": " world"});
+    let edit = json!({"at": 5, "delete": 0, "insert": " world"});
     let proposed = owner
         .call(
             method::MUX_TEAM_DOC,
@@ -566,7 +566,7 @@ async fn doc_rpcs_at_surfaces_scale() {
         ids.push((id, created["result"]["revision"].clone()));
     }
     for (u, (id, rev)) in ids.iter().take(1).cycle().take(32).enumerate() {
-        let edit = json!({"start": u, "end": u, "text": "x"});
+        let edit = json!({"at": u, "delete": 0, "insert": "x"});
         let s = owner
             .call(
                 method::MUX_TEAM_DOC,
@@ -588,7 +588,7 @@ async fn doc_rpcs_at_surfaces_scale() {
             Box::new(|i| {
                 let (id, rev) = &ids[i % ids.len()];
                 json!({"docId": id, "action": {"action": "propose", "updateId": format!("d{i}"), "baseRevision": rev,
-                    "edit": {"start": 0, "end": 0, "text": "y"}}})
+                    "edit": {"at": 0, "delete": 0, "insert": "y"}}})
             }),
         ),
         ("list", Box::new(|i| json!({"spaceId": format!("space{}", i % 64)}))),
