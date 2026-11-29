@@ -1,7 +1,7 @@
 //! A step's result while it is being built: the chat so far and the effects so far.
 
 use super::{Change, Chat, CopyState, Effect, Sent, State};
-use crate::consts::{RENEW_MS, RENEW_RETRY_MS, RENEW_SLOW_MS, STREAM_COPY_MS};
+use crate::consts::{IMPORT_RETRY_MAX_MS, RENEW_MS, RENEW_RETRY_MS, RENEW_SLOW_MS, STREAM_COPY_MS};
 
 pub(super) struct Out {
     pub chat: Chat,
@@ -43,6 +43,29 @@ impl Out {
         self.chat.renew_soon = true;
         let soon = now.saturating_add(RENEW_RETRY_MS);
         self.chat.renew_at = Some(self.chat.renew_at.map_or(soon, |at| at.min(soon)));
+    }
+
+    /// An import failed at `now`. The first is tried again at the next tick; each one after it
+    /// waits twice as long as the last, from [`RENEW_MS`] up to [`IMPORT_RETRY_MAX_MS`].
+    pub fn import_failed(&mut self, now: u64) {
+        let failures = self.chat.import_failures.saturating_add(1);
+        self.chat.import_failures = failures;
+        let wait = match failures {
+            0 | 1 => 0,
+            n => RENEW_MS.saturating_mul(1 << (n - 1).min(16)).min(IMPORT_RETRY_MAX_MS),
+        };
+        self.chat.import_retry_at = Some(now.saturating_add(wait));
+    }
+
+    /// Whether a failed import may be tried again at `now`.
+    pub fn import_due(&self, now: u64) -> bool {
+        self.chat.import_retry_at.is_none_or(|at| now >= at)
+    }
+
+    /// An import finished, or a new assignment starts over: no failure is remembered.
+    pub fn import_reset(&mut self) {
+        self.chat.import_failures = 0;
+        self.chat.import_retry_at = None;
     }
 
     /// Register the chat with the store.

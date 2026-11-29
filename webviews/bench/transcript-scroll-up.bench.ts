@@ -19,7 +19,8 @@
 //                (the thumb must only go up while the wheel goes up)
 // The pane is a production build (DEV=1: the dev server).
 //   older pages  each older page the transcript asked for: ask to the first painted frame after it settled
-//                whose content height changed (askToDrawn p50/p95/max), asks never drawn, and frames the
+//                whose content height changed, or after the ask whose rows moved down in the list
+//                (askToDrawn p50/p95/max), asks never drawn, and frames the
 //                reader asked to go up while the view could not move (loadingFrames); each page on the wire
 //                (ask to reply, its size). The stand-in serves the page size the pane asks for (SMALL_PAGES=1:
 //                the attach's 160 records, as before)
@@ -604,8 +605,14 @@ async function run(name: string, engine: BrowserType) {
     for (const ask of wire.asks) {
       if (ask.settledAt === undefined) continue;
       const before = watched.frames.filter((frame) => frame.paint <= ask.settledAt!).at(-1);
+      // Its rows drawn: the content height changed, or rows moved down in the list (`shifted`). A long chat
+      // holds room above its loaded rows and sheds below what a page adds above (#47373), so its height stays
+      // as it was when a page lands: by height alone every page of a 10k-row chat read as undrawn (pool job
+      // 62d474a79786b1869028ced7: 10 asks, 10 undrawn, each one's rows shifted within 80 ms of its ask).
       const drawn = watched.frames.find(
-        (frame) => frame.paint > ask.settledAt! && (!before || frame.scrollHeight !== before.scrollHeight),
+        (frame) =>
+          (frame.paint > ask.settledAt! && (!before || frame.scrollHeight !== before.scrollHeight)) ||
+          (frame.paint > ask.askAt && frame.shifted > 0),
       );
       if (drawn && drawn.paint - ask.settledAt < 1000) {
         askToDrawn.push(drawn.paint - ask.askAt);
