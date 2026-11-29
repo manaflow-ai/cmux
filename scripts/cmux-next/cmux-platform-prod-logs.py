@@ -1007,7 +1007,7 @@ def work_machine(j):
 VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_start"})
 VM_EVENT_MS = ("preMs", "recoverMs", "verifyImageMs", "createMs", "recoverAfterMs", "resizeMs", "recordMs", "memberMs",
                "providerTotalMs", "totalMs", "admitWaitMs", "admitQueueMs", "admitRetryAfterMs", "admitInFlight",
-               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs")
+               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs", "dbConnectMs")
 # vm_start's fixed words: its route, and the VM's state before and after (workers/cmux-vm src/api.ts VmState).
 VM_START_ROUTES = ("start", "resume")
 VM_STATES = ("starting", "running", "pausing", "paused", "stopped", "unknown")
@@ -1370,11 +1370,23 @@ def line(e, counts=None):
     when = datetime.datetime.fromtimestamp(ts / 1000, datetime.timezone.utc).strftime("%H:%M:%S.%f")[:-4] + "Z" if ts else "?"
     rec = {"_ts": ts, "t": when}
     for k, v in (("kind", dig(e, "$metadata", "type") or dig(e, "$workers", "eventType")),
-                 ("outcome", dig(e, "$workers", "outcome")), ("entry", dig(e, "$workers", "entrypoint"))):
+                 ("outcome", dig(e, "$workers", "outcome"))):
         v = base.typed(TOKEN, v)
         if v is not None:
             rec[k] = v
+    # An entrypoint is a class name (CloudDO, CloudCore): TOKEN's lowercase rule dropped every Durable Object's.
+    entry = dig(e, "$workers", "entrypoint")
+    if isinstance(entry, str) and RPC_METHOD.fullmatch(entry) and not base.ID_LIKE.search(entry):
+        rec["entry"] = entry
     ev = dig(e, "$workers", "event")
+    # A Durable Object RPC call names its method here (a fetch has none): the window ranks CloudDO CPU by it.
+    rpc = dig(ev, "rpcMethod")
+    if isinstance(rpc, str) and RPC_METHOD.fullmatch(rpc) and not base.ID_LIKE.search(rpc):
+        rec["rpc"] = rpc
+    for k, field in (("_cpu", "cpuTimeMs"), ("_wall", "wallTimeMs")):
+        v = dig(e, "$workers", field)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 10_000_000:
+            rec[k] = v
     req = dig(ev, "request")
     if isinstance(req, dict):
         if req.get("method") in base.METHODS:
@@ -1482,7 +1494,12 @@ def publish(events, needles, ident):
 
 WINDOW = "window"
 # The fields a window total groups by: no id, no time finer than a minute, no free text.
-TOTAL_KEYS = ("kind", "entry", "outcome", "method", "path", "status")
+TOTAL_KEYS = ("kind", "entry", "rpc", "outcome", "method", "path", "status")
+# Shapes ranked by summed CPU in a window read's header (minute and log dropped): staging CloudDO answered "Durable
+# Object is overloaded" and "exceeded its CPU time limit" in drill windows, and only per-shape CPU names the hot path.
+CPU_TOP = 40
+# A JS method name (camelCase, so TOKEN's lowercase rule would drop it); one that looks like an id is dropped.
+RPC_METHOD = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,63}")
 
 
 def window_totals(events, needles):
@@ -1491,6 +1508,8 @@ def window_totals(events, needles):
         raise ValueError("needles: at least one search term is required")
     counts = {}
     totals = {}
+    cpu = {}
+    shapes = {}
     for e in events:
         rec = line(e, counts)
         when = rec.get("t", "?")
@@ -1510,7 +1529,23 @@ def window_totals(events, needles):
                           if PUBLIC_FIELDS.get(k) != ID and WORK_MACHINE_FIELDS.get(k) != ID}
         k = json.dumps(key, sort_keys=True)
         totals[k] = totals.get(k, 0) + 1
-    rows = [{**json.loads(k), "n": n} for k, n in sorted(totals.items())]
+        spent = cpu.setdefault(k, [0.0, 0.0, 0.0])
+        shape = json.dumps({x: key[x] for x in TOTAL_KEYS if x in key}, sort_keys=True)
+        ranked = shapes.setdefault(shape, [0, 0.0, 0.0, 0.0])
+        ranked[0] += 1
+        if "_cpu" in rec:
+            spent[0] += rec["_cpu"]
+            spent[2] = max(spent[2], rec["_cpu"])
+            ranked[1] += rec["_cpu"]
+            ranked[3] = max(ranked[3], rec["_cpu"])
+        if "_wall" in rec:
+            spent[1] += rec["_wall"]
+            ranked[2] += rec["_wall"]
+    rows = [{**json.loads(k), "n": n, "cpu_ms": round(cpu[k][0]), "wall_ms": round(cpu[k][1]),
+             "cpu_max_ms": round(cpu[k][2])} for k, n in sorted(totals.items())]
+    top = sorted(shapes.items(), key=lambda kv: -kv[1][1])[:CPU_TOP]
+    counts["cpu_by_shape"] = [{**json.loads(k), "n": v[0], "cpu_ms": round(v[1]), "wall_ms": round(v[2]),
+                               "cpu_max_ms": round(v[3])} for k, v in top]
     rows = [r for r in rows if base.matches(r, needles)]
     head = {"needles": [base.tag(n) for n in needles], "events_scanned": len(events), "kept_any": bool(rows),
             "rows_cut": len(rows) > MAX_ROWS, **counts}
