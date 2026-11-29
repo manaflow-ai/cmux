@@ -484,6 +484,22 @@ fn chat_target(target: &Value) -> Option<Room> {
 #[path = "place_chat_tests.rs"]
 mod place_chat_tests;
 
+/// `dispatch --host auto`: the placement engine's pick for the brief, `None` for this machine,
+/// or why no host has room.
+pub(super) async fn auto_host(
+    hub: &Hub,
+    brief: &str,
+    harness: Option<&str>,
+) -> Result<Option<String>, String> {
+    let v = pick(hub, brief_work(brief), harness).await;
+    let why = v.get("why").and_then(Value::as_str).unwrap_or_default().to_owned();
+    match v.get("pick").and_then(Value::as_str) {
+        Some(_) if v.get("local").and_then(Value::as_bool) == Some(true) => Ok(None),
+        Some(name) => Ok(Some(name.to_owned())),
+        None => Err(why),
+    }
+}
+
 #[cfg(test)]
 #[path = "place_tests.rs"]
 mod tests;
