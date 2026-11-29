@@ -543,7 +543,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     func statusSubtitle(for tab: WorkspaceTab) -> String? {
         let indicator = indicator(tab.id)
         let model = hosts[tab.id]?.model
-        // With the saved copy's age: "Mac offline · updated 3 min ago" (Leo, 2026-11-25).
+        // With the saved copy's age: "Mac offline · updated 3 min ago" (kept: #56636).
         if indicator.isOffline { return model?.offlineSubtitle(String(localized: "Mac offline")) ?? String(localized: "Mac offline") }
         guard indicator.isShown else { return nil }
         return model.flatMap { $0.offlineSubtitle($0.connectionState.pillSubtitle) } ?? "Reattaching…"
