@@ -11,7 +11,6 @@ pub(crate) fn both() -> [SelfCommand; 2] {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn subcommands_follow_the_prefix() {
     let [standalone, tui] = both();
@@ -46,7 +45,6 @@ fn its_own_binary_runs_from_the_open_inode_on_linux() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn a_replaced_file_reads_as_its_path() {
     let path = "/home/cmux/.cmux/bin/cmux-tui";

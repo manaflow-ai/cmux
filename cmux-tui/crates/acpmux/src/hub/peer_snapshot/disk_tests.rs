@@ -117,7 +117,6 @@ fn head(mux: &str) -> Head {
 }
 
 #[cfg(acpmux_tests_hub)]
-
 #[test]
 fn record_size_includes_its_line_terminator_without_building_a_vec() {
     let value = json!({"sessionId": "m1", "seq": 1, "msg": "🙂"});
@@ -129,7 +128,6 @@ fn record_size_includes_its_line_terminator_without_building_a_vec() {
 }
 
 #[cfg(acpmux_tests_hub)]
-
 #[test]
 fn names_are_lowercase_hex_so_ids_that_differ_in_case_never_share_a_file() {
     let root = Path::new("/r");
@@ -147,7 +145,6 @@ fn names_are_lowercase_hex_so_ids_that_differ_in_case_never_share_a_file() {
 }
 
 #[cfg(acpmux_tests_hub)]
-
 #[test]
 fn a_copy_reads_back_whole_or_not_at_all() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");
@@ -211,7 +208,6 @@ fn a_scan_finds_copies_and_reports_everything_else_as_stray() {
 }
 
 #[cfg(acpmux_tests_hub)]
-
 #[test]
 fn a_file_or_head_past_its_bound_is_not_written_scanned_or_read() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");
@@ -243,7 +239,6 @@ fn a_file_or_head_past_its_bound_is_not_written_scanned_or_read() {
 }
 
 #[cfg(acpmux_tests_hub)]
-
 #[test]
 fn a_head_reads_only_within_the_bound_the_writer_holds_it_to() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");

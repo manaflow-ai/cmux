@@ -32,7 +32,6 @@ fn a_cmux_without_mcp_serve_is_no_server_and_folds_nothing() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn chief_turn_tools_contain_no_mac_app_actions() {
     let tools: Vec<_> = super::CHIEF_TURN_TOOLS.split(',').map(str::trim).collect();
@@ -59,7 +58,6 @@ fn memory_inputs(bin: &std::path::Path, cmux_json: Option<&str>) -> super::Input
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn agent_memory_is_off_until_the_setting_turns_it_on() {
     let root = std::env::temp_dir().join(format!("acpmux-agent-memory-{}", uuid::Uuid::now_v7()));
@@ -233,7 +231,6 @@ fn a_launch_without_servers_removes_the_last_mcp_config() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn cloud_repo_tools_receive_complete_protected_caller_identity() {
     let tools = super::AgentTools {
@@ -429,7 +426,6 @@ fn the_chief_engine_file_reaches_only_the_cmux_server() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn the_claude_guidance_switch_also_leaves_the_chat_skill_out_of_the_plugin() {
     let state = tempfile::tempdir().unwrap();
@@ -649,7 +645,6 @@ fn a_cloud_machine_session_gets_the_github_mcp_server_with_no_token_in_its_confi
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn leased_desktops_are_off_until_the_env_names_a_binary_and_owned_by_the_session() {
     let root = std::env::temp_dir().join(format!("acpmux-desktop-lease-{}", uuid::Uuid::now_v7()));
@@ -959,7 +954,6 @@ fn the_cmux_server_goes_unless_the_person_turned_it_off() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn the_cmux_server_definition_names_the_settings_file() {
     let settings = std::path::Path::new("/h/cmux-next-x.json");
@@ -1347,7 +1341,6 @@ fn the_saved_servers_switch_is_the_settings_row() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn a_chat_gets_the_saved_mcp_servers_with_its_session() {
     let root = std::env::temp_dir().join(format!("acpmux-saved-mcp-{}", uuid::Uuid::now_v7()));
@@ -1493,7 +1486,6 @@ fn the_moved_instructions_join_the_last_appended_prompt() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn a_chat_whose_memory_followed_it_keeps_memory_and_reaches_its_owner() {
     use crate::memory_follow::{FOLLOWS_ENV, OWNER_ENV};

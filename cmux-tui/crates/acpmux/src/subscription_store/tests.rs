@@ -177,7 +177,6 @@ fn chatgpt_access_token(workspace: &str) -> String {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn chatgpt_moves_a_restored_legacy_record_to_a_fresh_account_and_keeps_the_bare_item() {
     let home = tempfile::tempdir().unwrap();
@@ -213,7 +212,6 @@ fn chatgpt_moves_a_restored_legacy_record_to_a_fresh_account_and_keeps_the_bare_
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn a_restored_chatgpt_index_refuses_a_different_account_or_workspace() {
     let home = tempfile::tempdir().unwrap();
@@ -250,7 +248,6 @@ fn a_restored_chatgpt_index_refuses_a_different_account_or_workspace() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn chatgpt_disconnect_keeps_its_index_when_the_active_item_refuses_deletion() {
     let home = tempfile::tempdir().unwrap();
@@ -278,7 +275,6 @@ fn chatgpt_disconnect_keeps_its_index_when_the_active_item_refuses_deletion() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn subscription_migration_retries_a_failed_keychain_write_and_reads_the_rotated_record() {
     use std::sync::atomic::Ordering;
@@ -319,7 +315,6 @@ fn subscription_migration_retries_a_failed_keychain_write_and_reads_the_rotated_
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn subscription_read_distinguishes_another_build_from_a_locked_keychain() {
     let home = tempfile::tempdir().unwrap();
@@ -337,7 +332,6 @@ fn subscription_read_distinguishes_another_build_from_a_locked_keychain() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn subscription_write_moves_a_refused_item_to_a_new_account() {
     let home = tempfile::tempdir().unwrap();
@@ -370,7 +364,6 @@ fn subscription_write_moves_a_refused_item_to_a_new_account() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn subscription_migration_prefers_the_grant_with_the_later_expiry() {
     let home = tempfile::tempdir().unwrap();
@@ -394,7 +387,6 @@ fn subscription_migration_prefers_the_grant_with_the_later_expiry() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn subscription_startup_migrates_every_provider_including_legacy_chatgpt_records() {
     let home = tempfile::tempdir().unwrap();
@@ -424,7 +416,6 @@ fn subscription_startup_migrates_every_provider_including_legacy_chatgpt_records
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn subscription_startup_keeps_same_route_id_grants_separate_across_providers() {
     let home = tempfile::tempdir().unwrap();
@@ -450,7 +441,6 @@ fn subscription_startup_keeps_same_route_id_grants_separate_across_providers() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn subscription_migration_ignores_a_different_providers_item_left_after_removal() {
     let home = tempfile::tempdir().unwrap();
@@ -479,7 +469,6 @@ fn subscription_migration_ignores_a_different_providers_item_left_after_removal(
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn a_locked_keychain_is_probed_again_after_backoff() {
     use std::time::{Duration, Instant};
@@ -492,7 +481,6 @@ fn a_locked_keychain_is_probed_again_after_backoff() {
 }
 
 #[cfg(acpmux_tests_rest)]
-
 #[test]
 fn a_legacy_chatgpt_record_stays_on_disk_when_the_keychain_refuses_the_move() {
     let home = tempfile::tempdir().unwrap();
