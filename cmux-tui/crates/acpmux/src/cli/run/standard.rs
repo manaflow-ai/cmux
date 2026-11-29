@@ -35,6 +35,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Defaults { .. }
             | Command::Skill
             | Command::Last { .. }
+            | Command::LastMessage { .. }
             | Command::Pending
             | Command::Ls(..)
             | Command::New(..)
@@ -305,6 +306,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             Ok(())
         }
+        Command::LastMessage(crate::cli::command::LastMessageArgs { session, count }) => {
+            let client = connect(true).await?;
+            let id = resolve_id(&client, &session).await?;
+            crate::cli::last_reply::print_slot(&client, &id, count, json_out).await
+        }
         Command::Pending => {
             let client = connect(true).await?;
             let via = crate::cli::list_read::Via::daemon();
@@ -350,8 +356,13 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // (`cli/place.rs` `new_target`); the app's chats never come through here.
             let interactive = crate::cli::place::here_is_interactive();
             let folder_named = args.cwd.is_some() || launch.worktree.is_some();
-            let target =
-                crate::cli::place::new_target(args.host.as_deref(), interactive, folder_named);
+            let agent = crate::cli_caller::in_session_env(|key| crate::tool_env::var(key));
+            let target = crate::cli::place::new_target(
+                args.host.as_deref(),
+                interactive,
+                folder_named,
+                agent,
+            );
             // The work the pick placed, to place again after a refusal (`place::try_next`).
             let placed_work = match &target {
                 crate::cli::place::Target::Place(work) => Some(*work),
@@ -371,6 +382,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             interactive,
                             args.host.is_none(),
                             &[],
+                            args.model
+                                .as_deref()
+                                .map(|s| orchestrate::split_target_raw(s).0)
+                                .as_deref(),
                             args.host
                                 .as_deref()
                                 .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
@@ -383,6 +398,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 crate::cli::place::Target::HereForFolder => {
                     eprintln!("{}", crate::cli::place::FOLDER_HERE);
                     None
+                }
+                crate::cli::place::Target::FolderRefused => {
+                    return Err(errors::AppError::usage(crate::cli::place::FOLDER_REFUSED).into());
                 }
             };
             let cwd = match &launch.worktree {
@@ -576,7 +594,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         refused_here.push(refused.clone());
                         let said = error.to_string();
                         eprintln!("{}", said.lines().next().unwrap_or_default());
-                        eprintln!("{}", crate::cli::place::next_line(&refused));
+                        eprintln!("{}", crate::cli::place::next_line(&refused, &error));
+                        if launch.worktree.is_some() {
+                            eprintln!("{}", crate::cli::place::worktree_left_line(&refused));
+                        }
                         let next = match before_deadline(
                             deadline,
                             setup_name,
@@ -588,6 +609,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                                 interactive,
                                 args.host.is_none(),
                                 &refused_here,
+                                args.model
+                                    .as_deref()
+                                    .map(|s| orchestrate::split_target_raw(s).0)
+                                    .as_deref(),
                                 args.host
                                     .as_deref()
                                     .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
@@ -603,8 +628,13 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                                 )));
                             }
                         };
-                        // A daemon without `skip` may pick it again: that is no next machine.
-                        if next.as_ref().is_some_and(|n| refused_here.contains(n)) {
+                        // A daemon without `skip` may pick it again, under any spelling of its name
+                        // (canonical names, as the daemon compares them): that is no next machine.
+                        let again = |n: &String| {
+                            let n = crate::placement::canonical(n);
+                            refused_here.iter().any(|r| crate::placement::canonical(r) == n)
+                        };
+                        if next.as_ref().is_some_and(again) {
                             return Err(error);
                         }
                         host = next;
@@ -1453,12 +1483,16 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         }
         Command::Info { session, fields } => {
             let client = connect(true).await?;
-            let v = match crate::cli::slow_notice::noted(
-                "the session's details",
-                session_info(&client, &session, false),
-            )
-            .await
-            {
+            let read = async {
+                match fields.as_deref() {
+                    Some(text) => {
+                        let paths = crate::cli::select::parse_fields(text)?;
+                        super::session_info_fields(&client, &session, &paths).await
+                    }
+                    None => session_info(&client, &session, false).await,
+                }
+            };
+            let v = match crate::cli::slow_notice::noted("the session's details", read).await {
                 Ok(record) => record,
                 // A row only the send relay lists: its details are the relay's row, `via: relay`.
                 Err(e) => match crate::cli::send_relay::relayed_row(&e) {

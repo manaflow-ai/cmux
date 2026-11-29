@@ -38,7 +38,9 @@ check("gh workflow run cmux-next-dev-daily.yml" in source_workflow,
       "the source handoff must dispatch the publisher workflow")
 check("name: cmux-next-dev-handoff-${{ inputs.dev_daily_sha }}" in source_workflow,
       "the source handoff must retain an exact-SHA receipt artifact")
-check('"queue_ms"' in source_workflow and '"runner_labels"' in source_workflow,
+receipt_script = (ROOT / "scripts/ci/cmux-next-dev-handoff-receipt.py").read_text()
+check("scripts/ci/cmux-next-dev-handoff-receipt.py" in source_workflow
+      and '"queue_ms"' in receipt_script and '"runner_labels"' in receipt_script,
       "the handoff receipt must include queue and runner evidence")
 handoff_job = re.search(r"^  request-cmux-next-dev-publish:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)",
                         source_workflow, re.MULTILINE | re.DOTALL)

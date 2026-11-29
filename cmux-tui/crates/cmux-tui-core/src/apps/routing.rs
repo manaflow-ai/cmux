@@ -114,7 +114,11 @@ impl OpRouter for MuxRouter {
         if !GITHUB_STREAMS.contains(&stream) {
             return None;
         }
-        Some(self.mux.upgrade().is_some_and(|mux| mux.feed_client().github_push_live()))
+        Some(
+            self.mux.upgrade().is_some_and(|mux| {
+                (crate::server_hooks::server_hooks().feed_github_push_live)(&mux)
+            }),
+        )
     }
 
     fn spawn_backend_terminal(

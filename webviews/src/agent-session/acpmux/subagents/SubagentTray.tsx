@@ -80,6 +80,7 @@ import {
   useState,
 } from "react";
 import { experimentArm } from "../../../experiments/experiment";
+import { watchPress } from "../../../ui/pressRelease";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
@@ -153,7 +154,7 @@ import { deckOf, hatHeaderLook, hideOf } from "./hatHeader.experiment";
 import { type HatLineArm, hatLineLook } from "./hatLine.experiment";
 import { HatHeadDeck } from "./HatHeadDeck";
 import "./hatHeader.css";
-import { DoneCheck, DoneMark } from "./DoneMark";
+import { DoneMark, DoneCheck } from "./DoneMark";
 import { Spinner } from "../conversation/icons";
 import { crownGroups, formatCrownBadge } from "./crownModel";
 import "./crownHat.css";
@@ -346,9 +347,6 @@ export const SubagentTray = memo(function SubagentTray({
   // The one-line hat's marks (hatLine.experiment.ts, design pass c-fadfd55bc5): the same deck, on the
   // line, and the hide control flush at the line's end.
   const [lineLook] = useState(() => lineDeckLook ?? experimentArm(hatLineLook));
-  // The line the header names while the pointer is on its mark (HatHeadDeck.tsx); a pointer event
-  // sets it, never the clock.
-  const [peeked, setPeeked] = useState<string | undefined>(undefined);
   const showLatest = latestAt !== "tooltip";
   const latestPlacement = latestAt === "tooltip" ? undefined : latestAt;
   const agentsById = useMemo(
@@ -623,15 +621,22 @@ export const SubagentTray = memo(function SubagentTray({
   const crownHead = foldHead === "crown";
   const crown = useMemo(() => (crownHead ? crownGroups(ordered) : undefined), [crownHead, ordered]);
   const crownSingle = crownHead && Boolean(crown?.isSingle);
+  // The crown's header says the same sentence when it holds more than one item, on its opaque backing
+  // (Leo, 2026-11-27: "i want this / new semantic text, but just bring back the opaque hat. like
+  // before"). A lone item keeps its own name.
   const lineText = useMemo(
-    () => (lineHead ? trayHeadLine(t, { items, finished, waiting }) : ""),
-    [lineHead, t, items, finished, waiting],
+    () => (lineHead || crownHead ? trayHeadLine(t, { items, finished, waiting }) : ""),
+    [lineHead, crownHead, t, items, finished, waiting],
   );
   // One icon per subagent in the kinds header, each naming its own (HatFaces.tsx).
   const faces = useMemo(
     () => (foldHead === "kinds" && facesArm !== "lead" ? hatFaces(t, items, finished, chatHarness) : NO_FACES),
     [foldHead, facesArm, t, items, finished, chatHarness],
   );
+  // The rim drag's watch (pressRelease.ts); a tray gone mid-drag leaves no listener behind. Above the
+  // empty tray's early return, so the hooks run on every render; with no drag it stops nothing.
+  const stopRim = useRef<() => void>(undefined);
+  useEffect(() => () => stopRim.current?.(), []);
   if (items.length === 0 && finished.length === 0) return null;
   // The `line` arm names no silent turn (trayHeadLine): a hat of only those has no words, so it draws
   // nothing rather than an empty line over the composer (chat-flow-shift-budget's compaction-steer:
@@ -686,7 +691,9 @@ export const SubagentTray = memo(function SubagentTray({
   // item's header already names it, so its one mark only opens it; with nothing running the header
   // keeps today's marks.
   // The one-line hat (hatLine.experiment.ts) draws its own deck: after the words (`trail`), or leading
-  // them (`lead`, `cards`). Its sentence never names a lone item, so a lone mark peeks too.
+  // them (`lead`, `cards`). Pointing at a mark changes nothing in the words (Leo, 2026-11-27, on the
+  // hover that swapped them for one subagent's title and latest step: "tdont think we should have this
+  // hover anymore it's really bad"); a click opens its line.
   // Open, the lines under the header name each one with its mark in the icon column: the header
   // draws no second row of marks after its words (cmux#65782: ">_ >_ >_ >_" after the sentence, over
   // five lines whose marks stand in the column at the left).
@@ -697,12 +704,7 @@ export const SubagentTray = memo(function SubagentTray({
         ? lineDeck && (lineDeck === "cards" ? "cards" : "strip")
         : deckOf(headerLook)
       : undefined;
-  const peeks = Boolean(deck) && (!lone || lineHead);
-  const peekItem = peeks && peeked !== undefined ? leading.find((item) => itemKey(item) === peeked) : undefined;
-  // What the header says while a mark is pointed at: that line's name and latest step, as a lone
-  // item's header says them. The bar keeps its height and its trailing columns; the words truncate.
-  const peekHead = peekItem ? loneHeadOf(t, language, peekItem, waiting, true, connectionQuiet) : undefined;
-  const headText = peekHead ? peekHead.title : workText;
+  const headText = workText;
   const headSince = itemsSince;
   const moreCount = items.length - shownNames.length;
   // Keep live and ended cards in one keyed child list. When a task completes, its card moves
@@ -786,8 +788,6 @@ export const SubagentTray = memo(function SubagentTray({
       chatHarness={chatHarness}
       look={deck}
       at={lineDeck === "trail" ? "trail" : "lead"}
-      peeked={peekItem ? peeked : undefined}
-      onPeek={peeks ? setPeeked : noPeek}
       onOpenItem={openItem}
       // The one line names each background command and gives it a time and a stop (cmux#65782).
       nameOf={lineDeck === "trail" ? (item) => itemName(t, item) : undefined}
@@ -844,15 +844,12 @@ export const SubagentTray = memo(function SubagentTray({
       if (frame.edges.length === 0) frame.edges = measure(listNode()).edges;
       setHatHeight(hatDragHeight(frame, grown), false);
     };
-    const end = (ended: PointerEvent) => {
-      rim.removeEventListener("pointermove", move);
-      rim.removeEventListener("pointerup", end);
-      rim.removeEventListener("pointercancel", end);
-      rim.removeEventListener("lostpointercapture", end);
+    const end = (ended?: MouseEvent) => {
+      stopRim.current = undefined;
       trayNode.current?.removeAttribute("data-dragging");
       // A press that never moved does nothing at all: no fold, no click on what the rim lies over.
       if (!dragged) return;
-      if (ended.type === "pointerup") grown = startY - ended.clientY;
+      if (ended?.type === "pointerup") grown = startY - ended.clientY;
       const landed = hatDragEnd(frame, grown);
       if (landed.kind === "size") {
         setHatHeight(landed.height, true);
@@ -864,11 +861,14 @@ export const SubagentTray = memo(function SubagentTray({
         rememberTrayOpen(chat, false);
       }
     };
-    rim.addEventListener("pointermove", move);
-    rim.addEventListener("pointerup", end);
-    rim.addEventListener("pointercancel", end);
-    // The hat leaves mid-drag (its last line ended): the drag ends where it reached.
-    rim.addEventListener("lostpointercapture", end);
+    // The hat leaves mid-drag (its last line ended, the rim loses capture): the drag ends where it
+    // reached. So does a release the page never heard (watchPress).
+    stopRim.current?.();
+    stopRim.current = watchPress(rim.ownerDocument, {
+      pointerId: event.pointerId,
+      move,
+      end: (_how, ended) => end(ended),
+    });
   };
   // The header's mark is in the accent while anything under it runs.
   const runs = running > 0 || commands > 0;
@@ -1048,17 +1048,13 @@ export const SubagentTray = memo(function SubagentTray({
               )}
               {/* Its words slide as a status line hands over: a new name joining, the lone item's task (Leo,
               2026-11-07); its counts roll in place (trayMotion.tsx `Tick`). */}
-              {/* A deck takes the counts' place, so its words stay: the summary, or the pointed-at line's name. */}
+              {/* A deck takes the counts' place, so its words stay: the summary. */}
               {(!kindsHead || deck) && (
                 // Held at least PHASE_DWELL_MS, as the step is: twenty subagents joining in a burst is one
                 // change of words, not twenty (Leo, 2026-11-22: "huge churn in numbers"; feel-composer-hat.test.ts).
-                // A fold or unfold, or pointing at a deck's mark, is the reader's own change: keyed by it, the
-                // words change at once.
-                <Dwelt
-                  key={`${open ? "open" : "folded"}:${peekItem ? peeked : ""}`}
-                  value={headText}
-                  dwellMs={PHASE_DWELL_MS}
-                >
+                // A fold or unfold is the reader's own change: keyed by it, the words change at once. The
+                // key names the words too, apart from the "+N more" count's Dwelt beside it.
+                <Dwelt key={open ? "open:words" : "folded:words"} value={headText} dwellMs={PHASE_DWELL_MS}>
                   {(text) => (
                     <Tick className="acpmux-summary-text acpmux-running-tray__title" text={text} steadyCounts slide />
                   )}
@@ -1077,28 +1073,21 @@ export const SubagentTray = memo(function SubagentTray({
                       slide
                     />
                   )}
-              {/* A pointed-at mark's latest step, after its name, as a lone item's header shows its own. */}
-              {peekHead?.latest && peekHead.latest !== peekHead.title && (
-                <Tick
-                  className={`acpmux-running-tray__latest${peekHead.latestCode ? " is-code" : ""}`}
-                  text={peekHead.latest}
-                  slide
-                />
-              )}
               {/* The one line's `trail` marks, after its words (hatLine.experiment.ts). */}
               {lineDeck === "trail" && headDeck}
 
               {loneHead?.agent && <LoneProgress agent={loneHead.agent} fallback={loneHead.progress} />}
               {/* Open (or in the counts arm), what ended failed, in the danger colour, and a subagent of
               another model family by its harness's mark, as its line draws it. */}
-              {!named && !loneEnd && !peekHead && !kindsHead && counts.failed > 0 && (
+              {!named && !loneEnd && !kindsHead && counts.failed > 0 && (
                 <span className="acpmux-running-tray__failed">
                   {title && <span aria-hidden="true">· </span>}
                   {t("summary.subagents.failed", { n: counts.failed })}
                 </span>
               )}
-              {/* A family the stacked marks already draw is not drawn again here. */}
-              {!named && !loneEnd && !peekHead && !kindsHead && trailingMarks.length > 0 && (
+              {/* A family the stacked marks already draw is not drawn again here. The one line is words only
+                  (hatLine.experiment.ts `words`; its deck arms draw the marks), so it draws none. */}
+              {!named && !loneEnd && !kindsHead && !lineHead && trailingMarks.length > 0 && (
                 <span className="acpmux-running-tray__marks" data-tray-marks>
                   {trailingMarks.map((harness) => (
                     <AgentMark key={harness} agent={harness} size={ROW_ICON} label={harness} />
@@ -1107,7 +1096,7 @@ export const SubagentTray = memo(function SubagentTray({
               )}
               {/* The rest of the names, one word space after them (subagents.css); its count rolls in place
               and its "+" sits on the figures' centre (Typography.tsx `Sign`). */}
-              {named && !peekHead && moreCount > 0 && (
+              {named && moreCount > 0 && (
                 <Dwelt key={open ? "open" : "folded"} value={moreCount} dwellMs={PHASE_DWELL_MS}>
                   {(n) => (
                     <Tick
@@ -1556,8 +1545,10 @@ export const SubagentTray = memo(function SubagentTray({
             {cmdBadge}
           </span>
           <span className="acpmux-crown__body">
-            <span className="acpmux-crown__name acpmux-running-tray__title">{crownItemTitle(leadItem)}</span>
-            {headCounts.text && <span className="acpmux-agent-line__sr">{headCounts.text}</span>}
+            <span className="acpmux-crown__name acpmux-running-tray__title" data-line={lineText ? "" : undefined}>
+              {lineText || crownItemTitle(leadItem)}
+            </span>
+            {!lineText && headCounts.text && <span className="acpmux-agent-line__sr">{headCounts.text}</span>}
           </span>
           {leadTime !== undefined && <span className="acpmux-crown__time">{leadTime}</span>}
         </Button>
@@ -2209,8 +2200,6 @@ function KindMark({ part, chatHarness }: { part: TrayHeadPart; chatHarness: stri
 
 type HeadMark = { key: string; harness?: string; tone?: number; icon: string };
 const NO_MARKS: readonly HeadMark[] = [];
-/// A lone item's deck: its header already names it, so pointing at its mark changes nothing.
-const noPeek = () => {};
 /// How many lines' marks the header stacks; the counts after them say the rest.
 const STACK_MARKS = 4;
 
