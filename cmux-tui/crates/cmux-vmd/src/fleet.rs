@@ -9,7 +9,7 @@
 //!
 //! `--ledger PATH` (a `vmd-ledger/v1` file, made on first use, locked for each run) keeps the starts this
 //! fleet placed until they are reported, and the start limits hosts taught by refusing
-//! ([`place::Ledger`]). With it, `place` counts starts a record does not show yet, records its own start
+//! ([`crate::ledger::Ledger`]). With it, `place` counts starts a record does not show yet, records its own start
 //! and prints its `start_id`; the caller reports how that start ended with `started`, `refused` (capacity:
 //! a 429, a 409 placement memory, a full host; the host's start limit is learned) or `failed` (anything
 //! else). `--ledger` also turns on steering at [`place::DEFAULT_STEER_PCT`]% unless `--steer-pct` says
@@ -316,7 +316,7 @@ fn read_token(p: &PathBuf) -> Result<String> {
 /// The ledger file, locked for the whole run so parallel `place` calls see each other's starts.
 struct LedgerFile {
     file: std::fs::File,
-    ledger: place::Ledger,
+    ledger: crate::ledger::Ledger,
 }
 
 impl LedgerFile {
@@ -330,13 +330,18 @@ impl LedgerFile {
             .with_context(|| format!("open {}", path.display()))?;
         file.lock().with_context(|| format!("lock {}", path.display()))?;
         let text = std::io::read_to_string(&file)?;
-        let mut ledger: place::Ledger = if text.trim().is_empty() {
-            place::Ledger::default()
+        let mut ledger: crate::ledger::Ledger = if text.trim().is_empty() {
+            crate::ledger::Ledger::default()
         } else {
             serde_json::from_str(&text).with_context(|| path.display().to_string())?
         };
-        if ledger.schema != place::LEDGER_SCHEMA {
-            bail!("{}: schema {}, want {}", path.display(), ledger.schema, place::LEDGER_SCHEMA);
+        if ledger.schema != crate::ledger::LEDGER_SCHEMA {
+            bail!(
+                "{}: schema {}, want {}",
+                path.display(),
+                ledger.schema,
+                crate::ledger::LEDGER_SCHEMA
+            );
         }
         ledger.expire(now);
         Ok(Self { file, ledger })
@@ -354,10 +359,10 @@ impl LedgerFile {
 }
 
 /// `started`, `failed`, `refused`: how a placed start ended.
-fn report(a: &Args, ledger: &mut place::Ledger, now: u64) -> serde_json::Value {
+fn report(a: &Args, ledger: &mut crate::ledger::Ledger, now: u64) -> serde_json::Value {
     let host = a.report_host.as_deref().unwrap_or_default();
     let id = a.start_id.as_deref();
-    let mut out = json!({"schema": place::LEDGER_SCHEMA, "host": host, "verb": a.verb});
+    let mut out = json!({"schema": crate::ledger::LEDGER_SCHEMA, "host": host, "verb": a.verb});
     match a.verb.as_str() {
         "started" => ledger.started(host, id),
         "failed" => ledger.failed(host, id),
@@ -518,7 +523,7 @@ mod tests {
         for _ in 0..4 {
             run(place_args(&[])).await.unwrap();
         }
-        let read = || -> place::Ledger {
+        let read = || -> crate::ledger::Ledger {
             serde_json::from_str(&std::fs::read_to_string(&ledger).unwrap()).unwrap()
         };
         let l = read();
