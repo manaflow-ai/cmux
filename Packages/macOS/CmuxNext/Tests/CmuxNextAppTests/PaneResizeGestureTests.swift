@@ -263,8 +263,10 @@ struct PaneResizeGestureTests {
         defer { harness.window.closeAfterTest() }
         let screen = try #require(harness.root.screenViews["s"])
         let pane = try #require(harness.root.context.hosts["p1"]).content
-        var parent = pane
-        for depth in 0..<24 {
+        let top = NSStackView()
+        pane.addSubview(top)
+        var parent: NSView = top
+        for depth in 1..<24 {
             let view: NSView
             switch depth % 3 {
             case 0: view = NSStackView()
@@ -306,5 +308,40 @@ struct PaneResizeGestureTests {
         #expect(nested.heard == [true, false, true, false])
         #expect(nested.releases == 2)
         #expect(removed.heard.isEmpty && removed.releases == 0, "a follower out of the window heard \(removed.heard)")
+
+        // A follower freed while still listed (no viewWillMove(toWindow: nil) took it off): no later start reads it.
+        weak var freed: Follower?
+        var ghostHeard: [Bool] = []
+        autoreleasepool {
+            let ghost = Follower()
+            ghost.paneResizeGestureFollowerWillMove(toWindow: harness.window)
+            freed = ghost
+            screen.windowLiveResizeBegan()
+            #expect(harness.root.context.resizeStartExamined == followers + 1, "the listed follower was not read")
+            screen.windowLiveResizeEnded()
+            ghostHeard = ghost.heard
+        }
+        #expect(ghostHeard.isEmpty, "a listed follower outside the panes heard \(ghostHeard)")
+        #expect(freed == nil)
+        screen.windowLiveResizeBegan()
+        #expect(harness.root.context.resizeStartExamined == followers, "a start read a freed follower")
+        screen.windowLiveResizeEnded()
+        #expect(nested.heard == [true, false, true, false, true, false, true, false])
+
+        // An ancestor moved to another window takes the follower from this window's list to that window's.
+        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless],
+                             backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        defer { other.closeAfterTest() }
+        let otherContent = try #require(other.contentView)
+        otherContent.addSubview(top)
+        var examined = 0
+        let here = PaneResizeGestureFollowers.listed(in: harness.window)?.followers(under: [pane], examined: &examined) ?? []
+        #expect(!here.contains { $0 === nested }, "the window the follower left still reaches it")
+        let there = PaneResizeGestureFollowers.listed(in: other)?.followers(under: [otherContent], examined: &examined) ?? []
+        #expect(there.contains { $0 === nested }, "the window the follower moved to does not reach it")
+        screen.windowLiveResizeBegan()
+        screen.windowLiveResizeEnded()
+        #expect(nested.heard.count == 8, "a live resize of the window it left told the follower: \(nested.heard)")
     }
 }
