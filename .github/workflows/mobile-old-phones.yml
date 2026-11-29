@@ -75,7 +75,7 @@ concurrency:
 jobs:
   phones:
     name: The last 3 TestFlight phone builds
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # resolve may wait out a whole hour's quota window for the reset (RESET_WAIT_MAX_S in mobile_old_phones.py).
     timeout-minutes: 75
     permissions:
@@ -147,7 +147,7 @@ jobs:
       fail-fast: false
       matrix:
         api: ${{ fromJSON(needs.phones.outputs.apis) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 60
     environment:
       name: ${{ matrix.api == 'prod' && 'cmux-next-cloud-journey' || 'cmux-next-vm-image-dev' }}

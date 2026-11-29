@@ -40,7 +40,7 @@ jobs:
       name: cmux-next-vm-image-dev
       deployment: false
     # linux_16: the debug cmux-tui link lost two linux_8 runners (attempts 3 and 6 of run 45703929549).
-    runs-on: ${{ fromJSON(vars.RUNNER_POOLS).linux_16 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 120
     steps:
       # The tree that is built: the machine side's branch. The script comes from this run's own commit (e2e/).
