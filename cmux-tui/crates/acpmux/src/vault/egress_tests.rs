@@ -314,3 +314,17 @@ fn an_expired_or_corrupt_kept_ca_is_replaced() {
     let third = kept_or_new_authority(dir.path()).unwrap();
     assert_ne!(third.pem(), old.pem());
 }
+
+#[test]
+fn a_restart_on_the_kept_port_serves_the_machine_credential_its_agents_were_given() {
+    let dir = tempfile::tempdir().unwrap();
+    // No port kept, nothing given: a first start holds no credential.
+    assert!(!serves_previous_agents_credential(dir.path(), 41234));
+    std::fs::write(dir.path().join(PORT_FILE), "41234\n").unwrap();
+    // The previous daemon's agents were never given the placeholder.
+    assert!(!serves_previous_agents_credential(dir.path(), 41234));
+    std::fs::write(dir.path().join(MACHINE_CREDENTIAL_FILE), "1\n").unwrap();
+    assert!(serves_previous_agents_credential(dir.path(), 41234));
+    // The port moved: no agent from before reaches this one.
+    assert!(!serves_previous_agents_credential(dir.path(), 41235));
+}
