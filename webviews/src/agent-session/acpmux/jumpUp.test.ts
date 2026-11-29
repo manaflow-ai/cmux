@@ -3,7 +3,7 @@
 // `countsUnseen`): never another agent's message, a task's result, the Chief's message to a subagent,
 // or another person's prompt in a shared chat.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "./model";
+import { sentByPerson, type AcpmuxRow } from "./model";
 import { ownPrompt } from "./jumpUp";
 
 const row = (id: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
@@ -32,4 +32,12 @@ test("in a shared chat, yours is the one with your author: none for the owner, y
   expect(ownPrompt(row("guest-2", { author: guest }), "guest-1")).toBe(true);
   expect(ownPrompt(row("other-3", { author: other }), "guest-1")).toBe(false);
   expect(ownPrompt(row("owner-1"), "guest-3")).toBe(false);
+});
+
+test("a received task result is not the reader's prompt: the jump and the scroll rail read one predicate", () => {
+  const result = row("received-1", { received: {} as AcpmuxRow["received"] });
+  expect(ownPrompt(result)).toBe(false);
+  expect(ownPrompt(result)).toBe(sentByPerson(result));
+  const rows: AcpmuxRow[] = [row("typed-1"), reply("reply-1"), result];
+  expect(lastOwnPrompt(rows, scan())?.id).toBe("typed-1");
 });

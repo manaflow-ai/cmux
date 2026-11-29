@@ -495,6 +495,8 @@ else:
 # Prints how cmux-tui artifacts runs of commit <sha> are doing, one line,
 # from their jobs, so a waiter follows the run's live state instead of only "active":
 #   building             a run is making progress: nothing below holds for it
+#   compiling            as building, while a preflight or build job is unfinished; only with
+#                        CMUX_TUI_TREE_REPORT_COMPILING=1 (else such a run reads "building")
 #   rebuilding           as building, but its primary macOS leg failed (a runner shutdown, mostly)
 #                        and build-darwin-fallback is rebuilding it, so the tree lands about
 #                        30 min later than a clean run's; await-tree-client.sh waits for it
@@ -545,6 +547,7 @@ runs = {str(r.get("id")): r for r in json.load(open(os.path.join(jobs_dir, "runs
 # primary macOS leg is left out: build-darwin-fallback rebuilds it when it fails.
 REQUIRED = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-darwin-fallback)?( / |$)|publish (to R2|tree-addressed))")
 DARWIN_PRIMARY = re.compile(r"^build / .*-apple-darwin")
+PREBUILD = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-darwin-fallback)?( / |$))")
 # cmux-tui-artifacts-retry re-runs a failed run's failed jobs until attempt MAX_ATTEMPTS
 # (scripts/ci/cmux_tui_artifacts_retry.py): an active attempt before the last is not final.
 # A completed failure retains its error; callers give retries two observations to start.
@@ -587,6 +590,15 @@ for run_id in sorted(os.listdir(os.path.join(jobs_dir, "jobs"))):
     if any(DARWIN_PRIMARY.match(j.get("name", "")) and j.get("conclusion") in ("failure", "timed_out", "cancelled")
            for j in jobs):
         print("rebuilding"); sys.exit(0)
+    # CMUX_TUI_TREE_REPORT_COMPILING=1 (await-tree-client.sh with CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1):
+    # "compiling" while a preflight or build job is unfinished, or none is listed yet, so the tree is
+    # still a build plus a publish away; "building" once only publishing is left. 2026-11-29: NIGHTLY
+    # 46207768934 (48c3f00f) waited the signer's full 240 s at 01:03Z on tree 78556a30, whose
+    # artifacts run 46207769022 was still compiling and ended failed at 01:52Z.
+    if os.environ.get("CMUX_TUI_TREE_REPORT_COMPILING") == "1":
+        pre = [j for j in jobs if PREBUILD.match(j.get("name", ""))]
+        if not pre or any(j.get("status") != "completed" for j in pre):
+            print("compiling"); sys.exit(0)
     print("building"); sys.exit(0)
 print(("failed " + failed[0]) if failed else ("stalled " + stalled[0]) if stalled else "none")
 PY
@@ -598,6 +610,7 @@ PY
 #   building <commit>  an active run of <commit> (a candidate's first, then any
 #                      same-key run) is making progress (artifacts_run_progress)
 #   rebuilding <commit> as building, while that run rebuilds its failed primary macOS leg
+#   compiling <commit>  as building, while that run still compiles (CMUX_TUI_TREE_REPORT_COMPILING=1)
 #   stuck <why>        active runs exist, and none of them is making progress: a
 #                      build failed on its last retry attempt, or waits for a runner
 #                      past CMUX_TUI_TREE_RUNNER_STALL_SECONDS
@@ -618,7 +631,7 @@ tree_publisher() {
         [[ "$state" == active ]] || ended=true
         progress="$(artifacts_run_progress "$candidate")"
         case "$progress" in
-          building|rebuilding) echo "$progress $candidate"; return 0 ;;
+          building|rebuilding|compiling) echo "$progress $candidate"; return 0 ;;
           unknown) unknown=true ;;
           # The first read observed an active run; preserve it across list lag.
           none) [[ "$state" != active ]] || { echo "building $candidate"; return 0; } ;;
@@ -638,7 +651,7 @@ tree_publisher() {
       *)
         progress="$(artifacts_run_progress "$found")"
         case "$progress" in
-          rebuilding) echo "rebuilding $found"; return 0 ;;
+          rebuilding|compiling) echo "$progress $found"; return 0 ;;
           building|none) echo "building $found"; return 0 ;;
           unknown) echo unknown; return 0 ;;
           *) stuck="the run of ${found:0:12} is $progress"; skip="$skip $found" ;;
