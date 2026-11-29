@@ -22,7 +22,7 @@ import Testing
     /// 2026-11-29 06:33Z and 07:04Z: a Claude chat with no connection on a machine with no model-route report started
     /// "on its own software" and died on "Not logged in · Please run /login". It now ends with the route-unavailable
     /// refusal unless the machine's own Claude sign-in works now; any other agent, or a chat with its connection, starts.
-    @Test func aClaudeChatOnAMachineWithNoReportNeedsAWorkingSignIn() async {
+    @MainActor @Test func aClaudeChatOnAMachineWithNoReportNeedsAWorkingSignIn() async {
         #expect(CloudMachineRoute.refusesUnreported(.unsupported, family: "claude", carriesConnection: false))
         #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: "claude", carriesConnection: true))
         #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: "codex", carriesConnection: false))

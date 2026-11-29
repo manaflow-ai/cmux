@@ -174,8 +174,9 @@ public struct CloudMachineRoute: Sendable {
             }
         }
         if let route = checked {
-            if Self.starts(route.verdict, agent: route.agent, carriesConnection: carriesConnection),
-               !Self.refusesUnreported(route.verdict, family: family, carriesConnection: carriesConnection) || (await ownSignIn?() == true) {
+            var startsHere = Self.starts(route.verdict, agent: route.agent, carriesConnection: carriesConnection)
+            if startsHere, Self.refusesUnreported(route.verdict, family: family, carriesConnection: carriesConnection) { startsHere = await ownSignIn?() == true }
+            if startsHere {
                 logger.info("cloud start chat: \(machineID ?? "", privacy: .public) already serves this start (\(route.verdict.rawValue, privacy: .public), \(route.agent?.summary ?? "no agent", privacy: .public)); no update")
                 return
             }
@@ -195,7 +196,7 @@ public struct CloudMachineRoute: Sendable {
             if refused.verdict == .unsupported {
                 if Self.refusesUnreported(refused.verdict, family: family, carriesConnection: carriesConnection), await ownSignIn?() != true {
                     logger.info("cloud start chat: \(machineID ?? "", privacy: .public) has no model-route report after its update and its Claude has no working sign-in; refusing with no route")
-                    throw Self.routeUnavailable(machine: machineID ?? "")
+                    throw await Self.routeUnavailable(machine: machineID ?? "")
                 }
                 logger.info("cloud start chat: \(machineID ?? "", privacy: .public) has no model-route report after its update, or the update did not end in time; starting on its own software")
                 return
@@ -225,7 +226,7 @@ public struct CloudMachineRoute: Sendable {
 
     /// The start's failure when it ends with no model route for Claude (``refusesUnreported(_:family:carriesConnection:)``):
     /// acpmux's `agent_session.route_unavailable` words (``CloudStartSessionStrings/routeUnavailable``), Retry on the machine.
-    public nonisolated static func routeUnavailable(machine: String) -> CloudMoveFailure {
+    @MainActor public static func routeUnavailable(machine: String) -> CloudMoveFailure {
         CloudMoveFailure(message: CloudStartSessionStrings.routeUnavailable(machine, id: machine, agent: "claude", agentName: "Claude", router: false),
                          retry: .move(machineID: machine))
     }
