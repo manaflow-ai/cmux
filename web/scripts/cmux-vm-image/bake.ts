@@ -1109,7 +1109,7 @@ async function installGraduated(ctx: Ctx): Promise<void> {
   if (g.apt.length + g.npm.length === 0) return;
   const closure = graduatedClosure(ctx.lock, g);
   if (Object.keys(closure).length > 0) await installUbuntuDebs(ctx, "graduated-apt", closure, "/tmp/graduated-apt.log");
-  const pinned = new Set(g.apt.filter((n) => n in (ctx.lock.apt.ubuntu.graduated ?? {})));
+  const pinned = graduatedPinnedNames(ctx.lock, g);
   ctx.result.graduated = (await ctx.L.step(ctx.vm, "graduated", graduatedInstallCommand(g, APT_UPDATE_COMMAND, pinned), 540_000)).trim().split("\n").at(-1);
 }
 
@@ -1122,6 +1122,16 @@ async function installGraduated(ctx: Ctx): Promise<void> {
 export function graduatedClosure(lock: InputsLock, g: Graduated): Readonly<Record<string, string>> {
   const closure = lock.apt.ubuntu.graduated ?? {};
   return g.apt.some((n) => n in closure) ? closure : {};
+}
+
+/**
+ * The graduated.json apt names already on the image before the graduated step: in the locked closure (installed by
+ * content just before) or baked with apt.ubuntu.packages. Only the rest read the live index in that step.
+ */
+export function graduatedPinnedNames(lock: InputsLock, g: Graduated): ReadonlySet<string> {
+  const closure = lock.apt.ubuntu.graduated ?? {};
+  if (!g.apt.some((n) => n in closure)) return new Set();
+  return new Set(g.apt.filter((n) => n in closure || n in lock.apt.ubuntu.packages));
 }
 
 /** The npm cache a first `npm install` finds (dep-cache.ts); the image record's size is read after clean. */

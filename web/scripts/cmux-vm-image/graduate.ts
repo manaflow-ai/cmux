@@ -147,7 +147,8 @@ export function graduatedInstallCommand(g: Graduated, aptUpdate: string, pinned:
   }
   const check = graduatedCheckCommand(g);
   if (check) parts.push(`{ ${check}; } || { tail -20 /tmp/graduated-apt.log 2>/dev/null; exit 1; }`);
-  parts.push(`echo "graduated: ${g.apt.length} apt (${g.apt.length - live.length} pinned, ${live.length} live), ${g.npm.length} npm"`);
+  const split = live.length < g.apt.length ? ` (${g.apt.length - live.length} pinned, ${live.length} live)` : "";
+  parts.push(`echo "graduated: ${g.apt.length} apt${split}, ${g.npm.length} npm"`);
   return parts.join("; ");
 }
 
