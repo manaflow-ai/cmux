@@ -582,7 +582,7 @@ def test_focused_dogfood_builds_the_macos_target_on_linux() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     build = workflow["jobs"]["build-artifacts"]["with"]
 
-    assert build["darwin_builder"] == "${{ inputs.mode == 'full' && 'mac' || 'linux' }}"
+    assert build["darwin_builder"] == "${{ inputs.mode == 'full' && 'mac-arm64' || 'linux' }}"
     assert build["build_agent_plugin"] == "${{ inputs.mode == 'full' }}"
     assert build["package_npm"] == "${{ inputs.mode == 'full' }}"
     assert build["package_pypi"] == "${{ inputs.mode == 'full' }}"
