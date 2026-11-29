@@ -317,6 +317,44 @@
    }
   },
   {
+   "host": "stun.nextcloud.com",
+   "category": "stun",
+   "builds": [
+    "release",
+    "dev"
+   ],
+   "named_in": "code",
+   "ports": [
+    {
+     "port": "tcp/443",
+     "use": "STUN over TCP: learns the punch port's public address"
+    },
+    {
+     "port": "tcp/3478",
+     "use": "STUN over TCP: learns the punch port's public address"
+    }
+   ],
+   "ips": "dns",
+   "purpose": "STUN over TCP for a machine's agent-link punch: its public address, to connect direct"
+  },
+  {
+   "host": "stun1.l.google.com",
+   "category": "stun",
+   "builds": [
+    "release",
+    "dev"
+   ],
+   "named_in": "code",
+   "ports": [
+    {
+     "port": "udp/19302",
+     "use": "STUN: the punch's last UDP fallback"
+    }
+   ],
+   "ips": "dns",
+   "purpose": "UDP STUN for a machine's agent-link punch when no TCP STUN server answers"
+  },
+  {
    "host": "mobile-api.cmux.dev",
    "category": "signaling",
    "builds": [
