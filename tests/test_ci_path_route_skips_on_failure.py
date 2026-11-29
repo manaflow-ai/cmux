@@ -30,7 +30,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 WORKFLOW = os.path.join(WORKFLOWS, "cmux-next.yml")
 FAIL_OPEN_READ = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.(\w+) != 'false'")
-NOT_ROUTERS = {"coalesce", "pure-checks-coalesce"}
+# postmerge-batch: base-coalesce behind CI_POSTMERGE_BATCH, skipped on every pull request (tests/test_postmerge_batch_flag.py).
+NOT_ROUTERS = {"coalesce", "pure-checks-coalesce", "postmerge-batch"}
 # This optimization gate intentionally runs the journey when its decision is unavailable.
 # Match the reusable workflow, not the caller's job name: a router named self-edit is still checked.
 ADVISORY_GATE = "./.github/workflows/self-edit-sweep.yml"
