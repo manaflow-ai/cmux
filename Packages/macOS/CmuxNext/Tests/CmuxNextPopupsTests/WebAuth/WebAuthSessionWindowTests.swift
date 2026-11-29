@@ -66,6 +66,46 @@ import Testing
         #expect(host.links.isEmpty)
     }
 
+    /// Probe run 46222081695 (gui.np_sign_in.signed_out): a click meant for "Email & Password" opened GitHub's
+    /// login, and the window had no way back to cmux's sign-in. Every provider page (any other host) shows
+    /// "Back to sign-in"; it loads the start page again and the session stays open.
+    @Test func aProviderPageOffersTheWayBackToTheStartPage() async throws {
+        let request = FakeWebAuthRequest()
+        let (windows, _) = begin(request)
+        let page = try await shownPage(request)
+        let panel = try #require(panels.presented.first?.window as? BrowserPopupWindow)
+        await awaitObserved { page.state.url == request.url }
+        #expect(!panel.showsStartOver, "the start page needs no way back")
+        for provider in ["https://github.com/login?client_id=x", "https://accounts.google.com/o/oauth2/auth", "https://appleid.apple.com/auth/authorize"] {
+            page.load(URL(string: provider)!)
+            await settle { panel.showsStartOver }
+            #expect(panel.showsStartOver, "\(provider) shows the way back")
+            panel.startOverButton.performClick(nil)
+            await awaitObserved { page.state.url == request.url }
+            await settle { !panel.showsStartOver }
+            #expect(!panel.showsStartOver)
+        }
+        #expect(page.commands.filter { $0 == .load(request.url) }.count == 4, "the first load and one per way back")
+        #expect(request.cancels == 0)
+        #expect(request.completions == 0)
+        #expect(!page.isClosed)
+        #expect(windows.windows[request.id] != nil)
+    }
+
+    /// The panel's chrome is AppKit state, not observable: give the window's navigation stream turns to land.
+    private func settle(_ condition: () -> Bool) async {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(2)) }
+    }
+
+    @Test func onlyAnotherHostLeavesTheStart() {
+        let start = URL(string: "https://cmux.com/sign-in")!
+        #expect(!WebAuthSessionWindow.leftStart(URL(string: "https://CMUX.com/handler/oauth")!, start: start))
+        #expect(!WebAuthSessionWindow.leftStart(URL(string: "about:blank")!, start: start))
+        #expect(WebAuthSessionWindow.leftStart(URL(string: "https://github.com/login")!, start: start))
+        #expect(WebAuthSessionWindow.leftStart(URL(string: "https://accounts.google.com/")!, start: start))
+        #expect(WebAuthSessionWindow.leftStart(URL(string: "https://appleid.apple.com/auth")!, start: start))
+    }
+
     @Test func escapeCancelsAnEphemeralSignInAndEndsItsOffTheRecordProfile() async throws {
         let request = FakeWebAuthRequest(isEphemeral: true)
         let (windows, _) = begin(request)

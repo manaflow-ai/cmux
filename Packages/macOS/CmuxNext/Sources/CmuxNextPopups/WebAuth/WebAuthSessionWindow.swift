@@ -87,6 +87,7 @@ final class WebAuthSessionWindow: NSObject, WebAuthSessionSurface, BrowserTabDel
         let panel = BrowserPopupWindow(page: page, frame: Self.frame(over: appWindow?.frame, screen: appWindow?.screen?.visibleFrame), readOnlyAddress: true, activeLook: activeLook)
         panel.onEscape = { [weak self] in self?.close() }
         panel.onClose = { [weak self] in self?.end() }
+        panel.onStartOver = { [weak self] in self?.startOver() }
         self.panel = panel
         observeNavigation(page)
         page.load(url)
@@ -130,6 +131,22 @@ final class WebAuthSessionWindow: NSObject, WebAuthSessionSurface, BrowserTabDel
         page?.load(url)
     }
 
+    /// Whether `url` is off the sign-in's start site (a provider's login the person picked, maybe by a missed
+    /// click): the window then offers the way back to the start page. Same host, or no host yet: no.
+    static func leftStart(_ url: URL, start: URL) -> Bool {
+        guard let host = url.host?.lowercased(), let startHost = start.host?.lowercased() else { return false }
+        return host != startHost
+    }
+
+    /// The way back: the start page again, the callback shim on as at the first load.
+    private func startOver() {
+        guard !ended, let page else { return }
+        if let cef = page as? CEFTab {
+            signInCallbacks.set(Self.shimCallback(callback), on: cef) { [weak self] url in self?.shimStopped(url) }
+        }
+        page.load(url)
+    }
+
     /// The last line when the shim could not know the callback: the session
     /// ends as soon as the page reaches it.
     private func observeNavigation(_ page: any BrowserTab) {
@@ -138,6 +155,7 @@ final class WebAuthSessionWindow: NSObject, WebAuthSessionSurface, BrowserTabDel
             for await url in ObservationStream({ page.state.url }) {
                 guard let self, let url else { continue }
                 if self.broker?.navigated(self.id, to: url) == true { page.stop() }
+                self.panel?.showsStartOver = Self.leftStart(url, start: self.url)
             }
         }
     }

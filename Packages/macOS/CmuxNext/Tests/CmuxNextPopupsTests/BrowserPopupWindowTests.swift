@@ -212,6 +212,22 @@ import Testing
         #expect(!window.addressBar.commit(.newForegroundTab), "no Cmd-Return either")
     }
 
+    @Test func theWayBackToSignInIsHiddenUntilAskedAndItsClickReachesTheOwner() {
+        let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://accounts.example.com/signin")))
+        let window = BrowserPopupWindow(page: tab, frame: CGRect(x: 0, y: 0, width: 480, height: 600), readOnlyAddress: true, activeLook: nil)
+        defer { window.close() }
+        #expect(!window.showsStartOver)
+        #expect(window.startOverButton.isHidden)
+        var clicks = 0
+        window.onStartOver = { clicks += 1 }
+        window.showsStartOver = true
+        #expect(!window.startOverButton.isHidden)
+        #expect(window.startOverButton.title == PopupStrings.backToSignIn)
+        #expect(window.startOverButton.accessibilityIdentifier() == BrowserPopupWindow.startOverIdentifier)
+        window.startOverButton.performClick(nil)
+        #expect(clicks == 1)
+    }
+
     @Test func aModifiedCommitInAPopupOpensANewTabThroughThePagesHost() throws {
         let (popups, tab, window, _) = open("https://accounts.example.com/signin")
         defer { popups.closeAll() }
