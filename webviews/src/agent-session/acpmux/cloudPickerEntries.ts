@@ -17,6 +17,8 @@ import type { ModelPickerProps } from "./modelPickerLayout";
 import { CLOUD_MACHINE_AGENTS } from "./harnessModes";
 import { postNative } from "./native";
 import { chatPlace, routeOnOwnCloud } from "./chatMachine";
+import type { CloudServed } from "./cloudServed";
+import { agentKey } from "../shared/agentKey";
 
 type Entry = ModelPickerProps["catalog"][number];
 
@@ -40,6 +42,26 @@ export function cloudPickerEntries(entries: readonly Entry[]): Entry[] {
       const { notInstalled: _notInstalled, unavailable: _unavailable, ...rest } = entry;
       return { ...rest, pickable: true };
     });
+}
+
+/** The picker's entries on Cloud when the host says what Cloud serves (`cloud.readiness`, cloudServed.ts):
+ *  the machine's agents, the harnesses the host names, and other products' own harnesses (they list as
+ *  "Runs on Cloud soon"). Never this Mac's own launch profiles (`claude-sr2`, a profile of Claude Code that
+ *  only this Mac's acpmux has) or a folder's profile: grouped into their family's tab they would list in
+ *  its account card as accounts the Cloud machine has (cmux#66503). */
+export function cloudServedEntries(entries: readonly Entry[], served: CloudServed): Entry[] {
+  const named = new Set([
+    ...(served.servedHarnesses ?? []),
+    ...(served.pendingHarnesses ?? []),
+    ...(served.unavailableEndpointHarnesses ?? []),
+  ]);
+  return entries.filter((entry) => {
+    if (entry.folder) return false;
+    const id = entry.id.toLowerCase();
+    if (CLOUD_MACHINE_AGENTS.has(id) || named.has(entry.id)) return true;
+    // A profile is a harness of another's family (acpmux's `family`, else its id's first word).
+    return (entry.family ?? agentKey(entry.id))?.toLowerCase() === id;
+  });
 }
 
 /** Opens Settings > Cloud: the app's Open Settings on its Cloud page (AgentPaneModel+Actions.swift
