@@ -127,7 +127,8 @@ def github_fetch(token: str, api: str = "https://api.github.com") -> Fetch:
             if again < 300:
                 return body
             raise Rejected(f"the redirect for {path} answered {again}")
-        raise Rejected(f"GitHub answered {status} for {path}")
+        from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
+        raise Rejected(f"GitHub answered {status} for {path} ({refusal(body, headers)})")
     return fetch
 
 
