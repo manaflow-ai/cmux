@@ -900,6 +900,8 @@ extension WorkspaceSync {
                 }
             }
             guard self.client === client, !Task.isCancelled else { return false }
+            // As in `refresh()`: the tree this applies replaces what the frame gathered, which
+            // the next frame would otherwise publish over it.
             if unchanged {
                 let next = await projection.rearrange(arrangement)
                 guard self.client === client, !Task.isCancelled else { return false }
@@ -907,18 +909,22 @@ extension WorkspaceSync {
                 discardBeforeSnapshot()
                 lastError = nil
                 if let next {
+                    dropPendingPublication()
                     tree = next
                     onTree?(next)
+                } else {
+                    flushPublication()
                 }
                 return true
             }
             do {
                 let next = try await projection.reset(snapshot: data, macID: macID,
-                                                      previous: tree?.workspaces ?? [], agents: agents,
-                                                      activity: activity, arrangement: arrangement)
+                                                      previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [],
+                                                      agents: agents, activity: activity, arrangement: arrangement)
                 guard self.client === client, !Task.isCancelled else { return false }
                 snapshotSequence = max(snapshotSequence, coveredThrough)
                 discardBeforeSnapshot()
+                dropPendingPublication()
                 tree = next
                 lastError = nil
                 onTree?(next)
