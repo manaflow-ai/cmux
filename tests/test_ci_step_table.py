@@ -44,6 +44,23 @@ import crate_results  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
 
+class WebTestsLandGateTest(unittest.TestCase):
+    """The four web test shards are tier 2 (cmuxterm-hq RFD 0200 rollback rule): a landing head whose change reaches
+    web/ runs them (land_gate); one that touches none of their inputs does not."""
+
+    def test_web_change_routes_all_four_shards_at_land(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.nightly_gate_steps(t, ["web/app/page.tsx"], ["linux"])
+        for n in "1234":
+            self.assertTrue(t.steps[f"web-tests-{n}"].land_gate, n)
+            self.assertIn(f"web-tests-{n}", routed)
+
+    def test_unrelated_change_routes_none(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.nightly_gate_steps(t, ["cmux-tui/crates/x/src/lib.rs"], ["linux"])
+        self.assertFalse([n for n in routed if n.startswith("web-tests-")])
+
+
 class VmImagePinsLandGateTest(unittest.TestCase):
     """A change a web test reads runs that test on its landing head (vm-image-pins, land_gate). 11-28: #64653,
     #64833 and #63946 landed with every web check skipped, and vm-image-manifest / vm-image-cmux-vm-lock went red in
