@@ -146,6 +146,7 @@ where
 
 type BoxedServe = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
 
+#[cfg(acpmux_tests_server)]
 #[tokio::test]
 async fn cancel_classes_a_read_only_machine_cancels_its_request() {
     a_held_request_is_cancelled("read-only machine", |hub, rx, tx| {
@@ -154,6 +155,7 @@ async fn cancel_classes_a_read_only_machine_cancels_its_request() {
     .await;
 }
 
+#[cfg(acpmux_tests_server)]
 #[tokio::test]
 async fn cancel_classes_a_carrier_teammate_cancels_its_request() {
     let teammate = carrier::Attested {
@@ -169,6 +171,7 @@ async fn cancel_classes_a_carrier_teammate_cancels_its_request() {
     .await;
 }
 
+#[cfg(acpmux_tests_server)]
 #[tokio::test]
 async fn cancel_classes_a_trigger_connection_cancels_its_request() {
     a_held_request_is_cancelled("trigger connection", |hub, rx, tx| {
