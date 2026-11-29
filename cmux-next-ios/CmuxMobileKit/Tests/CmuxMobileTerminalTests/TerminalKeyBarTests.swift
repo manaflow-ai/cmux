@@ -222,19 +222,6 @@ import Testing
         #expect(dock.softKeyboard == .none)
     }
 
-    @Test func theKeyRowTucksWhileTheComposerIsInUseKeyboardUpOrDown() {
-        var dock = TerminalDockVisibility(composerInUse: true)
-        #expect(!dock.showsKeyRow && dock.showsComposer)
-        dock.keyboardWillShow(visibleHeight: 336)
-        #expect(!dock.showsKeyRow)
-        // A question from the harness brings the row back.
-        dock.harnessPrompt = true
-        #expect(dock.showsKeyRow)
-        // Only the harness's rows tuck in `chrome`: the row stays.
-        #expect(TerminalDockVisibility(composerInUse: true, tuck: .chrome).showsKeyRow)
-        #expect(TerminalDockVisibility(composerInUse: false).showsKeyRow)
-    }
-
     @Test func hideToolbarFoldsBothAndKeepsTheComposerOpen() {
         var dock = TerminalDockVisibility()
         dock.chromeHidden = true
@@ -253,8 +240,6 @@ import Testing
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility()) == CGFloat(28 + 8 + 40))
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(softKeyboard: .shown)) == CGFloat(28 + 8 + 40))
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(composerPresented: false)) == 28)
-        // The row's tuck while composing (`ComposerTuck`) is not part of the rest: the PTY keeps its rows.
-        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(composerInUse: true)) == CGFloat(28 + 8 + 40))
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(chromeHidden: true)) == 0)
         // Larger text: taller, but still fixed for that size.
         #expect(metrics.restingComposerHeight(lineHeight: 40) == 58)
