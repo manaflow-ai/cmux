@@ -55,7 +55,7 @@ pub const SIBLING_ENV: &str = "ACPMUX_AGENT_HOST_SIBLING";
 /// Whether `path` may serve as the host: it is a file carrying build `mine`, so a host from
 /// a half-applied update or a stale dev build never meets a daemon of another build. An
 /// unstamped build cannot tell, so it keeps its own binary. The answer is kept per file
-/// length and mtime: the stamp is read from the file's bytes once, not on every start.
+/// length and mtime: the file's stamp is read from its bytes once, not on every start.
 fn sibling_usable(path: &std::path::Path, mine: &str) -> bool {
     if mine == "unstamped" || std::env::var_os(SIBLING_ENV).is_some_and(|v| v == "0") {
         return false;
@@ -65,19 +65,18 @@ fn sibling_usable(path: &std::path::Path, mine: &str) -> bool {
         return false;
     }
     let key = (path.to_path_buf(), meta.len(), meta.modified().ok());
-    static SEEN: std::sync::Mutex<Option<((PathBuf, u64, Option<std::time::SystemTime>), bool)>> =
-        std::sync::Mutex::new(None);
+    type Seen = Option<((PathBuf, u64, Option<std::time::SystemTime>), Option<String>)>;
+    static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(None);
     let mut seen = SEEN.lock_or_recover();
-    if let Some((k, usable)) = seen.as_ref()
+    if let Some((k, build)) = seen.as_ref()
         && *k == key
     {
-        return *usable;
+        return build.as_deref() == Some(mine);
     }
-    let usable = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| crate::cli::hosts::host_update::embedded_build(&bytes))
-        .is_some_and(|build| build == mine);
-    *seen = Some((key, usable));
+    let build =
+        std::fs::read(path).ok().and_then(|bytes| crate::cli::hosts::host_update::embedded_build(&bytes));
+    let usable = build.as_deref() == Some(mine);
+    *seen = Some((key, build));
     usable
 }
 
