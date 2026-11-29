@@ -56,7 +56,7 @@ import Testing
         // shows, the title before it has been applied or dropped.
         lineB.emit(#"{"event":"title-changed","surface":1,"title":"b-title"}"#)
         lineB.emit(#"{"event":"agent-changed","surface":1,"state":"working","agent":"codex"}"#)
-        let after = try await Self.firstTree(in: rows) { $0.workspaces.first?.tabs.first?.agentStatus == .working }
+        let after = try await Self.first(in: rows) { $0.workspaces.first?.tabs.first?.agentStatus == .working }
         #expect(after.workspaces.count == 5)
         #expect(after.workspaces.first?.tabs.first?.title == "b-title",
                 "line B's title was dropped as covered by line A's catch-up")
@@ -101,6 +101,174 @@ import Testing
         await sync.bind(nil, macID: mac)
     }
 
+    /// The line goes while A's catch-up is between its awaits, not only before its answer comes:
+    /// as the catch-up reads where it starts (`named`), as its turn comes after the drain before
+    /// it (`waited`), and as its projection call lands (`landed`). A redial binds line B, or the
+    /// line goes with none after it (no client bound). The catch-up checks the line after each
+    /// await, so nothing it does after the line went reaches the rows:
+    /// - its start names line A, so the answer is refused;
+    /// - the answer is not applied: B's rows stay B's, and with no line nothing is published;
+    /// - its end leaves B's list in flight alone: B still lists, so no catch-up starts on B;
+    /// - a projection B takes back holds what A wrote while A owned the line, and nothing after;
+    /// - B's next title still reaches its row.
+    /// A's whole answer is marked (four workspaces where A listed three, at the same revision), so
+    /// the test sees whether it reached the rows or the projection B takes back.
+    @Test(arguments: Race.all)
+    func aRedialWhileACatchUpIsBetweenItsAwaitsLeavesTheNewLineAlone(_ race: Race) async throws {
+        let mac = "mac-catch-up-mid-\(UUID().uuidString)"
+        defer { WorkspaceSync.noteHeld(nil, macID: mac) }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        // Frames run at the next main-actor turn, as on a host without a display.
+        sync.nextFrame = { work in Task { @MainActor in work() } }
+        let (rows, rowsContinuation) = AsyncStream<DaemonTree>.makeStream()
+        defer { rowsContinuation.finish() }
+        var published = 0
+        sync.onTree = {
+            published += 1
+            rowsContinuation.yield($0)
+        }
+        sync.onRows = { tree, _, _ in
+            published += 1
+            rowsContinuation.yield(tree)
+        }
+
+        // Line A: three workspaces, and enough events that its wire position is well past where
+        // line B's will be when B's title comes.
+        let lineA = KnownDaemonChannel(workspaces: 3, advertisesKnown: true)
+        defer { lineA.finish() }
+        await sync.bind(await WorkspaceSync.prepare(lineA, deviceID: "test", deviceName: "iPhone",
+                                                    macID: mac, sendsKnown: true), macID: mac)
+        for n in 0..<40 { lineA.emit(#"{"event":"title-changed","surface":2,"title":"a-\#(n)"}"#) }
+        _ = try await sync.listNow()
+
+        // The catch-up stops at `race.at` until the test opens the gate.
+        let (held, heldContinuation) = AsyncStream<Void>.makeStream()
+        let (gate, gateContinuation) = AsyncStream<Void>.makeStream()
+        defer {
+            heldContinuation.finish()
+            gateContinuation.finish()
+        }
+        sync.onCatchUp = { step in
+            guard step == race.at else { return }
+            heldContinuation.yield(())
+            for await _ in gate { break }
+        }
+
+        // Line B: the Mac's tree as A left it (B's setup list answers `unchanged`), or moved to five.
+        let takesBack = race.redial == .takesTheTreeBack
+        let lineB = KnownDaemonChannel(workspaces: takesBack ? 3 : 5, advertisesKnown: true)
+        defer { lineB.finish() }
+        if !takesBack { lineB.bumpRevision() }
+        let answer = Self.tree(workspaces: race.unchanged ? 3 : 4)
+        let applied: Bool
+        var listing: Task<Void, Never>?
+        var publishedAfterTheLineWent = 0
+        switch race.at {
+        case .named:
+            let starting = Task { await sync.catchUpStart() }
+            _ = try await Self.first(in: held)
+            if race.redial == .goesWithNoRedial {
+                await sync.bind(nil, macID: mac)
+                publishedAfterTheLineWent = published
+            } else {
+                await sync.bind(await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone",
+                                                            macID: mac, sendsKnown: true), macID: mac)
+                _ = try await sync.listNow()
+            }
+            gateContinuation.finish()
+            let start = try #require(await starting.value, "the catch-up did not start")
+            applied = await sync.applyCatchUp(answer, unchanged: race.unchanged,
+                                              coveredThrough: start.coveredThrough, line: start.line)
+        case .waited, .landed:
+            let start = try #require(await sync.catchUpStart(), "the catch-up did not start on line A")
+            let applying = Task {
+                await sync.applyCatchUp(answer, unchanged: race.unchanged,
+                                        coveredThrough: start.coveredThrough, line: start.line)
+            }
+            _ = try await Self.first(in: held)
+            if race.redial == .goesWithNoRedial {
+                await sync.bind(nil, macID: mac)
+                publishedAfterTheLineWent = published
+                gateContinuation.finish()
+            } else if takesBack {
+                // B takes the projection back only once A's catch-up ends (`lineWork`): the catch-up
+                // goes on as B is about to wait for it.
+                sync.onTakingBack = { gateContinuation.finish() }
+                await sync.bind(await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone",
+                                                            macID: mac, sendsKnown: true), macID: mac)
+                // A redial that missed the held path never opened the gate: open it, so the test
+                // fails below instead of hanging.
+                gateContinuation.finish()
+                #expect(lineB.wholeReplies == 0, "line B did not take the held projection back")
+            } else {
+                await sync.bind(await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone",
+                                                            macID: mac, sendsKnown: true), macID: mac)
+                _ = try await sync.listNow()
+                // B lists again, and that list is still out as A's catch-up goes on and ends.
+                let (listHeld, listHeldContinuation) = AsyncStream<Void>.makeStream()
+                lineB.holdNextList { listHeldContinuation.yield(()) }
+                listing = Task { await sync.refresh() }
+                _ = try await Self.first(in: listHeld)
+                gateContinuation.finish()
+            }
+            applied = await applying.value
+        }
+        #expect(!applied, "line A's catch-up answer was applied after its line went")
+        if race.redial == .goesWithNoRedial {
+            // No line holds the rows: they stay as A left them, marked stale, and nothing is published.
+            #expect(sync.daemon == nil)
+            #expect(sync.isStale)
+            #expect(sync.tree?.workspaces.count == 3, "the rows show \(sync.tree?.workspaces.count ?? 0) workspaces with no line bound")
+            #expect(published == publishedAfterTheLineWent, "line A's catch-up published rows after its line went")
+            return
+        }
+        if let listing {
+            let stillListing = await sync.catchUpStart() == nil
+            #expect(stillListing, "line A's catch-up, as it ended, dropped line B's list in flight")
+            lineB.releaseList()
+            await listing.value
+        }
+        // A whole answer reaches the projection B takes back only when it landed while A owned the line.
+        let expected = takesBack ? (race.at == .landed && !race.unchanged ? 4 : 3) : 5
+        #expect(sync.tree?.workspaces.count == expected, "line B shows \(sync.tree?.workspaces.count ?? 0) workspaces")
+
+        // B's next title is past B's own list, so it reaches its row. The agent's change after it
+        // is the barrier: no list covers an agent change, and events apply in order.
+        _ = try await sync.listNow()
+        lineB.emit(#"{"event":"title-changed","surface":1,"title":"b-title"}"#)
+        lineB.emit(#"{"event":"agent-changed","surface":1,"state":"working","agent":"codex"}"#)
+        let after = try await Self.first(in: rows) { $0.workspaces.first?.tabs.first?.agentStatus == .working }
+        #expect(after.workspaces.count == expected)
+        #expect(Self.title(after, surface: 1) == "b-title", "line B's title was dropped as covered by line A's catch-up")
+        await sync.bind(nil, macID: mac)
+    }
+
+    /// What follows line A while its catch-up is held.
+    enum Redial: Sendable {
+        /// No line: the Mac goes (`bind(nil)`) and no client is bound after it.
+        case goesWithNoRedial
+        /// The Mac's tree did not move: B's setup list answers `unchanged`, and B takes the held
+        /// projection back once the line that went lands its last writes (`lineWork`).
+        case takesTheTreeBack
+        /// The Mac's tree moved (five workspaces): B reads its own tree, then lists again, and that
+        /// list is still out as the catch-up goes on.
+        case readsANewTree
+    }
+
+    /// Where the catch-up is held, how B comes up, and A's answer (whole or `unchanged`).
+    struct Race: Sendable, CustomTestStringConvertible {
+        var at: WorkspaceSync.CatchUpStep
+        var redial: Redial
+        var unchanged: Bool
+        var testDescription: String { "\(at), \(redial), \(unchanged ? "unchanged" : "whole")" }
+
+        static let all = [WorkspaceSync.CatchUpStep.named, .waited, .landed].flatMap { at in
+            [Redial.takesTheTreeBack, .readsANewTree, .goesWithNoRedial].flatMap { redial in
+                [false, true].map { Race(at: at, redial: redial, unchanged: $0) }
+            }
+        }
+    }
+
     // MARK: Harness
 
     /// The title of `surface`'s tab in `tree`.
@@ -118,13 +286,16 @@ import Testing
 
     enum WaitError: Error { case timedOut, streamEnded }
 
-    /// The first published tree that matches. The deadline only catches a hang (a tree that
-    /// comes returns at once); a loaded runner can take seconds for one wait, so it is generous.
-    nonisolated static func firstTree(in trees: AsyncStream<DaemonTree>,
-                                      where matches: @escaping @Sendable (DaemonTree) -> Bool) async throws -> DaemonTree {
-        try await withThrowingTaskGroup(of: DaemonTree.self) { group in
+    /// The first element that matches (a published tree, a signal). The deadline only catches a
+    /// hang (an element that comes returns at once); a loaded runner can take seconds for one
+    /// wait, so it is generous.
+    nonisolated static func first<Element: Sendable>(
+        in stream: AsyncStream<Element>,
+        where matches: @escaping @Sendable (Element) -> Bool = { _ in true }
+    ) async throws -> Element {
+        try await withThrowingTaskGroup(of: Element.self) { group in
             group.addTask {
-                for await tree in trees where matches(tree) { return tree }
+                for await element in stream where matches(element) { return element }
                 throw WaitError.streamEnded
             }
             group.addTask {

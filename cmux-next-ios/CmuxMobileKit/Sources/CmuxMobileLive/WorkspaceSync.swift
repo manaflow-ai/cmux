@@ -88,6 +88,12 @@ public final class WorkspaceSync {
     /// actor hop or a main actor busy with a queued bind would.
     enum HandOnStep { case checked, written }
     @ObservationIgnored var onHandOn: (@MainActor (HandOnStep) async -> Void)?
+    /// Where a catch-up is: its line named, about to read where it starts (`catchUpStart`); its
+    /// turn come after the drain before it (`applyCatchUp`); or its projection call landed, about
+    /// to touch the rows. Tests bind a newer line at each step, as a redial does while the main
+    /// actor or the projection actor is busy.
+    enum CatchUpStep: Sendable { case named, waited, landed }
+    @ObservationIgnored var onCatchUp: (@MainActor (CatchUpStep) async -> Void)?
     /// Runs as a bind's held path is about to wait for the lines that went (tests).
     @ObservationIgnored var onTakingBack: (@MainActor () -> Void)?
     /// The chats' open asks and titles as the rows map them (`setPending`; tests).
@@ -977,6 +983,7 @@ extension WorkspaceSync {
     func catchUpStart() async -> (known: WorkspaceProjection.KnownTree?, coveredThrough: UInt64, line: Int)? {
         guard let client, !initializing, refreshTask == nil, listsKnown else { return nil }
         let line = connectionSerial
+        await onCatchUp?(.named)
         let known = await projection.known
         return (known, await client.receivedPosition, line)
     }
@@ -987,16 +994,20 @@ extension WorkspaceSync {
     /// ``catchUpStart()``): on a newer line (a redial while it read, which the foreground return
     /// both catches up and does) its tree is older than that line's own list, and its
     /// `coveredThrough` counts the old line's wire, so on the new line's count it would drop
-    /// the events below it. Each step after an await checks the same rule (`owns`). False when it
-    /// was not applied (a list ran meanwhile, the line changed): the caller lists as today, on the
-    /// line that holds the rows.
+    /// the events below it. The line is checked as it starts and again after each await (`owns`;
+    /// a line that still owns the rows still has its client).
+    ///
+    /// False when it was not applied: the line changed, or as it starts the line is setting up or
+    /// a list is running. A list that ran and ended since ``catchUpStart()`` is not seen. The
+    /// foreground caller then lists, on the line that holds the rows; the relay's caller ignores it.
     @discardableResult
     func applyCatchUp(_ data: Data, unchanged: Bool, coveredThrough: UInt64, line: Int) async -> Bool {
-        guard owns(line), client != nil, !initializing, refreshTask == nil else { return false }
+        guard owns(line), !initializing, refreshTask == nil else { return false }
         let projection = projection
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
             await updateTask?.value
+            await onCatchUp?(.waited)
             defer {
                 if owns(line) {
                     refreshTask = nil
@@ -1014,6 +1025,7 @@ extension WorkspaceSync {
             // the next frame would otherwise publish over it.
             if unchanged {
                 let next = await projection.rearrange(arrangement)
+                await onCatchUp?(.landed)
                 guard owns(line), !Task.isCancelled else { return false }
                 snapshotSequence = max(snapshotSequence, coveredThrough)
                 discardBeforeSnapshot()
@@ -1031,6 +1043,7 @@ extension WorkspaceSync {
                 let next = try await projection.reset(snapshot: data, macID: macID,
                                                       previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [],
                                                       agents: agents, activity: activity, arrangement: arrangement)
+                await onCatchUp?(.landed)
                 guard owns(line), !Task.isCancelled else { return false }
                 snapshotSequence = max(snapshotSequence, coveredThrough)
                 discardBeforeSnapshot()
