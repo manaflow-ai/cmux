@@ -265,6 +265,7 @@ pub struct DaemonServices {
     acpmux_socket: Option<PathBuf>,
 }
 
+#[cfg(unix)]
 fn validate_renderer_host_hello(
     response: &Frame,
     request_id: u64,

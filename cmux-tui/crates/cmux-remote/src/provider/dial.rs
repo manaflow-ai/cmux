@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
+#[cfg(unix)]
 use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
@@ -324,12 +325,14 @@ impl fmt::Debug for HubClientToken {
 /// (`cmux-tui wg hub`). Used by sidecars that share one WireGuard tunnel: the
 /// hub owns the key, the sidecar owns nothing but this path. Names are
 /// resolved here and sent as literal addresses, because the hub dials
-/// literals only.
+/// literals only. Unix only: the hub listens on a Unix socket.
+#[cfg(unix)]
 pub struct SocksDialer {
     path: PathBuf,
     token: Option<HubClientToken>,
 }
 
+#[cfg(unix)]
 impl SocksDialer {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self { path: path.into(), token: None }
@@ -347,12 +350,14 @@ impl SocksDialer {
     }
 }
 
+#[cfg(unix)]
 impl fmt::Debug for SocksDialer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("SocksDialer").field("path", &self.path).finish()
     }
 }
 
+#[cfg(unix)]
 #[async_trait]
 impl Dialer for SocksDialer {
     fn name(&self) -> &'static str {

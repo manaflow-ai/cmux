@@ -127,7 +127,26 @@ fn owned_socket(path: &Path) -> bool {
         m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() }
     })
 }
-#[cfg(not(unix))]
+/// Windows: the daemon's AF_UNIX socket file (`cmux::local_socket`, uds_windows), not a reparse
+/// point (a symlink or junction put in its place), owned by this process's token user, the same
+/// owner rule `connect_same_user` applies when the circuit connects (`hub_carrier`).
+#[cfg(windows)]
+fn owned_socket(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    /// `FILE_ATTRIBUTE_REPARSE_POINT`.
+    const REPARSE_POINT: u32 = 0x400;
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    if meta.is_dir() || meta.file_attributes() & REPARSE_POINT != 0 {
+        return false;
+    }
+    let (Ok(me), Ok(owner)) =
+        (cmux::local_socket::win::current_identity(), cmux::local_socket::win::owner_of(path))
+    else {
+        return false;
+    };
+    cmux::local_socket::owner_allowed(&owner, &me.user_sid).is_ok()
+}
+#[cfg(not(any(unix, windows)))]
 fn owned_socket(_path: &Path) -> bool {
     false
 }

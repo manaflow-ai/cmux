@@ -1492,6 +1492,14 @@ jobs:
           # writer's may only append on Windows; review of #40884).
           cargo test --locked --target x86_64-pc-windows-gnu -p acpmux \
             --lib store::torn_append_tests:: -- --test-threads=1
+          # Screen Sharing's Open Terminal and Run Command on a Windows PC (Leo, 2026-11-29: "mac
+          # or linux or windows"): the hub carrier's session circuit reaches only this user's own
+          # daemon socket, its gate refuses without the person's consent, and an admitted circuit
+          # opens a workspace whose PowerShell runs the command (ConPTY) and prints its output.
+          cargo test --locked --target x86_64-pc-windows-gnu -p acpmux --features hub-carrier \
+            --lib -- --test-threads=1 session_service::tests:: hub_carrier_session_windows::
+          cargo test --locked --target x86_64-pc-windows-gnu -p acpmux --features hub-carrier \
+            --test windows_session_circuit -- --test-threads=1 --nocapture
           # Per-terminal hosts on Windows (bead cx-ko2e,
           # plans/cmux-next/windows-terminal-hosts.md): a terminal survives a
           # fenced daemon restart, and a daemon in a kill-on-close job without
