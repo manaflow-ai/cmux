@@ -54,9 +54,12 @@ fn the_send_agents_skill_ships_with_the_whole_recipe() {
         "quit it once you are done verifying",
         "Never move the person's focus.",
         "check it against real data",
-        "`feat-cmux-next` whose change was verified",
+        "Merge a ready pull request only when the person said that kind may merge",
         "squash-merge it (`gh pr merge <n> --squash`)",
-        "Pull requests to any other branch wait for the person.",
+        "Every other pull request waits for the person to review and merge.",
+        "merge conflicts resolved and pushed into the pull request",
+        "tell the person at once, unasked",
+        "is theirs: tell the person instead of sending an agent on it",
         "close the workspace you made for it",
     ] {
         assert!(text.contains(needle), "send-agents lacks {needle:?}");
@@ -75,6 +78,8 @@ fn the_send_agents_skill_names_no_person() {
         "Stanford",
         "Ramp",
         "cmuxterm-hq",
+        "feat-cmux-next",
+        "#NEXT",
         "/Users/",
     ] {
         assert!(!text.contains(word), "send-agents names {word:?}");
