@@ -10,7 +10,7 @@ use crate::tokens::tunables::descriptor::{
     DefaultSource, TunableChoiceOption, TunableDescriptor, TunableKind, TunableSection,
     TunableUnit, TunableValue, format_number,
 };
-use cmux_motion::tab_strip::TabStripGeometry;
+use cmux_motion::TabStripGeometry;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
