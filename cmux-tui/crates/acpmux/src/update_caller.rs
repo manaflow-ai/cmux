@@ -16,6 +16,9 @@
 //! on. A record or a ledger that cannot be written or read never stops an update or a swap: they
 //! are evidence, not locks.
 
+// The swap that reads the record runs only where the daemon watches its executable.
+#![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -64,8 +67,8 @@ impl UpdateCaller {
         to: Option<&str>,
     ) -> Self {
         let session = env("ACPMUX_SESSION_NAME").or_else(|| env("ACPMUX_SESSION_ID"));
-        let ssh_from = env("SSH_CONNECTION")
-            .and_then(|c| c.split_whitespace().next().map(str::to_owned));
+        let ssh_from =
+            env("SSH_CONNECTION").and_then(|c| c.split_whitespace().next().map(str::to_owned));
         let (host, tool) = match (local, ssh_from) {
             // Another machine ran this machine's self-update over ssh.
             (true, Some(peer)) => (format!("ssh from {peer}"), "host self-update".to_owned()),
@@ -106,7 +109,13 @@ impl UpdateCaller {
     fn parse(text: &str) -> Option<Self> {
         let v: Value = serde_json::from_str(text.trim()).ok()?;
         let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
-        Some(Self { host: s("host")?, tool: s("tool")?, session: s("session"), from: s("from"), to: s("to") })
+        Some(Self {
+            host: s("host")?,
+            tool: s("tool")?,
+            session: s("session"),
+            from: s("from"),
+            to: s("to"),
+        })
     }
 
     /// Shell that writes this record on the host: owner-only, beside and renamed.
@@ -162,7 +171,8 @@ pub(crate) fn of(host: &str, (from, to): (&Option<String>, &Option<String>)) -> 
 /// The caller record of `home` (the user's `$HOME`) when written within [`FRESH`] of `now`.
 pub(crate) fn read(home: &Path, now: SystemTime) -> Option<UpdateCaller> {
     let path = home.join(".acpmux").join(CALLER_FILE);
-    let age = now.duration_since(std::fs::metadata(&path).ok()?.modified().ok()?).unwrap_or_default();
+    let age =
+        now.duration_since(std::fs::metadata(&path).ok()?.modified().ok()?).unwrap_or_default();
     if age > FRESH {
         return None;
     }
@@ -185,7 +195,13 @@ pub(crate) fn ledger_path(home: &Path) -> PathBuf {
 
 /// Append one ledger row for a restart on this host, just before it; a write that fails stops
 /// nothing. Returns the row written (or that would have been).
-pub(crate) fn record(home: &Path, step: &str, caller: Option<&UpdateCaller>, why: &str, now: SystemTime) -> String {
+pub(crate) fn record(
+    home: &Path,
+    step: &str,
+    caller: Option<&UpdateCaller>,
+    why: &str,
+    now: SystemTime,
+) -> String {
     let t = now.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
     let at = chrono::DateTime::<chrono::Utc>::from(now).format("%Y-%m-%dT%H:%M:%SZ");
     let who = caller.map_or_else(|| UNKNOWN.to_owned(), UpdateCaller::who);
