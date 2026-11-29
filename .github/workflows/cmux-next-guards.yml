@@ -1743,6 +1743,10 @@ jobs:
             /scripts/ci/workflow_start_lint.py
             /.gitmodules
             /scripts/ci/spec_checks.py
+            /scripts/cmux-next/notices/check_ghostty_vt_notices.py
+            /scripts/cmux-next/notices/vt-link-graph.json
+            /cmux-tui/build-support/notices/ghostty/ghostty_vendored.py
+            /cmux-tui/crates/ghostty-vt-sys/build.rs
 
       - name: Does this change touch a workflow or the lint
         id: touched
@@ -1791,12 +1795,30 @@ jobs:
             [[ "$spec" == true ]] || echo "no cmux-tui spec, bindings or server file changed: spec-checks skips"
             echo "spec_checks=$spec" >> "$GITHUB_OUTPUT"
           fi
+          # static-checks' vt-link-graph step, on a pull request whose diff moves what it checks: the ghostty or
+          # ghostty-next gitlink, the build.rs that picks between them, the graph or the check. static-checks is Tier A
+          # (skipped on a pull request into feat-cmux-next), so #65567 moved the ghostty-next pin to dc2b9745 without
+          # regenerating the graph, and every nightly-next after it failed that step (run 46259745876, 2026-11-29).
+          # A push skips it here: static-checks runs it there.
+          vt='^(ghostty|ghostty-next|cmux-tui/crates/ghostty-vt-sys/build\.rs|scripts/cmux-next/notices/vt-link-graph\.json|scripts/cmux-next/notices/check_ghostty_vt_notices\.py|cmux-tui/build-support/notices/ghostty/ghostty_vendored\.py)$'
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            echo "vt_link_graph=false" >> "$GITHUB_OUTPUT"
+          elif ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD) || grep -qE "$vt" <<<"$changed"; then
+            echo "vt_link_graph=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "vt_link_graph=false" >> "$GITHUB_OUTPUT"
+          fi
           if git diff --name-only HEAD^1 HEAD | grep -E '^(\.github/|scripts/ci/install-actionlint\.sh$|scripts/ci/workflow_start_lint\.py$)' >/dev/null; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "no workflow and not the lint changed: nothing can stop a workflow starting"
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: vt-link-graph.json is for the libghostty-vt gitlink (a change that moves the pin)
+        if: steps.touched.outputs.vt_link_graph == 'true'
+        timeout-minutes: 2
+        run: python3 -I scripts/cmux-next/notices/check_ghostty_vt_notices.py --check-link-graph scripts/cmux-next/notices/vt-link-graph.json
 
       - name: Install actionlint
         if: steps.touched.outputs.run == 'true'
