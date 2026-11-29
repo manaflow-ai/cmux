@@ -38,6 +38,9 @@ class FetchReadTest(unittest.TestCase):
         poll = mock.patch.object(ios_verify, "FETCH_POLL_S", 0.1)
         poll.start()
         self.addCleanup(poll.stop)
+        wait = mock.patch.object(ios_verify, "FETCH_RETRY_WAIT_S", 0.5)
+        wait.start()
+        self.addCleanup(wait.stop)
 
     def client(self, body: str) -> None:
         """A `cmux-ci` on PATH that runs BODY (bash); $3 is the output path."""
@@ -88,6 +91,26 @@ class FetchReadTest(unittest.TestCase):
         got, why = ios_verify.fetch_read("s5", self.tmp / "s5", timeout=60, stall=5)
         self.assertIsNone(why)
         self.assertEqual([p.name for p in got], ["one.png"])
+
+    def test_a_retry_that_stalls_keeps_the_first_error(self) -> None:
+        self.client(f'n={self.tmp}/tries; echo x >> "$n"; [[ $(wc -l < "$n") -ge 2 ]] || '
+                    '{ echo "controller unavailable (infra)" >&2; exit 69; }\n'
+                    'echo -n abc > "$(dirname "$3")/.fleet-download-t"; sleep 30\n')
+        with mock.patch.object(ios_verify, "FETCH_TRIES", 2):
+            got, why = ios_verify.fetch_read("s6", self.tmp / "s6", timeout=60, stall=1)
+        self.assertEqual(got, [])
+        self.assertIn("controller unavailable (infra)", why)
+        self.assertIn("read again: no byte for 1 s", why)
+
+    def test_a_retry_waits_out_a_short_outage(self) -> None:
+        stamps = self.tmp / "stamps"
+        self.client(f'date +%s.%N >> {stamps}; echo "controller unavailable (infra)" >&2; exit 69\n')
+        got, why = ios_verify.fetch_read("s7", self.tmp / "s7", timeout=60, stall=5)
+        t = [float(x) for x in stamps.read_text().split()]
+        self.assertEqual(len(t), 3)
+        self.assertGreaterEqual(t[1] - t[0], 0.45)
+        self.assertGreaterEqual(t[2] - t[1], 0.95)  # the wait grows with each try
+        self.assertIn("controller unavailable", why)
 
     def test_the_defaults_are_progress_bounds(self) -> None:
         self.assertGreaterEqual(ios_verify.FETCH_TIMEOUT_S, 1800)

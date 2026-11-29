@@ -455,6 +455,7 @@ def bytes_in(d: Path) -> int:
 
 
 FETCH_TRIES = 3
+FETCH_RETRY_WAIT_S = float(os.environ.get("CMUX_IOS_VERIFY_FETCH_RETRY_WAIT_S", "60"))
 
 
 def fetch_read(step_id: str, into: Path, timeout: int | None = None,
@@ -467,14 +468,23 @@ def fetch_read(step_id: str, into: Path, timeout: int | None = None,
     is left."""
     bound = FETCH_TIMEOUT_S if timeout is None else timeout
     deadline = time.monotonic() + bound
+    first = None
     for i in range(FETCH_TRIES):
         got, why = read_once(step_id, into, max(int(deadline - time.monotonic()), 1), stall)
-        if not why or not why.startswith("cmux-ci artifact exited") or deadline - time.monotonic() < 30 \
-                or i + 1 == FETCH_TRIES:
+        if not why:
             return got, why
-        print(f"ios verify: artifact of step {step_id}: {why}; reading again ({i + 2}/{FETCH_TRIES})",
-              file=sys.stderr, flush=True)
-        time.sleep(FETCH_POLL_S)
+        first = first or why
+        if not why.startswith("cmux-ci artifact exited") or deadline - time.monotonic() < 30 \
+                or i + 1 == FETCH_TRIES:
+            # A retry that stalls says less than the error that ended the first read (#66163's comment,
+            # 2026-11-29, said "still reading after 57 s at 0.0 MB" for a controller outage): name both.
+            return got, why if why == first else f"{first}; read again: {why}"
+        # A controller outage fails every read at once (2026-11-29: three tries spent in seconds), so wait
+        # out a short one before the next try, leaving the rest of the bound to the read.
+        wait = min(FETCH_RETRY_WAIT_S * (i + 1), max(deadline - time.monotonic() - 30, 0) / 2)
+        print(f"ios verify: artifact of step {step_id}: {why}; reading again in {wait:.0f} s "
+              f"({i + 2}/{FETCH_TRIES})", file=sys.stderr, flush=True)
+        time.sleep(max(wait, FETCH_POLL_S))
     return got, why
 
 
