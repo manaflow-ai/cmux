@@ -421,7 +421,7 @@ pub fn key_panel_step(
     let mut step = KeyPanelStep::default();
     match event {
         KeyPanelEvent::MakeKey | KeyPanelEvent::MakeKeyAndOrderFront if app_is_active => {
-            step.makes_key = true
+            step.makes_key = true;
         }
         KeyPanelEvent::MakeKey => *watching = true,
         KeyPanelEvent::MakeKeyAndOrderFront => {
