@@ -510,6 +510,40 @@ struct Disk {
     snapshot_retry_at: u64,
     /// When the counters were last written (`outbox_stats.rs`): 0 writes them with the next save.
     stats_written_at: u64,
+    /// The outbox's own reserve file is on disk ([`reserve_path`]).
+    reserve_held: bool,
+    /// When the reserve was last tried to be written again.
+    reserve_tried_at: u64,
+}
+
+/// The outbox's reserve: a file beside `outbox.json` that a write failing for a full disk gives
+/// back, then tries again once (RFD 0049 R6, leg `disk`). The store's journal keeps its own
+/// reserve and gives it up when the disk fills; a send must not fail in the instant that
+/// takes, nor depend on which of them wrote first.
+const RESERVE_BYTES: u64 = if cfg!(test) { 16 << 10 } else { 512 << 10 };
+
+/// The outbox's reserve file, beside `outbox.json` at `path`.
+pub(crate) fn reserve_path(path: &Path) -> PathBuf {
+    path.with_extension("reserve")
+}
+
+/// Writes the reserve whole (allocated, so its removal frees that much) when the disk has four
+/// times its size free. False when it did not.
+fn make_reserve(path: &Path) -> bool {
+    let file = reserve_path(path);
+    if crate::recovery::space(path).is_some_and(|s| s.free < 4 * RESERVE_BYTES) {
+        return false;
+    }
+    let made = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = crate::home_fs::create_file(&file)?;
+        f.write_all(&vec![0u8; usize::try_from(RESERVE_BYTES).unwrap_or(0)])?;
+        f.sync_all()
+    })();
+    if made.is_err() {
+        let _ = crate::home_fs::remove_file(&file);
+    }
+    made.is_ok()
 }
 
 impl OutboxState {
@@ -544,6 +578,9 @@ impl OutboxState {
             disk.snapshot_next = saved.journal_bytes > 0;
             disk.torn = saved.torn;
             disk.snapshot_retry_at = 0;
+            disk.reserve_held = crate::home_fs::symlink_metadata(reserve_path(path))
+                .is_ok_and(|m| m.len() >= RESERVE_BYTES)
+                || make_reserve(path);
         }
         let mut book = self.book();
         book.pending_targets = None;
@@ -1039,7 +1076,9 @@ impl OutboxState {
         // readable after the snapshot they follow. The write and its sync run off the runtime's
         // workers (RFD 0124 R6): a stalled or full disk holds the callers that wait for this
         // change's durability, never a worker that serves other requests.
-        let written = crate::qos::off_worker(|| -> anyhow::Result<()> {
+        let held = disk.reserve_held;
+        let mut reserve_given = false;
+        let mut write = |lines: &[u8]| -> anyhow::Result<()> {
             #[cfg(test)]
             if let Some((started, go_on)) =
                 self.stall.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -1100,10 +1139,10 @@ impl OutboxState {
                 disk.journal += lines.len() as u64;
                 disk.written += lines.len() as u64;
             }
-            if let Some(whole) = whole {
+            if let Some(whole) = whole.as_ref() {
                 // Once this change's lines are synced it is on disk: a snapshot that fails then
                 // only waits for a later try, after another snapshot's worth of journal.
-                if let Err(e) = crate::config::write_atomic(&path, &whole) {
+                if let Err(e) = crate::config::write_atomic(&path, whole) {
                     if !disk.journal_open {
                         return Err(e);
                     }
@@ -1116,7 +1155,7 @@ impl OutboxState {
                 }
                 disk.snapshot_retry_at = 0;
                 disk.snapshot = whole.len() as u64;
-                disk.header = header_for(&whole);
+                disk.header = header_for(whole);
                 disk.written += whole.len() as u64;
                 disk.snapshot_next = false;
                 disk.journal = 0;
@@ -1134,7 +1173,27 @@ impl OutboxState {
                 }
             }
             Ok(())
-        });
+        };
+        let mut written = crate::qos::off_worker(|| write(&lines));
+        // A full disk: the reserve goes back and the write is tried once more, so the send that
+        // met the end of the room is not the one that fails (the next ones would have written
+        // into what the store's own reserve gave up). A journal append that failed left a torn
+        // line, which the retry's leading newline ends.
+        let full = written.as_ref().err().filter(|e| crate::recovery::is_out_of_space(e));
+        if let Some(e) = full
+            && held
+            && crate::home_fs::remove_file(reserve_path(&path)).is_ok()
+        {
+            tracing::warn!("outbox: the disk is full ({e:#}): writing again from its reserve");
+            let mut again = b"\n".to_vec();
+            again.extend_from_slice(&lines);
+            written = crate::qos::off_worker(|| write(&again));
+            reserve_given = true;
+        }
+        drop(write);
+        if reserve_given {
+            disk.reserve_held = false;
+        }
         // Failed writes never advance saved. A retry of the same in-memory intent
         // must try the write again before it can report success.
         if let Err(e) = written {
@@ -1147,6 +1206,12 @@ impl OutboxState {
             return Err(e);
         }
         disk.saved = newest;
+        // The reserve given back is written again once the disk has room for it (checked at most
+        // once a second).
+        if !disk.reserve_held && now.saturating_sub(disk.reserve_tried_at) >= 1_000 {
+            disk.reserve_tried_at = now;
+            disk.reserve_held = make_reserve(&path);
+        }
         // The counters ride on a save the outbox makes anyway, at most every
         // `SAVE_EVERY_MS`, unsynced: a lost write only loses counts, never a delivery.
         if let Some(stats) = stats {
