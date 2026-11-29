@@ -593,7 +593,12 @@ PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
 PIPELINE_LINUX_LAND_TIER = PIPELINE_LAND_TIER.replace(
     "contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||",
-    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
+    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
+# CI_PR_FULL_AT_LAND=1 gives the rest of the heavy set (web-browser, ios-runner, ios, mac) the same one-shot rule.
+# Unset, it reads as PIPELINE_LAND_TIER.
+PIPELINE_HEAVY_LAND_TIER = PIPELINE_LAND_TIER.replace(
+    "contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||",
+    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
 
 class TableRulesTest(unittest.TestCase):
     def test_the_repository_table_loads(self) -> None:
@@ -1897,7 +1902,7 @@ class PipelineTest(unittest.TestCase):
                 with self.subTest(picker=name):
                     routed = f"inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{pickers[name]}')"
                     # The picker runs exactly when its job does: the land tier too.
-                    self.assertEqual(job["if"], f"${{{{ ({routed}) && {PIPELINE_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
+                    self.assertEqual(job["if"], f"${{{{ ({routed}) && {PIPELINE_HEAVY_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
                     self.assertFalse([s for s in job["steps"] if "ci/run" in s.get("run", "")])
                     self.assertIn(name, wf["jobs"][pickers[name]]["needs"])
                 continue
@@ -1922,7 +1927,7 @@ class PipelineTest(unittest.TestCase):
                 if name in PIPELINE_LAND_TIER_JOBS:
                     # The land tier (#54886's condition and label guard): runs only at the head handed to land.
                     deferred = "!inputs.defer_web_browser && " if name == "web-browser" else ""
-                    tier = PIPELINE_LINUX_LAND_TIER if name == "linux" else PIPELINE_LAND_TIER
+                    tier = PIPELINE_LINUX_LAND_TIER if name == "linux" else PIPELINE_HEAVY_LAND_TIER
                     self.assertEqual(job["if"], f"${{{{ {deferred}({routed}) && {tier} && {PIPELINE_LABEL_GUARD} }}}}")
                 else:
                     self.assertEqual(job["if"], f"${{{{ {routed} }}}}")
