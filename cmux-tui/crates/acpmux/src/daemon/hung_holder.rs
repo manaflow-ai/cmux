@@ -165,16 +165,69 @@ pub(crate) fn beat(phase: Phase) {
     if std::env::var_os("ACPMUX_TEST_NO_BEAT").is_some() {
         return;
     }
-    let line = json!({"pid": std::process::id(), "phase": phase.name(), "atMs": now_ms()});
-    if let Err(e) = crate::config::write_atomic_unsynced(path, line.to_string().as_bytes()) {
+    if let Err(e) = write_beat(path, phase) {
         tracing::debug!("daemon beat: {e}");
     }
+}
+
+/// The serve loop's tick: the runtime ran it (`runtime_stall.rs`), and the beat is written when
+/// the loop accepts (`accepting`: no window of failed accepts with none that worked).
+pub(crate) fn serve_tick(accepting: bool) {
+    crate::daemon::runtime_stall::serve_beat();
+    if accepting {
+        beat(Phase::Serving);
+    }
+}
+
+/// The width every beat is padded to, so each write covers the whole of the one before.
+const BEAT_WIDTH: usize = 127;
+
+/// Writes one beat to `path`, in place: one fixed-width write over the file's bytes, no
+/// temporary file and no rename. A rename changes the home folder's entries, and the home watch
+/// (`agent_host/record_watch.rs`) wakes on each change of that folder: an idle daemon woke for
+/// its own beat about once a second (cmux20-bench, 2026-11-28). A reader sees a whole beat
+/// ([`beat_of`] reads until two reads agree).
+pub(crate) fn write_beat(path: &Path, phase: Phase) -> anyhow::Result<()> {
+    let line = json!({"pid": std::process::id(), "phase": phase.name(), "atMs": now_ms()});
+    let line = format!("{:<BEAT_WIDTH$}\n", line.to_string());
+    #[cfg(unix)]
+    {
+        use anyhow::Context as _;
+        use std::os::unix::fs::FileExt as _;
+        crate::config::refuse_lost_home(path)?;
+        // Owner-only from creation, through the folder this daemon holds (`home_fs`).
+        let file = crate::home_fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .with_context(|| format!("open {}", path.display()))?;
+        file.write_all_at(line.as_bytes(), 0)
+            .with_context(|| format!("write {}", path.display()))?;
+        // A longer beat of an older build (a renamed file of its own width) ends where this one does.
+        if file.metadata().map(|m| m.len() != line.len() as u64).unwrap_or(false) {
+            file.set_len(line.len() as u64)?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    crate::config::write_atomic_unsynced(path, line.as_bytes())
 }
 
 /// The beat in `home` when `pid` wrote it, with its age: a beat of another pid is a previous
 /// daemon's, no beat of this one. A beat from the future (a clock set back) is fresh.
 pub(crate) fn beat_of(home: &Path, pid: u32) -> Option<(Phase, Duration)> {
-    let text = std::fs::read_to_string(beat_path(home)).ok()?;
+    // The beat is rewritten in place ([`write_beat`]): a read across a write is not taken.
+    let path = beat_path(home);
+    let mut text = std::fs::read_to_string(&path).ok()?;
+    for _ in 0..3 {
+        let again = std::fs::read_to_string(&path).ok()?;
+        if again == text {
+            break;
+        }
+        text = again;
+    }
     let v: Value = serde_json::from_str(text.trim()).ok()?;
     if v.get("pid").and_then(Value::as_u64) != Some(u64::from(pid)) {
         return None;

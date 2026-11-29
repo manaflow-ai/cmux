@@ -299,7 +299,7 @@ on quality_item_of(view_menu, item_name)
     end repeat
   end tell
   return missing value
-end run
+end quality_item_of
 OSA
   # Recheck the native window identity after the app-wide menu action.
   [[ "$("$EVAL_BIN/screen-eval-window-id" "Screen Sharing" "$viewer_pid" "$window_id")" == "$window_id" ]] || return 1
