@@ -1374,7 +1374,10 @@ class Rerun(unittest.TestCase):
         runs_on = runs_on_of(jobs["cmux-scheme-compile"])
         wiring = Wiring()
         self.assertEqual(evaluate(runs_on, wiring.context("2", BOT, small=" cmux-scheme-compile ", runner="")), SMALL)
-        self.assertEqual(evaluate(runs_on, wiring.context("2", BOT, large=" cmux-scheme-compile ", runner="")), LARGE)
+        # The large slot is the macos_26_large pool, whatever label it holds: .github/runners.json dropped its
+        # 12 vCPU member on purpose (it starved), so the pool, not LARGE, is the fresh slot's label.
+        large = wiring.context("2", BOT, large=" cmux-scheme-compile ", runner="")
+        self.assertEqual(evaluate(runs_on, large), json.loads(large["vars"]["RUNNER_POOLS"])["macos_26_large"])
         # No slot and no overflow: the owned side label, where an idle mini (or the queue) takes it.
         self.assertEqual(evaluate(runs_on, wiring.context("2", BOT, runner="")), SIDE)
 
@@ -2635,6 +2638,12 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "cmux-next-perf-budgets.yml blacksmith-mac: runs-on[0]",
         # Installs the published NIGHTLY into /Applications and has Sparkle replace and relaunch it: a disposable Mac.
         "nightly-next-update-e2e.yml update: runs-on[0]",
+        # The Stable channel's twin of nightly-next-update-e2e (#64600, schedule and dispatch only): it installs a
+        # Stable into /Applications and has Sparkle replace and relaunch it, so it needs a disposable Mac.
+        "stable-next-update-e2e.yml update: runs-on[0]",
+        # Push and dispatch only (#64547): the seed runs on the pool pr-pipeline.yml's ios-fast-runner falls back to,
+        # so the DerivedData it writes has the workspace path that fallback reads.
+        "ios-fast-verdict-seed.yml seed: runs-on[0]",
         # The hosted first-connect TTI legs: the probe's samples are defined on a hosted runner, not an owned Mac.
         "ios-launch-tti-hosted.yml measure: runs-on[0]",
         "stable-next.yml sign: runs-on[0]",
@@ -2667,6 +2676,10 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # whenever it is set: read ahead of the gate it wins, as `vars.MACOS_RUNNER_26 || (<gate> || <pool>)` did on
         # stable-next's re-runs. Unknown to the resolver, it used to pass.
         text = self.MACOS_26_RUNNER_VARIABLE.sub("'blacksmith-6vcpu-macos-26'", text)
+        # The macOS 15 lane's pools are that lane, which this switch leaves alone. Their macOS 26 members are the
+        # lane's failover (#64925 routes macos_15 readers to macOS 26 when 15 is out), not a cascade read.
+        text = re.sub(r"fromJSON\(vars\.RUNNER_POOLS\)\.macos_(15|latest)\b",
+                      lambda match: f"'blacksmith-6vcpu-macos-{match.group(1)}'", text)
         try:
             labels = resolve_labels(text, variables={"CI_BLACKSMITH_MACOS": switch})
             return {label for label in labels if isinstance(label, str) and self.BLACKSMITH_MACOS.match(label)}
