@@ -106,6 +106,17 @@ describe("probe.json says whether the row was a spare hit", () => {
     expect(probe.create_server_ms).toEqual(split);
   });
 
+  test("the create's wait splits around the server's entry and answer (rfd0135)", () => {
+    const answer = { machine: { id: "vm_x" }, timings: { path: "spare", total_ms: 1632, steps: { scaler: 1632 }, entered_at: 1_000_034_000, answered_at: 1_000_035_632 } };
+    const split = createServerMs(answer, 1_000_000_000, 1_000_035_812);
+    expect(split).toEqual({ path: "spare", total_ms: 1632, steps: { scaler: 1632 }, before_entry_ms: 34000, after_answer_ms: 180 });
+    expect(createServerLine(split)).toBe("server spare 1632 ms: scaler 1632; before entry 34000 ms, after answer 180 ms");
+    // An older server answers no epochs: both read null, the line says so, the split itself still reads.
+    const old = createServerMs({ machine: {}, timings: { path: "spare", total_ms: 10, steps: { scaler: 10 } } }, 1, 2);
+    expect(old).toEqual({ path: "spare", total_ms: 10, steps: { scaler: 10 }, before_entry_ms: null, after_answer_ms: null });
+    expect(createServerLine(old)).toBe("server spare 10 ms: scaler 10");
+  });
+
   test("only counts and reason tokens get through", () => {
     expect(publicError('exec: HTTP 503 "vm_unavailable" on vm_01JABCDEF9 at https://x.invalid/v1 from 10.1.2.3')).toBe('exec: HTTP 503 "vm_unavailable" on <id> at <url> from <addr>');
     // A guest's stderr names hosts with no scheme; daemon versions (1.0.0+abc) are not hosts.

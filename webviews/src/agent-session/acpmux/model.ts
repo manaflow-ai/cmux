@@ -361,6 +361,9 @@ export type PromptDelivery = {
   /// acpmux is starting or reconnecting: the pane holds the prompt and sends it once acpmux answers
   /// (sendWhenReady.ts). The row says "Sending when ready".
   waitingForHost?: boolean;
+  /// The chat's Cloud machine is paused and this send wakes it (cloudWake.ts): the row says "Waking the
+  /// machine…" at once, and the prompt goes once the chat is back (startingSends.ts `withWakingPrompts`).
+  waitingForMachine?: boolean;
   hop?: PromptDeliveryHop;
   /// The refusal's code and acpmux's reason (`trust.pending`): the failure's cause, which the card's
   /// words and actions follow (sendFailure.ts). `error` is the refuser's own words, for Details.
@@ -498,6 +501,11 @@ export type AcpmuxTurnRetry = {
   host?: string;
   /// When the harness tries again, epoch ms (acpmux adds the harness's delay to its own clock).
   retryAt?: number;
+  /// What the live line says (hub/turn_retry.rs `retry_line`): a full or rate-limited model, or one
+  /// out of reach.
+  line?: "busy" | "unavailable";
+  /// How long the retries go on before the live line says so, ms from the first.
+  showAfterMs?: number;
 };
 
 /// The client's row that carries the running turn's retries (direct.ts): kind "typing", so no
@@ -1476,6 +1484,8 @@ export type AcpmuxSnapshot = {
     branch?: string;
     worktree?: string;
     title?: string;
+    /** Where the title came from (acpmux `titleSource`): `kept` is a fork's, the name its chat showed. */
+    titleSource?: string;
     name?: string;
     /** The name it was given (acpmux `displayName`, "Mango"): the header shows it first. */
     displayName?: string;
