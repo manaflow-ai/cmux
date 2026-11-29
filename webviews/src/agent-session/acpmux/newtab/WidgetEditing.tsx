@@ -9,23 +9,15 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { Icon } from "../icons/Icon";
 import { useNt } from "./strings";
+import { useSizeName } from "./useSizeName";
 import { droppedCell, movedCell } from "./widgetEditingModel";
+import { cssEscape } from "../../../cssEscape";
 
 /// How edit mode offers a resize: Apple's size menu (badge), a corner that steps to the next size
 /// (corner), or the sizes as chips under the tile (chips).
 export type WidgetEditLook = "badge" | "corner" | "chips";
 
 const GRID_DRAG_TYPE = "application/x-cmux-grid-widget";
-
-export function useSizeName(): (size: WidgetSize) => string {
-  const nt = useNt();
-  return (size) =>
-    size === "small"
-      ? nt("widgets.size.small")
-      : size === "medium"
-        ? nt("widgets.size.medium")
-        : nt("widgets.size.large");
-}
 
 export function GridWidgetFrame({
   id,
@@ -75,7 +67,7 @@ export function GridWidgetFrame({
       const page = event.currentTarget.ownerDocument;
       requestAnimationFrame(() =>
         focusRoute(
-          page.querySelector<HTMLElement>(`.nt-widget-frame[data-cell="${CSS.escape(id)}"]`),
+          page.querySelector<HTMLElement>(`.nt-widget-frame[data-cell="${cssEscape(id)}"]`),
           "person",
           "the widget the person moved with Option-arrow keeps the keyboard",
         ),
