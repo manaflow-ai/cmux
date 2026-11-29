@@ -42,6 +42,7 @@ final class RemoteHoverToolbar: NSView {
     private let stopButton = RemoteChromeButton(title: RemoteViewStrings.stop, symbol: "stop.fill")
     /// More: Keep Toolbar Shown (and room for what the bar shows as buttons).
     private let moreButton = RemoteChromeButton(title: "", symbol: "ellipsis.circle")
+    /// The bar's one row.
     private let row: NSStackView
     static let spacing: CGFloat = 8
     /// The gap before Stop when it sits apart: the 8 pt row spacing and 6 pt more (Mac Screen's `Metrics.space3`).
@@ -57,9 +58,11 @@ final class RemoteHoverToolbar: NSView {
     private var quality = RemoteQualityPreset.auto
 
     override init(frame: NSRect) {
+        // Built from stored properties only (no computed one reads self before super.init).
+        let upstream = [dividers[2]] + RemoteUpstreamKind.allCases.compactMap { upstreamButtons[$0] }
         row = RemoteChrome.row(
             [icon, hostLabel, badge, dividers[0], toggle, takeOverButton, dividers[1], displayButton, qualityButton]
-                + upstreamViews + [moreButton, stopButton],
+                + upstream + [moreButton, stopButton],
             spacing: Self.spacing, insets: NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 6))
         super.init(frame: frame)
         row.setCustomSpacing(6, after: icon)
