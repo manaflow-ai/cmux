@@ -126,6 +126,9 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                       let tab = workspace.tabs.first(where: { $0.id == item.tabID }) else {
                     // A chat with no tab in a workspace on the Mac (one the Mac started on its own):
                     // the reply was never sent, so it must not read as sent.
+                    #if DEBUG
+                    if let delay = FeedScreenRig.replyRefusalDelay { return FeedScreenRig.refusedLater(after: delay) }
+                    #endif
                     return .failed("Open this chat in cmux on the Mac to answer it.")
                 }
                 let mac = appStore.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? "Mac"
@@ -448,6 +451,22 @@ enum FeedScreenRig {
     static let scroller = FeedAutoScroller(config: FeedStressRig.shared.config)
     /// The screenshot rig's env filter and caught-up state were applied (once per launch).
     static var shotRigApplied = false
+    /// UI tests: CMUX_MOBILE_FEED_REPLY_REFUSAL_DELAY=<seconds> takes a reply to an event with no chat on a
+    /// Mac and refuses it that much later, as a Mac's refusal arrives after the send (``refusedLater(after:)``).
+    static let replyRefusalDelay = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_REPLY_REFUSAL_DELAY"].flatMap(Double.init)
+
+    /// A reply sent to a chat that refuses it `delay` seconds later: its refusal line comes under the
+    /// reply after the row has closed its field.
+    static func refusedLater(after delay: Double) -> FeedRouting.ReplyOutcome {
+        let summary = AgentSessionSummary(id: "feed-refusal", name: "Refusal", harness: "codex", agentName: "Codex", cwd: "~",
+                                          workspaceTitle: "cmux", macName: "Mac")
+        let chat = AgentChatStore(source: StartingAgentSource(summary: summary))
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            chat.clientError = "The Mac did not take this reply."
+        }
+        return .sent(chat)
+    }
 }
 #endif
 

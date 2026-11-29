@@ -153,6 +153,43 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         assertClosedInPlace(app, list, row.id, rowTop: rowTop, since: traced, "sent")
     }
 
+    /// The same row, its reply sent to a chat that refuses it a moment later (as a Mac's refusal arrives):
+    /// the field closes, then the refusal's line grows the row under its replies. The row keeps its top
+    /// through both, so its text stays where it was read. Kept from the row below, the late line moved
+    /// that text up by the line's height.
+    @MainActor
+    func testRowUnderTheBarKeepsItsTextWhenRefusedLater() {
+        // The refusal comes 4 s after the send: after the field has closed and the row has settled.
+        let (app, list) = launch(env: ["CMUX_MOBILE_FEED_REPLY_REFUSAL_DELAY": "4"])
+        guard let opened = openUnderBar(app, list, "refused") else { return }
+        let (row, rowTop, _, _) = opened
+        list.cells[row.id].textViews.firstMatch.typeText("ok")
+        let send = list.cells[row.id].buttons["Send reply"].firstMatch
+        XCTAssertTrue(send.isHittable, "Send is not on screen\n\(app.debugDescription)")
+        send.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up after the reply closed")
+        settle { [list.cells[row.id].frame] }
+        attach(app, "refused-sent")
+        let sentHeight = list.cells[row.id].frame.height
+        let traced = Set(trace(list))
+        // The refusal's line grows the row. Read from the row's frame and the list's trace: the cell's own
+        // accessibility children were still the open field's after it closed (the app's UI hierarchy).
+        var grown = false
+        for _ in 0..<40 where !grown {
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "a poll apart")], timeout: 0.25)
+            grown = list.cells[row.id].frame.height > sentHeight + 10
+        }
+        XCTAssertTrue(grown, "the refusal's line never grew the row (\(sentHeight) pt)\n\(list.value as? String ?? "")")
+        settle { [list.cells[row.id].frame, list.frame] }
+        attach(app, "refused-later")
+        note("refused-later", ["row": list.cells[row.id].frame, "list": list.frame],
+             extra: "row top \(rowTop) -> \(list.cells[row.id].frame.minY), height \(sentHeight) -> \(list.cells[row.id].frame.height)\n\(list.value as? String ?? "")")
+        let moves = trace(list).filter { !traced.contains($0) && $0.contains(" restore ") }
+        XCTAssertTrue(moves.isEmpty, "the late refusal moved the list, the row's text going up by the line's height: \(moves)")
+        XCTAssertEqual(list.cells[row.id].frame.minY, rowTop, accuracy: 1,
+                       "the late refusal moved the text of a row whose top is under the bar by \(list.cells[row.id].frame.minY - rowTop) pt")
+    }
+
     /// Mid-list, a row low on the screen, its footer where the keyboard will be: the list moves just
     /// far enough for the field to show `gap` above the keyboard. Each new line of the draft keeps it there.
     @MainActor
@@ -227,9 +264,10 @@ final class FeedReplyKeyboardUITests: XCTestCase {
 
     // MARK: Steps
 
-    @MainActor private func launch() -> (XCUIApplication, XCUIElement) {
+    @MainActor private func launch(env: [String: String] = [:]) -> (XCUIApplication, XCUIElement) {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        for (name, value) in env { app.launchEnvironment[name] = value }
         // A fixed Feed with long bodies and no live traffic: only the test moves anything.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "24"
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
