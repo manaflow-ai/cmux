@@ -9,7 +9,8 @@ public import Foundation
 ///
 /// Which read comes next and the tail it makes are Rust's (cmux-cloud-machine `saved_chat.rs`, FFI
 /// `cloud_machine_saved_chat_next`); this only sends each read and hands its answer back.
-public enum CloudSavedChat {
+public struct CloudSavedChat {
+    public init() {}
     /// One POST to the API Worker as the person (path, JSON body): its status and body.
     public typealias Post = @Sendable (_ path: String, _ body: Data) async throws -> (status: Int, body: Data)
 
