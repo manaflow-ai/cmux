@@ -117,6 +117,18 @@ function childRetries(sessions: readonly StartedSession[]): (agent: Subagent) =>
 const liveSession = (session: StartedSession) =>
   session.state === "running" || session.state === "waiting" || sessionRetry(session).kind === "retrying";
 
+/// Whether the composer's hat shows. The hat lists the chat's own subagents, commands and started
+/// chats, so a pane that shows one subagent (its own pane right of the chat, or the chat's pane
+/// opened on it) draws none: the hat is the parent chat's, as its queue and turn controls are.
+export const chatHatShows = (view: {
+  quick: boolean;
+  freshView: boolean;
+  /// The subagent the pane shows, or opens on, in place of the chat.
+  subagent: string | undefined;
+  running: number;
+  finished: number;
+}): boolean => !view.quick && !view.freshView && view.subagent === undefined && view.running + view.finished > 0;
+
 /// The chat's subagents and started chats that ended, for the tray's bounded status cards: the
 /// subagents that ended last first, so the few the tray shows under what runs are the latest. A
 /// nested one stays under its parent, and a parent's place is its subtree's latest end, so a child
@@ -192,7 +204,9 @@ export function endedInFailure(item: TrayItem): boolean {
 /// When an item started, if known.
 export const itemStart = (item: TrayItem): number | undefined =>
   item.kind === "agent"
-    ? item.agent.startedAt
+    ? item.agent.startUnknown
+      ? undefined
+      : item.agent.startedAt
     : item.kind === "command"
       ? item.command.startedAt
       : item.kind === "turn"
