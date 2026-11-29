@@ -23,6 +23,16 @@
 // reported with core.error and rethrown. A refused or 5xx request is retried
 // as is: the same call, with the same token, later.
 //
+// After a rate-limit wait, before trying again, the step asks the pace authority that gh_budget_wait.sh's
+// waiters ask (github_token_pace.py, same line): GET /rate_limit (free) gives the hour's used and reset, and
+// a step ahead of pace (used past 4% of the limit plus an even share of the rest since the hour opened: 200,
+// then 80 a minute, on the 5,000 GITHUB_TOKEN pool) sleeps until the line reaches it, plus 0 to 30 s, at most
+// 600 s and within the same job total. A pool that cannot be read is on pace. One line per pace read:
+//   job-token-pace: gh-budget-wait-js at=EPOCH used=U allowed=A ahead=N waited=S
+// Before this, only the shell waiters asked; a github-script step released at a reset tried again at once,
+// spending at the hour's open with everyone else (2026-11-29: 2,659 calls in the first 5 minutes of the
+// hour from 03:55:26Z, dry at 12.2, ci-token-budget-sampler.yml run 46219794657).
+//
 // install({ github, core, spare }): `spare` is a second client (getOctokit(OTHER_TOKEN)) with its own
 // hourly budget. A rate-limited GET is sent once on it before any wait, and its answer is used when
 // it gets one; when it too is refused (any failure), the wait runs as above. Writes never move to it.
@@ -102,7 +112,39 @@ function ledger(env, maxTotal) {
   };
 }
 
-function install({ github, core, env = process.env, sleep, now, spare, random = Math.random } = {}) {
+const PACE = { burstShare: 0.04, hour: 3600, jitter: 30, maxWait: 600 };
+
+// Calls the hour may have used by `nowSeconds` (github_token_pace.py's allowed()).
+function paceAllowed(pool, nowSeconds) {
+  const opened = pool.reset - PACE.hour;
+  const share = Math.max(0, Math.min(PACE.hour, nowSeconds - opened)) / PACE.hour;
+  return Math.floor(pool.limit * (PACE.burstShare + (1 - PACE.burstShare) * share));
+}
+
+// Seconds until the pace line reaches `used`, never past the reset (github_token_pace.py's seconds_ahead()).
+function paceSecondsAhead(pool, nowSeconds) {
+  const calls = Math.max(0, pool.used - paceAllowed(pool, nowSeconds));
+  if (!calls) return 0;
+  const perMinute = pool.limit * (1 - PACE.burstShare) / 60;
+  return Math.min(calls / perMinute * 60, Math.max(0, pool.reset - nowSeconds));
+}
+
+// The core pool as { limit, used, reset }, or null when it cannot be read. Sent on the client's own inner
+// request (beneath this hook), so a refused read never waits on itself.
+async function readCorePool(request, options) {
+  try {
+    const answer = await request({
+      method: 'GET', url: '/rate_limit', baseUrl: options.baseUrl, headers: options.headers, request: options.request,
+    });
+    const core = answer && answer.data && answer.data.resources && answer.data.resources.core;
+    if (!core || ![core.limit, core.used, core.reset].every(Number.isFinite) || core.limit <= 0) return null;
+    return { limit: core.limit, used: core.used, reset: core.reset };
+  } catch (_error) {
+    return null;
+  }
+}
+
+function install({ github, core, env = process.env, sleep, now, spare, random = Math.random, readPool = readCorePool } = {}) {
   if (!github || !github.hook) throw new Error('gh_budget_wait.cjs: install needs the github-script `github` client');
   const log = core || { notice: console.log, error: console.error };
   const pause = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -114,6 +156,26 @@ function install({ github, core, env = process.env, sleep, now, spare, random = 
   // the hour from 03:55:26Z spent 2,659 calls in 5 minutes and was dry at 12.2 (run 46219794657).
   const spread = intEnv(env, 'GH_BUDGET_WAIT_SPREAD_SECONDS', 300);
   const book = ledger(env, maxTotal);
+
+  // Sleep until the shared hour is on pace, at most PACE.maxWait s and what the job has left to wait.
+  async function waitForPace(request, options) {
+    const bound = Math.min(PACE.maxWait, maxTotal - book.spent());
+    let waited = 0;
+    let pool = bound > 0 ? await readPool(request, options) : null;
+    while (pool) {
+      const due = paceSecondsAhead(pool, clock());
+      if (due <= 0 || waited >= bound) break;
+      const step = Math.min(Math.ceil(due + random() * PACE.jitter), bound - waited);
+      if (!book.reserve(step, `pace: ${pool.used} of ${pool.limit} used, ahead of pace; waiting ${step}s`)) break;
+      await pause(step * 1000);
+      waited += step;
+      pool = await readPool(request, options);
+    }
+    if (!pool) return;
+    const at = clock();
+    const ahead = Math.max(0, pool.used - paceAllowed(pool, at));
+    log.notice(`job-token-pace: gh-budget-wait-js at=${at} used=${pool.used} allowed=${paceAllowed(pool, at)} ahead=${ahead} waited=${waited}`);
+  }
 
   github.hook.wrap('request', async (request, options) => {
     const what = `${options.method} ${options.url}`;
@@ -176,10 +238,11 @@ function install({ github, core, env = process.env, sleep, now, spare, random = 
         }
         log.notice(`GitHub API budget: ${why}`);
         await pause(want * 1000);
+        if (kind === 'rate') await waitForPace(request, options);
       }
     }
   });
   return github;
 }
 
-module.exports = { install, classify, rateLimitWait };
+module.exports = { install, classify, rateLimitWait, paceAllowed, paceSecondsAhead };

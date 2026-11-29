@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { install, classify } = require('../scripts/ci/gh_budget_wait.cjs');
+const { install, classify, paceAllowed, paceSecondsAhead } = require('../scripts/ci/gh_budget_wait.cjs');
 
 function httpError(status, message, headers = {}) {
   const error = new Error(message);
@@ -48,7 +48,7 @@ function fakeSpare(failures) {
   };
 }
 
-function harness(failures, env = {}, spare = undefined, random = () => 0) {
+function harness(failures, env = {}, spare = undefined, random = () => 0, readPool = async () => null) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-budget-wait-js-'));
   const { github, calls } = fakeGithub(failures);
   const slept = [];
@@ -61,6 +61,7 @@ function harness(failures, env = {}, spare = undefined, random = () => 0) {
     now: () => 1_000_000,
     spare,
     random,
+    readPool,
   });
   const waited = () => {
     const file = path.join(tmp, 'gh-budget-wait', 'waited');
@@ -183,6 +184,70 @@ test('a spare that is dry too falls back to the wait, once', async () => {
   assert.deepStrictEqual(h.slept, [605, 605]);
   assert.strictEqual(spare.calls.length, 1);
   h.cleanup();
+});
+
+test('the pace line: 200 at the open, then 80 a minute, the limit at the reset', () => {
+  const reset = 1_000_000 + 3600;
+  assert.strictEqual(paceAllowed({ limit: 5000, used: 0, reset }, 1_000_000), 200);
+  assert.strictEqual(paceAllowed({ limit: 5000, used: 0, reset }, 1_000_000 + 60), 280);
+  assert.strictEqual(paceAllowed({ limit: 5000, used: 0, reset }, reset), 5000);
+  // 2,659 used 5 minutes in (the 03:55:26Z hour): 2,059 ahead, 25.7 minutes at 80 a minute.
+  assert.strictEqual(Math.round(paceSecondsAhead({ limit: 5000, used: 2659, reset }, 1_000_000 + 300)), 1544);
+  assert.strictEqual(paceSecondsAhead({ limit: 5000, used: 600, reset }, 1_000_000 + 300), 0);
+  // Never past the reset.
+  assert.strictEqual(paceSecondsAhead({ limit: 5000, used: 5000, reset }, reset - 10), 10);
+});
+
+test('after a rate-limit wait, a step ahead of pace sleeps to the line before trying again', async () => {
+  const reset = 1_000_000 + 3600; // the hour opened at now
+  const pools = [{ limit: 5000, used: 280, reset }, { limit: 5000, used: 200, reset }];
+  const reads = [];
+  const h = harness([httpError(403, 'API rate limit exceeded for installation ID 1')], {}, undefined, () => 0,
+    async (request, options) => { reads.push(options.url); return pools.shift(); });
+  const result = await h.github.request(req);
+  assert.strictEqual(result.status, 200);
+  // 60 s backoff, then 80 calls ahead = 60 s to the line.
+  assert.deepStrictEqual(h.slept, [60, 60]);
+  assert.strictEqual(h.waited(), 120);
+  assert.strictEqual(reads.length, 2);
+  assert.ok(h.notes.notice.some((m) => m.startsWith('job-token-pace: gh-budget-wait-js ') && m.endsWith('waited=60')));
+  h.cleanup();
+});
+
+test('the pace wait is bounded by 600 s and the job total', async () => {
+  const reset = 1_000_000 + 3600;
+  const dry = async () => ({ limit: 5000, used: 4000, reset });
+  const capped = harness([httpError(403, 'API rate limit exceeded for installation ID 1')], {}, undefined, () => 0, dry);
+  await capped.github.request(req);
+  assert.deepStrictEqual(capped.slept, [60, 600]);
+  capped.cleanup();
+  const short = harness([httpError(403, 'API rate limit exceeded for installation ID 1')],
+    { GH_BUDGET_WAIT_MAX_SECONDS: '100' }, undefined, () => 0, dry);
+  await short.github.request(req);
+  assert.deepStrictEqual(short.slept, [60, 40]);
+  short.cleanup();
+});
+
+test('a server error does not ask the pace', async () => {
+  let reads = 0;
+  const h = harness([httpError(502, 'Bad Gateway')], {}, undefined, () => 0, async () => { reads += 1; return null; });
+  await h.github.request(req);
+  assert.strictEqual(reads, 0);
+  h.cleanup();
+});
+
+test('the default pool read uses the inner request, and an unreadable pool is on pace', async () => {
+  const { github, calls } = fakeGithub([httpError(403, 'API rate limit exceeded for installation ID 1'),
+    httpError(500, 'rate_limit down')]);
+  const slept = [];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-budget-wait-js-'));
+  install({ github, core: { notice() {}, error() {} }, env: { RUNNER_TEMP: tmp },
+    sleep: async (ms) => { slept.push(ms / 1000); }, now: () => 1_000_000, random: () => 0 });
+  const result = await github.request(req);
+  assert.strictEqual(result.status, 200);
+  assert.deepStrictEqual(calls, [`${req.method} ${req.url}`, 'GET /rate_limit', `${req.method} ${req.url}`]);
+  assert.deepStrictEqual(slept, [60]);
+  fs.rmSync(tmp, { recursive: true, force: true });
 });
 
 test('a write never moves to the spare token', async () => {
