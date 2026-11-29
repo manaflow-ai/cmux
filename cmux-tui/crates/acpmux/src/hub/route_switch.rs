@@ -914,8 +914,24 @@ pub(crate) fn route_error(e: &routes::RouteError) -> RpcError {
         other => RpcError::invalid_params(other.message().to_owned()),
     };
     match e.reason() {
-        Some(reason) => base.with_data(json!({"reason": reason})),
+        // A route refusal names its check, as `spawn::claude_route_unavailable` does: a start
+        // whose new machine is deleted next leaves nothing else that says which check fired
+        // (production probe 2026-11-29 10:00Z refused with no gate on an image with #66356).
+        Some(reason) => base.with_data(match route_gate(e) {
+            Some(gate) => json!({"reason": reason, "gate": gate}),
+            None => json!({"reason": reason}),
+        }),
         None => base,
+    }
+}
+
+/// The check behind a `route.*` refusal (a code of lowercase, `.` and `_`, as the start passes on).
+fn route_gate(e: &routes::RouteError) -> Option<&'static str> {
+    match e {
+        routes::RouteError::Unavailable(_) => Some("route.binding.unavailable"),
+        routes::RouteError::NotFound(_) => Some("route.binding.not_found"),
+        routes::RouteError::BadParams(_) => Some("route.binding.invalid"),
+        _ => None,
     }
 }
 

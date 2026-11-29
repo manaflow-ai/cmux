@@ -865,3 +865,76 @@ async fn braids_racer_and_the_own_loop_time_every_pass_the_same() {
         assert_eq!(took[0], took[1], "reconnect race {race:?}");
     }
 }
+
+/// hq#37116 F3: a cancelled SSH bootstrap (the client is shutting down mid-install) says nothing
+/// about the route, so the route stays remembered and goes first on the next launch. A bootstrap
+/// that really fails (ssh exits 255) still forgets it.
+#[tokio::test]
+async fn a_cancelled_ssh_bootstrap_keeps_the_remembered_route() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path().join("client");
+    let endpoint = Url::parse("ssh://cmux@10.0.0.7").unwrap();
+
+    for (case, script, cancelled) in [("cancel", "sleep 30\n", true), ("dead", "exit 255\n", false)]
+    {
+        let ssh_binary = directory.path().join(format!("ssh-{case}"));
+        write_executable(&ssh_binary, format!("#!/bin/sh\n{script}"));
+        let ssh = SshProviderConfig {
+            ssh_binary: ssh_binary.to_string_lossy().into_owned(),
+            ..SshProviderConfig::default()
+        };
+        let mut options = reconnect_test_options(vec![
+            test_route("wss://a.example/v1/link"),
+            test_route("ssh://cmux@10.0.0.7"),
+        ]);
+        options.providers = test_providers(ssh.clone());
+        options.ssh = ssh;
+        options.ssh_bootstrap.forced_command = false;
+        options.ssh_bootstrap.attempt_timeout = Duration::from_secs(30);
+        options.state_dir = state.clone();
+
+        LastGoodRoute::open(Some(&state), Some(DAEMON)).unwrap().connected(&endpoint);
+        let memory = LastGoodRoute::open(Some(&state), Some(DAEMON)).unwrap();
+        assert_eq!(memory.first(&options.routes, false), Some(1), "{case}");
+
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let attempt = RuntimeInitialRouteAttempt {
+            options: &options,
+            shutdown: shutdown_rx,
+            last_good: Some(&memory),
+        };
+        let bootstrap = attempt.bootstrap_ssh(&endpoint, false);
+        tokio::pin!(bootstrap);
+        if cancelled {
+            // The bootstrap is mid-connect (the stand-in ssh hangs) when the client cancels.
+            assert!(
+                tokio::time::timeout(Duration::from_millis(200), &mut bootstrap).await.is_err(),
+                "the hanging bootstrap returned before the cancel"
+            );
+            shutdown_tx.send(true).unwrap();
+        }
+        let Err(error) = tokio::time::timeout(Duration::from_secs(10), bootstrap)
+            .await
+            .expect("the bootstrap did not end")
+        else {
+            panic!("{case}: the bootstrap succeeded");
+        };
+
+        let remembered = if cancelled { Some(1) } else { None };
+        if cancelled {
+            assert!(
+                matches!(
+                    error,
+                    InitialRouteAttemptError::Fatal(ref e) if e.is::<SshBootstrapInterrupted>()
+                ),
+                "a cancel must end selection as a cancel, not a route failure"
+            );
+        }
+        assert_eq!(memory.first(&options.routes, false), remembered, "{case}: in memory");
+        assert_eq!(
+            LastGoodRoute::open(Some(&state), Some(DAEMON)).unwrap().first(&options.routes, false),
+            remembered,
+            "{case}: on disk"
+        );
+    }
+}
