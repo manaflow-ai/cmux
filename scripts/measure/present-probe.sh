@@ -14,6 +14,7 @@ for arg in "$@"; do
   esac
 done
 work=$(mktemp -d "${TMPDIR:-/tmp}/present-probe.XXXXXX")
+trap 'rm -rf "$work"' EXIT
 xcrun swiftc -O -o "$work/present-probe" scripts/measure/screen-stream-eval/present-probe.swift || exit 3
 mkdir -p "$work/VDisplay.app/Contents/MacOS"
 clang -fobjc-arc -framework AppKit -framework CoreVideo -framework CoreGraphics \
@@ -21,7 +22,7 @@ clang -fobjc-arc -framework AppKit -framework CoreVideo -framework CoreGraphics 
 sw_vers | tr '\n' ' '; sysctl -n hw.model; echo
 run_paths() {  # DISPLAY_ID LABEL
   for path in appkit layer metal metal-nosync; do
-    line=$(timeout 120 "$work/present-probe" "$path" "$samples" "$1" 2>"$work/$2-$path.err" | tail -1)
+    line=$(perl -e 'alarm shift; exec @ARGV' 120 "$work/present-probe" "$path" "$samples" "$1" 2>"$work/$2-$path.err" | tail -1)
     echo "PRESENT_PROBE {\"display_label\":\"$2\",${line#\{}"
     [[ -n "$line" ]] || tail -3 "$work/$2-$path.err"
   done
