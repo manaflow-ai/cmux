@@ -7,7 +7,7 @@ ROOT is a tree with Packages/macOS/CmuxNext/{Package.swift,app-ffi-pin.json} and
 the manifest holds the pin loader and names its symbols only in the reader's fixed shapes, 1 with one finding line
 when it does not, 2 when the tree lacks an input.
 
-Why (2026-11-29): #43444 ended the targets list `] + [appFFI, .plugin(...)]`. Nothing on its pull request read that
+Why (2026-11-29; #67195 later taught the reader that shape): #43444 ended the targets list `] + [appFFI, .plugin(...)]`. Nothing on its pull request read that
 line, and every app-ffi-repin.yml run after it failed in check_manifest (run 46236175223): the pin stayed at
 cmux-app-ffi-f39723bd for five hours and new Rust ops never reached the app. The pre-push gate runs this on any push
 that changes the manifest, so the next such edit is refused at the push, not found by the re-pin.

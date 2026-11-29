@@ -6,6 +6,7 @@ after it failed (run 46236175223) until the line was put back.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -17,9 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECK = ROOT / "scripts/cmux-next/check-app-ffi-manifest.py"
 GATE = ROOT / "scripts/cmux-next/prepush-gate.py"
 PKG = "Packages/macOS/CmuxNext"
-CANONICAL_END = "    ] + [appFFI]\n"
-PLUGIN_END = ('    ] + [appFFI, .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), '
-              'path: "Plugins/DeviceGlyphGeneratorPlugin")]\n')
 
 
 class CheckAppFFIManifestTests(unittest.TestCase):
@@ -37,11 +35,13 @@ class CheckAppFFIManifestTests(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_a_plugin_on_the_target_list_end_line_is_a_finding(self):
+    def test_a_checksum_line_off_the_pin_is_a_finding(self):
+        # #67195 made the reader accept the plugin-appended list end; a stale loader checksum stays a finding.
         manifest = self.tree / PKG / "Package.swift"
         text = manifest.read_text(encoding="utf-8")
-        self.assertEqual(text.count(CANONICAL_END), 1)
-        manifest.write_text(text.replace(CANONICAL_END, PLUGIN_END), encoding="utf-8")
+        stale, count = re.subn(r"(?m)^(// app-ffi-pin-checksum: )[0-9a-f]{64}$", r"\g<1>" + "0" * 64, text)
+        self.assertEqual(count, 1)
+        manifest.write_text(stale, encoding="utf-8")
         result = self.run_check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("the app FFI re-pin cannot rewrite this manifest", result.stdout)
