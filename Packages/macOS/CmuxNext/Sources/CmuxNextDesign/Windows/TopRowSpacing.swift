@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// The top row's horizontal rhythm: the traffic lights, the toolbar band (sidebar toggle, Back,
 /// Forward) and the sidebar's +, with one rule set at every density (Lucas 2026-11-10: "make sure

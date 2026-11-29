@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// A click on a button of a full-screen window's top band that AppKit's full-screen titlebar window
 /// took instead (the person, 2026-11-23: "tapping the Chief > button does nothing").

@@ -1,5 +1,6 @@
 public import AppKit
 import ObjectiveC
+import CmuxNextDesignTokens
 
 /// The resize handles' bands of one window, so a scroller knows where a handle has priority over it.
 ///

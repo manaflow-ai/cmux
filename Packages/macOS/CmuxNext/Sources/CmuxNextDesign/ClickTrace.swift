@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextWakeups
+import CmuxNextDesignTokens
 
 /// Where each of the person's clicks went, in every build (`cmux app clicks`, control method `input.clicks`).
 ///

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// A view that reports frames for `debug.top_alignment` (the window top's shared lines, Leo
 /// 2026-11-07: "align the top bit of the sidebar with the tabs/vice versa, and likewise the top of

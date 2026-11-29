@@ -1,3 +1,4 @@
+import CmuxNextDesignTokens
 #if DEBUG || CMUX_BENCH_HOOKS
 /// When the later keys of one frame strip go in (`debug.new_tab {action: "frame_strip"}` with `repeat`).
 ///

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// The cmux window a window action (Zoom, Select Next/Previous Window, Close
 /// All Windows) acts on: the key window, else the frontmost cmux window,

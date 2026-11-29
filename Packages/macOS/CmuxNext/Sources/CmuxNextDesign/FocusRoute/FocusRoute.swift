@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// The one way cmux code moves the keyboard (plans/cmux-next/focus-loss-AUDIT.md, "Focus route").
 ///

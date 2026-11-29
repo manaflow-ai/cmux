@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// Repaints a view when its window becomes or resigns key, so a keyboard-focus
 /// tint or ring shows only in the key window, as AppKit's focus ring did

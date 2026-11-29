@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// The Zoom toggle of a shell window (Window > Zoom, the green button, a titlebar double-click,
 /// Ghostty's `toggle_maximize`, `cmux app zoom-window`) without AppKit's blocking animation.

@@ -1,5 +1,6 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
+import CmuxNextDesignTokens
 
 extension NSEvent {
     /// A pixel scroll at `base`, a point in `window`'s base coordinates, addressed to `window` like the window server

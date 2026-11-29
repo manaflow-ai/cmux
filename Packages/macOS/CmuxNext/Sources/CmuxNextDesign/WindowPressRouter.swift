@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// The app's key state a press reads: `NSApp`'s, or a test's (test windows are never key).
 public struct AppKeyState {

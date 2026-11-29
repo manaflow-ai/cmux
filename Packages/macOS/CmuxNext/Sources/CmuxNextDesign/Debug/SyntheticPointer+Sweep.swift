@@ -1,6 +1,7 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
 import CmuxNextWakeups
+import CmuxNextDesignTokens
 
 extension SyntheticPointer {
     /// One sweep's result (`debug.pointer_sweep`).

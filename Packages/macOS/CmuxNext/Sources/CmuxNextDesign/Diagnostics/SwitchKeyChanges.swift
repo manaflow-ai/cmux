@@ -1,3 +1,4 @@
+import CmuxNextDesignTokens
 /// The key window changes of the cmux windows during a ``SwitchFrameTimer`` recording, counted per switch.
 ///
 /// A Chromium page has its own child window, and it gets the keys only while that window is key. A switch between

@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextCompat
+import CmuxNextDesignTokens
 
 /// The traffic lights on the top row's line (Austin 2026-11-10: "We need to make sure that the traffic
 /// lights are aligned to the densities as well (will need to adjust them as well according to which

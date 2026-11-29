@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// A window's traffic lights in their last windowed place: their left edge, their top's distance from the window's top,
 /// and their size. A window that leaves full screen puts them back there at once, and it may come back at another
