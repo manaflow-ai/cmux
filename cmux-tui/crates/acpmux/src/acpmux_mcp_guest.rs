@@ -276,7 +276,9 @@ pub(super) fn late_outcome(out: &std::io::Result<std::process::Output>) -> Value
             let text = String::from_utf8_lossy(&out.stdout);
             let record = serde_json::from_str::<Value>(text.trim()).unwrap_or(Value::Null);
             match record.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                Some(id) => json!({"state": "started", "at": at, "sessionId": id, "record": record}),
+                Some(id) => {
+                    json!({"state": "started", "at": at, "sessionId": id, "record": record})
+                }
                 None => json!({"state": "failed", "at": at, "record": record,
                     "why": "the start ended with no session id"}),
             }
