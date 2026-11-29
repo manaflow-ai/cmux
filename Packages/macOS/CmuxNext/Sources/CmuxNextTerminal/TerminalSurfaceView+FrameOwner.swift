@@ -31,10 +31,6 @@ struct TerminalFrameOwnership {
     /// The presenter's refresh in which this view's last grid went to the PTY owner (``TerminalGridReporter``): a grid
     /// the coalescer held to a later refresh than its request's starts the hold's bound there (RESIZE P0 23).
     var gridSentEpoch: UInt64?
-    /// The presenter's refresh in which its pane's spring or a key press's snap gave it the size drawn ahead
-    /// (``TerminalSurfaceView/drawAhead(_:)``): a held snap's bound starts one refresh later when the size's grid went in
-    /// a later refresh than this (``TerminalSurfaceView/aheadAwaitsProgram(refreshesWaited:)``, RESIZE P0 24).
-    var aheadAskedEpoch: UInt64?
 }
 
 /// FRAME OWNER REFACTOR S4, cmux-ad m18, m19 (no switch) and m26 (draw ahead): a terminal's bounds change only in the
@@ -126,49 +122,12 @@ extension TerminalSurfaceView {
     /// frame (T-KEYS 3): nothing redraws it, so a hold there is only lag. Each request has its own bound: a program that
     /// missed one is held again at the next size (no latch, design item 2).
     ///
-    /// A key press's held snap (Reduce Motion) already waited for the redraw, within the same bound
-    /// (``aheadAwaitsProgram(refreshesWaited:)``): its placement holds nothing more, so the snap's commit shows the
-    /// surface at the pane's new size (RESIZE P0 21: a second hold kept the old width in the new pane for 3 refreshes).
+    /// A key press's snap (Reduce Motion, pane animations off) holds the same way at its placement: the snap shows at the
+    /// next frame tick and waits for no program (the user's rule, 2026-11-28, superseding RESIZE P0 20 and 21), so a
+    /// program that has not redrawn by then trails its pane with its last picture at the old size, top-left.
     var programHoldTicks: UInt64 {
-        guard followsKeyResize || isFollowingResizeGesture, lane?.showsAlternateScreen == true,
-              (superview as? TerminalHostView)?.showsKeySnap != true else { return 0 }
+        guard followsKeyResize || isFollowingResizeGesture, lane?.showsAlternateScreen == true else { return 0 }
         return TerminalFramePresenter.resizeHoldTicks
-    }
-
-    /// Whether a key press's snap waits on for this view (RESIZE P0 20): a size drawn ahead whose grid went to a
-    /// full-screen program (``programHoldTicks``) has no frame of the program's redraw at it yet (`READY` is the size only;
-    /// `PENDING` and `HELD` no frame), and the snap waited fewer than the hold's refreshes (`refreshesWaited`, the tick
-    /// asking included): the presenter would keep this view at its old size and picture in the snap's new pane until then.
-    ///
-    /// It also waits while the size drawn ahead has not gone to Ghostty yet (`pendingAhead`, RESIZE P0 21), whatever the
-    /// screen: it goes in the presenter's pass, and a real key and the display tick can run in one wake of the main run
-    /// loop, with no pass between them. Shown then, the snap's placement asked for the size only at the tick, and the
-    /// pane showed its new size with the terminal at its old one (films px-keys-held-2-s1r-claude RM, HID shrink presses).
-    ///
-    /// The bound counts from the refresh the program got the grid in, as the presenter's hold does (RESIZE P0 23 and 24):
-    /// the snap waits while the size's grid still waits in the coalescer's window (a grid went earlier in the press's
-    /// refresh, so it goes at the next one), and a grid that went a refresh after the press adds that refresh to the bound.
-    /// Counted from the press, that program had 2 of the bound's 3 refreshes. At most one refresh more: the coalescer's
-    /// window ends at the next refresh, so a snap waits at most ``TerminalFramePresenter/resizeHoldTicks`` + 1 ticks.
-    func aheadAwaitsProgram(refreshesWaited: Int) -> Bool {
-        let bound = TerminalFramePresenter.resizeHoldTicks
-        guard refreshesWaited >= 0, UInt64(refreshesWaited) < bound + 1 else { return false }
-        if frameOwnership.pendingAhead != nil { return true }
-        guard frameOwnership.ahead != nil, programHoldTicks > 0 else { return false }
-        if gridReports.isWaiting { return true }
-        guard UInt64(refreshesWaited) < bound + aheadGridLateRefreshes else { return false }
-        switch hostFrame(present: false) {
-        case GHOSTTY_HOST_FRAME_READY, GHOSTTY_HOST_FRAME_PENDING, GHOSTTY_HOST_FRAME_HELD: return true
-        default: return false
-        }
-    }
-
-    /// Refreshes the size drawn ahead's grid went after the refresh that asked for the size (0 or 1): the coalescer held
-    /// it to the next refresh, or the size went to Ghostty only in a later refresh's pass (a key and the display tick in
-    /// one wake of the main run loop). Both stamps are the window presenter's refreshes.
-    private var aheadGridLateRefreshes: UInt64 {
-        guard let asked = frameOwnership.aheadAskedEpoch, let sent = frameOwnership.gridSentEpoch, sent > asked else { return 0 }
-        return min(sent &- asked, 1)
     }
 
     /// Its pane's spring gives this view `size` at the next refresh (``TerminalHostView`` `drawAhead(nextHostSize:)`): the
@@ -177,7 +136,6 @@ extension TerminalSurfaceView {
         guard frameOwnership.embedderPresents, isShown, let presenter = framePresenter, size.width >= 1, size.height >= 1,
               size != (frameOwnership.wanted?.size ?? bounds.size) else { return }
         frameOwnership.pendingAhead = size
-        frameOwnership.aheadAskedEpoch = presenter.currentEpoch
         presenter.drawAhead(self)
     }
 
@@ -263,7 +221,6 @@ extension TerminalSurfaceView {
         frameOwnership.pendingAhead = nil
         // Epochs are the old window's presenter's: the next hold counts from a send in the new window.
         frameOwnership.gridSentEpoch = nil
-        frameOwnership.aheadAskedEpoch = nil
         guard frameOwnership.inFlight != nil, let wanted = frameOwnership.wanted else { return }
         frameOwnership.inFlight = nil
         if frame != wanted { frame = wanted }
