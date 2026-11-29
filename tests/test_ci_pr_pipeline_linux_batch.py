@@ -48,6 +48,11 @@ class PrPipelineLinuxBatch(unittest.TestCase):
                 w["run"] = re.sub(r"# The router's nightly gate.*?\nfi\n", "", w["run"], flags=re.S)
                 # A batch leg's own bound: its alone budget and a margin, not the job's ceiling.
                 w["timeout-minutes"] = 140
+                # The batch alone budgets its alone steps (from the step's start) and rotates who goes first.
+                w["env"]["CI_ALONE_BUDGET_MINUTES"] = "${{ vars.CI_PR_PIPELINE_LINUX_BATCH_ALONE_MINUTES || '120' }}"
+                w["env"]["CI_ALONE_TURN"] = "${{ github.run_number }}"
+                w["run"] = ('[ "${CI_ALONE_BUDGET_MINUTES:-0}" -gt 0 ] && export CI_ALONE_DEADLINE=$(( $(date +%s)'
+                            ' + CI_ALONE_BUDGET_MINUTES * 60 ))\n') + w["run"]
             if w.get("name") == "Upload the fixit-compile patch":
                 # Six legs upload under six names (an artifact name is one per run).
                 w["with"]["name"] = "fixit-compile-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}"
