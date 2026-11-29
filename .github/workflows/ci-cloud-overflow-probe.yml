@@ -102,7 +102,8 @@ jobs:
     # every 20-25 minutes instead of every pass (cmuxterm-hq#6671). It needs no macOS
     # (Python and gh only).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }} # ephemeral-required: holds the App key that writes runner variables; never a probed size
-    timeout-minutes: 40
+    # 40 minutes of passes plus the stuck-probe cancel's wait for a spent workflow-token hour (up to 60).
+    timeout-minutes: 100
     permissions:
       actions: write
       contents: read
@@ -161,7 +162,7 @@ jobs:
       # Reads only (this run's probe jobs, and the queued and in-progress listings when a probe stalls):
       # cmux-bot's installation has its own pool, so the watch's polling stops spending the repository
       # GITHUB_TOKEN's 1,000/h that every workflow shares (the NEXT nightly's notarization step ran
-      # out of it on 2026-11-04). Read-only: force-cancel and re-run stay on the workflow token
+      # out of it on 2026-11-04). Read-only: re-run stays on the workflow token, force-cancel tries it first
       # (GH_FALLBACK_TOKEN), as do refused reads; variable writes stay on the switch token.
       - name: Mint the cmux-bot read token
         id: cmux-bot-token
@@ -430,8 +431,19 @@ jobs:
       # switch did not observe every probe start (one may still be queued),
       # cancel this run even when the switch failed before it could write its
       # output; otherwise a queued probe can hold the concurrency group forever.
+      # The workflow token's hour is shared by every workflow and can be spent (run 46225681488,
+      # 2026-11-29 04:39Z: 0 of 5000, reset 965 s away, past the job's 900 s wait, so this step
+      # failed main). Try it at once, then the route App's own installation pool, then wait out
+      # the workflow token's reset (at most an hour; the job's timeout bounds it).
       - name: End this run's stuck probe
         if: always() && steps.switch.outputs.all_started != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api -X POST "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/force-cancel"
+          SWITCH_TOKEN: ${{ steps.switch-token.outputs.token }}
+          CANCEL_PATH: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/force-cancel
+        run: |
+          GH_BUDGET_WAIT_ATTEMPTS=1 gh api -X POST "$CANCEL_PATH" && exit 0
+          if [ -n "$SWITCH_TOKEN" ]; then
+            GH_TOKEN="$SWITCH_TOKEN" GH_BUDGET_WAIT_ATTEMPTS=1 gh api -X POST "$CANCEL_PATH" && exit 0
+          fi
+          GH_BUDGET_WAIT_MAX_SECONDS=3600 gh api -X POST "$CANCEL_PATH"
