@@ -4309,6 +4309,7 @@ about = "the third-party notices generate from this tree's Rust crates and Swift
 needs = ["rust"]
 nightly = [
   "nightly.yml:nightly-next-one:Generate third-party notices (cmux-next)",
+  "nightly.yml:nightly-next-prebuild:Generate third-party notices (cmux-next)",
   "nightly.yml:build-nightly-app:Generate third-party notices (cmux-next)",
 ]
 inputs = [

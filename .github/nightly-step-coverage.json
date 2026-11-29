@@ -590,7 +590,6 @@
       },
       "nightly-next-prebuild": {
         "Clear stale git locks (self-hosted reused workspace)": {"plumbing": true},
-        "Checkout publication tooling at the workflow commit": {"plumbing": true},
         "Checkout build ref (compile guest)": {"plumbing": true},
         "Skip when nightly-next-one compiles this run itself": {"plumbing": true},
         "Point the signing steps at the build products": {"plumbing": true},
@@ -602,9 +601,7 @@
         "Find an earlier helper with the same inputs": {"nightly_only": "reads earlier nightly runs' helper artifacts and job logs through the Actions API; the matching, provenance and Mach-O checks run on fixtures in tests/test_nightly_ghostty_helper_reuse.py"},
         "Install Zig": {"plumbing": true},
         "Read whether the kept Zig package cache is complete": {"plumbing": true, "note": "zig-cache-kept.sh check: skips the restore over the Mac's kept ~/.cache/zig once a source archive of this key completed; tests/test_nightly_next_one_job.py"},
-        "Cache Zig packages": {"plumbing": true},
         "Key the Ghostty CLI helper cache": {"plumbing": true, "note": "hashes the helper cache manifest inputs into the actions/cache key; no product check. tests/test_nightly_ghostty_helper_cache.py holds the key to the script's manifest"},
-        "Cache the Ghostty CLI helper": {"plumbing": true},
         "Build Ghostty CLI helper": {"nightly_only": "zig builds the Ghostty CLI helper for macOS (universal or arm64) and checks it with lipo on a Mac; ci-macos.yml swift-package-tests builds it only for pull requests into main (ci.yml's static-preflight skips feat-cmux-next)"},
         "Build the cmux-next source archive": {"nightly_only": "zig fetches every Ghostty and ghostty-next package on the macOS helper runner (network, minutes); a new package without a pinned license shows only here. The collector and verifier run on fixtures in cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures; cmux-next-source-archive.yml runs it for real on ghosttykit-pin/** pushes"},
         "Mark the kept Zig package cache complete": {"plumbing": true, "note": "zig-cache-kept.sh mark after the source archive fetched every package of the key; tests/test_nightly_next_one_job.py"},
@@ -624,9 +621,7 @@
         "Build the OptChat Chief (cmux-next)": {"nightly_only": "cargo build of optchat-chief for the macOS arm64 and x86_64 targets needs the macOS SDK; PR builds skip it (bundle-optchat-chief.sh exits 0 without a binary)"},
         "Build the cmux-next iPhone host (cmux-mobile-host)": {"nightly_only": "cargo build of cmux-mobile-host and the Screen Sharing helper (cmux-rd-host) for macOS arm64 and x86_64 needs the macOS SDK and is never built in PR CI"},
         "Restore pinned Bun 1.4.4 from the CI cache bucket": {"plumbing": true, "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check (#58009)"},
-        "Set up Bun (cmux-next web bundles)": {"plumbing": true},
         "Restore pinned Node 24.22.1 from the CI cache bucket": {"plumbing": true, "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check (#58009)"},
-        "Setup Node (cmux-next web bundles)": {"plumbing": true},
         "Check node is on PATH (cmux-next web bundles)": {"pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow", "note": "tests/test_ensure_setup_node.py runs scripts/ci/ensure-setup-node.sh against a fake tool cache and dist"},
         "Source key of the web bundles (cmux-next)": {"plumbing": true},
         "Restore the published web bundles (cmux-next)": {"plumbing": true, "note": "Restores the same keyed bundle as cmux-next.yml; build-web-bundles.sh --from checks it before use"},
@@ -645,8 +640,7 @@
         "Resolve immutable SSH daemon metadata": {"nightly_only": "reads the compiled Release app version and checks the current nightly feed build floors"},
         "Strip unsigned nightly app before transfer": {"pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"},
         "Bundle the cmux-tui client": {"pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"},
-        "Pack the prebuilt app": {"plumbing": true},
-        "Upload the prebuilt app": {"plumbing": true}
+        "Pack the prebuilt app": {"plumbing": true}
       },
       "nightly-next-hedge-verdict": {
         "Write one row per signer and flag a split verdict": {"nightly_only": "compares nightly-next-one's and the hedge compile's results on the two signer Macs; pull requests run neither (scripts/ci/nightly_next_hedge_verdict.py, docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-hedge.md)"}
