@@ -17345,3 +17345,4 @@ CmuxNextAgentPane	extension	AgentPaneHostError	0	PLATFORM	0	0	Packages/macOS/Cmu
 CmuxNextAgentPane	extension	AcpmuxFailureCause	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHostError+Transient.swift	Thin FFI call: the cause name the handshake_reply op reads (Rust Cause)
 CmuxNextSidebar	enum	RustSidebarModel	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarModel.swift	hand-written FFI wire types and calls for the sidebar_model op (Rust decides)
 CmuxNextControl	enum	AppHangsControl	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextControl/Diagnostics/AppHangsControl.swift	app.hangs control reply over the Swift main-thread watchdog (Mach thread CPU, stack symbolication)
+CmuxNextSidebar	enum	RustSidebarRules	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarRules.swift	wire structs of the Rust sidebar_rules op (cmux-layout-reducer sidebar_rules.rs) and its FFI call
