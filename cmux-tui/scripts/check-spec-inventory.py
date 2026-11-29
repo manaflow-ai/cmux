@@ -652,13 +652,31 @@ def serialized_literal_event_names(source: str) -> set[str]:
 
 
 # machine_state_push.rs left server/ in #64801 (RFD 0174 step 3b); its apps-cloud-machine
-# event still goes to the app on its control connection.
+# event still goes to the app on its control connection. activity_stream.rs left
+# server/activity.rs in #67161 (step 3f) with the activity-changed worker.
 CONTROL_EVENT_MODULES = (
     "server/url_open.rs",
     "server/clipboard_read.rs",
     "server/activity.rs",
     "machine_state_push.rs",
+    "activity_stream.rs",
 )
+
+
+def modules_that_build_events(names: set[str]) -> dict[str, list[str]]:
+    """The cmux-tui-core production files whose json! builds each of `names` (relative to
+    cmux-tui/), for the stale-event error: a module that left server/ says where it went."""
+    found: dict[str, list[str]] = {}
+    root = TUI / "crates/cmux-tui-core/src"
+    for path in sorted(root.rglob("*.rs")) if root.is_dir() else []:
+        relative = path.relative_to(root)
+        if path.name.endswith("_tests.rs") or "tests" in relative.parts[:-1]:
+            continue
+        source = strip_rust_comments(strip_rust_test_modules(path.read_text()))
+        tokens = rust_tokens(source)
+        for name in sorted(json_macro_event_names(tokens, rust_string_constants(tokens)) & names):
+            found.setdefault(name, []).append(str(path.relative_to(TUI)))
+    return found
 
 
 # server/ modules (and their child directories) whose events are not in the
@@ -851,9 +869,14 @@ def event_streams() -> dict[str, set[str]]:
         fail("raw SDK catalog events must be an object")
     stale_sdk_events = sorted(set(sdk_events) - runtime_events)
     if stale_sdk_events:
+        moved = modules_that_build_events(set(stale_sdk_events))
         fail(
             "raw SDK event metadata references events absent from Rust: "
             + ", ".join(stale_sdk_events)
+            + "".join(
+                f"; {name} is built in {', '.join(paths)}: add the module to CONTROL_EVENT_MODULES"
+                for name, paths in sorted(moved.items())
+            )
         )
 
     streams_by_event: dict[str, set[str]] = {}
