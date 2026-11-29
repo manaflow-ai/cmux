@@ -192,7 +192,7 @@ fn stream_cursor_shapes_are_whole() {
     let text = json!({"t": "cursor", "cursor": shape}).to_string();
     let read = call("screen_stream_host_read", json!({"text": text}));
     assert_eq!(read["message"]["cursor"]["png"], "AA==");
-    let mut missing = shape.clone();
+    let mut missing = shape;
     missing.as_object_mut().unwrap().remove("png");
     let text = json!({"t": "cursor", "cursor": missing}).to_string();
     assert_eq!(call("screen_stream_host_read", json!({"text": text}))["message"], Value::Null);
