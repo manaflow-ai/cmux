@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`cmux ios verify` runs a test shard on an ios-live slot first (no fleet queue) and falls back to the fleet.
 
-Leo, 2026-11-29: "IMPROVE OUR FUCKING IOS DEV LOOP". The fleet `simulator` queue held `test` steps 215 min p50 while
+Leo, 2026-11-29, asked for a much faster iOS dev loop ("IMPROVE ALL OF THEM"). The fleet `simulator` queue held `test` steps 215 min p50 while
 ios-live slots on the same Macs sat free. A slot result is the step's verdict; no free slot, or a slot that gave no
 result line, sends the shard to the fleet as before; pinned runs and pair-e2e never take a slot.
 """

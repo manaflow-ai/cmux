@@ -283,7 +283,7 @@ def placements_for(step: dict, workers: list[str], strict: bool, leased: set[str
     return [w for w in order if short(w) not in leased] + [None]
 
 
-# Slot route (Leo, 2026-11-29: "IMPROVE OUR FUCKING IOS DEV LOOP"). The fleet `simulator` queue waited 215 min p50
+# Slot route (Leo, 2026-11-29, on the iOS dev loop: "IMPROVE ALL OF THEM"). The fleet `simulator` queue waited 215 min p50
 # for a `test` step over the day to 02:09Z 11-29 (319 steps, 14 min p50 run), while the ios-live slots on the same
 # Macs sat free: a slot lease is the admission, with no fleet queue. `--via slot` (or auto, the default) runs each
 # `test` shard as `ios-live test` on a slot of its own, warm, and falls back to the fleet when no slot is free or

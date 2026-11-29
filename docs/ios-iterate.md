@@ -1,6 +1,6 @@
 # How to iterate on iOS (cmux NEXT iPhone app)
 
-Leo, 2026-11-29: "THESE FLOWS ARE JUST SO FUCKING STUPID. IMPROVE OUR FUCKING IOS DEV LOOP".
+Leo, 2026-11-29, asked for a much faster iOS dev loop: "IMPROVE ALL OF THEM".
 
 The slow part of an iOS change was never the compile. It was the fleet queue: over the day to 2026-11-29 02:09Z a
 `cmux-next-ios-sim.sh test` step waited 215 min p50 (363 min p95) to start and then ran 14 min (319 steps). An
