@@ -407,7 +407,7 @@ export type WakeEchoDeps = {
   wake: (recordAttempt?: (attempt: StartAttempt) => void) => Promise<void | string[]>;
   status: (timeoutMs?: number) => Promise<string>;
   holdMs: number;
-  /** Diagnostic: close cmux-tui's outbound 443 links and reject reconnects while the machine sleeps (probe.py quiet). */
+  /** Diagnostic: close outbound 443 links and reject new ones but the API host's while the machine sleeps (probe.py quiet). */
   quiet?: boolean;
   deadlineAt?: number;
   failStreak?: number;
@@ -568,7 +568,7 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
       if (d.quiet) {
         const q = await d.exec(`sudo -n python3 ${WAKE_DIR}/probe.py quiet ${d.netHost} 2>&1`, 30_000).catch((e) => ({ stdout: String(e), stderr: "" }));
         const peers = /@@quiet (\[.*\])/.exec(q.stdout)?.[1];
-        c.warnings.push(peers ? `quiet: cmux-tui 443 peers closed ${peers}` : `quiet failed: ${short(q.stdout)}`);
+        c.warnings.push(peers ? `quiet: new 443 rejected but the API host; closed ${peers}` : `quiet failed: ${short(q.stdout)}`);
       }
       const armedAtRaw = Number(/@@armed_at (\d+)/.exec(arm.stdout)?.[1]);
       const armedAt = Number.isFinite(armedAtRaw) && armedAtRaw > 0 ? armedAtRaw : null;
