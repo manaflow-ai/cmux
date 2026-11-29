@@ -1650,6 +1650,21 @@ def _check_matcher(job_id: str, job: dict, where: str) -> dict:
         values = None
         if isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], list):
             values = matrix[key]
+        elif (isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], str)
+              and matrix[key].strip().startswith("${{ fromJSON(")):
+            # A key picked from fixed lists ('Web tests (${{ matrix.shard }})': one probed shard or all four, #66350):
+            # every value of every quoted JSON list in the expression, so each name it can render stays exact.
+            values = []
+            for literal in re.findall(r"'(\[[^']*\])'", matrix[key]):
+                try:
+                    listed = json.loads(literal)
+                except ValueError:
+                    values = None
+                    break
+                if not isinstance(listed, list):
+                    values = None
+                    break
+                values += [value for value in listed if value not in values]
         elif (isinstance(matrix, dict) and set(matrix) == {"include"} and isinstance(matrix["include"], list)
               and all(isinstance(row, dict) and key in row for row in matrix["include"])):
             values = [row[key] for row in matrix["include"]]
@@ -6777,6 +6792,8 @@ PACKAGE_JOBS = {
                   "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift",
                   # the kit's Swift tests read the shared specs from the repository root at run time
                   "cmux-tui/spec/full-access-modes.json", "schemas/deeplinks/agent-link.json",
+                  # CmuxDeviceHub's glyph generator plugin reads the web's device glyph kinds at build time
+                  "webviews/src/ui/deviceGlyphKinds.json",
                   # the crates cmux-next-ios/rust reaches since (cargo_crates at feat-cmux-next, 2026-11-26)
                   "cmux-tui/crates/cmux-auto-session/", "cmux-tui/crates/cmux-braid-carrier/",
                   "cmux-tui/crates/cmux-braid-class/", "cmux-tui/crates/cmux-braid-path/",

@@ -111,6 +111,8 @@ SWIFT_TEST = (
     # Read by the bundle-server-helper and signing script tests.
     "cmux-tui/crates/cmux-server-core/tests/fixtures/app-service-agent.plist", "cmux-helper.entitlements",
     "scripts/sign-cmux-bundle-helpers.sh",
+    # The layout reducer's cargo test sources it for the host's warm target dir (#66891).
+    "scripts/ci/fleet-rust-cache.sh",
 ) + route.SWIFT_JOB_INPUTS + route.BUNDLE_INPUTS
 # generated-files-linux.sh: the generated-files steps' bodies, moved out of the workflow. toolchain-r2.sh
 # restores the bun and node both jobs build the web bundles with.
