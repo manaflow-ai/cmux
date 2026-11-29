@@ -384,6 +384,18 @@ jobs:
 
       # Python lane tests include raster acceptance checks. Reuse the Pillow pin from
       # cmux-next checks, and install only dependencies needed by this command.
+      # The venv helper comes from this workflow's own commit: the source snapshot may predate it.
+      - name: Check out the venv helper
+        if: runner.os == 'Linux' && (contains(inputs.command, 'pytest') || contains(inputs.command, 'run_python_test_lane.py') || contains(inputs.command, 'new_tab_split_acceptance.py'))
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .fast-checks-venv-tool
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/venv-with-packages.sh
+          sparse-checkout-cone-mode: false
+
       - name: Provide Python test dependencies
         if: runner.os == 'Linux' && (contains(inputs.command, 'pytest') || contains(inputs.command, 'run_python_test_lane.py') || contains(inputs.command, 'new_tab_split_acceptance.py'))
         timeout-minutes: 3
@@ -400,8 +412,7 @@ jobs:
           fi
           if (( ${#packages[@]} )); then
             venv="$RUNNER_TEMP/python-checks-venv"
-            python3 -m venv --system-site-packages "$venv"
-            "$venv/bin/python" -m pip install --disable-pip-version-check -q ${packages[@]+"${packages[@]}"}
+            bash "$GITHUB_WORKSPACE/.fast-checks-venv-tool/scripts/ci/venv-with-packages.sh" "$venv" "${packages[@]}"
             echo "$venv/bin" >> "$GITHUB_PATH"
             export PATH="$venv/bin:$PATH"
           fi

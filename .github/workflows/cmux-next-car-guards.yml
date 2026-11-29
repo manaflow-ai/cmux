@@ -216,8 +216,7 @@ jobs:
       - name: Prepare the focused python tests' modules
         run: |
           set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/car-guard-venv"
-          "$RUNNER_TEMP/car-guard-venv/bin/python" -m pip install --disable-pip-version-check --no-input \
+          bash "$CAR_GUARD_TOOLS/scripts/ci/venv-with-packages.sh" "$RUNNER_TEMP/car-guard-venv" \
             PyYAML==6.0.3 bashlex==0.18
           echo "$RUNNER_TEMP/car-guard-venv/bin" >> "$GITHUB_PATH"
 
