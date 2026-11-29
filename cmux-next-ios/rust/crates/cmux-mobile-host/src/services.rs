@@ -191,7 +191,7 @@ pub async fn serve_with_upload_timeout(
         "appearance-wallpaper" => crate::appearance::serve_wallpaper(&sender, &args).await,
         "browser" => crate::browser::serve(&config.browser, &*config, &peer, &args, &sender, receiver).await,
         "surface" => crate::surface::serve(&config.surface, &*config, &peer, &args, &sender, receiver).await,
-        "localhost" => crate::localhost::serve(&args, &sender, receiver).await,
+        "localhost" => crate::localhost::serve(&config.daemon_socket(), &args, &sender, receiver).await,
         "try-pr" => crate::try_pr::serve(&sender, &args).await,
         "site-data" => {
             let (socket, query) = (config.daemon_socket(), crate::site_data::tabs_query());
@@ -291,6 +291,8 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// The `version` service's `capabilities` (PROTOCOL.md "Services").
 /// `localhost-forward-v1`: the `localhost` service (a phone's native browser tab
 /// reaches a port on this Mac's loopback).
+/// `localhost-machine-v1`: `localhost` also takes `machine`, a Cloud machine whose port the tab
+/// reaches through this Mac's forward of it (`localhost.rs`).
 /// `needs-you-v1`: the `needs-you` service (the Mac app's own open Feed requests, `needs_you.rs`).
 /// `appearance-v1`: the `appearance` and `appearance-wallpaper` services (the Mac's theme and
 /// wallpaper, `appearance.rs`).
@@ -307,10 +309,11 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// `bundle-v1`: the `bundle` service (attachment `put` and file `get` as sealed
 /// content-defined chunks, `bundle.rs`).
 /// The names are declared once in `cmux_mobile_link::names`.
-pub const CAPABILITIES: [&str; 15] = [
+pub const CAPABILITIES: [&str; 16] = [
     names::REMOVAL,
     names::FILE_PREVIEW,
     names::LOCALHOST_FORWARD,
+    names::LOCALHOST_MACHINE,
     names::CLOUD_DIRECTORY,
     names::CLOUD_ACPMUX,
     names::NEEDS_YOU,
@@ -2285,6 +2288,16 @@ fn owned_check(cache: &crate::workspace_cache::WorkspaceCache, line: &[u8], verd
 
 /// One request on a fresh connection to the daemon socket, its reply (`id` matched).
 pub(crate) async fn daemon_query(path: &Path, request: &[u8], id: &str) -> Result<Value, Refusal> {
+    daemon_query_within(path, request, id, std::time::Duration::from_secs(5)).await
+}
+
+/// [`daemon_query`] with its own bound, for a request that may wait on a link (a Cloud forward).
+pub(crate) async fn daemon_query_within(
+    path: &Path,
+    request: &[u8],
+    id: &str,
+    within: std::time::Duration,
+) -> Result<Value, Refusal> {
     let unavailable = |e: &dyn std::fmt::Display| Refusal::new("unavailable", format!("cmux-tui: {e}"));
     let read = async {
         let socket = UnixStream::connect(&path).await.map_err(|e| unavailable(&e))?;
@@ -2302,9 +2315,7 @@ pub(crate) async fn daemon_query(path: &Path, request: &[u8], id: &str) -> Resul
             }
         }
     };
-    tokio::time::timeout(std::time::Duration::from_secs(5), read)
-        .await
-        .map_err(|_| unavailable(&"timed out"))?
+    tokio::time::timeout(within, read).await.map_err(|_| unavailable(&"timed out"))?
 }
 
 /// The folder a phone's new terminal in `pane` opens in, chosen by the Mac (a phone
@@ -3493,6 +3504,7 @@ mod tests {
                 "removal-v1",
                 "file-preview-v1",
                 "localhost-forward-v1",
+                "localhost-machine-v1",
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",
@@ -3517,6 +3529,7 @@ mod tests {
                 "removal-v1",
                 "file-preview-v1",
                 "localhost-forward-v1",
+                "localhost-machine-v1",
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",
