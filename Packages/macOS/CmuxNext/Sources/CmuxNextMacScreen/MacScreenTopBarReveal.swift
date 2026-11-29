@@ -75,6 +75,8 @@ final class MacScreenTopBarHandle: MacScreenThemedView {
 
     override func colorsChanged() {
         handle.tint = colors.secondary
+        handle.fill = colors.popup.withAlphaComponent(0.92)
+        handle.edge = colors.separator
         super.colorsChanged()
     }
 }

@@ -100,17 +100,23 @@ public final class RemoteTopBarHandle: NSView {
         view.setAccessibilityElement(false)
         return view
     }()
-    private let surface = Glass.makeOverlayPanel(cornerRadius: RemoteTopBarHandle.size.height / 2, interactive: false,
-                                                 tone: .neutralGlass(.transient))
+    /// The capsule's fill and edge (the viewer's raised fill and separator). Drawn on the handle's own layer: a glass
+    /// backdrop here blanked the whole pane in window captures (the viewer gallery's faded states, 2026-11-29).
+    public var fill: NSColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92) {
+        didSet { paintCapsule() }
+    }
+    public var edge: NSColor = .separatorColor {
+        didSet { paintCapsule() }
+    }
     private var tracking: NSTrackingArea?
 
     public init(accessibilityIdentifier: String = "remote.toolbarHandle") {
         super.init(frame: CGRect(origin: .zero, size: Self.size))
         wantsLayer = true
-        surface.translatesAutoresizingMaskIntoConstraints = true
-        surface.autoresizingMask = [.width, .height]
-        surface.frame = bounds
-        addSubview(surface)
+        layer?.cornerRadius = Self.size.height / 2
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        paintCapsule()
         glyph.contentTintColor = tint
         addSubview(glyph)
         let title = RemoteViewStrings.showToolbar
@@ -128,10 +134,21 @@ public final class RemoteTopBarHandle: NSView {
 
     public override func layout() {
         super.layout()
-        surface.frame = bounds
         let size = glyph.intrinsicContentSize
         glyph.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
                              width: size.width, height: size.height).integral
+    }
+
+    private func paintCapsule() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = fill.cgColor
+            layer?.borderColor = edge.cgColor
+        }
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paintCapsule()
     }
 
     public override func updateTrackingAreas() {
