@@ -21,11 +21,13 @@ struct TurnStateBurstSidebarCostTests {
 
     struct Cost: CustomStringConvertible {
         var machines = 0, passes = 0, passMilliseconds = 0.0, burstMilliseconds = 0.0, sidebarWakes = 0, controlWakes = 0
-        var bySite: [String: Int] = [:]
+        /// The rows pass's main-thread ms per second of the burst.
+        var passMillisecondsPerSecond: Double { burstMilliseconds > 0 ? passMilliseconds * 1000 / burstMilliseconds : 0 }
+        var bySite: [String: Int] = [:], laneSites: [String: Int] = [:], turnSites: [String: Int] = [:]
         var description: String {
-            let sites = bySite.sorted { $0.value > $1.value }.prefix(12).map { "\($0.key)=\($0.value)" }.joined(separator: " ")
-            return String(format: "TURNBURST machines=%d passes=%d pass_ms=%.1f burst_ms=%.1f sidebar_wakes=%d control_wakes=%d sites: %@",
-                          machines, passes, passMilliseconds, burstMilliseconds, sidebarWakes, controlWakes, sites)
+            func top(_ sites: [String: Int]) -> String { sites.sorted { $0.value > $1.value }.prefix(12).map { "\($0.key)=\($0.value)" }.joined(separator: " ") }
+            return String(format: "TURNBURST machines=%d passes=%d pass_ms=%.1f pass_ms_per_s=%.1f burst_ms=%.1f sidebar_wakes=%d control_wakes=%d | lane writes woke: %@ | turn writes woke: %@",
+                          machines, passes, passMilliseconds, passMillisecondsPerSecond, burstMilliseconds, sidebarWakes, controlWakes, top(laneSites), top(turnSites))
         }
     }
 
@@ -107,27 +109,31 @@ struct TurnStateBurstSidebarCostTests {
         for _ in 0..<5 { await drainMain() }
 
         var cost = Cost(machines: machines)
-        let wakes = ObservationWakes()
+        let (laneWakes, turnWakes) = (ObservationWakes(), ObservationWakes())
         BenchSpans.begin()
         let started = ContinuousClock.now
         // The watch drains its lines in batches (`MainActorLineBatch`): one round of every session per main-actor turn.
         for line in 1...linesPerSession {
-            ObservationWakes.$current.withValue(wakes) {
-                for index in 0..<sessions {
+            for index in 0..<sessions {
+                ObservationWakes.$current.withValue(turnWakes) {
                     turns.apply(session: "burst-\(index)", state: .working, lastMessage: "line \(line)", muted: false, title: "burst \(index)", detail: nil)
-                    lanes.set("burst-\(index)", lane(index, line: line))
                 }
+                ObservationWakes.$current.withValue(laneWakes) { lanes.set("burst-\(index)", lane(index, line: line)) }
             }
             await drainMain()
+            try await Task.sleep(for: .milliseconds(50)) // a round every 50 ms: about 960 lines a second
         }
+        try await Task.sleep(for: .milliseconds(200)) // a pass that waits out its frame runs inside the measure
         for _ in 0..<5 { await drainMain() }
         cost.burstMilliseconds = BenchSpans.ms(.now - started)
         let spans = BenchSpans.end().filter { $0.name == "sidebar.pass" }
         cost.passes = spans.count
         cost.passMilliseconds = spans.reduce(0) { $0 + $1.milliseconds }
-        cost.bySite = wakes.bySite
-        cost.sidebarWakes = wakes.bySite.filter { $0.key.contains("SidebarBridge") }.values.reduce(0, +)
-        cost.controlWakes = wakes.bySite.filter { $0.key.contains("ControlSnapshotPublisher") }.values.reduce(0, +)
+        cost.laneSites = laneWakes.bySite
+        cost.turnSites = turnWakes.bySite
+        cost.bySite = laneWakes.bySite.merging(turnWakes.bySite, uniquingKeysWith: +)
+        cost.sidebarWakes = cost.bySite.filter { $0.key.contains("SidebarBridge") }.values.reduce(0, +)
+        cost.controlWakes = cost.bySite.filter { $0.key.contains("ControlSnapshotPublisher") }.values.reduce(0, +)
         return cost
     }
 
