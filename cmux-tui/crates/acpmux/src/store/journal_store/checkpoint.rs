@@ -199,6 +199,7 @@ impl Inner {
         }
         // Each chat's newest image through `lsn` (the overlay held it when `lsn` was read): the
         // sessions folder's sync below covers a new chat's folder.
+        let t0 = std::time::Instant::now(); let nmetas = metas.len();
         if let Err(error) = self.project_metas(metas) {
             self.order.lock_or_recover().dirty.extend(dirty);
             return Err(error);
@@ -209,6 +210,7 @@ impl Inner {
         // pages that still read back, which no durable note of it may say (delta review 2 of
         // #35866, D2): the open's write marked the range dirty again, so this sync puts those
         // bytes on the disk either way.
+        tracing::warn!("LOCALT ckpt project_metas n={nmetas} {:?}", t0.elapsed()); let t0 = std::time::Instant::now();
         if let Err(error) = self.sync_read_segments(&read) {
             self.order.lock_or_recover().dirty.extend(dirty);
             return Err(error);
@@ -216,12 +218,14 @@ impl Inner {
         // Synced: no later checkpoint needs to sync them again (the list only shrinks after the
         // open, so these are exactly the ones the sync covered).
         self.order.lock_or_recover().read_segments.retain(|path, _| !read.contains_key(path));
+        tracing::warn!("LOCALT ckpt read_segments n={} {:?}", read.len(), t0.elapsed()); let t0 = std::time::Instant::now();
         if let Err(error) = self.sync_logs(&dirty) {
             self.order.lock_or_recover().dirty.extend(dirty);
             return Err(error);
         }
         // A close's failed sync of a log this checkpoint synced through a clone may have made the
         // clone's sync report success: the close notes it under the writers' lock, read here.
+        tracing::warn!("LOCALT ckpt sync_logs n={} {:?}", dirty.len(), t0.elapsed());
         if self.local.close_sync_failed() {
             self.freeze("an event log failed to sync at its close".into());
             anyhow::bail!(
