@@ -2429,7 +2429,7 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
 mod cold_restart;
 
 /// Notices refused in a row wait longer each time: 30 s, 60 s, 120 s ... up to an hour, and none
-/// waits once one went in. fs-agent-lane-23, 2026-11-29: a chat whose agent could not start took
+/// waits once one went in. A lane VM, 2026-11-29: a chat whose agent could not start took
 /// a failed notice turn every 30 s, 1,066 in all.
 #[test]
 fn notices_refused_in_a_row_back_off_to_an_hour() {

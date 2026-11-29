@@ -10,7 +10,7 @@ pub const REFUSED_RETRY_MAX_MS: u64 = 60 * 60 * 1000;
 /// started or ended, else [`REFUSED_RETRY_MS`] after the refusal, doubled for each notice refused
 /// in a row before it, up to [`REFUSED_RETRY_MAX_MS`]. A chat whose agent cannot start (its
 /// program gone, `agent process closed (claude): Failed to find executable /usr/local/bin/claude`
-/// on fs-agent-lane-23, 2026-11-29) fails every notice's turn before its prompt is written: at a
+/// on a lane VM, 2026-11-29) fails every notice's turn before its prompt is written: at a
 /// flat 30 s it took a new failed turn twice a minute, 1,066 turns in all, each a wake of its
 /// host and a row in every listing. Doubled, a day of it is about 30 tries, and the first notice
 /// that goes in ends the backoff.
