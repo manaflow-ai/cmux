@@ -684,8 +684,10 @@ impl Hub {
         }
         self.append(session, "mux", "turn_error", record);
         // `errorText` as a started turn's failure has it: its `lastTurn` and its parent's
-        // `turn_ended` say why.
-        let mut msg = json!({"status": "failed", "error": e.message, "errorText": e.message, "code": e.code, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+        // `turn_ended` say why. `agentStarted: false`: the prompt never reached an agent, so
+        // it made no model call (`HarnessFailures::agent_never_ran`), whatever refused it (a
+        // remote start's refusal, a host that did not answer) and whether or not it is typed.
+        let mut msg = json!({"status": "failed", "error": e.message, "errorText": e.message, "code": e.code, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger, "agentStarted": false});
         if let Some(o) = msg.as_object_mut() {
             o.extend(typed);
         }
