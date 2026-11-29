@@ -297,7 +297,7 @@ jobs:
       # dropped before the command runs and written again only when it finishes, without files it modified,
       # so a cancelled or edited run never leaves a stale pair. vars.CMUX_FAST_CHECKS_MTIME_RESTORE=0 turns it off.
       - name: Restore source mtimes for cargo
-        if: contains(inputs.command, 'cargo') && vars.CMUX_FAST_CHECKS_MTIME_RESTORE != '0'
+        if: contains(inputs.command, 'cargo') && (vars.CMUX_FAST_CHECKS_MTIME_RESTORE || '1') != '0'
         continue-on-error: true
         env:
           MTIME_RECORD: ${{ runner.temp }}/fast-checks-cache/source-mtimes.json
@@ -640,7 +640,7 @@ jobs:
 
       # The other half of "Restore source mtimes for cargo": record each tracked file the command left unmodified.
       - name: Record source mtimes for cargo
-        if: (success() || failure()) && contains(inputs.command, 'cargo') && vars.CMUX_FAST_CHECKS_MTIME_RESTORE != '0'
+        if: (success() || failure()) && contains(inputs.command, 'cargo') && (vars.CMUX_FAST_CHECKS_MTIME_RESTORE || '1') != '0'
         continue-on-error: true
         env:
           MTIME_RECORD: ${{ runner.temp }}/fast-checks-cache/source-mtimes.json
