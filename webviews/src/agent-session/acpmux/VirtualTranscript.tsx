@@ -4580,9 +4580,17 @@ function TranscriptView({
     renderFollowing && !deferHistory && !showingView
       ? visibleLayoutRange(layout, shownTop - height * HISTORY_VIEWPORTS, height * HISTORY_VIEWPORTS, 0)
       : undefined;
+  // A flowing drag mounts the view and its lead only: the warm and history rows off screen rewrapped
+  // at every width of the drag for no one, about 24 of 27 mounted rows in a long chat, and in WebKit
+  // their layout was most of each drag frame (bench/pane-resize-drag.bench.ts DRAG_BENCH_PROBE). The
+  // flow anchors on whatever is mounted (`anchorFlow`), and the commit that ends the drag mounts them
+  // again at the width that holds (Leo, 2026-11-29: "we don't fucking adjust fast like Claude Code
+  // does when the pane is resized").
   const scrolledRanges = mergeRowRanges([
-    ...(deferHistory || showingView || warm.last < range.first || warm.first > range.last ? ahead : [...ahead, warm]),
-    ...(history ? [history] : []),
+    ...(deferHistory || showingView || flowing || warm.last < range.first || warm.first > range.last
+      ? ahead
+      : [...ahead, warm]),
+    ...(history && !flowing ? [history] : []),
   ]);
   // A held row (gutterSelect.ts) is at its index, or as far from the end as it was when older history
   // pages in above it. At most two, so this reads two rows. Only when rows came in at both ends at once
