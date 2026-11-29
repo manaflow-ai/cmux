@@ -63,6 +63,7 @@ import {
   type Metric,
   type Sample,
   SIGMAS,
+  leastSe,
   ratioInterval,
 } from "./ladderRatio";
 import { perfRow } from "./perfRow";
@@ -765,15 +766,19 @@ async function measure(
   const avg = windows.reduce((sum, w) => sum + w, 0) / Math.max(1, windows.length);
   const sd = Math.sqrt(windows.reduce((sum, w) => sum + (w - avg) ** 2, 0) / Math.max(1, windows.length - 1));
   const windowSe = sd / Math.sqrt(Math.max(1, windows.length));
+  // cpu_ms_per_s is the least window (the profile mode: the least third), so its error is the least's, not the mean's.
+  const leastOf = CPU_WINDOWS > 3 || cycles ? windows : thirds;
+  const leastErr = leastSe(leastOf);
+  const least = leastErr === null ? {} : { cpu_ms_per_s: leastErr };
   const meanAll = ((cpuV[cpuV.length - 1]! - cpuV[0]!) * 1e6) / (end - start);
   const scriptAll = ((scriptV[scriptV.length - 1]! - scriptV[0]!) * 1e6) / (scriptT[scriptT.length - 1]! - scriptT[0]!);
   console.log(
-    `SIM-LADDER   cpu windows ms/s ${windows.map(Math.round).join(", ")} | mean ${Math.round(meanAll)} +- ${windowSe.toFixed(1)} (se) over ${secs.toFixed(0)} s`,
+    `SIM-LADDER   cpu windows ms/s ${windows.map(Math.round).join(", ")} | mean ${Math.round(meanAll)} +- ${windowSe.toFixed(1)} (se), least ${Math.round(Math.min(...leastOf))} +- ${leastErr === null ? "?" : leastErr.toFixed(1)} over ${secs.toFixed(0)} s`,
   );
   let cpuRate =
     CPU_WINDOWS > 3 || cycles ? meanAll : [...windows].sort((a, b) => a - b)[Math.floor(windows.length / 2)]!;
   let scriptRate = scriptAll;
-  lastSe = { cpu_window_ms_per_s: windowSe, cpu_ms_per_s: windowSe };
+  lastSe = { cpu_window_ms_per_s: windowSe, ...least };
   lastCycles = null;
   if (cycles) {
     // Whole cycles: from the end of the first major collection seen to the end of the last, every collection between
@@ -787,7 +792,7 @@ async function measure(
       // Under MIN_CYCLES closed cycles the rate has no error worth the name: none is reported, not the windows'.
       const enough = cpu.cycles >= MIN_CYCLES;
       lastSe = {
-        cpu_ms_per_s: windowSe,
+        ...least,
         ...(enough && cpu.se !== null ? { cpu_window_ms_per_s: cpu.se * 1e6 } : {}),
         ...(enough && scr.se !== null ? { script_ms_per_s: scr.se * 1e6 } : {}),
       };
@@ -840,7 +845,7 @@ async function measure(
     );
   console.log(`SIM-LADDER   pss split MB ${pssSplit(pids)}`);
   return {
-    cpu_ms_per_s: Math.round(CPU_WINDOWS > 3 || cycles ? Math.min(...windows) : Math.min(...thirds)),
+    cpu_ms_per_s: Math.round(Math.min(...leastOf)),
     cpu_window_ms_per_s: Math.round(cpuRate),
     heap_mb: Math.round(heaps.reduce((sum, bytes) => sum + bytes, 0) / 1048576),
     script_ms_per_s: Math.round(scriptRate),
@@ -870,6 +875,15 @@ const report: Record<string, unknown> = {
   load1: os.loadavg()[0],
 };
 const ratios: Record<string, number> = {};
+// The judged ratio: a metric's interval high end where it has one (ratioInterval, +-SIGMAS se), else its point ratio.
+// One run's point estimate is two noises divided (the CPU_WINDOWS note: one head read 1.44, 1.01 and 1.00, CI 4.0), so a
+// ladder that reads 1.0 by luck must not read met: perf labs judge a change on its interval over repeats (Chromium
+// Pinpoint, LLVM LNT), never on one sample. A metric no rung could read leaves the judged row unpublished (UNMEASURED).
+const judged: Record<string, number> = {};
+const unread: string[] = [];
+// sim_ladder.ratio_max's version, one ahead of the rest: its p95 became the interval high end (the point ratio is now
+// p50), so the cron rebases it instead of calling the change a regression; a later VERSION bump keeps it ahead.
+const RATIO_MAX_VERSION = VERSION + 1;
 
 /// The resident set of one process, MB.
 function rssMB(pid: number): number {
@@ -1148,6 +1162,7 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
       console.log(
         `SIM-LADDER ${axis} ${metric} ${values.map((v) => (Number.isFinite(v) ? v : "?")).join(" / ")} | ratio ? (unread at a rung)`,
       );
+      unread.push(`${axis}.${metric}`);
       continue;
     }
     // The CPU and script readings carry their standard error (whole cycles, or a rung's windows) where the run had one
@@ -1161,6 +1176,7 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
     const high = (values[2]! - values[1]!) / (RUNGS[2]! - RUNGS[1]!);
     const ci = se && metric !== "frame_p95_ms" ? ratioInterval(metric, RUNGS, values, se) : undefined;
     const r2 = (n: number) => Math.round(n * 100) / 100;
+    judged[`${axis}.${metric}`] = ci ? Math.max(ratio, r2(ci.hi)) : ratio;
     console.log(
       `SIM-LADDER ${axis} ${metric} ${values.join(" / ")} | per item ${low.toFixed(2)} then ${high.toFixed(2)} | ratio ${ratio}` +
         (ci
@@ -1332,15 +1348,26 @@ try {
           );
       }
   }
-  if (!PROFILE) console.log(`SIM-LADDER ratio_max ${worst?.[1]} (${worst?.[0]})`);
-  if (worst)
+  const worstJudged = PROFILE ? undefined : Object.entries(judged).sort((a, b) => b[1] - a[1])[0];
+  if (!PROFILE) {
+    report.ratio_max_judged = worstJudged?.[1] ?? null;
+    report.worst_judged = worstJudged?.[0] ?? null;
+    report.unread = unread;
+  }
+  if (!PROFILE)
+    console.log(
+      `SIM-LADDER ratio_max ${worst?.[1]} (${worst?.[0]}) | judged (interval high end) ${worstJudged?.[1]} (${worstJudged?.[0]})` +
+        (unread.length ? ` | UNMEASURED, unread: ${unread.join(", ")}` : ""),
+    );
+  if (worst && worstJudged && !unread.length)
     perfRow({
       name: "sim_ladder.ratio_max",
-      p95: worst[1],
+      p50: worst[1],
+      p95: worstJudged[1],
       unit: "x",
       target: 1.2,
       floor: 0.1,
-      version: VERSION,
+      version: RATIO_MAX_VERSION,
     });
   console.log(`SIM-LADDER-JSON ${JSON.stringify(report)}`);
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(report, null, 2));

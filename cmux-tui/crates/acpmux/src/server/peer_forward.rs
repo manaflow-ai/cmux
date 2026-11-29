@@ -126,6 +126,7 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_COMPUTER_USE_MACHINES,
     method::MUX_COMPUTER_USE_STATE,
     method::MUX_MACHINE_FILES_CALL,
+    method::MUX_MACHINE_PORTS_CALL,
     method::MUX_KEYS_MINT,
     // Names a peer machine, never a session (`vm_host.rs`).
     "_acpmux/vm_host",
@@ -178,6 +179,7 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_COMPUTER_USE_MACHINES,
     method::MUX_COMPUTER_USE_STATE,
     method::MUX_MACHINE_FILES_CALL,
+    method::MUX_MACHINE_PORTS_CALL,
 ];
 
 /// The requests a chat that moved to a peer still takes here, forwarded to its copy there
@@ -749,7 +751,11 @@ async fn forward_inner(
             super::fork_through::name_to_meta(&mut p);
         }
         if let Some(obj) = p.as_object_mut() {
-            obj.remove(ROW_WILL_DO);
+            // An info read keeps the flag: the owner answers it with the chat's row, not the
+            // whole detail (`requests/info.rs`); an owner on an older build reads past it.
+            if m != method::MUX_INFO {
+                obj.remove(ROW_WILL_DO);
+            }
             obj.remove("session");
             obj.remove("name");
             obj.insert("sessionId".into(), Value::String(id.clone()));

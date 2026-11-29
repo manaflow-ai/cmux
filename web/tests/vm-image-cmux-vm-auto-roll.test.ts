@@ -20,6 +20,8 @@ import {
   bootedImage,
   locate,
   modeOf,
+  outcomeOf,
+  pinError,
   platformPins,
   replaceList,
   rollback,
@@ -512,6 +514,18 @@ describe("auto-roll settle", () => {
     expect(settle(roll({ deploy: "skipped", product: "", bootImage: "", attempt: ROLLBACK_DEPLOYS })).outcome).toBe("rollback");
     // Gone from both lists already: nothing to deploy again.
     expect(settle(roll({ deploy: "skipped", product: "", tipHas: false })).outcome).toBe("superseded");
+  });
+
+  test("a roll whose deploy job failed before its Worker deploy step is deployed again, within the bound", () => {
+    // 0d1e69fa-46184101136-1, 2026-11-28: the ordering gate found production's database full (53300) and the image was
+    // rolled back though the Worker was never touched.
+    for (let attempt = 1; attempt < ROLLBACK_DEPLOYS; attempt++)
+      expect(settle(roll({ deploy: "failure", product: "", bootImage: "", workerDeployRan: false, attempt }))).toMatchObject({ outcome: "retry", nextAttempt: attempt + 1 });
+    expect(settle(roll({ deploy: "failure", product: "", bootImage: "", workerDeployRan: false, attempt: ROLLBACK_DEPLOYS })).outcome).toBe("rollback");
+    // A Worker deploy that ran (or is not known not to have run) and failed still rolls back.
+    expect(settle(roll({ deploy: "failure", product: "", bootImage: "", workerDeployRan: true })).outcome).toBe("rollback");
+    expect(settle(roll({ deploy: "failure", product: "", bootImage: "" })).outcome).toBe("rollback");
+    expect(settle(roll({ deploy: "cancelled", product: "", bootImage: "", workerDeployRan: false })).outcome).toBe("rollback");
   });
 
   test("a deployed roll whose smoke job never ran a step (lost runner) is deployed and smoked again, within the bound", () => {
@@ -1249,5 +1263,25 @@ describe("auto-roll bake secrets", () => {
     });
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("dev_snapshot must be the dev image's snapshot id");
+  });
+});
+
+describe("auto-roll no-op outcome", () => {
+  // Run 46211767997 (2026-11-29 01:40Z): the pin threw, the reason kept Bun's banner, and the run read green.
+  const crash = "error: fetch failed\n      at fetch (native)\n      at pin (pin-cmux-tui.ts:88:3)\n\nBun v1.4.4 (Linux x64)\n";
+  test("pinError keeps the error, never Bun's banner", () => {
+    expect(pinError(crash)).toBe("error: fetch failed");
+    expect(pinError("TypeError: x is undefined\nBun v1.4.4 (Linux x64)")).toBe("TypeError: x is undefined");
+    expect(pinError("no machine build for 25866b36\nBun v1.4.4 (Linux x64)\n")).toBe("no machine build for 25866b36");
+    expect(pinError("")).toBe("no stderr");
+  });
+  test("outcomeOf tells a stuck no-op from a routine one and a roll", () => {
+    expect(outcomeOf({ roll: true, reason: "anything" })).toBe("rolled");
+    expect(outcomeOf({ roll: false, reason: "cmux-tui 25866b365996 could not be pinned (pin-cmux-tui.ts exit 1): error: fetch failed" })).toBe("stuck");
+    expect(outcomeOf({ roll: false, reason: "cmux-tui stays a41b4e66 (no commit list after the pin: fatal)" })).toBe("stuck");
+    expect(outcomeOf({ roll: false, reason: "cmux-tui stays a41b4e66 (none of the 40 newest commits after the pin has a published build)" })).toBe("stuck");
+    for (const reason of ["cmux-tui 25866b365996 is already pinned", "images/cmux-vm/auto-roll.json says off", "cmux-tui stays a41b4e66 (the Cloud machine channel serves it)", "no commit in a..b changes the image inputs"]) {
+      expect(outcomeOf({ roll: false, reason })).toBe("not-rolled");
+    }
   });
 });
