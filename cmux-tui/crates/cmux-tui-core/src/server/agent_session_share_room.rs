@@ -211,7 +211,7 @@ impl Bridge {
 }
 
 fn shares(mux: &Mux) -> &LinkShares {
-    &mux.control_clients.agent_sessions.link_shares
+    &mux.control_clients().agent_sessions.link_shares
 }
 
 /// Runs `change` on one share; a `true` answer is written.
