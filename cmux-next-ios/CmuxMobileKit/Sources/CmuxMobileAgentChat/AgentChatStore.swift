@@ -414,7 +414,7 @@ public final class AgentChatStore {
         }
     }
     /// A prompt or Stop `terminalRoute` could not hand to its terminal (not attached now).
-    public static let terminalNotTakingPromptNotice = "Not sent: the terminal isn't connected. Try again in a moment."
+    public static let terminalNotTakingPromptNotice = "Not sent: the terminal isn't connected."
     /// Attachments on a terminal's Chat face: the terminal's own composer uploads them.
     public static let terminalAttachmentsNotice = "Not sent: attach files from the Terminal face."
     /// `/fork` or `/continue` on a terminal's Chat face: the terminal runs the session.

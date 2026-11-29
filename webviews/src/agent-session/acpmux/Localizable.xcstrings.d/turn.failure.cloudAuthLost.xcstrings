@@ -8,7 +8,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This Cloud machine lost the {harness} sign-in your Mac sent for this chat when it restarted. Keep cmux open on your Mac: it sends it again when it reconnects. Then send your message again."
+            "value" : "Cloud machine restarted, losing your Mac's {harness} sign-in. Keep cmux open on your Mac to restore it, then resend."
           }
         },
         "ar" : {
