@@ -5,6 +5,7 @@ import { WaitSpinner } from "./conversation/WaitSpinner";
 import { relativeTime } from "./conversation/relativeTime";
 import { currentLanguage, useT } from "./i18n";
 import { shortSession } from "./chatUnavailableStateModel";
+import { machineLinkDownWordsKey } from "./composerStatusModel";
 import { useAutoRetry } from "./autoRetry";
 
 /// The tab's chat is not here (`missingSession`): centered in place of the transcript, quiet, in the
@@ -275,23 +276,8 @@ export function ChatUnavailableState({
 function offlineTitle(t: ReturnType<typeof useT>, why: OfflineWhy | undefined, machine: string | undefined): string {
   if (why === "localNetwork") return t("machineLink.localNetwork");
   if (why === undefined || !machine) return t("machineLink.offline");
-  const subject = { subject: machine };
-  switch (why) {
-    case "authFailed":
-      return t("status.machineLink.authFailed", subject);
-    case "updateRequired":
-      return t("status.machineLink.updateRequired", subject);
-    case "credentialUnavailable":
-      return t("status.machineLink.offline.credentialUnavailable", subject);
-    case "machineStopped":
-      return t("status.machineLink.offline.machineStopped", subject);
-    case "loginNeeded":
-      return t("status.machineLink.offline.loginNeeded", subject);
-    case "restartBudgetExceeded":
-      return t("status.machineLink.offline.restartBudgetExceeded", subject);
-    case "diskFull":
-      return t("status.machineLink.offline.diskFull", subject);
-  }
+  // The dot's own words for this reason (RFD 0128): the dot's model names its keys, not this page.
+  return t(machineLinkDownWordsKey(why), { subject: machine });
 }
 
 /// The loading layout's empty area. While it is up it marks the pane (`.acpmux-main[data-connecting]`),
