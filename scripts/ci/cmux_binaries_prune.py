@@ -223,12 +223,19 @@ def latest_commits(bucket, keys: set[str]) -> set[str]:
 
 
 def in_parallel(fn: Callable, items: list) -> list:
-    """fn over items, PARALLEL at a time, results in items' order. The first failure is raised
-    once the calls already in flight finish, so a run still stops on any unreadable object."""
+    """fn over items, PARALLEL at a time, results in items' order. The first failure cancels every
+    call not yet started and is raised once those in flight finish, so a run still stops on any
+    unreadable object or failed delete."""
     if len(items) <= 1:
         return [fn(item) for item in items]
     with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
-        return list(pool.map(fn, items))
+        futures = [pool.submit(fn, item) for item in items]
+        try:
+            return [future.result() for future in futures]
+        except BaseException:
+            for future in futures:
+                future.cancel()
+            raise
 
 
 def progress(message: str) -> None:
@@ -438,7 +445,7 @@ def transient(error: BaseException) -> bool:
     return isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException))
 
 
-def retrying(fn: Callable, *args, sleep: Callable[[float], None] = time.sleep):
+def retrying(fn: Callable, *args, sleep: Callable[[float], None] | None = None):
     """fn(*args), tried again after a transient failure, R2_TRIES times in all with a doubling
     backoff; the last failure, or any answer such as a 404, is raised as it came. One 500 or one
     read timeout among a run's ~20,000 requests stopped the whole run (runs 44262972486, 44483583581)."""
@@ -450,7 +457,7 @@ def retrying(fn: Callable, *args, sleep: Callable[[float], None] = time.sleep):
                 raise
             print(f"warning: R2 {type(error).__name__} ({error}); try {attempt + 1} of {R2_TRIES}",
                   file=sys.stderr, flush=True)
-            sleep(R2_BACKOFF_SECONDS * 2 ** (attempt - 1))
+            (sleep or time.sleep)(R2_BACKOFF_SECONDS * 2 ** (attempt - 1))
     raise AssertionError("unreachable")
 
 
