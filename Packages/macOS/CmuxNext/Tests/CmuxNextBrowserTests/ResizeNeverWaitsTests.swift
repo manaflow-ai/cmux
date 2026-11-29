@@ -151,6 +151,9 @@ import Testing
         #expect(!stalled.hosting.joinsResizeFence, "a page whose fork takes fences joins the window's by default")
         stalled.hosting.paneCommitWillResize(stalled.hosting.joinsResizeFence) // what the page's commitWillResize asks
         _ = stalled.step(0)
+        // A caller that marks the resize owed anyway: the hosting's own guard still asks for no fence (review of e1dc35ce).
+        stalled.hosting.paneCommitWillResize(true)
+        _ = stalled.step(1)
         #expect(stalled.asks == 0, "a pane commit asked for a resize fence \(stalled.asks) times")
         #expect(stalled.page.fencesTaken == 0)
     }
