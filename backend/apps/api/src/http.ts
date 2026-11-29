@@ -46,6 +46,7 @@ import { avatarGetRoute, avatarSetRoute, conversationMutate, conversationRead } 
 import { linkVerifiedAddress } from "./home-requests.ts"
 import { homeSearch, type SearchParams } from "./home-search.ts"
 import { gateUnreachable, signInRules, ssoGate, versionRefusal, withAnySsoSession } from "./policy-gate.ts"
+import { floorRefusal, noteClient } from "./client-census.ts"
 import { platformCloud } from "./platform-cloud.ts"
 import { forwardIntegrationPolicy, type PolicyFields } from "./integration-policy-forward.ts"
 import { answerPrincipal, approvalRoute } from "./integrations/approval-route.ts"
@@ -315,7 +316,9 @@ const AuthLive = HttpApiBuilder.group(CloudApi, "auth", (handlers) =>
           })
         )
         const { r, rules, gate } = checked
-        const refusedMint = gate.refusal ?? versionRefusal(request.headers["x-cmux-client-version"] ?? null, rules)
+        const clientVersion = request.headers["x-cmux-client-version"] ?? null
+        const refusedMint = gate.refusal ?? versionRefusal(clientVersion, rules) ?? floorRefusal(requestEnv(), clientVersion)
+        noteClient(requestEnv(), "mint", null, clientVersion, refusedMint?.code === "client.too_old")
         if (refusedMint) return yield* new PolicyRefused(refusedMint)
         const { token, expires_at } = yield* Effect.promise(() => mintAccessToken(requestEnv(), r))
         // T17: a machine that signs in through its platform edge never mints with its own (copyable) install key.
