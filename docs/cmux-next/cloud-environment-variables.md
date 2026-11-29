@@ -18,7 +18,7 @@ No AWS Secrets Manager is involved. Azure is involved only for secrets with host
 
 ## At rest
 
-- **Variables** are sealed in both stores (cmux#66912). The key is the deployment's environment keyring
+- **Variables** are sealed in both stores (cmux#66912, https://github.com/manaflow-ai/cmux-platform/pull/2723). The key is the deployment's environment keyring
   `ENVIRONMENT_SECRETS_KEK`, a Worker secret that `.github/workflows/worker-keys.yml` puts. Values are AES-256-GCM
   with a fresh data key per seal, and the AAD binds each one to its team, environment and name
   (`src/server/crypto/Envelope.ts`).
