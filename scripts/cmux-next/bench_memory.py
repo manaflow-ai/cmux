@@ -283,14 +283,6 @@ class GpuSampler:
         return gpu_summary(self.samples)
 
 
-def daemon_sockets(paths):
-    """The acpmux daemon's own control sockets among the unix socket paths it holds open (pure): `<home>/acpmux.sock`
-    or `/tmp/acpmux-<uid>/<hash>.sock`. Its MCP pool's `*.mcp.sock` beside it (acpmux mcp_pool.rs) is not one: a CLI
-    pointed there waits for an answer that never comes (capture ca807031, aws-m4pro-7, 2026-11-29: "daemon 79334 ...
-    has not answered .../acpmux.mcp.sock for 170s")."""
-    return [p for p in paths if p.endswith(".sock") and "acpmux" in p and not p.endswith(".mcp.sock")]
-
-
 def process_table():
     rows = []
     out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
@@ -357,6 +349,13 @@ def acpmux_daemon_home(socket_path: str | None, rows=None, read_env=None) -> str
         if env.get("ACPMUX_HOME") and sock and (sock in want or os.path.realpath(sock) in want):
             return env["ACPMUX_HOME"]
     return None
+
+
+def daemon_socket_paths(lsof_output: str) -> list:
+    """The acpmux daemon's own socket paths in `lsof -U -Fn` output (pure): `<home>/acpmux.sock` or
+    `/tmp/acpmux-<uid>/<hash>.sock`, never the `.mcp.sock` beside it."""
+    return [line[1:] for line in lsof_output.splitlines()
+            if line.startswith("n/") and line.endswith(".sock") and not line.endswith(".mcp.sock") and "acpmux" in line]
 
 
 def acpmux_cli_env(socket_path: str, base: dict | None = None, home: str | None = None) -> dict:
@@ -1390,7 +1389,9 @@ class FakeChats:
                     listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"],
                                             capture_output=True, text=True, timeout=30).stdout
                     # `<home>/acpmux.sock`, or `/tmp/acpmux-<uid>/<hash>.sock` when that path is too long.
-                    paths = daemon_sockets(line[1:] for line in listed.splitlines() if line.startswith("n/"))
+                    # Never `acpmux.mcp.sock` (the MCP endpoint beside it): the CLI gets "no acpmux daemon answers"
+                    # there, and acpmux_daemon_home finds no daemon whose ACPMUX_SOCKET it is (step 3943dfe72a9f).
+                    paths = daemon_socket_paths(listed)
                     if paths:
                         return paths[0]
             time.sleep(1)  # test script: waiting for the app's acpmux to listen

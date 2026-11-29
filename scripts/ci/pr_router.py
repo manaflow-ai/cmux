@@ -82,6 +82,7 @@ except Exception:  # noqa: BLE001
 import docs_only_paths  # noqa: E402
 import fast_track  # noqa: E402
 import head_tier  # noqa: E402
+import pr_author  # noqa: E402
 import workflow_paths_cover_inputs as filters  # noqa: E402
 
 ROOT = HERE.parents[1]
@@ -825,6 +826,9 @@ def check(callees: dict, entry_text: str, workflows: Path) -> list[str]:
     return problems
 
 
+HUMAN_DESC = "A person's pull request: agent gates do not apply (scripts/ci/pr_author.py)"
+
+
 def land_status(event: dict, decided: tuple[str, str]) -> str:
     """The `cmux/land-tier` commit status for EVENT's head (pr-router.yml posts it): `pending` while the land rule holds
     it on the cheap tier (or idle), `success` once it runs the full tier, lands on the affected tier (the hourly
@@ -833,6 +837,8 @@ def land_status(event: dict, decided: tuple[str, str]) -> str:
     (head_tier.same_head_carried), empty where the land rule does not apply."""
     if (os.environ.get("CI_LAND_TIER", "1").strip() in ("0", "")) or not head_tier.land_rule_applies(event):
         return ""
+    if not pr_author.agent_pr(event):
+        return "success"
     return ("success" if decided[0] == "full" or head_tier.carried(decided) or head_tier.land_affected(decided)
             or head_tier.full_carried(decided) or head_tier.same_head_carried(decided) else "pending")
 
@@ -847,6 +853,8 @@ def ios_status(event: dict, files: list[str] | None, start: list[str], land: str
     carries `success` only where cmux/land-tier does (LAND, land_status), else waits for the land handoff."""
     if not head_tier.land_rule_applies(event):
         return "", ""
+    if not pr_author.agent_pr(event) and "pr-pipeline.yml" not in start:
+        return "success", HUMAN_DESC
     if not ios_verdict_on():
         return "success", "iOS fast verdict is off (vars.CI_IOS_FAST_VERDICT=0): the ios job's kit tests still run"
     if not ios_touched(files):
@@ -869,6 +877,8 @@ def ui_status(event: dict, files: list[str] | None) -> tuple[str, str]:
     we'll need to do better before getting them in but you know"."""
     if not head_tier.land_rule_applies(event):
         return "", ""
+    if not pr_author.agent_pr(event):
+        return "success", HUMAN_DESC
     if os.environ.get("CI_UI_PROOF", "").strip() == "0":
         return "success", "UI proof is off (vars.CI_UI_PROOF=0)"
     try:
@@ -1190,7 +1200,7 @@ def main(argv: list[str]) -> int:
         # A rerun of the red-head base merge rule leaves the land tier to come (pending); the full-ci base merge carry
         # rule's rerun is the land tier itself, on the label land pulsed, so it keeps success (else land pulses again).
         held = (carried or rows) and not head_tier.full_rerun(decided)
-        status = "pending" if status and held else status
+        status = "pending" if status and held and pr_author.agent_pr(event) else status
         write_outputs(start, why, files, table, status, ios_status(event, files, start, status, decided),
                       ui_status(event, files), only,
                       preflight_same_head(event, decided, callees, same_head, candidates,
