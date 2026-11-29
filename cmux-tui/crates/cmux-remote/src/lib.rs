@@ -39,6 +39,7 @@ pub mod service;
 pub mod services;
 pub mod session;
 mod ssh_args;
+pub mod switch_duplicate;
 pub use ssh_artifacts::{
     LinuxPin, PinnedPayload, SSH_PAYLOAD_DOWNLOAD_CAPABILITY,
     SSH_PAYLOAD_MACOS_FROM_CLIENT_CAPABILITY, pinned_linux_payload, pinned_linux_pin,

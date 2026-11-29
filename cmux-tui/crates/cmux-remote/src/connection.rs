@@ -1249,6 +1249,7 @@ impl ClientConnection {
         }
         let next = prepared.commit()?;
         let generation = next.generation();
+        let duplicate_window = next.duplicate_window_left();
         let previous = std::mem::replace(&mut *active_group, group.clone());
         *active_session = next;
         self.mark_received();
@@ -1281,7 +1282,14 @@ impl ClientConnection {
         // dropped JoinHandle detaches a task that still owns both old carriers
         // and closes them instead of leaking the displaced group.
         let close_previous_group = !Arc::ptr_eq(&previous, &group);
+        // RFD 0164 A5 (`CMUX_REMOTE_DUPLICATE_MS`): the new session sends its interactive
+        // frames on the old carrier too and reads both, so the old session only stops
+        // reading now and closes when the window ends. Off, this is `None`.
+        let duplicate_window = duplicate_window.filter(|_| current.retire_reader());
         let retirement = tokio::spawn(async move {
+            if let Some(window) = duplicate_window {
+                tokio::time::sleep(window).await;
+            }
             let _ = tokio::time::timeout(TERMINAL_SHUTDOWN_TIMEOUT, async {
                 if close_previous_group {
                     let _ = tokio::join!(current.close(), previous.close());
@@ -1291,7 +1299,9 @@ impl ClientConnection {
             })
             .await;
         });
-        let _ = retirement.await;
+        if duplicate_window.is_none() {
+            let _ = retirement.await;
+        }
         Ok(())
     }
 
