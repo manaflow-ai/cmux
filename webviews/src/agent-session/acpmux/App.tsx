@@ -1098,9 +1098,12 @@ function listedProjects(answer: { projects?: unknown; repos?: unknown } | undefi
 }
 
 /// A chat view parked under a New Tab page (AcpmuxPane `parked`): laid out and drawn in place but unseen,
-/// over the page's area and taking no pointer.
+/// over the page's area and taking no pointer. `opacity: 0` as well as `visibility: hidden`: a descendant
+/// that sets `visibility: visible` (the composer's fit labels, composerLocation.css) draws through a hidden
+/// parent, and the parked composer's "Med" flickered at the pane's bottom edge as its row fit re-measured.
 const PARKED_STYLE = {
   visibility: "hidden",
+  opacity: 0,
   position: "absolute",
   inset: 0,
   pointerEvents: "none",
