@@ -27,7 +27,7 @@ button.acpmux-managed-name:hover{text-decoration:underline}
 .acpmux-managed-pill[data-design="pill-accent"]{color:var(--agent-text);--glass-edge:color-mix(in srgb,var(--agent-accent) 45%,transparent);background-image:linear-gradient(color-mix(in srgb,var(--agent-accent) 14%,transparent),color-mix(in srgb,var(--agent-accent) 14%,transparent))}
 .acpmux-managed-pill[data-design="pill-glass"]{--glass-tint:color-mix(in srgb,var(--agent-page-bg) 40%,transparent)}
 .acpmux-managed-pill-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.acpmux-managed-pill-live{--acpmux-needs-you-mark:var(--agent-accent);width:var(--ds-space-2);height:var(--ds-space-2)}
+.acpmux-managed-pill-live{--acpmux-attention-mark:var(--agent-accent);width:var(--ds-space-2);height:var(--ds-space-2)}
 .acpmux-managed-pill.acpmux-jump-latest{padding:0;gap:0;cursor:pointer}
 .acpmux-managed-pill-open{display:inline-flex;align-items:center;gap:var(--ds-space-2);height:100%;padding:0 var(--ds-space-1) 0 var(--ds-space-3);border:0;background:none;color:inherit;font:inherit;cursor:pointer}
 .acpmux-managed-pill-hide{display:inline-grid;place-items:center;min-width:var(--ds-control-icon);height:var(--ds-control-icon);margin-right:var(--ds-space-1);padding:0 var(--ds-space-1);border:0;border-radius:var(--ds-radius-control);background:none;color:var(--agent-muted);font:inherit;cursor:pointer}
