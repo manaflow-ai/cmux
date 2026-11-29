@@ -9,6 +9,7 @@ extension HomeChiefProfileView {
         // Computer tab shows, so Return in the name field on Details never presses it.
         gateButton.keyEquivalent = gate == .paywall && settings != nil && tabs.selected == .computer ? "\r" : ""
         gateMoveButton.isHidden = gate != .noComputer || provisionAsk == .unavailable || provisionAsk == .asking || computer.provisioning
+        if gate != .planUnreadable, planRetry.isFailing { planRetry.succeeded() }
         switch gate {
         case .paywall:
             gateLabel.stringValue = HomeEngineStrings.computerPaywall(name())
@@ -31,9 +32,10 @@ extension HomeChiefProfileView {
             gateLabel.stringValue = HomeEngineStrings.computerOnMachine(name())
             gateButton.isHidden = true
         case .planUnreadable:
-            // The plan reads again on its own (``planRetry``); there is nothing to press.
+            // No Try Again: the tab reads the plan again by itself while it shows (AutoRetry, check-retry-prompts).
             gateLabel.stringValue = HomeEngineStrings.computerPlanUnreadable(planError() ?? "")
             gateButton.isHidden = true
+            if !planRetry.isScheduled { planRetry.failed() }
         case nil:
             break
         }

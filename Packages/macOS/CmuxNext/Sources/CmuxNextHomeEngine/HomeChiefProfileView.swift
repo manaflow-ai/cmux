@@ -93,16 +93,10 @@ public final class HomeChiefProfileView: NSView {
     public var onUpgrade: () -> Void = {}
     /// Why the plan could not be read (the app's last plan read failed and none is known); nil when it was read.
     public var planError: () -> String? = { nil } { didSet { refresh() } }
-    /// Try Again, when the plan could not be read: reads it again.
+    /// Reads the plan again, when it could not be read: ``planRetry`` calls it on a jittered backoff while the tab shows.
     public var onRetryPlan: () -> Void = {}
-    /// Reads the plan again on its own while the Computer tab shows it unreadable and the profile is on screen: a
-    /// jittered backoff, no Try Again button (check-retry-prompts; Leo 2026-11-22, "vacuous decisions like that should
-    /// be just done"). Each attempt arms the next until a read answers and the gate goes.
-    private(set) lazy var planRetry = AutoRetry(owner: "HomeChiefProfileView.planRetry") { [weak self] in
-        guard let self else { return }
-        onRetryPlan()
-        if shownGate == .planUnreadable { planRetry.failed() }
-    }
+    /// The plan read's automatic retry (no Try Again button: Leo, 2026-11-22, "vacuous decisions like that should be just done").
+    let planRetry = AutoRetry(owner: "HomeChiefProfile.plan")
     /// Move to Cloud, for a Chief of this Mac.
     public var onMoveToCloud: () -> Void = {}
     /// Set Up Computer, for a Cloud Chief with none: asks the Cloud service to make it one (made in the
@@ -167,6 +161,8 @@ public final class HomeChiefProfileView: NSView {
         self.settings = settings
         avatar = settings?.avatarButton ?? HomeChiefAvatarButton(size: Self.avatarSize)
         super.init(frame: .zero)
+        planRetry.setAttempt { [weak self] in self?.onRetryPlan() }
+        planRetry.setInSight(isOpen) // a closed tab arms nothing; opening it reads once at once
         setAccessibilityRole(.group)
         setAccessibilityIdentifier(settings == nil ? "cmux.home.chief.profile" : "cmux.home.chief.profile.panel")
         buildColumn()
@@ -282,6 +278,7 @@ public final class HomeChiefProfileView: NSView {
         let open = hostShows && window != nil && !isHiddenOrHasHiddenAncestor
         guard open != isOpen else { return }
         isOpen = open
+        planRetry.setInSight(open)
         if open {
             computer.open()
             settings?.vault.open()
@@ -310,12 +307,6 @@ public final class HomeChiefProfileView: NSView {
                              machine: settings?.attachedMachine.map { !machineGone($0) } ?? false, setsUp: setsUpLocally,
                              planUnreadable: !computer.entitled && planError() != nil)
         shownGate = gate
-        planRetry.setInSight(isOpen)
-        if gate == .planUnreadable {
-            if !planRetry.isFailing { planRetry.failed() }
-        } else if planRetry.isFailing {
-            planRetry.succeeded()
-        }
         gateBox.isHidden = gate == nil
         showGate(gate)
         controlBar.redraw()
