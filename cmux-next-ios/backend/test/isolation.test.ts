@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import { retireAllTeamHubs } from "../src/index.ts"
 import { memoryStore } from "../src/store.ts"
 import { userHubName, uuidToBytes, type TeamHub } from "../src/team-hub.ts"
-import { call, connect, DEV_PROJECT, PROD_PROJECT, register, token, worker, type Sock } from "./helpers.ts"
+import { call, connect, DEV_PROJECT, PROD_PROJECT, register, token, worker, type Sock, waitDeadline } from "./helpers.ts"
 
 /**
  * The hub is per user (PROTOCOL.md "Signaling WebSocket"): uma and vic are both members of team-u, and
@@ -238,7 +238,7 @@ describe("per-user hub: one user's own devices", () => {
     const phone = await register(wes, "phone", `personal-${owner}`)
     const p = await connect(wes, `personal-${owner}`, phone)
     await hello(p)
-    expect(p.frames[0].macs).toEqual([{ deviceId: mac, name: "Old Mac", online: false, lastSeenAt: null, ownerUserId: owner }])
+    expect(p.frames[0].macs).toEqual([{ deviceId: mac, name: "Old Mac", online: false, lastSeenAt: null, ownerUserId: owner, kind: null }])
     // And the phone can dial it once it connects.
     const m = await connect(wes, `personal-${owner}`, mac)
     p.send(offer(phone, mac))
@@ -281,7 +281,7 @@ describe("migration from team hubs", () => {
         macs: state.storage.sql.exec(`SELECT count(*) AS n FROM macs`).one().n as number,
         open: state.getWebSockets().filter((w) => !(w.deserializeAttachment() as { replaced?: boolean }).replaced).length
       }))
-    const deadline = Date.now() + 3000
+    const deadline = waitDeadline()
     let t = await tables()
     while ((t.macs || t.open) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 50))
@@ -359,7 +359,7 @@ describe("migration from team hubs", () => {
     await runInDurableObject(legacy, (hub) => {
       delete (hub as unknown as { retireTeamHub?: unknown }).retireTeamHub
     })
-    const deadline = Date.now() + 3000
+    const deadline = waitDeadline()
     while ((await open()) > 0 && Date.now() < deadline) {
       // The phone keeps polling, as the app does every 4 s while its Mac looks offline.
       await call("GET", "/v1/teams/team-legacy-3/macs", uma)
@@ -388,7 +388,7 @@ describe("migration from team hubs", () => {
       }
     })
     const open = () => runInDurableObject(legacy, (_hub, state) => state.getWebSockets().filter((w) => w.readyState === WebSocket.OPEN).length)
-    const deadline = Date.now() + 3000
+    const deadline = waitDeadline()
     do {
       expect((await call("GET", "/v1/me/macs", uma)).status).toBe(200)
       await new Promise((r) => setTimeout(r, 50))
