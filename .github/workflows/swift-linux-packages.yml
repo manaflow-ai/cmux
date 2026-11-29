@@ -459,11 +459,11 @@ jobs:
     name: Swift packages Mac fallback
     needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || vars.CI_SWIFT_MAC_FALLBACK_STEP != '0' && vars.CMUX_FLEET_CONTROLLER != '' && 'cmux-linux' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || format('{0}', vars.CI_SWIFT_MAC_FALLBACK_STEP) != '0' && vars.CMUX_FLEET_CONTROLLER != '' && 'cmux-linux' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15 }}
     timeout-minutes: 40
     env:
       # Restates runs-on's fleet branch for the steps.
-      VIA_STEP: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && vars.CI_SWIFT_MAC_FALLBACK_STEP != '0' && vars.CMUX_FLEET_CONTROLLER != '' && '1' || '0' }}
+      VIA_STEP: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && format('{0}', vars.CI_SWIFT_MAC_FALLBACK_STEP) != '0' && vars.CMUX_FLEET_CONTROLLER != '' && '1' || '0' }}
     defaults:
       run:
         shell: bash
