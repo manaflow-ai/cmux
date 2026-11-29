@@ -448,6 +448,6 @@ enum CloudHandlers {
 }
 
 /// The session a confirming effect's record read found (``CloudHandlers/bindConfirmingEffect``), handed from its wait to its start.
-@MainActor final class ConfirmedMachine {
+@MainActor private final class ConfirmedMachine {
     var session: CloudMachineSession?
 }
