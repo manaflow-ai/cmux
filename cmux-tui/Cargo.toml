@@ -133,6 +133,7 @@ members = [
     "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
+    "crates/cmux-place-cost",
     "crates/cmux-no-checkout",
     "crates/cmux-remote-protocol",
     "crates/cmux-remote-web",
@@ -251,6 +252,7 @@ members = [
     "crates/cmux-embed-macros",
     "crates/cmux-redact",
     "crates/cmux-repro",
+    "crates/cmux-rollout",
 ]
 default-members = [
     "crates/acpmux",
@@ -335,6 +337,7 @@ default-members = [
     "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
+    "crates/cmux-place-cost",
     "crates/cmux-remote-protocol",
     "crates/cmux-braid-session",
     "crates/cmux-build-identity",
@@ -498,6 +501,7 @@ cmux-tcp-listeners = { path = "crates/cmux-tcp-listeners" }
 cmux-tag-cache = { path = "crates/cmux-tag-cache" }
 cmux-install-check = { path = "crates/cmux-install-check" }
 cmux-signed-envelope = { path = "crates/cmux-signed-envelope" }
+cmux-rollout = { path = "crates/cmux-rollout" }
 cmux-cas = { path = "crates/cmux-cas" }
 cmux-web-pieces = { path = "crates/cmux-web-pieces" }
 cmux-projection = { path = "crates/cmux-projection" }
@@ -507,6 +511,7 @@ cmux-cloud-phone-acp = { path = "crates/cmux-cloud-phone-acp" }
 cmux-interactivity = { path = "crates/cmux-interactivity" }
 cmux-tailnet-join = { path = "crates/cmux-tailnet-join" }
 cmux-bounded = { path = "crates/cmux-bounded" }
+cmux-place-cost = { path = "crates/cmux-place-cost" }
 cmux-no-checkout = { path = "crates/cmux-no-checkout" }
 cmux-worktree-care = { path = "crates/cmux-worktree-care" }
 cmux-conductor-import = { path = "crates/cmux-conductor-import" }

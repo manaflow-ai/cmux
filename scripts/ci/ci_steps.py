@@ -15,7 +15,8 @@ lists `needs = ["bun"]` also gets that `[tools]` command run first (bun, node: a
 routed steps that need it pay for), all of them at once after the setup, each in `$CI_TOOLS`. A
 setup or tool that fails fails the job. It exits 1 only when a step with `blocks = true` failed. A step with
 `blocks = false` that fails or runs past its timeout is a warning annotation: an advisory
-step never turns its job red. A step with `alone = true` runs by itself, after the others, in table order,
+step never turns its job red. A step with `remote = true` waits on another machine (the build fleet) and starts with
+the job's first steps on a thread of its own. A step with `alone = true` runs by itself, after the others, in table order,
 and is skipped (a notice, not a failure) once a step with `blocks = true` has failed: the job is red
 already, and the re-run that fixes it runs the step anyway. `--alone-on-red` (or CI_RUN_ALONE_ON_RED=1) runs it all the same: the
 post-merge batch has no re-run, so a base that stays red would otherwise never run its alone steps.
@@ -25,9 +26,7 @@ cut short is skipped with a warning, not called red: the job is red already. `--
 run number) rotates which one starts first, so a base that stays red runs each of them in turn, not the first few
 every time (28 alone steps of 15 to 65 minutes fill no 85-minute job: base linux ran into its timeout on every run
 after cmux#64297, 10:07Z and 11:32Z on 11-28, so neither showed a verdict).
-A step with `remote = true` waits on a service off this machine (the build fleet's compile verdict) and uses no CPU
-here: it starts once the tools are ready, beside the other steps and not in one of their CPU slots, and every remote
-step waits at once. Was `alone`, so the swift canary's and the test compile's fleet waits (each up to 25 min) ran one
+Every remote step waits at once, outside the CPU steps' slots. Was `alone`, so the swift canary's and the test compile's fleet waits (each up to 25 min) ran one
 after the other once every other step had ended, the linux job idle for all of it: pr pipeline / linux 13.5 runner-min
 per merged PR, rolling 24 h to 11-29 01:00Z, its longest jobs 10.5-13 of their 12.8-16.3 min in swift-test-compile
 (jobs 141146873013, 141190367779). A blocking step's red (not in the post-merge batch) stops a remote wait still
@@ -174,7 +173,8 @@ class Step:
     about: str = ""
     needs: tuple[str, ...] = ()
     alone: bool = False
-    # Waits on a service off this machine (no CPU here): starts with the job's steps, outside their CPU slots.
+    # The step waits on work another machine does (the build fleet's compile it submits): it holds no core here, so it
+    # starts with the job's first steps on a thread of its own, not in a worker slot and not after the others.
     remote: bool = False
     reuse: bool = True
     # False: a pull request's --pr-scope route keeps every input of this step (security-holes: a secret or a
@@ -276,8 +276,10 @@ def parse(doc: dict) -> Table:
             raise TableError(f"step {name}: `blocks` is true or false")
         if not isinstance(step.alone, bool):
             raise TableError(f"step {name}: `alone` is true or false")
-        if not isinstance(step.remote, bool) or (step.remote and step.alone):
-            raise TableError(f"step {name}: `remote` is true or false, and not with `alone`")
+        if not isinstance(step.remote, bool):
+            raise TableError(f"step {name}: `remote` is true or false")
+        if step.remote and step.alone:
+            raise TableError(f"step {name}: a `remote` step runs beside the others, an `alone` one after them: not both")
         if not isinstance(step.reuse, bool):
             raise TableError(f"step {name}: `reuse` is true or false")
         if not isinstance(step.pr_scope, bool):
@@ -810,6 +812,9 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                         red.set()
                     stop_on_red(result)
                     return result
+                # The remote steps (waits on the build fleet) started above, beside this batch: as `alone` steps the
+                # compiles they wait on began only after every other step ended, and ended the linux job 10 to 25 min
+                # after the batch (11-28/29; #66590, lane ci-wall-resource-signal).
                 parallel = [s for s in local if not s.alone]
                 if fail_fast:
                     # The cheap steps first, so the likeliest reds (guards, lints) come before a heavy step starts.
@@ -820,8 +825,9 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             # (the long ones: 15 to 65 minutes) would only spend the machine, so it is skipped. `alone_on_red`
             # (the post-merge batch, which nothing re-runs) runs it anyway: it is that commit's only run of it.
             alone = [s for s in local if s.alone]
-            first_red = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
-            if first_red is not None and alone_on_red and alone_deadline is not None and alone:
+            # Not `red`: run_and_print reads that Event when it runs an alone step below.
+            red_before_alone = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
+            if red_before_alone is not None and alone_on_red and alone_deadline is not None and alone:
                 # Red already: a turn of the order, so each alone step gets its run on a base that stays red.
                 turn = alone_turn % len(alone)
                 alone = alone[turn:] + alone[:turn]

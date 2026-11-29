@@ -980,6 +980,7 @@ pub mod new_placement;
 pub mod optimistic;
 pub mod pane_drop_zones;
 pub mod pane_focus;
+pub mod pane_intents;
 #[cfg(kani)]
 mod proofs;
 pub mod scroll;
@@ -1009,6 +1010,7 @@ pub mod sidebar_pending_records;
 pub mod sidebar_region_layout;
 pub mod sidebar_row;
 pub mod sidebar_row_layout;
+pub mod sidebar_row_rules;
 pub mod sidebar_sections;
 pub mod sidebar_session_tree;
 pub mod tab_drag_rules;
