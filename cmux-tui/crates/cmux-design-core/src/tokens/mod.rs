@@ -18,6 +18,7 @@ pub mod metrics;
 pub mod omnibar_ink;
 pub mod plus_button;
 pub mod sidebar_toggle;
+pub mod status;
 pub mod text;
 pub mod themes;
 pub mod tunables;
