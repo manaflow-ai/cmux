@@ -269,8 +269,8 @@ pub(super) async fn cells(json_out: bool) -> Result<()> {
         Value::Array(r) => r.as_slice(),
         other => other.get("sessions").and_then(Value::as_array).map_or(&[][..], Vec::as_slice),
     };
-    let registry = crate::placement::load_registry();
-    let report = crate::cell_report::report(registry.as_ref(), rows, now);
+    let (registry, own) = (crate::placement::load_registry(), crate::pairing::machine_name());
+    let report = crate::cell_report::report(registry.as_ref(), rows, now, &own);
     if json_out {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {

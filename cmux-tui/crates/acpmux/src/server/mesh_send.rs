@@ -34,6 +34,16 @@ fn idempotency_key(id: &str) -> String {
     }
 }
 
+/// The hub key of the forward of message `message_id` to `to` (`mesh_relay.rs`
+/// `forward_moved`): one post per message and destination, so a lease of the same message again
+/// (a lost ack, a restart) posts nothing new. A key the hub takes ([`idempotency_key`]): `to` is
+/// `HOST/SESSION`, and the hub answered 400 to the raw `MESSAGE~moved~HOST/SESSION`, so every
+/// forward of a moved chat's message was refused and its text lost (the super-highway ring's 71
+/// "the forward was refused: the hub answered 400" bounces, 2026-11-28 22:04Z).
+pub(crate) fn forward_key(message_id: &str, to: &str) -> String {
+    idempotency_key(&format!("{message_id}~moved~{to}"))
+}
+
 /// Whom `target` names: `HOST/ID`, `HOST/NAME`, or a bare name.
 fn recipient(target: &str) -> Target {
     if target.starts_with('@') {
@@ -227,7 +237,11 @@ pub(super) async fn post_or_queue(
         Ok(made) => made,
         Err(e) => return Posted::Answered(Err(e)),
     };
-    if !hub.mesh.gate().may_try() {
+    // A shut gate is never probed by a caller: the probe that reopens it may wait the whole
+    // [`INLINE_WAIT`] on a hub that holds requests (`hubslow`), and the caller that drew it paid
+    // that on top of its own start (send p99 513 ms on the duress bench, 2026-11-28). The outbox
+    // probes for it: the queued delivery's [`relay`] asks once the gate's window ends.
+    if hub.mesh.gate().shut() {
         let why = "hub failing, retrying (backing off before it is asked again)".to_owned();
         return Posted::Queue { post: message, why, unreached: true };
     }
