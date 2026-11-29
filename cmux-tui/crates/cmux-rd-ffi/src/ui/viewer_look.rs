@@ -5,7 +5,8 @@
 //!   strings, which Swift reads from `Metrics`; the toolbar and card surfaces stay Swift).
 //! - `viewerLook.isQuietOutage` `{look, isLive, hasFrame, card?}` → bool.
 //! - `viewerLook.outageOverPicture` `{isLive, hasFrame, stalled}` → bool.
-//! - `viewerLook.toolbarPinned` `{look, isLive, hasCard, outage, pointerAtTop}` → bool (look A's auto-hide).
+//! - `viewerLook.toolbarPinned` `{look, isLive, hasCard, outage, pointerAtTop, reveal, keptShown}` → bool (look A's auto-hide).
+//! - `viewerLook.topBar` `{reveal: "fade"|"shown"|"handle"|"pin"|"best"}` → [`TopBar`]: how look A's bar comes back.
 //! - `viewerLook.pictureMark` `{look, isLive, hasFrame, outage, outageMarkDue, hasCard, viewOnly,
 //!   capturesKeyboard}` → `"none"|"reconnecting"|"viewOnly"|"controlling"`.
 //! - `viewerLook.strip` `{card, hasFailedDetail, platform?}` → look B's strip state `{title, ink, mark:
@@ -31,6 +32,7 @@ pub(crate) fn handle(name: &str, a: &Value) -> Answer {
             args::<StateArgs>(a).and_then(|s| answer(&(s.is_live && s.has_frame && s.stalled)))
         }
         "toolbarPinned" => args::<StateArgs>(a).and_then(|s| answer(&toolbar_pinned(&s))),
+        "topBar" => args::<TopBarArgs>(a).and_then(|t| answer(&top_bar(&t.reveal))),
         "pictureMark" => args::<StateArgs>(a).and_then(|s| answer(&picture_mark(&s))),
         "strip" => args::<StripArgs>(a).and_then(|s| answer(&strip(&s))),
         "fullPane" => args::<FullPaneArgs>(a).and_then(|f| answer(&full_pane(&f))),
@@ -123,7 +125,12 @@ pub(crate) fn style(look: &str) -> Style {
             card_corner_radius: Some("surfaceCornerRadius"),
             ..base
         },
-        "b" => Style { toolbar_placement: "topBar", status_strip: true, backdrop: "page", ..base },
+        "b" => Style {
+            toolbar_placement: "topBar",
+            status_strip: true,
+            backdrop: "page",
+            ..base
+        },
         // Floating pill, full-pane states.
         "c" => Style {
             toolbar_placement: "floating",
@@ -166,6 +173,10 @@ pub(crate) struct StateArgs {
     pub pointer_at_top: bool,
     pub view_only: bool,
     pub captures_keyboard: bool,
+    /// How look A's bar comes back (`MacScreenTopBarReveal`); empty: the default, `best`.
+    pub reveal: String,
+    /// The person chose Keep Toolbar Shown (only a reveal with a pin honors it).
+    pub kept_shown: bool,
 }
 
 impl StateArgs {
@@ -179,16 +190,80 @@ pub(crate) fn is_quiet_outage(s: &StateArgs) -> bool {
     style(&s.look).quiet_outage
         && s.is_live
         && s.has_frame
-        && s.card.as_ref().is_some_and(|c| c.kind == "connecting" && c.reconnecting)
+        && s.card
+            .as_ref()
+            .is_some_and(|c| c.kind == "connecting" && c.reconnecting)
 }
 
 /// Look A's toolbar stays shown when it does not auto-hide, off a live session, over a card (not an
 /// outage over the picture), or while the pointer is at the top.
 pub(crate) fn toolbar_pinned(s: &StateArgs) -> bool {
+    let bar = top_bar(&s.reveal);
     !style(&s.look).toolbar_auto_hide
+        || !bar.auto_hide
+        || (bar.pin && s.kept_shown)
         || !s.is_live
         || (s.has_card() && !s.outage)
         || s.pointer_at_top
+}
+
+// MARK: Top bar reveal (Leo 2026-11-29: "idk how to get the top bar to appear when i want it")
+
+#[derive(Deserialize)]
+struct TopBarArgs {
+    #[serde(default)]
+    reveal: String,
+}
+
+/// How a look A bar that fades while live comes back, and how its buttons sit.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TopBar {
+    /// The bar fades out while live and idle (false: it never hides).
+    pub auto_hide: bool,
+    /// A small handle stays at the top center while the bar is hidden; a hover or click brings the bar back.
+    pub handle: bool,
+    /// More offers Keep Toolbar Shown.
+    pub pin: bool,
+    /// Releasing the keyboard (⌃⌥⎋) brings the bar back.
+    pub release_reveals: bool,
+    /// Disconnect sits apart from the other controls (a wider gap), so a click meant for More never ends the session.
+    pub leave_apart: bool,
+}
+
+/// `fade` is the bar as it was; `shown` never hides; `handle` adds the handle; `pin` adds Keep Toolbar Shown and the
+/// release reveal; `best` (the default, and any unknown name) is all of them with Disconnect set apart.
+pub(crate) fn top_bar(reveal: &str) -> TopBar {
+    let off = TopBar {
+        auto_hide: true,
+        handle: false,
+        pin: false,
+        release_reveals: false,
+        leave_apart: false,
+    };
+    match reveal {
+        "fade" => off,
+        "shown" => TopBar {
+            auto_hide: false,
+            ..off
+        },
+        "handle" => TopBar {
+            handle: true,
+            ..off
+        },
+        "pin" => TopBar {
+            pin: true,
+            release_reveals: true,
+            ..off
+        },
+        _ => TopBar {
+            auto_hide: true,
+            handle: true,
+            pin: true,
+            release_reveals: true,
+            leave_apart: true,
+        },
+    }
 }
 
 /// Look A's mark in the picture's corner (`nextMark`).
@@ -197,7 +272,11 @@ pub(crate) fn picture_mark(s: &StateArgs) -> &'static str {
         return "none";
     }
     if s.outage {
-        return if s.outage_mark_due { "reconnecting" } else { "none" };
+        return if s.outage_mark_due {
+            "reconnecting"
+        } else {
+            "none"
+        };
     }
     if s.has_card() {
         "none"
@@ -232,11 +311,19 @@ pub(crate) struct Mark {
 }
 
 fn loading() -> Mark {
-    Mark { loading: true, glyph: None, ink: None }
+    Mark {
+        loading: true,
+        glyph: None,
+        ink: None,
+    }
 }
 
 fn glyph(name: &'static str, ink: &'static str) -> Mark {
-    Mark { loading: false, glyph: Some(name), ink: Some(ink) }
+    Mark {
+        loading: false,
+        glyph: Some(name),
+        ink: Some(ink),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -259,7 +346,14 @@ fn strip_state(
     caption: Option<Text>,
     actions: Vec<Button>,
 ) -> Strip {
-    Strip { title, ink, mark, caption, actions, sign_in: false }
+    Strip {
+        title,
+        ink,
+        mark,
+        caption,
+        actions,
+        sign_in: false,
+    }
 }
 
 /// The strip's state for a card, in the card's words.
@@ -288,9 +382,13 @@ pub(crate) fn strip(s: &StripArgs) -> Strip {
             None,
             vec![cancel],
         ),
-        "waitingForPicture" => {
-            strip_state(key("macScreen.card.waiting"), "secondary", loading(), None, vec![cancel])
-        }
+        "waitingForPicture" => strip_state(
+            key("macScreen.card.waiting"),
+            "secondary",
+            loading(),
+            None,
+            vec![cancel],
+        ),
         "failed" => strip_state(
             key("macScreen.card.failedTitle"),
             "danger",
@@ -351,7 +449,11 @@ pub(crate) fn strip(s: &StripArgs) -> Strip {
                 },
                 ink,
                 glyph(if removed { "lock" } else { "display" }, ink),
-                Some(token(if s.has_failed_detail { "$failedDetail" } else { "$endText" })),
+                Some(token(if s.has_failed_detail {
+                    "$failedDetail"
+                } else {
+                    "$endText"
+                })),
                 actions,
             )
         }
@@ -389,8 +491,10 @@ fn strip_refused(s: &StripArgs, close: Button) -> Strip {
             let signed_out = refusal == "notSignedIn";
             if signed_out || refusal != "notFound" {
                 // Not signed in: Try Again stays plain, the body offers the shared Sign In button.
-                actions
-                    .push(retry_request(card.requested.as_deref().unwrap_or("view"), !signed_out));
+                actions.push(retry_request(
+                    card.requested.as_deref().unwrap_or("view"),
+                    !signed_out,
+                ));
             }
             Strip {
                 title: refused_title(refusal),
@@ -474,10 +578,18 @@ fn session_steps() -> Vec<Text> {
 pub(crate) fn full_pane(f: &FullPaneArgs) -> FullPane {
     let card = &f.card;
     // A laptop or a desktop for a Mac, a display for anything else.
-    let symbol = if f.platform.as_deref() == Some("linux") { "display" } else { "desktopcomputer" };
+    let symbol = if f.platform.as_deref() == Some("linux") {
+        "display"
+    } else {
+        "desktopcomputer"
+    };
     let scope = card.scope.as_deref().unwrap_or("view");
     let hub_cancel = super::card::cancel("cancelRequest", Some("macScreen.hub.cancel"));
-    let base = FullPane { symbol, ink: "secondary", ..FullPane::default() };
+    let base = FullPane {
+        symbol,
+        ink: "secondary",
+        ..FullPane::default()
+    };
     let connecting = keyed("macScreen.full.connectingTitle", &["$name"]);
     match card.kind.as_str() {
         "unsupported" => FullPane {
@@ -555,7 +667,11 @@ pub(crate) fn full_pane(f: &FullPaneArgs) -> FullPane {
         "hubRefused" => refused(f, base),
         "hubRevoked" | "hubEnded" => {
             let removed = card.end.removes_access;
-            let again = if card.kind == "hubRevoked" { connect_again() } else { reconnect() };
+            let again = if card.kind == "hubRevoked" {
+                connect_again()
+            } else {
+                reconnect()
+            };
             FullPane {
                 symbol: if removed { "lock" } else { symbol },
                 ink: if removed { "danger" } else { "secondary" },
@@ -564,7 +680,11 @@ pub(crate) fn full_pane(f: &FullPaneArgs) -> FullPane {
                 } else {
                     keyed("macScreen.full.endedTitle", &["$name"])
                 },
-                why: Some(token(if f.has_failed_detail { "$failedDetail" } else { "$endText" })),
+                why: Some(token(if f.has_failed_detail {
+                    "$failedDetail"
+                } else {
+                    "$endText"
+                })),
                 secondary: vec![close_tab(false)],
                 primary: card.end.can_reconnect.then_some(again),
                 ..base
@@ -585,11 +705,17 @@ pub(crate) fn full_pane(f: &FullPaneArgs) -> FullPane {
 
 /// A failed session, said as what happened: asleep, locked, no picture, or an error with its details.
 fn failed(f: &FullPaneArgs, base: FullPane) -> FullPane {
-    let base =
-        FullPane { secondary: vec![close_tab(false)], primary: Some(retry_connect()), ..base };
+    let base = FullPane {
+        secondary: vec![close_tab(false)],
+        primary: Some(retry_connect()),
+        ..base
+    };
     let detail = Some(token("$failedDetail"));
     // The host gives a reason as words only (no code): sleep and lock are read from them.
-    if let Some(Cause { reason: Some(reason), .. }) = f.cause.as_ref().filter(|c| c.kind == "host")
+    if let Some(Cause {
+        reason: Some(reason),
+        ..
+    }) = f.cause.as_ref().filter(|c| c.kind == "host")
     {
         let lowered = reason.to_lowercase();
         if lowered.contains("sleep") {
