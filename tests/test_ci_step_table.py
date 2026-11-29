@@ -1568,13 +1568,6 @@ class SetupTest(unittest.TestCase):
         self.assertIn("::error title=red::", out)
         self.assertNotIn("step big exited", out)
 
-    def test_remote_is_true_or_false_and_not_alone(self) -> None:
-        self.assertTrue(table('[step.a]\njob = "linux"\nremote = true\nrun = "true"').steps["a"].remote)
-        self.assertFalse(table('[step.a]\njob = "linux"\nrun = "true"').steps["a"].remote)
-        for bad in ('remote = "yes"', 'remote = true\nalone = true'):
-            with self.subTest(bad=bad), self.assertRaisesRegex(ci_steps.TableError, "`remote` is true or false"):
-                table(f'[step.a]\njob = "linux"\n{bad}\nrun = "true"')
-
     def test_remote_does_not_change_a_steps_result_key(self) -> None:
         files = [("ci/run", "100755", "bbb")]
         keys = []

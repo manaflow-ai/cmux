@@ -26,9 +26,7 @@ cut short is skipped with a warning, not called red: the job is red already. `--
 run number) rotates which one starts first, so a base that stays red runs each of them in turn, not the first few
 every time (28 alone steps of 15 to 65 minutes fill no 85-minute job: base linux ran into its timeout on every run
 after cmux#64297, 10:07Z and 11:32Z on 11-28, so neither showed a verdict).
-A step with `remote = true` waits on a service off this machine (the build fleet's compile verdict) and uses no CPU
-here: it starts once the tools are ready, beside the other steps and not in one of their CPU slots, and every remote
-step waits at once. Was `alone`, so the swift canary's and the test compile's fleet waits (each up to 25 min) ran one
+Every remote step waits at once, outside the CPU steps' slots. Was `alone`, so the swift canary's and the test compile's fleet waits (each up to 25 min) ran one
 after the other once every other step had ended, the linux job idle for all of it: pr pipeline / linux 13.5 runner-min
 per merged PR, rolling 24 h to 11-29 01:00Z, its longest jobs 10.5-13 of their 12.8-16.3 min in swift-test-compile
 (jobs 141146873013, 141190367779). A blocking step's red (not in the post-merge batch) stops a remote wait still
@@ -814,20 +812,14 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                         red.set()
                     stop_on_red(result)
                     return result
-                # A `remote` step (a wait on the build fleet) starts first, beside the batch: as an `alone` step the
-                # test-target compile it submits began only after every other step ended, and it ended the linux job
-                # in 4 of 8 sampled runs, 10 to 25 min after the batch (11-28/29; lane ci-wall-resource-signal).
-                remote = [s for s in steps if s.remote and not s.alone]
-                waiting = ThreadPoolExecutor(max_workers=len(remote)) if remote else None
-                pending = [waiting.submit(run_and_print, s) for s in remote] if waiting else []
-                parallel = [s for s in steps if not s.alone and not s.remote]
+                # The remote steps (waits on the build fleet) started above, beside this batch: as `alone` steps the
+                # compiles they wait on began only after every other step ended, and ended the linux job 10 to 25 min
+                # after the batch (11-28/29; #66590, lane ci-wall-resource-signal).
+                parallel = [s for s in local if not s.alone]
                 if fail_fast:
                     # The cheap steps first, so the likeliest reds (guards, lints) come before a heavy step starts.
                     parallel.sort(key=lambda s: s.timeout)
                 results += pool.map(run_and_print, parallel)
-                results += [f.result() for f in pending]
-                if waiting:
-                    waiting.shutdown()
             # An `alone` step takes the whole machine: it runs by itself, after the others, in table order.
             # Once a blocking step failed the job is red, and the re-run runs every step again: an alone step
             # (the long ones: 15 to 65 minutes) would only spend the machine, so it is skipped. `alone_on_red`
