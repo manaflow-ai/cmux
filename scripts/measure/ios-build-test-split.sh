@@ -30,24 +30,25 @@ udid="$(python3 -I scripts/ci/ios_sim_udid.py)" || exit 1
 xcrun simctl boot "$udid" >/dev/null 2>&1 || true
 width="$(sysctl -n hw.physicalcpu)"
 
-xcb() {  # xcb DD ACTION LOG: one xcodebuild of the suite; prints its seconds; its exit goes in $rc
+xcb() {  # xcb DD ACTION LOG: one xcodebuild of the suite; its seconds go in $secs, its exit in $rc (no subshell)
   local dd=$1 action=$2 log=$3 t0=$SECONDS
   (cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$width" \
     xcodebuild "$action" -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" -enableCodeCoverage NO \
     -derivedDataPath "$dd" CODE_SIGNING_ALLOWED=NO -quiet "-only-testing:$suite") >"$log" 2>&1
   rc=$?
-  echo $((SECONDS - t0))
+  secs=$((SECONDS - t0))
+  [[ $rc == 0 ]] || tail -40 "$log"
 }
 
-rows=() split=() plain=() status=0
-s=$(xcb "$tmp/dd-split" build-for-testing "$out/split-build.log"); [[ $rc == 0 ]] || status=1
+rows=() split=() plain=() status=0 rc=0 secs=0
+xcb "$tmp/dd-split" build-for-testing "$out/split-build.log"; s=$secs; [[ $rc == 0 ]] || status=1
 rows+=("split | build-for-testing | $s s | exit $rc"); split+=("$s")
 for i in $(seq 1 "$runs"); do
-  s=$(xcb "$tmp/dd-split" test-without-building "$out/split-test-$i.log"); [[ $rc == 0 ]] || status=1
+  xcb "$tmp/dd-split" test-without-building "$out/split-test-$i.log"; s=$secs; [[ $rc == 0 ]] || status=1
   rows+=("split | test-without-building $i | $s s | exit $rc"); split+=("$s")
 done
 for i in $(seq 1 "$runs"); do
-  s=$(xcb "$tmp/dd-test" test "$out/test-$i.log"); [[ $rc == 0 ]] || status=1
+  xcb "$tmp/dd-test" test "$out/test-$i.log"; s=$secs; [[ $rc == 0 ]] || status=1
   rows+=("test | test $i | $s s | exit $rc"); plain+=("$s")
 done
 sum() { local n=0 x; for x in "$@"; do n=$((n + x)); done; echo $n; }
