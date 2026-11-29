@@ -11,7 +11,6 @@
 import { afterAll, expect, mock, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { broughtSentPrompt } from "../src/agent-session/acpmux/VirtualTranscript";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { settleReact } from "./support/domTeardown";
 
@@ -53,13 +52,14 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { broughtSentPrompt } = await import("../src/agent-session/acpmux/transcript/arrivals");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 installJsdomScroller(dom.window as never, () => VIEWPORT);
 
 // The page's send clock (`--agent-motion-send`): a gallery's 180 ms, or "" for the scale's step (0).
-let sendClock = "180ms";
+let sendClock = "180ms"; // motion-allow: a gallery's own send clock
 const realStyle = dom.window.getComputedStyle.bind(dom.window);
 dom.window.getComputedStyle = ((element: Element, pseudo?: string | null) => {
   const style = realStyle(element, pseudo);
@@ -244,7 +244,7 @@ test("on the product's 0 send clock, a send's rows land at once: no send chase",
   } finally {
     await act(async () => root.unmount());
     container.remove();
-    sendClock = "180ms";
+    sendClock = "180ms"; // motion-allow: a gallery's own send clock
   }
 });
 

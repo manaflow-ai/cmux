@@ -1,6 +1,15 @@
+import { CLOUD_SETUP_REQUIRED, readCloudSetupNeed, type CloudSetupNeed } from "./cloudSetup";
 import type { CloudStartAnswer } from "./cloudRun";
+import type { CloudStartPick } from "./newtab/draftFolder";
 import { cloudPlanTeamRefusal, type CloudPlanTeamRefusal } from "./cloudPlanTeams";
-import { translate } from "./i18n";
+import {
+  cloudPlansNamed,
+  cloudSizeLocked,
+  cloudSizeLockedMessage,
+  type CloudPlanId,
+  type CloudSizeLocked,
+} from "./cloudPlans";
+import { translate, type StringKey } from "./i18n";
 import { errorMessage } from "./transportErrors";
 import { sliceWhole } from "../../ui/wholeChars";
 
@@ -26,9 +35,18 @@ export type CloudStartProgress = {
   key: string;
   /// The person's message.
   task: string;
+  /// Messages sent with Return while the start ran ("just go", cloudStartJustGo): they show under the
+  /// message and go with the started chat's first prompt (the host joins them, `chat.cloudStartQueue`).
+  queued?: string[];
   state: "starting" | "failed";
+  /// The agent and model the start runs (`harness` id, `model` id): the composer's model chip names them while the
+  /// start shows, so it never reads the picker's default (Opus) for a start that went as GPT-6.1 Sol (cmux#45774).
+  pick?: CloudStartPick;
   /// The folder's name (its last path part).
   folder?: string;
+  /// The folder the start copies, whole (trailing slashes dropped): the composer's folder chip names it while the
+  /// start shows, so it never reads No folder for a start that went with one (cmux#46023).
+  cwd?: string;
   step?: CloudStartStep;
   /// The machine's name, and its size as the host words it ("4 CPU, 16 GB").
   machine?: string;
@@ -44,8 +62,14 @@ export type CloudStartProgress = {
   /// A plan refusal in a team (`cloud_plan_required` with the host's teams): the card says "This team
   /// has no Cloud plan", names the team and offers the person's own (cloudPlanTeams.ts).
   planTeam?: CloudPlanTeamRefusal;
+  /// The plans a `cloud_plan_required` refusal named for the pricing card (cloudPlans.ts `cloudPlansNamed`); none
+  /// named: the card offers cmux NEXT's own.
+  plans?: CloudPlanId[];
   /// The start waits on the person's browser sign-in (`cloud.signIn`): the card says so, not "starting".
   signingIn?: true;
+  /// No connection serves the picker's model (`cloud_setup_required`): the chat shows Set up Cloud
+  /// (cloudSetup.ts), naming it; with `signingIn`, it waits for the connection a button began.
+  cloudSetup?: CloudSetupNeed;
   /// The agent the chat starts, by name ("Claude Code"), for the opening step.
   agent?: string;
   /// No project: nothing is copied, so the card shows no copy step.
@@ -55,9 +79,19 @@ export type CloudStartProgress = {
   repository?: string;
   /// The environment whose setup status is being reported by cmux-platform.
   environmentId?: string;
+  /// The environment selected for this start. Kept separately from `environmentId` because a failed
+  /// plan may not have returned the resolved id yet; Retry must still name the same target.
+  environment?: string;
+  /// When the person's Send began the start (or its sign-in came back), ms since epoch: the quiet line's one
+  /// clock counts from it across every stage, so it never drops back to 0s when the host names the next stage
+  /// (cmux#66059: "starting cloud machine - 6s and then goes back to starting cloud machine - 0s").
+  startedAt?: number;
   /// Client-side timing for the machine and harness phases. Milliseconds since epoch.
   machineStartedAt?: number;
   machineFinishedAt?: number;
+  /// The machine step waits out a pause or a resume in flight (the host's `waking`, decided by Rust's
+  /// `cloud_move_settle`, ask-259986a6c4): the card says "Waking machine".
+  waking?: boolean;
   harnessStartedAt?: number;
   harnessFinishedAt?: number;
   /// The git-seed status, forwarded from `git.seed.status`.
@@ -77,10 +111,68 @@ export type CloudStartProgress = {
   /// nothing waits on the person: the card says so. The composer is open throughout a start and what
   /// is typed moves to the chat as a draft. It holds until the start ends.
   stalled?: true;
+  /// When the start last moved (cloudStartPushed): a step, a phase, a count or a byte more. Milliseconds
+  /// since epoch. A push that repeats what the card already shows does not move it, so a copy that keeps
+  /// saying "0 of 46,516 files" four times a second still stalls.
+  advancedAt?: number;
   /// A folder too big to copy that is not a git repository (`cloud_folder_too_big`, the host's check before
   /// any machine): the card says why and offers the repositories inside it, another folder or none.
   tooBig?: CloudFolderTooBig;
+  /// The folder needs a larger machine than the plan includes (`cloud_size_locked`): the card names the size and
+  /// offers the plan that includes it (none: the largest plan already), This Mac and Retry.
+  sizeLocked?: CloudSizeLocked;
+  /// What failed and the step the card offers (the host's `details.surface`, cmux-cloud-start-core
+  /// `surface::surface`; ask-17e4ae3662): the card's headline and next line above the failure's words.
+  surface?: CloudStartSurface;
+  /// This page did not send the start: an earlier page of this pane did, and this one was built again while it ran
+  /// (the host's `cloudStartResume`, cloudStartResume.ts). No answer comes to this page; the host's `ended` push ends it.
+  resumed?: true;
+  /// The host opened the chat on its machine (`cloud.startChat` answered ok) while this page carries it (a start in
+  /// place re-homes the page, cmux-cloud-start-core `one_pane`): the card, with the sent prompt, stays until the
+  /// Cloud chat's first page is drawn, so the pane never blanks between the two (cloudStartOpened.ts).
+  opened?: true;
 };
+
+/// The failed card's headline and next step (cmux-cloud-start-core `surface::What` and `surface::Next`), each
+/// with its catalog key.
+export const SURFACE_WHAT = {
+  machineDidNotStart: "cloudStart.failed.machineDidNotStart",
+  repoDidNotClone: "cloudStart.failed.repoDidNotClone",
+  folderMissing: "cloudStart.failed.folderMissing",
+  agentOutOfUsage: "cloudStart.failed.agentOutOfUsage",
+  agentRateLimited: "cloudStart.failed.agentRateLimited",
+  agentNotSignedIn: "cloudStart.failed.agentNotSignedIn",
+  agentDidNotStart: "cloudStart.failed.agentDidNotStart",
+  cloudSignedOut: "cloudStart.failed.cloudSignedOut",
+  accountChanged: "cloudStart.failed.accountChanged",
+  appNotConnected: "cloudStart.failed.appNotConnected",
+  machineCap: "cloudStart.failed.machineCap",
+  spendCap: "cloudStart.failed.spendCap",
+} as const satisfies Record<string, StringKey>;
+export const SURFACE_NEXT = {
+  retry: "cloudStart.next.retry",
+  agentSignIn: "cloudStart.next.agentSignIn",
+  cloudSignIn: "cloudStart.next.cloudSignIn",
+  waitForUsage: "cloudStart.next.waitForUsage",
+  waitThenRetry: "cloudStart.next.waitThenRetry",
+  repoAccess: "cloudStart.next.repoAccess",
+  pickFolder: "cloudStart.next.pickFolder",
+  openApp: "cloudStart.next.openApp",
+  freeMachine: "cloudStart.next.freeMachine",
+  billing: "cloudStart.next.billing",
+} as const satisfies Record<string, StringKey>;
+export type CloudStartSurface = { what: keyof typeof SURFACE_WHAT; next: keyof typeof SURFACE_NEXT };
+
+/// The host's `details.surface`, when it names a headline and a step this card has words for.
+export function cloudStartSurface(details: unknown): CloudStartSurface | undefined {
+  if (!details || typeof details !== "object") return undefined;
+  const surface = (details as { surface?: unknown }).surface;
+  if (!surface || typeof surface !== "object") return undefined;
+  const { what, next } = surface as { what?: unknown; next?: unknown };
+  if (typeof what !== "string" || typeof next !== "string") return undefined;
+  if (!Object.hasOwn(SURFACE_WHAT, what) || !Object.hasOwn(SURFACE_NEXT, next)) return undefined;
+  return { what: what as CloudStartSurface["what"], next: next as CloudStartSurface["next"] };
+}
 
 /// The host's `cloud_folder_too_big` details (CloudMoveCLI.StartChatPreflightRefusal `details`).
 export type CloudFolderTooBig = {
@@ -197,6 +289,9 @@ export type CloudStartupOperation = {
   fallback?: string;
   /// The cmux GitHub App's install page, when the machine could not read a private repository.
   installUrl?: string;
+  /// A very large folder's first pass: how many files stayed on this Mac (`left_on_mac`), so the card
+  /// does not read a partial copy as complete. Absent when nothing was left.
+  leftOnMac?: number;
   progress?: {
     receivedBytes?: number;
     objects?: number;
@@ -228,17 +323,41 @@ export function cloudStartBegun(
   agent?: string,
   home?: boolean,
   signingIn?: boolean,
+  cloudSetup?: CloudSetupNeed,
+  pick?: CloudStartPick,
+  environment?: string,
+  startedAt?: number,
 ): CloudStartProgress {
-  const folder = cwd?.replace(/\/+$/, "").split("/").pop();
+  const whole = cwd?.replace(/\/+$/, "");
+  const folder = whole?.split("/").pop();
   return {
     key,
     task,
     state: "starting",
-    ...(folder ? { folder } : {}),
+    ...(folder ? { folder, cwd: whole } : {}),
     ...(agent ? { agent } : {}),
     ...(home ? { home: true } : {}),
     ...(signingIn ? { signingIn: true } : {}),
+    ...(cloudSetup ? { cloudSetup } : {}),
+    ...(environment ? { environment } : {}),
+    ...(pick ? { pick } : {}),
+    // The machine step is what the Send waits on first (the host's preflight and readiness reads run before its
+    // `machine` push): its row and the quiet line count from the Send, not from that push. A start waiting on a
+    // sign-in counts once it comes back (cloudStartSignedIn).
+    ...(startedAt !== undefined && !signingIn ? { startedAt, machineStartedAt: startedAt } : {}),
   };
+}
+
+/// A Cloud send the page held back because the account has no Cloud plan (`cloudMachine.list` `plan.state` `none`):
+/// nothing went to the host, and the card shows the plans in the start's place (CloudStartView), as for the
+/// platform's own `cloud_plan_required`.
+export function cloudStartPlanHeld(key: string, task: string, cwd: string | undefined): CloudStartProgress {
+  return { ...cloudStartBegun(key, task, cwd), state: "failed", code: "cloud_plan_required", refusedHere: true };
+}
+
+/// A setup remains the held send's while the panel is waiting on Settings.
+export function heldCloudSetup(start: CloudStartProgress | undefined): CloudSetupNeed | undefined {
+  return start?.state === "failed" || start?.signingIn ? start.cloudSetup : undefined;
 }
 
 /// Start `key`'s sign-in came back signed in and the start goes on: the card leaves its waiting for
@@ -246,10 +365,11 @@ export function cloudStartBegun(
 export function cloudStartSignedIn(
   current: CloudStartProgress | undefined,
   key: string,
+  now: number = Date.now(),
 ): CloudStartProgress | undefined {
   if (current?.key !== key || !current.signingIn) return current;
-  const { signingIn: _signedIn, ...started } = current;
-  return started;
+  const { signingIn: _signedIn, cloudSetup: _cloudSetup, ...started } = current;
+  return { ...started, startedAt: started.startedAt ?? now, machineStartedAt: started.machineStartedAt ?? now };
 }
 
 /// Text the card shows from the host: one line, at most `max` characters.
@@ -270,7 +390,57 @@ function logLine(value: unknown, max: number): string | undefined {
 export function cloudStartPushed(
   current: CloudStartProgress | undefined,
   push: unknown,
+  now: number = Date.now(),
 ): CloudStartProgress | undefined {
+  const pushed = pushedFields(current, push);
+  if (!current || !pushed || pushed === current) return pushed;
+  const next = stepTimes(current, pushed, now);
+  // Only a push that moved the start counts as word from the host (watchCloudStartStall).
+  const moved = current.advancedAt === undefined || cloudStartMark(next) !== cloudStartMark(current);
+  return { ...next, advancedAt: moved ? now : current.advancedAt };
+}
+
+/// The client-side times of `next`'s steps, from when this page saw each begin, where the host sent none:
+/// the machine from its `machine` step, its end (and so the copy's start) at the next step, the agent's
+/// start at `opening`. The host's own times win. A running copy's later lines keep its start time, so its
+/// step line's clock never resets to zero mid-copy (Austin, 2026-11-24: "show the seconds").
+function stepTimes(current: CloudStartProgress, next: CloudStartProgress, now: number): CloudStartProgress {
+  const stamped = { ...next };
+  if (next.step !== current.step) {
+    if (next.step === "machine") stamped.machineStartedAt ??= now;
+    if (next.step === "folder" || next.step === "opening") stamped.machineFinishedAt ??= now;
+    if (next.step === "opening") stamped.harnessStartedAt ??= now;
+  }
+  const kept = current.clone?.startedAt;
+  if (stamped.clone && stamped.clone.startedAt === undefined && kept !== undefined)
+    stamped.clone = { ...stamped.clone, startedAt: kept };
+  return stamped;
+}
+
+/// What of a start shows that it moves: its step, each step's state and phase, and the clone's counts.
+/// Times, words and repeats are not in it.
+function cloudStartMark(start: CloudStartProgress): string {
+  const clone = start.clone;
+  const setup = start.setup;
+  return JSON.stringify([
+    start.step,
+    start.initialized,
+    Boolean(start.ask),
+    Boolean(start.signingIn),
+    start.machineFinishedAt,
+    start.harnessStartedAt,
+    clone?.state,
+    clone?.phase,
+    clone?.progress?.filesDone,
+    clone?.progress?.receivedBytes,
+    clone?.progress?.objects,
+    setup?.state,
+    setup?.status,
+    setup?.logTail?.length,
+  ]);
+}
+
+function pushedFields(current: CloudStartProgress | undefined, push: unknown): CloudStartProgress | undefined {
   if (!current || current.state !== "starting" || typeof push !== "object" || push === null) return current;
   const fields = push as Record<string, unknown>;
   if (fields.key !== current.key) return current;
@@ -296,6 +466,8 @@ export function cloudStartPushed(
   const directMachineFinished = number(fields.machineFinishedAt ?? fields.machine_finished_at);
   const directHarnessStarted = number(fields.harnessStartedAt ?? fields.harness_started_at);
   const directHarnessFinished = number(fields.harnessFinishedAt ?? fields.harness_finished_at);
+  if (fields.waking === true) next.waking = true;
+  if (fields.waking === false) delete next.waking;
   if (directMachineStarted !== undefined) next.machineStartedAt = directMachineStarted;
   if (directMachineFinished !== undefined) next.machineFinishedAt = directMachineFinished;
   if (directHarnessStarted !== undefined) next.harnessStartedAt = directHarnessStarted;
@@ -316,10 +488,16 @@ export function cloudStartPushed(
     if (machineTiming) Object.assign(next, prefixedTiming("machine", machineTiming));
     if (harnessTiming) Object.assign(next, prefixedTiming("harness", harnessTiming));
   }
-  const clone = operation(fields.clone ?? fields.gitSeed ?? fields.seed ?? fields["git.seed"]);
+  const cloneFields = fields.clone ?? fields.gitSeed ?? fields.seed ?? fields["git.seed"];
+  const clone = operation(cloneFields);
   // The copy's final answer does not repeat why a seed copied: its live lines said so, and it stays.
   const ended = clone?.state === "done" || clone?.state === "failed";
-  if (clone) next.clone = ended ? { ...pick(next.clone, ["fallback", "installUrl"]), ...clone } : clone;
+  if (clone) next.clone = ended ? { ...pick(next.clone, ["fallback", "installUrl", "leftOnMac"]), ...clone } : clone;
+  else {
+    // A plain copy's end reports no seed state, only the files its first pass left here: the copy is over.
+    const leftOnMac = filesLeftOnMac(asRecord(cloneFields));
+    if (leftOnMac !== undefined) next.clone = { ...(next.clone ?? { state: "done" }), leftOnMac };
+  }
   const setup = setupStatus(fields.setup ?? fields.environment);
   if (setup) next.setup = setup;
   // The host's question: `null` takes it away (answered, or the wait ended); a malformed one changes nothing.
@@ -378,6 +556,12 @@ function pick<T extends object, K extends keyof T>(value: T | undefined, keys: r
   return picked;
 }
 
+/** A first pass's count of files left on this Mac (`left_on_mac`): a positive whole number, else undefined. */
+function filesLeftOnMac(record: Record<string, unknown> | undefined): number | undefined {
+  const left = number(record?.leftOnMac ?? record?.left_on_mac);
+  return left !== undefined && Number.isSafeInteger(left) && left > 0 ? left : undefined;
+}
+
 function operation(value: unknown): CloudStartupOperation | undefined {
   const record = asRecord(value);
   if (!record) return undefined;
@@ -416,6 +600,7 @@ function operation(value: unknown): CloudStartupOperation | undefined {
     : undefined;
   const fallback = line(record.fallback, 80);
   const installUrl = httpsUrl(record.installUrl ?? record.install_url);
+  const leftOnMac = filesLeftOnMac(record);
   return {
     state,
     ...(startedAt !== undefined && { startedAt }),
@@ -424,6 +609,7 @@ function operation(value: unknown): CloudStartupOperation | undefined {
     ...(phase && { phase }),
     ...(fallback && { fallback }),
     ...(installUrl && { installUrl }),
+    ...(leftOnMac !== undefined && { leftOnMac }),
     ...(progress && Object.keys(progress).length > 0 && { progress }),
   };
 }
@@ -489,9 +675,23 @@ export function cloudStartEnded(
     const { signingIn: _s, ask: _a, retryable: _r, ...rest } = current;
     return { ...rest, state: "failed", code: spend, message: translate(SPEND_WORDS[spend]) };
   }
+  // The folder needs a larger machine than the plan includes (the platform's size check before any machine): the
+  // size in plain words and the plan that includes it; Retry stays, for after an upgrade.
+  const locked = answer.code === "cloud_size_locked" ? cloudSizeLocked(answer.details) : undefined;
+  if (locked) {
+    const { signingIn: _s, ask: _a, planTeam: _p, plans: _pl, stalled: _st, ...rest } = current;
+    return {
+      ...rest,
+      state: "failed",
+      code: answer.code,
+      message: cloudSizeLockedMessage(locked),
+      sizeLocked: locked,
+      retryable: true,
+    };
+  }
   // A folder too big to copy (the host's check before any machine): no step ran, no Retry, the folder's way on instead.
   if (answer.code === "cloud_folder_too_big") {
-    const { signingIn: _s, ask: _a, retryable: _r, planTeam: _p, stalled: _st, ...rest } = current;
+    const { signingIn: _s, ask: _a, retryable: _r, planTeam: _p, plans: _pl, stalled: _st, ...rest } = current;
     const tooBig = cloudFolderTooBig(answer.details);
     return {
       ...rest,
@@ -506,8 +706,21 @@ export function cloudStartEnded(
     ? cloudRefusalText(answer.code, answer.message)
     : (hostFailureText(answer.code, answer.message) ?? line(answer.message, 240));
   // A failed start waits on no sign-in (its card offers the sign in again instead) and asks nothing more.
-  const { signingIn: _signingIn, ask: _ask, planTeam: _planTeam, stalled: _stalled, ...ended } = current;
+  const {
+    signingIn: _signingIn,
+    ask: _ask,
+    planTeam: _planTeam,
+    plans: _plans,
+    stalled: _stalled,
+    cloudSetup: _cloudSetup,
+    sizeLocked: _sizeLocked,
+    surface: _surface,
+    ...ended
+  } = current;
+  const surface = refusedHere ? undefined : cloudStartSurface(answer.details);
   const planTeam = answer.code === "cloud_plan_required" ? cloudPlanTeamRefusal(answer.details) : undefined;
+  const plans = answer.code === "cloud_plan_required" ? cloudPlansNamed(answer.details) : undefined;
+  const cloudSetup = answer.code === CLOUD_SETUP_REQUIRED ? readCloudSetupNeed(answer.details) : undefined;
   return {
     ...ended,
     state: "failed",
@@ -516,6 +729,9 @@ export function cloudStartEnded(
     ...(refusedHere ? { refusedHere } : {}),
     ...(answer.retryable ? { retryable: true } : {}),
     ...(planTeam ? { planTeam } : {}),
+    ...(plans ? { plans } : {}),
+    ...(cloudSetup ? { cloudSetup } : {}),
+    ...(surface ? { surface } : {}),
   };
 }
 
@@ -555,13 +771,24 @@ function hostFailureText(code: string, hostWords?: string): string | undefined {
 /// try again) retries or runs here, and anything else runs the prompt on this Mac. Empty for a start still on its way,
 /// one the host marked retryable (its own Retry), and the refusals whose card words their own way on (sign in, the
 /// plan, a cap, a folder too big).
-export type CloudStartWayOn = "retry" | "pick-folder" | "no-folder" | "new-cloud-chat" | "run-here" | "dismiss";
+export type CloudStartWayOn =
+  | "retry"
+  | "reload"
+  | "pick-folder"
+  | "no-folder"
+  | "new-cloud-chat"
+  | "run-here"
+  | "dismiss";
+/// An opened start whose Cloud chat never drew in this tab (cloudStartOpened `cloudChatNotShown`): its way on reloads
+/// the tab, which attaches the chat again; never a second start.
+export const CLOUD_CHAT_NOT_SHOWN = "cloud_chat_not_shown";
 const OWN_RECOVERY = new Set([
   "not_signed_in",
   "cloud_plan_required",
   "cloud_spend_cap",
   "cloud_member_budget",
   "cloud_folder_too_big",
+  "cloud_size_locked",
 ]);
 const FOLDER_REFUSALS = new Set([
   "cloud_folder_missing",
@@ -577,6 +804,7 @@ export function cloudStartWayOn(start: CloudStartProgress): readonly CloudStartW
   const code = start.code ?? "";
   if (start.state !== "failed" || start.retryable || OWN_RECOVERY.has(code)) return [];
   if (FOLDER_REFUSALS.has(code)) return ["pick-folder", "no-folder"];
+  if (code === CLOUD_CHAT_NOT_SHOWN) return ["reload", "dismiss"];
   if (code === "unavailable_now") return ["new-cloud-chat"];
   if (RETRY_REFUSALS.has(code)) return ["retry"];
   if (code === "cloud_start_failed") return ["retry", "run-here"];
@@ -641,8 +869,9 @@ function cloudStartMayStall(start: CloudStartProgress): boolean {
   return start.state === "starting" && !start.stalled && !start.ask && !start.signingIn;
 }
 
-/// Arms the stall timer for `start` as it is now: `stall(key)` runs once after `ms` with no newer
-/// state (each push makes a new `start`, and the caller disarms the old timer). Returns the disarm.
+/// Arms the stall timer for `start` as it is now: `stall(key)` runs once `ms` after the start last moved
+/// (`advancedAt`; arming time when it never said), so a push that only repeats itself never puts it off
+/// (each push makes a new `start`, and the caller disarms the old timer). Returns the disarm.
 export function watchCloudStartStall(
   start: CloudStartProgress | undefined,
   stall: (key: string) => void,
@@ -651,8 +880,10 @@ export function watchCloudStartStall(
     const timer = setTimeout(run, after);
     return () => clearTimeout(timer);
   },
+  now: number = Date.now(),
 ): () => void {
   if (!start || !cloudStartMayStall(start)) return () => undefined;
   const key = start.key;
-  return schedule(() => stall(key), ms);
+  const left = start.advancedAt === undefined ? ms : Math.max(0, start.advancedAt + ms - now);
+  return schedule(() => stall(key), left);
 }

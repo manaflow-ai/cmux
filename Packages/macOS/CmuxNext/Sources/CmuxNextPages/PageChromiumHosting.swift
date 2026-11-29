@@ -22,7 +22,7 @@ public protocol PageChromiumHosting: AnyObject {
     func serves(_ page: PageDescriptor) -> Bool
     /// Makes an empty Chromium page for `page` and returns once its browser exists, before any
     /// document loads, so the host can set the page up
-    /// (``ChromiumPageHostBridge/setupCalls(handlers:documentScripts:)``) and then call
+    /// (``ChromiumPageHostBridge/setUp(documentScripts:)``) and then call
     /// ``PageChromiumPage/load(_:)``. Async because Chromium starts on its first page.
     ///
     /// - Parameter page: The page's descriptor (its origin and policy).
@@ -53,6 +53,8 @@ public protocol PageChromiumHosting: AnyObject {
 extension PageChromiumPage {
     /// No clip: the page shows as a plain rectangle.
     public var windowClip: CGPath? { nil }
+    /// Not hosted: the page draws in Chromium's child window.
+    public var drawsInHostLayer: Bool { false }
     /// No docked DevTools: the page has its whole view.
     public var dockedDevTools: (page: CGRect, devTools: CGRect)? { nil }
     /// No DevTools image.
@@ -100,6 +102,10 @@ public protocol PageChromiumPage: AnyObject {
     /// a docked column shows only its uncovered part); nil when the page shows as a plain
     /// rectangle. A window image paints the page's image only inside it.
     var windowClip: CGPath? { get }
+    /// Whether Chromium's pixels for the page show in the host window's own layer tree now (layer hosting: a
+    /// `CALayerHost` under ``contentView``), so a layer clip over the page cuts them; false while they show in
+    /// Chromium's child window, which no layer clip cuts (``PageWebView/drawsInOwnWindow``).
+    var drawsInHostLayer: Bool { get }
     /// The page's own area and its docked DevTools' area, in ``contentView``'s coordinates, while
     /// DevTools are docked beside the page (Inspect Element); nil otherwise. A window image paints
     /// the page's image only in the page's area, and the DevTools' own image in theirs.
@@ -115,6 +121,11 @@ public protocol PageChromiumPage: AnyObject {
     /// - Returns: The method's JSON result.
     /// - Throws: When the page is gone or the method fails.
     func devTools(_ method: String, params: [String: any Sendable]) async throws -> String
+    /// Sends a DevTools protocol method now, after every call sent before it, and returns what awaits its JSON
+    /// result (throwing as ``devTools(_:params:)`` does). Calls started one after another in one turn reach the
+    /// page in that order, and their answers come in about one round trip instead of one each
+    /// (``ChromiumPageHostBridge/startSetUp(documentScripts:)``).
+    func startDevTools(_ method: String, params: [String: any Sendable]) -> @MainActor () async throws -> String
     /// Runs a bounded long-lived evaluation (a DEBUG DOM waiter) beyond the ordinary short-call deadline.
     func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String
     #if DEBUG || CMUX_BENCH_HOOKS
@@ -164,6 +175,11 @@ public nonisolated enum PageChromiumEvent: Sendable, Equatable {
     /// The Chromium browser itself went away (not closed by the host): the page cannot come back
     /// in Chromium.
     case ended
+    /// The Chromium engine stopped for the app's quit (`CEFRuntime.shutdown` closed every browser): the page is
+    /// not reopened in WebKit, and no crash is reported. Each quit was logged as every Chromium page's crash and
+    /// started a WebKit load of each while the app quit (Leo's Mac, 2026-11-21: four quits read as four
+    /// "chromium-failed" New Tab pages).
+    case engineStopped
     /// The page asked to open `url` in a new tab or window (`window.open`, a `target=_blank` link).
     case openRequested(URL)
     /// A drag of these files from outside the app entered the page (their paths, which the page

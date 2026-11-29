@@ -382,16 +382,6 @@ fn v2_pr03b_catchup_peak_rss() {
     eprintln!("v2.pr03b.catchup_peak_rss small={small:?}");
     eprintln!("v2.pr03b.catchup_peak_rss god={god:?}");
     let chunk = acpmux_core::chat::source::CHUNK_BYTES as u64;
-    for (name, run) in [("small", &small), ("god", &god)] {
-        assert!(run.equal, "{name}: the book equals what translate gives");
-        assert!(run.held_max <= chunk, "{name}: the source held one chunk ({})", run.held_max);
-        assert!(
-            run.read * 5 <= run.log_bytes * 6,
-            "{name}: read {} of {}",
-            run.read,
-            run.log_bytes
-        );
-    }
     // The probe: resident size's rise, which glibc's held free pages and the kernel's page cache
     // move (printed, not gated).
     eprintln!(
@@ -424,11 +414,26 @@ fn v2_pr03b_catchup_peak_rss() {
         )
         .unwrap();
     }
+    for (name, run) in [("small", &small), ("god", &god)] {
+        assert!(run.equal, "{name}: the book equals what translate gives");
+        assert!(run.held_max <= chunk, "{name}: the source held one chunk ({})", run.held_max);
+        assert!(
+            run.read * 5 <= run.log_bytes * 6,
+            "{name}: read {} of {}",
+            run.read,
+            run.log_bytes
+        );
+    }
     assert!(
         ratio <= 1.2,
         "god's actor held {} KiB at most against small's {} KiB",
         god.held_kib,
         small.held_kib
+    );
+    // With no stretch ended both are (0, 0), and a growth of 0 would pass.
+    assert!(
+        last_n > quarter_n,
+        "god's growth check needs two stretches ended: a quarter of the way at {quarter_n}, the last at {last_n}"
     );
     assert!(
         growth <= GOD_ANON_ALLOWANCE_KIB,
