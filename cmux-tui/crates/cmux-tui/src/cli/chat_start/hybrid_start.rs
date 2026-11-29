@@ -143,14 +143,14 @@ pub(super) fn account(
 }
 
 /// Whether a hybrid start takes `--attach` ([`crate::feature_flags::hybrid_attach_enabled`]).
-fn attach_on() -> bool {
+pub(super) fn attach_on() -> bool {
     crate::feature_flags::hybrid_attach_enabled(
         &|name| std::env::var(name).ok(),
         &crate::feature_flags::disables,
     )
 }
 
-fn flag() -> Option<bool> {
+pub(super) fn flag() -> Option<bool> {
     crate::feature_flags::hybrid_chat_start_flag(
         &|name| std::env::var(name).ok(),
         &crate::feature_flags::disables,

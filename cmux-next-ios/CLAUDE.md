@@ -9,13 +9,16 @@ Maintainers: team-specific workflow notes live in the maintainers' private docs.
 ## See your change: edit to visible
 
 Nothing builds or boots a simulator on the person's Mac (root rule). Pick the fastest route that
-covers your change:
+covers your change.
+
+Start with [docs/ios-iterate.md](../docs/ios-iterate.md): the one-page loop (take a slot, `swift`/`swap`, `test`).
 
 | Route | Edit to visible | Use it for |
 |---|---|---|
-| Simulator step: `scripts/ci/cmux-next-ios-sim.sh build` on a Mac with Xcode (evidence in `artifacts/ios-sim/evidence.zip`) | `build` takes a few minutes; the Rust FFI xcframework is cached by its inputs | PR evidence: `build`, `test` (with `only=`, `ui=`, `video`, `profile`), `bench`; modes are in the script's header |
-| Always-on simulator, `scripts/ios-live/ios-live swap` (on `feat-cmux-next` since [#45435](https://github.com/manaflow-ai/cmux/pull/45435), 2026-11-23): your checkout's diff, warm-rebuilt and relaunched | about 16 s | Any change, from any checkout, no simulator step. One driver at a time: `ios-live lease take` before anything that touches the app; `shot`, `tree`, `status`, `log` need no lease. Leave it running. See `scripts/ios-live/README.md` |
-| Swift live code, `ios-live swift` / `scripts/live-code/ios-sim.sh patch OUT FILE.swift` ([#45397](https://github.com/manaflow-ai/cmux/pull/45397), `ios-sim.sh` not on `feat-cmux-next` yet; check `ls scripts/live-code/ios-sim.sh`) | about 1.9 s once it lands | DEBUG simulator builds only. Until `ios-sim.sh` is on the branch, `ios-live swift` and `undo` refuse ("not a live code build") and `swap` is the live route. A patch that changes a `some View` type is refused; use `swap` for those |
+| Swift live code, `scripts/ios-live/ios-live swift` (on `feat-cmux-next` since [#56413](https://github.com/manaflow-ai/cmux/pull/56413), 2026-11-25) | about 2 s on the host, 5 s from another machine | Function and SwiftUI `body` edits, no rebuild or relaunch. DEBUG simulator builds only. A patch that changes a `some View` type is refused; use `swap` for those |
+| Always-on simulator, `scripts/ios-live/ios-live swap` ([#45435](https://github.com/manaflow-ai/cmux/pull/45435)): your checkout's diff, warm-rebuilt and relaunched | about 16 s | Any change, from any checkout, no simulator step. `ios-live lease take` first (it hands out an already built slot first); `shot`, `tree`, `status`, `log` need no lease. See `scripts/ios-live/README.md` |
+| A proof run on your slot's Mac: `ios-live test test only=... ui=... video` | the run's own minutes, no fleet queue | The same `cmux-next-ios-sim.sh` modes (`test`, `shots`, `build`) with warm DerivedData; evidence in `artifacts/ios-live-test/ID/`. `cmux ios verify` uses it for its shards by default |
+| Fleet simulator step: `cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh ...` | queue 215 min p50 on 2026-11-28/29, then the run | Modes a slot does not take (`pair-e2e`, `bench`, `clips`, `release-build`, pinned hosts); modes are in the script's header |
 
 What CI runs on a PR into `feat-cmux-next` (checked against the workflows on 2026-11-23):
 
