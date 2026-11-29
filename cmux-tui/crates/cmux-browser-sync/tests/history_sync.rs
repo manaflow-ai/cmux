@@ -14,16 +14,21 @@ use cmux_browser_sync::sealed::{
 };
 use cmux_history::{NewVisit, RemoteVisitChange, SyncedVisit, VisitActor, VisitStore};
 
+/// The store's page: at most this many records per answer, the cursor the last revision in the page.
+const PAGE: usize = 1000;
+
 /// The store's rule, in memory.
 #[derive(Default)]
 struct FakeStore {
     revision: RefCell<u64>,
     records: RefCell<BTreeMap<(String, String, String), SealedRecord>>,
+    calls: RefCell<usize>,
 }
 
 impl SealedTransport for FakeStore {
     async fn exchange(&self, since: u64, push: &[SealedRecord]) -> anyhow::Result<SealedPull> {
         assert!(push.len() <= sealed::MAX_PUSH);
+        *self.calls.borrow_mut() += 1;
         let mut records = self.records.borrow_mut();
         for incoming in push {
             assert!(incoming.revision.is_none(), "the client never sends a revision");
@@ -40,7 +45,9 @@ impl SealedTransport for FakeStore {
         let mut out: Vec<SealedRecord> =
             records.values().filter(|r| r.revision.unwrap() > since).cloned().collect();
         out.sort_by_key(|r| r.revision);
-        Ok(SealedPull { cursor: *self.revision.borrow(), records: out })
+        out.truncate(PAGE);
+        let cursor = out.last().and_then(|r| r.revision).unwrap_or(since);
+        Ok(SealedPull { cursor, records: out })
     }
 }
 
@@ -89,10 +96,10 @@ impl Device {
         }
     }
 
-    /// What the daemon adapter will do: feed, round, apply, ack.
-    async fn sync(&mut self, server: &FakeStore, keys: &ProfileKeys) -> usize {
-        let feed = self.store.sync_changes(self.mark, 10_000).unwrap();
-        let local: Vec<LocalHistoryChange> = feed
+    fn local(&self) -> Vec<LocalHistoryChange> {
+        self.store
+            .sync_changes(self.mark, 10_000)
+            .unwrap()
             .iter()
             .map(|change| LocalHistoryChange {
                 profile: "default".into(),
@@ -100,7 +107,13 @@ impl Device {
                 updated_at_ms: u64::try_from(change.at_ms).unwrap(),
                 visit: change.visit.as_ref().map(to_wire),
             })
-            .collect();
+            .collect()
+    }
+
+    /// What the daemon adapter will do: feed, round, apply, ack.
+    async fn sync(&mut self, server: &FakeStore, keys: &ProfileKeys) -> usize {
+        let feed = self.store.sync_changes(self.mark, 10_000).unwrap();
+        let local = self.local();
         let round =
             sync_history_once(server, keys, self.name, &local, &mut self.state).await.unwrap();
         assert_eq!(round.unreadable, 0);
@@ -315,4 +328,87 @@ async fn a_large_first_sync_goes_in_chunks() {
     let mut laptop = Device::new("laptop");
     laptop.sync(&server, &keys).await;
     assert_eq!(laptop.store.count().unwrap(), 1201);
+}
+
+#[tokio::test]
+async fn a_pull_follows_the_store_pages_until_an_empty_one() {
+    let server = FakeStore::default();
+    let keys = keys();
+    let mut mac = Device::new("mac");
+    for i in 0..1500 {
+        mac.store.record(&visit(&format!("https://p.example/{i}"), i, None)).unwrap();
+    }
+    assert_eq!(mac.sync(&server, &keys).await, 1500);
+    *server.calls.borrow_mut() = 0;
+    let mut laptop = Device::new("laptop");
+    laptop.sync(&server, &keys).await;
+    assert_eq!(laptop.store.count().unwrap(), 1500);
+    // A page of 1000, a page of 500, then the empty page that ends the round.
+    assert_eq!(*server.calls.borrow(), 3);
+    assert_eq!(laptop.state.cursor, 1500);
+}
+
+#[tokio::test]
+async fn a_full_store_is_a_typed_error_and_keeps_the_cursor() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let served = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut seen = Vec::new();
+        let mut buf = [0u8; 4096];
+        // Read the head and the declared body, then answer.
+        loop {
+            let n = socket.read(&mut buf).await.unwrap();
+            seen.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&seen).to_lowercase();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let length = text
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:"))
+                    .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+                if seen.len() >= end + 4 + length {
+                    break;
+                }
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        let body = r#"{"code":"sync.sealed_full"}"#;
+        let answer = format!(
+            "HTTP/1.1 409 Conflict\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        socket.write_all(answer.as_bytes()).await.unwrap();
+    });
+    let transport =
+        sealed::HttpSealedTransport::new(&format!("http://127.0.0.1:{port}"), "t").unwrap();
+    let mac = Device::new("mac");
+    mac.store.record(&visit("https://full.example/", 1, None)).unwrap();
+    let local = mac.local();
+    let mut state = SealedSyncState { cursor: 7 };
+    let error =
+        sync_history_once(&transport, &keys(), "mac", &local, &mut state).await.unwrap_err();
+    assert!(sealed::is_store_full(&error), "{error:#}");
+    assert_eq!(state.cursor, 7);
+    served.await.unwrap();
+}
+
+#[test]
+fn a_body_over_16_kib_is_refused_before_it_is_sent() {
+    let keys = keys();
+    let (key_version, key) = keys.get("default").unwrap();
+    let big = HistoryVisit {
+        uid: "00112233445566778899aabbccddeeff".into(),
+        url: format!("https://big.example/{}", "a".repeat(17 * 1024)),
+        title: None,
+        visited_at_ms: 1,
+        actor: HistoryActor::Person,
+    };
+    assert!(big.seal(key, "default", key_version, "mac", 1).is_err());
+    let mut forged = SealedRecord::tombstone("default", HISTORY, &big.uid, key_version, "mac", 1);
+    forged.deleted = false;
+    forged.body = "A".repeat(4 * 5462);
+    assert!(sealed::validate(&forged).is_err());
 }
