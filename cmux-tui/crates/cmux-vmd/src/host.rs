@@ -1341,8 +1341,9 @@ impl Host {
     ) -> Result<GuestResponse> {
         let _call = self.begin_guest_call(id, operation).await?;
         let dir = self.machine_dir(id);
+        let uds = dir.join("v.sock");
         let reply = tokio::select! {
-            r = vsock::request(&dir.join("v.sock"), &req, timeout) => r?,
+            r = vsock::request(&uds, &req, timeout) => r?,
             (symptom, last) = self.watch(id, &dir) => return Err(self.mark_lost(id, symptom, last).await),
         };
         match reply {
