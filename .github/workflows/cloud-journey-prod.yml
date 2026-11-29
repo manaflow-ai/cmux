@@ -193,7 +193,7 @@ jobs:
             # probe.json cuts its error at 300 characters, before the turn_error that names the limit (run 46099930567
             # ends "... usage_limi"), so the limit is read from journey.json and summary.md too, which keep the whole step.
             full="$(unzip -p "$RUNNER_TEMP/real-probe.zip" probe.json journey.json summary.md 2>/dev/null || true)"
-            if printf '%s' "$probe" | grep -q '"first_text"'; then replied=yes
+            if grep -q '"first_text"' <<<"$probe"; then replied=yes
             # Claude Code's own words for a spent login: "Claude AI usage limit reached", "You've hit your (weekly) limit",
             # "5-hour limit reached ∙ resets 3pm".
             # The session records' words when the login is refused before any text (run 46109302040, 04:47Z: ten
@@ -205,8 +205,8 @@ jobs:
             # error still carries "usage limit", which read as spent and moved every later tick to the machine route's
             # skip. No login run could follow, so the gate never read a newer one: from 08:49Z every tick was a skip with
             # no sample. That run says the team route was down; the login route is the one that tries it again.
-            elif printf '%s' "$full" | grep -q "team-mode fallback: infra: team upstream missing"; then replied=team-down
-            elif printf '%s' "$full" | grep -Eqi "usage limit|hit your (session |weekly |opus )?limit|(5-hour|weekly|session) limit|limit reached|api_retry: attempt [0-9]+/[0-9]+ rate_limit|usage_limits=[1-9]"; then replied=spent
+            elif grep -q "team-mode fallback: infra: team upstream missing" <<<"$full"; then replied=team-down
+            elif grep -Eqi "usage limit|hit your (session |weekly |opus )?limit|(5-hour|weekly|session) limit|limit reached|api_retry: attempt [0-9]+/[0-9]+ rate_limit|usage_limits=[1-9]" <<<"$full"; then replied=spent
             fi
             verdict="$c, reply $replied (run $id)"; break
           done
