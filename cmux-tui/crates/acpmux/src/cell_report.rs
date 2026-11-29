@@ -25,13 +25,10 @@ pub const SCHEMA: &str = "acpmux-cells/v1";
 /// The statuses of a session inside a turn: it holds its lane whatever else it says.
 const MID_TURN: [&str; 2] = ["running", "waiting"];
 
-/// How long a `ready` session (between turns, harness resident) keeps its lane after its last
-/// activity. Leo, 2026-11-29 ~08:40Z, on per-host session counts that included finished and
-/// dead sessions: "this is 1. stupid and obsolete 2. you need to delineate between recently
-/// active and idle and dead or completed or superseded sessions". That morning 92 of the fleet's
-/// 311 ready sessions had neither ended a turn nor been created in the last hour, and each read
-/// as a live lane against a cap of 6. leo-workspace tools/lane_place.py `holds_lane` (the
-/// placer's count) uses the same rule and window (`RECENT_S`).
+/// How long a `ready` session (between turns, harness resident) keeps its slot after its last
+/// activity (its last turn's end, its input start, or its creation). A session quiet longer than
+/// this is idle: it holds no slot in a machine's live count, so a machine full of finished or
+/// parked sessions still takes new work.
 const RECENT_MS: u64 = 3_600_000;
 
 /// Listing fields that mean a `ready` session still has work in flight.
