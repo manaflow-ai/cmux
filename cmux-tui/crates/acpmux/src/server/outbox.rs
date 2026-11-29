@@ -130,9 +130,20 @@ pub(super) async fn queue(
         .filter(|t| !t.is_empty())
         .ok_or_else(|| RpcError::invalid_params("request.sessionId is required"))?
         .to_owned();
+    // A sender's name as an inbox showed it (`HOST/NAME (label: L)`) goes to the address it
+    // decorates; the whole string names nothing anywhere (`inbox::address_of_shown`). The answer
+    // says so (`redirectedFrom`).
+    let asked = target.clone();
+    let target = match crate::hub::inbox::address_of_shown(&target) {
+        Some(address) if hub.resolve(&target).is_err() => {
+            let address = address.to_owned();
+            request["sessionId"] = json!(address);
+            address
+        }
+        _ => target,
+    };
     // A name nothing live here answers to goes to the session that took it over or claimed it,
     // and a session on a peer that is down is looked up on the mesh hub first (`send_check.rs`).
-    let asked = target.clone();
     let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
     // Team-scoped addresses are always hub-routed and are never resolved as
     // local session names. The mesh sender applies the team-messaging gate and address
@@ -187,7 +198,14 @@ pub(super) async fn queue(
             && hub.mesh_may_route(&target)
         {
             match super::mesh_send::post_or_queue(hub, conn, &mesh, &request, &target).await {
-                super::mesh_send::Posted::Answered(answer) => return answer,
+                // Taken at once: the answer says which session it went to when that is not
+                // the one asked for, as a kept send's does.
+                super::mesh_send::Posted::Answered(answer) => {
+                    return answer.map(|mut row| {
+                        super::send_check::note(&mut row, &asked, &target, None);
+                        row
+                    });
+                }
                 super::mesh_send::Posted::Queue { post, why, unreached } => {
                     hub_post = Some((post, why));
                     hub_unreached = unreached;

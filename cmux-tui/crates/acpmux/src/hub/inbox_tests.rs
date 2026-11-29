@@ -2446,3 +2446,22 @@ fn notices_refused_in_a_row_back_off_to_an_hour() {
     inbox.refusals = u32::MAX;
     assert_eq!(admit::refused_retry_at(&inbox), 1_000 + admit::REFUSED_RETRY_MAX_MS);
 }
+
+/// An authenticated sender whose label is its name reads as the name alone: `NAME (label: NAME)`
+/// read as an address an agent replied to and bounced (2026-11-29, leo-relay). A label that is
+/// not the name still shows, and the shown string maps back to the address it decorates; a
+/// self-declared label never does.
+#[test]
+fn a_shown_sender_is_its_address_or_maps_back_to_it() {
+    let name = "gcp-codex-lane-10/pursuit-goals-cloud-start-matrix-phone-sta";
+    let sender = json!({"label": name, "labelDeclared": true, "authenticated": true});
+    assert_eq!(display_sender(&sender, name), name);
+    let other = json!({"label": "Riley", "labelDeclared": true, "authenticated": true});
+    let shown = display_sender(&other, name);
+    assert_eq!(shown, format!("{name} (label: Riley)"));
+    assert_eq!(address_of_shown(&shown), Some(name));
+    assert_eq!(address_of_shown(&format!("{name} (label: {name})")), Some(name));
+    assert_eq!(address_of_shown(name), None);
+    assert_eq!(address_of_shown("dot (self-declared, unauthenticated)"), None);
+    assert_eq!(address_of_shown(" (label: x)"), None);
+}
