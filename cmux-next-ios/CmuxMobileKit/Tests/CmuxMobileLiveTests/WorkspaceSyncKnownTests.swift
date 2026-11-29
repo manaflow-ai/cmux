@@ -22,8 +22,13 @@ import Testing
         #expect(first.workspaces.count == 1_000)
         let wholeLists = channel.wholeReplies
         let publishedBefore = published
-        // The phone asked with `{}` before it held a revision, then with the revision it got.
-        #expect(channel.knownSent.first?.isEmpty == true)
+        // The phone asks with `{}` (or, from `bind`'s setup, with no `known`) before it holds a
+        // revision, then only with the revision it got: it never sends one it was not given.
+        // Which request comes first depends on when `bind`'s background check runs (ios-fast
+        // run 46261124651 read the revision first), so check what each one carried, not its order.
+        let current = channel.treeRevision
+        #expect(channel.knownSent.allSatisfy { $0.isEmpty || $0["tree_revision"] as? String == current },
+                "the phone sent a revision it was not given: \(channel.knownSent)")
 
         let before = channel.listBytes
         // `bind` checks the list once more in the background after its setup (`refresh()`):
