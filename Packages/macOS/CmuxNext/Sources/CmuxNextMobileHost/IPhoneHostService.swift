@@ -550,11 +550,30 @@ public final class IPhoneHostService {
     }
 
     /// The person allowed iPhone connections again after a removal (Settings > Mobile >
-    /// Allow Again): hostd registers this Mac as a new device.
+    /// Allow Again): hostd registers this Mac as a new device, and the id the removal forgot is
+    /// deleted on the service, so phones do not keep listing it offline beside the new one.
     public func allowAgain() {
+        let forgotten = dependencies.flatMap { MobileHostRemovalMarker(directory: $0.stateDirectory).forgottenDeviceID() }
         clearRemoval()
         running = nil
         reconcile()
+        if let forgotten { deleteForgottenDevice(forgotten) }
+    }
+
+    /// Deletes this Mac's old device id on the service (404, already gone after a real removal,
+    /// is fine). Best effort: a failure leaves only a stale offline row, so it is logged, not shown.
+    private func deleteForgottenDevice(_ id: String) {
+        guard let dependencies else { return }
+        let directory = MobileHostDeviceDirectory(baseURL: dependencies.baseURL, buildSpace: dependencies.buildSpace)
+        let token = dependencies.accessToken
+        // task-owner: one request; nothing waits on it
+        Task { [logger] in
+            do {
+                try await directory.removeDevice(id: id, token: token(false))
+            } catch {
+                logger.error("iPhone host: could not delete this Mac's old device: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     private func clearRemoval() {

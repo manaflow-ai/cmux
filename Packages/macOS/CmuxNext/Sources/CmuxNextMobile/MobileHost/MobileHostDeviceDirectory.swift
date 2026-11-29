@@ -46,14 +46,17 @@ public struct MobileHostDeviceDirectory: Sendable {
 
     /// Removes every id of `phone` on the service (404, already gone, counts as removed).
     public func remove(_ phone: MobileHostKnownPhone, token: String) async throws {
-        for id in phone.deviceIDs {
-            var request = URLRequest(url: baseURL.appendingPathComponent("v1/devices/\(id)"))
-            request.httpMethod = "DELETE"
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            try buildSpace.apply(to: &request)
-            let (_, status) = try await send(request)
-            guard status == 200 || status == 404 else { throw Failure.status(status) }
-        }
+        for id in phone.deviceIDs { try await removeDevice(id: id, token: token) }
+    }
+
+    /// Removes one device id of the account (404, already gone, counts as removed).
+    public func removeDevice(id: String, token: String) async throws {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/devices/\(id)"))
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        try buildSpace.apply(to: &request)
+        let (_, status) = try await send(request)
+        guard status == 200 || status == 404 else { throw Failure.status(status) }
     }
 }
 

@@ -314,11 +314,18 @@ import Testing
         #expect(marker.account() == nil)
         try marker.record(account: "u\u{0}personal-u", identity: identity)
         #expect(marker.account() == "u\u{0}personal-u")
+        // The forgotten id is kept, so Allow Again can delete its row on the service.
+        #expect(marker.forgottenDeviceID() == first)
         // Allowing again registers a new device; another account's id is untouched.
         #expect(try identity.deviceID() != first)
         #expect(try other.deviceID() == othersID)
         marker.clear()
         #expect(marker.account() == nil)
+        #expect(marker.forgottenDeviceID() == nil)
+        // A marker an older build wrote names only the account.
+        try Data("u\u{0}personal-u".utf8).write(to: marker.file)
+        #expect(marker.account() == "u\u{0}personal-u")
+        #expect(marker.forgottenDeviceID() == nil)
     }
 
     /// hostd reports a removal and exits 78: the supervisor shows it and never restarts.
@@ -477,6 +484,8 @@ import Testing
         let requests = await log.requests
         #expect(requests.map { "\($0.httpMethod ?? "GET") \($0.url?.path ?? "")" } == ["GET /v1/me/devices", "DELETE /v1/devices/a", "DELETE /v1/devices/b"])
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer tok" })
+        try await directory.removeDevice(id: "old-mac", token: "tok")
+        #expect(await log.requests.last.map { "\($0.httpMethod ?? "GET") \($0.url?.path ?? "")" } == "DELETE /v1/devices/old-mac")
         let failing = MobileHostDeviceDirectory(baseURL: base, buildSpace: .nightly) { _ in (Data(), 502) }
         await #expect(throws: MobileHostDeviceDirectory.Failure.status(502)) { try await failing.phones(token: "tok") }
     }

@@ -95,6 +95,9 @@ public struct MobileHostDeviceIdentity: Sendable {
         return id
     }
 
+    /// The id stored for this account now, nil when none; never makes one.
+    public func storedID() -> String? { Self.readID(file) }
+
     /// Forgets this account's id (the owner removed this Mac, or the service says another
     /// account owns it): the next ``deviceID()`` is new. Other accounts' ids stay.
     public func forget() {
