@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesignTokens
 
 /// The app's key state a press reads: `NSApp`'s, or a test's (test windows are never key).
 public struct AppKeyState {
@@ -79,11 +78,10 @@ public final class WindowPressRouter {
 
     /// The key-neutral view that took a press, until its release; `nil` once the view is freed.
     private weak var pressed: NSView?
-    /// The rule's state (cmux-design-core `window::press::KeyNeutralState`): the pressed view's id, and whether a press
-    /// this router took is down, until its release. Kept apart from ``pressed``: AppKit never got that press, so its
-    /// mouse-down view is an earlier press's view (a terminal). If the divider leaves the window mid-drag (a socket or
-    /// an agent closes its pane), the rest of the press must not fall through to that view.
-    private var state = KeyNeutralState()
+    /// Whether a press this router took is down, until its release. Kept apart from ``pressed``: AppKit never got that
+    /// press, so its mouse-down view is an earlier press's view (a terminal). If the divider leaves the window mid-drag
+    /// (a socket or an agent closes its pane), the rest of the press must not fall through to that view.
+    private var claimed = false
 
     /// Makes the router.
     public init() {}
@@ -102,49 +100,41 @@ public final class WindowPressRouter {
     }
 
     /// Gives a key-neutral press, its drags, force-click stages and release to the pressed view; `false` for any other event,
-    /// and for a press its view does not keep the key for. The rule is cmux-design-core's (`window.keyNeutralStep`):
-    /// once the router took a press it keeps every left drag, force-click stage and the release until that release,
+    /// and for a press its view does not keep the key for.
+    /// Once the router took a press it keeps every left drag, force-click stage and the release until that release,
     /// and gives them to the view only while it is still in `window`.
     private func routesKeyNeutral(_ event: NSEvent, in window: NSWindow, _ app: AppKeyState) -> Bool {
-        // The rule answers "not routed" with no change for every other type: those never leave Swift.
-        guard [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .pressure].contains(event.type) else { return false }
-        var target: (any KeyNeutralPressTarget)?
-        var facts = KeyNeutralFacts(appIsActive: app.isActive, appIsModal: app.isModal, window: Self.id(window),
-                                    windowIsKey: window.isKeyWindow, windowHasAttachedSheet: window.attachedSheet != nil)
-        if event.type == .leftMouseDown {
-            pressed = nil
-            if let keyWindow = app.keyWindow {
-                facts.keyWindow = Self.id(keyWindow)
-                facts.keyWindowHasSheetParent = keyWindow.sheetParent != nil
-                facts.keyWindowIsPage = keyWindow !== window && isPage(keyWindow, of: window)
-            }
-            // The hit test only for a press the rule can route (a page of this window holds the key).
-            if facts.keyWindowIsPage, let hit = window.contentView?.hitTest(event.locationInWindow),
-               let view = sequence(first: hit, next: \.superview).first(where: { $0 is any KeyNeutralPressTarget }) as? any KeyNeutralPressTarget,
-               view.keepsKey(for: event, on: hit) {
-                target = view
-                facts.target = Self.id(view)
-            }
-        }
-        let live = livePressed(in: window)
-        let reply: KeyNeutralReply = DesignCore().value("window.keyNeutralStep", KeyNeutralRequest(
-            state: state, kind: event.type.pressKind, facts: facts, pressedIsLive: live != nil),
-            else: KeyNeutralReply(state: state, routed: false, deliverTo: nil))
-        state = reply.state
-        guard reply.routed else { return false }
         switch event.type {
         case .leftMouseDown:
-            pressed = target
-            if let target, reply.deliverTo == Self.id(target) { target.mouseDown(with: event) }
-        case .leftMouseDragged:
-            if let live, reply.deliverTo == Self.id(live) { live.mouseDragged(with: event) }
-        case .leftMouseUp:
             pressed = nil
-            if let live, reply.deliverTo == Self.id(live) { live.mouseUp(with: event) }
-        default: // a force click's stages belong to its press, not to the view AppKit pressed last
-            if let live, reply.deliverTo == Self.id(live) { live.pressureChange(with: event) }
+            claimed = false
+            guard app.isActive, !app.isModal, !window.isKeyWindow, window.attachedSheet == nil, let keyWindow = app.keyWindow,
+                  keyWindow !== window, keyWindow.sheetParent == nil, isPage(keyWindow, of: window),
+                  let hit = window.contentView?.hitTest(event.locationInWindow),
+                  let view = sequence(first: hit, next: \.superview).first(where: { $0 is any KeyNeutralPressTarget }) as? any KeyNeutralPressTarget,
+                  view.keepsKey(for: event, on: hit) else { return false }
+            pressed = view
+            claimed = true
+            view.mouseDown(with: event)
+            return true
+        case .leftMouseDragged:
+            guard claimed else { return false }
+            if let pressed = livePressed(in: window) { pressed.mouseDragged(with: event) }
+            return true
+        case .leftMouseUp:
+            guard claimed else { return false }
+            let pressed = livePressed(in: window)
+            self.pressed = nil
+            claimed = false
+            pressed?.mouseUp(with: event)
+            return true
+        case .pressure: // a force click's stages belong to its press, not to the view AppKit pressed last
+            guard claimed else { return false }
+            livePressed(in: window)?.pressureChange(with: event)
+            return true
+        default:
+            return false
         }
-        return true
     }
 
     /// The pressed view while it is still in `window`.
@@ -156,78 +146,14 @@ public final class WindowPressRouter {
     /// Whether `keyWindow` is a page of `window`: a page window (``WindowOverlayHost/isPageWindow(_:)``: Chromium's page,
     /// a remote browser popup) under it, or a window a page opens over itself (DevTools, a page popup), with every window
     /// between it and `window` a page window. A key-capable panel of the window (the group-editor bubble, the screenshot
-    /// section overlay) is not: it dismisses when it loses the key, so a divider press closes it as before. The walk is
-    /// cmux-design-core's (`window.isPage`); this reads the key window's parent chain.
+    /// section overlay) is not: it dismisses when it loses the key, so a divider press closes it as before.
     private func isPage(_ keyWindow: NSWindow, of window: NSWindow) -> Bool {
-        let chain = sequence(first: keyWindow, next: \.parent).prefix { $0 !== window }.map { link in
-            ChainWindow(id: Self.id(link), isPage: WindowOverlayHost.isPageWindow(link), parent: link.parent.map(Self.id))
+        var current = keyWindow
+        while let parent = current.parent {
+            guard WindowOverlayHost.isPageWindow(current) else { return false }
+            if parent === window { return true }
+            current = parent
         }
-        return DesignCore().value("window.isPage", IsPageRequest(keyWindow: Self.id(keyWindow), window: Self.id(window), chain: Array(chain)), else: false)
-    }
-
-    /// A window's or view's id for the rules: its object identity.
-    static func id(_ object: AnyObject) -> UInt64 {
-        UInt64(UInt(bitPattern: ObjectIdentifier(object)))
-    }
-}
-
-// MARK: The ops' shapes (cmux-design-core `window::press`)
-
-extension WindowPressRouter {
-    struct KeyNeutralState: Codable {
-        var pressed: UInt64?
-        var claimed = false
-    }
-
-    struct KeyNeutralFacts: Encodable {
-        var appIsActive: Bool
-        var appIsModal: Bool
-        var window: UInt64
-        var windowIsKey: Bool
-        var windowHasAttachedSheet: Bool
-        var keyWindow: UInt64?
-        var keyWindowHasSheetParent = false
-        var keyWindowIsPage = false
-        var target: UInt64?
-    }
-
-    struct KeyNeutralRequest: Encodable {
-        var state: KeyNeutralState
-        var kind: String
-        var facts: KeyNeutralFacts
-        var pressedIsLive: Bool
-    }
-
-    struct KeyNeutralReply: Decodable {
-        var state: KeyNeutralState
-        var routed: Bool
-        var deliverTo: UInt64?
-    }
-
-    struct ChainWindow: Encodable {
-        var id: UInt64
-        var isPage: Bool
-        var parent: UInt64?
-    }
-
-    struct IsPageRequest: Encodable {
-        var keyWindow: UInt64
-        var window: UInt64
-        var chain: [ChainWindow]
-    }
-}
-
-extension NSEvent.EventType {
-    /// The type as cmux-design-core's rules name it (`window::EventKind`; any other type reads as `other`).
-    var pressKind: String {
-        switch self {
-        case .leftMouseDown: "leftMouseDown"
-        case .leftMouseDragged: "leftMouseDragged"
-        case .leftMouseUp: "leftMouseUp"
-        case .rightMouseDown: "rightMouseDown"
-        case .otherMouseDown: "otherMouseDown"
-        case .pressure: "pressure"
-        default: "other"
-        }
+        return false
     }
 }

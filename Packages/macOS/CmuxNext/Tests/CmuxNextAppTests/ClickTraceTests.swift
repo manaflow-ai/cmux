@@ -66,7 +66,7 @@ import Testing
         let clock = Clock()
         let trace = ClickTrace(clock: { clock.uptime })
         trace.press(try Self.press(timestamp: 1), window: nil)
-        clock.uptime += 2 // past the 1.5 s grant window (cmux-design-core `click_trace::GRANT_WINDOW`)
+        clock.uptime += ClickTrace.grantWindow + 0.5
         trace.pageGrant(tab: "tab_later", outcome: "granted")
         #expect(trace.entries().first?.pageGrants == [])
     }

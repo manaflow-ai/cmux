@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesignTokens
 
 /// The top row's horizontal rhythm: the traffic lights, the toolbar band (sidebar toggle, Back,
 /// Forward) and the sidebar's +, with one rule set at every density (Lucas 2026-11-10: "make sure
@@ -27,11 +26,7 @@ public struct TopRowSpacing {
 
     /// The one ink gap between the lights and the toggle's glyph and between consecutive glyphs: classic's
     /// button gap plus two margins of an arrow (``glyphExtent``) in its button.
-    public static var glyphGap: CGFloat {
-        // `window.topRowSpacing` derives the gap from its own group gap; a look's gap stands in for it here.
-        guard let gap = Metrics.lookOverride(.toolbarButtonGap) else { return spacing.glyphGap }
-        return gap + max(0, buttonSide - glyphExtent)
-    }
+    public static var glyphGap: CGFloat { groupGap + max(0, buttonSide - glyphExtent) }
 
     /// The top row's one glyph height (Lucas 2026-11-11: the toggle, the arrows and the + were three sizes, "make
     /// them proportional/same size, especially the arrows"): the +'s extent, so every glyph's ink is this tall.
@@ -41,22 +36,16 @@ public struct TopRowSpacing {
     /// The panel toggle's point size: its ink stands about 0.95 of it tall (SidebarToggleGlyph).
     public static var toggleGlyphPointSize: CGFloat { spacing.toggleGlyphPointSize }
 
-    /// `window.topRowSpacing`: the sizes the button side and the glyph extent derive.
+    /// The replies of `window.topRowSpacing` and `window.topRowSlots` (cmux-design-core `window/top_row.rs`).
+    private static let core = DesignCore.Cache(limit: 256)
+    private nonisolated struct Spacing: Decodable, Sendable { let groupGap, arrowIconSize, toggleGlyphPointSize: CGFloat }
     private static var spacing: Spacing {
-        DesignCore().value("window.topRowSpacing", SpacingRequest(buttonSide: buttonSide, glyphExtent: glyphExtent),
-                           else: Spacing(groupGap: 0, glyphGap: 0, arrowIconSize: glyphExtent, toggleGlyphPointSize: glyphExtent))
-    }
-
-    private nonisolated struct SpacingRequest: Encodable {
-        let buttonSide, glyphExtent: CGFloat
-    }
-
-    private nonisolated struct Spacing: Decodable {
-        let groupGap, glyphGap, arrowIconSize, toggleGlyphPointSize: CGFloat
+        core.value("window.topRowSpacing", ["buttonSide": buttonSide, "glyphExtent": glyphExtent],
+                   else: Spacing(groupGap: 0, arrowIconSize: glyphExtent, toggleGlyphPointSize: glyphExtent))
     }
 
     /// Where one glyph's ink sits in its image (``GlyphInkMeasure``).
-    public nonisolated struct Glyph: Equatable, Sendable {
+    public nonisolated struct Glyph: Equatable, Sendable, Encodable {
         /// The image's width.
         public var imageWidth: CGFloat
         /// The ink's leading and trailing x in the image.
@@ -72,18 +61,15 @@ public struct TopRowSpacing {
 
     /// The band's buttons at full width: each button's x and width (the first starts at 0), the
     /// band's full width, and the first glyph's leading ink inset from the band's origin.
-    public nonisolated struct Slots: Equatable, Sendable {
+    public nonisolated struct Slots: Equatable, Sendable, Decodable {
+        /// One button's leading x and width.
+        public nonisolated struct Frame: Equatable, Sendable, Decodable { public var x, width: CGFloat }
         /// Each button's leading x and width, in band order.
-        public var frames: [(x: CGFloat, width: CGFloat)]
+        public var frames: [Frame]
         /// The band's full width: its last button's trailing edge.
         public var width: CGFloat
         /// How far the first glyph's ink sits right of the band's origin.
         public var leadingInk: CGFloat
-
-        public static func == (lhs: Slots, rhs: Slots) -> Bool {
-            lhs.width == rhs.width && lhs.leadingInk == rhs.leadingInk
-                && lhs.frames.map(\.x) == rhs.frames.map(\.x) && lhs.frames.map(\.width) == rhs.frames.map(\.width)
-        }
     }
 
     /// Lays the band's buttons out so consecutive glyphs sit `gap` apart, ink to ink, each button
@@ -94,14 +80,9 @@ public struct TopRowSpacing {
     /// - Parameter glyphs: Each button's glyph, in band order.
     /// - Returns: The buttons' frames, the band's width and its first glyph's ink inset.
     public static func slots(side: CGFloat, gap: CGFloat, glyphs: [Glyph]) -> Slots {
-        DesignCore().value("window.topRowSlots", SlotsRequest(side: side, gap: gap, glyphs: glyphs),
-                           else: Slots(frames: [], width: 0, leadingInk: 0))
+        core.value("window.topRowSlots", SlotsRequest(side: side, gap: gap, glyphs: glyphs), else: Slots(frames: [], width: 0, leadingInk: 0))
     }
-
-    private nonisolated struct SlotsRequest: Encodable {
-        let side, gap: CGFloat
-        let glyphs: [Glyph]
-    }
+    private nonisolated struct SlotsRequest: Encodable { let side, gap: CGFloat; let glyphs: [Glyph] }
 
     /// The gap from the lights' trailing edge to the band: `gap` less the toggle glyph's ink inset in
     /// the band, so the glyph sits `gap` right of the lights. Never under `space1`, so the button
@@ -109,54 +90,6 @@ public struct TopRowSpacing {
     /// - Parameter gap: The ink gap after the lights (``glyphGap``).
     /// - Parameter leadingInk: The toggle glyph's ink inset from the band's origin (``Slots/leadingInk``).
     public static func leadingGap(gap: CGFloat, leadingInk: CGFloat) -> CGFloat {
-        DesignCore().value("window.topRowLeadingGap", LeadingGapRequest(gap: gap, leadingInk: leadingInk, space1: Metrics.space1),
-                           else: gap)
-    }
-
-    private nonisolated struct LeadingGapRequest: Encodable {
-        let gap, leadingInk, space1: CGFloat
-    }
-}
-
-/// cmux-design-core's `Glyph`: `{imageWidth, ink: [lower, upper]}`.
-nonisolated extension TopRowSpacing.Glyph: Codable {
-    private enum CodingKeys: String, CodingKey { case imageWidth, ink }
-
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let ink = try container.decode([CGFloat].self, forKey: .ink)
-        guard ink.count == 2, ink[0] <= ink[1] else {
-            throw DecodingError.dataCorruptedError(forKey: .ink, in: container, debugDescription: "ink is [lower, upper]")
-        }
-        self.init(imageWidth: try container.decode(CGFloat.self, forKey: .imageWidth), ink: ink[0]...ink[1])
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(imageWidth, forKey: .imageWidth)
-        try container.encode([ink.lowerBound, ink.upperBound], forKey: .ink)
-    }
-}
-
-/// cmux-design-core's `Slots`: `{frames: [{x, width}], width, leadingInk}`.
-nonisolated extension TopRowSpacing.Slots: Codable {
-    private enum CodingKeys: String, CodingKey { case frames, width, leadingInk }
-
-    private struct Frame: Codable {
-        let x, width: CGFloat
-    }
-
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(frames: try container.decode([Frame].self, forKey: .frames).map { ($0.x, $0.width) },
-                  width: try container.decode(CGFloat.self, forKey: .width),
-                  leadingInk: try container.decode(CGFloat.self, forKey: .leadingInk))
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(frames.map { Frame(x: $0.x, width: $0.width) }, forKey: .frames)
-        try container.encode(width, forKey: .width)
-        try container.encode(leadingInk, forKey: .leadingInk)
+        core.value("window.topRowLeadingGap", ["gap": gap, "leadingInk": leadingInk, "space1": Metrics.space1], else: gap)
     }
 }

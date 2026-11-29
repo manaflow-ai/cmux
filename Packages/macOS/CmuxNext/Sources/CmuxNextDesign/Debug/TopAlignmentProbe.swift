@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesignTokens
 
 /// A view that reports frames for `debug.top_alignment` (the window top's shared lines, Leo
 /// 2026-11-07: "align the top bit of the sidebar with the tabs/vice versa, and likewise the top of
@@ -22,57 +21,45 @@ public struct TopAlignmentProbe {
 
     public init(window: NSWindow) { self.window = window }
 
-    /// The report as a JSONSerialization graph. The probe reads the visible views' frames; which button and
-    /// which reporter of each kind the report keeps, and the rounding, are cmux-design-core's
-    /// `window.topAlignment` (`src/window/diagnostics.rs`).
+    /// The toolbar band's buttons by their accessibility identifiers.
+    static let bandButtons = ["toggle": "cmux.titlebar.toggleSidebar", "back": "cmux.titlebar.back", "forward": "cmux.titlebar.forward"]
+
+    /// The report as a JSONSerialization graph.
     public func report() -> [String: Any] {
         guard let content = window.contentView else { return [:] }
         let height = content.bounds.height
-        func topLeft(_ rect: CGRect, in view: NSView) -> Request.Rect {
+        func topLeft(_ rect: CGRect, in view: NSView) -> CGRect {
             let inWindow = view.convert(rect, to: nil)
-            return Request.Rect(CGRect(x: inWindow.minX, y: height - inWindow.maxY, width: inWindow.width, height: inWindow.height))
+            return CGRect(x: inWindow.minX, y: height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
         }
-        var views: [Request.View] = []
+        var out: [String: Any] = ["scale": Double(window.backingScaleFactor), "window": Self.box(window.frame)]
+        if let lights = WindowTitlebar.trafficLightsFrame(in: window) {
+            out["lights"] = Self.box(CGRect(x: lights.minX, y: height - lights.maxY, width: lights.width, height: lights.height))
+        }
+        var best: [String: (anchor: CGRect, frames: [String: CGRect])] = [:]
         var pending: [NSView] = [content]
         while let view = pending.popLast() {
             guard !view.isHidden, view.alphaValue > 0 else { continue }
-            let identifier = view.accessibilityIdentifier()
-            let reporter = view as? any TopAlignmentReporting
-            if !identifier.isEmpty || reporter != nil {
-                let frames = reporter.map { reporter in reporter.topAlignmentFrames().mapValues { topLeft($0, in: reporter) } }
-                views.append(Request.View(identifier: identifier.isEmpty ? nil : identifier, bounds: topLeft(view.bounds, in: view),
-                                          kind: reporter?.topAlignmentKind, frames: frames ?? [:]))
+            if let id = view.accessibilityIdentifier() as String?, let key = Self.bandButtons.first(where: { $0.value == id })?.key,
+               view.bounds.width > 0 {
+                out[key] = Self.box(topLeft(view.bounds, in: view))
+            }
+            if let reporter = view as? any TopAlignmentReporting, reporter.bounds.width > 0 {
+                let anchor = topLeft(reporter.bounds, in: reporter)
+                if best[reporter.topAlignmentKind].map({ (anchor.minY, anchor.minX) < ($0.anchor.minY, $0.anchor.minX) }) ?? true {
+                    best[reporter.topAlignmentKind] = (anchor, reporter.topAlignmentFrames().mapValues { topLeft($0, in: reporter) })
+                }
             }
             pending.append(contentsOf: view.subviews)
         }
-        let request = Request(scale: Double(window.backingScaleFactor), window: .init(window.frame), height: height,
-                              lights: WindowTitlebar.trafficLightsFrame(in: window).map(Request.Rect.init), views: views)
-        guard let body = try? JSONEncoder().encode(request), let reply = DesignCore().raw("window.topAlignment", body),
-              let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return [:] }
-        return object
+        for (kind, entry) in best {
+            out[kind] = Self.box(entry.anchor)
+            for (name, frame) in entry.frames { out[name] = frame.width == 0 ? Self.num(frame.minX) : Self.box(frame) }
+        }
+        return out
     }
 
-    /// `window.topAlignment`'s request.
-    nonisolated struct Request: Encodable, Sendable {
-        nonisolated struct Rect: Encodable, Sendable {
-            var x, y, width, height: Double
+    static func num(_ value: CGFloat) -> Double { (Double(value) * 100).rounded() / 100 }
 
-            init(_ rect: CGRect) {
-                (x, y, width, height) = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height)
-            }
-        }
-
-        nonisolated struct View: Encodable, Sendable {
-            var identifier: String?
-            var bounds: Rect
-            var kind: String?
-            var frames: [String: Rect]
-        }
-
-        var scale: Double
-        var window: Rect
-        var height: Double
-        var lights: Rect?
-        var views: [View]
-    }
+    static func box(_ rect: CGRect) -> [Double] { [rect.minX, rect.minY, rect.width, rect.height].map(num) }
 }

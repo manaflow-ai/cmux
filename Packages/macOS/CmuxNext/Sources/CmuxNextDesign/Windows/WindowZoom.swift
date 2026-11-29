@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesignTokens
 
 /// The Zoom toggle of a shell window (Window > Zoom, the green button, a titlebar double-click,
 /// Ghostty's `toggle_maximize`, `cmux app zoom-window`) without AppKit's blocking animation.
@@ -27,15 +26,19 @@ import CmuxNextDesignTokens
 /// override func zoom(_ sender: Any?) { if !zoomState.zoom(self) { super.zoom(sender) } }
 /// override var isZoomed: Bool { zoomState.isZoomingIn ?? super.isZoomed }
 /// ```
-///
-/// The toggle's state and decisions are cmux-design-core's `window.zoom*` ops (`src/window/zoom.rs`): this class
-/// holds the state the ops return and does the AppKit part (the frames, the animation).
 @MainActor
 public final class WindowZoom {
-    /// The ops' state: the frame to go back to, the running animation's target and standard frame, its generation.
-    private var state = State()
-    /// Whether the running animation ends at its standard frame (the ops' reply, kept with ``state``).
-    public private(set) var isZoomingIn: Bool?
+    /// The frame before the last zoom to the standard frame; nil when there is none to go back to.
+    private(set) var userFrame: NSRect?
+    /// The frame the running animation moves to; nil when no zoom animates.
+    private(set) var animatingTo: NSRect?
+    /// The standard frame the running animation's decision used.
+    private var animatingStandard: NSRect?
+    /// Distinguishes animations, so a finished one does not clear a newer one.
+    private var generation = 0
+
+    /// Points two frames may differ by and still count as the same (AppKit's own zoom rounds).
+    static let tolerance: CGFloat = 1
 
     public init() {}
 
@@ -58,71 +61,39 @@ public final class WindowZoom {
     /// Where a zoom moves a window now at `frame` (its running animation's target while one runs),
     /// given its standard frame; nil when it is at the standard frame with nothing to go back to.
     func target(from frame: NSRect, standard: NSRect) -> NSRect? {
-        let request = Request(state: state, frame: .init(frame), standard: .init(standard))
-        let reply: Reply = DesignCore().value("window.zoomTarget", request, else: unchanged)
-        keep(reply)
-        return reply.target?.rect
+        let current = animatingTo ?? frame
+        if Self.same(current, standard) {
+            guard let back = userFrame else { return nil }
+            userFrame = nil
+            return back
+        }
+        userFrame = current
+        return standard
     }
 
     /// Records the animation that moves the window to `target` and returns its generation.
     func begin(to target: NSRect, standard: NSRect) -> Int {
-        let request = Request(state: state, target: .init(target), standard: .init(standard))
-        let reply: Reply = DesignCore().value("window.zoomBegin", request, else: unchanged)
-        keep(reply)
-        return reply.generation ?? state.generation
+        generation &+= 1
+        animatingTo = target
+        animatingStandard = standard
+        return generation
     }
 
     /// The animation of `finished` ended (a newer one may run).
     public func end(_ finished: Int) {
-        keep(DesignCore().value("window.zoomEnd", Request(state: state, finished: finished), else: unchanged))
+        guard finished == generation else { return }
+        animatingTo = nil
+        animatingStandard = nil
     }
 
-    /// The neutral reply when an op gives none: the state as it is, no target, no new generation.
-    private var unchanged: Reply {
-        Reply(state: state, isZoomingIn: isZoomingIn, target: nil, generation: nil)
+    /// Whether the running animation ends at its standard frame; nil when none runs.
+    public var isZoomingIn: Bool? {
+        guard let target = animatingTo, let standard = animatingStandard else { return nil }
+        return Self.same(target, standard)
     }
 
-    private func keep(_ reply: Reply) {
-        state = reply.state
-        isZoomingIn = reply.isZoomingIn
-    }
-}
-
-/// The wire shapes of `window.zoom*` (`src/window/zoom.rs`).
-extension WindowZoom {
-    nonisolated struct Frame: Codable, Sendable {
-        var x, y, width, height: Double
-
-        init(_ rect: NSRect) {
-            (x, y, width, height) = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height)
-        }
-
-        var rect: NSRect { NSRect(x: x, y: y, width: width, height: height) }
-    }
-
-    nonisolated struct State: Codable, Sendable {
-        var userFrame: Frame?
-        var animatingTo: Frame?
-        var animatingStandard: Frame?
-        var generation = 0
-    }
-
-    nonisolated struct Request: Encodable, Sendable {
-        var state: State
-        var frame: Frame?
-        var target: Frame?
-        var standard: Frame?
-        var finished: Int?
-
-        init(state: State, frame: Frame? = nil, target: Frame? = nil, standard: Frame? = nil, finished: Int? = nil) {
-            (self.state, self.frame, self.target, self.standard, self.finished) = (state, frame, target, standard, finished)
-        }
-    }
-
-    nonisolated struct Reply: Decodable, Sendable {
-        var state: State
-        var isZoomingIn: Bool?
-        var target: Frame?
-        var generation: Int?
+    static func same(_ a: NSRect, _ b: NSRect) -> Bool {
+        abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance
+            && abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance
     }
 }

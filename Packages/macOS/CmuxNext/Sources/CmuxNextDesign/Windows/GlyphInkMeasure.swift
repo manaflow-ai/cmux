@@ -1,7 +1,6 @@
 public import AppKit
-import CmuxNextDesignTokens
 
-/// Measures where an image's ink sits horizontally (alpha over 0.3, `window.glyphInk`), so the top row spaces glyphs by
+/// Measures where an image's ink sits horizontally (alpha over 0.3), so the top row spaces glyphs by
 /// what the eye sees rather than by their images' padding (``TopRowSpacing``). Results are cached
 /// per image instance: the band measures again only when a density or icon change draws a new image.
 @MainActor
@@ -35,19 +34,16 @@ public final class GlyphInkMeasure {
         image.draw(in: CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale))
         NSGraphicsContext.restoreGraphicsState()
         guard let data = rep.bitmapData else { return whole }
-        // The alpha, row by row without the rows' padding: `window.glyphInk` finds the ink (alpha over 0.3).
-        var alpha = [UInt8](repeating: 0, count: w * h)
+        var minX = Int.max, maxX = -1
         for y in 0..<h {
             let row = data + y * rep.bytesPerRow
-            for x in 0..<w { alpha[y * w + x] = row[x * 4 + 3] }
+            for x in 0..<w where row[x * 4 + 3] > 76 { // alpha > 0.3
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+            }
         }
-        return DesignCore().value("window.glyphInk", InkRequest(imageWidth: size.width, pixelsWide: w, alpha: alpha), else: whole)
-    }
-
-    private nonisolated struct InkRequest: Encodable {
-        let imageWidth: CGFloat
-        let pixelsWide: Int
-        let alpha: [UInt8]
+        guard maxX >= minX else { return whole }
+        return TopRowSpacing.Glyph(imageWidth: size.width, ink: (CGFloat(minX) / scale)...(CGFloat(maxX + 1) / scale))
     }
 }
 
@@ -78,18 +74,12 @@ extension GlyphInkMeasure {
 
 extension TopRowSpacing.Slots {
     /// Each button's frame at `presence` (0 collapsed at the band's origin, 1 full), centered in a band `height` tall:
-    /// every frame and gap scales with it, so the band closes to 0 width with no jump (`window.topRowSlotFrames`).
+    /// every frame and gap scales with it, so the band closes to 0 width with no jump.
     /// - Parameter presence: How much of the band shows.
     /// - Parameter height: The band's height.
     /// - Returns: The buttons' frames, in band order.
     public func frames(presence: CGFloat, height: CGFloat) -> [NSRect] {
-        DesignCore().value("window.topRowSlotFrames", SlotFramesRequest(
-            slots: self, presence: presence, height: height, side: TopRowSpacing.buttonSide), as: [TopRowWireRect].self,
-            else: frames.map { TopRowWireRect(CGRect(x: $0.x, y: 0, width: $0.width, height: height)) }).map(\.rect)
+        let side = TopRowSpacing.buttonSide
+        return frames.map { NSRect(x: $0.x * presence, y: (height - side) / 2, width: $0.width * presence, height: side) }
     }
-}
-
-private nonisolated struct SlotFramesRequest: Encodable {
-    let slots: TopRowSpacing.Slots
-    let presence, height, side: CGFloat
 }

@@ -163,29 +163,27 @@ public nonisolated struct SurfaceBackgrounds: Hashable, Sendable {
 }
 
 /// What a surface paints over the window's one tint (`sheet` at alpha `windowTint`, over the picture or the desktop
-/// `P`) so it shows `ground` at `opacity`: `opacity * ground + (1 - opacity) * P`. The rule (the alpha that keeps
-/// `P`'s share, raised to stay in gamut) is cmux-design-core's `window.compensatedFill` (`src/window/fill.rs`).
-/// Should the op not answer (a CCmuxAppFFI pin without it), the surface shows `ground` at `opacity` uncompensated.
+/// `P`) so it shows `ground` at `opacity`: `opacity * ground + (1 - opacity) * P`.
+///
+/// The tint is under every surface, so only a surface more opaque than the window can be exact: alpha
+/// `x = (opacity - windowTint) / (1 - windowTint)` keeps `P`'s share at `1 - opacity`, and the color
+/// `(opacity * ground - (1 - x) * windowTint * sheet) / x` cancels the tint. Where that color leaves the gamut (a dark
+/// ground on a light sheet, a light one on a dark sheet) the alpha rises to the least that keeps every channel in it:
+/// `opacity * ground` stays exact and only `P`'s share shrinks, never the hue (Fable 5.2 review). At or below the
+/// window's opacity the result is `ground` at `opacity` over the tint, as before (a ground that differs from the
+/// sheet cannot show more of `P` than the tint lets through). An opaque window has no `P`: `ground` at `opacity`.
 private nonisolated func compensatedFill(_ ground: ThemeRGB, opacity: Double, sheet: ThemeRGB, windowTint: Double) -> ThemeRGB {
-    let request = CompensatedFillRequest(ground: .init(ground), opacity: opacity, sheet: .init(sheet), windowTint: windowTint)
-    guard let fill: CompensatedFillRequest.RGB = DesignCore().call("window.compensatedFill", request) else {
-        return ground.withAlpha(opacity)
+    guard windowTint < 1, opacity > windowTint else { return ground.withAlpha(opacity) }
+    let pairs = [(ground.red, sheet.red), (ground.green, sheet.green), (ground.blue, sheet.blue)]
+    var x = (opacity - windowTint) / (1 - windowTint)
+    for (g, s) in pairs {
+        let under = windowTint * s
+        // F >= 0 needs x >= 1 - opacity*g / under; F <= 1 needs x >= (opacity*g - under) / (1 - under).
+        if under > 0 { x = max(x, 1 - opacity * g / under) }
+        if under < 1 { x = max(x, (opacity * g - under) / (1 - under)) }
     }
-    return ThemeRGB(red: fill.red, green: fill.green, blue: fill.blue, alpha: fill.alpha)
-}
-
-/// `window.compensatedFill`'s request (`{ground, opacity, sheet, windowTint}`); its reply is one ``RGB``.
-private nonisolated struct CompensatedFillRequest: Codable, Sendable {
-    nonisolated struct RGB: Codable, Sendable {
-        var red, green, blue, alpha: Double
-
-        init(_ color: ThemeRGB) {
-            (red, green, blue, alpha) = (color.red, color.green, color.blue, color.alpha)
-        }
-    }
-
-    var ground: RGB
-    var opacity: Double
-    var sheet: RGB
-    var windowTint: Double
+    x = min(x, 1)
+    func channel(_ g: Double, _ s: Double) -> Double { min(max((opacity * g - (1 - x) * windowTint * s) / x, 0), 1) }
+    return ThemeRGB(red: channel(pairs[0].0, pairs[0].1), green: channel(pairs[1].0, pairs[1].1),
+                    blue: channel(pairs[2].0, pairs[2].1), alpha: x)
 }

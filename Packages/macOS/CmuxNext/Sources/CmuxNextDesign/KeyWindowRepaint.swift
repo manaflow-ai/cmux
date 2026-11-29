@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesignTokens
 
 /// Repaints a view when its window becomes or resigns key, so a keyboard-focus
 /// tint or ring shows only in the key window, as AppKit's focus ring did
@@ -17,19 +16,13 @@ public final class KeyWindowRepaint {
     }
 
     /// Whether a view with keyboard focus shows it: its window is key (or it
-    /// has no window yet, which draws nothing). The rule is cmux-design-core's (`window.showsFocus`).
+    /// has no window yet, which draws nothing).
     /// - Parameters:
     ///   - view: The focused view.
     ///   - focused: Whether it has keyboard focus.
     /// - Returns: Whether to draw its focus.
     public static func showsFocus(_ view: NSView, focused: Bool) -> Bool {
-        DesignCore().value("window.showsFocus", ShowsFocusRequest(focused: focused, windowIsKey: view.window?.isKeyWindow),
-                           else: focused)
-    }
-
-    struct ShowsFocusRequest: Encodable {
-        var focused: Bool
-        var windowIsKey: Bool?
+        focused && (view.window?.isKeyWindow ?? true)
     }
 
     /// Call from the view's `viewDidMoveToWindow()`.
