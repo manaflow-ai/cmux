@@ -16,6 +16,9 @@ pub(crate) mod admission;
 pub(crate) mod admission_redirect;
 #[cfg(test)]
 mod admission_restore_tests;
+// RFD 0220 B6: the workaround ledger through the create path.
+#[cfg(test)]
+mod router_ledger_create_tests;
 // A create over the cap with nowhere to go asks the fleet for a machine.
 pub(crate) mod admission_scale_up;
 mod adopt_retry;
