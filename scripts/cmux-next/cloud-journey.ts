@@ -7632,6 +7632,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         await firstTextObserver;
         await recordReservedMarker();
       }
+      // As every other start path: the post-first-text checks, then the journey-only cells (listed, first exec, repo
+      // seed, exec conformance, cold create, GitHub). Prod run 46220735571's reserved stub leg ran none of them.
+      await afterFirstText?.();
+      await journeyOnly();
     } else if (startVia === "app") {
       // The Cloud picker's start, as the app sends it: a chat tab on the machine, then agent-session-start with the
       // harness and the owner word. A started session passes; a refusal fails the step with its code and data.harness.
@@ -7963,6 +7967,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }).catch(() => undefined);
     }
 
+    // Every start path above runs the journey-only cells after its chat; a path that did not (the reserved home chat
+    // before run 46220735571) runs them here, once (journeyOnlyStarted).
+    await journeyOnly();
     // After the chat, while its processes still run: where a provider key sits on the chat machine.
     if (only.has("keys")) {
       J.skip(KEY_PROBE_STEP, "--skip keys");
