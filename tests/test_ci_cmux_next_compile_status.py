@@ -453,7 +453,7 @@ class StatusMapping(unittest.TestCase):
         self.assertIn("${READ_GAP:-30}", step_script())
         self.assertIn("${BAD_BOUND:-300}", step_script())
         # The shared deadline: each read's --max-time and timeout are what is left, never a fixed wait plus 30 s.
-        self.assertIn('timeout "$left" curl', step_script())
+        self.assertIn('timeout.sh "$left" curl', step_script())
         self.assertIn('--max-time "$left"', step_script())
 
     def test_a_530_hands_off_to_the_fallback_or_says_no_verdict(self):
@@ -899,6 +899,22 @@ class UnboundedRetryDetector(unittest.TestCase):
                 with self.subTest(text=text):
                     path.write_text(text)
                     self.assertEqual(bool(unbounded_retries(path)), bad, unbounded_retries(path))
+
+
+class MovedStepScriptsFindTheirWrapper(unittest.TestCase):
+    """A moved cmux-next step script runs two ways: as `bash -e scripts/ci/cmux-next-steps/X.sh` from the workspace
+    root, and inlined by cmux_next_step_text as `bash -c` text, where ${BASH_SOURCE[0]} is empty. #68328 called
+    timeout.sh as `$(dirname "${BASH_SOURCE[0]}")/../timeout.sh`, which the inlined copy resolved to ./../timeout.sh:
+    every curl and ls-remote exited 127 and 40 of this file's tests went red on base. Name the wrapper from the
+    workspace root (`bash scripts/ci/timeout.sh`), as compile-check-cmuxnext-fleet.sh does."""
+
+    def test_no_moved_step_script_locates_files_through_bash_source(self):
+        offenders = [f"{path.relative_to(ROOT)}:{number}: {line.strip()[:120]}"
+                     for path in sorted((ROOT / "scripts/ci/cmux-next-steps").glob("*.sh"))
+                     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                     if "BASH_SOURCE" in line and not line.lstrip().startswith("#")]
+        self.assertEqual(offenders, [], "inlined as `bash -c`, ${BASH_SOURCE[0]} is empty: name the path from the "
+                         "workspace root (scripts/ci/...)")
 
 
 if __name__ == "__main__":
