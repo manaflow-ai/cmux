@@ -119,6 +119,10 @@ pub(super) const URL_STATS_READ_SQL: &str = "SELECT url, title, visits, last_ms 
          FROM url_stats AS s WHERE stale) WHERE visits > 0)
      ORDER BY last_ms DESC, url DESC LIMIT ?1";
 
+/// The omnibox seed's read when no row is stale (`?1`: the limit), by the last-visit index.
+pub(super) const URL_STATS_PAGE_SQL: &str =
+    "SELECT url, title, visits, last_ms FROM url_stats ORDER BY last_ms DESC, url DESC LIMIT ?1";
+
 /// Sums the rows a write in `transaction` left stale again, before it commits: each stale URL
 /// once, by the `visits_url` index (nothing to do, one partial-index probe, when none is).
 pub(super) fn settle_url_stats(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {

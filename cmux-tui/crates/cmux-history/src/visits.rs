@@ -362,11 +362,18 @@ impl VisitStore {
     }
 
     /// One row per URL the person visited (agent visits are left out), most recent first:
-    /// `limit` rows of `url_stats` by its last-visit index ([`URL_STATS_READ_SQL`]). Read-only:
-    /// rows a write left stale are summed in the query, not written back.
+    /// `limit` rows of `url_stats` by its last-visit index ([`URL_STATS_PAGE_SQL`]). Read-only:
+    /// rows a write left stale are summed in the query ([`URL_STATS_READ_SQL`]), not written back.
     /// The whole-log scan it replaced read every visit on each profile open (41 ms at 100k).
     pub fn summaries(&self, limit: usize) -> Result<Vec<VisitSummary>, HistoryError> {
-        let mut statement = self.connection.prepare_cached(URL_STATS_READ_SQL)?;
+        // Stale rows are rare (only an older daemon's write leaves one past its commit), and the
+        // read that sums them in place sorts the whole page: one partial-index probe picks.
+        let stale = self
+            .connection
+            .prepare_cached("SELECT 1 FROM url_stats WHERE stale LIMIT 1")?
+            .exists([])?;
+        let sql = if stale { URL_STATS_READ_SQL } else { URL_STATS_PAGE_SQL };
+        let mut statement = self.connection.prepare_cached(sql)?;
         let rows =
             statement.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
                 Ok(VisitSummary {
@@ -885,8 +892,8 @@ fn move_aside(path: &Path) -> Result<(), HistoryError> {
 #[path = "visits_search.rs"]
 mod search;
 use search::{
-    INDEX_DRIVE_CAP, URL_STATS_BUILD_SQL, URL_STATS_READ_SQL, URL_STATS_SQL, VISITS_FTS_SQL,
-    VISITS_TAIL_SQL, VISITS_VOCAB_SQL, settle_url_stats,
+    INDEX_DRIVE_CAP, URL_STATS_BUILD_SQL, URL_STATS_PAGE_SQL, URL_STATS_READ_SQL, URL_STATS_SQL,
+    VISITS_FTS_SQL, VISITS_TAIL_SQL, VISITS_VOCAB_SQL, settle_url_stats,
 };
 
 #[cfg(test)]
