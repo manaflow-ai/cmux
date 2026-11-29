@@ -171,7 +171,7 @@ fn live_port() -> Option<u16> {
 pub(crate) fn moved_proxy_env(env: &[(String, String)], node_ca: &Path, live: Option<u16>) -> bool {
     let get = |name: &str| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
     let Some(live) = live else { return false };
-    if !get("NODE_EXTRA_CA_CERTS").is_some_and(|p| Path::new(p) == node_ca) {
+    if get("NODE_EXTRA_CA_CERTS").is_none_or(|p| Path::new(p) != node_ca) {
         return false;
     }
     let port = get("HTTPS_PROXY")
