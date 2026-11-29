@@ -694,7 +694,7 @@ impl Hub {
     /// it, timed from here.
     pub(super) fn wake_began(&self, session: &Session) -> Option<(std::time::Instant, u64)> {
         // Wall time (Unix ms) it hibernated at, kept across a restart; 0 when not stored yet.
-        let at = session.meta().hibernated_ms;
+        let at = session.read_meta(|m| m.hibernated_ms);
         (session.hibernated_at.load(Ordering::SeqCst) != 0).then(|| (std::time::Instant::now(), at))
     }
 
@@ -749,7 +749,7 @@ impl Hub {
         let stops = session.stops.load(Ordering::SeqCst);
         if session.hibernated_at.load(Ordering::SeqCst) == 0
             || session.status() == SessionStatus::Closed
-            || session.meta().watching.is_some()
+            || session.read_meta(|m| m.watching.clone()).is_some()
             || self.stopping.load(Ordering::SeqCst)
         {
             return;
@@ -775,7 +775,7 @@ impl Hub {
     /// Whether `session` hibernated under an earlier daemon: its stored hibernation (wall time)
     /// is older than this daemon's start. One that hibernated under this daemon is newer.
     fn slept_before_this_daemon(&self, session: &Session) -> bool {
-        let at = session.meta().hibernated_ms;
+        let at = session.read_meta(|m| m.hibernated_ms);
         at != 0 && at < self.started_at
     }
 
@@ -818,7 +818,7 @@ impl Hub {
         for session in self.sessions() {
             // A move to another machine not yet committed or aborted: its watch still settles
             // it, and the chat stays frozen here until it does (`transfer_watch.rs`).
-            if session.moving().is_some() && session.meta().moved_to.is_none() {
+            if session.moving().is_some() && session.read_meta(|m| m.moved_to.clone()).is_none() {
                 return Some("a move under way");
             }
             // A child being published or ended holds the lock: counted as running.
@@ -903,7 +903,7 @@ impl Hub {
         // its watch settles it, so a pause now would strand it mid-move.
         // Auto's own freeze is no move: a chat another holder runs has no work here.
         let moving = session.moving().is_some_and(|mark| mark != super::AUTO_AWAY)
-            && session.meta().moved_to.is_none();
+            && session.read_meta(|m| m.moved_to.clone()).is_none();
         // A timer its agent set that has not fired: the machine must be up when it is due.
         let timer = self.pending_timer(session, now_ms);
         if !(turn || subagents > 0 || below || processes > 0 || moving || timer.is_some()) {
