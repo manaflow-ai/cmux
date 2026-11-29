@@ -65,7 +65,7 @@ async fn a_refused_connection_outlasts_the_configured_attempts_and_completes() {
     until(&hub, &id, |_| row(&hub, &id)["lastTurn"]["status"] == "completed").await;
     assert!(records(&hub, &id, "auto_resume_exhausted").is_empty(), "{:?}", kinds(&hub, &id));
     let scheduled = records(&hub, &id, "auto_resume_scheduled");
-    assert_eq!(scheduled.len(), 4, "{scheduled:?}\n{:?}", kinds(&hub, &id));
+    assert_eq!(scheduled.len(), 4, "{scheduled:?}");
     assert!(scheduled.iter().all(|s| s["untilCapacity"] == true), "{scheduled:?}");
     // Past the configured waits the last one doubles, capped as a capacity wait is.
     assert!(scheduled[3]["delayMs"].as_u64().unwrap() > scheduled[1]["delayMs"].as_u64().unwrap());
