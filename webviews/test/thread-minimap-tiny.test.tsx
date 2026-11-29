@@ -145,7 +145,13 @@ for (let height = 96; height <= 336; height += 16)
         ];
         for (const at of offsets.filter((at) => at >= 0)) {
           scroller.scrollTop = at;
-          await act(async () => void scroller.dispatchEvent(new dom.window.Event("scroll")));
+          await act(async () => {
+            scroller.dispatchEvent(new dom.window.Event("scroll"));
+            // The rail places its band in the frame after a scroll event, and its list in the frame after
+            // that, as a browser runs them (ThreadMinimap.tsx `scrolled`, `place`).
+            for (let frames = 0; frames < 2; frames++)
+              await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+          });
           const rail = host.querySelector<HTMLElement>(".acpmux-minimap__rail");
           if (!rail) {
             clipped.push(`${count} prompts at ${at} px: no rail`);
