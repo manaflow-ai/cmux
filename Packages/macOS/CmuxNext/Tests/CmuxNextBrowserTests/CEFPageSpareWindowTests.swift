@@ -46,6 +46,7 @@ extension CEFSparePageSuites {
             runtime.usePageSpareWindow(profile: profile)
             let pages = try #require(runtime.pageSpareWindow)
             defer { pages.drop(runtime: runtime) }
+            defer { Self.closeBrowsers(runtime) }
             let needed = Count()
             runtime.spareWindow.onNeeded = { needed.value += 1 }
 
@@ -97,6 +98,7 @@ extension CEFSparePageSuites {
             runtime.usePageSpareWindow(profile: profile)
             let pages = try #require(runtime.pageSpareWindow)
             defer { pages.drop(runtime: runtime) }
+            defer { Self.closeBrowsers(runtime) }
 
             #expect(pages.prepare(runtime: runtime))
             let pageSpare = try #require(pages.host)
@@ -139,10 +141,20 @@ extension CEFSparePageSuites {
             return tab
         }
 
-        /// Chromium answers the thaw (`Page.setWebLifecycleState` active) sent to `browser`.
+        /// Chromium answers the last thaw (`Page.setWebLifecycleState` active) sent to `browser`.
         static func thawAnswers(_ runtime: CEFRuntime, _ browser: Int32) async {
-            runtime.handle(.devToolsResult(browser: browser, messageID: 1, success: true, json: "{}"))
+            let thaw = SpareSpy.devToolsSent.last {
+                $0.browser == browser && $0.method == "Page.setWebLifecycleState" && $0.params.contains("active")
+            }
+            #expect(thaw != nil, "SETUP: a thaw was sent to \(browser)")
+            if let thaw { runtime.handle(.devToolsResult(browser: browser, messageID: thaw.message, success: true, json: "{}")) }
             for _ in 0..<50 { await Task.yield() }
+        }
+
+        /// Ends the test's browsers (its runtime outlives it): an adopted page's thaw wait ends now, never as a
+        /// late load in a later test's records.
+        static func closeBrowsers(_ runtime: CEFRuntime) {
+            for browser in Array(runtime.tabsByBrowser.keys) { runtime.handle(.beforeClose(browser: browser)) }
         }
 
         /// CMUX-1004 (Lawrence: "new tab page itself won't load??"): the second New Tab in a pane takes the spare's
@@ -155,6 +167,7 @@ extension CEFSparePageSuites {
             runtime.usePageSpareWindow(profile: profile)
             let pages = try #require(runtime.pageSpareWindow)
             defer { pages.drop(runtime: runtime) }
+            defer { Self.closeBrowsers(runtime) }
             let tab = try Self.secondNewTab(runtime, pages, profile, placeholder: 101)
 
             #expect(SpareSpy.log.contains("thaw 101 devtools"), "the frozen placeholder is thawed")
@@ -188,6 +201,7 @@ extension CEFSparePageSuites {
                 runtime.usePageSpareWindow(profile: profile)
                 let pages = try #require(runtime.pageSpareWindow)
                 defer { pages.drop(runtime: runtime) }
+                defer { Self.closeBrowsers(runtime) }
                 _ = try Self.secondNewTab(runtime, pages, profile, placeholder: 101, commitBudget: budget)
                 await Self.thawAnswers(runtime, 101)
                 runtime.handle(.loadStart(browser: 101, url: BrowserNewTabPage.blankURL, fromPost: false))
@@ -201,6 +215,7 @@ extension CEFSparePageSuites {
                 runtime.usePageSpareWindow(profile: profile)
                 let pages = try #require(runtime.pageSpareWindow)
                 defer { pages.drop(runtime: runtime) }
+                defer { Self.closeBrowsers(runtime) }
                 _ = try Self.secondNewTab(runtime, pages, profile, placeholder: 101, commitBudget: budget)
                 await Self.thawAnswers(runtime, 101)
                 try await settle()
@@ -216,12 +231,27 @@ extension CEFSparePageSuites {
                 runtime.usePageSpareWindow(profile: profile)
                 let pages = try #require(runtime.pageSpareWindow)
                 defer { pages.drop(runtime: runtime) }
+                defer { Self.closeBrowsers(runtime) }
                 let tab = try Self.secondNewTab(runtime, pages, profile, placeholder: 101, commitBudget: budget)
                 let other = try #require(URL(string: "https://example.com/typed"))
                 tab.load(other)
                 await Self.thawAnswers(runtime, 101)
                 try await settle()
                 #expect(SpareSpy.loads.map(\.url) == [other.absoluteString], "only the user's own load")
+            }
+            SpareSpy.reset()
+            do { // the browser closed before the thaw's answer: nothing loads into it, then or later
+                let (runtime, root) = try Rig.runtime()
+                defer { Rig.tearDown(runtime, root) }
+                runtime.usePageSpareWindow(profile: profile)
+                let pages = try #require(runtime.pageSpareWindow)
+                defer { pages.drop(runtime: runtime) }
+                defer { Self.closeBrowsers(runtime) }
+                _ = try Self.secondNewTab(runtime, pages, profile, placeholder: 101, commitBudget: budget)
+                runtime.handle(.beforeClose(browser: 101))
+                for _ in 0..<50 { await Task.yield() }
+                try await settle()
+                #expect(SpareSpy.loads.isEmpty, "a closed page loads nothing: \(SpareSpy.log)")
             }
         }
 
@@ -234,6 +264,7 @@ extension CEFSparePageSuites {
             runtime.usePageSpareWindow(profile: profile)
             let pages = try #require(runtime.pageSpareWindow)
             defer { pages.drop(runtime: runtime) }
+            defer { Self.closeBrowsers(runtime) }
             #expect(pages.prepare(runtime: runtime))
             let spare = try #require(pages.host)
 
