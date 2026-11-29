@@ -414,6 +414,26 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
 }
 
 #[test]
+fn trim_bounds_a_chats_text_bytes_not_only_its_count() {
+    let mut inbox = Inbox::default();
+    let big = "x".repeat(KEEP_BYTES / 4);
+    for n in 0..10 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, &big);
+        (i.noticed, i.read) = (true, true);
+        // The last two are not answered yet: they stay however many bytes the rest hold.
+        if n < 8 {
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})));
+        }
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    let bytes: usize = inbox.items.iter().map(|i| i.text.len()).sum();
+    assert!(bytes <= KEEP_BYTES, "kept {bytes} bytes of text");
+    assert!(inbox.trimmed.contains("m-0"), "the oldest answered one went first");
+    assert!(inbox.items.iter().any(|i| i.prompt_id == "m-9"));
+}
+
+#[test]
 fn an_answered_record_keeps_an_answer_or_an_error() {
     let ok =
         json!({"noticePromptId": "n-1", "promptIds": ["a"], "answer": {"stopReason": "end_turn"}});
@@ -2427,3 +2447,22 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
 
 #[path = "inbox_cold_restart_tests.rs"]
 mod cold_restart;
+
+/// Notices refused in a row wait longer each time: 30 s, 60 s, 120 s ... up to an hour, and none
+/// waits once one went in. A lane VM, 2026-11-29: a chat whose agent could not start took
+/// a failed notice turn every 30 s, 1,066 in all.
+#[test]
+fn notices_refused_in_a_row_back_off_to_an_hour() {
+    let mut inbox = Inbox::default();
+    assert_eq!(admit::refused_retry_at(&inbox), 0, "nothing refused: no wait");
+    inbox.refused_at = 1_000;
+    let mut waits = Vec::new();
+    for refusals in 1..=10 {
+        inbox.refusals = refusals;
+        waits.push(admit::refused_retry_at(&inbox) - 1_000);
+    }
+    assert_eq!(&waits[..4], &[30_000, 60_000, 120_000, 240_000]);
+    assert_eq!(waits[9], admit::REFUSED_RETRY_MAX_MS, "{waits:?}");
+    inbox.refusals = u32::MAX;
+    assert_eq!(admit::refused_retry_at(&inbox), 1_000 + admit::REFUSED_RETRY_MAX_MS);
+}
