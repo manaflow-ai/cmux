@@ -167,16 +167,16 @@ impl Hub {
             let mut sessions: Vec<_> = self
                 .sessions()
                 .into_iter()
-                .filter(|s| s.meta().status == SessionStatus::Closed)
+                .filter(|s| s.read_meta(|m| m.status) == SessionStatus::Closed)
                 .collect();
-            sessions.sort_by_key(|s| s.meta().updated_at);
+            sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
             let mut since_measure = 0u64;
             for session in sessions {
                 if self.shutting_down() || now.relieved() {
                     break;
                 }
                 // `cold_archive_chat` takes Idle chats too: only closed ones go here.
-                if session.meta().status != SessionStatus::Closed {
+                if session.read_meta(|m| m.status) != SessionStatus::Closed {
                     continue;
                 }
                 // Brought back lately: a read wants it; archiving it again only churns

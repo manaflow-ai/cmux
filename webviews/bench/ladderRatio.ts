@@ -27,8 +27,27 @@ export function marginalRatio(metric: Metric, rungs: number[], values: number[])
 /// How many standard errors either side of a marginal its interval spans (about 95 %).
 export const SIGMAS = 2;
 
+/// The judged ratio's bound (sim_ladder.ratio_max, NOW's sim_ladder_marginal_ratio_max): a ladder is flat when its
+/// interval's high end reads at most this.
+export const BOUND = 1.2;
+
+/// The rung standard error (ms/s) a rung is read to (sim-ladder.bench.ts CPU_WINDOWS_MAX reads a noisier rung longer).
+/// The lowest rung: two rungs' errors in quadrature over the narrowest span, times SIGMAS, at most FLOOR per item, so
+/// the low marginal resolves its floor. A higher rung enters the top marginal, whose high end is the judged one: with
+/// the low marginal under the floor the interval's high end is (high + SIGMAS se) / FLOOR, so a flat ladder at half the
+/// floor per item (tabs read 0.15-0.3 ms/s per tab over eight runs, 11-29) reads under BOUND with one more se of its own
+/// noise to spare: (BOUND - 1/2) FLOOR over the top span, at SIGMAS + 1 errors of two rungs in quadrature. At 10/50/100
+/// that is 7.1 ms/s at x10 and 4.1 at x50 and x100; 9 windows of tabs read 3.8-9.9 (a window's spread 15-30 ms/s).
+/// It reads longer, never differently: the point ratio and the interval's formula are as before.
+export function rungSeTarget(metric: keyof typeof FLOOR, rungs: number[], rung = rungs[rungs.length - 1]!): number {
+  const spans = rungs.slice(1).map((r, i) => r - rungs[i]!);
+  if (rung === rungs[0]) return (FLOOR[metric] * Math.min(...spans)) / (SIGMAS * Math.SQRT2);
+  return ((BOUND - 0.5) * FLOOR[metric] * spans[spans.length - 1]!) / ((SIGMAS + 1) * Math.SQRT2);
+}
+
 /// The two marginals (cost per item over the low span, then over the high span) and their standard errors, from each
-/// rung's standard error (the CPU metrics: the spread of a rung's 5 s windows over sqrt(n)).
+/// rung's standard error (cpu_window_ms_per_s: its whole cycles' jackknife, or its windows' spread over sqrt(n); cpu_ms_per_s:
+/// leastSe of its windows).
 export function marginals(rungs: number[], values: number[], se: number[]) {
   const [lo, mid, top] = rungs as [number, number, number];
   const [a, b, c] = values as [number, number, number];
@@ -39,6 +58,16 @@ export function marginals(rungs: number[], values: number[], se: number[]) {
     lowSe: Math.hypot(ea, eb) / (mid - lo),
     highSe: Math.hypot(eb, ec) / (top - mid),
   };
+}
+
+/// The standard error of the least of `xs` (cpu_ms_per_s: the quietest window), by the jackknife: dropping one sample
+/// moves the least only when it is the least, to the second least, so the error is (n - 1) / n of that gap. The windows'
+/// spread over sqrt(n) is the error of their mean, not of their least: on a ladder whose windows alternate quiet and GC
+/// bursts (chats: 67 .. 284 ms/s) it put a 26 ms/s error on a least known to a few. Under two samples: null (none).
+export function leastSe(xs: number[]): number | null {
+  if (xs.length < 2) return null;
+  const [first, second] = [...xs].sort((a, b) => a - b) as [number, number];
+  return ((xs.length - 1) / xs.length) * (second - first);
 }
 
 /// The interval marginalRatio's number sits in when each marginal may lie SIGMAS standard errors either side: the same

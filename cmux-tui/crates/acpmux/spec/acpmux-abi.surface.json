@@ -272,6 +272,15 @@
         "ty": "string",
         "required": true
       },
+      "/quality": {
+        "ty": "untagged_union|literal",
+        "nullable": true,
+        "values": [
+          "\"good\"",
+          "\"poor\"",
+          "\"slow\""
+        ]
+      },
       "/reason": {
         "ty": "untagged_union|literal",
         "nullable": true,
@@ -1442,6 +1451,9 @@
         "required": true
       },
       "/session/tags/*": {
+        "ty": "string"
+      },
+      "/session/taint": {
         "ty": "string"
       },
       "/session/timeBreakdown": {
@@ -11334,6 +11346,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/github/write": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/github_action": {
       "/*untyped*": {
         "ty": "json",
@@ -15136,6 +15154,12 @@
       }
     },
     "request:_acpmux/last": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/last_replies": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -35386,6 +35410,9 @@
       "/data/session/tags/*": {
         "ty": "string"
       },
+      "/data/session/taint": {
+        "ty": "string"
+      },
       "/data/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -36555,6 +36582,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/github/write": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/github_action": {
       "/data/*untyped*": {
         "ty": "json",
@@ -36975,6 +37008,12 @@
       }
     },
     "response:_acpmux/last": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/last_replies": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -38739,6 +38778,9 @@
         "required": true
       },
       "/data/tags/*": {
+        "ty": "string"
+      },
+      "/data/taint": {
         "ty": "string"
       },
       "/data/timeBreakdown": {
@@ -40608,6 +40650,9 @@
         "required": true
       },
       "/data/sessions/*/tags/*": {
+        "ty": "string"
+      },
+      "/data/sessions/*/taint": {
         "ty": "string"
       },
       "/data/sessions/*/timeBreakdown": {
@@ -42646,6 +42691,9 @@
         "required": true
       },
       "/data/sessions/*/tags/*": {
+        "ty": "string"
+      },
+      "/data/sessions/*/taint": {
         "ty": "string"
       },
       "/data/sessions/*/timeBreakdown": {

@@ -80,6 +80,7 @@ names its executable (rivals.sh installs it), run in a pseudo-terminal (see CLI)
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import platform
@@ -365,9 +366,64 @@ def can_purge() -> bool:
     return purge_error() is None
 
 
-def make_writable_and_remove(path: str):
+def make_writable_and_remove(path: str) -> bool:
+    """Removes PATH, read-only parts too; whether it is gone (a launched bundle copy carries `com.apple.macl`, and
+    App Management may refuse to remove it)."""
     subprocess.run(["chmod", "-R", "u+w", path], capture_output=True)
     shutil.rmtree(path, ignore_errors=True)
+    return not os.path.lexists(path)
+
+
+COPIES = "rivals-copies"
+
+
+def run_copies(cache: str, pid: int) -> str:
+    """The folder that holds one run's bundle copies (one run, one folder: a later run sweeps it whole)."""
+    return os.path.join(cache, COPIES, str(pid))
+
+
+def copy_bundle(source: str, dest: str):
+    """A new copy of SOURCE at DEST, as an APFS clone: `cp -c` clones each file (clonefile(2)), so the copy shares the
+    cache's blocks and one App Management keeps costs no data; BSD cp makes each folder writable until its contents
+    are in (the cache is read-only) and keeps the extended attributes, so the signature still verifies. A volume
+    that cannot clone gets a plain copy, logged."""
+    if sys.platform == "darwin":
+        cloned = subprocess.run(["cp", "-c", "-R", source, dest], capture_output=True, text=True, timeout=900)
+        if cloned.returncode == 0:
+            return
+        log(f"cp -c failed ({cloned.stderr.strip()[:200]}): a plain copy of {source}")
+        make_writable_and_remove(dest)
+    subprocess.run(["cp", "-R", source, dest], check=True, timeout=900)
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def sweep_copies(cache: str) -> list:
+    """Removes the copies of runs that are gone (their pid ends a folder's name: `<pid>`, or `<app>-r1-<pid>` of the
+    layout before run folders); the ones that stay, each logged."""
+    root = os.path.join(cache, COPIES)
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    kept = []
+    for name in names:
+        tail = name.rsplit("-", 1)[-1]
+        if not tail.isdigit() or pid_alive(int(tail)):
+            continue
+        path = os.path.join(root, name)
+        if not make_writable_and_remove(path):
+            log(f"a gone run's bundle copies stay (App Management?): {path}")
+            kept.append(path)
+    return kept
 
 
 def cli_version(path: str) -> str:
@@ -712,8 +768,7 @@ class Run:
             time.sleep(2)  # bench: the quit's last writes
 
     def session(self, app: App, round_no: int, purge: bool):
-        copies = os.path.join(self.args.cache, "rivals-copies")
-        copy_dir = os.path.join(copies, f"{app.name}-r{round_no}-{os.getpid()}")
+        copy_dir = os.path.join(self.copies, f"{app.name}-r{round_no}")
         profile = os.path.join(self.work, "runs", f"{app.name}-r{round_no}")
         make_writable_and_remove(profile)
         if app.name in CLI:
@@ -724,11 +779,10 @@ class Run:
             else:
                 os.makedirs(copy_dir, exist_ok=True)
                 app.bundle = os.path.join(copy_dir, os.path.basename(app.source))
-                # cp -R, not ditto: the cache is read-only (chmod a-w), and ditto copies a directory's mode before
+                # cp, not ditto: the cache is read-only (chmod a-w), and ditto copies a directory's mode before
                 # its contents, so it cannot write into Chrome's read-only framework folders ("Permission denied",
-                # cmux-ci step ae86578f9527fb43dc8ffcb2). BSD cp makes each folder writable until its contents are in,
-                # and keeps the extended attributes, so the signature still verifies.
-                subprocess.run(["cp", "-R", app.source, app.bundle], check=True, timeout=900)
+                # cmux-ci step ae86578f9527fb43dc8ffcb2). A clone, not a full copy (copy_bundle).
+                copy_bundle(app.source, app.bundle)
             if round_no == 1:
                 self.record(app.name, round_no, "bundle-size", bundle_mb(app.bundle))
                 items = signed_items(app.bundle)
@@ -760,7 +814,7 @@ class Run:
         finally:
             app.quit()
             if app.name not in SYSTEM:
-                make_writable_and_remove(copy_dir)  # best effort: App Management may keep a launched copy
+                self.remove_copy(copy_dir)
         if self.args.quarantined:
             self.quarantined(app, round_no)
 
@@ -784,13 +838,13 @@ class Run:
         if app.name in SYSTEM:
             self.record(app.name, round_no, "quarantined-window", None, note="a sealed system app is never downloaded")
             return
-        copy_dir = os.path.join(self.args.cache, "rivals-copies", f"{app.name}-q{round_no}-{os.getpid()}")
+        copy_dir = os.path.join(self.copies, f"{app.name}-q{round_no}")
         profile = os.path.join(self.work, "runs", f"{app.name}-q{round_no}")
         make_writable_and_remove(profile)
         try:
             os.makedirs(copy_dir, exist_ok=True)
             app.bundle = os.path.join(copy_dir, os.path.basename(app.source))
-            subprocess.run(["cp", "-R", app.source, app.bundle], check=True, timeout=900)
+            copy_bundle(app.source, app.bundle)
             quarantine(app.bundle)
             app.translocated = True
             self.launch(app, round_no, "quarantined", profile)
@@ -799,10 +853,21 @@ class Run:
         finally:
             app.quit()
             app.translocated = False
-            make_writable_and_remove(copy_dir)
+            self.remove_copy(copy_dir)
+
+    def remove_copy(self, copy_dir: str):
+        """A round's copy goes at the round's end; one App Management keeps is a clone (no data) and goes with the
+        run's folder, here at exit or in a later run's sweep."""
+        if not make_writable_and_remove(copy_dir):
+            log(f"the copy stays until a later run's sweep (App Management?): {copy_dir}")
 
     def main(self):
         a = self.args
+        swept = sweep_copies(a.cache)
+        self.copies = run_copies(a.cache, os.getpid())
+        atexit.register(make_writable_and_remove, self.copies)
+        if swept:
+            log(f"{len(swept)} gone run(s)' copies could not be removed: {', '.join(swept)}")
         apps = dict(item.split("=", 1) for item in a.app)
         apps.setdefault("safari", "/Applications/Safari.app")
         if "rex" not in apps and os.path.isdir("/Applications/Rex.app"):
