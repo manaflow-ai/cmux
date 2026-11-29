@@ -6,14 +6,16 @@
 //! carrier, through a loopback TCP proxy that can drop every carrier, refuse
 //! redials while the link is down, and caps daemon-to-client bytes at
 //! [`LINK_BYTES_PER_SECOND`] shared by every carrier (one phone link, not a
-//! loopback pipe). While the link is down the PTY prints `scale` x
-//! [`UNIT_BYTES`] of output and then a marker line; the daemon holds it.
+//! loopback pipe). Just before the link drops the PTY starts printing
+//! `scale` x [`UNIT_BYTES`] of output and then a marker line; the daemon
+//! holds it, and pauses the PTY once this client lags a full event window,
+//! so the larger bursts finish after the link is back.
 //!
 //! At the link's return the test times, from the same instant:
 //! - replay: the process event stream (what a client draws from today)
 //!   delivers the marker, after every missed byte ahead of it;
-//! - snapshot: `WorkspaceClient::resume_terminal` returns the daemon's
-//!   current screen, and the screen holds the marker.
+//! - snapshot: the first terminal snapshot (the request
+//!   `WorkspaceClient::resume_terminal` sends) whose screen holds the marker.
 //!
 //! It runs once with `CMUX_REMOTE_SNAPSHOT_RESUME` off (the snapshot rides the
 //! bulk lane, behind the replay) and once with it on (the control lane), and
@@ -22,7 +24,6 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -63,6 +64,8 @@ const RETAINED_OUTPUT_BYTES: u32 = 4 * 1024 * 1024;
 const RUN_TIMEOUT: Duration = Duration::from_secs(60);
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 const TAIL_BYTES: usize = 4 * 1024;
+const LINK_DOWN_FOR: Duration = Duration::from_secs(1);
+const SNAPSHOT_RETRY: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Copy, Default)]
 struct LinkState {
@@ -373,8 +376,11 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
     })
     .await
     .expect("the client never saw the link drop");
-    wait_for_file(&done_file).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The daemon holds this client's place in the output log while the link
+    // is down and stops reading the PTY once the client lags a full window
+    // (`HELD_EVENT_WINDOW`), so a large burst finishes only after the link is
+    // back. Stay down for a fixed time; both paths below wait for the burst.
+    tokio::time::sleep(LINK_DOWN_FOR).await;
 
     proxy.restore_link();
     let link_return = Instant::now();
@@ -384,13 +390,25 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
     };
     // The same request `resume_terminal` sends (on the lane the flag picks);
     // timed beside the replay without moving the replay's skip floor.
+    // Asked again until the screen shows the burst's last line.
     let snapshot = async {
-        let answer =
-            workspace.request(WorkspaceRequest::SnapshotProcessTerminal { process }).await.unwrap();
-        let WorkspaceResponse::ProcessTerminalSnapshot { snapshot } = answer else {
-            panic!("snapshot-process-terminal returned {answer:?}");
-        };
-        (link_return.elapsed(), snapshot)
+        tokio::time::timeout(STEP_TIMEOUT, async {
+            loop {
+                let answer = workspace
+                    .request(WorkspaceRequest::SnapshotProcessTerminal { process })
+                    .await
+                    .unwrap();
+                let WorkspaceResponse::ProcessTerminalSnapshot { snapshot } = answer else {
+                    panic!("snapshot-process-terminal returned {answer:?}");
+                };
+                if screen_text(&snapshot).contains(&mark) {
+                    return (link_return.elapsed(), snapshot);
+                }
+                tokio::time::sleep(SNAPSHOT_RETRY).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no snapshot ever showed {mark:?}"))
     };
     let (replay, (snapshot_time, snapshot)) = tokio::join!(replay, snapshot);
     assert!(
@@ -476,14 +494,4 @@ async fn wait_for_marker(events: &ProcessEventStream, tail: &mut Vec<u8>, marker
     })
     .await
     .unwrap_or_else(|_| panic!("the process stream never delivered {marker:?}"));
-}
-
-async fn wait_for_file(path: &Path) {
-    tokio::time::timeout(STEP_TIMEOUT, async {
-        while !path.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the PTY never finished its burst");
 }
