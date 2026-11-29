@@ -564,8 +564,8 @@ pub struct Session {
     /// Bumps on every sign of the model and every new or held count (`stalled_turn.rs`): a
     /// stalled end decided at one value is not carried out at another.
     pub(super) stalled_gen: AtomicU64,
-    /// The turn a refused sign-in's end is scheduled for (`turn_retry.rs`): its later retries
-    /// schedule no second end.
+    /// The turn a forced retry end is scheduled for (`turn_retry.rs`: a refused sign-in, a route
+    /// that never answered): its later retries schedule no second end.
     pub(super) sign_in_refused_turn: StdMutex<Option<String>>,
     /// The running turn's prompt line until Claude Code starts it (`queued_turn.rs`).
     pub(super) queued_prompt: StdMutex<super::queued_turn::QueuedPrompt>,
@@ -576,6 +576,9 @@ pub struct Session {
     pub(super) silent_turn: StdMutex<Option<String>>,
     /// The turn cap's timer for the running turn (`turn_cap.rs`); the next turn aborts it.
     pub(super) turn_cap_timer: StdMutex<Option<tokio::task::AbortHandle>>,
+    /// The tool call its last turn ended with still in flight (RFD 0179 idea 18), kept for its
+    /// death record (`exit_record.rs`); None after a turn that ended with none in flight.
+    pub(super) last_wchan: StdMutex<Option<crate::protocol::session::Wchan>>,
     /// Other agents' messages to this chat, in threads (`inbox.rs`). Read through
     /// [`Session::inbox`], which restores it from the log on first use: a chat's log load no
     /// longer reads its whole inbox history ahead of its first prompt (`restore_point.rs`).
@@ -825,6 +828,18 @@ impl Session {
     }
     pub fn turn(&self) -> Option<TurnInfo> {
         self.turn.lock().unwrap().clone()
+    }
+    /// Ends its turn's row: the call it sleeps on, if any, is kept as [`Session::last_wchan`].
+    pub(super) fn clear_turn(&self) {
+        let ended = self.turn.lock().unwrap().take();
+        if let Some(t) = ended {
+            *self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()) = t.doing.wchan_row();
+        }
+    }
+    /// What it sleeps on, or slept on when its last turn ended (idea 18's `wchan`).
+    pub(super) fn death_wchan(&self) -> Option<crate::protocol::session::Wchan> {
+        let live = self.turn.lock().unwrap().as_ref().and_then(|t| t.doing.wchan_row());
+        live.or_else(|| self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
     /// Whether a prompt holds the turn lock for its turn (`turn_claimed`).
     pub(super) fn turn_claimed(&self) -> bool {
@@ -1385,65 +1400,5 @@ impl Hub {
 }
 
 #[cfg(test)]
-mod preview_tests {
-    use super::*;
-
-    fn token() -> String {
-        // Assembled at run time, as in `secret_scan_tests.rs`.
-        let body: String = "aZ3kQ9mX7pL2vB8nR4tW6yC1dF5gH0jS".chars().cycle().take(36).collect();
-        format!("gh{}_{}", "p", body)
-    }
-
-    /// The old fold: every word joined, then cut.
-    fn folded(s: &str, max: usize) -> String {
-        let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-        if s.chars().count() <= max {
-            s
-        } else {
-            let mut out: String = s.chars().take(max).collect();
-            out.push('…');
-            out
-        }
-    }
-
-    #[test]
-    fn short_text_reads_as_the_full_fold_did() {
-        for s in ["", " ", "a", "ab cd", "  ab \n\t cd  ", "ééé ééé", "one two three four"] {
-            for max in 0..12 {
-                assert_eq!(short_text(s, max), folded(s, max), "{s:?} at {max}");
-            }
-        }
-    }
-
-    /// A Chief compactor prompt (about 3.1 MB): its preview reads the same as masking all of it,
-    /// a secret at its head is masked, and only a head is scanned.
-    #[test]
-    fn a_long_prompts_preview_masks_its_head_only() {
-        let secret = token();
-        let long = format!("Compaction: use {secret} now\n{}", "view line\n".repeat(320_000));
-        assert!(long.len() > 3_000_000);
-        let preview = masked_preview(&long, 200);
-        assert_eq!(preview, short_text(&crate::secret_scan::mask(&long), 200));
-        assert!(!preview.contains(&secret), "{preview}");
-        assert!(preview_head(&long, 200).len() < 200 * 1024);
-        let started = std::time::Instant::now();
-        for _ in 0..10 {
-            masked_preview(&long, 200);
-        }
-        let head = started.elapsed() / 10;
-        let started = std::time::Instant::now();
-        short_text(&crate::secret_scan::mask(&long), 200);
-        let whole = started.elapsed();
-        eprintln!("masked_preview of {} bytes: head {head:?}, whole {whole:?}", long.len());
-    }
-
-    /// Whitespace the preview folds away cannot hide a secret past the head: the whole text is
-    /// scanned then.
-    #[test]
-    fn a_head_of_whitespace_scans_the_whole_text() {
-        let secret = token();
-        let long = format!("a{}{secret} b", " ".repeat(400_000));
-        assert_eq!(preview_head(&long, 200).len(), long.len());
-        assert!(!masked_preview(&long, 200).contains(&secret));
-    }
-}
+#[path = "session_preview_tests.rs"]
+mod preview_tests;

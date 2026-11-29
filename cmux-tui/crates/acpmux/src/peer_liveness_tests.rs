@@ -737,6 +737,9 @@ where
     {
         let timings = &mut Arc::get_mut(&mut peer).expect("only this test holds it").timings;
         timings.ping_every = ping_every;
+        // Its budget is three pings, as these tests are timed: the default became four (2 s at
+        // 500 ms, #54786), which put a 200 ms link's budget past the backlog's start.
+        timings.ping_misses = 3;
         timings.handshake = Duration::from_secs(3_600);
     }
     peer.set_serving(Some(crate::peer_paths::Via::Url));

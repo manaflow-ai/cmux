@@ -67,8 +67,8 @@ final class FeedNewPillTapUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
         let all = feedChipsAfterSetup(app)
-        // The Finished filter: no open asks pinned above the events (FeedStore.pinningNeedsYou), so
-        // the rig's live responses arrive on top, above the reader, as the pill counts them.
+        // The Finished filter: plain events only; the rig's live responses arrive on top, above the
+        // reader, as the pill counts them.
         app.buttons["Finished"].firstMatch.tap()
         return (app, all, all.frame)
     }

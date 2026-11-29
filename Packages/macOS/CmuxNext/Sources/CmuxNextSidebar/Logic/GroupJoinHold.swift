@@ -32,7 +32,8 @@ public struct GroupJoinHold: Sendable, Equatable {
     public mutating func claim(_ id: String) -> Bool {
         guard held[id] != nil else { return true }
         var request = RustSidebarRules.Request("join_claim")
-        (request.held, request.id) = (held, id)
+        request.held = held
+        request.id = id
         guard let reply = RustSidebarRules.call(request), let next = reply.held, let claimed = reply.claimed else { return false }
         held = next
         return claimed

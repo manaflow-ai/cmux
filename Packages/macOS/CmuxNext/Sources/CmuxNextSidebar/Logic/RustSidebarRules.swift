@@ -21,9 +21,20 @@ nonisolated enum RustSidebarRules {
     struct FoldWrite: Decodable { var group: String; var collapsed: Bool; var set_model: Bool; var confirmed: Bool }
     struct GroupFold: Codable {
         var group: String; var collapsed: Bool
-        init(_ group: String, _ collapsed: Bool) { (self.group, self.collapsed) = (group, collapsed) }
-        init(from decoder: any Decoder) throws { var pair = try decoder.unkeyedContainer(); (group, collapsed) = (try pair.decode(String.self), try pair.decode(Bool.self)) }
-        func encode(to encoder: any Encoder) throws { var pair = encoder.unkeyedContainer(); try pair.encode(group); try pair.encode(collapsed) }
+        init(_ group: String, _ collapsed: Bool) {
+            self.group = group
+            self.collapsed = collapsed
+        }
+        init(from decoder: any Decoder) throws {
+            var pair = try decoder.unkeyedContainer()
+            group = try pair.decode(String.self)
+            collapsed = try pair.decode(Bool.self)
+        }
+        func encode(to encoder: any Encoder) throws {
+            var pair = encoder.unkeyedContainer()
+            try pair.encode(group)
+            try pair.encode(collapsed)
+        }
     }
     struct Request: Encodable {
         var rule: String, held: [String: JoinEntry]?, nodes: [JoinNode]?, catching_up: Bool?, id: String?, statuses: [String?]?, quiet_resume: Bool?
@@ -36,7 +47,13 @@ nonisolated enum RustSidebarRules {
         var folds: Folds?, serial: Int?, holds: Bool?, dropped: Bool?, writes: [Write]?
         enum Write: Decodable {
             case pair(GroupFold), echo(FoldWrite)
-            init(from decoder: any Decoder) throws { self = if let echo = try? FoldWrite(from: decoder) { .echo(echo) } else { .pair(try GroupFold(from: decoder)) } }
+            init(from decoder: any Decoder) throws {
+                if let echo = try? FoldWrite(from: decoder) {
+                    self = .echo(echo)
+                } else {
+                    self = .pair(try GroupFold(from: decoder))
+                }
+            }
         }
     }
     static func call(_ request: Request) -> Reply? { RustSidebarClient.call("sidebar_rules", request, as: Reply.self) }

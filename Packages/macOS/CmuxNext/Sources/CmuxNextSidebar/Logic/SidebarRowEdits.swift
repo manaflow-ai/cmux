@@ -33,7 +33,8 @@ public final class SidebarRowEdits {
             guard let (s, n) = SidebarEdits.locateGroup(GroupID(group), in: sections), case let .group(found) = sections[s].nodes[n] else { continue }
             shown[group] = found.isCollapsed
         }
-        for case let .pair(write) in foldRule("fold_apply", edit: { $0.shown = shown })?.writes ?? [] {
+        let writes = foldRule("fold_apply", edit: { $0.shown = shown })?.writes ?? []
+        for case let .pair(write) in writes {
             guard let (s, n) = SidebarEdits.locateGroup(GroupID(write.group), in: sections), case var .group(found) = sections[s].nodes[n] else { continue }
             found.isCollapsed = write.collapsed
             sections[s].nodes[n] = .group(found)
@@ -102,7 +103,8 @@ public final class SidebarRowEdits {
                 guard let self, let store else { return }
                 // Earlier echoes cannot replace a newer click's look (`fold_echo`).
                 let last = store.lastFolds.map { RustSidebarRules.GroupFold($0.key, $0.value) }
-                for case let .echo(write) in foldRule("fold_echo", edit: { $0.last = last })?.writes ?? [] {
+                let writes = foldRule("fold_echo", edit: { $0.last = last })?.writes ?? []
+                for case let .echo(write) in writes {
                     if write.confirmed { confirmedFold(GroupID(write.group), write.collapsed) }
                     if write.set_model { model.setGroupCollapsed(GroupID(write.group), write.collapsed) }
                 }
@@ -113,13 +115,17 @@ public final class SidebarRowEdits {
     /// Records a pending fold (`fold_add`) and shows it in the model; its serial, nil when the op refused.
     private func addFold(_ group: GroupID, collapsed: Bool, untilShown: Bool) -> Int? {
         defer { model.setGroupCollapsed(group, collapsed) }
-        return foldRule("fold_add", group) { ($0.collapsed, $0.until_shown) = (collapsed, untilShown) }?.serial
+        return foldRule("fold_add", group) { request in
+            request.collapsed = collapsed
+            request.until_shown = untilShown
+        }?.serial
     }
 
     /// Calls a `fold_*` rule over the pending folds and keeps the folds it answers.
     private func foldRule(_ rule: String, _ group: GroupID? = nil, edit: (inout RustSidebarRules.Request) -> Void = { _ in }) -> RustSidebarRules.Reply? {
         var request = RustSidebarRules.Request(rule)
-        (request.folds, request.group) = (folds, group?.rawValue)
+        request.folds = folds
+        request.group = group?.rawValue
         edit(&request)
         let reply = RustSidebarRules.call(request)
         if let next = reply?.folds { folds = next }

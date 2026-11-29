@@ -44,7 +44,9 @@ public struct SidebarSeed {
         var request = RustSidebarRules.Request("seed_merge")
         state.saved = sections.map { RustSidebarRules.key($0.id) }
         request.state = state
-        (request.launching, request.failed, request.unloaded) = (launching, failed.map(\.rawValue).sorted(), unloaded.map(\.rawValue).sorted())
+        request.launching = launching
+        request.failed = failed.map(\.rawValue).sorted()
+        request.unloaded = unloaded.map(\.rawValue).sorted()
         request.live = live.map { section in
             .init(id: RustSidebarRules.key(section.id), machine: section.machine.map {
                 .init(id: $0.id.rawValue, local: $0.kind == .local, status: $0.status.rawValue, needs_attention: $0.status.needsAttention)
@@ -70,8 +72,12 @@ public struct SidebarSeed {
             }
         }
         let byID = Dictionary(sections.map { (RustSidebarRules.key($0.id), $0) }, uniquingKeysWith: { first, _ in first })
-        let result: [SidebarSection] = plan.order.compactMap { entry in entry.live.map { filled[$0] } ?? entry.saved.flatMap { byID[$0] } }
-        (sections, state) = (plan.state.saved.compactMap { byID[$0] }, plan.state)
+        var result: [SidebarSection] = []
+        for entry in plan.order {
+            if let index = entry.live { result.append(filled[index]) } else if let id = entry.saved, let saved = byID[id] { result.append(saved) }
+        }
+        sections = plan.state.saved.compactMap { byID[$0] }
+        state = plan.state
         if plan.keep_listed { grace.keep(Set(live.map(\.id))) }
         return result
     }
