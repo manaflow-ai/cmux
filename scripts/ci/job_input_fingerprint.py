@@ -115,6 +115,8 @@ SWIFT_TEST = (
     "scripts/sign-cmux-bundle-helpers.sh",
     # The reducer's cargo test sources the memory cap, which runs the other two.
     "scripts/ci/cargo-mem-env.sh", "scripts/ci/cargo-mem-jobs.sh", "scripts/ci/cargo-giant-lock.sh",
+    # Select Xcode sets the job's deadline (#68281) that the main-thread-heavy suites stop before.
+    "scripts/ci/job_deadline.sh",
 ) + route.SWIFT_JOB_INPUTS + route.BUNDLE_INPUTS
 # generated-files-linux.sh: the generated-files steps' bodies, moved out of the workflow. toolchain-r2.sh
 # restores the bun and node both jobs build the web bundles with.

@@ -363,7 +363,7 @@ src/pages/settings/components/SectionView.tsx	3
 src/pages/settings/components/ServerCard.tsx	1
 src/pages/settings/components/SharedLinksCard.tsx	1
 src/pages/settings/components/SlackAwakeCard.tsx	1
-src/pages/settings/components/TailnetCard.tsx	1
+src/pages/settings/components/TailnetCard.tsx	2
 src/pages/settings/components/TeamAgentKeysCard.tsx	2
 src/pages/settings/components/ThemeOverrides.tsx	1
 src/pages/settings/components/ThemePreview.tsx	1
