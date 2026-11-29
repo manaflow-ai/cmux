@@ -17,7 +17,10 @@
 # Read only: it launches, kills and deletes nothing. Paths under the home folder print as ~.
 #   cmux-ci run --class light --label measure --target-worker HOST \
 #     --script scripts/measure/crash-report-read.sh --ref <sha> --arg=since=2026-11-28T20:00:00Z [--arg=name=cmux-2026-11-28-123712] \
-#     [--cef sha256:<debug_sha256>]
+#     [--cef sha256:<debug_sha256>] [--arg=offset=105546716 ... --arg=uuid=<the report's CEF image uuid>]
+#
+# offset= (repeatable, decimal or 0x hex) names CEF image offsets copied from a report held on another Mac, so
+# any fleet Mac can name them: with uuid= (the report's CEF image UUID) it refuses names from a different binary.
 # Python 3.9 (a Mac's /usr/bin/python3) runs the body below.
 exec "${CRR_PYTHON:-/usr/bin/python3}" -I - "$@" <<'PY'
 import datetime as dt
@@ -87,10 +90,18 @@ def tidy(text):
     return str(text).replace(HOME, "~")
 
 
+OFFSETS, WANT_UUID = [], ""
+
+
 def args():
+    global WANT_UUID
     since, name = None, ""
     for arg in sys.argv[1:]:
-        if arg.startswith("since="):
+        if arg.startswith("offset="):
+            OFFSETS.append(int(arg[7:], 0))
+        elif arg.startswith("uuid="):
+            WANT_UUID = arg[5:].upper()
+        elif arg.startswith("since="):
             since = dt.datetime.fromisoformat(arg[6:].replace("Z", "+00:00")).timestamp()
         elif arg.startswith("name="):
             name = arg[5:]
@@ -186,10 +197,24 @@ def cef_logs(since):
                 print(f"    {tidy(line)[:600]}")
 
 
+def name_offsets():
+    """Name offset= arguments: CEF offsets from a report that lives on another Mac."""
+    if SYMBOLS is None:
+        print("CRR cef offsets: no unstripped binary (pass --cef sha256:<debug_sha256>): not named")
+        return
+    if WANT_UUID and WANT_UUID != SYMBOLS[1]:
+        print(f"CRR cef offsets: uuid differs (report {WANT_UUID}, binary {SYMBOLS[1]}): not named")
+        return
+    for offset, name in zip(OFFSETS, cef_names(OFFSETS)):
+        print(f"CRR cef offset +0x{offset:x} ({offset}) => {name}")
+
+
 def main():
     global SYMBOLS
     since, name = args()
     SYMBOLS = unstripped_cef()
+    if OFFSETS:
+        name_offsets()
     found = 0
     for folder in (Path(HOME, "Library/Logs/DiagnosticReports"), Path("/Library/Logs/DiagnosticReports")):
         if not folder.is_dir():

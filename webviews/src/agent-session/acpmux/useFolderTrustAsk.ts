@@ -224,6 +224,24 @@ function refusedShown(
   return { ...forced, trusted: false };
 }
 
+/// Whether the next launch's first frame draws `ask` for `cwd`: that frame seeds the question from
+/// the folder's kept answer (`seed`, ``knownTrust`` or ``agentHomeTrust``) before any read, so an ask
+/// only this page's memory holds (a refusal's, a failed save's, one read but not kept) is not drawn
+/// there. The relaunch copy leaves such an ask out (chatSnapshot/shared.ts SNAPSHOT_TRANSIENT_ATTRIBUTE):
+/// it drew one the live page dropped, and the chat jumped 91 px at the swap.
+export function askDrawnAtLaunch(
+  ask: FolderTrustAsk | undefined,
+  cwd: string | undefined,
+  seed: FolderTrust | undefined,
+  family: string | undefined,
+  canAnswer: boolean,
+  forced: boolean,
+): boolean {
+  if (!ask) return true;
+  if (forced || !seed || !cwd) return false;
+  return sameAsk(shownTrust(seed, cwd, family, canAnswer).ask, ask);
+}
+
 /// The same scope drawn: a read that answers what the pane shows draws nothing again.
 function sameScope(left: TrustScope | undefined, right: TrustScope | undefined): boolean {
   return (
@@ -736,8 +754,18 @@ export function useFolderTrustAsk(
           ? NOT_TRUSTED
           : undefined;
 
+  // The seed a relaunch's first render draws from (the `else` branch above, with no read or refusal yet,
+  // and the agent the chat names: the gate's family map starts empty).
+  const launchSeed = cwd
+    ? ((remembers ? knownTrust().get(cwd) : undefined) ?? (local ? agentHomeTrust(cwd) : undefined))
+    : undefined;
+  const drawnAtLaunch = askDrawnAtLaunch(ask, cwd, launchSeed, family, canAnswer, askFromRefusal.current !== undefined);
+
   return {
     ask,
+    /// The next launch's first frame draws this ask too (``askDrawnAtLaunch``); when false the
+    /// relaunch copy leaves it out.
+    drawnAtLaunch,
     revision,
     trusted,
     /// Where the folder's answer lives (its repository, a parent folder), for the trusted grant.
