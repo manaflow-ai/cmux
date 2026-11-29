@@ -67,6 +67,7 @@ CHECKS = (
     "check:status-outside-dot",
     "check:bundle-matrix",
     "check:refresh-exports",
+    "check:design-scale-committed",
 )
 # Per check: ("lint", "") reports and is fixed forward on the nightly (--advisory-out); ("blocks", why) still fails it.
 LINT = ("lint", "")
@@ -85,6 +86,10 @@ CHECK_CLASSES = {
     "check:status-outside-dot": LINT,
     "check:bundle-matrix": ("blocks", "two pull requests each imported layoutGeometry into VirtualTranscript.tsx: green alone, red merged, 2026-11-27"),
     "check:refresh-exports": LINT,
+    # desktop.css's committed --ds-* block against schemas/design-scale. A pull request ran the design scale check
+    # only as warn-only (ci-web, never on a pull request), and after bun install's postinstall had rewritten the
+    # working copy: #66644's hand-added token merged, and the nightly tick refused 87 commits (2026-11-29).
+    "check:design-scale-committed": LINT,
 }
 # Ratchets introduced together with their baseline and package script: a base without the script cannot run them.
 NEW_CHECK_SCRIPTS = {
@@ -94,6 +99,7 @@ NEW_CHECK_SCRIPTS = {
     "check:status-outside-dot": "scripts/check-status-outside-dot.ts",
     "check:bundle-matrix": "../scripts/ci/web-bundle-matrix.sh",
     "check:refresh-exports": "scripts/check-refresh-exports.mjs",
+    "check:design-scale-committed": "scripts/pages/gen-design-scale.mjs",
 }
 ADVISORY_EXCERPT = 40  # findings per check in the advisory report; the run log holds them all
 # A typecheck red only in files the app never ships (benches, tests, galleries, the dev server, scripts) says

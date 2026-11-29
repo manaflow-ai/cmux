@@ -7,6 +7,11 @@ base web reds. The script now also reads the R2 object cmux-next.yml's web-bundl
 under the commit's source key: a newer commit whose bundles are missing is passed over for an older
 one whose bundles are there.
 
+The key is the commit's tree as the workflows key it, before gen-strings.mjs writes: on 2026-11-29 the
+generator rewrote desktop.css (#66644 had hand-added a token the design-scale schema lacked), the tick
+keyed the rewritten tree (4b3f9052e749, not the published c1c4ca0d2751), and tick 46276136045 refused
+all 87 newer commits for "no web bundles".
+
 The script runs for real against a throwaway origin; its fleet reads (the compile results service and
 the web bundle store) go to a local HTTP server, and the cmux-tui tree helpers are stubs.
 """
@@ -91,7 +96,16 @@ def commit(work: Path, source: str, message: str) -> str:
     return git(work, "rev-parse", "HEAD")
 
 
-def scenario(green_sources: list[str], store_status: int | None = None) -> tuple[str, dict[str, str]]:
+# A generator that writes into the checkout, as gen-strings.mjs does when the strings tables are
+# untracked and gen-design-scale.mjs finds desktop.css drifted.
+REWRITING_GEN = (
+    "import { appendFileSync } from 'node:fs';\n"
+    "appendFileSync(new URL('../../src/app.ts', import.meta.url), '// regenerated\\n');\n"
+)
+
+
+def scenario(green_sources: list[str], store_status: int | None = None,
+             rewriting_gen: bool = False) -> tuple[str, dict[str, str]]:
     """Origin: nightly-next at A; feat-cmux-next A -> B (good web) -> C (broken web). Runs the script at C."""
     tmp = Path(tempfile.mkdtemp(prefix="nightly-web-gate-"))
     try:
@@ -104,6 +118,10 @@ def scenario(green_sources: list[str], store_status: int | None = None) -> tuple
             path.write_text(text)
             path.chmod(0o755)
         shutil.copy(SCRIPT, work / "scripts/cmux-next/request-nightly-next.sh")
+        if rewriting_gen:
+            gen = work / "webviews/scripts/pages/gen-strings.mjs"
+            gen.parent.mkdir(parents=True, exist_ok=True)
+            gen.write_text(REWRITING_GEN)
         (work / "webviews/src").mkdir(parents=True)
         shas = {
             "A": commit(work, "export const v = 1\n", "A"),
@@ -177,6 +195,16 @@ def test_no_commit_is_promoted_while_none_has_green_web_bundles() -> None:
 def test_a_store_that_does_not_answer_promotes_the_tip_with_a_warning() -> None:
     out, shas = scenario(green_sources=[], store_status=500)
     assert "the web bundle store did not answer" in out, out
+    assert f"promotable {shas['C'][:12]}" in out, out
+
+
+def test_the_key_is_read_before_gen_strings_writes_into_the_checkout() -> None:
+    if shutil.which("node") is None:
+        print("skip: no node")
+        return
+    out, shas = scenario(green_sources=["export const v = 2\n",
+                                        "import { v } from './v'\nimport { v } from './v'\n"],
+                         rewriting_gen=True)
     assert f"promotable {shas['C'][:12]}" in out, out
 
 
