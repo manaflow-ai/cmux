@@ -18,6 +18,18 @@
 //! here buys a host; the per-class fill record ([`ClassFill`], schema `vmd-fill/v1`) is what a buy trigger
 //! reads.
 //!
+//! A record can be up to `--max-age-s` old, and starts the fleet sent since are not in it: placing many at
+//! once from one stale read put them all on the host with the most free memory (nine lanes on one 8-core
+//! host, 2026-11-29). The [`crate::ledger::Ledger`] keeps each start this fleet placed until it is reported started,
+//! refused or failed, and [`crate::ledger::Ledger::apply`] counts the ones a record does not show yet. A host also counts
+//! its own creates on their way up (`starts_in_flight`).
+//!
+//! A refused start teaches a limit: [`crate::ledger::Ledger::refused`] sets the host's `start_limit` to the starts it took
+//! at once before refusing, and the placer never sends it more than that in flight until the limit times
+//! out ([`crate::ledger::LEARNED_TTL_MS`]) or grows back by one for each `start_limit` starts it takes (additive increase).
+//! With [`Policy::steer_pct`], a host past that share of any limit (memory, vCPUs, a learned start limit)
+//! after this start is used only when no host under it fits.
+//!
 //! Pure functions only: the daemon serves its own [`HostCapacity`], and `cmux-vmd fleet` reads them.
 
 use serde::{Deserialize, Serialize};
@@ -25,6 +37,8 @@ use serde::{Deserialize, Serialize};
 pub const CAPACITY_SCHEMA: &str = "vmd-capacity/v1";
 pub const FILL_SCHEMA: &str = "vmd-fill/v1";
 pub const DECISION_SCHEMA: &str = "vmd-place/v1";
+/// The steer line the brief names: a host past 80% of any limit is the last choice.
+pub const DEFAULT_STEER_PCT: u8 = 80;
 
 /// The overflow tiers, in the order a caller tries them once owned hosts answer [`Decision::Overflow`].
 pub const OVERFLOW_TIERS: [&str; 2] = ["vendor", "cold-standby"];
@@ -52,6 +66,13 @@ pub struct HostCapacity {
     pub machines_running: u32,
     pub machines_paused: u32,
     pub net_slots_free: u32,
+    /// Creates on their way up: the host's own count, plus starts the fleet placed that the record does not
+    /// show yet ([`crate::ledger::Ledger::apply`]).
+    #[serde(default)]
+    pub starts_in_flight: u32,
+    /// Starts this host takes at once, learned from a refusal ([`crate::ledger::Ledger::refused`]); None: no limit known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_limit: Option<u32>,
 }
 
 fn yes() -> bool {
@@ -119,6 +140,7 @@ impl HostCapacity {
         let paused = num(view, &["machines", "paused_in_memory"])
             + num(view, &["machines", "paused_on_disk"]);
         let threads = f.threads;
+        let starting = num(view, &["machines", "starting"]);
         Self {
             schema: CAPACITY_SCHEMA.to_owned(),
             host: f.name.clone(),
@@ -135,6 +157,8 @@ impl HostCapacity {
                 .unwrap_or(u32::MAX),
             machines_paused: u32::try_from(paused).unwrap_or(u32::MAX),
             net_slots_free: u32::try_from(slots_left).unwrap_or(u32::MAX),
+            starts_in_flight: u32::try_from(starting).unwrap_or(u32::MAX),
+            start_limit: None,
         }
     }
 }
@@ -147,6 +171,26 @@ impl HostCapacity {
     /// Slots of `class` this host's free memory and network slots hold.
     pub fn slots_free(&self, class: &Class) -> u64 {
         (self.free_mib() / class.mem_mib.max(1)).min(u64::from(self.net_slots_free))
+    }
+
+    /// Whether a learned start limit lets one more start in now.
+    pub fn takes_a_start(&self) -> bool {
+        self.start_limit.is_none_or(|l| self.starts_in_flight < l)
+    }
+
+    /// The fullest of this host's limits, in percent, once one more `class` start is on it: memory, vCPUs
+    /// and a learned start limit. A limit the record does not carry (0 total) does not count.
+    pub fn peak_pct_after(&self, class: &Class) -> u64 {
+        let pct = |used: u64, total: u64| (used * 100).checked_div(total).unwrap_or(0);
+        let mem = pct(self.committed_mib + class.mem_mib, self.max_mem_mib);
+        let cpu = pct(
+            u64::from(self.vcpus_committed) + u64::from(class.vcpus),
+            u64::from(self.vcpus_total),
+        );
+        let starts = self
+            .start_limit
+            .map_or(0, |l| pct(u64::from(self.starts_in_flight) + 1, u64::from(l.max(1))));
+        mem.max(cpu).max(starts)
     }
 
     /// Slots of `class` the whole budget would hold on an empty host.
@@ -185,11 +229,14 @@ impl Class {
 pub struct Policy {
     /// Free slots of a class the fleet keeps however many hosts it has (at least 1).
     pub min_spare: u64,
+    /// Steer away from a host past this share of any limit after the start ([`HostCapacity::peak_pct_after`]):
+    /// it is used only when no host under the line fits. None: no steering (most free memory wins).
+    pub steer_pct: Option<u8>,
 }
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { min_spare: 1 }
+        Self { min_spare: 1, steer_pct: None }
     }
 }
 
@@ -209,6 +256,8 @@ pub enum OverflowReason {
     Full,
     /// A host has room, but taking it would spend the N+1 reserve.
     Reserve,
+    /// Every host with room is at the start limit it taught us by refusing ([`crate::ledger::Ledger::refused`]).
+    StartLimit,
 }
 
 fn accepting(hosts: &[HostCapacity]) -> Vec<&HostCapacity> {
@@ -265,13 +314,24 @@ pub fn place(hosts: &[HostCapacity], class: &Class, policy: Policy) -> Decision 
     if live.is_empty() {
         return overflow(OverflowReason::NoHosts);
     }
-    let mut fits: Vec<(usize, &HostCapacity)> =
+    let roomy: Vec<(usize, &HostCapacity)> =
         live.iter().copied().enumerate().filter(|(_, h)| h.slots_free(class) >= 1).collect();
-    if fits.is_empty() {
+    if roomy.is_empty() {
         return overflow(OverflowReason::Full);
     }
+    let mut fits: Vec<(usize, &HostCapacity)> =
+        roomy.into_iter().filter(|(_, h)| h.takes_a_start()).collect();
+    if fits.is_empty() {
+        return overflow(OverflowReason::StartLimit);
+    }
+    // Under the steer line first, then most free memory, then name.
+    let over =
+        |h: &HostCapacity| policy.steer_pct.is_some_and(|p| h.peak_pct_after(class) > u64::from(p));
     fits.sort_by(|(_, a), (_, b)| {
-        b.free_mib().cmp(&a.free_mib()).then_with(|| a.host.cmp(&b.host))
+        over(a)
+            .cmp(&over(b))
+            .then_with(|| b.free_mib().cmp(&a.free_mib()))
+            .then_with(|| a.host.cmp(&b.host))
     });
     match fits.into_iter().find(|&(i, _)| holds_reserve(&live, class, Some(i), policy)) {
         Some((_, h)) => Decision::Place { host: h.host.clone() },
@@ -325,7 +385,9 @@ pub fn placeable(hosts: &[HostCapacity], class: &Class, policy: Policy) -> u64 {
         let Decision::Place { host } = place(&sim, class, policy) else { break };
         let Some(h) = sim.iter_mut().find(|h| h.host == host) else { break };
         h.committed_mib += class.mem_mib;
+        h.vcpus_committed = h.vcpus_committed.saturating_add(class.vcpus);
         h.net_slots_free = h.net_slots_free.saturating_sub(1);
+        h.starts_in_flight = h.starts_in_flight.saturating_add(1);
         n += 1;
     }
     n
@@ -397,6 +459,8 @@ mod tests {
             machines_running: 0,
             machines_paused: 0,
             net_slots_free: 16_000,
+            starts_in_flight: 0,
+            start_limit: None,
         }
     }
 
@@ -408,7 +472,7 @@ mod tests {
     fn a_record_from_the_daemons_books() {
         let view = serde_json::json!({
             "mem_mib": {"budget": 40960, "resident": 12288, "reserved": 4096, "free": 24576},
-            "machines": {"running": 2, "paused_in_memory": 1, "paused_on_disk": 3},
+            "machines": {"running": 2, "paused_in_memory": 1, "paused_on_disk": 3, "starting": 2},
             "slots": {"total": 16384, "used": 12, "warm": 8},
         });
         // One 4 GiB machine paused in memory is evictable, so the contract counts it free.
@@ -427,6 +491,7 @@ mod tests {
         assert_eq!((h.vcpus_total, h.vcpus_committed), (96, 4));
         assert_eq!((h.machines_running, h.machines_paused), (2, 4));
         assert_eq!(h.net_slots_free, 16384 - 12 + 8);
+        assert_eq!((h.starts_in_flight, h.start_limit), (2, None));
         assert_eq!(h.slots_free(&c24()), 7);
         // No MemTotal: the budget stands in, and the reserve reads 0 rather than wrapping.
         let h = HostCapacity::from_books(&view, &contract, &HostFacts { mem_total_mib: None, ..f });
@@ -502,7 +567,7 @@ mod tests {
         assert_eq!(placeable(&hosts, &c24(), Policy::default()), 2);
         let f = fill(&hosts, &c24(), Policy::default(), 0);
         assert_eq!((f.slots_free, f.placeable_slots, f.reserve_slots), (3, 2, 1));
-        let p = Policy { min_spare: 2 };
+        let p = Policy { min_spare: 2, ..Policy::default() };
         assert_eq!(placeable(&hosts, &c24(), p), 1);
         let mut one_left = hosts;
         one_left[0].committed_mib = 8 * GIB;
