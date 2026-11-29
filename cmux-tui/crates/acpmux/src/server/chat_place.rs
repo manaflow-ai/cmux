@@ -80,7 +80,9 @@ pub(super) async fn read(hub: &Hub, params: &Value) -> Value {
     let stored = chat_of(params)
         .filter(|c| !picks().contains_key(c))
         .and_then(|c| hub.resolve(&c).ok())
-        .map(|session| (hub.place_mode_of(&session), session.meta().place_mode.is_some()));
+        .map(|session| {
+            (hub.place_mode_of(&session), session.read_meta(|m| m.place_mode.clone()).is_some())
+        });
     answer(params, &verdict, &hub.peers(), crate::placement::auto_cloud_on(), stored)
 }
 

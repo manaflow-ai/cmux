@@ -114,5 +114,59 @@ class NoCopies(unittest.TestCase):
         self.assertEqual(bad, [], "fetch the fleet client with scripts/ci/fleet_client_fetch.py, not curl or a copy")
 
 
+ACTION = ".github/actions/fleet-client"
+
+
+def _checkout_has(spec, cone: bool, rel: str) -> bool:
+    """Whether a sparse-checkout spec (as actions/checkout takes it) brings `rel` into the tree."""
+    if spec is None:
+        return True
+    for line in str(spec).split():
+        pat = line.strip().strip("/")
+        if not pat or pat.startswith("!"):
+            continue
+        if rel == pat or rel.startswith(pat + "/"):
+            return True
+        if cone and "/" in rel and rel.rsplit("/", 1)[0] == pat:
+            return True
+    return False
+
+
+class SparseCheckoutsCarryTheFetch(unittest.TestCase):
+    """The action runs ../../../scripts/ci/fleet_client_fetch.py from the checkout that holds it. #66719 moved the fetch
+    there while 11 jobs still checked out only the action folder: every one failed in 45 ms with "can't open file"
+    (Cloud MVP readback run 46233948824)."""
+
+    def test_every_checkout_of_the_action_also_has_the_fetch_script(self):
+        import yaml
+
+        bad = []
+        for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            jobs = (yaml.safe_load(wf.read_text()) or {}).get("jobs") or {}
+            for name, job in jobs.items():
+                steps = job.get("steps") or []
+                for i, step in enumerate(steps):
+                    uses = str(step.get("uses", ""))
+                    if not uses.startswith("./") or not uses.rstrip("/").endswith(ACTION):
+                        continue
+                    prefix = uses[2:-len(ACTION)].strip("/")
+                    checkouts = [s for s in steps[:i] if str(s.get("uses", "")).startswith("actions/checkout")
+                                 and str((s.get("with") or {}).get("path", "")).strip("/") == prefix]
+                    if not checkouts:
+                        continue
+                    w = checkouts[-1].get("with") or {}
+                    cone = str(w.get("sparse-checkout-cone-mode", True)).lower() != "false"
+                    if not _checkout_has(w.get("sparse-checkout"), cone, "scripts/ci/fleet_client_fetch.py"):
+                        bad.append(f"{wf.relative_to(ROOT)} job {name}")
+        self.assertEqual(bad, [], "add scripts/ci/fleet_client_fetch.py to the sparse checkout that holds the action")
+
+    def test_the_spec_reader(self):
+        self.assertFalse(_checkout_has(".github/actions/fleet-client", True, "scripts/ci/fleet_client_fetch.py"))
+        self.assertTrue(_checkout_has(None, True, "scripts/ci/fleet_client_fetch.py"))
+        self.assertTrue(_checkout_has("a\nscripts/ci/fleet_client_fetch.py\n", False, "scripts/ci/fleet_client_fetch.py"))
+        self.assertTrue(_checkout_has("/scripts/ci/fleet_client_fetch.py", False, "scripts/ci/fleet_client_fetch.py"))
+        self.assertTrue(_checkout_has("scripts/ci", True, "scripts/ci/fleet_client_fetch.py"))
+
+
 if __name__ == "__main__":
     unittest.main()
