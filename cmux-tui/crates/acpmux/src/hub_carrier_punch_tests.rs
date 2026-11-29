@@ -692,13 +692,26 @@ async fn punch_pair_side() {
         } else {
             // Whichever comes first, as the carrier does: its own connect, or the listener's
             // responder end, which serve_offer hands to Incoming at once, never after the window.
-            let mut serving = serving;
-            tokio::select! {
-                o = opened => match o {
-                    Some((t, _)) => (Some(t), "connect"),
-                    None => ((&mut serving).await.ok().flatten(), "accepted"),
-                },
-                Ok(Some(t)) = &mut serving => (Some(t), "accepted"),
+            // `serving` may finish with no stream first (select then disables its branch), so it
+            // is polled again only while unfinished: a JoinHandle panics when polled after it.
+            let mut serving = Some(serving);
+            let mut opened = Box::pin(opened);
+            loop {
+                tokio::select! {
+                    o = &mut opened => break match o {
+                        Some((t, _)) => (Some(t), "connect"),
+                        None => match serving.take() {
+                            Some(s) => (s.await.ok().flatten(), "accepted"),
+                            None => (None, "accepted"),
+                        },
+                    },
+                    r = async { serving.as_mut().unwrap().await }, if serving.is_some() => {
+                        serving = None;
+                        if let Ok(Some(t)) = r {
+                            break (Some(t), "accepted");
+                        }
+                    }
+                }
             }
         };
         let met = match end {
