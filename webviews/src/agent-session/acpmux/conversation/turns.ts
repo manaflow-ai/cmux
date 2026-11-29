@@ -1915,14 +1915,16 @@ export function lateSteersLast(rows: AcpmuxRow[], live = false): AcpmuxRow[] {
   if (late < 0) return rows;
   const answerIndex = answerAt(rows.slice(0, end));
   // The agent's text just over the first late steer moves with the answer: the reply it was writing
-  // when the steer came, held open in its row over the steer while the agent had not read it. Once
-  // the agent read the steer its next words start a row under it (direct.ts `steer_read`), so an
-  // answer already under the steer leaves the words over it in place: those were written before the
-  // read (Leo, 2026-11-17: "the message you sent after my steer... shot up. instead of landing after
-  // my steer prompt"; carriedSteerOrder.test.ts).
+  // when the steer came, held open in its row over the steer while the agent had not read it, so the
+  // bubble draws over the whole reply (#56293, agent-pane-steer-split.test.ts, `steerOverReply`).
+  // A reply that had ended before the steer came, or one acpmux said the agent read the steer under
+  // (direct.ts `steer_read`), stays over it when the answer is already under it: those words were
+  // written before the read (Leo, 2026-11-17: "the message you sent after my steer... shot up.
+  // instead of landing after my steer prompt"; carriedSteerOrder.test.ts,
+  // transcript-completed-fold.test.ts).
   let from = late;
   // ends: from walks back to the first row or the preceding change of author
-  if (answerIndex < late) while (from > 0 && isOwnText(rows[from - 1]!)) from -= 1;
+  if (answerIndex < late || rows[late]!.steerOverReply) while (from > 0 && isOwnText(rows[from - 1]!)) from -= 1;
   const region = rows.slice(from, end);
   const steers = region.filter(isLateSteer);
   const said = region.filter(isOwnText);
@@ -3831,13 +3833,14 @@ function notedLiveShape(
 
 /// A chat shaped ahead whose last turn runs (pane/useTurnActions.ts `shapeAhead`): its live turn shaped once
 /// in that idle slot, kept nowhere, so the first live pass of the switch to it runs warm code (settled-page
-/// bench, chat_switch stream: ~0.8 ms cold on the switch).
-export function warmLiveTurn(rows: readonly AcpmuxRow[]): void {
+/// bench, chat_switch stream: ~0.8 ms cold on the switch). Returns those rows, for the caller to measure
+/// ahead too (App.tsx `shapeAheadFrom`); none without a prompt.
+export function warmLiveTurn(rows: readonly AcpmuxRow[]): readonly AcpmuxRow[] {
   // ends: `at` falls by one each pass and stops at the last prompt or below 0
   let at = rows.length - 1;
   while (at >= 0 && rows[at]!.kind !== "user") at -= 1;
-  if (at < 0) return;
-  liveTurn(rows[at]!, rows.slice(at + 1), 0);
+  if (at < 0) return [];
+  return liveTurn(rows[at]!, rows.slice(at + 1), 0);
 }
 
 export const liveTurnShapes = {
