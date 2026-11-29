@@ -61,6 +61,27 @@ bun_tmpdir() {
 }
 
 [[ "$mode" != restore || "$kind" != bun ]] || bun_tmpdir
+
+# setup-bun runs mkdirSync("$HOME/.bun/bin", {recursive: true}) and fails the job on anything but EEXIST. On a
+# Mac whose ~/.bun (or ~/.bun/bin) is a link to a directory that is gone, that mkdir answers ENOENT: action
+# exports (Mac) of base autofix run 46214877420 (aws-m4pro-4, 11-29 03:05Z) failed so with
+# "ENOENT: no such file or directory, mkdir '/Users/ec2-user/.bun/bin'" while rustup installed into the same
+# HOME a step earlier. Make the directory setup-bun wants before it runs: a dangling link gets its target back
+# (nothing is removed; the link may be another runner instance's), and what still cannot be made is named.
+bun_home_dir() {
+  local d="$HOME/.bun/bin" p t
+  mkdir -p "$d" 2>/dev/null && return 0
+  for p in "$HOME/.bun" "$d"; do
+    if [[ -L "$p" && ! -e "$p" ]]; then
+      t="$(readlink "$p")"
+      [[ "$t" == /* ]] || t="$(dirname "$p")/$t"
+      mkdir -p "$t" 2>/dev/null && say "$p linked to $t, which was gone; made it again"
+    fi
+  done
+  mkdir -p "$d" 2>/dev/null && return 0
+  echo "::warning title=toolchain-r2::$d cannot be made, so setup-bun will fail: $(ls -ld "$HOME/.bun" "$d" 2>&1 | tr '\n' ';')"
+}
+[[ "$mode" != restore || "$kind" != bun || -z "${HOME:-}" ]] || bun_home_dir
 scratch=()
 trap 'for d in ${scratch[@]+"${scratch[@]}"}; do rm -rf "$d"; done' EXIT
 
