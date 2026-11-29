@@ -73,6 +73,27 @@ describe("built-in rules: command shapes anyone runs", () => {
       "https://github.com/manaflow-ai/cmux/pull/33896",
     ],
     ["gh pr create --base feat-cmux-next --title 'x' --body-file b.md", "Opening a pull request", "gh"],
+    // cmux's own waits (https://github.com/manaflow-ai/cmux/issues/66754: the panel showed this line with its
+    // `$(git rev-parse HEAD)` as the row's title).
+    [
+      'cd ~/manaflow/cmux-66503 && acpmux pr-wait 66622 --repo manaflow-ai/cmux --sha "$(git rev-parse HEAD)" --timeout 3600',
+      "Waiting on cmux#66622 checks",
+      "acpmux-wait",
+      "https://github.com/manaflow-ai/cmux/pull/66622",
+    ],
+    ["acpmux pr-wait '#66622' --until merged --timeout 2h", "Waiting on #66622 checks", "acpmux-wait"],
+    [
+      "acpmux pr-wait https://github.com/manaflow-ai/cmux/pull/66622 --sha abc123",
+      "Waiting on cmux#66622 checks",
+      "acpmux-wait",
+      "https://github.com/manaflow-ai/cmux/pull/66622",
+    ],
+    [
+      "acpmux ci wait run 41762593154 --repo manaflow-ai/cmux --timeout 1800",
+      "Waiting on cmux checks",
+      "acpmux-wait",
+      "https://github.com/manaflow-ai/cmux/actions/runs/41762593154",
+    ],
     // git.
     [
       "# fg-ok\ncd /tmp/lane && git push -q origin HEAD:grid/sidebar-header > /tmp/push.log 2>&1; echo push=$?",

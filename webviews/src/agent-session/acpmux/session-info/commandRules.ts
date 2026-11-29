@@ -401,6 +401,33 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     },
   },
   {
+    // cmux's own waits, which its skills tell every agent to run: `acpmux pr-wait N [--repo R]
+    // [--sha "$(git rev-parse HEAD)"] [--until merged]`, `acpmux ci wait pr N`, `acpmux ci wait run
+    // ID`. Read as `gh pr checks --watch` is, so a line never shows the shell's `$(...)` (https://github.com/manaflow-ai/cmux/issues/66754).
+    id: "acpmux-wait",
+    program: "acpmux",
+    icon: "git.pullrequest",
+    read: (words) => {
+      const repo = flag(words, "-R", "--repo");
+      const valued = new Set(["-R", "--repo", "--sha", "--until", "--timeout"]);
+      const ci = words[1] === "ci" && words[2] === "wait";
+      if (words[1] === "pr-wait" || (ci && words[3] === "pr")) {
+        const pr = pullRequest(positionals(words, ci ? 3 : 1, valued)[0], repo);
+        return pr ? { key: "commandRules.waitChecks", values: { target: prName(pr) }, link: prLink(pr) } : undefined;
+      }
+      if (ci && words[3] === "run") {
+        const id = positionals(words, 3, valued)[0];
+        const owner = repo ? OWNER_REPO.exec(repo) : null;
+        return {
+          key: "commandRules.waitChecks",
+          values: { target: owner ? owner[2]! : "CI" },
+          link: owner && id && /^\d+$/.test(id) ? github(owner[1]!, owner[2]!, `actions/runs/${id}`) : undefined,
+        };
+      }
+      return undefined;
+    },
+  },
+  {
     // `git push [-u] origin HEAD:refs/heads/x`, `git pull`, `git fetch`, `git commit -m x`,
     // `git clone URL`.
     id: "git",

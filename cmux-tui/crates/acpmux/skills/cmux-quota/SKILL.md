@@ -25,6 +25,9 @@ acpmux pr-wait 1234 --repo OWNER/REPO --sha "$(git rev-parse HEAD)" --timeout 36
   rate limit it sleeps until GitHub's reset instead of asking again.
 - Exit 0 green (or merged), 1 a failing check (or closed), 3 timed out, 4 the head moved
   off `--sha` (someone pushed: wait on the new head). `--until merged` waits for a merge.
+- After a new push, just start a new wait: it replaces this session's older wait on the same
+  pull request, which ends with exit 5. A `--sha` that is not a sha (an empty
+  `$(git rev-parse HEAD)` run outside the checkout) is refused with exit 2.
 - `--sha` is the commit you pushed, so an old head's green never counts as yours.
 - One workflow run (not a pull request): `acpmux ci wait run RUN_ID --timeout 1800`. Its
   reads are conditional and cached for every waiter on the machine, so a read where nothing

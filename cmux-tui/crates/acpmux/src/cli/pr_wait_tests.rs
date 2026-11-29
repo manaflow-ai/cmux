@@ -107,7 +107,7 @@ fn waiters_on_one_pull_request_share_one_poll() {
     std::fs::create_dir_all(&dir).unwrap();
     let waiters: Vec<_> = (0..6)
         .map(|_| {
-            let ctx = Ctx { dir: dir.clone(), gh: gh.clone().into_os_string(), land: None };
+            let ctx = Ctx { dir: dir.clone(), gh: gh.clone().into_os_string(), land: None, session: None };
             std::thread::spawn(move || {
                 let args = PrWaitArgs {
                     pr: "7".into(),
@@ -145,7 +145,7 @@ fn a_rate_limit_holds_the_next_poll_until_its_reset() {
     )
     .unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let ctx = Ctx { dir: tmp.path().to_owned(), gh: gh.into_os_string(), land: None };
+    let ctx = Ctx { dir: tmp.path().to_owned(), gh: gh.into_os_string(), land: None, session: None };
     let target = Target { selector: "7".into(), repo: Some("octo/app".into()) };
     let mut shared = Shared::default();
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -327,7 +327,7 @@ fn a_pr_the_land_queue_holds_is_waited_on_through_its_row_until_merged() {
     let tmp = tempfile::tempdir().unwrap();
     let (gh, gh_calls) = green_gh(tmp.path());
     let (land, land_calls) = fake_land(tmp.path(), "waiting", 0);
-    let ctx = Ctx { dir: tmp.path().join("state"), gh, land: Some(land) };
+    let ctx = Ctx { dir: tmp.path().join("state"), gh, land: Some(land), session: None };
     assert!(wait_blocking(&ctx, &args(None), true).is_ok());
     let made = std::fs::read_to_string(&land_calls).unwrap();
     assert!(made.contains("land status octo/app#7 --json"), "{made}");
@@ -339,7 +339,7 @@ fn a_pr_the_land_queue_holds_is_waited_on_through_its_row_until_merged() {
 
     // The land stopped: exit 1, said as the land's stop.
     let (land, _) = fake_land(tmp.path(), "judging", 1);
-    let ctx = Ctx { dir: tmp.path().join("state"), gh: ctx.gh.clone(), land: Some(land) };
+    let ctx = Ctx { dir: tmp.path().join("state"), gh: ctx.gh.clone(), land: Some(land), session: None };
     let err = wait_blocking(&ctx, &args(None), true).unwrap_err();
     assert!(format!("{err:#}").contains("stopped"), "{err:#}");
 }
@@ -356,15 +356,161 @@ fn an_ended_row_a_typed_until_or_a_failed_land_wait_keeps_the_checks_wait() {
         let tmp = tempfile::tempdir().unwrap();
         let (gh, gh_calls) = green_gh(tmp.path());
         let (land, _) = fake_land(tmp.path(), state, wait_exit);
-        let ctx = Ctx { dir: tmp.path().join("state"), gh, land: Some(land) };
+        let ctx = Ctx { dir: tmp.path().join("state"), gh, land: Some(land), session: None };
         assert!(wait_blocking(&ctx, &args(until), true).is_ok(), "{state} {until:?}");
         assert!(gh_calls.exists(), "{state} {until:?}: the checks wait ran");
     }
     // A row pinned to another head is not this wait's.
     let tmp = tempfile::tempdir().unwrap();
     let (land, _) = fake_land(tmp.path(), "waiting", 0);
-    let ctx = Ctx { dir: tmp.path().join("state"), gh: "gh".into(), land: Some(land) };
+    let ctx = Ctx { dir: tmp.path().join("state"), gh: "gh".into(), land: Some(land), session: None };
     assert_eq!(land_row(&ctx, "octo/app", "7", Some("fff000")), None);
     assert_eq!(land_row(&ctx, "octo/app", "7", Some("ABC123")).as_deref(), Some("waiting"));
     assert_eq!(land_row(&ctx, "octo/app", "8", None), None);
+}
+
+#[test]
+fn a_sha_is_four_to_forty_hex_digits() {
+    for good in ["abc1", "ABC123", "40401b9d6e21d", &"a".repeat(40)] {
+        assert!(is_sha(good), "{good}");
+    }
+    for bad in ["", "abc", "$(git rev-parse HEAD)", "abc123 ", "abc123\n", "xyz123", &"a".repeat(41)]
+    {
+        assert!(!is_sha(bad), "{bad:?}");
+    }
+}
+
+/// manaflow-ai/cmux issue 66754: an empty `--sha "$(git rev-parse HEAD)"` (run outside the
+/// checkout) matched every head, so the wait never ended on a push. It is refused with exit 2
+/// before any poll, and before it could replace a good wait.
+#[cfg(unix)]
+#[test]
+fn a_sha_that_is_no_sha_is_refused_before_any_poll() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (gh, gh_calls) = green_gh(tmp.path());
+    let ctx = Ctx { dir: tmp.path().join("state"), gh, land: None, session: Some("s1".into()) };
+    for sha in ["", "$(git rev-parse HEAD)", "abc123def$(git rev-parse --short HEAD)"] {
+        let err = wait_blocking(&ctx, &PrWaitArgs { sha: Some(sha.into()), ..args(Some(Until::Checks)) }, true)
+            .unwrap_err();
+        let app = err.downcast_ref::<AppError>().expect("an AppError");
+        assert_eq!(app.code, Code::Usage, "{sha:?}: {err:#}");
+        assert!(format!("{err:#}").contains("not a commit sha"), "{err:#}");
+    }
+    assert!(!gh_calls.exists(), "no poll for a bad --sha");
+    assert!(
+        std::fs::read_dir(tmp.path().join("state")).map_or(true, |mut d| d.next().is_none()),
+        "no claim taken for a bad --sha"
+    );
+}
+
+/// A gh that answers checks still running at head abc123def, so a wait never ends on its own.
+#[cfg(unix)]
+fn pending_gh(dir: &Path) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fixture = dir.join("pending.json");
+    std::fs::write(
+        &fixture,
+        answer("OPEN", "abc123def", json!([run_check("IN_PROGRESS", "")])).to_string(),
+    )
+    .unwrap();
+    let gh = dir.join("gh-pending");
+    std::fs::write(&gh, format!("#!/bin/sh\ncat '{}'\n", fixture.display())).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    gh.into_os_string()
+}
+
+fn exit_of(err: &anyhow::Error) -> Option<i32> {
+    err.downcast_ref::<AppError>().and_then(|e| e.exit)
+}
+
+/// Starts a wait on octo/app#7 for `session` on its own thread; returns when it ended and how.
+#[cfg(unix)]
+fn spawn_wait(
+    ctx: Ctx,
+    args: PrWaitArgs,
+) -> std::thread::JoinHandle<(Duration, std::result::Result<(), Option<i32>>)> {
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let result = wait_blocking(&ctx, &args, true).map_err(|e| exit_of(&e));
+        (start.elapsed(), result)
+    })
+}
+
+/// manaflow-ai/cmux issue 66754: an agent pushed, started a second `pr-wait 66622`, and the first
+/// kept polling for 32 minutes beside it. A newer wait of the same session on the same pull
+/// request ends the older one (exit 5) within a claim step; another session's wait stays.
+#[cfg(unix)]
+#[test]
+fn a_newer_wait_of_the_same_session_replaces_the_older_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gh = pending_gh(tmp.path());
+    let dir = tmp.path().join("state");
+    let ctx = |session: &str| Ctx {
+        dir: dir.clone(),
+        gh: gh.clone(),
+        land: None,
+        session: Some(session.into()),
+    };
+    let wait = |timeout| PrWaitArgs { timeout, sha: None, ..args(Some(Until::Checks)) };
+    let old = spawn_wait(ctx("s1"), wait(60));
+    let other = spawn_wait(ctx("s2"), wait(8));
+    std::thread::sleep(Duration::from_millis(1500));
+    let new = spawn_wait(ctx("s1"), wait(8));
+    let (took, result) = old.join().unwrap();
+    assert_eq!(result, Err(Some(EXIT_SUPERSEDED)));
+    assert!(took < Duration::from_secs(8), "replaced in a claim step, not at its deadline: {took:?}");
+    // The newer wait and the other session's wait run on to their own deadline (exit 3).
+    assert_eq!(new.join().unwrap().1, Err(None));
+    let (took, result) = other.join().unwrap();
+    assert_eq!(result, Err(None), "another session's wait is never replaced");
+    assert!(took >= Duration::from_secs(8), "{took:?}");
+}
+
+/// A wait with no session (a plain terminal) claims nothing, so it neither replaces nor is
+/// replaced.
+#[cfg(unix)]
+#[test]
+fn a_wait_with_no_session_is_never_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gh = pending_gh(tmp.path());
+    let dir = tmp.path().join("state");
+    let ctx = || Ctx { dir: dir.clone(), gh: gh.clone(), land: None, session: None };
+    let wait = || PrWaitArgs { timeout: 4, sha: None, ..args(Some(Until::Checks)) };
+    let first = spawn_wait(ctx(), wait());
+    std::thread::sleep(Duration::from_millis(500));
+    let second = spawn_wait(ctx(), wait());
+    assert_eq!(first.join().unwrap().1, Err(None));
+    assert_eq!(second.join().unwrap().1, Err(None));
+}
+
+/// The land-queue wait is replaced too: the older one stops following the row (its land client
+/// ends with it) as soon as a newer wait of the session starts.
+#[cfg(unix)]
+#[test]
+fn a_newer_wait_replaces_one_following_a_land_row() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = tempfile::tempdir().unwrap();
+    let (gh, _) = green_gh(tmp.path());
+    let land = tmp.path().join("glaeda-gh");
+    std::fs::write(
+        &land,
+        "#!/bin/sh\nif [ \"$1\" = land ]; then echo '{\"entries\": [{\"key\": \"pr:octo/app#7\", \"state\": \"waiting\", \"head\": \"abc123def\"}]}'; exit 0; fi\nsleep 30\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&land, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dir = tmp.path().join("state");
+    let ctx = || Ctx {
+        dir: dir.clone(),
+        gh: gh.clone(),
+        land: Some(land.clone().into_os_string()),
+        session: Some("s1".into()),
+    };
+    let old = spawn_wait(ctx(), args(None));
+    std::thread::sleep(Duration::from_millis(1500));
+    // The newer one waits on the checks (green at once), so it ends by itself.
+    let new = spawn_wait(ctx(), args(Some(Until::Checks)));
+    assert_eq!(new.join().unwrap().1, Ok(()));
+    let (took, result) = old.join().unwrap();
+    assert_eq!(result, Err(Some(EXIT_SUPERSEDED)));
+    assert!(took < Duration::from_secs(10), "{took:?}");
 }

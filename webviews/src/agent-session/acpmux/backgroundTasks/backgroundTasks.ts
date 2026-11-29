@@ -68,6 +68,8 @@ export type BackgroundTask = {
   /// A command's full text as typed, which its card shows (BackgroundTaskCard.tsx), and the
   /// registry's process id, which its output is read by.
   command?: string;
+  /// What the command's call said it does (Claude's Bash `description`), when it said.
+  description?: string;
   processId?: string;
   stop?: StopTarget;
   /// The task this one nests under: a command a workflow's agent started, under that agent's task.
@@ -282,6 +284,7 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
     endedAt: command.endedAt,
     toolCallId: command.toolCallId,
     command: command.command,
+    ...(command.description?.trim() && { description: command.description.trim() }),
     ...(command.processId !== undefined && { processId: command.processId }),
     ...(command.state === "running" &&
       command.processId !== undefined && { stop: { kind: "process", id: command.processId } as StopTarget }),
