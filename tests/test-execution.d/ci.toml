@@ -215,6 +215,11 @@ path = "tests/test_ci_daemon_pr_member_steps.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_db_expand_contract.py"
+lane = "manual"
+reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
+
+[[test]]
 path = "tests/test_ci_degenerate_lab_once_a_day.py"
 lane = "linux-guard"
 
