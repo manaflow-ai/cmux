@@ -264,7 +264,10 @@ public final class UpdaterService {
     /// Sparkle's cancel of the staged installer alone; it returns whether an installer was held and is now cancelled.
     /// Callers use ``cancelStagedUpdate()``, which stops the staged build's pre-warm first.
     @ObservationIgnored var cancelStaged: () -> Bool = { false }
+    /// Downloads the update that waits, with no one asking (downloads came on, a pulled build's replacement).
     @ObservationIgnored var acceptAvailable: () -> Void = {}
+    /// Downloads the update that waits because the person asked; nil: ``acceptAvailable`` (tests).
+    @ObservationIgnored var acceptAvailableByPerson: (() -> Void)?
     /// Stops Sparkle's running download (its cancellation deletes the partial file); returns
     /// whether a download was running. Replaced by tests.
     @ObservationIgnored var cancelDownloadNow: () -> Bool = { false }
@@ -465,7 +468,8 @@ public final class UpdaterService {
         if let controller {
             installStaged = { [weak controller] in controller?.installStagedUpdate() }
             cancelStaged = { [weak controller] in controller?.cancelStagedUpdate() ?? false }
-            acceptAvailable = { [weak controller] in controller?.acceptAvailableUpdate() }
+            acceptAvailable = { [weak controller] in controller?.acceptAvailableUpdate(byPerson: false) }
+            acceptAvailableByPerson = { [weak controller] in controller?.acceptAvailableUpdate(byPerson: true) }
             cancelDownloadNow = { [weak controller] in
                 guard case .downloading(let download)? = controller?.model.state else { return false }
                 download.cancel()

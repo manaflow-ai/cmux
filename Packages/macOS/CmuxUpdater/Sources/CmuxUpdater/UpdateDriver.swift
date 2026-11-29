@@ -33,6 +33,9 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     var installsInBackground = false
     /// With background installs: whether a found update downloads without a click.
     var downloadsInBackground = true
+    /// Whether installing an update needs an administrator's password (``UpdateInstallAuthorization``,
+    /// for the host bundle; ``UpdateController`` sets it). Such an update never downloads by itself.
+    var installNeedsPassword: @MainActor () -> Bool = { false }
     /// The automatic install whose app quits for it (``UpdateActionDelegate/updaterQuitsForAutomaticInstall(build:)``):
     /// Sparkle's held reply, kept until the app ends so a refused quit can stage it again.
     var quitInstall: (item: SUAppcastItem, install: () -> Void, cancel: (() -> Void)?)?
@@ -195,7 +198,12 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         }
         // On a build the person picked (a rollback or Install this version) a newer build waits for
         // their click, never installs by itself: they chose this build, so forward is theirs too.
-        if installsInBackground && downloadsInBackground && !asksBeforeInstalling { return acceptInBackground(available) }
+        if installsInBackground && downloadsInBackground && !asksBeforeInstalling {
+            // Background mode never asks anything: Sparkle's password dialog would hold the main thread with
+            // nobody to answer it (``UpdateInstallAuthorization``). A click's install may ask; a person is there.
+            guard installNeedsPassword() else { return acceptInBackground(available) }
+            log.append("not downloading \(appcastItem.versionString) by itself: installing it needs an administrator's password; it waits for a click")
+        }
         setState(.updateAvailable(available))
     }
 

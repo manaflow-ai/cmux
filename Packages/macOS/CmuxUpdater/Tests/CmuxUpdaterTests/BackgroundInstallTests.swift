@@ -109,7 +109,10 @@ import Testing
             return
         }
         #expect(available.reply.isConsumed == false)
-        harness.controller.acceptAvailableUpdate()
+        // Downloads coming on later (the settings loaded, a pulled build) do not download it either.
+        harness.controller.acceptAvailableUpdate(byPerson: false)
+        #expect(found.choice == nil, "an automatic accept downloaded an update that needs a password to install")
+        harness.controller.acceptAvailableUpdate(byPerson: true)
         #expect(found.choice == .install, "a click must still install it (the person answers the password dialog)")
     }
 
@@ -154,7 +157,7 @@ import Testing
             return
         }
         prompt.controller.refusesUpdate = { $0 == "0.64.17" }
-        prompt.controller.acceptAvailableUpdate()
+        prompt.controller.acceptAvailableUpdate(byPerson: true)
         #expect(waiting.choice != .install, "refused build 0.64.17 was downloaded on accept")
     }
 
@@ -356,7 +359,7 @@ import Testing
             Issue.record("expected the waiting prompt, got \(harness.model.state)")
             return
         }
-        harness.controller.acceptAvailableUpdate()
+        harness.controller.acceptAvailableUpdate(byPerson: true)
         #expect(found.choice == .install)
         let readyBox = ChoiceBox()
         ready(harness, into: readyBox)
@@ -425,7 +428,7 @@ import Testing
             return
         }
         #expect(newer.choice == nil, "a newer build installed by itself after a rollback")
-        harness.controller.acceptAvailableUpdate()
+        harness.controller.acceptAvailableUpdate(byPerson: true)
         #expect(newer.choice == .install)
 
         // Without the hold (the person installed another build since), it installs as set.
