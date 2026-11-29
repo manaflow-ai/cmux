@@ -114,7 +114,8 @@ await requireBrowserLane("model-menu-bounded-height.test.ts", async () => {
       const body = frame.querySelector<HTMLElement>(".acpmux-cols-body")!;
       const search = frame.querySelector<HTMLElement>(".acpmux-cols-search")!;
       const footer = frame.querySelector<HTMLElement>(".acpmux-cols-update");
-      const card = popup.querySelector<HTMLElement>(".acpmux-cols-card")!;
+      // Its own popover beside the menu (cmux#66084), not inside it.
+      const card = document.querySelector<HTMLElement>(".acpmux-cols-card")!;
       // The card never grows the menu (#63167 follow-up): past the room the lists leave it, it
       // scrolls as one block. Scrolled to its end, its last child shows.
       const cardScrolls = card.scrollHeight > card.clientHeight + 1;
