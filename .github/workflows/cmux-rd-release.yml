@@ -264,11 +264,14 @@ jobs:
         shell: bash
         run: |
           rustup target add "$TARGET"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install --locked cargo-zigbuild@0.20.0
 
       - name: Tests
         shell: bash
-        run: cargo test --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml --no-default-features --features "$FEATURES"
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml --no-default-features --features "$FEATURES"
 
       - name: Build
         id: build
@@ -277,6 +280,7 @@ jobs:
           CMUX_BUILD_SHA: ${{ steps.version.outputs.sha }}
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo zigbuild --release --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml \
             --no-default-features --features "$FEATURES" --bin cmux-rd --target "${TARGET}.${GLIBC_FLOOR}"
           # The target directory as cargo resolves it (a runner may set CARGO_TARGET_DIR).

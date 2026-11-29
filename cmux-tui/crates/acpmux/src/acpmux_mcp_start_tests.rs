@@ -109,42 +109,50 @@ async fn new_runs_its_cli_with_the_chats_scoped_caller_token() {
         vec!["-c".into(), script.into(), "sh".into()],
     );
     let env = std::collections::HashMap::from([(token.to_owned(), "chat-token".to_owned())]);
-    let out = crate::tool_env::scope(env, run_cli(&me, &[], None, Duration::from_secs(10))).await;
+    let out =
+        crate::tool_env::scope(env, run_cli(&me, &[], None, Duration::from_secs(10), None)).await;
     let Ok(out) = out else { panic!("the child did not run") };
     assert_eq!(out, "chat-token", "the child ran without the chat's caller token");
 }
 
-/// A start `new` stopped waiting on tells its starter how it ended, once: its id when the answer
-/// had none, why it failed, or that it never ended. A start whose id the answer gave says nothing.
+/// A start `new` stopped waiting on tells its starter how it ended, from the outcome its file
+/// holds: the session id it started with, or why it did not start.
 #[test]
 fn a_late_start_tells_its_starter_its_id_or_why_it_failed() {
-    let ok = r#"{"sessionId": "01ab", "name": "lane"}"#.to_owned();
-    assert_eq!(
-        late_start_message("lane", Some(Ok(ok.clone())), false).as_deref(),
-        Some("lane started late: its id is 01ab.")
-    );
-    assert_eq!(late_start_message("lane", Some(Ok(ok)), true), None, "the answer had the id");
-    let failed = late_start_message(
-        "lane",
-        Some(Err(CliError::Failed("acpmux new failed (exit status: 1): no room".into()))),
-        true,
-    )
-    .unwrap();
-    assert!(failed.starts_with("lane did not start: ") && failed.contains("no room"), "{failed}");
-    let empty = late_start_message("lane", Some(Ok("{}".into())), false).unwrap();
-    assert!(empty.starts_with("lane did not start"), "{empty}");
-    let never = late_start_message("lane", None, true).unwrap();
-    assert!(never.contains("has not started after 15 min"), "{never}");
+    let started = json!({"state": "started", "sessionId": "01ab"});
+    assert_eq!(late_start_message("lane", &started), "lane started late: its id is 01ab.");
+    let failed = json!({"state": "failed", "why": "no room at the lane cap"});
+    assert_eq!(late_start_message("lane", &failed), "lane did not start: no room at the lane cap");
+    let no_id = json!({"state": "failed", "why": "the start ended with no session id"});
+    assert!(late_start_message("lane", &no_id).starts_with("lane did not start"));
 }
 
-/// The answer to a start past the wait gives the chat's id when it exists, and says a message
-/// follows either way.
-#[test]
-fn a_still_starting_answer_carries_the_id_once_the_chat_exists() {
-    let found = still_starting("lane", Some("01ab"));
-    assert_eq!(found["structuredContent"]["sessionId"], "01ab", "{found}");
-    assert_eq!(found["structuredContent"]["starting"], true);
-    let none = still_starting("lane", None);
-    assert!(none["structuredContent"].get("sessionId").is_none(), "{none}");
-    assert!(none.to_string().contains("A message here gives its id"), "{none}");
+/// A late end runs the caller's word once, with the outcome the file got.
+#[tokio::test]
+async fn a_late_end_is_handed_to_its_teller_with_the_files_outcome() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lane.json");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let told: OnLateEnd = Box::new(move |outcome: &Value| tx.send(outcome.clone()).unwrap());
+    let mut command = cmux_process::Command::new("sh");
+    command.args(["-c", "sleep 1; echo '{\"sessionId\":\"01ab\"}'"]);
+    let argv = ["new".to_owned()];
+    let out = run_bounded_telling(
+        command,
+        "sh",
+        &argv,
+        None,
+        Duration::from_millis(50),
+        Some((path.clone(), Some(told))),
+    )
+    .await;
+    assert!(matches!(out, Err(CliError::Late)), "the wait ended first");
+    let outcome = tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(20)))
+        .await
+        .unwrap()
+        .expect("the teller ran");
+    assert_eq!(outcome["state"], "started", "{outcome}");
+    assert_eq!(outcome["sessionId"], "01ab", "{outcome}");
+    let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file, outcome, "the teller got what the file holds");
 }

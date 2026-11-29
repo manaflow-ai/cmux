@@ -1,0 +1,71 @@
+name: Key to glass probe
+
+# RFD 0229 Next 3: one key-to-glass harness for every PR on the phone's typing path. On dispatch
+# (nightly once the schedule's main twin lands), cmux-mobile-link's tests/key_glass_probe.rs types 200 keys over
+# LAN direct and 200 over cmux's relay and prints one KEY_GLASS JSON line per path: key_echo's
+# p50/p95/p99 (tap to the echo's bytes) and key_paint's histogram for the same keys. This leg runs
+# the Rust link on loopback; the real-iPhone leg (the frame on glass) is the next PR.
+# Leo, 11-25: "Ok well we can't be letting important rfds like that take breaks unless I put in
+# fleet wide pauses, esp when this is stuff that materially improves the app".
+
+on:
+  workflow_dispatch:
+    inputs:
+      keys:
+        description: "keys typed per path"
+        required: false
+        default: "200"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: key-glass-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Key to glass (LAN direct, relay)
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feat-cmux-next'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'feat-cmux-next' || github.ref }}
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: |
+          command -v cargo >/dev/null || {
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          }
+
+      - name: Type over both paths
+        working-directory: cmux-next-ios/rust
+        env:
+          KEY_GLASS_KEYS: ${{ inputs.keys || '200' }}
+        run: |
+          set -euo pipefail
+          case "$KEY_GLASS_KEYS" in ''|*[!0-9]*) echo "keys must be a number" >&2; exit 2 ;; esac
+          cargo test -p cmux-mobile-link --test key_glass_probe -- --nocapture --test-threads=1 2>&1 \
+            | tee "$RUNNER_TEMP/probe.log"
+          grep '^KEY_GLASS ' "$RUNNER_TEMP/probe.log" | sed 's/^KEY_GLASS //' > "$RUNNER_TEMP/key-glass.jsonl"
+          test "$(wc -l < "$RUNNER_TEMP/key-glass.jsonl")" -eq 2
+          { echo '### Key to glass'; echo '```json'; cat "$RUNNER_TEMP/key-glass.jsonl"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the lines
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: key-glass
+          path: ${{ runner.temp }}/key-glass.jsonl
+          if-no-files-found: ignore
