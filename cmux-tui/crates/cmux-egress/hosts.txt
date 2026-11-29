@@ -299,6 +299,11 @@ compute.googleapis.com
 # when: only when an agent uses that integration in your signed-in browser
 # off: don't give an agent the integration, or sign out of the site in cmux's browser
 docs.google.com
+# the Claude Code installer's script and native build: claude.ai/install.sh redirects here, and `acpmux harness install claude` follows it
+# sends: a plain download request, no account data
+# when: when you install Claude Code from the first-run Install button or `acpmux harness install claude`
+# off: don't install Claude Code
+downloads.claude.ai
 # the Google integration, only when an agent uses it in your signed-in browser
 # sends: the requests your signed-in browser makes for the agent's task, with that site's cookies
 # when: only when an agent uses that integration in your signed-in browser
@@ -414,10 +419,10 @@ monitoring.googleapis.com
 # when: only after you turn telemetry on
 # off: `app.sendAnonymousTelemetry` off (the default)
 o4507547940749312.ingest.us.sentry.io
-# the pinned cmux-rd release download on a joined Linux machine (GitHub redirects release assets here)
-# sends: a download request for the pinned cmux-rd release (no account data)
-# when: once per pinned cmux-rd version, on an x86_64 Linux machine joined to your hub
-# off: no setting yet; it never runs on a machine that is not joined
+# the same release and log files, on GitHub's older download host; also the pinned cmux-rd release download on a joined Linux machine
+# sends: a download request for the file asked for (no account data)
+# when: when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub
+# off: no setting yet; the cmux-rd download never runs on a machine that is not joined
 objects.githubusercontent.com
 # museum art for backgrounds, when you search for art
 # sends: your art search words, then image requests
@@ -469,10 +474,10 @@ raw.githubusercontent.com
 # when: when an npm-installed cmux CLI checks for a newer version, or an agent installs a package
 # off: no setting yet
 registry.npmjs.org
-# the pinned cmux-rd release download on a joined Linux machine (GitHub redirects release assets here)
-# sends: a download request for the pinned cmux-rd release (no account data)
-# when: once per pinned cmux-rd version, on an x86_64 Linux machine joined to your hub
-# off: no setting yet; it never runs on a machine that is not joined
+# a release file github.com redirects to: an agent's installer, a fork's release, or the pinned cmux-rd download on a joined Linux machine
+# sends: a download request for the file asked for (no account data); GitHub learns the file asked for
+# when: when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub
+# off: no setting yet; the cmux-rd download never runs on a machine that is not joined
 release-assets.githubusercontent.com
 # shared workspace links in development builds
 # sends: the shared workspace link's contents
