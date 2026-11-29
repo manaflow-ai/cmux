@@ -261,7 +261,7 @@ async function runArm(out: string, live: number, open: number) {
             }, 1000 / CHANGE_RATE),
           );
         },
-        (chat.index * 1000) / RATE / live,
+        (chat.index * 1000) / Math.max(RATE, CHANGE_RATE, 1) / live,
       );
     }
     await Bun.sleep(3000); // warm: the first seconds of streaming fill caches
@@ -271,11 +271,60 @@ async function runArm(out: string, live: number, open: number) {
       await probe.send("Profiler.setSamplingInterval", { interval: 500 });
       await probe.send("Profiler.start");
     }
+    // Each page's own draw work (Chromium's Performance domain): style recalcs and layouts a second, and the ms a
+    // second of style, layout, script and all its tasks, so a per-row loop on screen shows apart from the stream.
+    const METRICS = [
+      "RecalcStyleCount",
+      "LayoutCount",
+      "RecalcStyleDuration",
+      "LayoutDuration",
+      "ScriptDuration",
+      "TaskDuration",
+    ];
+    const metricsOf = async (cdp: CDPSession) => {
+      const { metrics } = (await cdp.send("Performance.getMetrics")) as { metrics: { name: string; value: number }[] };
+      return new Map(metrics.filter((m) => METRICS.includes(m.name)).map((m) => [m.name, m.value]));
+    };
+    for (const { cdp } of pages)
+      await cdp.send("Performance.enable", { timeDomain: "threadTicks" }).catch(() => cdp.send("Performance.enable"));
+    const m0 = await Promise.all(pages.map(({ cdp }) => metricsOf(cdp)));
     const pids = renderers(server.process().pid!);
     const t0 = cpuTicks(pids);
     const c0 = performance.now();
     await Bun.sleep(SECONDS * 1000);
-    const cpuPct = ((cpuTicks(pids) - t0) / TICK_HZ / ((performance.now() - c0) / 1000)) * 100;
+    const elapsed = (performance.now() - c0) / 1000;
+    const cpuPct = ((cpuTicks(pids) - t0) / TICK_HZ / elapsed) * 100;
+    const m1 = await Promise.all(pages.map(({ cdp }) => metricsOf(cdp)));
+    const rate = (from: Map<string, number>[], to: Map<string, number>[], at: number[], name: string, scale: number) =>
+      at.reduce((sum, i) => sum + ((to[i]!.get(name) ?? 0) - (from[i]!.get(name) ?? 0)) * scale, 0) / elapsed;
+    const shownAt = [pages.length - 1];
+    const hiddenAt = pages.slice(0, -1).map((_, i) => i);
+    const draw = (at: number[]) => ({
+      styles: rate(m0, m1, at, "RecalcStyleCount", 1),
+      layouts: rate(m0, m1, at, "LayoutCount", 1),
+      styleMs: rate(m0, m1, at, "RecalcStyleDuration", 1000),
+      layoutMs: rate(m0, m1, at, "LayoutDuration", 1000),
+      scriptMs: rate(m0, m1, at, "ScriptDuration", 1000),
+      taskMs: rate(m0, m1, at, "TaskDuration", 1000),
+    });
+    const shown = draw(shownAt);
+    const hidden = draw(hiddenAt);
+    // The loops each page keeps running (ui/pageLoops.ts: running infinite animations and registered clocks).
+    const loops = await Promise.all(
+      pages.map(({ page }) =>
+        page
+          .evaluate(() => {
+            const debug = (
+              window as { cmuxDebug?: { loops?: () => { loops: number; animations: { animationName?: string }[] } } }
+            ).cmuxDebug;
+            const report = debug?.loops?.();
+            if (report) return { loops: report.loops, names: report.animations.map((a) => a.animationName ?? "?") };
+            const running = document.getAnimations().filter((a) => a.playState === "running");
+            return { loops: running.length, names: running.map((a) => (a as CSSAnimation).animationName ?? "?") };
+          })
+          .catch(() => ({ loops: -1, names: [] as string[] })),
+      ),
+    );
     let top: ReturnType<typeof topSelf> = [];
     if (PROFILE) {
       const { profile } = (await probe.send("Profiler.stop")) as { profile: Profile };
@@ -292,7 +341,7 @@ async function runArm(out: string, live: number, open: number) {
         // A profile that cannot be kept still prints its top rows.
       }
     }
-    return { live, open, cpuPct, renderers: pids.length, watchers: listWatchers.size, top };
+    return { live, open, cpuPct, renderers: pids.length, watchers: listWatchers.size, top, shown, hidden, loops };
   } finally {
     for (const timer of timers) clearInterval(timer);
     await server.close().catch(() => {});
@@ -315,6 +364,15 @@ try {
     results.push(r);
     console.log(
       `LSC live=${live} open=${open} renderer_cpu_pct=${r.cpuPct.toFixed(1)} renderers=${r.renderers} list_watchers=${r.watchers}`,
+    );
+    const fmt = (d: typeof r.shown) =>
+      `styles/s=${d.styles.toFixed(1)} layouts/s=${d.layouts.toFixed(1)} style_ms/s=${d.styleMs.toFixed(1)} layout_ms/s=${d.layoutMs.toFixed(1)} script_ms/s=${d.scriptMs.toFixed(1)} task_ms/s=${d.taskMs.toFixed(1)}`;
+    console.log(`LSC-DRAW l${live}.o${open} shown: ${fmt(r.shown)}`);
+    if (open > 1) console.log(`LSC-DRAW l${live}.o${open} hidden(${open - 1}): ${fmt(r.hidden)}`);
+    const shownLoops = r.loops.at(-1)!;
+    const hiddenLoops = r.loops.slice(0, -1).reduce((sum, l) => sum + Math.max(l.loops, 0), 0);
+    console.log(
+      `LSC-LOOPS l${live}.o${open} shown=${shownLoops.loops} [${[...new Set(shownLoops.names)].join(",")}] hidden_total=${hiddenLoops}`,
     );
     for (const row of r.top) console.log(`LSC-TOP l${live}.o${open} ${row.ms}ms ${row.pct}% ${row.name}`);
     perfRow({ name: `live_sessions_cpu.l${live}.o${open}.renderer_cpu_pct`, p95: r.cpuPct, unit: "%", clock: "cpu" });
