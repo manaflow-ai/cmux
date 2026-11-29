@@ -158,7 +158,8 @@ impl Selection {
     pub fn resolved(&self, dark: bool) -> &Self {
         match self {
             Self::Pair { light, dark: dark_side } => {
-                if dark { dark_side } else { light }.resolved(dark)
+                let side = if dark { dark_side } else { light };
+                side.resolved(dark)
             }
             _ => self,
         }
