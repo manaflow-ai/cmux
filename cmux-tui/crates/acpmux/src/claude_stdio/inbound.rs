@@ -770,7 +770,10 @@ impl Translator {
                         Message::ok(id, inner)
                     } else {
                         let why = resp.get("error").and_then(Value::as_str);
-                        Message::err(id, RpcError::internal(why.unwrap_or("Claude Code refused it")))
+                        Message::err(
+                            id,
+                            RpcError::internal(why.unwrap_or("Claude Code refused it")),
+                        )
                     });
                 } else if let Some(acp) = rid.strip_prefix("mcp-") {
                     // An mcp_reconnect's answer (`MCP_RECONNECT`).

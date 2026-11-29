@@ -82,12 +82,12 @@ pub(crate) mod clone_boot;
 mod closed_rows;
 #[cfg(unix)]
 mod closed_tmp;
-mod mcp_swap;
 pub(crate) mod cloud_offload;
 pub mod cmux_tools_answer;
 mod cold_archive;
 mod cold_segments;
 mod live_rows;
+mod mcp_swap;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
 pub(crate) mod cold_wake;
 mod complete;

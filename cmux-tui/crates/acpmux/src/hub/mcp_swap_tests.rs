@@ -25,7 +25,10 @@ fn a_stdio_user_server_now_by_url_moves() {
     let plan = plan(&status, &user(), &HashSet::new()).unwrap();
     assert_eq!(plan.servers.keys().collect::<Vec<_>>(), ["slack"]);
     assert_eq!(plan.servers["slack"]["url"], "http://127.0.0.1:47000/mcp/slack");
-    assert_eq!(plan.moved, [("slack".to_owned(), "python3".to_owned(), vec!["/x/slack_mcp.py".to_owned()])]);
+    assert_eq!(
+        plan.moved,
+        [("slack".to_owned(), "python3".to_owned(), vec!["/x/slack_mcp.py".to_owned()])]
+    );
 }
 
 #[test]

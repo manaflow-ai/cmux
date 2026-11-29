@@ -110,7 +110,10 @@ impl Hub {
         }
         let live: HashSet<String> =
             self.live_session_handles().into_iter().map(|s| s.id.clone()).collect();
-        self.mcp_swap_seen.lock().unwrap_or_else(|e| e.into_inner()).retain(|id, _| live.contains(id));
+        self.mcp_swap_seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|id, _| live.contains(id));
         pass
     }
 
@@ -132,7 +135,8 @@ impl Hub {
         if kind != Ok(crate::config::HarnessKind::ClaudeStdio) {
             return;
         }
-        let known = self.mcp_swap_seen.lock().unwrap_or_else(|e| e.into_inner()).get(&session.id).cloned();
+        let known =
+            self.mcp_swap_seen.lock().unwrap_or_else(|e| e.into_inner()).get(&session.id).cloned();
         let config = match known.as_ref().filter(|k| k.generation == child.generation) {
             Some(k) => Some(k.config.clone()),
             None => tokio::task::spawn_blocking(move || harness_config(pid)).await.ok().flatten(),
@@ -151,7 +155,10 @@ impl Hub {
             return;
         }
         let done = |hub: &Self| {
-            hub.mcp_swap_seen.lock().unwrap_or_else(|e| e.into_inner()).insert(session.id.clone(), seen.clone());
+            hub.mcp_swap_seen
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(session.id.clone(), seen.clone());
         };
         if !user.values().any(by_url) {
             return done(self);
@@ -222,7 +229,9 @@ fn harness_config(pid: u32) -> Option<PathBuf> {
         return None;
     }
     let env = crate::agent_host::tree::environ(pid)?;
-    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).filter(|v| !v.is_empty());
+    let get = |k: &str| {
+        env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).filter(|v| !v.is_empty())
+    };
     match get("CLAUDE_CONFIG_DIR") {
         Some(dir) => Some(PathBuf::from(dir).join(".claude.json")),
         None => get("HOME").map(|h| PathBuf::from(h).join(".claude.json")),
@@ -247,7 +256,11 @@ fn own_servers(home: &Path, session: &str) -> HashSet<String> {
 /// `user` now and acpmux's own server names `own`: every user server it runs over stdio that is
 /// now registered by URL, plus each server set before (dynamic, not acpmux's) that still is. None
 /// when nothing moves.
-pub(crate) fn plan(status: &Value, user: &Map<String, Value>, own: &HashSet<String>) -> Option<SwapPlan> {
+pub(crate) fn plan(
+    status: &Value,
+    user: &Map<String, Value>,
+    own: &HashSet<String>,
+) -> Option<SwapPlan> {
     let rows = status.get("mcpServers").and_then(Value::as_array)?;
     let mut out = SwapPlan::default();
     for row in rows {
@@ -259,7 +272,8 @@ pub(crate) fn plan(status: &Value, user: &Map<String, Value>, own: &HashSet<Stri
             || config.and_then(|c| c.get("command")).is_some();
         match scope {
             Some("user") if stdio => {
-                let Some(command) = config.and_then(|c| c.get("command")).and_then(Value::as_str) else {
+                let Some(command) = config.and_then(|c| c.get("command")).and_then(Value::as_str)
+                else {
                     continue;
                 };
                 let args = config
