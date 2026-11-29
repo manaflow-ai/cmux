@@ -1907,13 +1907,16 @@ mod git_stat {
         let lines: Vec<&str> = text.split('\n').collect();
         let mut kept: Vec<String> = Vec::new();
         for pair in lines.windows(2) {
-            let Some(at) = pair[0]
+            let [head, next] = pair else {
+                continue;
+            };
+            let Some(at) = head
                 .strip_prefix("[includeIf \"gitdir:")
                 .and_then(|rest| rest.strip_suffix("/\"]"))
             else {
                 continue;
             };
-            if pair[1] != path || at.is_empty() || at.contains(['"', '\\', '\0']) {
+            if *next != path || at.is_empty() || at.contains(['"', '\\', '\0']) {
                 continue;
             }
             // A whole path line whose newline never reached the disk still counts.
