@@ -200,15 +200,17 @@ export const BENCHES: readonly Bench[] = [
   },
   // A chat at any length (goal chats-flat-at-any-length): a 100k-row chat opened and grown live, one and 20 at once,
   // against empty chats; renderer idle CPU, streaming CPU and PSS, and their worst ratio. perf-cron.py's web-ui-flat
-  // part runs it, under that part's 45-minute run cap (its run_seconds).
+  // part runs it, under that part's 80-minute run cap (its run_seconds).
   {
     name: "chat-100k-flat",
     file: "chat-100k-flat.bench.ts",
     args: ["100000", "20"],
     env: { CASES: "main" },
     // Seven launches, each about a minute of CPU settle and then its windows: still in long_x20 at 1200 s on an
-    // 8-vCPU runner (Actions run 45422305557). perf-cron.py's web-ui-flat run cap (2700 s) sits above it.
-    timeoutMs: 2_400_000,
+    // 8-vCPU runner (Actions run 45422305557). Each ratio's paired windows (#67792: a fresh partner launch, two warm
+    // rounds a side and 21 windows) then took the one-chat cases alone to about 2350 s: still in empty_x20 at 2400 s
+    // on the Linux pool (job f9503e54af39e07da36b2103). perf-cron.py's web-ui-flat run cap (4800 s) sits above it.
+    timeoutMs: 4_500_000,
     ownPart: true,
   },
   // Ten 100-turn chats in one shared renderer against an empty one (goal memory-per-chat): renderer PSS, MB per chat
