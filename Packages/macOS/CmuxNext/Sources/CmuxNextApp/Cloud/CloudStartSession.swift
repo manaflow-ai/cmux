@@ -278,7 +278,7 @@ struct CloudStartSession {
                                     permissionMode: tabs.startPermissionMode(), credentials: {
                 guard account == services.cloud.account else { throw CancellationError() }
                 let credential = try await (choice.connectionID != nil
-                    ? credentials.launchCredential(for: choice, harness: agent, model: model)
+                    ? credentials.launchCredentialOrMachineRoute(for: choice, harness: agent, model: model)
                     : credentials.launchCredential(chat: opened.key, machine: id, harness: agent, model: model))
                 guard account == services.cloud.account else { throw CancellationError() }
                 return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? model) }
