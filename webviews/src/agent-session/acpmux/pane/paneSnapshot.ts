@@ -979,7 +979,7 @@ export function paneSnapshotEffect({
     // running turn's closed fold, and those that still redraw the pane (drawnRows.ts).
     const hiddenChange = acpmuxPerf.enabled && received !== undefined && changeHidden(received, next);
     if (hiddenChange) acpmuxPerf.render("record:row-hidden");
-    const at = drawn ? streamedOnly(drawn, next) : -1;
+    const at = drawn ? streamedOnly(drawn, next, drawnReceived) : -1;
     if (drawn && at >= 0) {
       streamingRow.set(next.rows[at]!, drawn.rows[at]!);
       liveCallLine.follow(received, next);
