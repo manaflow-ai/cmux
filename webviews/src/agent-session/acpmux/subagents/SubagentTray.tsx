@@ -114,6 +114,8 @@ import { BackgroundTaskTail } from "./BackgroundTaskTail";
 import { TrayAgentDetail, TrayLineFold } from "./TrayLineDetail";
 import { StopButton } from "./SubagentGroup";
 import { ResumeControl, type ResumeActions } from "./ResumeControl";
+import { canResume } from "./resumeState";
+import { useResume } from "./useResume";
 import { SubagentHarnessContext, ticking } from "./subagentGroupModel";
 import { Elapsed } from "./Elapsed";
 import { commandStatus, itemStart, trayItemKey, type TrayItem, SILENT_TURN_ICON } from "./runningTray";
@@ -400,10 +402,10 @@ export const SubagentTray = memo(function SubagentTray({
   const lone = items.length + finished.length === 1 ? (items[0] ?? finished[0]) : undefined;
   const headed = items.length + finished.length > 0;
   // A header that opens the panel never expands in place. A single-item crown navigates directly.
+  // The crown leaves finished turns out of its lines (crownModel.ts `crownGroups`), so it counts as it shows.
+  const crownCount = items.length + finished.filter((item) => item.kind !== "turn").length;
   const open =
-    foldHead === "crown" && items.length + finished.length === 1
-      ? false
-      : !headed || (opened === true && opensPanel !== "header");
+    foldHead === "crown" && crownCount === 1 ? false : !headed || (opened === true && opensPanel !== "header");
   // The `hide` arm (hatOpen.experiment.ts): a headed hat hides from a button in its header, not the top edge.
   const hidesInHead = Boolean(onTuck) && headed && openLook === "hide";
   // The `eye`, `pill` and `bar` arms (hatHeader.experiment.ts): the hide control's own place in the top
@@ -1351,6 +1353,10 @@ export const SubagentTray = memo(function SubagentTray({
         menuItem: stopItem(stopKey(item)!, item.command.command, t("tray.stopCommand"), () => stopProcess(processId)),
       };
     }
+    // A stopped subagent's Resume takes Stop's place in the slot, as on the tray's lines (ResumeControl.tsx).
+    if (item.kind === "agent" && resume && canResume(item.agent, resume.retryCapabilities)) {
+      return { control: <CrownResume agent={item.agent} actions={resume} />, menuItem: undefined };
+    }
     return { control: undefined, menuItem: undefined };
   }
 
@@ -1365,19 +1371,27 @@ export const SubagentTray = memo(function SubagentTray({
         </span>
       );
     }
-    if (status === "failed") {
-      return (
-        <span className="acpmux-crown__state-slot" aria-hidden="true">
+    if (status === "failed" || status === "stopped") {
+      const mark =
+        status === "failed" ? (
           <span className="acpmux-crown__fail-ind">
             <Icon name="status.failure" size={12} />
           </span>
-        </span>
-      );
-    }
-    if (status === "stopped") {
-      return (
-        <span className="acpmux-crown__state-slot" aria-hidden="true">
+        ) : (
           <Icon name="task.status.canceled" size={12} />
+        );
+      if (!stopControl)
+        return (
+          <span className="acpmux-crown__state-slot" aria-hidden="true">
+            {mark}
+          </span>
+        );
+      return (
+        <span className="acpmux-crown__state-slot">
+          <span className="acpmux-crown__run-ind" aria-hidden="true">
+            {mark}
+          </span>
+          <span className="acpmux-crown__stop-wrap">{stopControl}</span>
         </span>
       );
     }
@@ -1477,6 +1491,8 @@ export const SubagentTray = memo(function SubagentTray({
                   {stateWord}
                 </span>
               )}
+              {/* The spinner is aria-hidden: a running or idle one says its state to a screen reader here. */}
+              {isActive && <span className="acpmux-agent-line__sr">{stateWord}</span>}
             </span>
             {time !== undefined && <span className="acpmux-crown__time">{time}</span>}
           </Button>
@@ -2353,3 +2369,10 @@ const SESSION_STATUS: Record<StartedSession["state"], SubagentStatus> = {
   failed: "failed",
   idle: "done",
 };
+
+/// A crown line's Resume (useResume.ts): only the button, in the 24px slot Stop uses. The line's own
+/// state word says the rest.
+function CrownResume({ agent, actions }: { agent: Subagent; actions: ResumeActions }) {
+  const { button } = useResume(agent, actions);
+  return button ?? null;
+}

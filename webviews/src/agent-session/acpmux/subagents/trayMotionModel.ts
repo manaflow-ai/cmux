@@ -96,7 +96,10 @@ export function playTrayExit(card: HTMLElement): void {
   // transcript over the stack) moves once, continuously, as the hat goes, never a jump of its height
   // (Leo, 2026-11-08: "the hat auto removing/auto hiding stuff that's super done is maybe a bit
   // jarring?"). React removes the card right after this; the copy stays where it was.
-  ghost.style.setProperty(TRAY_LEAVE_HEIGHT, `${card.offsetHeight}px`);
+  // A crown caught mid-entrance holds its pocket (a negative bottom margin) inside its height: leave from
+  // the height it shows, so a tuck then never jumps by the pocket.
+  const pocket = Math.min(0, parseFloat(getComputedStyle(card).marginBottom) || 0);
+  ghost.style.setProperty(TRAY_LEAVE_HEIGHT, `${card.offsetHeight + pocket}px`);
   Object.assign(ghost.style, {
     height: `${card.offsetHeight}px`,
     minHeight: "0",

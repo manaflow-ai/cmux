@@ -253,6 +253,48 @@ describe("Leading Pair composer crown", () => {
     }
   });
 
+  test("a stopped resumable subagent offers Resume in the crown line's slot, and a lone running one says its state", async () => {
+    const resumed: string[] = [];
+    const stoppedAgent = makeAgent("s1", "Rebuild the icon atlas", {
+      state: "cancelled",
+      resumable: true,
+      harness: undefined,
+      endedAt: now - 5_000,
+    });
+    const running = makeAgent("r1", "Audit keyboard focus traps");
+    const { host, head, done } = await mount({
+      items: trayItems([running], [], [], true),
+      finished: finishedTrayItems([stoppedAgent], []),
+      resume: {
+        resumeAgent: async (agent: Subagent) => {
+          resumed.push(agent.id);
+          return undefined;
+        },
+      },
+    });
+    try {
+      await act(async () => head().click());
+      const row = [...host.querySelectorAll<HTMLElement>(".acpmux-crown__row")].find((el) =>
+        el.textContent?.includes("Rebuild the icon atlas"),
+      )!;
+      expect(row.hasAttribute("data-stoppable")).toBe(true);
+      const resumeBtn = row.querySelector<HTMLButtonElement>(".acpmux-crown__stop-wrap .cv-subagent-resume")!;
+      expect(resumeBtn).not.toBeNull();
+      expect(row.querySelector(".acpmux-crown__row-btn")!.contains(resumeBtn)).toBe(false);
+      await act(async () => resumeBtn.click());
+      expect(resumed).toEqual(["s1"]);
+    } finally {
+      await done();
+    }
+    const lone = await mount({ items: trayItems([running], [], [], true) });
+    try {
+      const sr = lone.head().querySelector(".acpmux-agent-line__sr");
+      expect(sr?.textContent?.length ?? 0).toBeGreaterThan(0);
+    } finally {
+      await lone.done();
+    }
+  });
+
   test("a header toggle rests the whole crown's hover until the pointer really moves", async () => {
     const a1 = makeAgent("a1", "Refactor composer hat tokens");
     const a2 = makeAgent("a2", "Audit keyboard focus traps");

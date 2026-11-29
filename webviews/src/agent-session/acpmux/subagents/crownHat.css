@@ -440,11 +440,11 @@
 
 .acpmux-running-tray[data-crown]
   .acpmux-crown__stop-wrap
-  :is(.cv-subagent__stop, .acpmux-session-info-stop):not([data-state="failed"]) {
+  :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume):not([data-state="failed"]) {
   color: var(--agent-muted);
 }
 
-.acpmux-running-tray[data-crown] .acpmux-crown__stop-wrap :is(.cv-subagent__stop, .acpmux-session-info-stop) {
+.acpmux-running-tray[data-crown] .acpmux-crown__stop-wrap :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume) {
   position: static;
   top: auto;
   right: auto;
@@ -470,20 +470,25 @@
 
 .acpmux-running-tray[data-crown]
   .acpmux-crown__stop-wrap
-  :is(.cv-subagent__stop, .acpmux-session-info-stop):hover:not(:disabled) {
+  :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume):hover:not(:disabled) {
   background: var(--acpmux-crown-hover);
   color: var(--agent-status-failure);
 }
 
+/* Resume is not destructive: it lights in ink, not the failure color. */
+.acpmux-running-tray[data-crown] .acpmux-crown__stop-wrap .cv-subagent-resume:hover:not(:disabled) {
+  color: var(--agent-text);
+}
+
 .acpmux-running-tray[data-crown]
   .acpmux-crown__stop-wrap
-  :is(.cv-subagent__stop, .acpmux-session-info-stop):active:not(:disabled) {
+  :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume):active:not(:disabled) {
   background: var(--acpmux-crown-pressed);
 }
 
 .acpmux-running-tray[data-crown]
   .acpmux-crown__stop-wrap
-  :is(.cv-subagent__stop, .acpmux-session-info-stop):focus-visible {
+  :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume):focus-visible {
   outline: var(--cmux-focus-ring-width, 2px) solid var(--cmux-focus-ring-color, var(--agent-accent));
   outline-offset: -2px;
 }
@@ -768,7 +773,7 @@
     .acpmux-crown__row,
     .acpmux-crown__run-ind,
     .acpmux-crown__stop-wrap,
-    .acpmux-crown__stop-wrap :is(.cv-subagent__stop, .acpmux-session-info-stop),
+    .acpmux-crown__stop-wrap :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume),
     .acpmux-crown__chev,
     .acpmux-crown__chev > svg,
     .acpmux-crown__tool,
@@ -792,12 +797,13 @@
     .acpmux-crown__row,
     .acpmux-crown__run-ind,
     .acpmux-crown__stop-wrap,
-    .acpmux-crown__stop-wrap :is(.cv-subagent__stop, .acpmux-session-info-stop),
+    .acpmux-crown__stop-wrap :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume),
     .acpmux-crown__chev,
     .acpmux-crown__chev > svg,
     .acpmux-crown__tool,
     .acpmux-crown__nav-arrow,
-    .acpmux-dock > :is(.acpmux-running-tray[data-crown], .acpmux-tray-pull) + .acpmux-composer > .acpmux-composer-box
+    :root:not([data-bottom-stack="cards"])
+      .acpmux-dock > :is(.acpmux-running-tray[data-crown], .acpmux-tray-pull) + .acpmux-composer > .acpmux-composer-box
   ) {
     transition: none;
   }
