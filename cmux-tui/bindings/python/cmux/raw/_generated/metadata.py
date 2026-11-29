@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '449274df648ba597f6378f82c6111c46ae242a27fa209bf466a53881b2164ebb'
+IR_SHA256 = '8d0ca9c6b5be2f6d87167ae8db85ff9ce8fc2f6abbf06c1242c22d3be03a73ef'
 
 
 @dataclass(frozen=True)
@@ -4236,6 +4236,20 @@ COMMANDS = {
         'subscribe',
         {
             'terminal_ids': CommandFieldMetadata(None, None),
+        },
+    ),
+    'vault-env': CommandMetadata(
+        'vault-env',
+        'local-admin',
+        12,
+        'vault-env-v1',
+        ('local-admin',),
+        None,
+        {
+            'access_token': CommandFieldMetadata(None, None),
+            'action': CommandFieldMetadata(None, None),
+            'params': CommandFieldMetadata(None, None),
+            'platform_origin': CommandFieldMetadata(None, None),
         },
     ),
     'vt-state': CommandMetadata(

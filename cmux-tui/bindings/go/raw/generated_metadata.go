@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "449274df648ba597f6378f82c6111c46ae242a27fa209bf466a53881b2164ebb"
+	SDKIRSHA256        = "8d0ca9c6b5be2f6d87167ae8db85ff9ce8fc2f6abbf06c1242c22d3be03a73ef"
 )
 
 type Authority string
@@ -374,6 +374,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"url-open-claim":                     {Name: "url-open-claim", GoMethod: "URLOpenClaim", Authority: AuthorityFrontend, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"url-open-result":                    {Name: "url-open-result", GoMethod: "URLOpenResult", Authority: AuthorityFrontend, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"url-open-subscribe":                 {Name: "url-open-subscribe", GoMethod: "URLOpenSubscribe", Authority: AuthorityFrontend, Since: 12, Capability: "", Stream: "subscribe", FieldSince: nil, FieldCapabilities: nil},
+	"vault-env":                          {Name: "vault-env", GoMethod: "VaultEnv", Authority: AuthorityLocalAdmin, Since: 12, Capability: "vault-env-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"vt-state":                           {Name: "vt-state", GoMethod: "VTState", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"wait-for":                           {Name: "wait-for", GoMethod: "WaitFor", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"ws-listen":                          {Name: "ws-listen", GoMethod: "WSListen", Authority: AuthorityLocalAdmin, Since: 12, Capability: "ws-listen-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -528,7 +529,7 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 316)
+	result := make([]CommandMetadata, 0, 317)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
@@ -841,6 +842,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["url-open-claim"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["url-open-result"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["url-open-subscribe"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["vault-env"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["vt-state"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["wait-for"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["ws-listen"]))
