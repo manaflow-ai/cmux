@@ -7,8 +7,11 @@ artifact. uploaded_at orders available builds; it is NOT their publication time.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import base64
 import json
+import os
 import re
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,6 +20,15 @@ APP_ID = "6791408425"
 REPO = "manaflow-ai/cmux"
 ASC = "https://api.appstoreconnect.apple.com/v1/"
 GITHUB = f"https://api.github.com/repos/{REPO}/"
+GIT_REMOTE = f"https://github.com/{REPO}.git"
+SOURCE_BRANCH = "feat-cmux-next"
+# The REST quota behind the job's github.token is shared by every job in the repository; when it
+# is spent, commits/<prefix> answers 403 for the rest of the hour (runs 46250776172, 46251544594,
+# 46256825271). Git's smart HTTP is not metered by it, so a refused lookup resolves the prefix from
+# a treeless, time-bounded fetch of the source branch.
+GIT_SHALLOW_SINCE = "120 days"  # TestFlight builds expire after 90 days
+GIT_TIMEOUT_S = 180
+REFUSED = {403, 429}
 SOURCE = re.compile(r"\bfeat-cmux-next ([0-9a-f]{10,40})\b")
 YOLO_SOURCE = re.compile(r"^cmux-next iPhone[^\r\n]* YOLO, feat-cmux-next [0-9a-f]{10,40}"
                          r" \+ (?:#[0-9]+ )+\(([0-9a-f]{10,40})\)\. Internal testers only\.$")
@@ -78,6 +90,7 @@ class Reader:
     def __init__(self, asc_token, github_token):
         self.asc_token = asc_token
         self.github_token = github_token
+        self.git_dir = None
 
     def read(self, url):
         if url.startswith(ASC):
@@ -94,7 +107,7 @@ class Reader:
             with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
                 data = response.read(1_000_001)
         except urllib.error.HTTPError as error:
-            raise RuntimeError(http_failure(url, error)) from None
+            raise HTTPRefused(error.code, http_failure(url, error)) from None
         if len(data) > 1_000_000:
             raise ValueError("publication response exceeds 1 MB bound")
         return json.loads(data)
@@ -113,10 +126,50 @@ class Reader:
     def source(self, prefix):
         if not re.fullmatch(r"[0-9a-f]{10,40}", prefix):
             raise ValueError("source prefix must be hexadecimal")
-        result = self.read(GITHUB + "commits/" + prefix).get("sha", "")
+        try:
+            result = self.read(GITHUB + "commits/" + prefix).get("sha", "")
+        except HTTPRefused as refused:
+            if refused.code not in REFUSED:
+                raise
+            try:
+                result = self.git_source(prefix)
+            except (OSError, subprocess.SubprocessError, ValueError) as git_error:
+                raise RuntimeError(f"{refused}; the git fallback could not resolve it either: {git_error}") from None
         if not SHA.fullmatch(result) or not result.startswith(prefix):
             raise ValueError("ASC note source does not resolve to its full repository commit")
         return result
+
+    def git_source(self, prefix):
+        """Resolve a source prefix from a treeless, time-bounded fetch of SOURCE_BRANCH over git."""
+        if not self.git_dir:
+            self.git_dir = os.path.join(os.environ.get("RUNNER_TEMP") or "/tmp", "ios-publication-source.git")
+            self.git("init", "--bare", "-q", self.git_dir, git_dir=False)
+            self.git("fetch", "-q", "--no-tags", "--filter=tree:0", f"--shallow-since={GIT_SHALLOW_SINCE}",
+                     GIT_REMOTE, f"+refs/heads/{SOURCE_BRANCH}:refs/remotes/origin/{SOURCE_BRANCH}")
+        result = self.git("rev-parse", "--verify", "--quiet", f"{prefix}^{{commit}}").strip()
+        if not SHA.fullmatch(result):
+            raise ValueError(f"source {prefix} is not a {SOURCE_BRANCH} commit of the last {GIT_SHALLOW_SINCE}")
+        return result
+
+    def git(self, *args, git_dir=True):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
+        if self.github_token:
+            basic = base64.b64encode(f"x-access-token:{self.github_token}".encode()).decode()
+            env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                        "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"})
+        command = ["git"] + (["--git-dir", self.git_dir] if git_dir else []) + list(args)
+        done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=GIT_TIMEOUT_S)
+        if done.returncode:
+            raise ValueError(f"git {args[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
+        return done.stdout
+
+
+class HTTPRefused(RuntimeError):
+    """A refused read, worded by http_failure; carries the status so a spent quota can fall back."""
+    def __init__(self, code, text):
+        super().__init__(text)
+        self.code = code
 
 
 def snapshot(document, resolve_source, *, head_sha, request_id, producer, now=None):
