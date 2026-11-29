@@ -14,7 +14,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "حجم الشريط الجانبي وعلامات التبويب والدردشة ومدى اتساعها."
+            "value" : "حجم الشريط الجانبي وعلامات التبويب والدردشة ومساحتها."
           }
         },
         "bs" : {
@@ -86,7 +86,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Tamanho e espaçamento da barra lateral, das abas e do chat."
+            "value" : "Tamanho e espaçamento da barra lateral, abas e chat."
           }
         },
         "ru" : {

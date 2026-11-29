@@ -377,7 +377,8 @@ def route(event: dict, callees: dict, files: list[str] | None,
                          f"${SAME_HEAD_RERUN_VAR}=0 runs it)")
             continue
         gates, gate_reason = landing_gates(config, files) if landing_affected else ([], "")
-        if (name == IOS_VERDICT_CALLEE and head_tier.land_affected((tier, tier_reason)) and ios_verdict_on()
+        if (name == IOS_VERDICT_CALLEE and (head_tier.land_affected((tier, tier_reason))
+                                             or head_tier.land_ask_held((tier, tier_reason))) and ios_verdict_on()
                 and ios_touched(files)):
             # A landing head on the affected tier starts no full-tier job, so without this nothing iOS compiles
             # before the merge and the base breaks for the iOS developer an hour later (IOS_VERDICT_CALLEE).
@@ -474,6 +475,37 @@ def preflight_web(event: dict, callees: dict, files: list[str] | None, start: li
     if web is None:
         return True, f"{why}: runs (its first step decides)"
     return (True, f"{why}: runs") if web else (False, f"{why}: skips")
+
+
+# The same-head rerun rule (same_head_carry) keeps a callee off by leaving it out of `start`, but pr-router.yml calls
+# the compile preflight on every head with no `start` gate: only `preflight_web` keeps its web job off. So a head the
+# land hands over again (ready-to-land re-added, marked ready, reopened) rebuilt the web bundles it had just built
+# green: 2-4 runner-min per event, three or four events per head (pr-router runs 2026-11-29 03:30Z..04:30Z,
+# ~/lane-scratch/ci100k/label-dedupe-1129.md). The rule already counts the preflight among the callees it keeps off
+# (SameHeadRerunTests); this makes that answer reach the web job. A tier-none head (route never reaches the rule for
+# it, though the preflight still runs) is asked on its own, with the same proof: every preflight job green, a minute
+# or more, its workflow file and pr-router.yml unchanged on the base since. Leo, 2026-11-21: "whatever we need to
+# cut, we cut. whatever we can reuse, we reuse."
+def preflight_same_head(event: dict, decided: tuple[str, str], callees: dict, same_head: set[str],
+                        candidates: set[str] | None, web: tuple[bool, str], carry=None) -> tuple[bool, str]:
+    """WEB (preflight_web's answer), turned off when the compile preflight passed at this exact head in an earlier
+    router run. SAME_HEAD/CANDIDATES: what main's same_head_carry answered and was asked; the preflight is read again
+    only when it was not asked there (a tier-none head). CARRY: same_head_carry (tests pass a fake)."""
+    if not web[0] or PREFLIGHT_CALLEE not in callees:
+        return web
+    why = (f"{SAME_HEAD_RERUN_REASON}: an earlier router run at this exact head built the web bundles green with "
+           f"this workflow file: skips ({FULL_CI} or ${SAME_HEAD_RERUN_VAR}=0 runs it)")
+    if PREFLIGHT_CALLEE in same_head:
+        return False, why
+    if candidates is not None and PREFLIGHT_CALLEE in candidates:
+        return web  # asked above and not proved: an earlier run was red, short, unread or a workflow moved
+    carry = carry or same_head_carry
+    asked = decided if decided[0] != "none" else ("pr", "the compile preflight runs at every tier")
+    try:
+        kept = carry(event, asked, callees, candidates={PREFLIGHT_CALLEE})
+    except Exception:  # noqa: BLE001 - the router routes more, never less, and never fails on it
+        return web
+    return (False, why) if PREFLIGHT_CALLEE in kept else web
 
 
 # The callee whose ios fast verdict (pr-pipeline.yml ios-fast-runner, ios-fast) a landing head on the affected tier
@@ -802,7 +834,7 @@ def ui_status(event: dict, files: list[str] | None) -> tuple[str, str]:
         need = "app"
     if not need:
         return "success", "Touches nothing a user sees (docs, copy, tests, CI, iOS has cmux/ios-fast)"
-    return "pending", f"Visual change ({need}): waiting for a look at this head (hot-verify.py look --record)"
+    return "pending", f"Visual change ({need}): waiting for a look at this head (cmux-ci hot-verify N --look --record)"
 
 
 def plan_for(decided: tuple[str, str], facts: dict | None, callees: dict) -> tuple[set[str], set[str]]:
@@ -865,6 +897,25 @@ def earlier_router_runs(runs: list | None, current: str, workflow: str = "pr-rou
     return sorted(mine, key=lambda r: int(r["id"]), reverse=True)[:SAME_HEAD_RUNS]
 
 
+def same_head_undecided(job_lists: list[tuple[dict, list | None]], names: dict[str, list[str]],
+                        callees: dict) -> set[str]:
+    """The callees same_head_plan has not yet decided from JOB_LISTS (no read run in which they ran, and no unread
+    run stopping the search): while this is empty, an older run's jobs cannot change the plan, so none is read."""
+    out: set[str] = set()
+    for callee, prefixes in names.items():
+        if callee in SAME_HEAD_TIER_ROUTED or callee not in callees:
+            continue
+        for _, jobs in job_lists:
+            if not isinstance(jobs, list):
+                break
+            mine = [job for prefix in prefixes for job in jobs_under(jobs, prefix)]
+            if mine and not all(j.get("conclusion") == "skipped" for j in mine if isinstance(j, dict)):
+                break
+        else:
+            out.add(callee)
+    return out
+
+
 def same_head_plan(job_lists: list[tuple[dict, list | None]], names: dict[str, list[str]],
                    callees: dict) -> dict[str, dict]:
     """{callee file: the earlier router run that proved it} for the callees the same-head rerun rule keeps off.
@@ -899,12 +950,18 @@ def workflow_moved(repo: str, base: str, path: str, since: str, token: str) -> b
 
 
 def same_head_carry(event: dict, decided: tuple[str, str], callees: dict, runs_reader=None, jobs_reader=None,
-                    moved=None) -> set[str]:
+                    moved=None, candidates: set[str] | None = None) -> set[str]:
     """The callees the same-head rerun rule keeps off at EVENT's head (see SAME_HEAD_RERUN_VAR); set() when it does
     not apply or anything it needs is unread. The readers are head_tier.runs_at, run_jobs and workflow_moved (tests
-    pass fakes)."""
+    pass fakes). CANDIDATES: the callees whose route the rule can change (same_head_candidates); None is every one.
+    Reads stop once the answer is known: no candidate reads nothing, an older run's jobs are read only while a
+    candidate is undecided, and each (workflow file, since) is asked once."""
     if decided[0] == "none" or not same_head_applies(event, os.environ.get(SAME_HEAD_RERUN_VAR, "1")):
         return set()
+    if candidates is not None:
+        callees = {name: config for name, config in callees.items() if name in candidates}
+        if not callees:
+            return set()
     pr = event.get("pull_request") or {}
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
@@ -915,21 +972,40 @@ def same_head_carry(event: dict, decided: tuple[str, str], callees: dict, runs_r
                                   os.environ.get("GITHUB_RUN_ID", ""))
     if not earlier:
         return set()
+    names = caller_names(ENTRY.read_text())
     job_lists: list[tuple[dict, list | None]] = []
     for run in earlier:
+        if job_lists and not same_head_undecided(job_lists, names, callees):
+            break  # every callee is decided by a newer run: an older run cannot change the plan
         jobs = jobs_reader(run, repo, token)
         job_lists.append((run, jobs))
         if jobs is None:
             break
-    proved_at = same_head_plan(job_lists, caller_names(ENTRY.read_text()), callees)
+    proved_at = same_head_plan(job_lists, names, callees)
     base = str((pr.get("base") or {}).get("ref") or "")
+    asked: dict[tuple[str, str], bool | None] = {}
+
+    def moved_once(path: str, since: str) -> bool | None:
+        if (path, since) not in asked:
+            asked[(path, since)] = moved(repo, base, path, since, token)
+        return asked[(path, since)]
+
     keep: set[str] = set()
     for callee, run in proved_at.items():
         since = str(run.get("created_at") or run.get("run_started_at") or "")
-        if all(moved(repo, base, f".github/workflows/{path}", since, token) is False
-               for path in (callee, ENTRY.name)):
+        if all(moved_once(f".github/workflows/{path}", since) is False for path in (callee, ENTRY.name)):
             keep.add(callee)
     return keep
+
+
+def same_head_candidates(event: dict, callees: dict, files: list[str] | None, decided: tuple[str, str],
+                         land_update: bool, carried: set[str]) -> set[str]:
+    """The callees whose route the same-head rerun rule can change: those route() reaches the rule for (it gives
+    them its reason when every callee is offered). Every other callee starts or stays off for an earlier reason,
+    whatever the rule answers, so its earlier runs' jobs and workflow history need not be read."""
+    _, why = route(event, callees, files, decided=decided, land_update=land_update, carried=carried,
+                   same_head=set(callees))
+    return {name for name, reason in why.items() if str(reason).startswith(SAME_HEAD_RERUN_REASON)}
 
 
 def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[str, str], start: list[str],
@@ -943,6 +1019,60 @@ def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[st
             for step in landing_gates(config, files)[0]]
     jobs = [job for job in NIGHTLY_GATE_JOBS if only and job not in table]
     return (table + jobs, only) if jobs else (table, [])
+
+
+AREA_REPORT_ROWS = 60
+AREA_REPORT_WARNINGS = 20
+
+
+def area_report(files: list[str] | None, path: Path | None = None) -> tuple[list[str], list[str]]:
+    """Every head's path -> area -> checks log, and one fail-open warning per changed file the area map misses.
+
+    shadow-leo for Leo, 2026-11-28 (ask c-b8f3358600): "on every PR, log which area the paths mapped to and which
+    tests/benches ran, and flag any changed file that matched NO area as a one-line fail-open warning, not a
+    failure ... that list IS your map backlog". The miss is loud (an annotation on the head) and never red; a
+    map that does not load says so and the head goes on. Returns (summary lines, annotation lines)."""
+    if files is None:
+        return ["### CI area map", "", "changed files unknown: no area report (fail open)", ""], []
+    index = area_index(path)
+    if index is None:
+        return (["### CI area map", "", "docs/benches/relevance-map.toml does not load: no area report (fail open)", ""],
+                ["::warning title=CI area map::docs/benches/relevance-map.toml does not load; no path was mapped (fail open)"])
+    from benchlib import relevance  # noqa: PLC0415 - area_index put scripts/bench on sys.path
+    doc = relevance.plan(index, list(files))
+    by_name = {a["name"]: a for a in doc["areas"]}
+
+    def checks(row: dict) -> str:
+        got = []
+        for name in (row["area"], row["unit"]):
+            a = by_name.get(name) if name else None
+            if a is None:
+                continue
+            got += [f"bench `{b}`" for b in a["benches"]] + [f"`{c}`" for c in a["run"] + a["checks"]]
+            if a["tests"]:
+                got.append(f"{len(a['tests'])} test(s)")
+        return ", ".join(dict.fromkeys(got)) or "none"
+
+    unmapped = doc["unmapped"]
+    lines = ["### CI area map", "",
+             f"{len(files)} changed file(s), {len(files) - len(unmapped)} mapped, {len(unmapped)} matched no area "
+             "(docs/benches/relevance-map.toml; scripts/bench/cmux-bench for-paths prints the same)", "",
+             "| path | area | unit | benches, budgets, tests |", "|---|---|---|---|"]
+    for row in doc["paths"][:AREA_REPORT_ROWS]:
+        lines.append(f"| `{row['path']}` | {row['area'] or '**none**'} | {row['unit'] or '-'} | {checks(row)} |")
+    if len(doc["paths"]) > AREA_REPORT_ROWS:
+        lines.append(f"| ... {len(doc['rows']) - AREA_REPORT_ROWS} more | | | |")
+    budgets = [a for a in doc["areas"] if a.get("budget")]
+    if budgets:
+        lines += ["", "Budgets: " + "; ".join(f"{a['name']}: {a['budget']}" for a in budgets)]
+    lines.append("")
+    notes = [f"::warning file={f},title=CI area map::{f} matches no area or unit in docs/benches/relevance-map.toml; "
+             f"it ran only the default checks (fail open). Add an [[area]] or run `cmux-bench for-paths --write`."
+             for f in unmapped[:AREA_REPORT_WARNINGS]]
+    if len(unmapped) > AREA_REPORT_WARNINGS:
+        notes.append(f"::warning title=CI area map::{len(unmapped) - AREA_REPORT_WARNINGS} more changed files match no area "
+                     "(see the router's summary)")
+    return lines, notes
 
 
 def areas_output(files: list[str] | None) -> str:
@@ -974,8 +1104,15 @@ def write_outputs(start: list[str], why: dict[str, str], files: list[str] | None
              f"ios fast verdict runner: {'skips' if ios_skip[0] else 'plans'} ({ios_skip[1]})", "",
              "| workflow | starts | why |", "|---|---|---|"]
     lines += [f"| `{name}` | {'yes' if name in start else 'no'} | {reason} |" for name, reason in sorted(why.items())]
+    try:
+        report, notes = area_report(files)
+    except Exception as err:  # noqa: BLE001 - the area report never fails a route
+        report, notes = [], [f"::warning title=CI area map::area report failed ({type(err).__name__}: {err}); fail open"]
+    lines += [""] + report
     text = "\n".join(lines) + "\n"
     print(text)
+    for note in notes:
+        print(note)
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
             f.write(text)
@@ -991,8 +1128,10 @@ def main(argv: list[str]) -> int:
         carried, rows = plan_for(decided, facts, callees)
         # The same-head rerun rule: callees that passed in an earlier router run at this exact head stay off. Its
         # passes are this head's own, so it holds no land status (as the base merge rule's previous-head ones do).
-        same_head = same_head_carry(event, decided, callees) - carried
-        start, why = route(event, callees, files, decided=decided, land_update=land_update_head(event, callees),
+        land_update = land_update_head(event, callees)
+        candidates = same_head_candidates(event, callees, files, decided, land_update, carried)
+        same_head = same_head_carry(event, decided, callees, candidates=candidates) - carried
+        start, why = route(event, callees, files, decided=decided, land_update=land_update,
                            carried=carried, same_head=same_head)
         labels = head_tier.labels_of(event)
         full = decided[0] == "full" or FULL_CI in labels
@@ -1009,7 +1148,9 @@ def main(argv: list[str]) -> int:
         held = (carried or rows) and not head_tier.full_rerun(decided)
         status = "pending" if status and held else status
         write_outputs(start, why, files, table, status, ios_status(event, files, start, status),
-                      ui_status(event, files), only, preflight_web(event, callees, files, start),
+                      ui_status(event, files), only,
+                      preflight_same_head(event, decided, callees, same_head, candidates,
+                                          preflight_web(event, callees, files, start)),
                       ios_fast_skip(files))
         return 0
     if mode == "check":
