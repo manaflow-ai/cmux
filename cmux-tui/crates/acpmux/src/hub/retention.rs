@@ -71,7 +71,7 @@ impl Report {
         self.total.dropped += stats.dropped;
         self.total.trimmed += stats.trimmed;
         let freed = stats.bytes_before.saturating_sub(stats.bytes_after);
-        let name = session.meta().name;
+        let name = session.read_meta(|m| m.name.clone());
         self.largest.push((
             freed,
             json!({"sessionId": session.id, "name": name, "bytesBefore": stats.bytes_before, "bytesAfter": stats.bytes_after}),
@@ -219,7 +219,7 @@ impl Hub {
             CompactMode::Write { archive: req.archive.as_deref() }
         };
         let mut sessions = only.map_or_else(|| self.sessions(), |s| vec![s]);
-        sessions.sort_by_key(|s| s.meta().updated_at);
+        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
         let mut report = Report::default();
         for session in sessions {
             // A daemon shutting down ends the pass between two chats.

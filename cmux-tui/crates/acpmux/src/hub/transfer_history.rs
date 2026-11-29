@@ -830,7 +830,7 @@ impl Hub {
         let Some(staged) = read_json(&stage.join("staged.json")) else {
             return Err(RpcError::not_found(format!("transfer.unknown: no stage {stage_id:?}")));
         };
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return Err(transfer_error("history", "the chat moved away from here"));
         }
         let Some((after, digest)) = self.history_awaited(&session.id) else {
