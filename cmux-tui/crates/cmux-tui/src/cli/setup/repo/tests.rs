@@ -1113,3 +1113,12 @@ fn a_setup_pages_open_in_cmux_link_asks_with_the_card_and_its_pinned_reference()
         assert_eq!(failure.code, "setup.link", "{bad}");
     }
 }
+
+/// The setup's extension step waits on the App Store's consent card; its line names the
+/// extension and where to answer (ask-b6bc62ad66).
+#[test]
+fn the_extension_step_names_the_card_it_waits_on() {
+    let line = super::extension_wait_notice("github.com/manaflow-ai/cmux-extension-sample");
+    assert!(line.contains("github.com/manaflow-ai/cmux-extension-sample"), "{line}");
+    assert!(line.contains("App Store card in cmux"), "{line}");
+}

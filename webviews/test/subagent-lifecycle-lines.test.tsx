@@ -84,10 +84,14 @@ for (const harness of ["claude-opus-5-5", "codex"])
     for (const view of [closed, opened]) {
       expect(view.filter((entry) => entry.kind === SUBAGENT_STARTED)).toHaveLength(1);
     }
-    // Closed, the done lines fold: the start line in sight says they finished (Leo, 2026-11-25:
-    // "dot on left weird"). Opened, the done lines say it, and the start line still says it started.
-    expect(closed.find((entry) => entry.kind === SUBAGENT_STARTED)!.startedEndedLine).toBe(true);
-    expect(opened.find((entry) => entry.kind === SUBAGENT_STARTED)!.startedEndedLine).toBeUndefined();
+    // Once every one ended the start line says they finished (Leo, 2026-11-25: "dot on left weird"),
+    // open or closed alike: opening the fold never turns it back into "started working" or moves its
+    // faces (Lucas, 2026-11-28). It draws as the same row in both.
+    const closedLine = closed.find((entry) => entry.kind === SUBAGENT_STARTED)!;
+    const openedLine = opened.find((entry) => entry.kind === SUBAGENT_STARTED)!;
+    expect(closedLine.startedEndedLine).toBe(true);
+    expect(openedLine.startedEndedLine).toBe(true);
+    expect(openedLine.version).toBe(closedLine.version);
     // A finished subagent's end is the turn's work, like a tool call's end: it folds with the turn and
     // opens with it (steeredHarnessEvents.test.tsx).
     expect(closed.filter((entry) => entry.kind === SUBAGENT_DONE)).toHaveLength(0);
