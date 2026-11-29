@@ -18,6 +18,13 @@ struct SubagentFooter: Equatable, Sendable {
         return state == .running ? (action ?? "Working") : state.label
     }
 
+    /// The footer `store` draws for `agent`: "Mac offline" only once the Mac has been unreachable
+    /// past ``QuietStatusGate/threshold`` (`store.quietStatus`), so a blip on a phone network keeps
+    /// the subagent's own state (Leo's quiet-connection rule).
+    init(_ agent: AgentSubagent, store: AgentChatStore) {
+        self.init(agent, offline: store.isOffline && store.quietStatus.isShown)
+    }
+
     init(_ agent: AgentSubagent, offline: Bool) {
         state = agent.state
         action = agent.action
