@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -49,19 +50,29 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-class Reader:
-    """Fixed hosts, no redirects/retries, bounded body and timeout per request."""
-    def __init__(self, asc_token, github_token):
-        self.asc_token = asc_token
-        self.github_token = github_token
+class GithubQuotaRefused(RuntimeError):
+    """Every repository API token was refused for quota (403/429): no verdict, not the request's."""
 
-    def read(self, url):
-        if url.startswith(ASC):
-            token = self.asc_token
-        elif url.startswith(GITHUB):
-            token = self.github_token
-        else:
-            raise ValueError("publication reader only permits ASC and repository API URLs")
+
+class Reader:
+    """Fixed hosts, no redirects, bounded body and timeout per request.
+
+    The repository API read walks its tokens (the minted read token first, github.token after): the
+    repository's shared Actions installation runs out of its hour within minutes of each reset, and a
+    quota refusal (403 or 429) on one token is no reason to fail the snapshot while another has calls.
+    Any other refusal is final on the first token.
+    """
+    def __init__(self, asc_token, github_tokens):
+        self.asc_token = asc_token
+        if isinstance(github_tokens, str):
+            github_tokens = [github_tokens]
+        tokens = []
+        for token in github_tokens:
+            if token and token not in tokens:
+                tokens.append(token)
+        self.github_tokens = tokens
+
+    def _open(self, url, token):
         headers = {"Accept": "application/json", "User-Agent": "cmux-ios-publication/1"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -71,6 +82,25 @@ class Reader:
         if len(data) > 1_000_000:
             raise ValueError("publication response exceeds 1 MB bound")
         return json.loads(data)
+
+    def read(self, url):
+        if url.startswith(ASC):
+            return self._open(url, self.asc_token)
+        if not url.startswith(GITHUB):
+            raise ValueError("publication reader only permits ASC and repository API URLs")
+        tokens = self.github_tokens or [""]
+        refusals = []
+        for index, token in enumerate(tokens, 1):
+            try:
+                return self._open(url, token)
+            except urllib.error.HTTPError as error:
+                if error.code not in (403, 429):
+                    raise
+                reset = error.headers.get("x-ratelimit-reset", "") if error.headers else ""
+                refusals.append({"token": index, "status": error.code, "reset": reset})
+        raise GithubQuotaRefused("publication-snapshot.github-quota " + json.dumps(
+            {"endpoint": url[len(GITHUB):].split("?")[0], "tokens": len(tokens), "refusals": refusals,
+             "graded": False}, sort_keys=True))
 
     def builds(self):
         query = urllib.parse.urlencode({

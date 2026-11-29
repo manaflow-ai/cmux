@@ -13,6 +13,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import urllib.error
 import urllib.parse
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -226,6 +227,85 @@ class ReaderTests(unittest.TestCase):
         with patch.object(reader, "read", return_value={"sha": "b" * 40}):
             with self.assertRaises(ValueError):
                 reader.source("a" * 12)
+
+    def _refusal(self, status, reset="1764460000"):
+        return urllib.error.HTTPError(publication.GITHUB + "commits/aaa", status, "Forbidden",
+                                      {"x-ratelimit-reset": reset}, None)
+
+    def test_quota_refusal_walks_to_the_next_github_token(self):
+        # Runs 46250776172/46251544594/46256825271: github.token drained, HTTP 403 on commits/<prefix>.
+        reader = publication.Reader("asc", ["minted", "", "github-token", "minted"])
+        self.assertEqual(reader.github_tokens, ["minted", "github-token"])
+        seen = []
+
+        def opened(url, token):
+            seen.append(token)
+            if token == "minted":
+                raise self._refusal(403)
+            return {"sha": "a" * 40}
+        with patch.object(reader, "_open", side_effect=opened):
+            self.assertEqual(reader.source("a" * 12), "a" * 40)
+        self.assertEqual(seen, ["minted", "github-token"])
+
+    def test_every_token_refused_fails_with_a_structured_quota_marker(self):
+        reader = publication.Reader("asc", ["minted", "github-token"])
+        refusals = iter([self._refusal(403), self._refusal(429, "1764460999")])
+        with patch.object(reader, "_open", side_effect=lambda url, token: (_ for _ in ()).throw(next(refusals))):
+            with self.assertRaises(publication.GithubQuotaRefused) as caught:
+                reader.source("a" * 12)
+        marker = str(caught.exception)
+        self.assertTrue(marker.startswith("publication-snapshot.github-quota "))
+        detail = json.loads(marker.split(" ", 1)[1])
+        self.assertEqual(detail["tokens"], 2)
+        self.assertEqual([r["status"] for r in detail["refusals"]], [403, 429])
+        self.assertEqual(detail["refusals"][1]["reset"], "1764460999")
+        self.assertNotIn("minted", marker)
+
+    def test_non_quota_refusal_is_final_and_asc_never_walks(self):
+        reader = publication.Reader("asc", ["minted", "github-token"])
+        with patch.object(reader, "_open", side_effect=self._refusal(404)) as opened:
+            with self.assertRaises(urllib.error.HTTPError):
+                reader.source("a" * 12)
+        self.assertEqual(opened.call_count, 1)
+        with patch.object(reader, "_open", side_effect=self._refusal(403)) as opened:
+            with self.assertRaises(urllib.error.HTTPError):
+                reader.read(publication.ASC + "builds")
+        self.assertEqual(opened.call_args.args[1], "asc")
+        self.assertEqual(opened.call_count, 1)
+
+    def test_operation_passes_minted_then_fallback_token(self):
+        spec = importlib.util.spec_from_file_location("ios_asc_ops", ROOT / "scripts/ci/ios_asc_ops.py")
+        ops = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ops)
+        made = []
+        real = ops.publication.Reader
+
+        def build(asc, tokens):
+            made.append(tokens)
+            return real(asc, tokens)
+        env = {"GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_WORKFLOW_SHA": "f" * 40,
+               "GITHUB_WORKFLOW_REF": PRODUCER["workflow_ref"], "GH_TOKEN": "minted",
+               "GH_FALLBACK_TOKEN": "github-token"}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, env, clear=True), \
+             patch.object(ops.publication, "Reader", side_effect=build), \
+             patch.object(real, "builds", return_value=document()), \
+             patch.object(real, "source", side_effect=lambda p: p[0] * 40), \
+             contextlib.redirect_stdout(io.StringIO()):
+            ops.main(["publication-snapshot", "--head-sha", "e" * 40, "--request-id", "1:1",
+                      "--snapshot-output", str(Path(tmp) / "s.json")], client=SimpleNamespace(token="asc"))
+        self.assertEqual(made, [["minted", "github-token"]])
+
+    def test_workflow_mints_the_read_token_before_the_snapshot(self):
+        text = (ROOT / ".github/workflows/ios-asc-ops.yml").read_text()
+        mint = text.index("- name: Mint the read token")
+        run = text.index("- name: Run the operation")
+        self.assertLess(mint, run)
+        self.assertIn("uses: ./.github/actions/app-token-spread", text[mint:run])
+        self.assertIn("permission-contents: read", text[mint:run])
+        self.assertIn("continue-on-error: true", text[mint:run])
+        self.assertIn("GH_TOKEN: ${{ steps.read-token.outputs.token || github.token }}", text[run:])
+        self.assertIn("GH_FALLBACK_TOKEN: ${{ github.token }}", text[run:])
+        self.assertIn(".github/actions/app-token-spread", text[:mint])
 
 
 if __name__ == "__main__":

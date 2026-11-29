@@ -630,7 +630,8 @@ def run(op: str, args, client: Client) -> dict:
     if op == "publication-snapshot":
         if app != publication.APP_ID:
             raise SystemExit("publication-snapshot only reads cmux INTERNAL")
-        reader = publication.Reader(client.token, os.environ.get("GH_TOKEN", ""))
+        reader = publication.Reader(client.token, [os.environ.get("GH_TOKEN", ""),
+                                                    os.environ.get("GH_FALLBACK_TOKEN", "")])
         return publication.snapshot(
             reader.builds(), reader.source, head_sha=args.head_sha, request_id=args.request_id,
             producer={"run_id": os.environ.get("GITHUB_RUN_ID", ""),

@@ -96,6 +96,27 @@ jobs:
           sparse-checkout: |
             scripts/ci
             ios/AppStoreReview/subscriptions
+            .github/actions/app-token-spread
+
+      # The snapshot resolves each TestFlight note's source commit on the repository API. github.token
+      # alone is the repository's shared Actions installation, drained to 0 within minutes of each reset
+      # (runs 46250776172, 46251544594, 46256825271: HTTP 403 on commits/<prefix>), so the read takes the
+      # fullest pool or App token first and keeps github.token as the reader's fallback.
+      - name: Mint the read token
+        id: read-token
+        if: inputs.op == 'publication-snapshot' && vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-contents: read
+          skip-token-revoke: true
+          probe: ios-publication-snapshot
 
       - name: Run the operation
         id: operation
@@ -111,7 +132,8 @@ jobs:
           LOCALE: ${{ inputs.locale }}
           HEAD_SHA: ${{ inputs.head_sha }}
           REQUEST_ID: ${{ inputs.request_id }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.read-token.outputs.token || github.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           key_dir="$RUNNER_TEMP/asc"; mkdir -p "$key_dir"; chmod 700 "$key_dir"
