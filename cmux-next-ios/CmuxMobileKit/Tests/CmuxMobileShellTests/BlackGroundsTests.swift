@@ -13,7 +13,7 @@ import Testing
     }
 
     @Test func aMacThemeDoesNotColorTheGrounds() {
-        // The grounds never read the Mac's palette (surfaces, text and fills still do).
+        // The grounds never read the Mac's palette (nor do surfaces, text or fills).
         #expect(CmuxMobileColors().bg == CmuxMobileColors.stockBg)
         #expect(CmuxMobileColors().bgGrouped == CmuxMobileColors.stockBgGrouped)
     }
