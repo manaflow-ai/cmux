@@ -282,7 +282,11 @@ fn an_agents_actions_reach_the_host_as_activity_and_its_turn_end_ends_it() {
     let mut h = Harness::start("act", fake, ASK_TIMEOUT);
     assert_eq!(h.configure(json!({"mode": "fullAccess"}))["type"], "ready");
     let (mut w, mut r) = agent(&h.socket());
-    call(&mut w, 1, "click", json!({"window_id": "1", "element_id": "e1", "observe": false}));
+    // A point click (after a screenshot) draws the cursor, so the turn end has one to hide; an
+    // element click is an accessibility action and draws none.
+    call(&mut w, 9, "screenshot", json!({"window_id": "1"}));
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    call(&mut w, 1, "click", json!({"window_id": "1", "x": 10, "y": 100, "observe": false}));
     assert_eq!(recv(&mut r)["result"]["is_error"], false);
     // A look may come first, before the call names its app: the line that names it.
     let line = loop {
