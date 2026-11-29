@@ -756,7 +756,7 @@ class WiringTest(unittest.TestCase):
             for job_id in suite.leg_probes:
                 job = callee["jobs"][job_id]
                 self.assertIn(f"startsWith(inputs.only, '{job_id}-')", str(job.get("if", "")), f"{key}/{job_id}")
-                legs = str(job["strategy"]["matrix"])
+                legs = str(job["strategy"]["matrix"]["shard"])
                 for n in range(1, 5):
                     self.assertIn(f"inputs.only == '{job_id}-{n}'", legs, f"{key}/{job_id}-{n}")
 
