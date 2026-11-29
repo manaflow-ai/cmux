@@ -42,7 +42,7 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && format('cmux ios veri
 # stops waiting at --queue-timeout (exit 75: the steps keep their place in the queue), and the job saves an empty
 # cache keyed ios-verify-parked-PR-HEAD-IDS. cmux-next-ios-verify-requeue.yml (scripts/ci/ios_verify_requeue.py) runs every 20
 # min on cmux-linux and dispatches the verify for each parked head still open; that run attaches to the steps by key,
-# posts the record if they ran, and parks again after 120 s if not.
+# posts the record if they ran, and parks again after 120 s if not, keeping the first park time (backoff, 12 h bound).
 on:
   pull_request:
     branches: [feat-cmux-next]
@@ -74,6 +74,18 @@ on:
         description: Seconds to wait for a simulator step still in the fleet queue before parking it (0 waits to the job's bound)
         required: false
         default: "600"
+        type: string
+      # The requeue passes these back so a re-park keeps the first park time and counts parks (the key's -tEPOCH-nN):
+      # its 12 h bound and backoff count from the first park, not from each re-park's new cache entry.
+      parked_since:
+        description: First park time of this head, epoch seconds (set by the requeue; empty on a first run)
+        required: false
+        default: ""
+        type: string
+      park_n:
+        description: Times this head was parked before this run (set by the requeue)
+        required: false
+        default: ""
         type: string
 
 permissions: {}
@@ -166,7 +178,7 @@ jobs:
             : > "$RUNNER_TEMP/ios-verify-parked"
             echo "parked=ios-verify-parked-$PR-$SHA-none" >> "$GITHUB_OUTPUT"
             echo "::notice title=cmux ios verify (auto)::$1; parked #$PR at ${SHA:0:12} for cmux-next-ios-verify-requeue.yml"
-            echo "### cmux ios verify #$PR at ${SHA:0:12}: parked ($1); cmux-next-ios-verify-requeue.yml dispatches it again every 20 min" >> "$GITHUB_STEP_SUMMARY"
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: parked ($1); cmux-next-ios-verify-requeue.yml dispatches it again after a backoff (20 min doubling to 180), for 12 h from the first park" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
           for try in 1 2 3; do
@@ -323,6 +335,8 @@ jobs:
         if: ${{ steps.proved.outputs.go == 'true' }}
         env:
           QUEUE_TIMEOUT: ${{ inputs.queue_timeout }}
+          PARKED_SINCE: ${{ inputs.parked_since }}
+          PARK_N: ${{ inputs.park_n }}
           REPO: ${{ github.repository }}
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
@@ -373,8 +387,12 @@ jobs:
           if [[ "$rc" == 75 ]]; then
             ids=$(tr -cd '0-9a-f.' < "$RUNNER_TEMP/ios-verify-queued" 2>/dev/null || true)
             : > "$RUNNER_TEMP/ios-verify-parked"
-            echo "parked=ios-verify-parked-$PR-$SHA-${ids:-none}" >> "$GITHUB_OUTPUT"
-            echo "### cmux ios verify #$PR at ${SHA:0:12}: parked in the fleet queue (${ids:-no step id}); cmux-next-ios-verify-requeue.yml dispatches it again every 20 min" >> "$GITHUB_STEP_SUMMARY"
+            since="${PARKED_SINCE//[!0-9]/}"
+            [[ -n "$since" ]] || since=$(date +%s)
+            n="${PARK_N//[!0-9]/}"
+            n=$(( 10#${n:-0} + 1 ))
+            echo "parked=ios-verify-parked-$PR-$SHA-${ids:-none}-t$since-n$n" >> "$GITHUB_OUTPUT"
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: parked in the fleet queue (${ids:-no step id}), park $n; cmux-next-ios-verify-requeue.yml dispatches it again after a backoff (20 min doubling to 180), for 12 h from the first park" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           # Exit 1 is a failing record, which is posted: the gate then says why. Anything else posted nothing.
@@ -388,6 +406,9 @@ jobs:
             python3 -I scripts/ci/ios_verify_routes.py "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY" || true
           fi
           [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
+          # 5: the proof was made and GitHub refused its post even after retries; ios_verify.py kept it on this runner
+          # and printed `--repost DIR`. A rerun of this job posts the kept proof first and re-attaches to the same steps.
+          [[ "$rc" == 5 ]] && { echo "::error title=cmux ios verify (auto)::the proof was made but its post failed; it is kept on $RUNNER_NAME, rerun this job to post it"; exit 5; }
           [[ "$rc" -le 1 ]] || { echo "::error title=cmux ios verify (auto)::ios_verify.py exited $rc"; exit "$rc"; }
           [[ "$rc" == 0 && ! -s "$RUNNER_TEMP/ios-verify-record.json" ]] && echo "not iOS-affecting at the plan: no record needed" >> "$GITHUB_STEP_SUMMARY"
           exit 0
