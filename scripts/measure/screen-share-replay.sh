@@ -132,6 +132,16 @@ sleep 2  # the new tab is on screen before frames are waited for
 diag() {
   echo "SSR diag console_user=$(stat -f %Su /dev/console 2>/dev/null) displays: $(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Display Type|Main Display|Online|Mirror|Connection' | tr -s ' ' | tr '\n' ';' | head -c 500)"
   echo "SSR diag power: $(pmset -g powerstate IODisplayWrangler 2>/dev/null | tr '\n' ' ' | head -c 200) assertions: $(pmset -g assertions 2>/dev/null | grep -E 'UserIsActive|PreventUserIdleDisplaySleep' | tr -s ' ' | tr '\n' ';' | head -c 200)"
+  # Why a window with a window id still gets no present time from macOS: the session is locked or on the screen
+  # saver, another app is in front, or AppKit says the window is occluded (debug.window_list `occluded`).
+  echo "SSR diag session: locked=$(ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | tr -d ' \t\n' | head -c 80) screensaver=$(pgrep -x ScreenSaverEngine >/dev/null 2>&1 && echo yes || echo no) front=$(lsappinfo front 2>/dev/null | head -c 80)"
+  echo "SSR diag windows: $(run_cli rpc debug.window_list '{}' 2>&1 | python3 -c 'import json,sys
+t=sys.stdin.read()
+try:
+    rows=json.loads(t).get("windows", [])
+    print(json.dumps([{k: r.get(k) for k in ("id","kind","visible","occluded","key","miniaturized","alpha","level")} for r in rows], separators=(",", ":"))[:900])
+except Exception:
+    print("unreadable: " + t[:300].replace(chr(10), " "))')"
   run_cli app mac-screens --json 2>&1 | python3 -c 'import json,sys
 t=sys.stdin.read()
 try:
