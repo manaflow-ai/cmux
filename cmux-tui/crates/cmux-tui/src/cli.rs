@@ -1253,12 +1253,9 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| tmux_attach::run_if_requested(args))
         .or_else(|| notification_banners::run_if_requested(args))
         .or_else(|| status::run_args(args))
+        // `cmux identify` in a cmux-tui pane answers for the pane's own session.
+        .or_else(|| pane_identify::run_if_requested(args))
     {
-        return code;
-    }
-    // `cmux identify` in a cmux-tui pane answers for the pane's own session.
-    #[cfg(unix)]
-    if let Some(code) = pane_identify::run_if_requested(args) {
         return code;
     }
     if let Some(code) = skill::run_if_requested(args) {

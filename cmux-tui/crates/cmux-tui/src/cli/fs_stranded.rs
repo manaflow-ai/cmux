@@ -23,8 +23,8 @@
 //! repositories and history folders. It reads only, and always exits 0 once it
 //! answered: a reaper reads "no answer" as stranded (fail closed).
 
+use cmux_process::Command;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::SystemTime;
 
 use serde_json::json;
