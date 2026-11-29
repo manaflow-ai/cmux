@@ -1090,7 +1090,7 @@ impl crate::mux::Mux {
             return;
         };
         let mux = Arc::downgrade(self);
-        self.control_clients.remote_host.on_activity(Arc::new(move |payload| {
+        self.remote_host.on_activity(Arc::new(move |payload| {
             if let Some(mux) = mux.upgrade() {
                 // An agent acts: its live preview reaches the app from the worker.
                 let acting = payload
@@ -1103,22 +1103,18 @@ impl crate::mux::Mux {
                 }
             }
         }));
-        self.control_clients
-            .remote_host
-            .configure(paths_for(daemon_socket, &state_root), Arc::downgrade(self));
+        self.remote_host.configure(paths_for(daemon_socket, &state_root), Arc::downgrade(self));
         // No cmux Remote on Linux: the machine's screen is its cmux-rd host's device.
         #[cfg(target_os = "linux")]
-        linux_screen::watch(&self.control_clients.remote_host.inner);
+        linux_screen::watch(&self.remote_host.inner);
         // An agent's share turns itself off with no viewer: the host's status says who views,
         // and the host's own session may turn sharing off (the hub allows it that much).
-        let agents = Arc::clone(&self.control_clients.remote_agents);
-        self.control_clients
-            .remote_host
-            .observe_viewer(Box::new(move |viewer| agents.viewer(viewer)));
+        let agents = Arc::clone(&self.remote_agents);
+        self.remote_host.observe_viewer(Box::new(move |viewer| agents.viewer(viewer)));
         let mux = Arc::downgrade(self);
-        self.control_clients.remote_agents.set_turn_off(Box::new(move || {
+        self.remote_agents.set_turn_off(Box::new(move || {
             let mux = mux.upgrade().ok_or("the daemon is stopping")?;
-            mux.control_clients.remote_host.call("screen.share", json!({"on": false})).map(|_| ())
+            mux.remote_host.call("screen.share", json!({"on": false})).map(|_| ())
         }));
     }
 }
