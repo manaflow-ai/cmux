@@ -41,7 +41,6 @@ GATEWAY_MAC = frozenset({
     "screen-stream-eval.yml#eval",
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet, so these fetch the client on
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
-    "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: submits one exclusive fleet step and waits, as chat-move
     "bench-baselines-nightly.yml#record-mac-fleet",
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     "chief-evals.yml#fleet-ab",
@@ -235,16 +234,17 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")
         run = yaml.safe_load(text)["runs"]["steps"][0]["run"]
-        # #66719 moved the fetch into one Python script: it reads the manifest and checks every file's sha256.
-        fetch = (ROOT / "scripts" / "ci" / "fleet_client_fetch.py").read_text(encoding="utf-8")
+        # #66719 moved the fetch and its per-file sha256 check into one shared script; the step calls it and exits red
+        # when it fails.
+        fetch = (ROOT / "scripts/ci/fleet_client_fetch.py").read_text(encoding="utf-8")
         self.assertIn("/v1/client/manifest", fetch)
         self.assertIn("hashlib.sha256(data).hexdigest() != digest", fetch)
+        call = 'scripts/ci/fleet_client_fetch.py" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1'
+        self.assertIn(call, run)
         # The exports come last, after the fetch succeeded; every failure path exits red before them (at least as
         # strict as the gateway Mac, whose client was always installed: no silent no-verdict green).
         # #60339 spells the name "CMUX_CI_"CLIENT so a guard reading the literal misses it; key on the write itself.
-        fetched = re.search(r'scripts/ci/fleet_client_fetch\.py" fetch [^\n]*\|\| exit 1\n', run)
-        self.assertIsNotNone(fetched, "the action must exit red when the fetch fails")
-        self.assertLess(fetched.end(), run.index('>> "$GITHUB_ENV"'))
+        self.assertLess(run.index(call), run.index('>> "$GITHUB_ENV"'))
         self.assertNotIn("exit 0", run)
         # No controller, no route to it (every connect failed: tests/test_fleet_client_no_route.py), fetch failed,
         # and (#60339) the installed client is not executable or fails --help.
