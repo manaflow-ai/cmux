@@ -911,7 +911,18 @@ rust_edition() { # package root -> its edition, following edition.workspace = tr
     local manifest="$REPO_ROOT/${1:+$1/}Cargo.toml" dir="$1" edition
     edition="$("$TOOL_SED" -nE 's/^edition[[:space:]]*=[[:space:]]*"([0-9]{4})".*/\1/p' "$manifest" | "$TOOL_HEAD" -n 1)"
     if [[ -z "$edition" ]] && "$TOOL_GREP" -qE '^edition([[:space:]]*\.[[:space:]]*workspace[[:space:]]*=[[:space:]]*true|[[:space:]]*=[[:space:]]*\{[[:space:]]*workspace[[:space:]]*=[[:space:]]*true)' "$manifest"; then
-        while [[ -n "$dir" ]]; do
+        # `package.workspace = "PATH"` names the root as Cargo reads it (the phone crates point
+        # at ../../cmux-tui, RFD 0240); otherwise the nearest [workspace.package] above.
+        local named
+        named="$("$TOOL_AWK" '/^\[/{section=$0} section=="[package]" && /^workspace[[:space:]]*=[[:space:]]*"/{sub(/^[^"]*"/,""); sub(/".*$/,""); print; exit}' "$manifest")"
+        if [[ -n "$named" ]]; then
+            manifest="$(cd "$REPO_ROOT/${dir:+$dir/}$named" 2>/dev/null && pwd)/Cargo.toml"
+            if [[ -f "$manifest" ]]; then
+                edition="$("$TOOL_AWK" '/^\[/{section=$0} section=="[workspace.package]" && /^edition[[:space:]]*=/{gsub(/[^0-9]/,"",$0); print; exit}' "$manifest")"
+                dir=""
+            fi
+        fi
+        while [[ -z "$edition" && -n "$dir" ]]; do
             if [[ "$dir" == */* ]]; then dir="${dir%/*}"; else dir=""; fi
             manifest="$REPO_ROOT/${dir:+$dir/}Cargo.toml"
             if [[ -f "$manifest" ]] && "$TOOL_GREP" -q '^\[workspace\.package\]' "$manifest"; then

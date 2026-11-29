@@ -480,6 +480,28 @@ class InstallGitHooksTests(unittest.TestCase):
         self.assertFalse(Path(config).resolve().is_relative_to(self.repo.resolve()), config)
         self.assertEqual(self.git("show", ":Native/OptChat/probe/src/main.rs").stdout, source.read_text())
 
+    def test_pre_commit_follows_package_workspace_to_the_edition(self):
+        """RFD 0240: the phone crates (cmux-next-ios/rust/crates/*) are members of cmux-tui's workspace through
+        `package.workspace = "../../../../cmux-tui"`; no [workspace.package] sits above them. The hook read edition
+        2015 for them and rustfmt refused every `async fn`, so phone commits went in unformatted."""
+        self.assertEqual(self.install().returncode, 0)
+        (self.repo / "tui").mkdir()
+        (self.repo / "tui/Cargo.toml").write_text(
+            '[package]\nname = "root"\n\n[workspace]\nmembers = ["../phone/rust/crates/probe"]\n\n'
+            '[workspace.package]\nedition = "2024"\n')
+        package = self.repo / "phone/rust/crates/probe"
+        (package / "src").mkdir(parents=True)
+        (self.repo / "phone/rust/Cargo.toml").write_text(
+            '[package]\nname = "anchor"\nedition.workspace = true\nworkspace = "../../tui"\n')
+        (package / "Cargo.toml").write_text(
+            '[package]\nname = "probe"\nedition.workspace = true\nworkspace = "../../../../tui"\n')
+        (package / "src/main.rs").write_text("fn main() {}\n")
+        self.git("add", "tui", "phone")
+        result = self.run_pre_commit(self.formatter_env(with_rustfmt=True))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.rustfmt_log.read_text().splitlines() if self.rustfmt_log.exists() else []
+        self.assertEqual([c.split(" ")[:2] for c in calls], [["--edition", "2024"]], calls)
+
     def test_an_edit_saved_while_rustfmt_runs_is_kept(self):
         """Review F1 on #50609: the hook wrote rustfmt's earlier snapshot over the file, so an edit saved in an
         editor while rustfmt ran was lost from both the worktree and the index."""
