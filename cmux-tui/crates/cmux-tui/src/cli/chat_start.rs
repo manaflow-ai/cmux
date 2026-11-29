@@ -56,6 +56,7 @@ use super::{GlobalArgs, OutputMode, UsageError};
 use cmux_cloud_start_core::machine_repo::Repo;
 
 mod brief;
+mod fallback;
 mod local_repo;
 
 /// This command's flags that take the next word as their value.
@@ -215,6 +216,19 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
     let rest = start_words(rest)?;
     let words = cloud_start_chat::lift_output_of(rest, &mut global.output, TAKES_VALUE);
+    // `--fallback` / `--place-timeout`: each target tried in a child, bounded (fallback.rs).
+    let (words, ladder) = match fallback::take(&words, TAKES_VALUE) {
+        Ok(taken) => taken,
+        Err(error) => return Some(usage_failure(&error, global.output)),
+    };
+    if let Some(ladder) = ladder {
+        // Checked here first, so a bad flag is one usage error, not one per attempt.
+        match parse_with(&words, None, || None) {
+            Ok(Parsed::Run(_)) => return Some(run_ladder(&global, &words, &ladder)),
+            Err(error) => return Some(usage_failure(&error, global.output)),
+            Ok(Parsed::Help) => {}
+        }
+    }
     let env = std::env::var(TARGET_ENV).ok();
     let mut unanswered = None;
     let parsed = parse_with(&words, env, || {
@@ -238,6 +252,51 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         Err(error) => return Some(usage_failure(&error, global.output)),
     };
     Some(run(&global, start))
+}
+
+/// A start with `--fallback` or `--place-timeout`: its own target, then each fallback, each in a
+/// child of this binary, until one places the chat or the deadline passes (fallback.rs).
+fn run_ladder(global: &GlobalArgs, words: &[String], ladder: &fallback::Ladder) -> i32 {
+    let words = match fallback::with_stdin_prompt(words, TAKES_VALUE, read_stdin) {
+        Ok(words) => words,
+        Err(error) => return usage_failure(&error, global.output),
+    };
+    let (words, on) = fallback::split_on(&words, TAKES_VALUE);
+    let mut steps = LadderSteps(cloud_start_chat::self_runner(global));
+    let output = global.output;
+    let mut say = |line: &str| match output {
+        OutputMode::Human => eprintln!("Placement: {line}"),
+        OutputMode::Quiet => {}
+        _ => eprintln!("{}", json!({"progress": format!("placement: {line}")})),
+    };
+    match fallback::climb(&words, on.as_deref(), ladder, &mut steps, &mut say) {
+        fallback::Placed::Done(answer) => {
+            match output {
+                OutputMode::Human => println!("{}", fallback::placed_line(&answer)),
+                OutputMode::Quiet => {}
+                _ => println!("{answer}"),
+            }
+            0
+        }
+        fallback::Placed::Failed { error, exit } => {
+            super::wire::print_local_error(&error, output, exit)
+        }
+    }
+}
+
+/// The ladder's attempts as this binary's children, each ended at the deadline.
+struct LadderSteps<R>(R);
+
+impl<R: cloud_start_chat::Runner> fallback::Steps for LadderSteps<R> {
+    fn run(&mut self, args: &[String], until: std::time::Instant) -> cloud_start_chat::Ran {
+        self.0.cmux_by(args, until)
+    }
+    fn now(&mut self) -> std::time::Instant {
+        self.0.now()
+    }
+    fn pause(&mut self, duration: Duration) {
+        self.0.pause(duration);
+    }
 }
 
 /// The start's words after `chat`, or `None` for another chat verb. Anything but a verb (a flag,
