@@ -6666,7 +6666,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     // The stub listens on the machine's loopback only; the harness's own settings point it there, after the login
     // copy (whose installer refuses a custom endpoint), so the forwarded login is sent nowhere but the stub:
-    // Claude Code's settings.json ANTHROPIC_BASE_URL, or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
+    // Claude Code's settings.json ANTHROPIC_BASE_URL (with a placeholder ANTHROPIC_API_KEY when no login was copied:
+    // since the launch stopped passing the plane's placeholder key, a keyless Claude took the edge, not the stub), or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
     const stubLog = "/home/cmux/.cmux/journey-model-stub.log";
     const setUpModelStub = async (machine: string, run: Exec): Promise<string | undefined> => {
       const file = "/home/cmux/.cmux/journey-model-stub.py";
@@ -6680,7 +6681,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // Port 0: the stub binds a free port and writes it to the ready file.
       const point = provider === "codex"
         ? `python3 - "$port" <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
-        : `python3 - "$port" <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/home/cmux/.claude/settings.json')\nc = json.loads(p.read_text()) if p.exists() else {}\nc.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]\np.write_text(json.dumps(c))\nd = pathlib.Path('/home/cmux/.config/cmux/agent-auth')\nd.mkdir(parents=True, exist_ok=True)\n(d / 'claude').write_text('own\\n')\nprint('stub-ready')\nPY`;
+        : `python3 - "$port" <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/home/cmux/.claude/settings.json')\nc = json.loads(p.read_text()) if p.exists() else {}\nc.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]\nif not pathlib.Path('/home/cmux/.claude/.credentials.json').exists(): c['env'].setdefault('ANTHROPIC_API_KEY', 'journey-stub')\np.write_text(json.dumps(c))\nd = pathlib.Path('/home/cmux/.config/cmux/agent-auth')\nd.mkdir(parents=True, exist_ok=True)\n(d / 'claude').write_text('own\\n')\nprint('stub-ready')\nPY`;
       const r = await run(
         `rm -f ${shq(stubLog)} ${shq(ready)} ${shq(pidFile)}; (nohup python3 ${shq(file)} --port 0 --script ${shq(script)} --nonce ${shq(nonce)} --log ${shq(stubLog)} --ready-file ${shq(ready)} >${shq(stubLog)}.out 2>&1 & echo $! >${shq(pidFile)}); ` +
           `for i in $(seq 50); do [ -s ${shq(ready)} ] && break; sleep 0.2; done; ` +
