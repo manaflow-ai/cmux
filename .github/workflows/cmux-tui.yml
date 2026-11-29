@@ -1029,10 +1029,13 @@ jobs:
     with:
       version: 0.0.0-nightly.19700101.0
       pypi_version: 0.0.0.dev197001010
-      package_npm: ${{ inputs.mode == 'full' }}
-      package_pypi: ${{ inputs.mode == 'full' }}
+      # npm and PyPI packaging need every target, Intel Mac included, so they
+      # run only in the release workflows. This gate builds no Intel Mac slice:
+      # arm64 only on PR, merge, nightly and dogfood paths.
+      package_npm: false
+      package_pypi: false
       include_windows: ${{ inputs.mode == 'full' }}
-      target_set: ${{ inputs.mode == 'full' && 'all' || 'macos-arm64' }}
+      target_set: ${{ inputs.mode == 'full' && 'linux-macos-arm64' || 'macos-arm64' }}
       # Build the exact reference plugin beside the daemon artifact.
       build_agent_plugin: true
       verify_linux_arm64: ${{ inputs.mode == 'full' }}
