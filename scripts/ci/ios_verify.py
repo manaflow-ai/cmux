@@ -195,6 +195,22 @@ QUEUED_EXIT = 75  # main(): a step was still queued at IOS_VERIFY_QUEUE_TIMEOUT_
 # a failing record would turn the cmux/ios-fast gate red for a head nothing judged, so the gate stays pending.
 
 
+DETACHED_EXIT = 76  # main(): every unfinished step was left in the fleet queue detached; nothing is posted yet
+# Over 23:10-03:10Z on 11-29, 46 of 197 auto runs held a mac-gateway runner to the 150 min job timeout waiting on the
+# simulator class (cmux-ci: class simulator p90 queue wait 315 min over 24 h); the 60 min IOS_VERIFY_QUEUE_TIMEOUT_S
+# bound still spent ~14k runner-min/day verifying nothing. With IOS_VERIFY_DETACH=1 a step goes `cmux-ci run
+# --report-check NAME --detach`: the client exits once the controller has it, and the controller posts check run
+# NAME (REPORT_CHECK_PREFIX) on the head when the step ends. That check_run completed event dispatches this verify
+# again (cmux-next-ios-verify-resume.yml, on main: check_run runs only the default branch's workflows), which finds
+# the finished step by its key and posts the record. A queued step with a report check survives the orphan sweep
+# (cmuxterm-hq build-fleet/cmd/controller/orphan_drop.go), so nothing waits on a runner meanwhile.
+REPORT_CHECK_PREFIX = "cmux ios verify step"
+REPORT_CHECK_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()/:+-]{0,99}$")  # ci-client.py, report_check.go
+DONE_STATES = {"done"}
+DEAD_STATES = {"cancelled", "canceled", "failed", "error", "lost", "superseded", "dropped", "expired"}
+RESUBMITS = 3  # a step cancelled under its key (a superseded or dropped queue place) is sent again at most this often
+
+
 STALE_TOOLING_EXIT = 4  # main(): --no-merge-base on a head older than a fix to the simulator tooling it would run
 # The simulator steps run at --ref HEAD (cmux-ci run takes one ref), so cmux-next-ios-sim.sh and the pair harness are
 # the head's copies even when this loop is the base's (cmux-next-ios-verify-auto.yml). cmux#62242 at 964d43e3 forked
@@ -308,7 +324,82 @@ def queue_timeout(environ=os.environ) -> int | None:
     return int(raw) if raw.isdigit() and int(raw) > 0 else None
 
 
-def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1") -> dict:
+def detach_on(environ=os.environ) -> bool:
+    """IOS_VERIFY_DETACH=1: steps without --sign-in go detached (DETACHED_EXIT); unset: the client waits as before."""
+    return (environ.get("IOS_VERIFY_DETACH") or "").strip() == "1"
+
+
+_DETACH_CLIENT: list[bool] = []
+
+
+def client_detaches() -> bool:
+    """Whether this cmux-ci takes `run --detach` (an older gateway client does not: it then waits as before)."""
+    if not _DETACH_CLIENT:
+        try:
+            p = subprocess.run(["cmux-ci", "run", "--help"], capture_output=True, text=True, timeout=60)
+            _DETACH_CLIENT.append(p.returncode == 0 and "--detach" in p.stdout and "--report-check" in p.stdout)
+        except (OSError, subprocess.SubprocessError):
+            _DETACH_CLIENT.append(False)
+    return _DETACH_CLIENT[0]
+
+
+def report_check_name(step: dict) -> str:
+    """The check run the controller posts for STEP: REPORT_CHECK_PREFIX and the step's name, in the allowed set."""
+    tail = re.sub(r"[^A-Za-z0-9 ._()/:+-]+", "-", step["name"]).strip(" -")
+    name = f"{REPORT_CHECK_PREFIX} {tail}"[:100].rstrip()
+    return name if REPORT_CHECK_NAME.fullmatch(name) else REPORT_CHECK_PREFIX
+
+
+def head_jobs(head: str) -> list[dict] | None:
+    """Every fleet job on HEAD, hot and archived (`cmux-ci status --ref`, one small read), or None when unread."""
+    try:
+        p = subprocess.run(["cmux-ci", "status", "--ref", head], capture_output=True, text=True, timeout=120)
+        jobs = json.loads(p.stdout) if p.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if isinstance(jobs, dict):
+        jobs = jobs.get("jobs")
+    return [j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else None
+
+
+def keyed_job(jobs: list[dict], key: str) -> dict | None:
+    """The newest job sent under step key KEY."""
+    mine = [j for j in jobs if j.get("step_key") == key]
+    return max(mine, key=lambda j: str(j.get("created_at") or "")) if mine else None
+
+
+def step_result(step: dict, job: dict, result: str, tail: str) -> dict:
+    return {"name": step["name"], "mode": step["mode"], "worker": job.get("worker") or step["worker"],
+            "args": step["args"], "step": job.get("id"), "result": result, "exit": job.get("exit_code"),
+            "seconds": 0, "tail": tail}
+
+
+def detached_step(step: dict, head: str, pr: int, strict: bool, attempt: str, jobs: list[dict]) -> dict:
+    """STEP without a runner waiting on it. Its job at this key that finished is its verdict; one still queued or
+    running stays detached (a resumed verify re-sends nothing); none, or only a cancelled one, is sent detached."""
+    for n in range(RESUBMITS + 1):
+        tries = attempt if n == 0 else f"{attempt}-resubmit{n}"
+        key = step_key(step, head, pr, strict, tries)
+        job = keyed_job(jobs, key)
+        state = str((job or {}).get("state") or "")
+        if job and state in DONE_STATES:
+            ok = job.get("exit_code") == 0
+            return step_result(step, job, "pass" if ok else "fail",
+                               f"read from finished step {job.get('id')} ({state}, exit {job.get('exit_code')})")
+        if job and state not in DEAD_STATES:
+            print(f"ios verify: {step['name']}: step {job.get('id')} is {state or 'open'} in the fleet; detached, its "
+                  f"check run carries the verdict", file=sys.stderr, flush=True)
+            return step_result(step, job, "detached", f"step {job.get('id')} still {state or 'open'}")
+        if not job:
+            return dispatch_step(step, head, pr, strict, tries, detach=True)
+    return step_result(step, job or {}, "fail", f"cancelled {RESUBMITS + 1} times under its key; not sent again")
+
+
+def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1", detach: bool = False) -> dict:
+    if not detach and detach_on() and not sign_in(step) and client_detaches():
+        jobs = head_jobs(head)
+        if jobs is not None:
+            return detached_step(step, head, pr, strict, attempt, jobs)
     cmd = ["cmux-ci", "run", "--class", "simulator", "--script", SIM_SCRIPT, "--ref", head,
            "--key", step_key(step, head, pr, strict, attempt),
            "--sim-features", "none", "--artifact", ARTIFACT, "--priority", "agent",
@@ -328,16 +419,37 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
               "~/.secrets/cmuxterm-dev.env (CMUX_UITEST_STACK_EMAIL/_PASSWORD)", file=sys.stderr, flush=True)
     for a in step["args"]:
         cmd += ["--arg", a]
-    wait = queue_timeout()
-    if wait:
+    wait = None if detach else queue_timeout()
+    if detach:
+        cmd += ["--report-check", report_check_name(step), "--detach"]
+    elif wait:
         cmd += ["--queue-timeout", str(wait)]
     t0 = time.monotonic()
     code, text = stream(cmd, step["name"])
+    receipt = detach_receipt(text) if detach and code == 0 else None
     m = BROKER_ID.search(text) or STEP_ID.search(text)
+    sid = (receipt or {}).get("id") or (m.group(1) if m else None)
     return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
-            "step": m.group(1) if m else None,
-            "result": "pass" if code == 0 else "queued" if wait and code == QUEUED_EXIT else "fail",
+            "step": sid,
+            # A controller without check runs makes a --detach client wait for the step instead: its exit is then
+            # the step's verdict, as without --detach.
+            "result": "detached" if receipt else "pass" if code == 0 else
+                      "queued" if wait and code == QUEUED_EXIT else "fail",
             "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+
+
+def detach_receipt(text: str) -> dict | None:
+    """The `{"id", "log_url", "report_check"}` line `cmux-ci run --detach` prints once the step is handed off."""
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{") and '"report_check"' in line:
+            try:
+                got = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(got, dict) and got.get("id") and isinstance(got.get("report_check"), dict):
+                return got
+    return None
 
 
 def finished_step(step: dict, head: str, ids: list[str]) -> dict | None:
@@ -807,6 +919,12 @@ def main(argv: list[str] | None = None) -> int:
             futs += [pool.submit(run_script, s) for s in selection["scripts"]]
             runs = [f.result() for f in futs]
         runs += delegated(selection)
+        detached = [r["name"] for r in runs if r.get("result") == "detached"]
+        if detached:
+            print(f"ios verify: {', '.join(detached)} detached in the fleet queue; each step's check run "
+                  f"\"{REPORT_CHECK_PREFIX} ...\" dispatches this verify again when it ends, which posts the record. "
+                  "No verdict yet, nothing posted: cmux/ios-fast stays pending", file=sys.stderr, flush=True)
+            return DETACHED_EXIT
         queued = [r["name"] for r in runs if r.get("result") == "queued"]
         if queued:
             print(f"ios verify: {', '.join(queued)} still queued for a simulator worker after {queue_timeout()} s; the "

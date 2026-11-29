@@ -233,6 +233,12 @@ jobs:
           # holding it to the 150 min job timeout: 39 runs, 4657 min in 12 h to 11-29 01:24Z; none that verified
           # anything took over 60 min. The step keeps its queue place, so a rerun at the head dedupes onto it.
           IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
+          # A step without --sign-in goes `cmux-ci run --report-check NAME --detach` and this job ends (exit 76, no
+          # record, the gate stays pending) instead of waiting on the simulator queue (p90 315 min, 11-29): 46 of 197
+          # runs in 23:10-03:10Z held this runner to the 150 min timeout. The step's check run, when it ends,
+          # dispatches this workflow again (cmux-next-ios-verify-resume.yml on main), which reads the finished
+          # step by its key and posts the record. A signed-in pair-e2e step cannot detach and keeps the bound above.
+          IOS_VERIFY_DETACH: "1"
         run: |
           set -uo pipefail
           # ios_verify.py calls `cmux-ci` by name: the checked client from the controller.
@@ -255,6 +261,7 @@ jobs:
             python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); print("### cmux ios verify #%s at %s: %s" % (r["pr"], r["head_sha"][:12], r["verdict"]))' \
               "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY"
           fi
+          [[ "$rc" == 76 ]] && { echo "::notice title=cmux ios verify (auto)::steps detached in the fleet queue; their check runs dispatch this verify again when they end, which posts the record (cmux/ios-fast stays pending)"; echo "steps detached in the fleet queue: the record posts when they end" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
           [[ "$rc" -le 1 ]] || { echo "::error title=cmux ios verify (auto)::ios_verify.py exited $rc"; exit "$rc"; }
           [[ "$rc" == 0 && ! -s "$RUNNER_TEMP/ios-verify-record.json" ]] && echo "not iOS-affecting at the plan: no record needed" >> "$GITHUB_STEP_SUMMARY"
