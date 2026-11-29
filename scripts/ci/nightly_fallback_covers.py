@@ -107,6 +107,22 @@ def daemon_capabilities(repo: Path, commit: str, refs) -> set[str]:
         return set(refs.rust_capabilities(root))
 
 
+def references_refuse(args: argparse.Namespace) -> bool:
+    """With --app-references: True (after saying why) when check-app-capability-references.py refuses the app."""
+    if args.app_references is None:
+        return False
+    try:
+        complaint = app_references_fail(args.app_references)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"nightly_fallback_covers: could not run check-app-capability-references.py: {error}", file=sys.stderr)
+        return False
+    if complaint is None:
+        return False
+    print(f"nightly_fallback_covers: the app at {args.app_commit[:12]} fails check-app-capability-references.py, "
+          f"so no cmux-tui tree passes the bundle's check: {complaint}", file=sys.stderr)
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app-commit", required=True)
@@ -114,17 +130,6 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--app-references", type=Path, default=None)
     args = parser.parse_args()
-    if args.app_references is not None:
-        try:
-            complaint = app_references_fail(args.app_references)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            complaint = None
-            print(f"nightly_fallback_covers: could not run check-app-capability-references.py: {error}", file=sys.stderr)
-        if complaint is not None:
-            print("missing=")
-            print(f"nightly_fallback_covers: the app at {args.app_commit[:12]} fails check-app-capability-references.py, "
-                  f"so no cmux-tui tree passes the bundle's check: {complaint}", file=sys.stderr)
-            return 3
     try:
         refs = checker()
         app = json.loads(git(args.repo, "show", f"{args.app_commit}:{CAPABILITIES}"))
@@ -136,13 +141,17 @@ def main() -> int:
         detail = error.stderr.decode(errors="replace").strip() if isinstance(error, subprocess.CalledProcessError) else error
         print(f"nightly_fallback_covers: could not read the sources: {detail}", file=sys.stderr)
         print("missing=")
-        return 2
+        return 3 if references_refuse(args) else 2
     missing = sorted((needed & at_app) - at_client)
     print("missing=" + ",".join(missing))
     if missing:
         print(f"nightly_fallback_covers: the client at {args.client_commit[:12]} does not define "
               f"{', '.join(missing)}, which the app at {args.app_commit[:12]} needs", file=sys.stderr)
         return 1
+    # The references check comes after the manifest so a tree that lacks a capability is named with it
+    # (exit 1, skip it); the app's own tree lacks none, so the bundle step's own-tree probe still gets 3.
+    if references_refuse(args):
+        return 3
     print(f"nightly_fallback_covers: the client at {args.client_commit[:12]} defines every one of the "
           f"{len(needed & at_app)} listed capabilities the app's daemon source defines", file=sys.stderr)
     return 0
