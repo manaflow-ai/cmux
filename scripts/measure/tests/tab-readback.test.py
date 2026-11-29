@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""tab-readback.py's accessibility read on stand-in CuaDriver answers.
+
+cmuxs-Mac-mini-3 and cmux9s (steps 893be863, c0f77ceb, 11-29) stopped "rig: cua-driver read no accessibility
+elements from the copy's windows" with the window on screen: CuaDriver answered tree_format markdown (a
+tree_markdown string, elements_complete False after its 1000 ms default walk) and no element list, so a read of
+structured elements found none. The checks: every get_window_state asks timeout_ms 8000 and the tree; tree_markdown
+rows are read with their [N] as element_index and their quoted and parenthesised text as label; a structured
+element is not read twice; a frameless Mango row is still found for the menu path.
+Run: python3 -I scripts/measure/tests/tab-readback.test.py
+"""
+import importlib.util
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("tab_readback", HERE.parent / "tab-readback.py")
+rb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rb)
+
+# The shape steps 893be863 and c0f77ceb got (keys as raw_if_empty recorded them).
+MARKDOWN = """- [0] AXWindow "cmux — Home" [actions=[raise]]
+    - AXList (Messages)
+      - AXStaticText "Chief" = "Welcome to cmux!" (Chief, Welcome to cmux!, 10:48 PM)
+    - AXGroup (Sidebar)
+      - [7] AXRadioButton (Mango, Leads) [id=cmux.sidebar.row help="Mango" actions=[press]]
+      - [8] AXButton "New Tab"
+"""
+STATE = {"app_name": "cmux tab readback", "element_count": 30, "elements_complete": False, "pid": 1,
+         "returned_element_count": 30, "snapshot_id": "s0000077f", "timeout_ms": 1000, "total_element_count": 30,
+         "tree_format": "markdown", "tree_markdown": MARKDOWN, "truncated": False, "window_id": 7,
+         "window_title": "cmux — Home"}
+
+
+class FakeCua:
+    def __init__(self, state):
+        self.state, self.calls = state, []
+
+    def __call__(self, tool, args, timeout=90):
+        self.calls.append((tool, args))
+        if tool == "list_windows":
+            return {"windows": [{"window_id": 7}]}
+        return self.state
+
+
+class ReadTest(unittest.TestCase):
+    def read(self, state, fn=None):
+        fake = FakeCua(state)
+        old, rb.lkr.cua = rb.lkr.cua, fake
+        try:
+            return (fn or rb.ax_elements)(1), fake.calls
+        finally:
+            rb.lkr.cua = old
+
+    def test_a_markdown_only_answer_is_read(self):
+        found, calls = self.read(STATE)
+        self.assertTrue(found)
+        args = [a for tool, a in calls if tool == "get_window_state"][0]
+        self.assertEqual(args["timeout_ms"], 8000)
+        self.assertTrue(args["include_accessibility_tree"])
+        mango = [e for e in found if "mango" in rb.labels(e)]
+        self.assertEqual(mango[0]["element_index"], 7)
+        self.assertEqual(mango[0]["_window"], 7)
+        text = next(e for e in found if e["role"] == "AXStaticText")
+        self.assertTrue(text["label"].startswith("Chief Welcome to cmux!"))
+
+    def test_structured_content_is_unwrapped_and_not_read_twice(self):
+        state = {"structuredContent": dict(STATE, elements=[
+            {"role": "AXRadioButton", "label": "Mango", "element_index": 7,
+             "frame": {"x": 10, "y": 20, "w": 200, "h": 28}}])}
+        found, _ = self.read(state)
+        self.assertEqual(len([e for e in found if e.get("element_index") == 7]), 1)
+        self.assertIsNotNone(rb.frame_of(next(e for e in found if e.get("element_index") == 7)))
+
+    def test_a_frameless_mango_row_is_found_for_the_menu_path(self):
+        row, _ = self.read(STATE, rb.mango_row)
+        self.assertEqual(row["role"], "AXRadioButton")
+        self.assertIsNone(rb.frame_of(row))
+
+    def test_a_row_with_nothing_to_click_by_is_not_clicked(self):
+        self.assertIn("error", rb.press(1, {"role": "AXStaticText", "_window": 7}))
+
+    def test_an_empty_answer_keeps_the_raw_replies(self):
+        found, _ = self.read({"tree_format": "markdown", "tree_markdown": ""})
+        self.assertEqual(found, [])
+        self.assertTrue(rb.AX_EMPTY_RAW)
+
+
+if __name__ == "__main__":
+    unittest.main()

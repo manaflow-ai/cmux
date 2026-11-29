@@ -17,30 +17,16 @@
 //! copy of a chat that left.
 
 use std::path::Path;
-use std::sync::Mutex;
-
-use serde::{Deserialize, Serialize};
 
 use super::state_file::{self, now_ms, read_trusted, save};
 use super::{is_plain_id, lock};
+use crate::agent_transfer_state::LandedChat;
 use crate::mux::Mux;
 
 /// The landed chats file in the session state directory.
 pub(super) const LANDED_FILE: &str = "agent-transfer-landed.json";
 /// Landed chats remembered (the oldest goes first).
 const MAX_LANDED: usize = 16;
-
-#[derive(Clone, Serialize, Deserialize)]
-struct LandedChat {
-    session: String,
-    landed_at_ms: u64,
-}
-
-/// The landed chats, read from the file on first use (`None` until then).
-#[derive(Default)]
-pub(super) struct Landed {
-    chats: Mutex<Option<Vec<LandedChat>>>,
-}
 
 fn fresh(chat: &LandedChat, now: u64) -> bool {
     state_file::fresh(chat.landed_at_ms, now)
