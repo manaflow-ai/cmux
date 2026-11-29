@@ -4,6 +4,7 @@
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
 //!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N]
+//!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
 //! ```
 
@@ -20,6 +21,7 @@ async fn main() -> Result<()> {
     let mut cfg = Config::default();
     let mut listen = "127.0.0.1:7070".to_owned();
     let mut token_file: Option<PathBuf> = None;
+    let mut forward_bind: std::net::IpAddr = std::net::Ipv4Addr::LOCALHOST.into();
     let mut credproxy_rules: Option<PathBuf> = None;
     let mut credproxy_port: u16 = 7071;
     let mut args = std::env::args().skip(1);
@@ -45,7 +47,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--credproxy-rules PATH] [--credproxy-port N]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--credproxy-rules PATH] [--credproxy-port N] [--forward-bind IP]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -69,6 +71,7 @@ async fn main() -> Result<()> {
             }
             // Past this much on disk, unheld snapshots go least recently used first.
             "--disk-budget-gib" => cfg.disk_budget_bytes = value.parse::<u64>()? << 30,
+            "--forward-bind" => forward_bind = value.parse()?,
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
@@ -103,6 +106,10 @@ async fn main() -> Result<()> {
         });
     }
     let own = cmux_vmd::ownhost::OwnHost::open(std::sync::Arc::clone(&host)).await?;
-    axum::serve(listener, cmux_vmd::server::router(host, own, token)).await?;
+    axum::serve(
+        listener,
+        cmux_vmd::server::router_with_forward_bind(host, own, token, forward_bind),
+    )
+    .await?;
     Ok(())
 }
