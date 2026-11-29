@@ -637,6 +637,11 @@ pub const CREATED_BY_DETAIL_CAPABILITY: &str = "created-by-detail-v1";
 /// `tab.create_browser` takes `after`: a tab of the target pane the new tab goes right after
 /// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
 pub const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-v1";
+
+/// `tab.create_terminal` takes `after`, as `tab.create_browser` does: a tab of the target pane
+/// the new terminal goes right after (mux/resource_topology/terminal_tab_attach.rs). The CLI
+/// and MCP send it only to a daemon that says so.
+pub const TAB_CREATE_TERMINAL_AFTER_CAPABILITY: &str = "tab-create-terminal-after-v1";
 /// `terminal.screen.read` takes `unwrap` (soft wraps joined into logical
 /// lines) and `lines` (the last N lines of scrollback and screen), and
 /// `terminal.copy` takes `unwrap`.
