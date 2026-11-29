@@ -233,6 +233,10 @@ jobs:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
       cancel-in-progress: true
     steps:
+      - name: Record the job's deadline
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
+        # test before it, so the job falls back to the fleet and detaches instead of being cancelled at 150 min.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 150 * 60 ))" >> "$GITHUB_ENV"'
       - name: Check the pull request
         id: resolve
         env:
@@ -330,7 +334,7 @@ jobs:
           # The token goes on this one fetch's command line, never into .git/config: the head's scripts run in a
           # worktree that shares it.
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          git -c "http.https://github.com/.extraheader=$auth" fetch -q --filter=blob:none origin "$SHA"
+          git -c "http.https://github.com/.extraheader=$auth" fetch --no-recurse-submodules -q --filter=blob:none origin "$SHA"
           # The fleet Macs keep this checkout across jobs but empty $RUNNER_TEMP, so an earlier job's worktree is
           # still registered with its folder gone, and `worktree add` refuses the path (exit 128; runs 46184455907,
           # 46184441265 on 11-28). prune drops only registrations whose folder is missing.
@@ -350,6 +354,12 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        # A Mac runner behind the egress front has HTTPS_PROXY in its env, and this action (Node 24) refuses to start
+        # without Node's proxy switch ("Set NODE_USE_ENV_PROXY=1 for this action step"): the token came back empty,
+        # the comment went out on a read-only pool token and GitHub refused it, 19 "proof was made but its post
+        # failed" reds in 24 h to 2026-11-29 21Z (job 141487489165). Without a proxy set the switch changes nothing.
+        env:
+          NODE_USE_ENV_PROXY: "1"
         with:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -443,9 +453,20 @@ jobs:
           # the head's copy, so ios_verify.py refused before running anything (#65866). That is the PR's state, not a
           # broken base: red here put this workflow on NOW as a base red (run 46237383819, PR #66797). Nothing is
           # posted, cmux/ios-fast stays pending, and the next request at a head with the base merged in verifies it.
+          # It used to end there with a warning in a run on feat-cmux-next nobody opens: #54206 sat 35 min pending at
+          # 514f6cb4 after run 46274049238 refused, its owner none the wiser. Now the refusal is an ::error and a
+          # comment on the pull request (one per head), which its owner and the land queue read.
           if [[ "$rc" == 4 ]]; then
-            echo "::warning title=cmux ios verify (auto)::#$PR at ${SHA:0:12} predates a feat-cmux-next fix to the simulator tooling; merge the base into the PR, nothing was verified or posted"
+            echo "::error title=cmux ios verify (auto)::#$PR at ${SHA:0:12} edits simulator step tooling feat-cmux-next also changed; merge the base into the PR, nothing was verified or posted"
             echo "### cmux ios verify #$PR at ${SHA:0:12}: base-merge first (stale simulator tooling); nothing verified, cmux/ios-fast stays pending" >> "$GITHUB_STEP_SUMMARY"
+            mark="<!-- cmux-ios-verify-base-merge-first $SHA -->"
+            ctoken="${CMUX_IOS_VERIFY_POST_TOKEN:-$GH_TOKEN}"
+            if ! GH_TOKEN="$ctoken" gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[].body' 2>/dev/null | grep -qF -- "$mark"; then
+              body="$mark
+          **cmux ios verify: base-merge first** at \`${SHA:0:12}\`: this PR edits the simulator steps' harness (\`scripts/ci/cmux-next-ios-sim.sh\` or \`cmux_next_pair_e2e.py\`) and feat-cmux-next changed it too after this head forked; the steps run the head's copy, which the merge will not have. Nothing ran; \`cmux/ios-fast\` stays pending. Merge feat-cmux-next into this branch: the new head gets its own verify. ([run]($GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID))"
+              GH_TOKEN="$ctoken" gh api "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null 2>&1 \
+                || echo "::warning title=cmux ios verify (auto)::could not comment the base-merge-first refusal on #$PR"
+            fi
             exit 0
           fi
           [[ "$rc" == 76 ]] && { echo "::notice title=cmux ios verify (auto)::steps detached in the fleet queue; their check runs dispatch this verify again when they end, which posts the record (cmux/ios-fast stays pending)"; echo "steps detached in the fleet queue: the record posts when they end" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
@@ -533,3 +554,36 @@ jobs:
             fi
           done <<< "$runs"
           echo "reran $n refused request(s)" >> "$GITHUB_STEP_SUMMARY"
+          # A dispatched verify that went red before it verified anything (a runner refusing at "Set up runner": run
+          # 46272706316 on #54206 at 514f6cb4, 11-29 14:25Z, cmux18-glaeda-15 short of disk) was rerun by nothing, so
+          # cmux/ios-fast sat pending with both simulator steps passed. The verify ends green on every PR outcome
+          # (a posted record, a park, a detach, a base-merge-first), so a red one is infrastructure: rerun the newest
+          # red verify of each pull request head, three attempts at most. A rerun at a moved head skips itself.
+          vruns="$(gh api -X GET "repos/$REPO/actions/workflows/cmux-next-ios-verify-auto.yml/runs" \
+            -f event=workflow_dispatch -f created=">=$since" -f per_page=100 \
+            --jq '.workflow_runs[] | [.id, .display_title, (.conclusion // "-"), .run_attempt] | @tsv')" || vruns=""
+          declare -A vseen=()
+          v=0
+          while IFS=$'\t' read -r id title conclusion attempt; do
+            [[ -n "$id" && "$title" == "cmux ios verify #"* && -z "${vseen[$title]:-}" ]] || continue
+            vseen[$title]=1
+            # A run reads `cancelled` when only its catch-up job lost the shared concurrency group to the next
+            # dispatch (run 46277597250: verify job 141392269765 failure, catch-up cancelled), so the verify job's own
+            # conclusion decides, not the run's.
+            [[ "$conclusion" =~ ^(failure|cancelled)$ && "$attempt" -lt 3 && "$id" != "$GITHUB_RUN_ID" ]] || continue
+            (( n + v < CATCH_UP_MAX )) || break
+            # Guarded and pipe-free: under the runner's `bash -e` with pipefail, a failed jobs read inside a bare
+            # `job="$(gh api ... 2>/dev/null | head -n 1)"` ended the step with exit 1 and no output (run 46298059257,
+            # job 141456450312), turning the base red. One unreadable run is skipped, not fatal.
+            if ! job="$(gh api "repos/$REPO/actions/runs/$id/jobs" \
+                 --jq 'first(.jobs[] | select(.name == "cmux ios verify" and .conclusion == "failure") | .id) // empty' 2>/dev/null)"; then
+              echo "::warning title=cmux ios verify (auto)::could not read the jobs of run $id; skipped it"
+              continue
+            fi
+            [[ "$job" =~ ^[0-9]+$ ]] || continue
+            if gh run rerun "$id" --job "$job" --repo "$REPO"; then
+              v=$((v + 1))
+              echo "- reran verify job $job of $id ($title, attempt $attempt)" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done <<< "$vruns"
+          echo "reran $v red verify run(s)" >> "$GITHUB_STEP_SUMMARY"

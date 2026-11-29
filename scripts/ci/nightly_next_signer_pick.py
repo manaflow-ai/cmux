@@ -71,9 +71,13 @@ import deadline_http  # noqa: E402
 import pr_runner_pool as pool  # noqa: E402
 from signing_runner import SIGNER_LABEL, member  # noqa: E402
 
-# The signer Macs, each its own slot (concurrency group nightly-next-one-push-<host>). Any other host never names a
-# group, so the group names stay a fixed set.
+# The signer Macs are every host whose glaeda runner carries SIGNER_LABEL in the runner census (signer_hosts), each
+# its own slot (concurrency group nightly-next-one-push-<host>). HOSTS is only the preference order among them: a
+# third Mac glaeda gives the signer label is picked with no cmux change (Leo, 2026-11-29: "and why is there a
+# cmux15-glaeda called as such anyways"; one named Mac signed or hedged every nightly). A host name is checked
+# against HOST_NAME before it names a group.
 HOSTS = ("cmux15", "ultra1")
+HOST_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 FALLBACK_HOST = "cmux15"
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
@@ -130,7 +134,14 @@ GUEST_POOL_LABEL = "glaeda-trusted-next-compile-guest"
 def guest_pin_for(host: str, pin: str) -> str:
     """The compile-only guest runner on the Mac the signer pick took, or "" when the pick is the label-alone fallback
     (no known Mac: a guest could compile on a different Mac than the one that signs). hq compile-guest-runner.sh installs it."""
-    if host not in HOSTS or pin == FALLBACK_PIN:
+    if not HOST_NAME.fullmatch(host or "") or pin == FALLBACK_PIN:
+        return ""
+    try:  # the guest goes to the Mac the pin names, never a host the pin does not
+        labels = [str(label) for label in json.loads(pin)]
+    except (ValueError, TypeError):
+        return ""
+    if not any(label.startswith(pool.RUNNER_LABEL_PREFIX) and member(label[len(pool.RUNNER_LABEL_PREFIX):]) == host
+               for label in labels):
         return ""
     return json.dumps([GUEST_POOL_LABEL, f"glaeda-host-{host}-compile-guest"], separators=(",", ":"))
 
@@ -140,14 +151,21 @@ def labels_of(runner: Mapping[str, Any]) -> set[str]:
 
 
 def signers(runners: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
-    """HOSTS -> their runners carrying the signer label and their own runner label."""
+    """Every signer host -> its runners carrying the signer label and their own runner label: HOSTS first (in that
+    order, even with no runner listed), then any other census host with a signer runner, by name."""
     out: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS}
+    extra: dict[str, list[Mapping[str, Any]]] = {}
     for runner in runners:
         name = str(runner.get("name") or "")
         host = member(name)
-        if host in out and SIGNER_LABEL in labels_of(runner) and pool.runner_label(name) in labels_of(runner):
-            out[host].append(runner)
-    return out
+        if HOST_NAME.fullmatch(host) and SIGNER_LABEL in labels_of(runner) \
+                and pool.runner_label(name) in labels_of(runner):
+            (out if host in out else extra).setdefault(host, []).append(runner)
+    return {**out, **dict(sorted(extra.items()))}
+
+
+def signer_hosts(runners: Sequence[Mapping[str, Any]]) -> list[str]:
+    return list(signers(runners))
 
 
 def holder_host(job: Mapping[str, Any], names: Sequence[str]) -> str:
@@ -179,7 +197,7 @@ def failed_last(jobs: Sequence[Mapping[str, Any]], names: Sequence[str]) -> set[
         if job.get("name") != ONE_JOB or job.get("status") != "completed" or not job.get("runner_name"):
             continue
         host = holder_host(job, names)
-        if host in HOSTS and host not in seen and job.get("conclusion") in ("success", "failure"):
+        if host and host not in seen and job.get("conclusion") in ("success", "failure"):
             seen[host] = str(job.get("conclusion"))
     return {host for host, conclusion in seen.items() if conclusion == "failure"}
 
@@ -213,10 +231,10 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
     if claimed:
         host, pin, why = pick(runners, [*holders, *claimed], sick)
         return host, pin, f"{why}; after {len(claimed)} earlier pick(s) whose build job is not listed yet"
-    order = sorted(HOSTS, key=lambda host: host in sick)
     by_host = signers(runners)
+    order = sorted(by_host, key=lambda host: host in sick)
     names = [str(r.get("name") or "") for r in runners]
-    claims: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS}
+    claims: dict[str, list[Mapping[str, Any]]] = {host: [] for host in by_host}
     for job in holders:
         if job.get("name") != ONE_JOB or job.get("status") not in (*WAITING, "in_progress"):
             continue
@@ -260,12 +278,17 @@ def hedge(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, A
           primary: str) -> tuple[str, str, str]:
     """(host, pin, why) for the hedge compile on the signer Mac that is not primary, or ("", "", why) when that Mac
     is not wholly free (a busy runner of the host, a nightly-next-one holding or waiting for it, or none online)."""
-    others = [host for host in HOSTS if host != primary]
-    if primary not in HOSTS or not others:
-        return "", "", f"no hedge: the primary pick {primary!r} is not one signer host"
-    host = others[0]
+    by_host = signers(runners)
+    others = [host for host in by_host if host != primary and by_host[host]]
+    if primary not in by_host or not others:
+        return "", "", f"no hedge: the primary pick {primary!r} is not one signer host, or no other signer has a runner"
     names = [str(r.get("name") or "") for r in runners]
-    found = signers(runners)[host]
+    free = [host for host in others if not any(r.get("busy") for r in by_host[host])
+            and not any(job.get("name") == ONE_JOB and job.get("status") in (*WAITING, "in_progress")
+                        and holder_host(job, names) == host for job in holders)
+            and any(r.get("status") == "online" for r in by_host[host])]
+    host = (free or others)[0]
+    found = by_host[host]
     if any(r.get("busy") for r in found):
         return "", "", f"no hedge: {host} is busy (a tail job or a build holds it)"
     if any(job.get("name") == ONE_JOB and job.get("status") in (*WAITING, "in_progress") and holder_host(job, names) == host
@@ -357,10 +380,10 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
 
 def main(env: Mapping[str, str] = os.environ) -> int:
     (host, pin, why), (hedge_host, hedge_pin, hedge_why) = evaluate_all(env)
-    if host not in HOSTS or not pin.startswith(f'["{SIGNER_LABEL}"'):
+    if not HOST_NAME.fullmatch(host or "") or not pin.startswith(f'["{SIGNER_LABEL}"'):
         host, pin, why = FALLBACK_HOST, FALLBACK_PIN, f"refused an unexpected pick ({host!r}, {pin!r})"
         hedge_host, hedge_pin, hedge_why = "", "", "no hedge: the pick was refused"
-    if hedge_pin and (hedge_host not in HOSTS or hedge_host == host or not hedge_pin.startswith(f'["{SIGNER_LABEL}",')):
+    if hedge_pin and (not HOST_NAME.fullmatch(hedge_host or "") or hedge_host == host or not hedge_pin.startswith(f'["{SIGNER_LABEL}",')):
         hedge_host, hedge_pin, hedge_why = "", "", f"no hedge: refused an unexpected hedge ({hedge_host!r}, {hedge_pin!r})"
     guest_pin = guest_pin_for(host, pin)
     print(f"nightly-next signer: host={host} pin={pin} ({why}); hedge: {hedge_host or 'none'} ({hedge_why})")
