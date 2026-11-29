@@ -1367,6 +1367,12 @@ async fn god_and_small_homes_in_one_harness() {
         let result = run(shape, dhat).await;
         println!("GOD-BASELINE {result}");
         println!("GOD-FLOOD {}", flood_line(&result));
+        // Every run, not only a breach: where restart -> chat attach went, one line to compare.
+        println!(
+            "GOD-RESTART {}",
+            json!({"shape": result["shape"], "ms": result["restartChatAttachMs"],
+                   "split": result["restartSplit"]})
+        );
         let restart_ms = result["restartChatAttachMs"].as_u64().unwrap_or(u64::MAX);
         assert!(
             restart_ms <= 2_000,
