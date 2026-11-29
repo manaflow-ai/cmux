@@ -1,50 +1,89 @@
-//! The app's refusal of a step before the chat existed, as this command answers it: signed out, no Cloud connection
-//! serving the harness (`cloud.no_connection`, with its sign-in path), or the app's own code and words.
+//! The refusals of a `cloud exec` that ran nothing on the machine: a machine that does not run (resumed by
+//! [`super::exec`]) and a machine id the app does not know, which is checked against the app's loaded machine list
+//! before it is believed.
 
-use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
-use super::{Outcome, at, failed, signed_out};
+use super::support::{at, words};
+use super::{Deadline, RESUME_PAUSE, Runner, loaded_list, step_result};
+use cmux_json::JsonSet as _;
 
-/// A failure of a step before the chat existed.
-pub(super) fn app_failure(error: Value) -> Outcome {
-    let message = at(&error, "message").as_str().unwrap_or("the cmux app refused").to_owned();
-    if signed_out(&error) {
-        return failed(
-            "cloud.signed_out",
-            format!("{message} (run `cmux login`, then this command again)"),
-            json!({"sign_in": "cmux login", "app": error}),
-            1,
-        );
-    }
-    // No Cloud connection serves the harness: a stable code, the harness named, why, and the command that opens
-    // the connect-a-login setup (Leo, 2026-11-29: "a clear error and a sign-in path, not a 1 s silent failure").
-    if let Some(found) = (at(&error, "code").as_str() == Some("unavailable"))
-        .then(|| cmux_cloud_start_core::recover::no_connection(&message))
-        .flatten()
-    {
-        let gateway = found
-            .gateway_code
-            .as_ref()
-            .map(|code| json!({"team": found.gateway_team, "code": code}));
-        return failed(
-            cmux_cloud_start_core::recover::NO_CONNECTION_CODE,
-            found.message(),
-            json!({"harness": found.harness, "agent": found.agent, "connect": found.connect_command(),
-                   "connect_url": found.connect_url, "gateway": gateway, "local_login": found.local_login,
-                   "retry": found.again, "app": error}),
-            1,
-        );
-    }
-    // An agent chat's start asks nobody (`cloud.agentsStartWithoutAsking`, on by default), so a
-    // refusal here is the app's own; when the person turned asking back on, the app's refusal (Not
-    // now, or no answer) already names the command to run again.
-    // A refusal that names when it passes (`agent.limit_reached`'s `until_at`, cmux-cloud-start-core
-    // `agent_check`) says it at the top of `details`, beside its code, so a caller reads no words.
-    let mut details = json!({"app": error});
-    if let Some(until) = error.pointer("/data/until_at").filter(|until| until.is_string()) {
-        details.set("until_at", until.clone());
-    }
-    let code = at(&error, "code").as_str().unwrap_or("cloud.start_failed").to_owned();
-    failed(&code, message, details, 1)
+/// Whether a `cloud exec` was refused because the app knows no machine with that id: the app's words ("No Cloud
+/// machine has the id vm_…") or the Cloud API's `cloud.machine.not_found`. Nothing ran on the machine.
+pub(in crate::cli) fn machine_unknown(error: &Value) -> bool {
+    let code = at(error, "code").as_str().unwrap_or_default();
+    let message = at(error, "message").as_str().unwrap_or_default();
+    code == "cloud.machine.not_found" || message.contains(UNKNOWN_MACHINE_TEXT)
 }
+
+/// The app's words for a machine id its list does not hold (cloudExec, cloudKillMachine).
+const UNKNOWN_MACHINE_TEXT: &str = "No Cloud machine has the id";
+
+/// How many times an exec refused for an unknown machine is asked again while a loaded list still has the machine.
+const UNKNOWN_AGAIN_TRIES: u32 = 3;
+
+/// An exec the app refused for an unknown `machine`, checked against the app's machine list before it is believed.
+/// An app that just launched answers from a list it has not loaded yet, and says the same words for a machine that
+/// runs: a controller Mac's NIGHTLY relaunched 2026-11-29 06:09:31Z, a lane's `cloud chat send` at 06:09:38Z answered
+/// `chat.unreachable` "No Cloud machine has the id vm_86086963864c595d3a68", and that machine was listed running at
+/// 06:26Z; its coordinator took the lane for lost and started a second machine for it. So the list is waited on
+/// (`loaded_list`, the start's own wait for a list not loaded) and the exec asked again while the machine is listed
+/// (nothing ran on it: the refusal came before any command); a loaded list without the machine makes the answer
+/// `cloud.machine.gone`, which a caller may believe. A list that never loads keeps the app's refusal, saying so.
+pub(super) fn unknown_machine_again(
+    runner: &mut dyn Runner,
+    machine: &str,
+    args: &[String],
+    first: Value,
+) -> Result<Value, Value> {
+    let list = words(&["cloud", "list-machines", "--json"]);
+    let deadline = Deadline(runner.until());
+    let mut error = first;
+    for _ in 0..UNKNOWN_AGAIN_TRIES {
+        let Ok(listed) = step_result(&runner.cmux(&list)) else { return Err(error) };
+        let listed = loaded_list(runner, listed, deadline);
+        if at(&listed, "loaded").as_bool() == Some(false) {
+            let message = at(&error, "message").as_str().unwrap_or_default();
+            error.set(
+                "message",
+                json!(format!(
+                    "{message} (the app had not loaded its Cloud machines, so the machine may run)"
+                )),
+            );
+            error.set("list_unread", json!(true));
+            return Err(error);
+        }
+        let rows = listed.get("machines").and_then(Value::as_array).into_iter().flatten();
+        if !rows.into_iter().any(|row| at(row, "machine_id").as_str() == Some(machine)) {
+            return Err(json!({
+                "code": "cloud.machine.gone",
+                "message": format!("no Cloud machine {machine}: the app's loaded machine list does not have it"),
+                "machine_id": machine,
+                "confirmed_by": "list",
+                "app": error,
+            }));
+        }
+        if runner.until().is_some_and(|until| runner.now() + RESUME_PAUSE >= until) {
+            return Err(error);
+        }
+        runner.pause(RESUME_PAUSE);
+        match step_result(&runner.cmux(args)) {
+            Err(again) if machine_unknown(&again) => error = again,
+            other => return other,
+        }
+    }
+    Err(error)
+}
+
+/// Whether a `cloud exec` was refused because its machine is paused or stopped: the Cloud API's codes, or the app's
+/// text for them (the app reports a Cloud API error as `daemon_error` with the person's words, `CloudStrings`).
+pub(in crate::cli) fn machine_not_running(error: &Value) -> bool {
+    let code = at(error, "code").as_str().unwrap_or_default();
+    let message = at(error, "message").as_str().unwrap_or_default().to_lowercase();
+    matches!(code, "vm_not_running" | "cloud.machine.not_running" | "cloud.machine.paused")
+        || NOT_RUNNING_TEXT.iter().any(|text| message.contains(text))
+}
+
+/// The words of a refusal for a machine that does not run, from the Cloud API and the app.
+const NOT_RUNNING_TEXT: [&str; 4] =
+    ["machine is not running", "machine is paused", "machine is stopped", "start it first"];

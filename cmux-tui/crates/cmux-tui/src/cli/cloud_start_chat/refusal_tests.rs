@@ -1,78 +1,58 @@
-//! refusal.rs: a start no Cloud connection serves answers `cloud.no_connection` at once, names the harness and why,
-//! and carries the command that opens the connect-a-login setup.
+//! refusal.rs: an app refusal for an unknown machine is checked against the loaded list before it is believed.
 
-use std::time::Duration;
+use serde_json::{Value, json};
 
-use serde_json::json;
-
+use super::super::refusal::machine_unknown;
 use super::*;
 
-/// Leo, 2026-11-29: "a user with no model login should get a clear error and a sign-in path, not a 1 s silent
-/// failure." cmux34, signed in to an account whose team gateway serves nothing: `cmux chat --on vm:new --harness
-/// claude|codex --wait --json` was refused at once with the app's generic `unavailable`. The answer is now the stable
-/// `cloud.no_connection`, names the harness and why, and carries the command that opens the connect-a-login setup.
+/// An exec the app refuses for an unknown machine right after it launched is checked against its machine list before
+/// it is believed (2026-11-29: a controller Mac's NIGHTLY relaunched 06:09:31Z, a lane's send at 06:09:38Z answered
+/// "No Cloud machine has the id vm_8608…", and that machine was listed running at 06:26Z). A list not loaded yet is
+/// waited on and the exec asked again once the list has the machine; a loaded list without it is
+/// `cloud.machine.gone`; a list that never loads keeps the refusal, marked unread.
 #[test]
-fn a_start_no_connection_serves_names_the_harness_and_the_sign_in_path() {
-    for (agent, harness, login, local) in [
-        ("claude", "Claude Code", "a Claude setup token or an API key", false),
-        ("codex", "Codex", "a ChatGPT login or an API key", true),
-    ] {
-        let lead = if local {
-            "Your Codex login on this Mac works only on this Mac; Cloud needs a ChatGPT connection (or an API key). "
-        } else {
-            ""
-        };
-        let setup = format!(
-            "{lead}No Cloud connection serves {agent} yet. Add one in Settings > Cloud (ChatGPT, Claude or an API key), \
-             then run `cmux cloud start-session --name dev --agent {agent}` again. \
-             `cmux link open --url cmux-nightly://settings/cloud/{agent}` opens it there. \
-             Inference gateway of team team_760c83ddd31c6360c927: not_serving."
-        );
-        let refused = Ran {
-            code: 1,
-            stderr: json!({"code": "unavailable", "message": setup}).to_string(),
-            ..Ran::default()
-        };
-        let mut fake = Fake::new(vec![signed_in(), refused]);
-        let asked = request(&["--prompt", "x", "--name", "dev", "--agent", agent]);
-        let Outcome::Failed { error, exit } = run(&mut fake, &asked) else {
-            panic!("{:?}", fake.ran)
-        };
-        assert_eq!((error["code"].as_str(), exit), (Some("cloud.no_connection"), 1), "{error}");
-        let details = &error["details"];
-        let connect = format!("cmux link open --url cmux-nightly://settings/cloud/{agent}");
-        assert_eq!(details["harness"], harness, "{error}");
-        assert_eq!(details["agent"], agent, "{error}");
-        assert_eq!(details["connect"], connect, "{error}");
-        assert_eq!(
-            details["connect_url"],
-            format!("cmux-nightly://settings/cloud/{agent}"),
-            "{error}"
-        );
-        assert_eq!(
-            details["gateway"],
-            json!({"team": "team_760c83ddd31c6360c927", "code": "not_serving"}),
-            "{error}"
-        );
-        assert_eq!(details["local_login"], local, "{error}");
-        assert_eq!(details["app"]["message"], setup, "{error}");
-        let message = error["message"].as_str().unwrap();
-        assert!(message.starts_with(&format!("Cloud can't start {harness}: ")), "{message}");
-        assert!(message.contains("no machine was started"), "{message}");
-        assert!(message.contains(&format!("Connect {login}: `{connect}`")), "{message}");
-        assert!(
-            message.contains(
-                "Team team_760c83ddd31c6360c927's inference gateway serves none (not_serving)"
-            ),
-            "{message}"
-        );
-        assert_eq!(
-            message.contains("login on this Mac works only on this Mac"),
-            local,
-            "{message}"
-        );
-        // At once and nothing made: no wait, no fresh machine, no second start.
-        assert_eq!(fake.paused, Duration::ZERO);
-        assert_eq!(fake.ran.len(), 2, "{:?}", fake.ran);
+fn an_exec_refused_for_an_unknown_machine_is_checked_against_the_loaded_list() {
+    let unknown = || Ran {
+        code: 1,
+        stdout: String::new(),
+        stderr: json!({"code": "unavailable", "data": {"action": "cloudExec"},
+                       "message": "cloudExec unavailable: No Cloud machine has the id vm-1."})
+        .to_string(),
+    };
+    let unloaded = || ok(json!({"loaded": false, "account": {"signed_in": true}, "machines": []}));
+    let with = |ids: &[&str]| {
+        let rows: Vec<Value> =
+            ids.iter().map(|id| json!({"machine_id": id, "title": id})).collect();
+        ok(json!({"loaded": true, "account": {"signed_in": true}, "machines": rows}))
+    };
+
+    // Just launched: the list loads, has the machine, and the exec asked again runs.
+    let mut fake = Fake::new(vec![unknown(), unloaded(), with(&["vm-1"]), exec_out("hi\n")]);
+    assert_eq!(exec(&mut fake, "vm-1", "echo hi"), Ok("hi\n".to_owned()), "{:?}", fake.ran);
+    assert_eq!(fake.ran.iter().filter(|r| r[1] == "exec").count(), 2, "{:?}", fake.ran);
+
+    // Really gone: a loaded list without it says so, typed; nothing is asked again.
+    let mut fake = Fake::new(vec![unknown(), with(&["vm-2"])]);
+    let gone = exec(&mut fake, "vm-1", "echo hi").unwrap_err();
+    assert_eq!(gone["code"], "cloud.machine.gone", "{gone}");
+    assert_eq!(gone["confirmed_by"], "list");
+    assert_eq!(fake.ran.len(), 2);
+
+    // A list that never loads: the app's refusal, marked unread, never `gone`.
+    let mut answers = vec![unknown()];
+    answers.extend(std::iter::repeat_with(unloaded).take(40));
+    let mut fake = Fake::new(answers);
+    let unread = exec(&mut fake, "vm-1", "echo hi").unwrap_err();
+    assert_eq!(unread["list_unread"], true, "{unread}");
+    assert_ne!(unread["code"], "cloud.machine.gone");
+
+    // Still refused while the list keeps the machine: asked at most UNKNOWN_AGAIN_TRIES more times, then the refusal.
+    let mut answers = vec![unknown()];
+    for _ in 0..3 {
+        answers.push(with(&["vm-1"]));
+        answers.push(unknown());
     }
+    let mut fake = Fake::new(answers);
+    assert!(machine_unknown(&exec(&mut fake, "vm-1", "echo hi").unwrap_err()));
+    assert_eq!(fake.ran.iter().filter(|r| r[1] == "exec").count(), 4, "{:?}", fake.ran);
 }
