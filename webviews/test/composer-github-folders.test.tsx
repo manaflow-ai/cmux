@@ -1949,7 +1949,7 @@ test("reopen waits while GitHub's page is still open, even with GitHub ready (cm
   expect(reopenAfterConnect(from, { status: cancelled })).toBe("drop");
 });
 
-test("the native palette a Connect to GitHub closed opens again and goes to its GitHub page (cmux#55104)", async () => {
+test("the native palette stays on its GitHub page through Connect and fills in the repositories (cmux#55104)", async () => {
   const uninstall = installPageKey(doc());
   const gh = host({ "github.status": status("not_connected"), "github.connect": { opened: true } });
   const native = mockProjectPalette();
@@ -1962,17 +1962,13 @@ test("the native palette a Connect to GitHub closed opens again and goes to its 
     await native.event({ type: "pick", page: "github", id: "\0connection" });
     await settle();
     expect(gh.calls.at(-1)?.[0]).toBe("github.connect");
-    // GitHub's sheet took the keys: the host closed the palette.
-    await native.event({ type: "closed" });
-    await settle();
-    const shows = () => native.calls.filter(({ method }) => method === "projectPalette.show");
-    expect(shows()).toHaveLength(1);
+    // GitHub's sheet took the keys: the host steps the palette aside (ProjectPaletteBridge.opensGitHub), so the page
+    // hears no close, and the repositories reach the same session as an update of its GitHub page.
     await sheetSteps(gh);
-    // It shows again on its root page (the only page the host shows first), then pushes the GitHub page.
-    expect(shows()).toHaveLength(2);
-    expect(shows()[1]?.model?.page).toBe("add");
-    const pushed = native.calls.at(-1);
-    expect(pushed).toMatchObject({ method: "projectPalette.update", push: true, model: { page: "github" } });
+    const shows = native.calls.filter(({ method }) => method === "projectPalette.show");
+    expect(shows).toHaveLength(1);
+    expect(native.calls.some(({ method }) => method === "projectPalette.close")).toBe(false);
+    expect(native.calls.at(-1)).toMatchObject({ method: "projectPalette.update", model: { page: "github" } });
     expect(native.model()?.rows.map(({ id }) => id)).toEqual(expect.arrayContaining(["acme/api", "acme/web"]));
   } finally {
     await act(async () => root.unmount());

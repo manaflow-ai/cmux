@@ -34,7 +34,8 @@ final class ProjectPaletteBridge {
             rootLevel = palette.model.nav.top?.id
             return true
         case .update(let model, let push):
-            guard session == request.id, palette.isVisible, let page = pages.last else { return false }
+            // Stepped aside for GitHub's page (``opensGitHub``), the page still updates: it comes back with these rows.
+            guard session == request.id, palette.isVisible || palette.isSteppedAside, let page = pages.last else { return false }
             if !push, model.page == page.model.page {
                 let changed = page.model != model
                 page.model = model
@@ -54,7 +55,6 @@ final class ProjectPaletteBridge {
         case .close:
             guard session == request.id else { return false }
             palette.hide()
-            view.projectPaletteDismissedByPage()
             return true
         }
     }
@@ -112,7 +112,9 @@ final class ProjectPaletteBridge {
                           let event = row.activation(in: model.page, query: model.query) else { return }
                     let input = page.activationEvent
                     page.activationEvent = nil
-                    view?.projectPalettePicked(row.id, on: model.page)
+                    // GitHub's page opens in the app's sign-in panel and takes the keys: the palette steps aside for it
+                    // and comes back on this page when the panel closes, with the repositories (cmux#55104).
+                    if model.page == .github, Self.opensGitHub.contains(row.id) { controller()?.stepAsideOnNextResign() }
                     view?.sendProjectPaletteEvent(event, session: session, input: input)
                 })
             )
@@ -123,6 +125,10 @@ final class ProjectPaletteBridge {
         continuation.finish()
     }
 
+    /// The GitHub page's rows that open github.com (webviews `SourcePicker.tsx` `githubRows`): Connect to GitHub,
+    /// Choose more repositories, Add organization.
+    static let opensGitHub: Set<String> = ["\0connection", "\0more", "\0addAccount"]
+
     private func activationEvent() -> NSEvent? {
         guard let event = NSApp.currentEvent, let panel = controller()?.visiblePanel, event.window === panel,
               event.type == .keyDown || event.type == .leftMouseDown || event.type == .leftMouseUp else { return nil }
@@ -132,7 +138,6 @@ final class ProjectPaletteBridge {
     private func left(_ page: Page, session: String) {
         guard self.session == session, let palette = controller() else { return }
         if page === pages.first {
-            view?.projectPaletteClosed(on: pages.last?.model.page)
             self.session = nil
             rootLevel = nil
             for page in pages { page.waiting?.answer.finish() }
