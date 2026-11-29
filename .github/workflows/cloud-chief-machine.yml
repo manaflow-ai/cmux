@@ -95,6 +95,7 @@ jobs:
           set -euo pipefail
           rustup target add x86_64-unknown-linux-musl
           start=$(date +%s)
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --release --locked --target x86_64-unknown-linux-musl --bin optchat-chief
           echo "build_seconds=$(( $(date +%s) - start ))"
           bin="${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/release/optchat-chief"

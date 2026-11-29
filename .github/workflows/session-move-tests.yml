@@ -96,5 +96,6 @@ jobs:
         run: |
           set -o pipefail
           echo "Commit: $SHA" >> "$GITHUB_STEP_SUMMARY"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p acpmux --test transfer_cli --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/transfer_cli.log"
           grep -E '^test result:' "$RUNNER_TEMP/transfer_cli.log" >> "$GITHUB_STEP_SUMMARY" || true

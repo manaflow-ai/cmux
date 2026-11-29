@@ -20,10 +20,14 @@ A part that is only a repository variable other than LINUX_RUNNER (WINDOWS_RUNNE
 own OS and does not. A step that provably compiles nothing heavy carries `# cargo-mem-allow: <why>` in its run text.
 A shell-run script that runs cargo itself is out of scope here (it reads its own cap, as cargo-groups.sh does).
 
+A job that sources the script (itself or through a local action) and sparse-checks-out the tree that path points
+into must check out the script and the two it runs (SPARSE_NEEDS): otherwise `source` fails the step.
+
     python3 tests/test_ci_cargo_mem_env_sourced.py
 """
 from __future__ import annotations
 
+import fnmatch
 import re
 import sys
 import tempfile
@@ -51,6 +55,11 @@ SOURCED = re.compile(r"(?m)^[^#\n]*?(?:(?<![\w.-])source|(?:^|[;&|(]\s*|^\s*)\.)
 ALLOW = re.compile(r"#[ \t]*cargo-mem-allow:[ \t]*(\S.*)")
 CARGO_LINE = re.compile(r"(?<![\w./-])(?:\S*/)?cargo(?:\s+\+\S+)?(?:\s+(?:-\S+|--config\s+\S+))*\s+(\w[\w-]*)")
 POOL = re.compile(r"fromJSON\(vars\.RUNNER_POOLS\)\.([a-z0-9_]+)")
+# cargo-mem-env.sh runs these two, so a sparse checkout needs all three.
+SPARSE_NEEDS = ("scripts/ci/cargo-mem-env.sh", "scripts/ci/cargo-mem-jobs.sh", "scripts/ci/cargo-giant-lock.sh")
+SOURCED_PATH = re.compile(
+    r"""(?m)^[^#\n]*?(?:source|\.)\s+["']?(?:\$GITHUB_WORKSPACE|\$\{GITHUB_WORKSPACE\}|\$\{\{\s*github\.workspace\s*\}\})/"""
+    r"""([^"'\s]*)scripts/ci/cargo-mem-env\.sh""")
 OTHER_VARIABLE = re.compile(r"(?:fromJSON\()?vars\.[A-Za-z0-9_]+\)?")
 
 
@@ -179,6 +188,65 @@ def step_label(step: Mapping[str, Any], index: int) -> str:
     return str(step.get("name") or step.get("id") or f"step {index + 1}")
 
 
+def _sparse_covers(patterns: list[str], cone: bool, path: str) -> bool:
+    """Whether a sparse checkout of these patterns holds path (git's cone and non-cone rules, closely enough)."""
+    entries = [p.strip() for p in patterns if p.strip() and not p.strip().startswith("#")]
+    parent = path.rsplit("/", 1)[0] if "/" in path else ""
+    if cone:
+        dirs = [e.strip("/") for e in entries]
+        return parent == "" or any(path.startswith(d + "/") or d.startswith(parent + "/") for d in dirs)
+    held = False
+    parts = path.split("/")
+    for entry in entries:
+        negate = entry.startswith("!")
+        pattern = entry[1:] if negate else entry
+        directory_only = pattern.endswith("/")
+        pattern = pattern.strip("/")
+        anchored = entry.lstrip("!").startswith("/") or "/" in pattern
+        segments = pattern.split("/")
+        candidates = range(1, len(parts) + (0 if directory_only else 1))
+        if anchored:
+            hit = "**" in pattern and fnmatch.fnmatchcase(path, pattern) or any(
+                n == len(segments) and all(fnmatch.fnmatchcase(a, b) for a, b in zip(parts[:n], segments))
+                for n in candidates)
+        else:
+            hit = any(fnmatch.fnmatchcase(parts[n - 1], pattern) for n in candidates)
+        if hit:
+            held = not negate
+    return held
+
+
+def sparse_problems(job: Mapping[str, Any], sourced: list[tuple[int, str]], where: str) -> list[str]:
+    """A job sourcing cargo-mem-env.sh (step index, path prefix under the workspace) from a sparse checkout that
+    leaves the script, or the two it runs, out. The checkout that counts is the last one into that path before
+    the sourcing step (a later full checkout of the same path replaces a sparse one)."""
+    out: list[str] = []
+    steps = [s if isinstance(s, Mapping) else {} for s in job.get("steps") or []]
+    for prefix in sorted({p for _, p in sourced}):
+        first = min(i for i, p in sourced if p == prefix)
+        last = None
+        for step in steps[:first]:
+            with_ = step.get("with") or {}
+            if not str(step.get("uses", "")).startswith("actions/checkout@") or not isinstance(with_, Mapping):
+                continue
+            path = str(with_.get("path") or "").strip("/")
+            if (path + "/" if path else "") == prefix:
+                last = None if with_.get("repository") else with_
+        if last is not None:
+            with_ = last
+            sparse = with_.get("sparse-checkout")
+            if not sparse:
+                continue
+            cone = str(with_.get("sparse-checkout-cone-mode", True)).lower() != "false"
+            missing = [n for n in SPARSE_NEEDS if not _sparse_covers(str(sparse).splitlines(), cone, n)]
+            if missing:
+                out.append(
+                    f"{where}: sources {prefix}{SCRIPT}, but its sparse checkout{' of ' + prefix.rstrip('/') if prefix else ''} "
+                    f"leaves out {', '.join(missing)}, so `source` fails the step. Fix: add "
+                    f"{', '.join(('/' if not cone else '') + n for n in missing)} to that checkout's sparse-checkout.")
+    return out
+
+
 def problems(root: Path = ROOT) -> list[str]:
     workflow_dir = root / ".github" / "workflows"
     paths = sorted(workflow_dir.glob("*.y*ml"))
@@ -187,6 +255,20 @@ def problems(root: Path = ROOT) -> list[str]:
     workflows = workflow_jobs.Workflows(documents)
     out: list[str] = []
     actions: dict[str, list[str]] = {}
+    action_sources: dict[str, list[str]] = {}
+
+    def sourced_by_action(action: str) -> list[str]:
+        if action not in action_sources:
+            found: list[str] = []
+            for file_name in ("action.yml", "action.yaml"):
+                path = root / action / file_name
+                if path.is_file():
+                    runs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("runs") or {}
+                    found = [m for _, step in _steps(runs) for m in SOURCED_PATH.findall(step["run"])]
+                    break
+            action_sources[action] = found
+        return action_sources[action]
+
     for name, document in documents.items():
         lines = run_lines(texts[name], ("jobs",))
         for job_id, job in (document.get("jobs") or {}).items():
@@ -196,6 +278,11 @@ def problems(root: Path = ROOT) -> list[str]:
             locals_ = [u.split("@", 1)[0][2:] for u in uses if isinstance(u, str) and u.startswith("./.github/actions/")]
             if not job.get("steps"):
                 continue
+            sourced = [(i, m) for i, step in _steps(job) for m in SOURCED_PATH.findall(step["run"])]
+            sourced += [(i, m) for i, step in enumerate(job["steps"]) if isinstance(step, Mapping)
+                        and str(step.get("uses", "")).startswith("./.github/actions/")
+                        for m in sourced_by_action(str(step["uses"]).split("@", 1)[0][2:].rstrip("/"))]
+            out += sparse_problems(job, sourced, f".github/workflows/{name}: job {job_id}")
             why = None
             for index, step in _steps(job):
                 problem = step_problem(step["run"])
@@ -285,6 +372,45 @@ def self_test() -> None:
     assert got[1].startswith(".github/workflows/fixture.yml:23: job pooled, step 'step 2' runs `cargo clippy`"), got
     assert "pool linux_32" in got[1], got
     assert got[2].startswith(".github/actions/build-it/action.yml:7: step 'step 1' runs `cargo build`"), got
+    assert _sparse_covers(["/*", "!/cmux-next-ios/verify/"], False, SCRIPT)
+    assert _sparse_covers(["/scripts/ci/"], False, SCRIPT)
+    assert not _sparse_covers(["/scripts/cmux-next/", "/cmux-tui/"], False, SCRIPT)
+    assert not _sparse_covers(["scripts/ci/r2-cache.sh"], False, SCRIPT)
+    assert _sparse_covers(["scripts/cmux-next/release", "scripts/ci"], True, SCRIPT)
+    assert not _sparse_covers([".github/actions/setup-cmux-tui-rust", "cmux-tui"], True, SCRIPT)
+    sparse = (
+        "name: sparse\non: push\njobs:\n"
+        "  thin:\n    runs-on: cmux-linux\n    steps:\n"
+        "      - uses: actions/checkout@v6\n        with:\n          sparse-checkout-cone-mode: false\n"
+        "          sparse-checkout: |\n            /cmux-tui/\n            /scripts/ci/cargo-mem-env.sh\n"
+        f"      - run: |\n          {FIX}\n          cargo build -p acpmux\n"
+        "  rails:\n    runs-on: cmux-linux\n    steps:\n"
+        "      - uses: actions/checkout@v6\n        with:\n          sparse-checkout: cmux-tui\n"
+        "      - uses: actions/checkout@v6\n        with:\n          path: .rails\n          sparse-checkout: scripts/ci\n"
+        '      - run: |\n          source "$GITHUB_WORKSPACE/.rails/scripts/ci/cargo-mem-env.sh"\n          cargo build\n'
+        "  via-action:\n    runs-on: cmux-linux\n    steps:\n"
+        "      - uses: actions/checkout@v6\n        with:\n          sparse-checkout: cmux-tui\n"
+        "      - uses: ./.github/actions/sourced\n"
+        "  refilled:\n    runs-on: cmux-linux\n    steps:\n"
+        "      - uses: actions/checkout@v6\n        with:\n          sparse-checkout: scripts/cmux-next\n"
+        "      - uses: actions/checkout@v6\n        with:\n          submodules: recursive\n"
+        f"      - run: |\n          {FIX}\n          cargo build\n"
+    )
+    sourced_action = ("name: sourced\nruns:\n  using: composite\n  steps:\n"
+                      f"    - shell: bash\n      run: |\n        {FIX}\n        cargo build --release -p x\n")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / ".github" / "workflows").mkdir(parents=True)
+        (root / ".github" / "actions" / "sourced").mkdir(parents=True)
+        (root / ".github" / "workflows" / "sparse.yml").write_text(sparse, encoding="utf-8")
+        (root / ".github" / "actions" / "sourced" / "action.yml").write_text(sourced_action, encoding="utf-8")
+        (root / ".github" / "runners.json").write_text('{"pools": {}}', encoding="utf-8")
+        got = problems(root)
+    assert len(got) == 2, got
+    assert got[0].startswith(".github/workflows/sparse.yml: job thin: sources scripts/ci/cargo-mem-env.sh, but its "
+                             "sparse checkout leaves out scripts/ci/cargo-mem-jobs.sh, scripts/ci/cargo-giant-lock.sh"), got
+    assert "/scripts/ci/cargo-mem-jobs.sh" in got[0], got
+    assert got[1].startswith(".github/workflows/sparse.yml: job via-action: sources scripts/ci/cargo-mem-env.sh"), got
 
 
 def main() -> int:
@@ -292,8 +418,8 @@ def main() -> int:
     found = problems()
     if found:
         print("\n".join(found))
-        print(f"{len(found)} cargo step(s) can run on a memory-capped slot without {SCRIPT} "
-              "(the kernel SIGKILLs rustc there: run 46181076635)")
+        print(f"{len(found)} problem(s): a cargo step on a memory-capped slot must source {SCRIPT}, and get it "
+              "from its checkout (the kernel SIGKILLs rustc there: run 46181076635)")
         return 1
     print(f"ok: every cargo compile step a memory-capped runner can take sources {SCRIPT}")
     return 0

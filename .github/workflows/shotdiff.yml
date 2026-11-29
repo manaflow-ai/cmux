@@ -93,7 +93,9 @@ jobs:
           test "$(jq -r .state "$RUNNER_TEMP/seeded-verdict.json")" = success
       - name: Crate tests
         working-directory: cmux-tui
-        run: timeout 900 cargo test --locked --release -p cmux-shotdiff
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          timeout 900 cargo test --locked --release -p cmux-shotdiff
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ always() && !cancelled() }}
         with:
