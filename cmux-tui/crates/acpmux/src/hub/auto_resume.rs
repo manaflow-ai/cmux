@@ -1921,6 +1921,9 @@ impl Hub {
         // (`ECONNREFUSED`, or a CA it does not trust): retrying in that process fails the same
         // way every attempt. It ends first, and this prompt starts a fresh one on the same
         // conversation (`stale_host_respawn.rs`).
+        // A refused connection that outlived a retry may be a moved proxy port the stale check
+        // cannot see: restart the agent on a bounded set of attempts (`stale_host_respawn.rs`).
+        self.end_refused_before_retry(session, cut_turn, cut.error, attempt, fired_gen).await;
         let ready = self.prepare_retry_handoff(session, cut_turn, rate, fired_gen).await;
         // A daemon restart restores the existing durable schedule. Do not replace it with
         // a terminal "superseded" just because the old environment was still busy at shutdown.
