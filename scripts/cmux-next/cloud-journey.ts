@@ -135,7 +135,7 @@ import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
-import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, MACHINE_AUTH } from "./cloud-journey-first-run.ts";
+import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkRetryable, MACHINE_AUTH } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, runChaos } from "./cloud-chaos.ts";
@@ -7241,11 +7241,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
           const token = await teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           // A machine the platform has not seen yet answers the fork 404 for a while (cloud-fork-placement.ts retries
-          // the same way): ask again for up to 60 s under the same client key.
+          // the same way), and a fork still being made answers 503 mutation.indeterminate "retry with the same client
+          // key" (staging run 3, 2026-11-29): ask again for up to 240 s under the same client key.
           let forked: Answer;
-          for (const until = Date.now() + 60_000; ;) {
+          for (const until = Date.now() + 240_000; ;) {
             forked = await http("POST", `${platform}/v1/machines/${encodeURIComponent(created.id)}/fork`, { clientKey: `${tag}-first-run-fork` }, { authorization: `Bearer ${token}`, ...(forkTeam ? { "x-cmux-team": forkTeam } : {}) }, 180_000, true);
-            if (forked.status !== 404 || Date.now() > until) break;
+            if (!forkRetryable(forked.status, forked.body) || Date.now() > until) break;
             await sleep(3_000);
           }
           if (forked.status !== 200 || typeof forked.body?.id !== "string") throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)}`);

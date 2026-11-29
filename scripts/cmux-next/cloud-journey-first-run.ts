@@ -53,7 +53,8 @@ export function sections(stdout: string): Map<string, string> {
 /** Every https URL in `text`, as host and path only: a sign-in URL's query holds its state and code. */
 export function urlHosts(text: string): string[] {
   const seen = new Set<string>();
-  for (const m of text.matchAll(/https:\/\/[^\s"'<>)\]]+/g)) {
+  // A CLI colours its link: an ANSI escape after the URL is not part of it (run 3 read "codex/device%1B[0m").
+  for (const m of text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, " ").matchAll(/https:\/\/[^\s"'<>)\]]+/g)) {
     try {
       const u = new URL(m[0]);
       seen.add(`${u.host}${u.pathname.replace(/\/+$/, "")}`);
@@ -165,4 +166,12 @@ export function authDetail(r: AuthReading): string {
 /** G3: a fork is a work VM, which never holds the token. */
 export function forkProblem(r: AuthReading): string | null {
   return r.holds.length || r.login_files.length || r.credential_env.length ? `the fork holds a provider login: ${authDetail(r)}` : null;
+}
+
+/** A fork worth asking again under the same client key: a machine the platform has not seen yet (404), or a fork
+ *  still being made (503 mutation.indeterminate, "retry with the same client key"). */
+export function forkRetryable(status: number, body: unknown): boolean {
+  if (status === 404) return true;
+  const b = body as { code?: unknown; _tag?: unknown } | null;
+  return status === 503 && (b?.code === "mutation.indeterminate" || b?._tag === "MachineUnavailable");
 }

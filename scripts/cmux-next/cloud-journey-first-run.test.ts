@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AGENT_PATH, authDetail, authReading, MACHINE_AUTH, flowCommand, flowDetail, flowProblem, flowReceipts, forkProblem, sections, showsDeviceCode, urlHosts } from "./cloud-journey-first-run.ts";
+import { AGENT_PATH, authDetail, authReading, MACHINE_AUTH, flowCommand, flowDetail, flowProblem, flowReceipts, forkProblem, forkRetryable, sections, showsDeviceCode, urlHosts } from "./cloud-journey-first-run.ts";
 
 const out = [
   "@@first-run flow claude",
@@ -84,4 +84,15 @@ test("machine-auth that exits non-zero is still read once, and no JSON is an err
 test("the flows run with the login profile's PATH and the image's launchers", () => {
   expect(flowCommand().startsWith(AGENT_PATH)).toBe(true);
   expect(AGENT_PATH).toContain("/etc/cmux");
+});
+
+test("a coloured link keeps its path clean", () => {
+  expect(urlHosts("open \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m now")).toEqual(["auth.openai.com/codex/device"]);
+});
+
+test("a fork still being made is asked again; a refusal is not", () => {
+  expect(forkRetryable(404, {})).toBe(true);
+  expect(forkRetryable(503, { _tag: "MachineUnavailable", code: "mutation.indeterminate" })).toBe(true);
+  expect(forkRetryable(403, { code: "forbidden" })).toBe(false);
+  expect(forkRetryable(200, { id: "vm_x" })).toBe(false);
 });
