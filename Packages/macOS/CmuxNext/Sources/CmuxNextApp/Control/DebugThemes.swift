@@ -43,7 +43,11 @@ enum DebugThemes {
         let ghostty = GhosttyRuntime.shared.themeColors.map {
             JSONValue.string(String(format: "#%02X%02X%02X", $0.background.r, $0.background.g, $0.background.b))
         } ?? .null
-        return .object(["windows": .array(windows), "terminals": .array(terminals), "ghostty_background": ghostty])
+        // The last few settings reloads: when the watcher saw the save, the main actor took it, the read
+        // came back, the repaint committed and the load applied (ThemeReloadTimeline), oldest first.
+        let reloads = ThemeReloadTimeline.shared.recent.map { JSONValue.object($0.report.mapValues(JSONValue.number)) }
+        return .object(["windows": .array(windows), "terminals": .array(terminals), "ghostty_background": ghostty,
+                        "reload": .array(reloads)])
     }
 
     /// Every scroll view's edge-fade mask (`ScrollEdgeFade`): its gradient

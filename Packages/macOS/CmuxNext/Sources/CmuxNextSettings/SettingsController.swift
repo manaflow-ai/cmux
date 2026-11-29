@@ -153,6 +153,7 @@ public final class SettingsController {
             toasts.follow(self)
         }
         let watcher = ConfigFileWatcher(url: file.url) { [weak self] in
+            ThemeReloadTimeline.shared.watcherFired()
             Task { @MainActor in self?.requestReload() }
         }
         self.watcher = watcher
@@ -351,7 +352,7 @@ public final class SettingsController {
 
     /// Coalesces bursts of file events into one load of the latest content.
     func requestReload() {
-        ThemeReloadTimeline.mark(.main)
+        ThemeReloadTimeline.shared.mark(.main)
         reloadRequested = true
         guard reloadTask == nil else { return }
         reloadTask = Task { [weak self] in
@@ -374,9 +375,9 @@ public final class SettingsController {
                                configDirectory: file.url.deletingLastPathComponent(), buildDefaults: builds, lastGoodTheme: lastTheme,
                                sidebarLooksFolder: looksFolder)
         }.value
-        ThemeReloadTimeline.mark(.read)
+        ThemeReloadTimeline.shared.mark(.read)
         adopt(loaded)
-        ThemeReloadTimeline.mark(.applied)
+        ThemeReloadTimeline.shared.mark(.applied)
     }
 
     /// The launch's first load, on the calling thread: the first window
@@ -652,7 +653,7 @@ extension SettingsController {
         let urls = [ThemeFileSetting.folder(configDirectory: directory)] + (name.map { [ThemeFileSetting.url(named: $0, configDirectory: directory)] } ?? [])
         let watchers = urls.map { url in
             ConfigFileWatcher(url: url) { [weak self] in
-                ThemeReloadTimeline.watcherFired()
+                ThemeReloadTimeline.shared.watcherFired()
                 Task { @MainActor in self?.requestReload() }
             }
         }

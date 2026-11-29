@@ -118,7 +118,7 @@ enum ThemeRepaint {
 
     private static func commit() {
         let started = Date()
-        defer { ThemeReloadTimeline.repaintCommitted(started: started) }
+        defer { ThemeReloadTimeline.shared.repaintCommitted(started: started) }
         // Requests made while this one runs (a hook that changes a scope) form the next round.
         var rounds = 0
         while hasWork {
