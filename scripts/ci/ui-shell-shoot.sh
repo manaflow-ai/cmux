@@ -76,7 +76,11 @@ build_product() {
   local log="$out.build-$1.log" status=0
   mkdir -p "$(dirname "$log")"
   swift build --package-path "$package" --product "$1" > "$log" 2>&1 || status=$?
-  if [ "$status" -ne 0 ]; then grep -E '(^|: )error: ' "$log" | head -n 40 || true; fi
+  # Colour codes come before "error:" on a diagnostic: strip them (perl; macOS sed reads no \x1b) before the match,
+  # and keep the source lines under it (run 46298684086 printed "SwiftCompile ... failed" and code, never the message).
+  if [ "$status" -ne 0 ]; then
+    perl -pe 's/\e\[[0-9;]*m//g' "$log" | grep -E -A4 '(^|: )error: ' | head -n 80 || true
+  fi
   tail -n 5 "$log"
   return "$status"
 }
