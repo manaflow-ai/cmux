@@ -220,5 +220,24 @@ export function reportFrames(
   const bigBy = new Map<string, number>();
   for (const t of windowTasks.filter((t) => t.end - t.start >= 4000)) add(bigBy, whatTask(t), (t.end - t.start) / 1000);
   out(`TASKS >=4ms by what, ms per key: ${top(bigBy, 15)}`);
+  // Each long task (50 ms or more) on its own: what it ran, and its biggest inner spans by name and function, so a
+  // stall reads as its cause rather than as one bucket of the histogram.
+  for (const t of windowTasks.filter((t) => t.end - t.start >= 50000)) {
+    const inner = new Map<string, number>();
+    for (const s of within(t))
+      if (s !== t && s.end - s.start >= 2000)
+        add(
+          inner,
+          s.name === "FunctionCall" || s.name === "TimerFire" ? `${s.name}:${fnOf(s)}` : s.name,
+          (s.end - s.start) / 1000,
+        );
+    out(
+      `LONG ${r2((t.end - t.start) / 1000)}ms at +${r2((t.start - first) / 1000)}ms ${whatTask(t)} | ${[...inner]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([k, v]) => `${r2(v)}ms ${k}`)
+        .join(" | ")}`,
+    );
+  }
   return summary;
 }
