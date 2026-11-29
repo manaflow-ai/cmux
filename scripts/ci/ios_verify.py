@@ -173,9 +173,15 @@ def plan(selection: dict, flows: list[dict], workers: list[str], pair: str, slim
 
 
 def delegated(selection: dict) -> list[dict]:
-    return [{"name": f"swift {s['package']} {s['filter']}", "result": "skipped",
+    return [{"name": f"swift {s['package']} {s['filter']}", "result": "skipped", "mode": "delegated",
              "note": "delegated: pr pipeline / mac runs it on this head"} for s in selection.get("swift", [])]
 
+
+
+def test_runs(runs: list[dict]) -> list[dict]:
+    """The simulator test runs whose evidence post_proof reads. A run without a mode (a delegated swift row
+    before it carried one) is not a test: r["mode"] raised KeyError after every shard passed (cmux#66329)."""
+    return [r for r in runs if r.get("mode") == "test" and (r.get("step") or r.get("evidence"))]
 
 # ---------- run ----------
 
@@ -352,7 +358,8 @@ def slot_owner(step: dict, pr: int, attempt: str) -> str:
 def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None:
     """STEP run as `ios-live test` on a slot of its own, or None when it could not run there (no free slot, a slot
     tooling failure before the test ran): the caller then sends it to the fleet."""
-    if step["mode"] != "test" or not IOS_LIVE.is_file():
+    # test and build (the plan's only modes a slot takes; pair-e2e needs two signed-in apps, the fleet's).
+    if step["mode"] not in ("test", "build") or not IOS_LIVE.is_file():
         return None
     env = {**os.environ, "IOS_LIVE_OWNER": slot_owner(step, pr, attempt)}
     t0 = time.monotonic()
@@ -422,6 +429,22 @@ def queue_timeout(environ=os.environ) -> int | None:
     bound, the client waits as it always did."""
     raw = (environ.get("IOS_VERIFY_QUEUE_TIMEOUT_S") or "").strip()
     return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
+def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=os.environ) -> int:
+    """Seconds an unsigned step may wait in the fleet queue before it parks (0: no bound).
+
+    No signed-in step: --queue-timeout, else IOS_VERIFY_QUEUE_TIMEOUT_S. A signed-in pair-e2e step needs this client
+    to follow it to the end (cmux-ci --sign-in) and is never parked (dispatch_step), so its run keeps the others
+    waiting longer than the short flag, but still to IOS_VERIFY_QUEUE_TIMEOUT_S, never unbounded: run 46229212428
+    (11-29 05:27Z) held a gateway Mac 150 min to its timeout-minutes, cancelled with nothing posted, while one unsigned
+    shard sat 130 min in the fleet queue and the signed step had already been refused at 05:28. Parked, the head's
+    next run reuses each step that ran by its key.
+    """
+    fallback = queue_timeout(environ) or 0
+    if any(sign_in(s) for s in steps if s["name"] not in reused):
+        return fallback
+    return fallback if flag is None else max(flag, 0)
 
 
 def detach_on(environ=os.environ) -> bool:
@@ -536,13 +559,32 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     code, text = stream(cmd, step["name"], {**os.environ, "CMUX_CI_PR": str(pr)})
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     sid = (receipt or {}).get("id") or (m.group(1) if m else None)
-    return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
-            "step": sid,
-            # A controller without check runs makes a --detach client wait for the step instead: its exit is then
-            # the step's verdict, as without --detach.
-            "result": "detached" if receipt else "pass" if code == 0 else
-                      "queued" if wait and code == QUEUED_EXIT else "fail",
-            "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+    run = {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
+           "step": sid,
+           # A controller without check runs makes a --detach client wait for the step instead: its exit is then
+           # the step's verdict, as without --detach.
+           "result": "detached" if receipt else
+                     "queued" if wait and code == QUEUED_EXIT else run_result(code, bool(sid)),
+           "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+    if run["result"] == "error":
+        run["reason"] = not_run_reason(text)
+    return run
+
+
+def run_result(code: int, placed: bool) -> str:
+    """pass on exit 0. A non-zero exit with no step id is `error`: the controller never took the step (placement,
+    dispatch, budget or auth refused), so nothing ran on a simulator. Only a placed step's non-zero exit is `fail`.
+    Before, both were `fail`: cmux#65607's two proofs posted "AppReviewGateUITests failed" after 24 s and 58 s
+    with no step, and its lane read a test red that never ran (as did #62242, #59863, #38805, #62661)."""
+    if code == 0:
+        return "pass"
+    return "fail" if placed else "error"
+
+
+def not_run_reason(text: str) -> str:
+    """The last meaningful line of a step the controller never took, for the record (hosts are scrubbed later)."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return (lines[-1] if lines else "cmux-ci run exited with no output")[:200]
 
 
 def detach_receipt(text: str) -> dict | None:
@@ -1309,10 +1351,7 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr, flush=True)
             return UNSIGNED_EXIT
         leased = set() if a.pin_strict or not workers or reused else leased_hosts()
-        # A signed-in pair-e2e step needs this client to follow it to the end (cmux-ci --sign-in), so a run that has
-        # one waits as before; parking the others would only queue it again after they ran.
-        queue_s = 0 if any(sign_in(s) for s in steps if s["name"] not in reused) else (
-            queue_timeout() or 0 if a.queue_timeout is None else max(a.queue_timeout, 0))
+        queue_s = step_queue_bound(steps, reused, a.queue_timeout)
         with cf.ThreadPoolExecutor(max_workers=len(steps) + len(selection["scripts"]) or 1) as pool:
             futs = [pool.submit(lambda r: r, reused[s["name"]]) if s["name"] in reused else
                     pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased,
@@ -1344,7 +1383,7 @@ def main(argv: list[str] | None = None) -> int:
                   "cmux/ios-fast stays pending", file=sys.stderr, flush=True)
             return QUEUED_EXIT
         shots, video, unread, base_notes = [], None, [], []
-        tests = [r for r in runs if r["mode"] == "test" and (r.get("step") or r.get("evidence"))]
+        tests = test_runs(runs)
         # The head's reads and the baseline's run at once: each is network-bound, and in turn they added up.
         with cf.ThreadPoolExecutor(max_workers=len(tests) + 1) as pool:
             base_fut = pool.submit(baseline, repo, view["baseRefName"], work, None, base_notes)

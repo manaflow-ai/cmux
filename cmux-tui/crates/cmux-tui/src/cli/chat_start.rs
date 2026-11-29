@@ -56,6 +56,7 @@ use super::{GlobalArgs, OutputMode, UsageError};
 use cmux_cloud_start_core::machine_repo::Repo;
 
 mod brief;
+mod fallback;
 mod local_repo;
 
 /// This command's flags that take the next word as their value.
@@ -165,6 +166,8 @@ pub(super) struct Start {
     pub force: bool,
     /// `--timings`: a Cloud chat's `stages` as a table on stderr (`cloud start-chat --timings`).
     pub timings: bool,
+    /// `--dry-run`: the plan printed, nothing started (dry_run.rs).
+    pub dry_run: bool,
     /// `--brief FILE`: the first prompt, read from FILE when the chat starts (brief.rs).
     pub brief: Option<String>,
     /// `--done-merged|--done-in-nightly|--done-readback`: the typed done-when the first prompt
@@ -213,6 +216,19 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
     let rest = start_words(rest)?;
     let words = cloud_start_chat::lift_output_of(rest, &mut global.output, TAKES_VALUE);
+    // `--fallback` / `--place-timeout`: each target tried in a child, bounded (fallback.rs).
+    let (words, ladder) = match fallback::take(&words, TAKES_VALUE) {
+        Ok(taken) => taken,
+        Err(error) => return Some(usage_failure(&error, global.output)),
+    };
+    if let Some(ladder) = ladder {
+        // Checked here first, so a bad flag is one usage error, not one per attempt.
+        match parse_with(&words, None, || None) {
+            Ok(Parsed::Run(_)) => return Some(run_ladder(&global, &words, &ladder)),
+            Err(error) => return Some(usage_failure(&error, global.output)),
+            Ok(Parsed::Help) => {}
+        }
+    }
     let env = std::env::var(TARGET_ENV).ok();
     let mut unanswered = None;
     let parsed = parse_with(&words, env, || {
@@ -236,6 +252,51 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         Err(error) => return Some(usage_failure(&error, global.output)),
     };
     Some(run(&global, start))
+}
+
+/// A start with `--fallback` or `--place-timeout`: its own target, then each fallback, each in a
+/// child of this binary, until one places the chat or the deadline passes (fallback.rs).
+fn run_ladder(global: &GlobalArgs, words: &[String], ladder: &fallback::Ladder) -> i32 {
+    let words = match fallback::with_stdin_prompt(words, TAKES_VALUE, read_stdin) {
+        Ok(words) => words,
+        Err(error) => return usage_failure(&error, global.output),
+    };
+    let (words, on) = fallback::split_on(&words, TAKES_VALUE);
+    let mut steps = LadderSteps(cloud_start_chat::self_runner(global));
+    let output = global.output;
+    let mut say = |line: &str| match output {
+        OutputMode::Human => eprintln!("Placement: {line}"),
+        OutputMode::Quiet => {}
+        _ => eprintln!("{}", json!({"progress": format!("placement: {line}")})),
+    };
+    match fallback::climb(&words, on.as_deref(), ladder, &mut steps, &mut say) {
+        fallback::Placed::Done(answer) => {
+            match output {
+                OutputMode::Human => println!("{}", fallback::placed_line(&answer)),
+                OutputMode::Quiet => {}
+                _ => println!("{answer}"),
+            }
+            0
+        }
+        fallback::Placed::Failed { error, exit } => {
+            super::wire::print_local_error(&error, output, exit)
+        }
+    }
+}
+
+/// The ladder's attempts as this binary's children, each ended at the deadline.
+struct LadderSteps<R>(R);
+
+impl<R: cloud_start_chat::Runner> fallback::Steps for LadderSteps<R> {
+    fn run(&mut self, args: &[String], until: std::time::Instant) -> cloud_start_chat::Ran {
+        self.0.cmux_by(args, until)
+    }
+    fn now(&mut self) -> std::time::Instant {
+        self.0.now()
+    }
+    fn pause(&mut self, duration: Duration) {
+        self.0.pause(duration);
+    }
 }
 
 /// The start's words after `chat`, or `None` for another chat verb. Anything but a verb (a flag,
@@ -282,6 +343,7 @@ pub(super) fn parse_with(
         allow_large: false,
         force: false,
         timings: false,
+        dry_run: false,
         brief: None,
         done: brief::DoneWhen::default(),
         no_focus: false,
@@ -372,6 +434,7 @@ pub(super) fn parse_with(
             "--no-wait" => start.wait = false,
             "--allow-large" => start.allow_large = true,
             "--timings" => start.timings = true,
+            "--dry-run" => start.dry_run = true,
             "--no-focus" => start.no_focus = true,
             "--make-room" => start.make_room = true,
             "--account" => {
@@ -977,6 +1040,8 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
         eprintln!("{EMPTY_CLOUD_FOLDER}");
     }
     let start = match route {
+        // A dry run clones nothing; it reports where the clone would go (dry_run.rs).
+        Route::Here if start.dry_run => start,
         // Every other argument is checked before anything is cloned.
         // So are the files `--attach` names: the start below refuses the same ones.
         Route::Here
@@ -1006,6 +1071,9 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
         }
         Route::Joined(_) => start,
     };
+    if start.dry_run {
+        return dry_run::run(global, &start, &route);
+    }
     match route {
         Route::Here => match here_wait(&start) {
             // `--wait`: start, wait for the turn and print the reply (agents/turn.rs).
@@ -1090,28 +1158,31 @@ const REPO_HERE_ONLY: &str = "--repo starts a chat here in a clone; a Cloud chat
 /// `--repo`, `start` as it is. `--cwd` with `--repo` names where the clone goes.
 fn in_repo(mut start: Start, output: OutputMode) -> Result<Start, Failure> {
     let Some(repo) = start.repo.clone() else { return Ok(start) };
-    let dir = match &start.cwd {
-        Some(cwd) if std::path::Path::new(cwd).is_absolute() => std::path::PathBuf::from(cwd),
-        Some(cwd) => {
-            return Err(Failure::Usage(UsageError::new(format!(
-                "--cwd {cwd}: give the clone's folder as an absolute path"
-            ))));
-        }
-        None => {
-            let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
-                return Err(Failure::Usage(UsageError::new(
-                    "--repo clones into ~/cmux/repos, but HOME is not set; give --cwd DIR",
-                )));
-            };
-            local_repo::default_dir(std::path::Path::new(&home), &repo)
-        }
-    };
+    let dir = repo_dir(&start, &repo).map_err(Failure::Usage)?;
     if output == OutputMode::Human {
         eprintln!("cmux: {} in {}", repo.display(), dir.display());
     }
     local_repo::ensure(&repo.url(), repo.r#ref.as_deref(), &dir).map_err(Failure::Repo)?;
     start.cwd = Some(dir.to_string_lossy().into_owned());
     Ok(start)
+}
+
+/// The folder `repo`'s clone goes in: `--cwd` (absolute), else ~/cmux/repos/HOST/OWNER/NAME.
+fn repo_dir(start: &Start, repo: &Repo) -> Result<std::path::PathBuf, UsageError> {
+    match &start.cwd {
+        Some(cwd) if std::path::Path::new(cwd).is_absolute() => Ok(std::path::PathBuf::from(cwd)),
+        Some(cwd) => Err(UsageError::new(format!(
+            "--cwd {cwd}: give the clone's folder as an absolute path"
+        ))),
+        None => {
+            let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
+                return Err(UsageError::new(
+                    "--repo clones into ~/cmux/repos, but HOME is not set; give --cwd DIR",
+                ));
+            };
+            Ok(local_repo::default_dir(std::path::Path::new(&home), repo))
+        }
+    }
 }
 
 /// Where `start` runs. An environment makes the chat's machine, so `--on cloud --environment`
@@ -1401,6 +1472,7 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
 }
 
 mod auto_place;
+mod dry_run;
 pub(super) mod hybrid_start;
 pub(super) mod joined;
 
