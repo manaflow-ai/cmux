@@ -305,8 +305,16 @@ impl Peer {
             asked.as_mut().enable();
             // Read each turn: a message mid-wait (`Peer::wake`) makes asks count again.
             let heed = heed_asks && self.asks_shorten(crate::store::now_ms());
-            let deadline = started + if heed && self.is_wanted() { wanted } else { delay };
+            let bounded = heed && self.is_wanted();
+            let deadline = started + if bounded { wanted } else { delay };
             if Instant::now() >= deadline {
+                // An attempt the wanted bound started counts as a cut: the next ask cuts no
+                // sooner than `cap` after it, so asks that keep coming space the attempts at
+                // least half the cap apart, not a cut `cap` after the last one right behind it.
+                if bounded {
+                    *self.wanted.cut_at.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(Instant::now());
+                }
                 return BackoffWait::Done;
             }
             let check = (Instant::now() + SleepWatch::EVERY).min(deadline);

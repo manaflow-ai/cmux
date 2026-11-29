@@ -171,6 +171,48 @@ pub struct PeerNotices {
     pub snapshot_reads: AtomicU64,
     /// Loaded copies unloaded to keep the store's memory bound (`Store::trim_memory`).
     pub snapshot_unloads: AtomicU64,
+    /// Where a run of changed rows (`hub/peers/changes.rs`) spends its time, by stage: each
+    /// notice's wait in its shard's queue, then per run the rows built before the writer lock,
+    /// the wait for that lock, its hold, and the announcements after it. A fan-out round whose
+    /// last reply grows with its send order is one of these queues (sessions-2000-attached).
+    pub stages: NoticeStages,
+}
+
+/// [`PeerNotices::stages`]: one ring per stage, and the runs' count and rows.
+#[derive(Default)]
+pub struct NoticeStages {
+    /// The notice loop's waits on a full shard queue (every other shard waits with it).
+    pub dispatch_blocked: Latencies,
+    pub shard_wait: Latencies,
+    pub build: Latencies,
+    pub lock_wait: Latencies,
+    pub lock_hold: Latencies,
+    pub announce: Latencies,
+    pub run: Latencies,
+    pub runs: AtomicU64,
+    pub run_rows: AtomicU64,
+}
+
+impl NoticeStages {
+    /// A run of `rows` changed rows was applied.
+    pub fn ran(&self, rows: usize) {
+        self.runs.fetch_add(1, Ordering::Relaxed);
+        self.run_rows.fetch_add(rows as u64, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "dispatchBlocked": self.dispatch_blocked.status(),
+            "shardWait": self.shard_wait.status(),
+            "build": self.build.status(),
+            "lockWait": self.lock_wait.status(),
+            "lockHold": self.lock_hold.status(),
+            "announce": self.announce.status(),
+            "run": self.run.status(),
+            "runs": self.runs.load(Ordering::Relaxed),
+            "runRows": self.run_rows.load(Ordering::Relaxed),
+        })
+    }
 }
 
 const KINDS_KEPT: usize = 64;
@@ -221,6 +263,7 @@ impl PeerNotices {
             "kindsMs": kinds.iter().map(|(k, (_, us))| (k.clone(), us / 1000)).collect::<std::collections::BTreeMap<_, _>>(),
             "snapshotReads": self.snapshot_reads.load(Ordering::Relaxed),
             "snapshotUnloads": self.snapshot_unloads.load(Ordering::Relaxed),
+            "stages": self.stages.status(),
         })
     }
 }
