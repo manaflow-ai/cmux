@@ -6,7 +6,7 @@ import os
 /// Sends the crash reports macOS writes for this app's helper processes
 /// (cmux-tui daemon and hosts, acpmux, Chromium helpers) to Sentry.
 ///
-/// Decision (cx-urd.58): the Rust daemons carry no Sentry SDK. They run
+/// Decision: the Rust daemons carry no Sentry SDK. They run
 /// headless and outlive the app, so they have no consent state of their
 /// own, and the SDK would bring an HTTP and TLS stack into the daemon. A
 /// native crash in any process already produces a macOS crash report; the

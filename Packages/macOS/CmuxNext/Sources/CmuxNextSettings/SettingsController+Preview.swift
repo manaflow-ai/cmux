@@ -42,7 +42,7 @@ extension SettingsController {
             let overlay = name == themeFile?.name ? themeFile
                 : ThemeFileOverlay(name: name, source: themeFileSources[name].map { .success($0) }, base: root,
                                    folder: ThemeFileSetting.folder(configDirectory: file.url.deletingLastPathComponent()))
-            // Another file previews as choosing it applies: whole, with no exceptions (#44894).
+            // Another file previews as choosing it applies: whole, with no exceptions.
             let kept = name == themeFile?.name ? ThemeFileExceptionsSetting.keys(in: root) : []
             if let overlay {
                 let held = Set(managedKeys.keys).union(kept)

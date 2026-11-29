@@ -15,7 +15,7 @@ public nonisolated enum SidebarGroupGlass: String, Sendable, CaseIterable, Hasha
     case vivid
     /// A light tint: mostly the role's frost.
     case frost
-    /// The opaque bar before (cx-qno.22).
+    /// The opaque bar before.
     case solid
 
     /// The share of the color over the role's veil, dark and light; 1 for the solid bar.

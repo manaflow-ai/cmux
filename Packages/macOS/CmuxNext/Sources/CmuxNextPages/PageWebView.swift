@@ -102,7 +102,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The last theme payload sent, so a redraw that changes nothing sends nothing.
     private var appliedTheme: String?
     /// Pushes every color change of this view's scope to the page, shown or hidden, so a page
-    /// shown after a change paints its first frame in the new colors (cx-8w027.12).
+    /// shown after a change paints its first frame in the new colors.
     private lazy var themeFollower = ThemeFollower(self) { [weak self] in self?.applyTheme() }
     /// The wallpaper still the page's glass lenses (`cmuxTheme.backdrop`), pushed after each theme.
     private lazy var glassFeed = GlassBackdropFeed(host: self, zoom: { [weak self] in self?.pageZoom ?? 1 }) { [weak self] in self?.evaluateInPage($0) }
@@ -537,7 +537,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -546,7 +546,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         }
     }
 
-    /// The theme carries the static status look (`data-status-indicators`, cx-sya4n) and the sidebar
+    /// The theme carries the static status look (`data-status-indicators`) and the sidebar
     /// cards' sizes (`--cmux-sidebar-card-*`): a change of the setting, of Reduce Motion or of the
     /// sidebar's density or text size pushes the theme again.
     private func observeStatusLook() {
@@ -825,7 +825,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// `backgrounds`, the app's) replaces the page background; nil keeps the scope's own.
     /// Built in this view's scope (`performWithTheme`): whether the window is see-through here
     /// comes from that scope's picture and tint, not the app's. Built outside it, a workspace's
-    /// picture over an opaque theme painted the page solid, a black chat over the wallpaper (#28867).
+    /// picture over an opaque theme painted the page solid, a black chat over the wallpaper.
     func currentTheme(backgrounds: SurfaceBackgrounds = ThemeScope.app.surfaceBackgrounds) -> WebTheme {
         performWithTheme {
             // The app's Reduce Transparency state (the system setting unless Debug or a test pins it),

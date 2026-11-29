@@ -126,7 +126,7 @@ enum DebugKey {
         services.keyRouter.trace = { trace.append($0) }
         TerminalKeyEquivalent.trace = { trace.append($0) }
         defer { services.keyRouter.trace = nil; TerminalKeyEquivalent.trace = nil }
-        // The probe's sample opens before every route: `interceptKeyDown` takes a composer's key first (cmux#45273); the app's sendEvent opens its own.
+        // The probe's sample opens before every route: `interceptKeyDown` takes a composer's key first; the app's sendEvent opens its own.
         var probesKey = TypingLatencyProbe.isEnabled
         if probesKey { TypingLatencyProbe.shared.keyDown(eventTimestamp: event.timestamp) }
         // As in AppKit's dispatch, the menu gate sees this key as the current event.
@@ -277,7 +277,7 @@ enum DebugKey {
 
     /// `debug.window.focus {window, activate?}`: orders that cmux window front and makes it the app's key window, without activating the app
     /// unless `activate` (a bench's typed keys), so window actions can be proven on a chosen window. An app that is not active has no key window:
-    /// the window still becomes the active one (`WindowManager.active`), so a no-activate check acts in it (#38063). Returns the key and front window ids.
+    /// the window still becomes the active one (`WindowManager.active`), so a no-activate check acts in it. Returns the key and front window ids.
     static func focusWindow(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
         guard let id = params["window"]?.stringValue, let controller = services.windows.controllers.first(where: { $0.state.id == id }),
               let window = controller.window else { return .object(["error": .string("no window with that id")]) }

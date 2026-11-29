@@ -53,7 +53,7 @@ extension AgentTabStore {
                 guard let remoteHost else { return false }
                 return RemoteAgentSessionLinks.shared.parent(of: id, host: remoteHost) != nil
             } == true
-        // A session never leaves its machine (cx-k21v): a pane of another machine never gets a
+        // A session never leaves its machine: a pane of another machine never gets a
         // chat of this Mac (its session, an outside chat it resumes, a past chat of this Mac's list;
         // the New Tab page's open-here included). The store binds a `registry:` tab's session only
         // through that machine's agent-session-start (cmux-tui conversation_tabs_wire.rs).
@@ -62,7 +62,7 @@ extension AgentTabStore {
             throw AgentTabRefusal(message: RefusalStrings.agentTabMachineMismatch)
         }
         // A new chat in a pane of another machine runs on that machine: the tab records that machine's store as its host and its
-        // session daemon starts the chat there (``startRemoteChat``), never this Mac's acpmux (cx-k21v); this Mac's chats were refused above.
+        // session daemon starts the chat there (``startRemoteChat``), never this Mac's acpmux; this Mac's chats were refused above.
         let remote = !daemon.isLocal && host == nil
         var seed = seed, spare = spare
         if remote {
@@ -131,8 +131,8 @@ extension AgentTabStore {
 
     /// Why a tab cannot open on the session host `host`, nil when it can: none, this Mac's own
     /// host, or this app's Chief home (`chief:<home id>`, a Chief subagent's tab), or in a pane of
-    /// this Mac any other Chief home's, which is this Mac's too (#25262). Another
-    /// machine's session never opens in a tab of this Mac (cx-k21v), and the refusal says so
+    /// this Mac any other Chief home's, which is this Mac's too. Another
+    /// machine's session never opens in a tab of this Mac, and the refusal says so
     /// (`app_agent_open` with `host: "cmux16"` said only "see the app log", 2026-10-20). This
     /// Mac's host never opens in a pane of another machine (`daemonIsLocal` false) either.
     static func hostRefusal(_ host: String?, localHost: String?, chiefHost: String?, daemonIsLocal: Bool) -> String? {
@@ -175,14 +175,14 @@ extension AgentTabStore {
                 let created = try await pending.value()
                 content?.expectFocus(on: created.surface, generation: intent)
                 if hidden { pane.pendingDock.created(pending.key, as: created.key) }
-                // A remote store can answer before its tree lists the provisional tab (no selection took): select the store's now (cx-k21v).
+                // A remote store can answer before its tree lists the provisional tab (no selection took): select the store's now.
                 if select, !hidden, !daemon.isLocal, pane.stripModel.selectedID?.rawValue != created.key {
                     pane.selectWhenReported(surface: created.surface)
                 }
                 then?(created.key)
                 return nil
             } catch {
-                // A chat bound for a dock that never came: the pane stops waiting for it (cx-ihyx2).
+                // A chat bound for a dock that never came: the pane stops waiting for it.
                 if hidden { pane.dockFinished(pending.key) }
                 failed?()
                 guard !(error is CancellationError) else { return nil } // the person closed it first
@@ -231,7 +231,7 @@ extension AgentTabStore {
         seenLive.remove(scoped)
     }
 
-    /// Local tab `key` adopts the prewarmed `spare` as its page; the chat it becomes still opens tabs (cx-ckt2z).
+    /// Local tab `key` adopts the prewarmed `spare` as its page; the chat it becomes still opens tabs.
     func adoptSpare(_ spare: AgentPaneView, key: String, page: AgentPaneNewTab) { adoptSpare(spare, key: tabKey(key), page: page) }
 
     func adoptSpare(_ spare: AgentPaneView, key: AgentTabKey, page: AgentPaneNewTab) {
@@ -275,7 +275,7 @@ extension AgentTabStore {
         let scoped = tabKey(key, machine: machine)
         let key = scoped.key
         // Not created yet: the creation answer binds it (``open(in:of:session:seed:newTab:spare:linked:adopt:idempotencyKey:)``).
-        // A chat of another machine: its daemon bound the session it started (cx-k21v).
+        // A chat of another machine: its daemon bound the session it started.
         guard !ProvisionalTab.isProvisional(key), bindsHere(key, machine: scoped.machine) else { return }
         guard let record = record(for: scoped)?.record else {
             // The store answered but its tree does not list the tab yet: bind once it does.
@@ -289,7 +289,7 @@ extension AgentTabStore {
             }
             return
         }
-        // The record holds every pending bind: the next expects it. A new harness (acpmux's, cx-w4bbw) alone binds too.
+        // The record holds every pending bind: the next expects it. A new harness (acpmux's) alone binds too.
         let (expected, harness) = (record.session, views[scoped]?.model.transport.sessions.harness(of: session))
         guard expected != session || (harness != nil && harness != record.harness), let store = self.record(for: scoped)?.store, let surface = store.tab(id: key)?.surface else { return }
         let transaction = ClientTransactionID.generate()
@@ -311,7 +311,7 @@ extension AgentTabStore {
     }
 
     /// Whether tab `key`'s session is bound from this app: not for a chat of another machine,
-    /// whose daemon binds the session it starts (cx-k21v).
+    /// whose daemon binds the session it starts.
     func bindsHere(_ key: String, machine: String? = nil) -> Bool {
         let scoped = tabKey(key, machine: machine)
         return remoteSeeds[scoped] == nil && remoteCreations[scoped] == nil
@@ -374,7 +374,7 @@ extension AgentTabStore {
             // Its machine link is no longer pushed; the last page gone ends that observation.
             machineLink.forget(view)
             // An untouched new tab page goes back to the pool (no teardown, no rebuild, R81); a
-            // page of another machine's chat never does (NewTabSparePool.recycle, cx-k21v).
+            // page of another machine's chat never does (NewTabSparePool.recycle).
             if newTabPages[scoped] != nil, recycle?(view) == true {
                 standaloneViews.add(view)
             } else {

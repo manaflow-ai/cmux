@@ -17,7 +17,7 @@ public actor WindowStateStore {
     }
 
     /// Fetches the stored document (empty when none or schema unknown). `timeout` replaces the
-    /// control-plane deadline (the launch read waits out a daemon still starting, #26681).
+    /// control-plane deadline (the launch read waits out a daemon still starting).
     @discardableResult
     public func load(timeout: Duration? = nil) async throws -> WindowStateDocument {
         let projection = if let timeout {

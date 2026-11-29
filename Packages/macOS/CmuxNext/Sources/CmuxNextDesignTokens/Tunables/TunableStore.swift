@@ -29,7 +29,7 @@ public nonisolated final class TunableStore: Observable, Sendable {
         package var revision = 0
         /// One Observation key path per key, made once (at `register`, at launch): a key path with
         /// a subscript argument is a new object (and, the first time, a runtime type lookup) per
-        /// call, 5-10 ms cold on a read path such as a tab switch (cx-8w027.25).
+        /// call, 5-10 ms cold on a read path such as a tab switch.
         package var keyPaths: [String: KeyPath<TunableStore, Int> & Sendable] = [:]
         /// Keys a tunable had before (`registerRename`): the old key's file value, mapped, when the file
         /// has no value under the new key.

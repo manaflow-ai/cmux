@@ -4,7 +4,7 @@ import CmuxNextIcons
 import QuartzCore
 
 /// The speaker of a browser tab playing sound, crossed out while the tab is
-/// muted (Chrome's tab audio indicator, cx-d0d.24). A click on it mutes or
+/// muted (Chrome's tab audio indicator). A click on it mutes or
 /// unmutes the tab (Chrome's alert indicator button,
 /// `TabStripIntent.toggleAudioMute`), as Mute Tab in the tab's menu does.
 /// It reads as a button (Lawrence 2026-10-19): hover brightens the glyph

@@ -32,7 +32,7 @@ struct DividerDragState {
     /// began (rows.md Z1).
     var rows: RowDragStart?
     /// A split's snap ratios: halves, thirds and its chain's equal share
-    /// (cx-piioc), and the snap a Shift release lands on now (a split's ratio, a column edge's preset width).
+    ///, and the snap a Shift release lands on now (a split's ratio, a column edge's preset width).
     var snaps: [Double] = []
     var snapped: Double?
     /// The pointer along `axis` (content space) and its velocity in pt/s,
@@ -63,7 +63,7 @@ struct DividerDragState {
     var tree: SplitNode?
     /// A column edge in the strip: the scrolling columns at the start, for Option and Command.
     var strip: StripStart?
-    /// A strip column edge pressed while the strip overflows with its camera at the strip's end (#55403): the camera
+    /// A strip column edge pressed while the strip overflows with its camera at the strip's end: the camera
     /// cannot move there, so a width change alone leaves the edge where it was on screen (a narrower column only slides
     /// the camera back, and a release reveal undoes a wider one). The plain drag trades its points with the next column,
     /// as Option does: the content keeps its width, the camera stays, and the edge follows the pointer.

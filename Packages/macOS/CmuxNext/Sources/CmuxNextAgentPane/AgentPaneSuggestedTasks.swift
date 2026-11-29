@@ -2,7 +2,7 @@ import CmuxNextCompat
 import CmuxNextSettings
 import Foundation
 
-/// Suggested tasks and nested child chats (cx-lo9yf) on the agent pages: whether agents suggest
+/// Suggested tasks and nested child chats on the agent pages: whether agents suggest
 /// tasks is the cmux.json switch `sessions.promptSuggestions` (``setting``, set by the App); the
 /// Debug Settings toggle `agent.suggestedTasks` (``AgentPaneTunables/suggestedTasks``, off by
 /// default) only forces them on. Each page
@@ -59,7 +59,7 @@ public final class AgentPaneSuggestedTasks {
         view.deliver([.suggestedTasks(on)], scripts: [Self.script(on)])
     }
 
-    // Same shape as AgentPaneView's (cx-t7hu): not an isolated deinit.
+    // Same shape as AgentPaneView's: not an isolated deinit.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated { observation?.cancel() }

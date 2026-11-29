@@ -55,7 +55,7 @@ struct PersonalGroupLife {
     /// another window or client placed meanwhile keeps its group.
     /// `failed` runs when a command fails, with why (the caller re-syncs and says so).
     /// `applied` runs once the home store holds the command's result
-    /// (read-your-writes): a sidebar pending edit settles there (cx-odqn).
+    /// (read-your-writes): a sidebar pending edit settles there.
     /// `completed` runs last, with whether the command and its cleanup applied.
     /// `landed` gets the command's value as soon as it replied. `until`: sent again while unanswered, never undone.
     func commit<Value: Sendable>(_ label: String, ending: [WorkspaceGroupID], recheck: @escaping @MainActor () -> [WorkspaceGroupID] = { [] },
@@ -71,7 +71,7 @@ struct PersonalGroupLife {
             @MainActor func end() { personal.endingGroups.subtract(ending) }
             let result: (value: Value, completed: Bool)?
             do {
-                // `perform`, not `request`: a failure comes back with why, for the caller to say (#26382).
+                // `perform`, not `request`: a failure comes back with why, for the caller to say.
                 result = try await home.perform(label, until: claim, unanswered: unanswered) { connection in
                     let value = try await body(connection)
                     // Keep cleanup on the reply's connection and wait for the primary
@@ -137,7 +137,7 @@ struct PersonalGroupLife {
     }
 }
 
-/// One window's group name editors (cx-rcby): the group whose editor opens
+/// One window's group name editors: the group whose editor opens
 /// once the sidebar shows it, and the groups made with no member, which go
 /// when their editor closes while they are still empty.
 @MainActor

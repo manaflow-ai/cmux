@@ -14,7 +14,7 @@ final class SidebarSectionHeaderView: NSView {
     /// How far the section's item rows end past this header (`SidebarRegionMetrics.trailingTrim`): the chevron
     /// centers on the items' trailing column, not on its own frame's.
     var trailingTrim: CGFloat = 0 { didSet { if trailingTrim != oldValue { needsLayout = true } } }
-    /// Set by the hover owner (`PointerHover`, cx-3wu5).
+    /// Set by the hover owner (`PointerHover`).
     var isHovered = false { didSet { if isHovered != oldValue { updateChevron(); needsDisplay = true } } }
     private var pointerHover: PointerHover?
 
@@ -66,7 +66,7 @@ final class SidebarSectionHeaderView: NSView {
         performWithTheme {
             name.textColor = Palette.textSecondary
             chevron.contentTintColor = Palette.textTertiary
-            // A click folds the section: hover shows the row hover fill (cx-qno.17).
+            // A click folds the section: hover shows the row hover fill.
             if let layer {
                 layer.cornerRadius = SidebarStyle.rowCornerRadius
                 ChromeHover.paint(layer, isHovered ? Palette.hoverFill : nil, animated: window != nil)

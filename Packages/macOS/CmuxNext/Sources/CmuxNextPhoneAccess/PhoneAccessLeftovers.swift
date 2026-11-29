@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the removed iroh phone listener (Settings > Accounts > Phone Access, #42780) left that
+/// What the removed iroh phone listener (Settings > Accounts > Phone Access) left that
 /// only cmux-next wrote, deleted once at launch (the App's `LaunchCleanup`), off the main thread.
 ///
 /// That is one key in this app's own defaults domain: `cmux.phoneAccess.migrated.v1`, the

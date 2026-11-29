@@ -59,7 +59,7 @@ nonisolated enum AcpmuxVersionHandoff {
     /// app would start it with (`environment`, its daemon environment). The daemon reads the
     /// policy from the environment it started with, and it outlives the app: a GUI test run of a
     /// tag starts it with `ACPMUX_AGENT_LAUNCH=deny`, and every later launch of that tag reused it,
-    /// so each new chat said "agent launch is disabled in this build session" (cmuxterm-hq#5545).
+    /// so each new chat said "agent launch is disabled in this build session".
     /// The other way round, a test app reusing a person's daemon would start real agents. A daemon
     /// that does not report its policy is taken as it is.
     static func launchPolicyDiffers(daemon: String?, environment: [String: String]) -> Bool {
@@ -81,7 +81,7 @@ nonisolated enum AcpmuxVersionHandoff {
     /// in place after the daemon started (update-dev-daily.sh renames the old bundle aside and
     /// deletes it; a reinstall), so it is an earlier install of this app. The server peer check
     /// refuses it whatever its build, since its executable is not the bundled one, and every chat
-    /// would say acpmux did not start (cx-ame2k). Another install's daemon (another
+    /// would say acpmux did not start. Another install's daemon (another
     /// copy of the same build, or an older build on `~/.acpmux`) runs a file that still exists.
     static func replaced(pid: Int32) -> Bool {
         guard kill(pid, 0) == 0 else { return false }
@@ -218,7 +218,7 @@ nonisolated enum AcpmuxVersionHandoff {
         }
     }
 
-    // Named functions, not async closure literals, as default arguments (crash ratchet, cx-bsue).
+    // Named functions, not async closure literals, as default arguments (crash ratchet).
     /// `_acpmux/shutdown` to `environment`'s daemon within `deadline` (``handOffShutdown``'s ask).
     @Sendable static func askShutdown(_ environment: AcpmuxEnvironment, reason: String, deadline: Duration) async throws {
         try await AcpmuxStatusClient.shutdown(socketPath: environment.socketPath, home: environment.home, reason: reason,
@@ -246,7 +246,7 @@ nonisolated enum AcpmuxVersionHandoff {
 
     /// The once-per-socket key of a handoff (``handedOff``), per launch policy too: a handoff to
     /// the bundled build must not use up the one that later takes a daemon a GUI test restarted
-    /// with launches off (cmuxterm-hq#5545).
+    /// with launches off.
     private static func handOffKey(_ environment: AcpmuxEnvironment, bundled: String?, pid: Int32) -> String {
         let policy = AcpmuxEnvironment.agentLaunchDisabled(environment.childEnvironment) ? "deny" : "allow"
         return "\(environment.socketPath) \(bundled ?? "pid \(pid)") launch=\(policy)"

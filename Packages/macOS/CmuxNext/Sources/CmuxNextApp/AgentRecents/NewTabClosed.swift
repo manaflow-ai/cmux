@@ -3,7 +3,7 @@ import CmuxNextCompat
 import CmuxNextHistory
 import Foundation
 
-/// The New Tab page's Recently Closed section (cx-d0d.60): the newest closed
+/// The New Tab page's Recently Closed section: the newest closed
 /// tabs, screens and workspaces from History (`HistoryService.closedEntries`),
 /// pushed to every page as they change. A row reopens through History's own
 /// path (`HistoryRestorer.reopen`), as History > Recently Closed does.

@@ -7,7 +7,7 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
     public var name: String
     /// The palette token; grey when `custom` is set.
     public var color: GroupColor
-    /// A color picked outside the palette, as `#RRGGBB` (cx-25az), or `none` for a group with no
+    /// A color picked outside the palette, as `#RRGGBB`, or `none` for a group with no
     /// color (`GroupTint.none`): it draws instead of `color`.
     public var custom: String?
     public var isCollapsed: Bool

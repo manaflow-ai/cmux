@@ -1,7 +1,7 @@
 public import CmuxNextCloud
 import Foundation
 
-/// Where a Cloud machine is on its way to an open terminal (cx-lu8f). Every
+/// Where a Cloud machine is on its way to an open terminal. Every
 /// stage comes from a real event, never from elapsed time:
 /// - `requesting`: the click; the app gets the sign-in token and team;
 /// - `creating`: `POST /api/vm` is on the wire (the server creates the VM);

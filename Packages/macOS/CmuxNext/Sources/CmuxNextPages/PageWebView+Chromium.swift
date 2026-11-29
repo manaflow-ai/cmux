@@ -32,7 +32,7 @@ extension PageWebView {
     /// a prewarmed page waits there to paint before it is adopted. Nor does any ancestor's alpha
     /// once the page lies wholly outside its window's content (``liesOutsideWindowContent``): its
     /// child window shows nothing there, and a hidden page drew a held chat only when its paint
-    /// hold gave up (an adopted spare, HQ#5914).
+    /// hold gave up (an adopted spare).
     /// A page out of sight (outside the window's content, or in an off-screen parking) is visible only
     /// while it has to draw there (``drawsAway``, `PageWebView+AwayDrawing`), then hidden like a chat
     /// behind another tab, so it can be frozen and released (CMUX-571).
@@ -209,7 +209,7 @@ extension PageWebView {
         let session = PageChromiumSession(page: page, bridge: bridge, clock: chromiumClock)
         page.onEvent = { [weak self] event in self?.chromiumEvent(event) }
         // Agent chats share one renderer (one per site for cmux's page scheme): a hang there takes every
-        // chat, so it is restarted by itself, not only from App Health (#45888).
+        // chat, so it is restarted by itself, not only from App Health.
         if descriptor.isAgentPage {
             session.hangRestart = AgentRendererHangRestart(clock: chromiumClock, mayRestart: { [weak self, weak session] in
                 guard let self, let session, self.chromiumSession === session, session.page.isUnresponsive else { return false }

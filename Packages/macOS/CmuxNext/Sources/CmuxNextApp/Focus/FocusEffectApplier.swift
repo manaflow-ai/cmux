@@ -16,7 +16,7 @@ import CmuxNextCompat
 /// follows the responder (first responder in the key window).
 final class FocusEffectApplier: FocusEffectApplying {
     private unowned let controller: WindowController
-    /// The CEF page this window gave focus to, and the key changes focusing one makes (#24913).
+    /// The CEF page this window gave focus to, and the key changes focusing one makes.
     private lazy var pageFocus = ChildPageFocus(keys: AppKitKeyWindows(), canTakeKeys: { ($0 as? CEFTab)?.canTakeKeys ?? true },
                                                 keepAsk: { ($0 as? CEFTab)?.keepFocusAsk() }, dropAsk: { ($0 as? CEFTab)?.dropFocusAsk() }) { [weak self] page, focused in
         if let page = page as? any BrowserTab { self?.setPageFocus(page, focused) }
@@ -117,7 +117,7 @@ final class FocusEffectApplier: FocusEffectApplying {
         case .addressBar(let pane, let tab):
             guard case .browser(let entry)? = presented(pane: pane, tab: tab) else { return }
             blurChildWindowPage()
-            // Not a bar leaving the window (its pane mid-move): an edit begun there ends at once (cx-p0fz).
+            // Not a bar leaving the window (its pane mid-move): an edit begun there ends at once.
             guard let bar = entry.chrome?.addressBar else { return }
             if bar.window === window, !bar.isHiddenOrHasHiddenAncestor, !responder(of: window, isInside: bar) {
                 if controller.focus.isReturningToOmnibar { bar.restoreFocus() } else { bar.focus() }
@@ -210,7 +210,7 @@ final class FocusEffectApplier: FocusEffectApplying {
                 else if controller.services.keyWindowSource() === window { pageFocus.refocus(page) }
                 return
             }
-            // One key change (#24913): the old page blurs without this window taking the keys
+            // One key change: the old page blurs without this window taking the keys
             // back first; the grant moves them straight to the new page window.
             pageFocus.focus(page)
         }
@@ -256,7 +256,7 @@ final class FocusEffectApplier: FocusEffectApplying {
     /// has the keys (a page Chromium activated without a click, e.g. a new
     /// tab's page window; input-spec.md B11): this window takes them back.
     /// Never activates the app (no key window while it is inactive). No key change when this
-    /// window is key already (#24913).
+    /// window is key already.
     private func reclaimKeyFromPageWindow() {
         guard let window = controller.window else { return }
         pageFocus.reclaim(into: window) { ChildWindowKeyRule.shouldReclaim(facts(of: $0, in: window)) }

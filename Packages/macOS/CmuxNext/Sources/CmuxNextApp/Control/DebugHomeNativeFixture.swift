@@ -194,7 +194,7 @@ final class DebugHomeNativeFixture: InternalPageProvider {
             field.insertText(params["text"]?.stringValue ?? "", replacementRange: field.selectedRange())
             ok = true
         case "send":
-            // A refused send is never ok: a test cannot pass on a dropped send (cx-ebm.55).
+            // A refused send is never ok: a test cannot pass on a dropped send.
             if let refusal = view.sendDraft() { return .object(["ok": .bool(false), "refused": .string(refusal)]) }
             ok = true
         case "thread", "escape":

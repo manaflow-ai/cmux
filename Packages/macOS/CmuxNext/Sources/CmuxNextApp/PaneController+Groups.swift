@@ -47,7 +47,7 @@ extension PaneController {
             guard let tab = tab(tabID) else { return }
             groupCommand("remove-tabs-from-group", groupWrites.remove([tab]))
         case .createGroup(let item, let tabs):
-            // Writes stay on the token path until the daemon takes `#RRGGBB` for tab groups (cx-wqn5).
+            // Writes stay on the token path until the daemon takes `#RRGGBB` for tab groups.
             groupCommand("create-tab-group", groupWrites.create(tabs.compactMap { tab($0) }, name: item.name, color: item.colorToken.rawValue))
         case .group(let command):
             run(command)
@@ -88,7 +88,7 @@ extension PaneController {
             }
         case .moveToNewWindow:
             // The menu's Move Group to New Window: the action places the moved
-            // workspace (the raw daemon move left it at the daemon's place, cx-caoh).
+            // workspace (the raw daemon move left it at the daemon's place).
             services.registry.perform("tabGroup.moveToNewWindow", invocation: ActionInvocation(target: ActionTargetRef(kind: .tabGroup, id: id)))
         case .save:
             groupCommand("save-tab-group") { c, _ in _ = try await c.saveTabGroup(group) }

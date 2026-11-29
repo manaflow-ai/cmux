@@ -75,7 +75,7 @@ nonisolated enum AcpmuxPaneMethods {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
               object["jsonrpc"] as? String == "2.0" else { return refuse(.invalidFrame, nil, nil) }
         let id = object["id"].flatMap(rawID)
-        // Only the keys the pane sends (cx-6o0): a `result` or `error` would make a request read as
+        // Only the keys the pane sends: a `result` or `error` would make a request read as
         // a response, and the daemon might act on any other key it knows.
         guard Set(object.keys).isSubset(of: frameKeys) else { return refuse(.invalidFrame, object["method"] as? String, id) }
         guard let method = object["method"] as? String else { return refuse(.methodRefused, nil, nil) }
@@ -91,7 +91,7 @@ nonisolated enum AcpmuxPaneMethods {
 
     /// The first frame with the LocalApp token in `_meta.acpmux` (the host's own token; the page
     /// never sees it). Any `personKey` the page put there is removed: the key never crosses the
-    /// socket (cx-fcaq); the host proves it after this frame (``AgentPaneTransport``).
+    /// socket; the host proves it after this frame (``AgentPaneTransport``).
     static func withLocalAppToken(_ object: [String: Any], _ token: String) -> [String: Any] {
         var object = object
         var params = object["params"] as? [String: Any] ?? [:]
@@ -137,7 +137,7 @@ nonisolated enum AcpmuxPaneMethods {
     }
 
     /// Whether a granting frame of `method` may use the current gesture: a permission allow needs
-    /// the person's fresh click or permission shortcut, never a typing gesture (cx-ocdz).
+    /// the person's fresh click or permission shortcut, never a typing gesture.
     @MainActor static func answerAllowed(_ method: String?, _ gestures: AgentPaneUserGestures) -> Bool {
         // A preset approval lets agents start chats with no prompts from then on: a click, never typing.
         let answers = method == "_acpmux/permission_respond" || method == "_acpmux/permission_group_respond"

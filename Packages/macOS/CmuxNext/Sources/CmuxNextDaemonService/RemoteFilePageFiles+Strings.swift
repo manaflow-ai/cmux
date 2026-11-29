@@ -1,15 +1,15 @@
 public import Foundation
 
-/// What a page says about a file of another machine (table `RemoteFiles`; #25581).
+/// What a page says about a file of another machine (table `RemoteFiles`).
 extension RemoteFilePageFiles {
-    /// A file of another machine (#25581) whose machine did not answer.
+    /// A file of another machine whose machine did not answer.
     public static func remoteOffline(_ machine: String) -> String {
         String(format: String(localized: "filePages.remote.offline",
                               defaultValue: "“%@” is not connected. The file shows again when it reconnects.",
                               table: "RemoteFiles", bundle: .localizedModule), machine)
     }
 
-    /// A file of another machine (#25581) larger than one write to it can carry.
+    /// A file of another machine larger than one write to it can carry.
     public static func remoteTooLargeToSave(_ machine: String) -> String {
         String(format: String(localized: "filePages.remote.tooLargeToSave",
                               defaultValue: "This file is too large to save to “%@” from this Mac. Files up to 12 MB save here.",

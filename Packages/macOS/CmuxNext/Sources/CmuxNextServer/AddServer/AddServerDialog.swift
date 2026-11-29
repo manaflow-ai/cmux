@@ -33,7 +33,7 @@ public final class AddServerDialog {
         panel.onHide = { [weak self] in self?.hidden() }
     }
 
-    // Not an isolated deinit (cx-t7hu): the handle is Sendable and cancels from any thread.
+    // Not an isolated deinit: the handle is Sendable and cancels from any thread.
     nonisolated deinit {
         watch?.cancel()
     }

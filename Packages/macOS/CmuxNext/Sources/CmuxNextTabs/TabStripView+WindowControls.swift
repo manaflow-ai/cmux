@@ -25,7 +25,7 @@ extension TabStripView {
 
     /// Tabs are vertically centered in whatever height the strip gets; in a minimal window's top row
     /// they sit midway between the window's top edge and the strip's bottom, equal gaps above and
-    /// below (#38054), and the card's top moves them onto the row's shared line (`TopRowLine`: the
+    /// below, and the card's top moves them onto the row's shared line (`TopRowLine`: the
     /// traffic lights', the toolbar band's and the sidebar's + line, Leo 2026-11-07). Measured where the
     /// pane will rest (``restingDrop``), as the inset is: a strip sliding through the top row lays out
     /// once for its final place and its tabs move with it, never pinned to the line on the way.
@@ -35,7 +35,7 @@ extension TabStripView {
         if TopRowLineLook.tunable.value != .off, let window, let content = window.contentView {
             let strip = restingWindowRect().strip
             if WindowTitlebar.isInTopRow(strip, in: window), WindowTitlebar.topRowEvensPillGaps(in: window) {
-                // Equal gaps from under the window's rim and to the strip's bottom; the card's top brings them to the line (#38054).
+                // Equal gaps from under the window's rim and to the strip's bottom; the card's top brings them to the line.
                 let row = PaneChromeMetrics(stripHeight: bounds.height, tabHeight: tabHeight, panePadding: 0)
                 return row.pillTop(stripTop: content.bounds.maxY - strip.maxY, rim: WindowTitlebar.topRowRim(in: window), scale: scale)
             }

@@ -6,7 +6,7 @@ import Carbon.HIToolbox
 /// key at its US QWERTY position rather than the character the selected layout
 /// types, as macOS's "Dvorak - QWERTY Command" layout. A Dvorak typist then
 /// finds Cmd-C, Cmd-V and Cmd-T where a US keyboard has them. Follow My Layout
-/// (the default) keeps the typed character (#16237). The switch is
+/// (the default) keeps the typed character. The switch is
 /// ``ActionRegistry/matchesQwertyPositions``; key readers take it as an
 /// argument. This is the native half until the app FFI pin carries
 /// cmux-keymap (`cmux_keymap_candidates`, the same table in Rust); then the

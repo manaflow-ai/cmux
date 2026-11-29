@@ -38,7 +38,7 @@ public final class SandboxRunFollower {
             (self.wait, self.kind, self.defaultsKey) = (wait, kind, defaultsKey)
         }
 
-        /// Sandboxed Runs (hq#3367).
+        /// Sandboxed Runs.
         public static func runs(wait: @escaping Wait) -> Source {
             Source(wait: { id, team, _ in try await wait(id, team) }, kind: .runs, defaultsKey: SandboxRunFollower.defaultsKey)
         }
@@ -113,7 +113,7 @@ public final class SandboxRunFollower {
     /// Task `id`, followed now, changed at `changed` with its turn `running` or not, as the owner's list shows it.
     public func refresh(_ id: String, changed: Date, running: Bool) { step(Event(on: "refresh", id: id, changed: changed, running: running)) }
 
-    /// The signed-in owner's list answered with `listed`: its incognito ids neither followed nor listed go (#31208).
+    /// The signed-in owner's list answered with `listed`: its incognito ids neither followed nor listed go.
     public func keepIncognito(listed: Set<String>) { step(Event(on: "keepIncognito", listed: listed.sorted())) }
 
     /// This app asked the server to cancel Run `id` (the person's own action): it ends silently.

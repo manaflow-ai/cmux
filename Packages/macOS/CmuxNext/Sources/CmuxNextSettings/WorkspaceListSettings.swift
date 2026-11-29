@@ -26,7 +26,7 @@ public nonisolated enum NewWorkspacePlacement: String, Hashable, Sendable, CaseI
     case top, afterCurrent, bottom
 }
 
-/// The workspace list's shape (Lawrence 2026-10-08, cx-plf5): new workspaces
+/// The workspace list's shape (Lawrence 2026-10-08): new workspaces
 /// first (`workspaces.newPlacement`; #23014 made it afterCurrent on 2026-10-20,
 /// back to top the same day at Lawrence's ask, afterCurrent again on 2026-11-06
 /// at Leo's, and top again on 2026-11-12 at Lawrence's) and one list without computer

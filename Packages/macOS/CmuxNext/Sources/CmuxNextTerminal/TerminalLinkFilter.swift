@@ -6,7 +6,7 @@ import GhosttyNextKit
 /// `cwd`, is a link. Runs off the main thread.
 public typealias TerminalLinkCheck = @Sendable (_ text: String, _ cwd: String?) -> Bool
 
-/// Which texts under a Cmd-hover are links (cx-do47.1): Ghostty asks through
+/// Which texts under a Cmd-hover are links: Ghostty asks through
 /// `ghostty_surface_set_link_filter` before it underlines, changes the pointer
 /// or opens a regex link, so a path that names no file is plain text. Ghostty
 /// asks on its renderer thread and on main with the terminal lock held, so the

@@ -21,7 +21,7 @@ public struct CloudEnvironmentBootstrap: Sendable {
     }
 
     /// The launch's read, with no network read when it can (`resolve(cacheFirst:)`): the fetch held every launch's
-    /// first window up to 1.5 s (cmuxterm-hq#7289). `refresh`, awaited once the window is up by the task that owns
+    /// first window up to 1.5 s. `refresh`, awaited once the window is up by the task that owns
     /// the launch read, fetches the backend's client-config into the cache for the next launch; it does nothing when
     /// this read already fetched it. Cancelling that task (Quit) kills the CLI (ProcessRunner), and the CLI's cache
     /// write is fenced by when its fetch started, so an older fetch never replaces a newer one's cache.

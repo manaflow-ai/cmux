@@ -2,7 +2,7 @@ public import CmuxNextSettings
 public import Foundation
 
 /// One recently closed tab, screen or workspace as the New Tab page's Recently Closed section
-/// shows it (cx-d0d.60): the history's closed entry (`HistoryService.closedEntries`). Clicking it
+/// shows it: the history's closed entry (`HistoryService.closedEntries`). Clicking it
 /// reopens it through `tab.jump {target: "closed", id}`.
 public nonisolated struct AgentPaneClosedItem: Hashable, Sendable {
     public enum Kind: String, Sendable {

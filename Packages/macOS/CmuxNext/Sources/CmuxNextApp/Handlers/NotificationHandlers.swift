@@ -40,7 +40,7 @@ enum NotificationHandlers {
         })
         registry.bind("markOldestUnreadAndJumpNext", requires: ack, daemon: context.daemon, run: { _ in try run(.markOldestAndJumpNext, context) })
         registry.bind("markAllNotificationsRead", requires: ack, daemon: context.daemon, run: { _ in try run(.markAllRead, context) })
-        // Toggle Unread (Option-Command-U), classic's rule (#44931): a workspace that shows an unread dot is read, all of
+        // Toggle Unread (Option-Command-U), classic's rule: a workspace that shows an unread dot is read, all of
         // it, as its row's Mark as Read; else the focused tab is marked unread, as classic marks the focused panel (any tab,
         // no notification needed). The workspace row's Mark as Read / Mark as Unread show this key.
         registry.bind("toggleUnread", run: { invocation in

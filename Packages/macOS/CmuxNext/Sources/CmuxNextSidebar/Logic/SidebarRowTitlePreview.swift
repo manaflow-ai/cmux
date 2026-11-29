@@ -11,7 +11,7 @@ extension SidebarSection {
     }
 
     /// The preview rows' section: a chat with a terminal and a page beside it, a workspace that is
-    /// one chat, terminals only, a one-chat workspace named after its chat (cmux#25416), and a
+    /// one chat, terminals only, a one-chat workspace named after its chat, and a
     /// page in front of a chat.
     public static func rowTitlePreview() -> [SidebarSection] {
         let machine = rowTitlePreviewMachine

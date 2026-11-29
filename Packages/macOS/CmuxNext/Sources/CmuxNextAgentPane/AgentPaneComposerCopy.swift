@@ -114,7 +114,7 @@ extension AgentPaneImageCopies {
         for file in files { names[file.index] = file.file.lastPathComponent }
         let html = await composerHTML(text, copyID: copyID, order: order, files: names)
         // The files were made off the main actor: a chat that turned remote meanwhile puts none of
-        // this Mac's own files on the pasteboard (cx-k21v).
+        // this Mac's own files on the pasteboard.
         if model.chatIsElsewhere { files.removeAll { $0.isLocal } }
         guard !Task.isCancelled, model.droppedPaths.generation == generation,
               model.replyLinks.composerCopyRevision == revision else { return AgentPaneModel.replyFailure(.openFailed) }

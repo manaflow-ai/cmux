@@ -17,7 +17,7 @@ extension SidebarDocStore {
         case .ungroup(let group): return ([["op": "group.ungroup", "id": item(group: group)]], true)
         case .toggleCollapse(.group(let group)):
             // Persisted in the document, so a rebuild keeps it (no undo step). The shown records: a group created
-            // or folded a moment ago, still in flight, toggles from what it shows (#26382).
+            // or folded a moment ago, still in flight, toggles from what it shows.
             guard case .group(_, _, _, let collapsed)? = shownRecords.items[item(group: group)]?.body else { return nil }
             return (update(group, ["collapsed": !collapsed]), false)
         case let .createGroup(group, name, color, workspaces, anchor, collapsed, _):
@@ -48,7 +48,7 @@ extension SidebarDocStore {
     /// The document item of group `group` (`SidebarDocRecords.groupItem(personal:)`: `itm_g_<id>` for a personal
     /// group, the id itself for a group the document made or an item id); the id as it is when the document holds
     /// no such group (one just created, still in flight). An edit named by the personal id (`grp_…`) was refused
-    /// `unknown_item` (#22996).
+    /// `unknown_item`.
     func item(group: GroupID) -> String { Self.item(group: group, in: records) }
 
     static func item(group: GroupID, in records: SidebarDocRecords) -> String {

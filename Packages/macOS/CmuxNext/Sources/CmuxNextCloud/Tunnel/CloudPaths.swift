@@ -126,7 +126,7 @@ public struct CloudPaths: Sendable {
         return MachineRecord(id: String(parts[0]), stamp: String(parts[1]))
     }
 
-    /// The ids in the `device-id` of each folder under ``root`` (`<root>/<backend namespace>`, #35284): the
+    /// The ids in the `device-id` of each folder under ``root`` (`<root>/<backend namespace>`): the
     /// install ids launches that selected those backends named this Mac with. Blocking disk I/O: call it off
     /// the main thread.
     public func backendDeviceIDs() -> [String] {

@@ -1,4 +1,4 @@
-/// The last name each tab gave the sidebar row of its workspace (hq#1957), so
+/// The last name each tab gave the sidebar row of its workspace, so
 /// a row keeps it while that same tab's name is briefly unknown. A chat's
 /// title lives in the turn store, which knows nothing between a relaunch or a
 /// watch reconnect and its first page; without this every chat-named row read

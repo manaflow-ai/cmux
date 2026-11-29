@@ -264,7 +264,7 @@ extension AgentPaneView {
     }
 
     /// Shown when the pane runs on another cmux install's acpmux (NIGHTLY and Release share
-    /// `~/.acpmux`): this app cannot allow that daemon's requests (cx-fcaq).
+    /// `~/.acpmux`): this app cannot allow that daemon's requests.
     static var otherInstallMessage: String {
         String(localized: "agentPane.otherInstall.message",
                defaultValue: "This chat runs on another cmux install's agent service. Approve its requests in that app.",

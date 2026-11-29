@@ -32,7 +32,7 @@ import CmuxNextCompat
 ///
 /// The notices arrive through `MainActorObservation` on the main queue, never a selector: AppKit
 /// may post these off the main thread, and a selector into this main-actor class trapped there
-/// (#18771). A post on the main thread runs the handler inline, so key changes and closes keep
+///. A post on the main thread runs the handler inline, so key changes and closes keep
 /// their synchronous order.
 @MainActor
 final class KeyWindowObserver {

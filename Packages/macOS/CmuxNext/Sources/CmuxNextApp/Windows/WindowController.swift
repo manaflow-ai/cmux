@@ -406,7 +406,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
     func windowDidEndLiveResize(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
     /// A resize with no live resize (Zoom, macOS tiling, an Accessibility client such as Rectangle,
-    /// a display change) keeps the origin and never ends a live resize: it saves here (#25568).
+    /// a display change) keeps the origin and never ends a live resize: it saves here.
     func windowDidResize(_ notification: Notification) {
         guard window?.inLiveResize != true else { return }
         services.windows.recordSaver.geometryDidChange(state)
@@ -528,7 +528,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     override func setFrame(_ frameRect: NSRect, display flag: Bool) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
 
-    /// The traffic lights, found once (`StandardWindowButtons`, cx-8w027.25).
+    /// The traffic lights, found once (`StandardWindowButtons`).
     private var standardButtons = StandardWindowButtons()
     override func standardWindowButton(_ b: NSWindow.ButtonType) -> NSButton? { // perf-hot: 1ms motion-frame
         if case .known(let button) = standardButtons.answer(b, in: self) { return button }

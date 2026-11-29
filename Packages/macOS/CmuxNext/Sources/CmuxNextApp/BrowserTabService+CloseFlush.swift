@@ -2,7 +2,7 @@ import CmuxNextBrowserHistory
 import CmuxNextDaemon
 import Foundation
 
-/// A closing browser tab's record and history (cx-d0d.73): the daemon copies
+/// A closing browser tab's record and history: the daemon copies
 /// both into Reopen Closed at the close and then deletes them, so the page's
 /// newest ones (a navigation still in the write-back delay, the scroll
 /// position) are saved first, and `untrack` would drop a pending write. The

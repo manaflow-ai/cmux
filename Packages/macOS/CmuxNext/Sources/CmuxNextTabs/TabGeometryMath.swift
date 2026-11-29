@@ -64,7 +64,7 @@ public struct TabScrollMath {
     }
 }
 
-/// Where the strip shows its tabs for a scroll offset (cx-kp9b4): the pinned
+/// Where the strip shows its tabs for a scroll offset: the pinned
 /// tabs and the gap after them are a band fixed at the leading edge (Safari,
 /// Arc), and only the unpinned tabs scroll, under and after it. The scroll
 /// range does not change: the unpinned tabs (content minus band) scroll in the

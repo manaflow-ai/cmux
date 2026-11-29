@@ -454,7 +454,7 @@ public struct InstallProfile: Hashable, Sendable {
         self.fallbackDeviceName = fallbackDeviceName
     }
 
-    /// The cmux Mac app (cx-wb5.64): the phone grant plus `mutate-shared`
+    /// The cmux Mac app: the phone grant plus `mutate-shared`
     /// (start, pause and rename team machines through the credential relay);
     /// never `execute`. The server caps a mac register to this set.
     public static let mac = InstallProfile(kind: "mac", name: "cmux", platform: "macos",

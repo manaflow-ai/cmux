@@ -23,7 +23,7 @@ public nonisolated enum NewTabTemplate: String, Sendable, Hashable, CaseIterable
     case console
     /// The Terminal | Browser | Agent page.
     case classic
-    /// Terminal-first (picked at the first run, cmux#48416): a person's New Tab (Cmd-T) opens a
+    /// Terminal-first (picked at the first run): a person's New Tab (Cmd-T) opens a
     /// terminal (cmux-window-rules `tabs::new_tab_kind`), and splits keep the terminal.
     case terminal
 

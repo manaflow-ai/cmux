@@ -14,7 +14,7 @@ public nonisolated enum TopRowLineLook: String, Sendable, CaseIterable, Hashable
     case concentric
     /// Everything centers on the traffic lights' line, the one line the window cannot
     /// move; the main pane's card moves down to bring the top row's pills to it, and the pills keep
-    /// equal gaps above and below them (#38054). Where the card cannot reach it, the line is the pills'.
+    /// equal gaps above and below them. Where the card cannot reach it, the line is the pills'.
     case lights
     /// The controls follow the tabs: the band and the + center on the line the top-row pills keep on
     /// their own padding (the pane padding above the strip plus the pill's inset, `PaneChromeMetrics`;
@@ -73,7 +73,7 @@ public nonisolated struct TopRowLine: Equatable, Sendable {
 
     /// The line the top row's pills reach with the card's top `cardTop` down: their center
     /// (`PaneChromeMetrics.topRowPillCenter`). The pills keep equal gaps above and below and only the
-    /// card moves to reach a line (#38054), so a line the card cannot reach (Comfortable and
+    /// card moves to reach a line, so a line the card cannot reach (Comfortable and
     /// Spacious, whose pills center below the lights' line with the card at the window's top) gives
     /// way to the pills': the toolbar band, the sidebar's + and the pane's buttons stay on the tabs'
     /// line, and the traffic lights move onto it (``TrafficLightsLine``).
@@ -123,7 +123,7 @@ extension WindowTitlebar {
     }
 
     /// Whether the top row's strips center their pills between the window's top edge and the divider
-    /// under the row (#38054): a minimal window with the tab bars on top and the lights showing, a
+    /// under the row: a minimal window with the tab bars on top and the lights showing, a
     /// line variant other than `off`, and no floating panes (each of those pills centers in its own card).
     public static func topRowEvensPillGaps(in window: NSWindow) -> Bool {
         let look = TopRowLineLook.tunable.value

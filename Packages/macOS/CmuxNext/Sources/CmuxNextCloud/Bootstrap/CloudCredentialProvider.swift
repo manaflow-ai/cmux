@@ -4,7 +4,7 @@ import Foundation
 import os
 
 /// Serves the `credential` provider family on the local daemon connection
-/// (cx-wb5.63): registers after each handshake where the daemon said this
+///: registers after each handshake where the daemon said this
 /// is the verified cmux app (`client-hello` `user_origin_allowed`, the same
 /// claim the daemon checks on `apps-provider-register`), and answers every
 /// `apps-provider-request` of the family through ``CloudCredentialRelay``

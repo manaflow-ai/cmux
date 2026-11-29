@@ -22,7 +22,7 @@ struct PrewarmWaitingInstall {
 
 extension UpdaterService {
     /// How long an install click waits for a pre-warm still running before the install goes on
-    /// without it: the pre-warm saves the update's first launch about 2.7 s (#43890), and a person
+    /// without it: the pre-warm saves the update's first launch about 2.7 s, and a person
     /// who clicks Restart to Update seconds after the update staged (Leo's NIGHTLY: 3 s) finds most
     /// of it done already.
     static let prewarmInstallBound: Duration = .seconds(3)
@@ -101,13 +101,13 @@ extension UpdaterService {
         prewarmWaitTimer.schedule(after: left) { @MainActor [weak self] in self?.settlePrewarmWait(done: false) }
     }
 
-    /// Stops the staged build's pre-warm if it still runs, before the installer moves the staged copy (cmux#63767).
+    /// Stops the staged build's pre-warm if it still runs, before the installer moves the staged copy.
     /// Every install reaches this: ``updaterWillInstallUpdate(build:)`` and ``updaterWillRelaunchApplication()``.
     func stopPrewarmForInstall() {
         stopPrewarm(" for the install")
     }
 
-    /// Cancels the staged update's installer (``cancelStaged``), stopping its pre-warm first (cmux#63767): Sparkle's
+    /// Cancels the staged update's installer (``cancelStaged``), stopping its pre-warm first: Sparkle's
     /// cancel removes the staging folder, and Leo's NIGHTLY crashed exactly so, a newer build replacing the staged one
     /// 1 s after its pre-warm started. Every cancel of a staged update in this app goes through here.
     /// - Returns: whether an installer was held and is now cancelled.

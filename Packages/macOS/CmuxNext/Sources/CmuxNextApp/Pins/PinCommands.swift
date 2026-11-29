@@ -42,7 +42,7 @@ struct PinCommands {
     /// not destructive and happen often (Lawrence 2026-10-18: the "Move Undo"
     /// toast "keeps on showing up every single time"). `inverse` registered
     /// during an undo fills the redo. Nil `inverse`: a change sent, not
-    /// answered yet (`ToastUndoStep.pending`, cx-kpicb); the reply fills the step it returns.
+    /// answered yet (`ToastUndoStep.pending`); the reply fills the step it returns.
     @discardableResult func registerUndo(title: String, filling: PinUndoStep? = nil, _ inverse: (@MainActor (PinCommands) -> Void)?) -> PinUndoStep? {
         let windows = context.services.windows
         guard let window = windows.active?.window ?? NSApp.keyWindow ?? NSApp.mainWindow ?? windows.controllers.last?.window else { return nil }

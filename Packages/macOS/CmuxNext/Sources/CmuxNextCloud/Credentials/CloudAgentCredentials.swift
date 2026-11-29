@@ -265,7 +265,7 @@ public final class CloudAgentCredentials {
         guard connection.enabled, connection.signedIn else { return false }
         do {
             // A Cloud machine back from a pause (a new link) or a pane reattached reads the credential again from this
-            // Mac's acpmux, which may not answer for a moment: read again within the bound, as a start does (cmux#64262).
+            // Mac's acpmux, which may not answer for a moment: read again within the bound, as a start does.
             guard let credential = try await Self.retryingUnavailable({
                 try await self.boundCredential(delivery.binding, model: delivery.model, harness: delivery.harness)
             }) else { return false }
@@ -275,7 +275,7 @@ public final class CloudAgentCredentials {
             delivery.onDelivered()
             return true
         } catch Failure.unavailable(_, _) {
-            // Still unread: no notice ("temporarily unavailable" over an idle chat's composer was a dead end, cmux#66354).
+            // Still unread: no notice ("temporarily unavailable" over an idle chat's composer was a dead end).
             // The next key sync reads it again (a minute later, or on the next connection change or link).
             if keyDeliveries[chat]?.id == delivery.id { keyReadPending = true }
         } catch let failure as Failure {
@@ -357,7 +357,7 @@ public final class CloudAgentCredentials {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.credentials")
 
     /// Follows the app's Cloud machines' handshakes (`links`, read under observation) until the app quits, and
-    /// sends each machine's chats their credentials again on every new one (cmux#57418): a VM that paused and
+    /// sends each machine's chats their credentials again on every new one: a VM that paused and
     /// resumed, a daemon an update, crash or rollback restarted. The machine's acpmux keeps a launch
     /// credential only in memory, so one restarted while the chat's agent slept lost it and the next turn ran
     /// signed out ("Not logged in · Please run /login"). A refused daemon (`refused`) is no link.

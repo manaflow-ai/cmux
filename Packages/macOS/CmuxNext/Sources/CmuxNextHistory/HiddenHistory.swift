@@ -12,7 +12,7 @@ public nonisolated struct HiddenHistory: Hashable, Sendable, Codable {
         public var kind: String?
 
         /// This range with both ends at whole Unix milliseconds, the precision the daemon stores
-        /// (cmux-history `HiddenRange`), so a local hide equals its daemon copy (cmux#38381).
+        /// (cmux-history `HiddenRange`), so a local hide equals its daemon copy.
         public var daemonRounded: Range {
             Range(from: HiddenHistory.daemonRounded(from), until: HiddenHistory.daemonRounded(until), kind: kind)
         }

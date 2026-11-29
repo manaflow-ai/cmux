@@ -91,7 +91,7 @@ final class CloudMoveAsks {
 
     /// After a launch: each chat tab whose move a quit, an update relaunch or a stop left unfinished
     /// (``CloudMoveRetries``) shows the move's card again, saying it didn't finish, with Retry, once
-    /// this Mac's tree lists the tab (cx-rppd.16). Retry runs the move as the person's: ``CloudMove``
+    /// this Mac's tree lists the tab. Retry runs the move as the person's: ``CloudMove``
     /// finishes it on its pinned machine, or only opens the moved chat's tab there.
     func offerUnfinished(services: AppServices) {
         guard unfinishedOffer == nil else { return }

@@ -1,7 +1,7 @@
 import CmuxNextDesign
 import QuartzCore
 
-/// The tab's status badge in a status icon set (cx-kxa2): with a candidate
+/// The tab's status badge in a status icon set: with a candidate
 /// set chosen (`StatusIconSet`, Debug Settings `status.iconSet`), needs
 /// input, done and failed draw the set's mark (with the OSC 7501 blocked
 /// kind) where the colored dot draws (the trailing cluster, TabCell+TrailingMarks). The default set

@@ -6,7 +6,7 @@ import Foundation
 /// the client-minted ids. Undone exactly; never applied once the daemon has a pane with the same
 /// public id, so the two never show side by side. The daemon reports that pane (`pane-added`)
 /// before the layout that places it (`layout-changed`): in between, the split places the
-/// daemon's pane instead, so the screen never shows unsplit (cx-ry0y).
+/// daemon's pane instead, so the screen never shows unsplit.
 ///
 /// The echo does no work (perf I3, plans/cmux-next/perf-speed-of-light.md): the provisional pane
 /// is one `PaneModel` for the intent's whole life, and the daemon's pane-added updates that same
@@ -45,7 +45,7 @@ import Foundation
         }
     }
 
-    /// A split stays until the daemon's layout places its pane (cx-ry0y): `pane-added` and the
+    /// A split stays until the daemon's layout places its pane: `pane-added` and the
     /// `layout-changed` that places it can land after the reply's settle sequence, and undoing
     /// the split before them showed the pane unsplit for one turn. One whose pane is gone again
     /// (``paneGone(_:in:)``) settles at once: waiting for a snapshot left it applying, and its

@@ -35,7 +35,7 @@ struct AppEnvironment: Sendable {
     /// no-activate: where windows open for agent screenshots.
     let testWindow: TestWindowPlacement?
     /// `CMUX_NEXT_LAUNCH_DISPLAY`: the display shell windows open on (`LaunchDisplay`), the
-    /// built-in one by default in a tagged dev build (#51115); nil keeps the usual placement.
+    /// built-in one by default in a tagged dev build; nil keeps the usual placement.
     var launchDisplay: LaunchDisplay?
     /// Mark this run for crash recovery (`AppRunMarker`): only the real app
     /// process, never tests that build `AppServices`.
@@ -83,7 +83,7 @@ struct AppEnvironment: Sendable {
     var homeCachesDirectory: URL?
 
     var tag: String? { launch.tag }
-    /// The build whose state roots this app uses (per-build isolation, cx-is1kf).
+    /// The build whose state roots this app uses (per-build isolation).
     var build: BuildIdentity { Self.build(launch: launch) }
 
     /// This app's build (`LaunchIdentity.build`: its bundle id and shipped tag),
@@ -131,7 +131,7 @@ struct AppEnvironment: Sendable {
         )
     }
 
-    /// `CMUX_NEXT_LAUNCH_DISPLAY` for `build`: a tagged DEV build defaults to the built-in display (#51115).
+    /// `CMUX_NEXT_LAUNCH_DISPLAY` for `build`: a tagged DEV build defaults to the built-in display.
     /// NIGHTLY (also cmux NEXT's `.cmux-next`, whose bundle id carries a tag too), RC, staging and
     /// release keep the usual placement unless the variable asks.
     nonisolated static func launchDisplay(_ environment: [String: String], build: BuildIdentity) -> LaunchDisplay? {

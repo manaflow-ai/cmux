@@ -3,7 +3,7 @@ import Foundation
 extension AgentPaneModel {
     /// Shell mode's requests (``AgentPaneShell``): `shell.run`, `shell.read` and `shell.stop`.
     /// A chat on another machine (Cloud, SSH) runs its commands on that machine, in its folder
-    /// there, through the machine's daemon (``AgentPaneShell/machine``); never on this Mac (cx-k21v).
+    /// there, through the machine's daemon (``AgentPaneShell/machine``); never on this Mac.
     /// Each side reaches only its own runs: such a chat's read or Stop of an id not started on a
     /// machine is refused, and a chat of this Mac never reaches a machine's run.
     func respondToShell(_ request: AgentPaneRequest) async -> [String: Any] {

@@ -23,7 +23,7 @@ extension AgentPaneView {
     /// `waitForAnimations`, up to 1 s) whether its menus finished animating. `open_waits` is the host's
     /// count of waits for another process before this open's first paint (``AgentPaneOpenWaits``).
     /// `debug_hook` is whether the page installed `cmuxAcpmuxDebug`, which every other page verb needs, and
-    /// `pane_failure` the throw that took the page down (PaneBoundary.tsx), so a bench names it (hq#15602).
+    /// `pane_failure` the throw that took the page down (PaneBoundary.tsx), so a bench names it.
     public func debugReadiness(pane: String, waitForAnimations: Bool = false) async -> JSONValue {
         let script = """
         const bodyText = (document.body?.innerText || '').trim();

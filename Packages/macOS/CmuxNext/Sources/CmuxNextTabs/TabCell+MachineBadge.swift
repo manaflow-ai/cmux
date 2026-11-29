@@ -5,7 +5,7 @@ import QuartzCore
 
 /// The small machine label of a tab whose terminal runs on another machine (plans/cmux-next/data-model.md
 /// 1.2b): quiet (textTertiary), or the color the person picked for that machine (`appearance.machineColors`).
-/// A Cloud chat draws a cloud glyph in that color instead of its lease's name (#45952).
+/// A Cloud chat draws a cloud glyph in that color instead of its lease's name.
 extension TabCell {
     static let machineIconSize: CGFloat = 12
 

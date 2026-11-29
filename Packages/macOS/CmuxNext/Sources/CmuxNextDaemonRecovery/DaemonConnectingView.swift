@@ -8,7 +8,7 @@ import CmuxNextDesign
 /// launch with this view, so the app is never windowless while the daemon
 /// is slow or unreachable. While connecting it is the empty main pane beside the
 /// sidebar, as the window looks without a workspace (no cmux mark: the window must look
-/// usable at once, cx-r650e). Automatic startup and restoration show no connection chatter.
+/// usable at once). Automatic startup and restoration show no connection chatter.
 /// Once the startup deadline passes, the existing failure state offers Retry Now and, for a
 /// stuck owner, Restart cmux-tui, with Copy Details for the raw error.
 public final class DaemonConnectingView: NSView {
@@ -105,7 +105,7 @@ public final class DaemonConnectingView: NSView {
         self.state = state
         switch state {
         case .connecting, .connected:
-            // Connected: what is left is the first workspace (cx-b4sjc), not cmux-tui, so no status line (cx-r650e).
+            // Connected: what is left is the first workspace, not cmux-tui, so no status line.
             titleLabel.stringValue = ""
             titleLabel.alphaValue = 0
             detailLabel.stringValue = ""

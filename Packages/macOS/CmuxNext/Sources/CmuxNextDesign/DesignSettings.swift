@@ -238,7 +238,7 @@ public final class DesignSettings {
     /// Off by default (flipping it is Leo's call): the `CmuxNextSideSlidePageHold` user default or
     /// `debug.motion {"kind":"sideSlidePageHold","on":true}` turns it on.
     public var sideSlidePageHold = UserDefaults.standard.bool(forKey: "CmuxNextSideSlidePageHold")
-    /// `home.channelsEnabled`: the sidebar shows the Channels entry after Home (cx-frn2y); off by default.
+    /// `home.channelsEnabled`: the sidebar shows the Channels entry after Home; off by default.
     public var homeChannelsEnabled = false
     /// `home.chiefBubbleStyle` is `theme`: the Chief chat's bubbles take the theme's colours; false (the
     /// default) keeps iMessage's blue and grey. The Home transcript follows it (`HomeNativeTranscriptView.bubbleStyle`).
@@ -519,7 +519,7 @@ public final class DesignSettings {
     public var sidebarSide: SidebarSide = .left
     /// `sidebar.spacesPosition` (R109).
     public var spacesPosition: SpacesPosition = .bottom
-    /// `sidebar.spacesVisibility` (cx-5k3r).
+    /// `sidebar.spacesVisibility`.
     public var spacesVisibility: SpacesVisibilityMode = .hover
     /// `tabs.barPosition` (R109).
     public var tabBarPosition: TabBarPosition = .top

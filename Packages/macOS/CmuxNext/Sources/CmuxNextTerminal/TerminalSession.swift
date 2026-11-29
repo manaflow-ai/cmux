@@ -256,7 +256,7 @@ public final class TerminalSession {
         #endif
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // Sendable cleanup only, so it runs on whatever thread releases the session.
     nonisolated deinit {
         eventsTask?.cancel()
@@ -271,7 +271,7 @@ public final class TerminalSession {
         surfaceView.window?.makeFirstResponder(surfaceView)
     }
 
-    /// Whether a text Ghostty detected as a link under a Cmd-hover is one (cx-do47.1): a path
+    /// Whether a text Ghostty detected as a link under a Cmd-hover is one: a path
     /// that names no file is plain text, with no underline and no open. Gets the text and the
     /// folder the shell last reported; runs off the main thread. Nil: every detected link is one.
     public private(set) var linkCheck: TerminalLinkCheck? {

@@ -35,7 +35,7 @@ public struct WorkspaceAutoNameReader {
     /// The title a Cloud chat start lends the New Tab page that sent it, and the chat it opened (`AgentCloudStartTitles`).
     let cloudStarts: AgentCloudStartTitles
     /// The Cloud tab a Mac tab shows in place (the app's `CloudFrontedChats`), nil for any other tab: the row of a
-    /// Mac tab that turned into a Cloud chat reads as that chat (cmux#55540), never as its own New Tab page.
+    /// Mac tab that turned into a Cloud chat reads as that chat, never as its own New Tab page.
     let shown: @MainActor (TabModel) -> TabModel?
 
     /// - Parameters:
@@ -92,7 +92,7 @@ public struct WorkspaceAutoNameReader {
         // chat supplies naming facts; never promote a background chat or a raw prompt.
         let sent = tab.kind == .browser ? (work ?? tab) : tab
         // A Mac tab showing a Cloud chat in place names the row as that chat; until the chat has a title of its
-        // own, as the start's prompt, which stays with the Mac tab (cmux#55540).
+        // own, as the start's prompt, which stays with the Mac tab.
         let face = shown(sent) ?? sent
         if let session = face.agentSession, !isNewTabPage(face) {
             let allowsLegacyDefaults = self.allowsLegacyDefaults(workspace)
@@ -106,7 +106,7 @@ public struct WorkspaceAutoNameReader {
             // agent still reads as the agent's name now, never frozen on the name it had at launch.
             // acpmux keeps only a few former names, so the hold remembers a match once seen (`WorkspaceAutoNameHold`).
             var formerNames = turns.formerNames(for: session)
-            // Another machine's names never unlock a name the person gave the workspace (cmux#55668).
+            // Another machine's names never unlock a name the person gave the workspace.
             // A workspace pinned to the chat's name (revision 1, `agents chat new --name`) follows once the chat
             // is renamed off that name; while the chat still has it, it stays pinned (`isFormerSessionName`).
             let matches = workspace.nameRevision == 0
@@ -168,7 +168,7 @@ public struct WorkspaceAutoNameReader {
     /// what a workspace made from it would take. A page, app or Home
     /// conversation tab gives nothing (nil): its record is titled `about:blank`.
     public func front(_ tab: TabModel) -> WorkspaceAutoName.Front? {
-        // The persisted name (`WorkspaceAutoNamer`) reads a Mac tab showing a Cloud chat as that chat too (cmux#55668).
+        // The persisted name (`WorkspaceAutoNamer`) reads a Mac tab showing a Cloud chat as that chat too.
         if let chat = shown(tab) { return front(chat) }
         if let session = tab.agentSession {
             // A page whose Send starts a Cloud chat reads as that chat from the Send (`AgentCloudStartTitles`).
@@ -205,7 +205,7 @@ public struct WorkspaceAutoNameReader {
     /// What a window's titlebar names `workspace`, whose panes show the tabs `selectedTab` picks
     /// (the window's selection): `displayName` for the one tab its sidebar row reads
     /// (`SidebarMapping.FaceTabs.face`): its agent chat while the front is an idle shell (`FaceTabs.label`). An unnamed
-    /// workspace whose shell idles at its home reads as its row does (`SidebarMapping.homeShellName`, #36283).
+    /// workspace whose shell idles at its home reads as its row does (`SidebarMapping.homeShellName`).
     public func titlebarName(_ workspace: WorkspaceModel, selectedTab: (PaneModel) -> String?) -> String {
         let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
         let newTabPages = Set(tabs.filter { isNewTabPage($0) }.map(\.id))

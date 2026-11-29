@@ -1,7 +1,7 @@
 import CmuxNextSettings
 import Foundation
 
-// `cloud.machines` `creations`: New Cloud Workspace runs in flight, from the click (cx-lu8f).
+// `cloud.machines` `creations`: New Cloud Workspace runs in flight, from the click.
 extension CloudCreations {
     var controlRows: [JSONValue] {
         all.map { creation in

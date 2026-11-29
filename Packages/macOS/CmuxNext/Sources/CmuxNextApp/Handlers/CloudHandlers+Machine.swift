@@ -569,7 +569,7 @@ extension CloudHandlers {
     }
 
     /// `cloud set-idle-pause --target machine:<id> --minutes off|15|30|60|120`. A CLI, agent or
-    /// script run gets `machine_id` and `idle_pause_minutes` back as its result (#23155); a
+    /// script run gets `machine_id` and `idle_pause_minutes` back as its result; a
     /// person's run reports a failure in a sheet. `set` stores it (`CloudService.setIdlePause`).
     static func setIdlePause(_ invocation: ActionInvocation, _ context: AppActionContext,
                              set: @escaping @MainActor (String, Int) async throws -> Void) throws {

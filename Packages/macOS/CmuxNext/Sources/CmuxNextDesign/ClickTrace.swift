@@ -4,7 +4,7 @@ import CmuxNextWakeups
 /// Where each of the person's clicks went, in every build (`cmux app clicks`, control method `input.clicks`).
 ///
 /// Leo, 2026-11-22: "for some reason i cant click into the composer of the gui chat to focus on it rn". It passed on
-/// its own two minutes later, and a release build had kept nothing that said where those clicks went (#49788). Now
+/// its own two minutes later, and a release build had kept nothing that said where those clicks went. Now
 /// each press records one line: the window AppKit gave it (its class and number: a page window, a divider catcher
 /// panel, the overlay panel, the cmux window), whether the overlay panel took it from the window under it and where
 /// a catcher or the overlay forwarded it, what each Chromium page did with the focus grant the click asked for

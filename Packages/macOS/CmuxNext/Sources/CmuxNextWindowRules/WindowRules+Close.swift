@@ -101,7 +101,7 @@ extension WindowRules.Reads {
     /// (`close::runs_known_program`). Such a close keeps its tabs in place through the read and the question, and they
     /// leave only on Close (a tab that left, then came back with the question, read as closed). A shell at its prompt
     /// or without integration is not known: only the read can tell, so that close still takes its tabs out in the
-    /// key's turn (SL-3, #31875).
+    /// key's turn (SL-3).
     /// The rule is Rust's (cmux-window-rules `close::known_to_ask`); nil from the FFI is not known, as a shell at its
     /// prompt: the read still asks.
     @MainActor public func knownToAsk(_ tabs: [TabModel], _ warnings: WindowRules.Warnings) -> Bool {

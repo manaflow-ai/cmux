@@ -35,7 +35,7 @@ extension AgentShareActions {
             let ask = AgentShareConsentAsk(chat: chat.title, ttlSecs: nil, uses: nil, invite: .init(account: account, role: role))
             return Self.answer(registry) {
                 // An invite opens the chat's whole transcript to an account: only the owner's yes
-                // makes one (#30263), asked before any share or token exists.
+                // makes one, asked before any share or token exists.
                 if !person, !(await host.shareAskOwner(ask)) { throw AgentShareDeclined(invite: true) }
                 let result = try await Self.inviteWork(chat, account: account, role: role, ttl: ttl, host: host)
                 if person { host.shareNotice(AgentShareStrings.invited(AgentShareInvites.text(result["account"]) ?? account, role: role)) }
@@ -80,7 +80,7 @@ extension AgentShareActions {
             return AgentShareResults.ended(try await Self.inviteChat(request, on: connection))
         } catch DaemonError.command(_, _, "share.needs_sign_in"?, _, _) {
             // Only a share the daemon must make in its hosted room spends the owner's token: minted
-            // now, from the API that room takes (cmux#31372), for the same invite again.
+            // now, from the API that room takes, for the same invite again.
             let room = try? await connection.request(AgentSessionShareRoomRequest())
             request.ownerToken = await host.shareOwnerToken(api: room?.ownerApi.flatMap { URL(string: $0) })
             return AgentShareResults.ended(try await Self.inviteChat(request, on: connection))

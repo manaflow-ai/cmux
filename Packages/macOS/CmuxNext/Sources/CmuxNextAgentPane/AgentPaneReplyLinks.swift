@@ -162,7 +162,7 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
 }
 
 extension AgentPaneModel {
-    /// A chat on another machine (cx-k21v): the model marked it (``remoteChat``), or only its
+    /// A chat on another machine: the model marked it (``remoteChat``), or only its
     /// connection is remote so far (``AgentPaneTransport/remoteWire`` is set when the connection
     /// opens, before the handshake marks the chat). Its agent names paths on that machine, and a
     /// path here with the same spelling is not its file.
@@ -199,7 +199,7 @@ extension AgentPaneModel {
     func respond(to request: AgentPaneReplyRequest) async -> [String: Any] {
         switch request {
         case .inspect(let paths, let urls):
-            // A chat on another machine never looks its paths up here (cx-k21v): a path gets no
+            // A chat on another machine never looks its paths up here: a path gets no
             // place (it stays a chip, never plain text), except a remote chat's raster image,
             // which `image.load` reads on that machine (``AgentPaneReplyLinks/remoteImageLoader``).
             let resolver = chatIsElsewhere ? nil : replyPaths()
@@ -283,7 +283,7 @@ extension AgentPaneModel {
     /// Opens a path chip (D4): the deny list first, then a gesture; inside a root it opens in
     /// cmux's file pages (a folder in Finder); outside, `agentPane.links.outsideRoots` decides.
     func openReplyPath(_ text: String, line: Int? = nil) async -> Result<Void, AgentPaneReplyError> {
-        // A chat on another machine never opens this Mac's files (cx-k21v), whatever
+        // A chat on another machine never opens this Mac's files, whatever
         // `agentPane.links.outsideRoots` says: its path opens on that machine, or not at all.
         guard !chatIsElsewhere else { return await openMachinePath(text) }
         let paths = replyPaths()
@@ -311,7 +311,7 @@ extension AgentPaneModel {
     /// chat's machine, in cmux's file pages, which read it through that machine's daemon. A relative
     /// path starts from the chat's folder there; the deny list applies by spelling, and the host
     /// refuses a path that reaches through a symlink there. Nothing on this Mac is looked up or
-    /// opened (cx-k21v): only the machine's path goes to ``onOpenMachineFile``.
+    /// opened: only the machine's path goes to ``onOpenMachineFile``.
     private func openMachinePath(_ text: String) async -> Result<Void, AgentPaneReplyError> {
         // Only a chat the handshake marked remote has a machine to open on; a remote wire alone,
         // before that, opens nothing anywhere.
@@ -339,7 +339,7 @@ extension AgentPaneModel {
     /// Opens `path` after every check: a folder in Finder, a file in the pane's file pages.
     private func openResolved(_ path: String, line: Int?) async -> Result<Void, AgentPaneReplyError> {
         // Checked again here, after any confirmation: the chat may have turned remote while the
-        // sheet was up (cx-k21v).
+        // sheet was up.
         guard !chatIsElsewhere else { return .failure(.pathOutsideRoots) }
         guard let canonical = AcpmuxPathPolicy.canonical(path) else { return .failure(.pathInvalid) }
         // The link may have changed between the check and now: check the secret names again.
@@ -418,7 +418,7 @@ extension AgentPaneModel {
             return Self.replyImage(image)
         case .root:
             // The read runs off the main actor, right after the check above; a chat that turned
-            // remote while it ran gets none of its bytes (cx-k21v).
+            // remote while it ran gets none of its bytes.
             let image = await replyLinks.readLocalImage(resolved.path)
             guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
             return Self.replyImage(image)

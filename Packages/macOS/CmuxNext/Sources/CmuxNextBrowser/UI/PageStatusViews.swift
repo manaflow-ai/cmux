@@ -9,7 +9,7 @@ import CmuxNextDesign
 ///
 /// Each view is made the first time it shows, as Chrome makes an infobar or
 /// its sad tab only when one is needed: a new pane's first frame shows none
-/// of them, and building all three was a third of Shift-Cmd-L's key turn (#32909).
+/// of them, and building all three was a third of Shift-Cmd-L's key turn.
 @MainActor
 final class PageStatusViews {
     /// The views made so far (nil until each first shows).

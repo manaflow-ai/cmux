@@ -1,7 +1,7 @@
 public import CmuxNextDesignTokens
 public import CoreGraphics
 
-/// The sidebar's row tokens under `sidebar.density` and `sidebar.textSize` (cx-13w3), from the
+/// The sidebar's row tokens under `sidebar.density` and `sidebar.textSize`, from the
 /// app's density tokens: the one place the sidebar's rows (SidebarDensityTokens) and its cards
 /// (``SidebarCardMetrics``, the Updated card's page through ``WebTheme``) read row height, inset,
 /// corner and text size. Compact and Expanded keep the app tokens; Comfortable adds `space2` to a

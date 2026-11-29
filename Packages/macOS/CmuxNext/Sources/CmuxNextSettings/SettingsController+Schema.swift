@@ -96,15 +96,15 @@ extension SettingsController {
         // which the file would store.)
         var value = strippingThemeFileEntries(descriptor, value)
         // A key the active theme file sets keeps an explicit value even at its default: removing
-        // it would let the file's value apply again (#44894). Only a reset (nil) returns to the file.
+        // it would let the file's value apply again. Only a reset (nil) returns to the file.
         let overThemeFile = value != nil && setsInThemeFile(descriptor.id)
         if let written = value, !overThemeFile, isUnsetValue(written, of: descriptor) { value = nil }
         // The window background's opacity and material leave Ghostty, or return to it, together.
-        // A material the active theme file sets stays the file's: Opacity alone moved (#44894).
+        // A material the active theme file sets stays the file's: Opacity alone moved.
         var linked = windowBackgroundLinkedEdits(writing: descriptor.path, value: value, inFile: root)
             .filter { !setsInThemeFile($0.path.joined(separator: ".")) }
         // Plain Backgrounds keeps every window opaque: the person's see-through Opacity or Material
-        // turns it off with the write, so the value saves and draws (#44894).
+        // turns it off with the write, so the value saves and draws.
         linked += plainBackgroundsOffEdits(writing: descriptor.path, value: value, by: writer)
         // A change to a key the active theme file sets applies over the file; a reset returns to it.
         if descriptor.path != ThemeFileExceptionsSetting.configPath {

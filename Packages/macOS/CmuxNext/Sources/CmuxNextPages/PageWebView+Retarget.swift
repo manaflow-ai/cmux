@@ -12,7 +12,7 @@ extension PageWebView {
     /// document. The same page keeps its loaded document when that document acknowledges the claim
     /// (``claimDocument(documentAttributes:)``): a parked spare held its reads, so it reads through
     /// the new routes now. A document that already ran against other routes would keep that state
-    /// with no live subscription (cx-o9kv), so it refuses and reloads.
+    /// with no live subscription, so it refuses and reloads.
     @discardableResult
     func retarget(descriptor: PageDescriptor, routes: [PageRoute], route: String? = nil,
                   documentAttributes: [String: String] = [:], surface: SurfaceKind? = nil,

@@ -3,7 +3,7 @@ public import CmuxNextCloud
 
 /// HQ #4884 ("Signed-out cloud is text only"): a person's run of a Cloud action that is
 /// unavailable only because nobody is signed in signs in, then runs the action, the way New
-/// Cloud Machine resumes after sign-in (#27104). The CLI, MCP, scripts and pages still get
+/// Cloud Machine resumes after sign-in. The CLI, MCP, scripts and pages still get
 /// ``CloudStrings/signInFirst``. The App gives it the Cloud service's reads (CloudHandlers).
 @MainActor
 public struct CloudSignInRecovery {

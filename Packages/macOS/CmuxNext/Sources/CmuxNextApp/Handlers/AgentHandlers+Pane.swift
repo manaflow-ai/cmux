@@ -11,7 +11,7 @@ import Observation
 extension AgentHandlers {
     /// The pane a new agent chat opens in (New Agent Chat, Add Harness…): the invocation's pane.
     /// Over a top page (Home), whose workspace is parked and shows no pane, a new workspace whose
-    /// only tab is the chat (`seed`), as Cmd-I opens from a workspace (cx-bun). While the active
+    /// only tab is the chat (`seed`), as Cmd-I opens from a workspace. While the active
     /// workspace has no mounted pane yet (a settling workspace), Cmd-T's shared path repairs or
     /// creates its first usable pane and `open` runs once its controller mounts. Explicit targets
     /// still fail normally instead of switching panes.
@@ -195,7 +195,7 @@ extension AgentHandlers {
         context.registry.track(result: task)
     }
 
-    /// New Agent Chat that a script or agent aims at a pane or a workspace (the CLI, MCP; #23016),
+    /// New Agent Chat that a script or agent aims at a pane or a workspace (the CLI, MCP),
     /// shown or not. The chat tab opens on the workspace store in that pane (a workspace's most
     /// recently focused one) with no window, workspace, selection or focus change, starts in
     /// `cwd` when given, and the run answers the tab, pane and workspace ids. Before, a pane no
@@ -242,7 +242,7 @@ extension AgentHandlers {
     }
 
     /// A new workspace in the active window with the chat as its only tab, when that window shows a top page (its panes never mount for a
-    /// chat), or for a person's New Cloud Chat (`cloud`, cmux#45947): this Mac's, its row the Cloud chat's from the click, taken on its machine.
+    /// chat), or for a person's New Cloud Chat (`cloud`): this Mac's, its row the Cloud chat's from the click, taken on its machine.
     static func openChatWorkspace(_ invocation: ActionInvocation, context: AppActionContext, seed source: AgentPaneSeedSource, cloud: Bool = false) -> Bool {
         let services = context.services
         let daemon = cloud ? services.machines.local : services.activeDaemon

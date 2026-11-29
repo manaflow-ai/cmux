@@ -50,7 +50,7 @@ public struct TabItemMapping {
     /// `restarting`: a kept tab this launch restarts (`DaemonService.restartsKeptTab`) draws as the
     /// running terminal it becomes, from the first frame (the app shows its own intent): the
     /// terminal icon, no failure mark, the directory its new shell starts in, so its item stays
-    /// the same when the new shell runs (cx-8w027.23).
+    /// the same when the new shell runs.
     public func item(_ tab: TabModel, fallbackTitle: String, isNewTabPage: Bool = false, restarting: Bool = false,
                      asset: (String) -> TabImage? = { _ in nil }, turns: AgentTurnStateStore = .shared,
                      harnessIcons: HarnessIconLookup = .none) -> StripTabItem {

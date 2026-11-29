@@ -22,7 +22,7 @@ enum WorkspaceVerbHandlers {
         registry.bind("workspace.newAtTop", run: { try create(context, $0, anchorFree: .top(anchor: nil)) })
         registry.bind("workspace.newAtBottom", run: { try create(context, $0, anchorFree: .bottom(anchor: nil)) })
         // Its directory, its place (below it, so in its group) and its first tab's kind
-        // (cmuxterm-hq#1829); also what New Workspace in This Group and in Same Directory ran.
+        //; also what New Workspace in This Group and in Same Directory ran.
         registry.bind("workspace.newLikeThis", run: { invocation in
             let anchor = try context.workspace(invocation).model
             let cwd = directory(of: anchor, context)
@@ -33,7 +33,7 @@ enum WorkspaceVerbHandlers {
             let name = invocation["name"]?.stringValue ?? ""
             let byUser = invocation.origin == .user
             // The group forms in one write at `workspaces.newPlacement` (last only under `bottom`, else
-            // first), not at the row's daemon slot first (no slide, cx-f6i7); no reorder races it.
+            // first), not at the row's daemon slot first (no slide); no reorder races it.
             let index = NewWorkspacePlacements.newGroupIndex(context.services)
             try create(context, invocation, anchorFree: nil) { id, bridge in
                 guard let bridge = bridge as? SidebarBridge else { return }
@@ -122,7 +122,7 @@ enum WorkspaceVerbHandlers {
 
     /// The window a new workspace next to `anchor` opens in: the anchor's window, else the active one. A Home anchor
     /// is no window's place of its own: a Chief turn names the store's Home (in whichever window holds it) as its
-    /// caller workspace, and a workspace the person started from another window went there (cmux#37366). It goes to
+    /// caller workspace, and a workspace the person started from another window went there. It goes to
     /// the window the person acts in.
     static func window(for anchor: WorkspaceModel?, _ context: AppActionContext) -> String? {
         anchor.flatMap { $0.isAnyHome ? nil : context.services.windows.actingWindow(for: $0.id) } ?? context.activeWindow?.state.id

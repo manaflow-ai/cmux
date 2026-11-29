@@ -3,7 +3,7 @@ import CmuxNextDaemon
 
 extension WorkspaceContentController {
     /// The pane a new page tab (Settings, Channels, Mac Screen, any app page) opens in: the focused pane (or `focused`),
-    /// unless it sits in a dock column (an agent chat dock, the docked Home page, cx-ebm.59.5); then the first pane of
+    /// unless it sits in a dock column (an agent chat dock, the docked Home page); then the first pane of
     /// the first non-dock column on its screen, so the page opens beside the dock, never in it; `focused` if only docks.
     var pageTabPane: PaneController? { focusedPane.map(pageTabPane(from:)) }
     func pageTabPane(from focused: PaneController) -> PaneController {

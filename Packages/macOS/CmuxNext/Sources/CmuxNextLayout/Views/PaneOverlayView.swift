@@ -106,7 +106,7 @@ final class PaneOverlayView: NSView {
     private var dismissingColor: ThemeRGB?
     /// The ring shown or flashing out marks an agent chat (`AttentionMark.agentChat`).
     private var attentionAgentChat = false
-    /// The ring's strength (`AttentionHighlightLook`, Debug Settings; cx-epgo).
+    /// The ring's strength (`AttentionHighlightLook`, Debug Settings).
     private var attentionLook = AttentionHighlightLook.tunable.defaultValue
     /// One observation of the look is registered at a time.
     private var observesAttentionLook = false
@@ -142,7 +142,7 @@ final class PaneOverlayView: NSView {
 
     /// The attention ring's running animations and model opacity (for tests and `debug.layers`).
     var attentionAnimationKeys: [String] { attention.animationKeys() ?? [] }
-    /// The attention ring (and its glow) draws nothing while held; its mark, pulse and dismiss blink go on underneath (cmux#46908).
+    /// The attention ring (and its glow) draws nothing while held; its mark, pulse and dismiss blink go on underneath.
     var holdsAttention = false {
         didSet {
             guard holdsAttention != oldValue else { return }
@@ -373,7 +373,7 @@ final class PaneOverlayView: NSView {
         // A ring that rests invisible (the flash look) keeps the border.
         let marksAttention = mark != nil && attentionSettings.drawsRing
             && Motion.attentionRestingOpacity(attentionSettings, look: AttentionHighlightLook.tunable.value) > 0
-        // Focus moving between panes never crossfades two rings (cx-f6i7): a
+        // Focus moving between panes never crossfades two rings: a
         // ring or glow leaving goes at once and the one arriving eases in, as
         // a hover fill does; the plain border comes back at once under a ring
         // that leaves and fades under one that arrives. The dim is one pane's

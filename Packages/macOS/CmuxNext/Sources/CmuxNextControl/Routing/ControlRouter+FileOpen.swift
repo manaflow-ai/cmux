@@ -1,7 +1,7 @@
 public import CmuxNextSettings
 import Foundation
 
-/// `file.open` (`cmux open <file>...`, cx-bmie): opens each file through the
+/// `file.open` (`cmux open <file>...`): opens each file through the
 /// app's `file.open` action (the path the palette, the File menu and `cmux
 /// file open --path` take), in the pane of the caller's terminal, so a file
 /// shows in the file, Markdown or image page that fits it.

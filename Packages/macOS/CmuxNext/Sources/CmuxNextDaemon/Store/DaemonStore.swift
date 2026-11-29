@@ -257,7 +257,7 @@ public final class DaemonStore: StateResourceQueries {
     /// change to one workspace: observers that track membership read it
     /// instead of `workspaces`, whose order every move changes.
     public internal(set) var workspaceSetRevision: UInt64 = 0
-    /// This Mac's former `install:<id>` hosts (its other Cloud backends' ids, #35284) -> its current one,
+    /// This Mac's former `install:<id>` hosts (its other Cloud backends' ids) -> its current one,
     /// set on this Mac's own daemon's store only: a tab this tree saved under one reads as this Mac's
     /// (``TabModel/agentSession``) at every check, where a host is compared exactly (#36015's `listedHere`
     /// rule). Every other store has none, so another machine's listing keeps the host it saved.
@@ -601,7 +601,7 @@ public final class DaemonStore: StateResourceQueries {
     /// What a tab learns when it is indexed: its agent, its observed folder and this Mac's former hosts.
     private func prime(_ tab: TabModel) {
         if tab.formerLocalHosts != formerLocalHosts { tab.formerLocalHosts = formerLocalHosts }
-        // By its terminal first: a tab a restore or reopen gave a new surface finds its agent (cmux#49392).
+        // By its terminal first: a tab a restore or reopen gave a new surface finds its agent.
         if let agent = agents.status(for: tab) { tab.setAgent(agent) }
         if let presence = heldPresence.removeValue(forKey: tab.surface) { tab.setPresence(presence) }
         tab.setObservedCwd(directories.directory(for: tab.surface))

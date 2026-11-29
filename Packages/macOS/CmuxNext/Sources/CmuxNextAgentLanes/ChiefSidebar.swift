@@ -57,7 +57,7 @@ public final class ChiefSidebar {
         /// made); false when nothing opened. Nil: a link clicked beside a tab opens as one with no tab does.
         public var openRight: ((_ session: String, _ host: String, _ beside: String) -> Bool)?
         /// Whether Chief home `host` of this Mac, not the app's own (a named Chief's), keeps
-        /// `session` in its acpmux (#28877); nil: no other home's link opens.
+        /// `session` in its acpmux; nil: no other home's link opens.
         public var keeps: (@MainActor (_ session: String, _ host: String) async -> Bool)?
         /// Chief in Side Panel (`home.chiefDock.sidePanel`): shows the active window's docked Chief and gives it the
         /// keys, the workspace staying on the stage; false when it does not apply (off, or the window shows the Chief's
@@ -83,7 +83,7 @@ public final class ChiefSidebar {
     }
 
     /// Unfolded: the idle subagents show too. Folded (the default) still shows every working or waiting one; a
-    /// failed or lost one never shows (`AgentActivityLane.isDead`, cmux#65795). This view state stays on this Mac.
+    /// failed or lost one never shows (`AgentActivityLane.isDead`). This view state stays on this Mac.
     public var showsIdleSubagents = UserDefaults.standard.bool(forKey: ChiefSidebar.showsIdleKey) {
         didSet { UserDefaults.standard.set(showsIdleSubagents, forKey: Self.showsIdleKey) }
     }
@@ -138,11 +138,11 @@ public final class ChiefSidebar {
 
     /// The Home item's look: it is the Chief (the person, 2026-11-20: "replace home with chief"; David Beyer: the
     /// Chief is a thread like the others). The name "Chief" beside Home's house, its status
-    /// (no badge, cmux#65795), and the blue unread dot of a workspace row while any of the person's
+    /// (no badge), and the blue unread dot of a workspace row while any of the person's
     /// `homeUnread` chats is unread, never a count (Lawrence 2026-10-23: "home unread indicator should just be blue dot").
     public func decorateHome(_ info: inout SidebarItemInfo, homeUnread: Int) {
         // The top row's own name, "Chief", beside Home's house (Lucas 2026-11-23), not the Chief's sparkles or picture:
-        // the Chief Activity item keeps those and its own title (cmux#48416).
+        // the Chief Activity item keeps those and its own title.
         let home = SidebarBuiltIn.home.defaultInfo
         (info.title, info.symbol, info.icon, info.favicon) = (home.title, home.symbol, home.icon, nil)
         decorate(&info)
@@ -239,7 +239,7 @@ public final class ChiefSidebar {
     }
 
     /// Opens a Chief subagent link (`cmux://chief/<home>/session/<session>`, the `aN` links in
-    /// Home's chat). Another Chief home of this Mac (a named Chief's, #28877) opens too, once
+    /// Home's chat). Another Chief home of this Mac (a named Chief's) opens too, once
     /// ``Host/keeps`` finds the session in its acpmux; one that does not keep it refuses. False
     /// when `chiefHost` is no Chief home this app can check, or nothing could show the session.
     ///

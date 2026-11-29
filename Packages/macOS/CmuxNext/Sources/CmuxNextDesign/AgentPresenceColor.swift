@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxTheme
 public import CmuxNextDesignTokens
 
-/// An agent's presence color (cx-gg84): one of the theme's ANSI accents,
+/// An agent's presence color: one of the theme's ANSI accents,
 /// picked by a stable hash of the agent's key (its session id), so the same
 /// agent keeps its color across rows, panes and restarts, and the colors
 /// follow the terminal palette, kept readable over the sidebar (`GroupColor.themeRGB`).

@@ -4,7 +4,7 @@ import CmuxNextTabs
 
 /// What the quit writes of the agent chats for the next launch (their composers and page images), never an
 /// incognito window's (leo-workspace design/spaces.md "Incognito": nothing of it is kept; spaces-incognito-audit
-/// leak 6). Each chat is read on its own machine: a tab id two machines share names two chats (#36767).
+/// leak 6). Each chat is read on its own machine: a tab id two machines share names two chats.
 @MainActor enum AgentQuitFiles {
     /// The incognito tabs among the chats' views and held composers, taken before the quit's window step closes
     /// the incognito workspaces: after that a removed tab no longer reads as incognito while its view stays shown.

@@ -135,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Every window, shell or auxiliary, opens by one placement rule.
         WindowPlacement.noActivate = environment.noActivate
         WindowPlacement.testScreen = environment.testWindow?.screen
-        // A tagged dev build opens on the built-in display (#51115); a screenshot launch's test screen wins.
+        // A tagged dev build opens on the built-in display; a screenshot launch's test screen wins.
         LaunchDisplay.current = environment.testWindow == nil ? environment.launchDisplay : nil
         // An agent launch must never come back by itself: without this, loginwindow reopens it at the
         // next login (without the agent's environment, so it activates and takes the tag's socket).
@@ -164,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppProcessRoot.shared.adopt(services)
         self.services = services; services.launchReveal.pages.bind(firstFrame) { DebugTimings.markLaunch($0) } // no page view before the first frame (startup-tti)
         services.home.ensure.ensuresAtLaunch = true // before the restore asks: the launch waits for Home, which may start after the first frame
-        // Where each agent chat rests, beside the snapshot, so a relaunch reopens it there (cx-6bgzj).
+        // Where each agent chat rests, beside the snapshot, so a relaunch reopens it there.
         AgentPaneScrollAnchors.shared = AgentPaneScrollAnchors(directory: environment.sidebarSnapshotFile?.url.deletingLastPathComponent(), files: services.agentPaneStateFiles)
         #if DEBUG || CMUX_BENCH_HOOKS
         services.windowRecord.watchLaunch(services: services) // `--record-launch`: before the first window is made
@@ -297,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let webAuthWindows = WebAuthSessionWindows(host: services, logger: services.daemon.logger,
                                                    profiles: services.browserStores.offTheRecord, signInCallbacks: services.signInCallbacks,
                                                    contextMenus: services.contextMenus, activeLook: services.activeLook)
-        // The same panel opens Connect GitHub's pages over the app's window; the app finishes GitHub's return itself, and Add project's palette steps back when it ends (cmux#55104).
+        // The same panel opens Connect GitHub's pages over the app's window; the app finishes GitHub's return itself, and Add project's palette steps back when it ends.
         webAuthHandler = GitHubInstallSheet.install(opener: webAuthWindows, auth: services.cloud.auth); webAuthWindows.onSessionEnded = { [weak palette = services.palette] in palette?.stepBackIfAside() }; DebugTimings.markLaunch("dfl.web_auth")
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURLEvent(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))

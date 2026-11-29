@@ -69,7 +69,7 @@ extension CEFTab {
     /// the page focus but moves no key (seen after an address-bar load in a fresh launch), the cmux window that shows
     /// the page keeps the keys with itself as first responder, and a typed key reaches no view: the page window takes
     /// them here, in the grant every path uses (a direct grant, one after the browser exists, one after the page
-    /// shows), and from another page window of the same cmux window. Still one key change per request (#24913); never
+    /// shows), and from another page window of the same cmux window. Still one key change per request; never
     /// from another window or an inactive app.
     func grantFocus(_ browser: Int32) {
         // A page detached for a resize motion (fork API 30) has no window on screen: a grant now moves no keys, and

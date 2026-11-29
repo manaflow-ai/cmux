@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextCloudUI
 
-// The New Cloud Workspace progress in a window's content area (cx-lu8f).
+// The New Cloud Workspace progress in a window's content area.
 extension WindowController {
     /// What the creation observation re-runs on: the shown creation, and
     /// whether its workspace is mirrored (then the window shows it).
@@ -12,7 +12,7 @@ extension WindowController {
         return "\(id):\(mirrored)"
     }
 
-    /// Shows the window's Cloud creation (cx-lu8f) until its workspace is
+    /// Shows the window's Cloud creation until its workspace is
     /// mirrored; then the window shows that workspace. False when there is
     /// none to show.
     func showCreation() -> Bool {

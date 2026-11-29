@@ -8,7 +8,7 @@ import Observation
 @MainActor
 final class AppComputerUsePermissionSource: ComputerUsePermissionSource {
     private let setup: ComputerUseSetup
-    /// The person's own input backs the gesture now (`PersonInputLedger.backsNow`, cmux#65901); by default never.
+    /// The person's own input backs the gesture now (`PersonInputLedger.backsNow`); by default never.
     private let personGesture: @MainActor () -> Bool
 
     init(setup: ComputerUseSetup, personGesture: @escaping @MainActor () -> Bool = { false }) {

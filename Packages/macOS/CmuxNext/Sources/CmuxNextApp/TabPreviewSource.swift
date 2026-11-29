@@ -21,7 +21,7 @@ final class TabPreviewSource: TabPreviewProvider {
     }
 
     func previewImage(for tab: TabID, maxPixelSize: CGSize) async -> CGImage? { await previewImage(for: tab, maxPixelSize: maxPixelSize, prompts: false) }
-    /// `prompts`: a shell showing only its prompt is pictured too (the sidebar workspace card's tiles, #56159).
+    /// `prompts`: a shell showing only its prompt is pictured too (the sidebar workspace card's tiles).
     func previewImage(for tab: TabID, maxPixelSize: CGSize, prompts: Bool) async -> CGImage? {
         if let page = pages.existingView(tab.rawValue) { return await pages.pictures.picture(of: page, maxPixelSize: maxPixelSize) }
         let image = await chats.picture(tab.rawValue, fit: maxPixelSize) { [key = tab.rawValue] in

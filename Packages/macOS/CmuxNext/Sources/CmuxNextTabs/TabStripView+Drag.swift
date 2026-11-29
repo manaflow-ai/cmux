@@ -255,7 +255,7 @@ extension TabStripView {
     /// A committed reorder: the local order and groups end once the model
     /// shows them. The store's change can trail the command's reply; ending
     /// them before it lands shows the old order for a frame and springs the
-    /// tabs back (cx-f6i7), so until then they stay, and `sync(fromModel:)`
+    /// tabs back, so until then they stay, and `sync(fromModel:)`
     /// ends them when the model changes. A move the model never shows (the
     /// daemon kept the old order) ends after `reorderSettleTimeout`.
     public func settlePendingReorder() {

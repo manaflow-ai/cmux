@@ -78,7 +78,7 @@ public struct CloudMachineRoute: Sendable {
     /// routes run only on a machine whose record reads running) runs `start` and sends the command once more. The start's
     /// link can be up on a machine whose record does not run: a click's link connect starts a paused machine and answers
     /// before its record does, and an idle pause can land as the link comes up. The start's route check was the first
-    /// exec there, and its refusal ended the start with "the machine is not running; start it first" (cmux#47638). The
+    /// exec there, and its refusal ended the start with "the machine is not running; start it first". The
     /// start runs at most once for every command this exec sends (a later refusal reuses its outcome, never starts again);
     /// a second refusal, or any other one, is thrown as it came.
     public static func startingWhenStopped(_ exec: @escaping Exec, start: (@Sendable () async throws -> Void)?) -> Exec {
@@ -142,7 +142,7 @@ public struct CloudMachineRoute: Sendable {
     /// signs in by itself (a `claude setup-token` token in its env, its saved sign-in, a key of its own) starts a Claude
     /// chat with no connection and no gateway, as acpmux launches it on that sign-in (`claude_cloud_auth.rs`: a sign-in
     /// of its own keeps own). Refusing every machine with a login on it ended those starts with "holds its own provider
-    /// sign-in" (cmux#45773). A machine whose agent service is down is still refused.
+    /// sign-in". A machine whose agent service is down is still refused.
     ///
     /// `ahead`: the machine's report as ``report()`` read it before this start (a warm spare's, ``CloudSpareReadiness``,
     /// which gives it to one start only, while the agent service run this app last keyed is the one it was read under).
@@ -216,7 +216,7 @@ public struct CloudMachineRoute: Sendable {
     /// every such start, and the way on is the person setting the agent up. A Claude or Codex start shows Set up Cloud
     /// (`cloud_setup_required`, `AgentPaneCloudStart.needsConnectionReply`), which starts again once a connection of the
     /// person's own serves the agent; only an agent Cloud cannot set up ends with ``message`` and no Retry. Either ends at
-    /// once, not after an update wait (cmux#45773).
+    /// once, not after an update wait.
     public struct NeedsConnection: Error, Sendable {
         public init() {}
         /// The card's text where Set up Cloud cannot be shown (an agent outside ``CloudSetup/families``).

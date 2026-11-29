@@ -77,7 +77,7 @@ public struct BrowserPageService: Sendable {
                 result["url"] = state["url"] ?? .string(tab.url ?? "about:blank")
                 result["title"] = state["title"] ?? ""
                 result["profile"] = .string(tab.browserProfileID ?? "default")
-                // Who drives this tab now (#24413), so an agent sees it before it acts.
+                // Who drives this tab now, so an agent sees it before it acts.
                 if let driver = await leases.holder(of: tab.id) { result["driver"] = .string(driver) }
                 return .object(result)
             },

@@ -1,7 +1,7 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
 
-/// `debug.label_parity` (DEBUG; text-weight-e2e.py, cx-8w027.26): ``ChromeLabel`` next to a stock
+/// `debug.label_parity` (DEBUG; text-weight-e2e.py): ``ChromeLabel`` next to a stock
 /// `NSTextField` label with the same settings, over the settings the app uses (factory, font,
 /// text, line count, line break, preferred width, frame width).
 ///

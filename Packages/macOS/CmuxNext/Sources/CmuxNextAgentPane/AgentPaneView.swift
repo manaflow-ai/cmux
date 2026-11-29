@@ -78,13 +78,13 @@ public final class AgentPaneView: NSView {
     /// Draws this chat's last page (its saved or held frame, or the New Tab frame) under it in its pane, when a hold gave up on
     /// it before it painted (``standInUntilPainted()``) or a New Tab page has a new size unpainted; true when one shows; set by its pane.
     public var drawsLastPage: (() -> Bool)? { didSet { redraw.paneWired(self) } }
-    /// The line that says the chat runs on another cmux install's acpmux (cx-fcaq).
+    /// The line that says the chat runs on another cmux install's acpmux.
     var otherInstallNotice: AgentPaneNotice?
-    /// The pane's daemon is another cmux install's (cx-fcaq); the line shows only while a request waits.
+    /// The pane's daemon is another cmux install's; the line shows only while a request waits.
     var runsOnOtherInstall = false
-    /// "Remote approvals are off" (cx-0q7o), and the restart the chat's machine offers.
+    /// "Remote approvals are off", and the restart the chat's machine offers.
     var remoteApprovalsNotice: AgentPaneNotice?
-    /// "The Cloud chat ended" on a Mac tab whose Cloud chat went (``showCloudChatEnded(machine:promptBack:)``, cmux#55066).
+    /// "The Cloud chat ended" on a Mac tab whose Cloud chat went (``showCloudChatEnded(machine:promptBack:)``).
     var cloudChatEndedNotice: AgentPaneNotice?
     /// A credential refusal for this chat, with the Settings action supplied by the app.
     var modelConnectionNotice: AgentPaneNotice?
@@ -120,7 +120,7 @@ public final class AgentPaneView: NSView {
     var deliveredThemeEvent: AgentPageEvent?
     var deliveredThemeScript: String?
     /// Pushes every color change of this view's scope to the page, shown or hidden, so a page
-    /// shown after a change paints its first frame in the new colors (cx-8w027.12).
+    /// shown after a change paints its first frame in the new colors.
     private lazy var themeFollower = ThemeFollower(self) { [weak self] in self?.applyTheme() }
     /// The wallpaper still the old host's page lenses (the page host's ``PageWebView`` has its own).
     private lazy var glassFeed = GlassBackdropFeed(host: webView, zoom: { [webView] in webView.pageZoom * webView.magnification }) { [weak self] in
@@ -227,7 +227,7 @@ public final class AgentPaneView: NSView {
     ///   - source: The page to load; nil loads ``bundledPage``.
     ///   - renderRate: How fast the page renders. Adaptive starts at the
     ///     display's full rate and caps it while scrolls miss frames, as they
-    ///     do on a loaded machine (#16471).
+    ///     do on a loaded machine.
     ///   - pageHost: Host the page on the shared page host (``PageWebView``) instead of this
     ///     view's own WebKit host. Only a bundled page can move; a dev-server page stays.
     ///   - testRoot: The bundled page is a test's own fixture, which the page host serves (DEBUG only; ``PageWebView``).
@@ -309,7 +309,7 @@ public final class AgentPaneView: NSView {
             webView = Self.processGroups.webView(for: configuration) { AgentPaneWKWebView(frame: .zero, configuration: $0) }
             #if DEBUG || CMUX_BENCH_HOOKS
             // Automation launches (capture slots) keep a covered window's page drawing, as
-            // PageWebView does: WebKit hid the covered New Tab page, so it never drew (cx-zjtn.6).
+            // PageWebView does: WebKit hid the covered New Tab page, so it never drew.
             if PageWebView.rendersWhenCovered(ProcessInfo.processInfo.environment) { PageWebView.keepRenderingWhenCovered(webView) }
             #endif
             page = nil
@@ -490,7 +490,7 @@ public final class AgentPaneView: NSView {
         glassFeed.refresh() // the zoom moves the art's rect in CSS px
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {

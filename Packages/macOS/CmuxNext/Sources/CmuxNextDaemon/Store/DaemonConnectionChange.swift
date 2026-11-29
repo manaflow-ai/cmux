@@ -10,7 +10,7 @@ enum DaemonConnectionChange {
         switch self {
         case .connected(let identity, let envelope):
             // The presence kept across the drop is good only when this daemon replays every terminal's presence on
-            // the new subscription and is the one that set it (hq#19373): any other connect starts blank.
+            // the new subscription and is the one that set it: any other connect starts blank.
             if !Self.keepsPresence(from: store.identity, to: identity) { store.clearPresence() }
             store.sideEvents.noteControl(envelope)
             store.session.connected(servesStateResources: identity.supports(DaemonCapability.stateResources.rawValue))

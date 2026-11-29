@@ -22,7 +22,7 @@ public struct RetryPolicy: Sendable {
     /// Failures after which retries wait for an event only.
     public var timedRetries: Int
     /// Failed attempts woken by a socket change after which socket changes
-    /// stop waking the loop (a crash loop, cx-6so.7).
+    /// stop waking the loop (a crash loop).
     public var socketRetries: Int
     /// Past `timedRetries` the loop keeps one timed attempt per `backoff.maximum` instead of
     /// waiting for an event only, and an explicit event starts the spacing over. For a loop that
@@ -40,7 +40,7 @@ public struct RetryPolicy: Sendable {
     public var keepsEventsDuringAttempt: Bool
     /// Drops of a connection that each spend one token (``DropBudget``) instead of resetting the
     /// spacing when a connection opens or stays healthy: a peer that accepts and then closes at once
-    /// gets at most `capacity` attempts before the next refill (cmuxterm-hq#7766). Nil: no budget.
+    /// gets at most `capacity` attempts before the next refill. Nil: no budget.
     public var dropBudget: DropBudget?
 
     public init(initial: Duration, maximum: Duration, timedRetries: Int, socketRetries: Int = 3, keepsTrying: Bool = false,
@@ -70,7 +70,7 @@ public struct RetryPolicy: Sendable {
     /// The app's first connect to its local daemon: as ``firstConnect``, then one attempt every 30 s.
     public static let localFirstConnect = RetryPolicy(initial: .milliseconds(250), maximum: .seconds(30), timedRetries: 10, keepsTrying: true)
     /// A remote machine's first connect over a link whose own state machine redials (`cmux-tui remote
-    /// connect`, cmuxterm-hq#7766): one attempt, then events only (the link reporting connected again,
+    /// connect`): one attempt, then events only (the link reporting connected again,
     /// its process exiting, its socket replaced, app activation, a person's Reconnect). No timer: the
     /// link spends its own budget and deadlines from its first dial on (the SSH probe included), so a
     /// timed retry here would only stack dials on it.

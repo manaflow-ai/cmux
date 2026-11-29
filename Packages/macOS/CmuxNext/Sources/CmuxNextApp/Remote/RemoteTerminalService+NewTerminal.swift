@@ -2,7 +2,7 @@ import CmuxNextDaemon
 
 /// A new terminal opened from a tab that shows another machine's terminal
 /// (a mixed workspace, plans/cmux-next/data-model.md 1.2b) runs on that
-/// machine, like its folder follows the selected tab (cx-2s5t). Only the
+/// machine, like its folder follows the selected tab. Only the
 /// app knows every session, so the choice of daemon is made here; the
 /// terminal itself is created by its own session (`openTerminal`).
 extension RemoteTerminalService {

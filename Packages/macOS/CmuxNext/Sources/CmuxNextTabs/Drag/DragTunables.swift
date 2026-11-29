@@ -31,7 +31,7 @@ package struct DragTunables {
     /// The sidebar slot between two rows opens its new-workspace gap only once the pointer has
     /// stayed in it this long; before that a point on a row drops into that row's workspace.
     /// Opening the gap at once slid the row out from under a pointer crossing that slot on its
-    /// way to the row, and the drop made a new workspace (cx-8g6ez).
+    /// way to the row, and the drop made a new workspace.
     package static let sidebarSlotDwell = Tunable<Double>.number(
         "tabDrag.sidebarSlotDwell", .tabDrag, "Sidebar slot dwell",
         help: "How long a dragged tab rests between two sidebar rows before a new-workspace gap opens there; before that the row under the pointer takes the tab. 0 opens it at once. Stays under the 0.5 s spring-load delay, which would select the row first.",

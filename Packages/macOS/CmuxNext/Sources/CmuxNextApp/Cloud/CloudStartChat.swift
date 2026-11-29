@@ -47,7 +47,7 @@ struct CloudStartChat {
     static func localTab(_ view: AgentPaneView?, _ tabs: AgentTabStore?, _ services: AppServices) -> TabModel? { // the Mac tab whose page is `view`: only this Mac's, whose folder a start copies from here
         guard let view, let scoped = tabs?.views.entries.first(where: { $0.value === view })?.key, let (tab, _) = services.locateTab(scoped.key, onMachine: scoped.machine) else { return nil }; return services.machines.daemon(forTab: tab).isLocal ? tab : nil
     }
-    // The page's Send with Cloud picked (its gesture, cmux#51000): its tab wears the cloud at once, not when the start reaches the runner.
+    // The page's Send with Cloud picked (its gesture): its tab wears the cloud at once, not when the start reaches the runner.
     static func sendGesture(_ tabs: AgentTabStore, services: AppServices) -> @MainActor (AgentPaneView?) -> Void { { [weak tabs, weak services] view in if let services, let tab = localTab(view, tabs, services) { services.cloudStartTitles.sending(tab) } } }
     /// The page's reply: the machine's name, or a refusal the card says (no toast), with Retry when another try can help.
     /// `report` tells the page's card each step as it begins (``AgentPaneCloudStart/progress(_:folder:machine:size:to:)``).
@@ -59,7 +59,7 @@ struct CloudStartChat {
         do {
             if let team = start.team { try await services.cloud.auth.activeTeam.select(team) } // the plan card's Switch to <team>, then only in it:
             if let refused = CloudStartCore().refusal(cloudDisabled: false, signedIn: true, requestedTeam: start.team, activeTeam: services.cloud.auth.teamID) { return AgentPaneReply.failure(code: refused, message: refused, details: nil, retryable: true, origin: "native") }
-            // The copy's preflight (a read of the folder, no machine) runs beside Cloud first use's read below, not after it (cmux#45953).
+            // The copy's preflight (a read of the folder, no machine) runs beside Cloud first use's read below, not after it.
             let folder = start.home || start.repository != nil ? nil : (start.cwd ?? tab.cwd).flatMap(CloudMoveFolder.init(chat:)).flatMap { $0.isTooBroad ? nil : $0 }
             if start.allowsHybridStart, let tabs, let cli = services.cloud.move.cli, CloudHybridGUIStart.runsHere(.init(plan: services.cloudPlanID, signedIn: services.cloud.isSignedIn, cloudDisabled: !services.cloud.mayCallCloud, folder: folder != nil, repository: start.repository != nil, team: start.team != nil, replacesChat: start.replacesChat != nil, environment: start.environment != nil, harness: start.harness, catalog: await QuitAgents.environment(services)?.harnessCatalog()), logger: services.cloud.logger) {
                 tabs.firstSessionWaits[tab.id] = { [logger = services.cloud.logger] session in CloudHybridGUIStart.begin(session: session, cli: cli, logger: logger) }; return AgentPaneReply.failure(code: CloudMachineCap.runHereCode, message: CloudMachineCap.runHereCode) }
@@ -270,7 +270,7 @@ struct CloudStartChat {
         if let copy { services.cloud.movedChats.copied(copy) }; services.cloudStartTitles.hand(from: origin.tab, to: tab) // the chat keeps the start's title
         try Self.checkAccount(origin.account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
         await AgentSessionAttachClient.trustCopiedFolder(cwd, sourceTrusted: trusted, surface: opened.surface.rawValue, ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink, endpoint: AgentTabRemoteHost.endpoint(on: machine.daemon))
-        // The agent the page's first send will start, warmed now beside the page's load and its first send (cmux#45953): after the copied folder's trust, which the daemon's prewarm checks as the start does. A background step, logged with its own time and kept off the send's steps.
+        // The agent the page's first send will start, warmed now beside the page's load and its first send: after the copied folder's trust, which the daemon's prewarm checks as the start does. A background step, logged with its own time and kept off the send's steps.
         let credentials = services.cloud.agentCredentials, machineID = machine.machineID, logger = services.cloud.logger
         CloudAgentPrewarm.begin(cwd: cwd, harness: start.harness, model: start.model, mode: start.mode, claudeAuth: claudeAuth,
                                 supports: { daemon.supports($0) }, surface: opened.surface.rawValue,
@@ -319,7 +319,7 @@ struct CloudStartChat {
 /// machine, copied to an owned machine as the composer's Cloud start copies one, and trusted there when this Mac trusts it.
 extension CloudStartChat {
     /// The agents the gateway of the team a start's machine is made in serves now, for the start gate
-    /// (``CloudSetup/gateway``; hq#15762): a team in inference gateway mode, its gateway online, serves a chat with no
+    /// (``CloudSetup/gateway``): a team in inference gateway mode, its gateway online, serves a chat with no
     /// connection of the person's own. The teams are the install token's and the person's own (#51322; production makes
     /// the machine in either), never the active team's. The token waits for this launch's bind, as the relay's does: a start right after launch otherwise read no
     /// team and refused ("No Cloud connection serves claude yet") with the gateway online (hq cloud-chat-works,
@@ -329,7 +329,7 @@ extension CloudStartChat {
         guard !services.accounts.agentKeys.scopeIsSignedOut else { log.info("cloud start gate: gateway unread: no team scope"); return nil }
         guard let binary = services.cloud.move.cli else { log.error("cloud start gate: gateway unread: no bundled cmux"); return nil }
         let auth = services.cloud.auth, cli = CloudMoveCLI(binary: binary)
-        // The person's own team too (#51322): production makes a start's machine there while the install token names another; read at once, beside the token's bind wait (cmux#55519).
+        // The person's own team too: production makes a start's machine there while the install token names another; read at once, beside the token's bind wait.
         let personal = auth.managedTeamID == nil ? auth.user.map { GitHubConnections.personalTeam(user: GitHubConnections.backendUser(project: auth.configuration.stackProjectID, stackUser: $0.id)) } : nil
         let personalRead = personal.map { team in (team: team, read: Task { await cli.inferenceGatewayStatus(team: team) }) } // task-owner: GatewayRead.serves awaits or cancels it
         var installTeam: String?, installToken: String?

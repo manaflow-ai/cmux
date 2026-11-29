@@ -101,7 +101,7 @@ extension AgentPaneHostProviding {
 /// machine that its machine refused to start); the pane says it as it is.
 public nonisolated protocol AgentPaneHostRefusal: Error {
     var userMessage: String { get }
-    /// The machine the refused chat belongs to, for the composer's machine chip (cx-k21v): a chat
+    /// The machine the refused chat belongs to, for the composer's machine chip: a chat
     /// of another machine never shows this Mac's name, also while it is refused. Nil: unknown.
     var machineName: String? { get }
 }
@@ -125,10 +125,10 @@ public nonisolated enum AgentPaneHostError: Error, Equatable, Sendable {
     /// daemon (``AgentPaneHostProviding/reconnectHandshake(sessionId:)``).
     case daemonStopped
     /// Nothing listens on the Chief home's socket: only the Chief host starts
-    /// that daemon, never a tab (cx-ebm.54).
+    /// that daemon, never a tab.
     case chiefStopped
     /// Nothing listens on the Chief home's socket yet, and its owner (the Chief host) was asked
-    /// to start (#25570). The page retries on its own and connects once the host is up.
+    /// to start. The page retries on its own and connects once the host is up.
     case chiefStarting
     /// A daemon answers on `socketPath`, but this build may not use it: it runs another
     /// executable (`holder`, the cmux app that owns it, when known) or failed the peer check
@@ -181,7 +181,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// False for a daemon this app does not own (the Chief home's, which the
     /// Chief host starts): every handshake then only looks, as a reconnect
     /// does. It never stops, hands off or starts that daemon, so a subagent
-    /// tab never ends the Chief's acpmux under its host (cx-ebm.54).
+    /// tab never ends the Chief's acpmux under its host.
     private let startsDaemons: Bool
     /// Heals a daemon this app does not own that runs a replaced bundle: its
     /// owner hands it off and starts the bundled one (the Chief host,
@@ -190,7 +190,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// Asks the owner of a daemon this app does not start (the Chief host, `ChiefBrainKeeper`)
     /// to start when nothing listens on its socket. Returns whether a start is on its way: then
     /// the handshake fails as ``AgentPaneHostError/chiefStarting`` and the page retries, instead
-    /// of waiting for someone to open Home (#25570). Nil: nobody to ask.
+    /// of waiting for someone to open Home. Nil: nobody to ask.
     private let startOwner: (@Sendable () async -> Bool)?
     /// The app's local daemons (``AcpmuxLocalDaemons``): its marks say restarting in Settings while
     /// a handoff runs; it keeps two Restart acpmux from stopping two daemons.
@@ -321,7 +321,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         // while it waits (AgentChatDestinations.updates), and the caller's cancel ends this wait.
         // One deadline covers the lookup's wait and the peers read: a daemon that never answers
         // ends as the picker's "could not list" row (reopening it asks again), never a picker
-        // waiting forever. It is the lookup's own bound, so a loaded daemon is waited out (#28083).
+        // waiting forever. It is the lookup's own bound, so a loaded daemon is waited out.
         let deadline = ContinuousClock.now + lookupBound
         _ = try await endpoint(startsDaemon: false, until: deadline)
         guard let environment else { throw AgentPaneHostError.acpmuxNotFound }
@@ -362,7 +362,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         return try await AcpmuxStatusClient.putFile(socketPath: environment.socketPath, sessionId: sessionId, name: name, file: file)
     }
 
-    /// Only a host that starts daemons restarts one: never the Chief home's (cx-ebm.54).
+    /// Only a host that starts daemons restarts one: never the Chief home's.
     public func restartAcpmux(owner: AcpmuxSocketOwner) async -> Bool {
         guard startsDaemons else { return false }
         if environment == nil { environment = resolveEnvironment() }
@@ -723,7 +723,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
                                     adoption: AcpmuxAdoptionGate = .live,
                                     deadline: ContinuousClock.Instant) async throws -> AcpmuxWebEndpoint {
         Self.markLookup("lookup_start", owned: owned)
-        // cmux NEXT adopts its old acpmux home before it asks or starts a daemon (cx-is1kf.9): the
+        // cmux NEXT adopts its old acpmux home before it asks or starts a daemon: the
         // adoption stops a daemon of a home it moves. A home it no longer changes (every relaunch
         // after the first) is looked up at once while it ends in the background; one it may still
         // change waits a bounded time, then the pane retries (``AcpmuxAdoptionGate``).
@@ -792,7 +792,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         } catch AcpmuxStatusClient.Failure.unreachable {
             logger.info("acpmux status unreachable socket=\(environment.socketPath, privacy: .public) startsDaemon=\(startsDaemon, privacy: .public)")
             // Nothing listens on the socket: start a daemon below. A reconnect of the app's own
-            // home starts one too, after a crash (cx-6bgzj) and after a clean stop alike: a
+            // home starts one too, after a crash and after a clean stop alike: a
             // relaunch after an update finds the old daemon shut down (its pid file removed, so
             // not a crash) and this launch holds no mark of who stopped it, which left every
             // restored chat on a stopped line until someone pressed Retry. The new daemon adopts
@@ -800,8 +800,8 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             // reconnect from starting a second one beside it.
             let restartUnderWay = daemons.isRestarting(home: environment.home) || daemons.stoppedByPerson(home: environment.home)
             guard startsDaemon || owned && (crashed(environment.home) || !restartUnderWay) else {
-                // The Chief home's daemon: only its host starts it (cx-ebm.54). Ask the host, so a
-                // restored Chief chat connects after a relaunch without Home being shown (#25570).
+                // The Chief home's daemon: only its host starts it. Ask the host, so a
+                // restored Chief chat connects after a relaunch without Home being shown.
                 if !owned, !environment.isAttached, let startOwner, await startOwner() {
                     throw AgentPaneHostError.chiefStarting
                 }

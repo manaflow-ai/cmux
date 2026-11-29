@@ -2,7 +2,7 @@ import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 
-/// A workspace's own background, from the art picker's This Workspace choice (cx-t2x.5).
+/// A workspace's own background, from the art picker's This Workspace choice.
 struct SettingsWorkspaceBackgrounds {
     /// The workspace's name, nil when it is gone.
     let title: @MainActor (_ workspace: String) -> String?

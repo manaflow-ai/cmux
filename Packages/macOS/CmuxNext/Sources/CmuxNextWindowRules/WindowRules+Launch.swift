@@ -2,7 +2,7 @@ public import CmuxNextDaemon
 import CmuxNextCompat
 import os
 
-/// The launch snapshot's standing once the live tree applied (cmux-window-rules `launch`, cmuxterm-hq#12660).
+/// The launch snapshot's standing once the live tree applied (cmux-window-rules `launch`).
 ///
 /// The launch window is drawn from the snapshot file the defaults name (`cmuxNext.launchSnapshotPath.<session>`)
 /// before the daemon answers. That file can belong to another session: a daemon state reset that kept the default, a

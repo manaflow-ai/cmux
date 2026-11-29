@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the user is looking at in cmux, for the floating chat's Include focused tab (cx-b9qi): the
+/// What the user is looking at in cmux, for the floating chat's Include focused tab: the
 /// focused tab's selection, else what it shows. The page attaches it to the next prompt only, as a
 /// text chip named `name` (`quick.context`).
 public struct AgentPaneQuickContext: Equatable, Sendable {

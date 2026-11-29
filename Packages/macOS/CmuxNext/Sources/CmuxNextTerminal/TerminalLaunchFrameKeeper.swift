@@ -16,7 +16,7 @@ public import CmuxNextWakeups
 /// - bounded: one file per visible terminal; a terminal hidden loses its file (parked: no launch reads it) and one
 ///   closed loses both, and files of terminals this run does not show are dropped once the launch read has ended (at
 ///   most ``TerminalLaunchFrames/maximumFiles``); a pane that still shows its saved frame ahead of its surface shows
-///   that terminal (#32274).
+///   that terminal.
 ///
 /// A resize (a split, a window resize) or a file removed while hidden saves again as soon as the terminal is quiet,
 /// with no ``interval``: the launch refuses a frame of another size, so an old one is as good as none.
@@ -62,7 +62,7 @@ final class TerminalLaunchFrameKeeper {
     private let stopFlag: TerminalFrameChanges
     /// Whether the launch read of the files has ended: files of terminals this run does not show are dropped only then.
     private let readEnded: @MainActor () -> Bool
-    /// The terminals whose saved frame a pane shows ahead of their surface (#32274): on screen, so never dropped.
+    /// The terminals whose saved frame a pane shows ahead of their surface: on screen, so never dropped.
     private let shownAhead: @MainActor () -> Set<String>
     private var kept: [String: Kept] = [:]
     private var stopped = false
@@ -226,7 +226,7 @@ final class TerminalLaunchFrameKeeper {
         // The GPU copy starts on the main actor (the layer's IOSurface); the render waits off it.
         guard let frame = await session.snapshotInBackground(maxPixelSize: .greatestFiniteMagnitude), !stopped else { return }
         let scale = max(1, min(3, Int((CGFloat(frame.width) / size.width).rounded())))
-        // Kept: the terminals kept here and the panes still showing their saved frame ahead of a surface (#32274).
+        // Kept: the terminals kept here and the panes still showing their saved frame ahead of a surface.
         let prune = readEnded() ? Set(kept.keys).union(shownAhead()) : nil
         kept[key]?.onDisk = true
         kept[key]?.savedSize = size

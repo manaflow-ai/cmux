@@ -19,7 +19,7 @@ extension AppActions {
             guard let workspace = scope(services, invocation).workspace, let key = workspace.key else { return .done }
             if let name = invocation["name"]?.stringValue, !name.isEmpty {
                 // The daemon that owns the workspace (a remote host's row too), not the active window's. The name
-                // shows in its store now; a failure takes it back and says why, as the inline rename does (#26382).
+                // shows in its store now; a failure takes it back and says why, as the inline rename does.
                 let daemon = services.machines.daemon(forWorkspace: workspace.id) ?? services.activeDaemon
                 return daemon.intentEffect("rename-workspace", .renameWorkspace(key: key, name: name)) { _ = try await $0.renameWorkspace(key, to: name) }
             }
@@ -68,8 +68,8 @@ extension AppActions {
         services.pages.register(DebugHomeNativeFixture(openPanel: services.openPanel, homes: services.home.chiefHomes))
         #endif
         registry.bind("home.channels") { _ = HomeChannelsPageTab.open(services) }; services.onboarding.chief.bindMeetChief(into: registry)
-        // Home = the home workspace and its left dock (cx-ebm.59.5), in the active window or the one that has it;
-        // the sidebar's Home entry, so a dock showing Channels goes back to Messages (cx-frn2y).
+        // Home = the home workspace and its left dock, in the active window or the one that has it;
+        // the sidebar's Home entry, so a dock showing Channels goes back to Messages.
         registry.bind("home.show") { if showHome(services), services.home.dockMode == .channels { HomeDockTab.view(services)?.switchTo(.messages) } }
         HomeSettingActions().bind(into: registry, settings: { [weak services] in services?.settings }, unavailable: RefusalStrings.homeNotReady, summonChiefPet: { [weak services] petOn in services?.notifications.chiefPet?.summon(petOn: petOn) })
         // The composer's attach button as an action (home.attachFiles): a path
@@ -152,7 +152,7 @@ extension AppActions {
            let focused = sourceWindow?.focusedPane, focused.daemon === services.daemon {
             spawn.inheritedCwd = NewTerminalStart.inherited(besides: focused.selectedTab, in: focused.pane, services: services)
         }
-        // The Cloud toggle (#26062): a person's new workspace gets its own new Cloud machine.
+        // The Cloud toggle: a person's new workspace gets its own new Cloud machine.
         // Only a window shows the machine's progress; without one, or without Cloud, it opens here and says so.
         let cloudRoute = CloudHandlers.startNewWorkspaceInCloud(invocation, cwd: spawn.cwd ?? spawn.inheritedCwd, window: focus.shows ? sourceWindow?.state : nil, services)
         guard case .thisMac(let cloudNotice) = cloudRoute else { return }
@@ -170,7 +170,7 @@ extension AppActions {
             return
         }
         // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
-        // moment waits for the new page's field, in order (cx-kql5h), not for the workspace to show.
+        // moment waits for the new page's field, in order, not for the workspace to show.
         let input = services.keyRouter.newTabInputCoordinator
         let opensPage = show && hasOpenWindow && spawn.opensNewTabPage && spawn.command == nil && spawn.firstChat == nil
             && spawn.firstSession == nil && services.agentTabs.opensFirstPage(on: daemon ?? services.daemon)
@@ -227,7 +227,7 @@ extension AppActions {
     /// Close Workspace. With no target, a close pressed while the window's
     /// creates are outstanding takes the newest of them (the workspace the
     /// person just asked for, not yet shown), never the one the window still
-    /// shows (cx-7cit9). Otherwise it closes the scoped workspace after the
+    /// shows. Otherwise it closes the scoped workspace after the
     /// window's earlier creates and closes (`WorkspaceLanes`). The workspace
     /// is resolved at the press. A person's run that may ask about running
     /// programs keeps its row until the answer; otherwise the row leaves at the
@@ -249,7 +249,7 @@ extension AppActions {
         let daemon = services.machines.daemon(forWorkspace: workspace.id) ?? services.activeDaemon, offline = !daemon.isLive && invocation.origin == .user
         let id = workspace.id, owner = services.windows.actingWindow(for: id) // the window the person closes it in
         let controller = owner.flatMap(services.windows.controller(for:)), shownAtPress = controller?.state.workspaceID == id
-        // The unpinned group this close may empty (cx-rcby), read before the workspace leaves; `deleteIfEmpty` rechecks.
+        // The unpinned group this close may empty, read before the workspace leaves; `deleteIfEmpty` rechecks.
         let personalGroup = PersonalGroupLife(machines: services.machines).groupsClosing([id]).first
         let warn = services.settings?.snapshot.warnBeforeClosingTab ?? CmuxConfigSnapshot.warnBeforeClosingTabDefault, selected = WorkspaceCloseSelection()
         let undo = WorkspaceGroupClose.singleCloseUndo(workspace, invocation, services)

@@ -65,7 +65,7 @@ extension SidebarDocStore {
     /// stores right for when it leaves the parent. One storing another space, or none, keeps it.
     /// A link, tab or app under it that stored the old space takes `room` too (`item.update`; one moved into Pinned
     /// stores the acting space, `roomOps`). A member storing its group's space draws only in that space
-    /// (`Group.Listed.lists(inRoom:groupRoom:spaces:)`), so it moves with its group (#31378). One storing none, or
+    /// (`Group.Listed.lists(inRoom:groupRoom:spaces:)`), so it moves with its group. One storing none, or
     /// another space, keeps what it stores.
     static func groupSpaceOps(_ id: String, toSpace room: String, stored old: String?, records: SidebarDocRecords) -> [[String: Any]] {
         guard let group = records.items[id], case .group = group.body else { return [] }

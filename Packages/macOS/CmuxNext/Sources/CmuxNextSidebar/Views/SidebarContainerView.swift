@@ -128,7 +128,7 @@ public final class SidebarContainerView: NSView {
     /// content when the motion lands (`NSView.notifyPaneMotionSettled`).
     public var onWidthMotionChange: ((Bool) -> Void)?
     /// Paces hover refreshes while the width animates. Hover follows views
-    /// sliding under a still pointer (cx-3wu5), which needs no 120 Hz: a
+    /// sliding under a still pointer, which needs no 120 Hz: a
     /// refresh walks every hover target of the window, so one deadline is
     /// pending at a time and the landing runs the last refresh.
     let hoverRefresh = DemandTimer(owner: "sidebar.hover-refresh")
@@ -214,7 +214,7 @@ public final class SidebarContainerView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -379,7 +379,7 @@ public final class SidebarContainerView: NSView {
 
     /// The width animation lays the sidebar out each frame and a hide ends
     /// it: views slide or hide under a still pointer, and hover follows
-    /// (cx-3wu5). A refresh walks every hover target of the window, so while
+    ///. A refresh walks every hover target of the window, so while
     /// the width animates one runs every `hoverRefreshDelay` instead of every
     /// frame, and the landing runs the last one, so the settled geometry
     /// always decides which view is hovered.

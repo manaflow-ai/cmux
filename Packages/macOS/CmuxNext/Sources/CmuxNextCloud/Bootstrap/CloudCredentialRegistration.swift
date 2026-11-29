@@ -1,7 +1,7 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
 
-/// The `credential` family's registration for each local daemon connection (#65793): one registration per
+/// The `credential` family's registration for each local daemon connection: one registration per
 /// connection epoch, started when that connection is up and cancelled when the epoch changes, so a registration
 /// that a launch's daemon handoff cut short never stays the last word for the next connection.
 @MainActor

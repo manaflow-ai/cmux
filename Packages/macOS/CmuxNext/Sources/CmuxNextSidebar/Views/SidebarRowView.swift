@@ -19,7 +19,7 @@ class SidebarRowView: NSView {
             updateAccessibilitySelection()
             fadesNextFill = false
             needsDisplay = true
-            // A row lays its controls out again when its selection changes (cx-fo2t).
+            // A row lays its controls out again when its selection changes.
             needsLayout = true
         }
     }
@@ -189,7 +189,7 @@ class SidebarRowView: NSView {
         // A recycled row shows its new content's fill at once.
         fadesNextFill = false
         fadesNextHover = false
-        // A row parked mid-move does not finish that move when it comes back (cx-bqm6).
+        // A row parked mid-move does not finish that move when it comes back.
         layer?.removeAllAnimations()
         clipsToBounds = false
         targetSize = nil
@@ -271,12 +271,12 @@ class SidebarRowView: NSView {
 
     /// Counts the times this row started opening its slot (clipped): an
     /// earlier open's completion, run early when a later update reopens the
-    /// row, leaves the later open's clip alone (cx-ai79).
+    /// row, leaves the later open's clip alone.
     var opens = 0
     /// Invalidates a previous close's completion when the view parks before that close finishes.
     var reuseGeneration = 0
     /// The frame a row that left the list closes its slot to, until its close recycles it
-    /// (`RowMotion`): a viewport re-anchor mid-close shifts it with the rows (cx-y2uf5).
+    /// (`RowMotion`): a viewport re-anchor mid-close shifts it with the rows.
     var closingEnd: NSRect?
 
     /// The frame as drawn now: the presentation mid-animation (debug).

@@ -46,7 +46,7 @@ public nonisolated enum AcpmuxHarnessMethod: String, Sendable, CaseIterable {
     case restore = "_acpmux/harness/restore"
     case doctor = "_acpmux/harness/doctor"
     case registry = "_acpmux/registry"
-    /// Agent CLI health (cx-ny85): version, install channel, newest version, sign-in, update command.
+    /// Agent CLI health: version, install channel, newest version, sign-in, update command.
     case health = "_acpmux/harness/health"
     /// acpmux reads its profiles and looks on PATH again (cx-apoko: a harness the Harnesses page
     /// just installed). Running chats stay; idle pooled sessions are dropped.
@@ -230,7 +230,7 @@ extension AcpmuxEnvironment {
     ]
 
     /// `_acpmux/harness/health` (`refresh`: the daemon checks again). Named so a caller can default
-    /// to it without an async closure literal default argument (crash_ratchet, cx-bsue).
+    /// to it without an async closure literal default argument (crash_ratchet).
     public nonisolated static func harnessHealth(_ environment: AcpmuxEnvironment, refresh: Bool) async throws -> Data {
         try await environment.harness(.health, params: ["refresh": refresh])
     }

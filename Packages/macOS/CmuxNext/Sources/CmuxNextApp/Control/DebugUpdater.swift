@@ -23,7 +23,7 @@ import CmuxNextUpdater
 /// Hide), through the sidebar's intents;
 /// `{action: "snooze", press?, at?}`: `UpdaterService.debugSnooze` (UPDATE-CARD-CLOSE).
 /// `{action: "updated", previous?}` records `previous` (default "0.0.1") as the last seen version, so this launch
-/// shows the "cmux Updated!" card (cx-7py7); `{action: "share"}` opens the
+/// shows the "cmux Updated!" card; `{action: "share"}` opens the
 /// Share cmux modal and `{action: "share-copy"}` presses its Copy Link.
 /// `{action: "newest", pulled?}` shows the "Getting the Newest Build…" card (with `pulled`, its
 /// "This build was pulled." line); `{action: "unstage"}` ends it.

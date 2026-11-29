@@ -5,14 +5,14 @@ import CmuxNextCompat
 /// Keeps each workspace's control value between snapshot publishes
 /// (plans/cmux-next/control-snapshot-topology.md, step 1). A publish maps
 /// only the workspaces that changed since the last one, instead of every
-/// workspace, screen, pane and tab on each settled frame (cx-9c8m).
+/// workspace, screen, pane and tab on each settled frame.
 ///
 /// Entries hold only daemon-mirror facts (all @Observable). App facts that
 /// Observation does not track (the tab a window shows for a pane, app-only
 /// page tabs, page titles) are applied by `ControlTopologyMapper.applyAppFacts`
 /// from the panes and page tabs the entry captured (`ControlPaneSlot`): a
 /// publish reads no tree property of an unchanged workspace, so its
-/// Observation access list does not grow with every tab (cx-1ox9m).
+/// Observation access list does not grow with every tab.
 ///
 /// With a ``ControlAppFactScope`` the cache also keeps each store's mapped
 /// list (`ControlWorkspaceList`): a publish then visits only the workspaces

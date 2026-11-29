@@ -1,8 +1,8 @@
 import CmuxNextBrowser
 import CmuxNextBrowserImport
 
-/// The sign-ins an import found saved with another password (cx-dwg.6): a
-/// CSV, or every source profile of an Import from Browser run (cx-dwg.8),
+/// The sign-ins an import found saved with another password: a
+/// CSV, or every source profile of an Import from Browser run,
 /// each kept with the profile it was written to. The import never overwrites
 /// a saved password; the toast's Replace is the person's explicit choice to
 /// save these over the saved ones. Until then the passwords stay in their

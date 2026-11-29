@@ -1,6 +1,6 @@
 import Foundation
 
-/// The "cmux Updated!" card above the footer (cx-7py7): after the app
+/// The "cmux Updated!" card above the footer: after the app
 /// updated to a new version, a title with an x and "See What's New"
 /// (`SidebarIntent.openWhatsNew`). Share cmux is the palette's.
 /// The x sends `.dismissUpdated`. It takes the bottom card slot before the

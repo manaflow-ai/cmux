@@ -250,7 +250,7 @@ final class ChromeIconButton: ClickableButton {
     }
 
     /// A right-click presses a button whose press opens a menu (the toolbar's
-    /// profile, theme and More, cx-2lm4): right-click shows the same menu.
+    /// profile, theme and More): right-click shows the same menu.
     var rightClickPresses = false
 
     override func rightMouseDown(with event: NSEvent) {

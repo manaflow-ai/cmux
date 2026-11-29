@@ -341,7 +341,7 @@ public final class SidebarSessionTree {
     public var showsStarted: Bool { showsStartedOverride ?? DesignSettings.shared.sidebarSections.showAgentSessions }
     /// Moves on every write of the tree other than its agents' states alone (on or off, parents, pull requests in the
     /// tree, folds): what the list draws changes. A render compares this counter, never the tree's whole-list
-    /// dictionaries (cmuxterm-hq#13493).
+    /// dictionaries.
     public private(set) var shapeRevision: UInt64 = 0
     /// Moves on every write that changed the lineage (`SidebarSessionTreeState.parents`, nil and empty apart): a
     /// restore's arrival (`SidebarView.isRestoreArrival`) compares this, never the parents dictionary.

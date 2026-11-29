@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 
-/// Open Link in Default Browser (cx-k9go): the page's and the terminal's
+/// Open Link in Default Browser: the page's and the terminal's
 /// link rows hand the link to the app macOS opens web links with. While
 /// that app is cmux itself the row is left out (it would open the link
 /// here again), and a run refuses with the reason.

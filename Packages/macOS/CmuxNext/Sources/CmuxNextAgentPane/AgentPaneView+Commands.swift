@@ -17,7 +17,7 @@ extension AgentPaneView {
     /// Opens the frontend's Continue In… chooser. The chooser owns target selection and
     /// preparation; native actions do not create a second handoff pipeline.
     public func showContinueIn() { send("continueIn") }
-    /// Archive Chat (Ctrl-Cmd-A, cx-ncc.72): the page archives the chat the way its menu's Archive does.
+    /// Archive Chat (Ctrl-Cmd-A): the page archives the chat the way its menu's Archive does.
     public func archiveChat() { send("archiveChat") }
     /// Stop Agent Turn: the palette, keyboard and composer button use the same guarded stop path.
     public func stopTurn() {
@@ -29,7 +29,7 @@ extension AgentPaneView {
     private func send(_ command: String) {
         deliver([.command(command)], scripts: ["window.cmuxAcpmuxBridge?.command?.(\"\(command)\");"])
     }
-    /// Switch Model… (Ctrl-Cmd-M) and Search Files… (Cmd-P, cx-ncc.69): the page takes the keyboard,
+    /// Switch Model… (Ctrl-Cmd-M) and Search Files… (Cmd-P): the page takes the keyboard,
     /// then opens its model picker, or the composer's file search (a pick mentions the file).
     public func showModelPicker() { showWithKeyboard("openModelPicker") }
     public func showFileSearch() { showWithKeyboard("searchFiles") }

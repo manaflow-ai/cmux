@@ -3,7 +3,7 @@ public import Sentry
 import CmuxNextCompat
 import os
 
-/// Sends a cmux Rust process's panic log to Sentry (cx-urd.59).
+/// Sends a cmux Rust process's panic log to Sentry.
 ///
 /// The cmux-tui owner appends one JSON line per panic to
 /// `owner-panics-<session>.jsonl` at its state root, and the acpmux daemon

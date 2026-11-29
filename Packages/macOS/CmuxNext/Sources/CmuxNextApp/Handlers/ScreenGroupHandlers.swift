@@ -57,7 +57,7 @@ enum ScreenGroupHandlers {
         })
         registry.bind("screenGroup.setColor", invoke: { invocation in
             guard let ref = group(invocation, ctx) else { return }
-            // The catalog offers palette tokens; read as a tint so a custom `#RRGGBB` (cx-wqn5) also lands.
+            // The catalog offers palette tokens; read as a tint so a custom `#RRGGBB` also lands.
             guard let color = invocation["color"]?.stringValue.flatMap(GroupTint.init(wire:))
                 ?? ctx.refuse(RefusalStrings.colorArgumentRequired) else { return }
             ScreenGroupCommands.update(ref.group.id, color: color, daemon: ref.daemon)

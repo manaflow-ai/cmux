@@ -120,7 +120,7 @@ extension SidebarViewComponents {
         return list.externalDragEnded()
     }
 
-    /// The hover owner's answer now (cx-3wu5): a drag that set the reveal
+    /// The hover owner's answer now: a drag that set the reveal
     /// itself hands it back to the pointer, so the owner and the reveal agree.
     private var isPointerInside: Bool {
         chromeHover?.refresh()

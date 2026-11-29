@@ -164,7 +164,7 @@ public struct LaunchIdentity: Sendable, Equatable {
     /// The `CMUX_NEXT_*` knobs that name a state root (Chief home, acpmux
     /// home, control socket, settings file). A test harness or a person sets
     /// them on purpose; inherited from another cmux they are that build's
-    /// roots (per-build isolation S4, cx-is1kf.5).
+    /// roots (per-build isolation S4).
     /// Also the Cloud backend knobs every cmux NEXT terminal exports (AppDelegate's Cloud bootstrap):
     /// inherited, they are that build's backend, so a DEV build opened from a NIGHTLY terminal resolved
     /// prod and its dev auto-login hit the production Stack project (EmailPasswordMismatchError).
@@ -191,10 +191,10 @@ public struct LaunchIdentity: Sendable, Equatable {
     /// `LSEnvironment`, and a harness passes it in its environment instead (the live code proof,
     /// scripts/measure/live-code-app.py). Only a debug, bench or live code build reads it.
     public static let liveCodeDirKey = "CMUX_LIVE_CODE_DIR"
-    /// The daemon's Chrome trace file (acpmux perf_trace.rs, cmux#55505): a launch that sets it keeps it, so the
+    /// The daemon's Chrome trace file (acpmux perf_trace.rs): a launch that sets it keeps it, so the
     /// acpmux daemon this app starts writes the user actions' spans there (scripts/measure/action-trace.sh).
     public static let traceFileKey = "CMUX_TRACE_FILE"
-    /// A harness's "never update this copy" switch (CmuxNextUpdater `ManagedUpdatePolicy.environmentKey`, cmux#50783):
+    /// A harness's "never update this copy" switch (CmuxNextUpdater `ManagedUpdatePolicy.environmentKey`):
     /// it survives the launch strip whoever set it, since it only ever turns this one process's updater off. Stripped,
     /// a fresh-home capture of an older NIGHTLY updated itself mid-run and quit between steps.
     public static let disableAutoUpdateKey = "CMUX_DISABLE_AUTO_UPDATE"

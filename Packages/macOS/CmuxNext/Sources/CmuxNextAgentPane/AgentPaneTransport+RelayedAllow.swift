@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// The decision proof a relayed allow carries (cx-0q7o), for ``AgentPaneTransport/decide(_:_:connection:socket:ids:)``.
+/// The decision proof a relayed allow carries, for ``AgentPaneTransport/decide(_:_:connection:socket:ids:)``.
 extension AgentPaneTransport {
     /// The decision proof of an allow for a prompt of another daemon run, from the newest
     /// `permission_pending` of that prompt. The daemon's own prompts need none (this connection

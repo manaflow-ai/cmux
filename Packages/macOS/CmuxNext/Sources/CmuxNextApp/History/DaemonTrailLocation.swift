@@ -3,7 +3,7 @@ import CmuxNextHistory
 import CmuxNextHistoryDaemon
 import Foundation
 
-/// The daemon's location trail (cx-hnmbt.12): the app reports each step and reads the rows back.
+/// The daemon's location trail: the app reports each step and reads the rows back.
 extension DaemonHistoryClient {
     /// Records one step of the location trail (`history.trail.record`, origin user). The daemon runs
     /// the app's step rules (`steps`, quick passes, `jump`) on its own trail, at the app's `time`.

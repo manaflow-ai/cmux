@@ -4,7 +4,7 @@ import AppKit
 extension SidebarListViewComponents {
     /// `rebinding`: with no parked view of `key`, take another parked row's
     /// view of the same kind (the view is placed, never animated, so nothing
-    /// flies in from its old row, cx-ai79). `spareFirst`: a workspace row
+    /// flies in from its old row). `spareFirst`: a workspace row
     /// takes a spare before another row's view (`SidebarRowViewPool.take`).
     func dequeue(_ key: SidebarRowKey, rebinding: Bool = false, spareFirst: Bool = false) -> SidebarRowView {
         let view = rowPool.take(for: key, rebinding: rebinding, spareFirst: spareFirst)
@@ -80,7 +80,7 @@ extension SidebarListViewComponents {
             view.onEdit = { [weak self] in self?.groupEditing.open(id, from: .moreButton) }
             // The header's + runs the editor's New Workspace in Group (one action path).
             view.onAdd = onGroupEditorItem == nil ? nil : { [weak self] in self?.onGroupEditorItem?(id, "workspaceGroup.newWorkspace") }
-            // A pinned header's Unpin runs the editor's Unpin Group (one action path, #27700).
+            // A pinned header's Unpin runs the editor's Unpin Group (one action path).
             // The button takes its click before the list's mouseDown, so it closes an open editor itself: the editor's
             // Pin row was titled when it opened and would read Unpin Group still.
             view.onUnpin = onGroupEditorItem == nil ? nil : { [weak self] in

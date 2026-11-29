@@ -32,7 +32,7 @@ extension AgentPaneTailCache {
     /// owns persistence and the web page interprets its envelope; neither policy lives here.
     ///
     /// In ``JSONValue`` end to end: the tail is the chat's whole last read (thousands of events),
-    /// and walking it into Foundation and back on the main actor hung the app 26 s (cmuxterm-hq#19028).
+    /// and walking it into Foundation and back on the main actor hung the app 26 s.
     static func answer(to method: String, params: JSONValue, host: (any AgentPaneHostProviding)?, pageGeneration: UInt64? = nil) async -> Answer {
         // A surviving page can still hold the previous account's JS tail after resume().
         // Its immutable provider generation fences writes; fresh reads still use this lifecycle.
@@ -68,7 +68,7 @@ extension AgentPaneTailCache {
     /// The chat's tail a `chat.subagentPane` carries (`handOver {sessionId, tail}`, subagentPanes.ts),
     /// kept as `chat.tail` keeps it, in the request's own turn on either host and before the pane's
     /// open reads the store (``AgentPaneSpareReadiness``): a `chat.tail` of its own was never
-    /// awaited, so it could land after that read and the pane opened cold (#36650). A page from
+    /// awaited, so it could land after that read and the pane opened cold. A page from
     /// before a sign-out (`pageGeneration`) hands nothing over, as its `chat.tail` writes nothing.
     static func keepHandOver(of method: String, params: JSONValue, pageGeneration: UInt64) {
         guard method == "chat.subagentPane", case .object(let handOver)? = params["handOver"],

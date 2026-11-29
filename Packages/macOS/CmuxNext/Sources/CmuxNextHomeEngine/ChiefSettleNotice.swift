@@ -84,7 +84,7 @@ public nonisolated final class ChiefSettleWatch {
         // concurrency-allow: runs on the watch queue (small JSON files), never the main actor.
         let data = try? Data(contentsOf: file)
         // `state/compactor.json`: the compactor cannot build summaries (optchat-chief
-        // settle_status.rs `compactor_fault`), a system notice, never a Chief message (cx-oqnw3).
+        // settle_status.rs `compactor_fault`), a system notice, never a Chief message.
         // concurrency-allow: the same watch queue.
         let paused = FileManager.default.fileExists(atPath: file.deletingLastPathComponent().appendingPathComponent("compactor.json").path)
         send(ChiefSettleNotice.text(json: data, compactorPaused: paused))

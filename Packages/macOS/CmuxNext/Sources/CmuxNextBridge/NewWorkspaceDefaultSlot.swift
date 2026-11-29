@@ -19,7 +19,7 @@ public import CmuxNextSidebar
 /// when that workspace is not in the section (pinned, Home, another machine,
 /// none). `bottom` is the last slot of the current workspace's group; outside a
 /// group it leaves the daemon's place, the end of the loose rows. So a new
-/// workspace opened from inside a group stays in it under every value (cx-caoh).
+/// workspace opened from inside a group stays in it under every value.
 public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     public var placement: NewWorkspacePlacement
     /// The workspace the window showed when the new one was asked for.

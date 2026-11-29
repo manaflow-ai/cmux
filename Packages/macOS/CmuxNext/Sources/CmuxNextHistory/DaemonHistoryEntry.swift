@@ -22,7 +22,7 @@ public nonisolated struct DaemonHistoryEntry: Decodable, Sendable, Equatable {
     public var exitCode: Int?
     public var sessionID: String?
     public var provider: String?
-    /// Location rows: the window of the step and the place as recorded (cx-hnmbt.12).
+    /// Location rows: the window of the step and the place as recorded.
     public var window: String?
     public var location: HistoryTrailLocation?
 

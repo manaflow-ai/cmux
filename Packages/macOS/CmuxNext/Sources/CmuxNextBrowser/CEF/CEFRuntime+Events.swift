@@ -188,7 +188,7 @@ extension CEFRuntime {
         // A paste is about to reach the page: a cmux page records it first (`pagePasted`). A picture
         // the pasteboard holds as TIFF only gets its PNG first, off the main thread, and the same key
         // goes on once it is there: Chromium's own TIFF to PNG encode held the page 300 ms and more
-        // for a 5K screenshot (#41016). It goes on only where it was pressed: the person who moved
+        // for a 5K screenshot. It goes on only where it was pressed: the person who moved
         // to another window or field meanwhile does not get the paste there.
         if Self.isPaste(event), tab.pagePasted != nil, let window = event.window {
             let responder = window.firstResponder
@@ -324,7 +324,7 @@ extension CEFRuntime {
         switch kind {
         case .extensionActionsChanged, .inserted, .removed:
             if kind == .inserted { orphans.placeUnplaced(browser: browser, window: window) }
-            // Only a tab whose actions may have changed reads them, the shown one at once (#32912).
+            // Only a tab whose actions may have changed reads them, the shown one at once.
             extensionActionReads.tabEvent(kind, tab: tabsByBrowser[browser]) { hosts.values.filter { $0.owns(window: window) } }
             if kind == .extensionActionsChanged { extensionStores.refresh(window: window, browser: browser) }
         case .extensionsChanged:

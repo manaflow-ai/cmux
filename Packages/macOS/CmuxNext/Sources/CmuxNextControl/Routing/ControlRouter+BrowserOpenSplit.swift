@@ -4,7 +4,7 @@ import Foundation
 /// `browser.open_split` (`cmux open <url>`, `cmux open -`, cmux-chat):
 /// opens one browser tab through the app's `openBrowser` action, the path
 /// `cmux browser open` and `cmux tab create browser` take, so the tab is a
-/// frontend browser tab and `created` names it (cx-i2iu).
+/// frontend browser tab and `created` names it.
 ///
 /// Params:
 /// - `url` (required): an absolute `http` or `https` URL. It is never put in

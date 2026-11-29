@@ -3,7 +3,7 @@ import CmuxNextDesign
 
 /// One invited account in the Invite People sheet: its address, its role (and whether it is in the
 /// chat now), and a quiet destructive Remove, never a filled red button (design chat-multiplayer.md
-/// 2). Values and a closure only: no model reference below the list (cmux#2586).
+/// 2). Values and a closure only: no model reference below the list.
 final class AgentShareInviteRowView: NSView {
     static let height: CGFloat = 40
 

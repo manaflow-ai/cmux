@@ -58,7 +58,7 @@ public struct PaletteItem: Identifiable {
     /// font in its own face). Nil, or a family not installed, draws the body font.
     public var fontFamily: String?
     /// A group color drawn as a ball in the icon's place, resolved by the row in its window's
-    /// theme scope (a room's theme) and again on a theme change (cx-wqn5).
+    /// theme scope (a room's theme) and again on a theme change.
     public var ball: PaletteBall?
     /// The row matches only a query that starts with this text, and never
     /// shows for an empty query (the picker's hidden files: `.`).

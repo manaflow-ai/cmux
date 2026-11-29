@@ -37,7 +37,7 @@ public final class RemoteBrowserSession: RemoteBrowserPageChannel {
     private var openGate = RemoteBrowserOpenGate()
     /// The last reducer reject or note, for the debug socket.
     public private(set) var lastNote: String?
-    /// Why the tab shows no page, once it failed (cx-erey).
+    /// Why the tab shows no page, once it failed.
     public private(set) var failure: RemoteBrowserFailure?
     /// The rd session reached streaming at least once.
     private var hasStreamed = false

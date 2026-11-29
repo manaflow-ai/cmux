@@ -85,7 +85,7 @@ extension AcpmuxStatusClient {
 }
 
 extension AcpmuxEnvironment {
-    /// One page of this daemon's device-wide chat index (`chats.page`, cx-n0i9).
+    /// One page of this daemon's device-wide chat index (`chats.page`).
     public nonisolated func chatsPage(_ query: AgentPaneChatsQuery) async throws -> AgentPaneChatsPage {
         try await AcpmuxStatusClient.chatsPage(socketPath: socketPath, query: query)
     }
@@ -93,7 +93,7 @@ extension AcpmuxEnvironment {
 
 extension AgentPaneModel {
     func respondToChatsPage(_ query: AgentPaneChatsQuery) async -> [String: Any] {
-        // A page of another machine lists that machine's chats, or none: never this Mac's (cx-k21v).
+        // A page of another machine lists that machine's chats, or none: never this Mac's.
         // That machine's chat list is not read from here yet, so it lists none.
         if remoteChat { return AgentPaneReply.success(AgentPaneChatsPage(chats: [], nextCursor: nil, ready: true, enabled: true).reply) }
         guard let onChatsPage else { return Self.unsupported("chats.page") }

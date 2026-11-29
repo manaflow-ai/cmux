@@ -12,7 +12,7 @@ public struct BrowserProfileSnapshot: Sendable, Hashable, Decodable, Identifiabl
     public var index: Int
     /// Import origin (`browser`, `profile_dir`, `display_name`), or nil.
     public var source: [String: String]?
-    /// The profile's proxy (#24432), nil when direct.
+    /// The profile's proxy, nil when direct.
     public var proxy: Proxy?
 
     /// A profile's proxy as the daemon stores it (no secret): `{scheme, host, port, bypass?}`.

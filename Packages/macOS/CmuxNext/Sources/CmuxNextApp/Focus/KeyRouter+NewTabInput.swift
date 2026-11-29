@@ -133,7 +133,7 @@ final class NewTabInputCoordinator {
             // A Chromium page window may be key: the shell takes it back, so later keys follow.
             // Never from another cmux window the person moved to since Cmd-T: their keys go there.
             // A Chromium page's own grant moves the keys to its page window: the shell does not take
-            // them first (one key-window change, #24913).
+            // them first (one key-window change).
             if !window.isKeyWindow, NSApp.isActive {
                 guard window.mayTakeKey(from: NSApp.keyWindow) else { return false }
                 if view.chromiumPage == nil { FocusRoute(.person, "the new tab the person opened: its window").makeKey(window) }
@@ -184,7 +184,7 @@ final class NewTabInputCoordinator {
                   view.model.newTab != nil, let shown = view.window,
                   shown === window || target.followsNewWindow, !view.isHiddenOrHasHiddenAncestor else { return false }
             // A Chromium page window or the old window may be key: the page's window takes it. A
-            // Chromium page's grant (below) moves the keys itself: one key-window change (#24913).
+            // Chromium page's grant (below) moves the keys itself: one key-window change.
             if !shown.isKeyWindow, NSApp.isActive, view.chromiumPage == nil { FocusRoute(.system, "an incoming new tab: its window").makeKey(shown) }
             target.pageWindow = shown
             if view.chromiumPage != nil {
@@ -245,7 +245,7 @@ final class NewTabInputCoordinator {
     /// Sends a held key on to `window` as `CmuxApplication.sendEvent` would. The pane gesture monitor
     /// never saw it (the router took it before AppKit's dispatch; `NSWindow.sendEvent` runs no
     /// monitor), so the agent pane that gets it judges the person's original key (`held`) here: a
-    /// Return typed before the New Tab field was ready still runs its terminal line (cx-hnpxh).
+    /// Return typed before the New Tab field was ready still runs its terminal line.
     /// A key the router does not take (a newer creation's hold takes its keys there) is dropped when
     /// `keyboard` says so: it would go to what had the keyboard when the hold opened. A key that types
     /// text goes into `readyPage`, the Chromium page whose field took the hold's readiness, through its

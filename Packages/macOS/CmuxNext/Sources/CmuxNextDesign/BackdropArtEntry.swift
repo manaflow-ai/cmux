@@ -2,7 +2,7 @@ public import Foundation
 public import CmuxNextDesignTokens
 
 /// One work's catalog record, generated from `art/manifest.json` with
-/// `scripts/cmux-next/art/generate_backdrop_art.py` (cx-t2x.7).
+/// `scripts/cmux-next/art/generate_backdrop_art.py`.
 public nonisolated struct BackdropArtEntry: Sendable {
     public let artist: String
     public let year: String

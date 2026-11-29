@@ -47,7 +47,7 @@ struct PersonalGroupPin {
         }
     }
 
-    /// A pin or icon change the home daemon cannot take: the group shows as it was, and the person sees why (#26382).
+    /// A pin or icon change the home daemon cannot take: the group shows as it was, and the person sees why.
     private func unserved(_ intent: SidebarIntent, _ capability: DaemonCapability) -> Bool {
         let reason = bridge.statePersonal ? RefusalStrings.needsDaemonCapability(capability.rawValue) : home.personalStateUnavailableReason
         bridge.saveFailed(intent)(ActionWorkFailure(reason))
@@ -55,7 +55,7 @@ struct PersonalGroupPin {
     }
 
     /// One home-daemon request for `intent`. `held`: the rows show `intent` now and hold it until the
-    /// home store has it (a pending edit, #26382). A failure re-syncs the sidebar and says why; a `field` write is sent again while unanswered.
+    /// home store has it (a pending edit). A failure re-syncs the sidebar and says why; a `field` write is sent again while unanswered.
     private func send(_ label: String, _ intent: SidebarIntent, held: Bool, _ field: (group: String, name: String)? = nil, _ body: @escaping DaemonCommandBody) {
         bridge.rows.send(label, edit: held ? bridge.rows.edits.add(intent) : nil, on: home,
                          until: field.map { home.store.personal.writes.claim(group: $0.group, $0.name) }, failed: bridge.saveFailed(intent), body)

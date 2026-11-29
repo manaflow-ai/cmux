@@ -1,7 +1,7 @@
 import CmuxNextActions
 import CmuxNextSidebar
 
-/// A row's hover pin (cx-13w3): runs the palette's, menu's and CLI's Pin/Unpin Workspace (`PinCommands`) on that row alone
+/// A row's hover pin: runs the palette's, menu's and CLI's Pin/Unpin Workspace (`PinCommands`) on that row alone
 /// (`closesRowOnly`; Leo 2026-11-22, "the pin button ... doesnt do anything": it pinned the window's selection).
 /// `workspaceSetPinned` names the direction (`pinned`, as the CLI sends it): a pinned row's pin only unpins (Leo 2026-11-29).
 @MainActor

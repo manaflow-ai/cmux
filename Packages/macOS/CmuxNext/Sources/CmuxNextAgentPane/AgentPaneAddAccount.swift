@@ -2,7 +2,7 @@ import Foundation
 
 /// A bounded Add account form, forwarded unchanged to the daemon's existing local route writer.
 /// Rust owns route kinds, credential-reference validation and defaults; replacement is never offered.
-/// A Claude setup token (`kind: claude-token`, cmux#59852) is the one exception: the page sends the
+/// A Claude setup token (`kind: claude-token`) is the one exception: the page sends the
 /// token itself, which is checked here, put in the Keychain and handed to acpmux by reference only
 /// (`_acpmux/connections/claude_token.add`), as Settings > Models adds one.
 public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {

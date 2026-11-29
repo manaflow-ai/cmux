@@ -10,9 +10,9 @@ extension InternalPageID {
     static let homeDock = InternalPageID(rawValue: HomeDock.page)
 }
 
-/// The docked Home's tab provider (cx-ebm.59.5): one `HomeDockView` per store tab. The view a new
+/// The docked Home's tab provider: one `HomeDockView` per store tab. The view a new
 /// tab opens with is the Messages view (Lawrence 2026-10-14: the iMessage Chief by default); the
-/// sidebar marks its Home or Channels entry by the shown view (`HomeService.dockMode`, cx-frn2y).
+/// sidebar marks its Home or Channels entry by the shown view (`HomeService.dockMode`).
 @MainActor
 final class HomeDockTab: InternalPageProvider {
     private weak var services: AppServices?

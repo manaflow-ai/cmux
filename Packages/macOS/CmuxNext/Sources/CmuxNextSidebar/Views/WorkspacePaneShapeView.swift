@@ -4,7 +4,7 @@ import CmuxNextIcons
 import CmuxNextWakeups
 
 /// The hover card's miniature of a workspace's splits (``SidebarPaneShape``): one rounded tile per pane at its
-/// real share of the screen showing the pane's front tab as it last looked (``SidebarTabThumbnails``, #51768), the
+/// real share of the screen showing the pane's front tab as it last looked (``SidebarTabThumbnails``), the
 /// focused pane outlined in the accent. Until a tab has a picture (a chat never on screen since launch, a blank or
 /// loading page, a shell showing only its prompt) its tile says what it is: its icon, title and folder or host.
 /// Leo 2026-11-22 (ask-890db939a2): "i have this layout. so. the preview should be able to depict that."

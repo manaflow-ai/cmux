@@ -51,7 +51,7 @@ final class WindowManager {
     private(set) lazy var sessionRegistrar = SessionRegistrar(machines: services.machines)
     /// New workspaces windows asked for before the daemon reported them (`WorkspaceClaims`).
     var claims = WorkspaceClaims()
-    /// Spaces off (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
+    /// Spaces off: a workspace moved into a window on another space, selected there once its pin shows it while the
     /// window still shows what it showed at the move (`since`) or that workspace: a pick made since wins.
     var pinSelections: [String: (window: String, since: String?)] = [:]
     /// Windows to open behind (automation, Option).
@@ -89,14 +89,14 @@ final class WindowManager {
     var layoutCache: LayoutCacheLaunch?
     /// The saved windows' read failed for good: no restore places the launch window's claims (``awaitsRestore(_:)``).
     private(set) var restoreGaveUp = false
-    /// Windows the person closed before `restore` finished, which it must not open again (cx-ghagp).
+    /// Windows the person closed before `restore` finished, which it must not open again.
     var restoreClosed = RestoreClosedWindows()
     /// True while `restore` runs.
     private(set) var restoring = false
     /// Saved windows the launch makes after the front one, one per turn (cmux-window-rules `restore`, launch piece 7).
     let deferredWindows = DeferredWindows(afterFrame: { AfterFrameCommit().run($0) })
     /// The saved window records are not installed (yet, or the launch's read failed: `SavedWindowsRead`):
-    /// they may hold windows this launch does not show, so nothing writes them (#26681). True until
+    /// they may hold windows this launch does not show, so nothing writes them. True until
     /// the launch's records are installed, so neither a window opened while it waits nor a quit before the
     /// restore started (its flush would write no windows) can replace them.
     private(set) var savedWindowsUnread = true
@@ -235,7 +235,7 @@ final class WindowManager {
         restoring = true
         defer {
             restoring = false
-            // The feed handoff waited for this classification of incognito workspaces (#31210).
+            // The feed handoff waited for this classification of incognito workspaces.
             services.notifications.feedDriver?.run()
             restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
         }
@@ -291,7 +291,7 @@ final class WindowManager {
         }
         reconcileMembership()
         // No saved window open (the last one closed, then quit, or the open ones' workspaces ended meanwhile): a relaunch restores
-        // only what was open at quit (#31514). Closed windows keep their workspaces; the launch window opens `firstWorkspace`, else what the launch rule says.
+        // only what was open at quit. Closed windows keep their workspaces; the launch window opens `firstWorkspace`, else what the launch rule says.
         let opensFresh = restoreClosed.windows.isEmpty && !registry.value.windows.isEmpty && !registry.value.windows.contains(where: \.isOpen)
         if opensFresh, let launch = launchWindowID { if let first = firstWorkspace { claimNew(workspaceID: first, window: launch) } else if FirstWorkspaceLanding().opensWithNoSavedWindowOpen(classicHome: services.home.dock.isClassic, homeEnsured: services.home.homeWorkspaceID != nil) == .newTab { Task { _ = await createWorkspace(into: launch, newTabPage: true) } } }
         // Restored windows but the front one come back at their saved place, in any content arrival order.
@@ -338,7 +338,7 @@ final class WindowManager {
             let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
             await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
             await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
-            // A new person's first launch: a new agent chat, ready to type (cmux#48416).
+            // A new person's first launch: a new agent chat, ready to type.
             await services.onboarding.openFirstChat(isFirstRun: isFirstRun)
             // Then, once per channel: `cmux` in Terminal that would not run this app.
             await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
@@ -397,7 +397,7 @@ final class WindowManager {
     }
 
     /// No saved window can show now (their workspaces ended, or the last window closed): the
-    /// launch window opens where the front window last was (#25568).
+    /// launch window opens where the front window last was.
     private func placeLaunchWindow(_ document: WindowStateDocument) {
         guard services.environment.testWindow == nil, let launch = launchWindowID.flatMap(controller(for:)),
               let frame = document.lastFrame?.rect else { return }
@@ -414,7 +414,7 @@ final class WindowManager {
     func makeController(for window: WindowRegistry.Window) -> WindowController {
         DebugTimings.markLaunch("window.make_start"); let state = state(for: window.id) // the first window's marks (startup-tti)
         // A frame its caller chose (tear-off, Move to New Window) is kept; only the launch and
-        // restored windows move to the launch display (#51115).
+        // restored windows move to the launch display.
         let chosen = pendingFrames.removeValue(forKey: window.id)
         // No saved frame or sidebar (no record, or a window the record lost): the layout cache's, where it last drew.
         let cached = chosen == nil && (restoring || !restored) ? layoutCache?.window(opening: window.id, isLaunch: window.id == launchWindowID) : nil

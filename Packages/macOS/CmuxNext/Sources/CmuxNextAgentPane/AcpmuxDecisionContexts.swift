@@ -2,7 +2,7 @@ public import Foundation
 import CmuxNextCompat
 
 /// The decision nonce and daemon run of each prompt this pane was shown (acpmux
-/// `_acpmux/permission_pending`, cx-0q7o): what a relayed allow's proof covers. The newest one per
+/// `_acpmux/permission_pending`): what a relayed allow's proof covers. The newest one per
 /// prompt wins (a prompt the next daemon adopted comes again, with a new nonce and run). Bounded:
 /// the oldest prompt goes first.
 public nonisolated final class AcpmuxDecisionContexts: Sendable {
@@ -156,7 +156,7 @@ public nonisolated final class AcpmuxDecisionContexts: Sendable {
         }
         // A prompt the page learns from the event log (a live `_acpmux/event`, or the records of an
         // attach or events page: a chat on another machine whose prompt came before the page
-        // attached, cx-oa6ah) carries the same nonce and run in its `permission_request` record.
+        // attached) carries the same nonce and run in its `permission_request` record.
         if object["method"] as? String == "_acpmux/event", let record = object["params"] as? [String: Any] {
             observeRecord(record)
             return nil

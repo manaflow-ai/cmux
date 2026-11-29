@@ -1,7 +1,7 @@
 extension SSHConnectionMachine.Status {
     /// What Reconnect does for a link in this status.
     /// Reconnect never restarts a running link client: the link is the only layer that redials, and
-    /// it is started again only when its process exited (cmuxterm-hq#7766).
+    /// it is started again only when its process exited.
     public enum ReconnectStep: Equatable, Sendable { case connect, reconnectDaemon, wake, newAttempt, nothing }
 
     /// What Reconnect does for a link in this status whose daemon startup is connected
@@ -37,7 +37,7 @@ extension SSHConnectionMachine.Status {
     /// Whether the link reaching this status may let the daemon connection's waiting attempt succeed:
     /// the link reports connected again, or its process exited (`.linkLost`), so the next attempt's
     /// ``SSHMachineLink/socketPath()`` starts it once more. The link is the only layer that redials
-    /// (cmuxterm-hq#7766); the daemon connection waits for this instead of a timer.
+    ///; the daemon connection waits for this instead of a timer.
     public func wakesDaemon(after previous: SSHConnectionMachine.Status) -> Bool {
         switch self {
         case .connected: true

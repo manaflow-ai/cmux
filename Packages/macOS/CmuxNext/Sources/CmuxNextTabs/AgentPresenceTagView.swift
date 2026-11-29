@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 
-/// A pane's agent name tag (cx-gg84): who is acting in the pane's selected
+/// A pane's agent name tag: who is acting in the pane's selected
 /// tab and what it touches (`Claude Code · Editing app.rs:42`), in a
 /// small-radius rect of the agent's presence color at the content's top-right.
 /// An agent driving the screen or a browser (`TabPresence.drive`) leads with that

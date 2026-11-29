@@ -1,6 +1,6 @@
 public import AppKit
 
-/// The display a tagged dev build opens its shell windows on (#51115), so a build an agent
+/// The display a tagged dev build opens its shell windows on, so a build an agent
 /// launches lands on the Mac's built-in display, never on the external display the person keeps
 /// for their own work. `CMUX_NEXT_LAUNCH_DISPLAY`:
 ///

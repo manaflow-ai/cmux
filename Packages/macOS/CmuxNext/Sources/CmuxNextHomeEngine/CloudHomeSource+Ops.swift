@@ -32,7 +32,7 @@ nonisolated extension CloudHomeSource {
         switch intent.op {
         case .sendMessage(let conversation, let parts, let threadRoot, let parent):
             // The owner's message.send key must equal client_msg_id. `thread_root` is the thread
-            // (cx-59n8.4); `reply_to` the message answered (a nested reply), else the root's first part,
+            //; `reply_to` the message answered (a nested reply), else the root's first part,
             // which keeps it on an owner from before threads.
             return try await edit(.send(clientMsgID: key, parts: CloudHomeMapping.parts(parts, identity: identity),
                                         replyTo: threadRoot.map { ConversationPartRef(messageID: (parent ?? $0).rawValue, partIndex: 0) },

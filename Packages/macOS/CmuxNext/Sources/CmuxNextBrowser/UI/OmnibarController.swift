@@ -67,7 +67,7 @@ import Foundation
 
     #if DEBUG
     /// The newest inputs and the state each left (`debug.omnibar` `pointer.omnibar_trace`):
-    /// names the input behind a wrong phase in a live check (cx-d0d.87).
+    /// names the input behind a wrong phase in a live check.
     private(set) var trace: [String] = []
     private func note(_ line: String) {
         trace.append(line)

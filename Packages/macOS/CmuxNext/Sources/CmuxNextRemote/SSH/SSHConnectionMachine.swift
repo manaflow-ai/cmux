@@ -3,7 +3,7 @@ public import Foundation
 /// The connection lifecycle of one SSH machine, as a pure reducer. It owns
 /// only the decision whether an attempt may run now (``mayAttempt``) and
 /// what the machine shows (``status``). A running link client redials by
-/// itself (the only layer that does, cmuxterm-hq#7766); the daemon loop
+/// itself (the only layer that does); the daemon loop
 /// (`DaemonService.start(remote:followsLink:)`) makes one attempt per drop
 /// and then waits for the link's state or an event. Nothing here polls.
 ///

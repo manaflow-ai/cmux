@@ -8,7 +8,7 @@ import CmuxNextDesign
 import CmuxNextSidebar
 import Foundation
 
-/// The Cloud app server path of the machine list and create (cx-t2rz):
+/// The Cloud app server path of the machine list and create:
 /// `cloud.machine.list` / `cloud.machine.create` on `cmux/cloud`, which
 /// reaches the cmux-next API Worker through the host credential relay.
 extension CloudService {
@@ -46,7 +46,7 @@ extension CloudService {
     }
 
     /// One `cloud.machine.create` through ``CloudMachineCreateFlow`` (`environment`: the platform's ensure, ``CloudMoveCLI/machineInEnvironment(_:key:platform:access:)``), with the
-    /// request's one idempotency key (cmuxterm-hq#4709): the creation's Retry sends the same key to the same team on the same route,
+    /// request's one idempotency key: the creation's Retry sends the same key to the same team on the same route,
     /// so a create whose answer was lost answers its first machine instead of making a second. `ownCreate`: the person's own gesture
     /// started it, so a fresh key goes straight to the Cloud API as the person (``CloudMachineRequest/createRoute(personsOwnCreate:team:)``). `onAnswer` hears the whole answer.
     func appServerCreate(name: String?, startedByPerson: Bool, ownCreate: Bool = false, asksFirst: Bool = true, askedBy: String?, environment: String? = nil,
@@ -154,7 +154,7 @@ extension CloudService {
                 try await approvals.approve(request: request, op: op, params: try JSONEncoder().encode(params), team: team)
             },
             pause: { attempt in
-                // wakeup-allow: bounded same-key retry of a retryable approval.pending after the person approved (cx-t2rz)
+                // wakeup-allow: bounded same-key retry of a retryable approval.pending after the person approved
                 try await ContinuousClock().sleep(for: CloudMachineCreateFlow.backoff(attempt))
             },
             validateOptions: { [configuration, work] params in

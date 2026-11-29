@@ -9,7 +9,7 @@ public import Foundation
 /// opens one workspace per session with the app's own `agent.openSessionWorkspace`; this makes each
 /// of those sessions a Chief's subagent on this Mac, so every one of those sidebar rows asks for its
 /// Chief's avatar on every row flush (`SidebarLaneStatus`), as the rows of a person with that many
-/// Chief-run chats do (the 2026-11-26 beach ball, cmux#59531).
+/// Chief-run chats do (the 2026-11-26 beach ball).
 ///
 /// JSON params: `chiefs` (default 5, at most 20), `sessions` [session id] (the workspaces' chats),
 /// `tick` (flips that many fixture chats between working and idle: the rows map again, a flush as an

@@ -18,7 +18,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
 
     var onDrag: ((Phase) -> Void)?
     private(set) var isDragging = false { didSet { updateLine() } }
-    /// Set by the hover owner (`PointerHover`, cx-3wu5).
+    /// Set by the hover owner (`PointerHover`).
     private(set) var isHovered = false { didSet { updateLine() } }
     private var pointerHover: PointerHover?
     private var startX: CGFloat = 0

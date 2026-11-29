@@ -42,7 +42,7 @@ public final class TerminalSurfaceModel {
     public init() {}
 
     // cx-qxxu: Cmd-T's New Tab page withdraws a terminal while its action runs; the default
-    // main-actor deinit's hop traps there (cx-t7hu). Teardown only releases values.
+    // main-actor deinit's hop traps there. Teardown only releases values.
     nonisolated deinit {}
 }
 

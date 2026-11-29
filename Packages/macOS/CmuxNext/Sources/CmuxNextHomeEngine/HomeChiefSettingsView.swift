@@ -307,7 +307,7 @@ public final class HomeChiefSettingsView: NSView {
         shownEngine = nil
         changeFailed = false
         checkingHarness = nil
-        // A named Chief's panel keeps its own files (cx-327wl), never the default's.
+        // A named Chief's panel keeps its own files, never the default's.
         let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
         if let files, files.muxHome != muxHome {
             muxHome = files.muxHome

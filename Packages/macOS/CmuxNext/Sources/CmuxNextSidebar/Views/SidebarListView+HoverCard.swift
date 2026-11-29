@@ -116,7 +116,7 @@ extension SidebarViewComponents {
         set { list.hoverCards = newValue }
     }
 
-    /// The user's customization: its hover card replaces the built-in one (cx-swovq.1).
+    /// The user's customization: its hover card replaces the built-in one.
     public var customization: (any SidebarCustomization)? {
         get { list.hoverCard.customization }
         set { list.hoverCard.customization = newValue }
@@ -129,7 +129,7 @@ extension SidebarViewComponents {
         set { list.hoverCard.timelineSource = newValue }
     }
 
-    /// A tab's picture for the workspace card's split miniature (#51768); nil draws each pane's kind mark only.
+    /// A tab's picture for the workspace card's split miniature; nil draws each pane's kind mark only.
     public var tabPictures: SidebarTabThumbnails.Provider? {
         get { list.hoverCard.thumbnails.provider }
         set { list.hoverCard.thumbnails.provider = newValue }

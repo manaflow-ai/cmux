@@ -35,7 +35,7 @@ nonisolated enum ContextMenuEssentials {
     static let exclusiveRows: [Set<ActionID>] = [["palette.markWorkspaceRead", "palette.markWorkspaceUnread"]]
 
     /// Context menu rows that show another action's shortcut: the key runs that action, which does the
-    /// row's job on the selected workspace. Toggle Unread is classic's Option-Command-U (#44931).
+    /// row's job on the selected workspace. Toggle Unread is classic's Option-Command-U.
     static let sharedShortcuts: [ActionID: ActionID] = ["palette.markWorkspaceRead": "toggleUnread", "palette.markWorkspaceUnread": "toggleUnread"]
 
     /// How many top-level rows `ids` (a menu's top-level row ids) show at once: each `exclusiveRows` set counts once.
@@ -89,7 +89,7 @@ nonisolated enum ContextMenuEssentials {
         .workspaceRow: Rows(top: [.choices("palette.workspaceColor"), .action("workspace.newBelow"), .action("groupSelectedWorkspaces"), .separator,
                                   .action("workspace.duplicate"), .folder(.move, []), .action("palette.toggleWorkspacePin"),
                                   .action("workspace.toggleAudioMute"), .separator],
-                            // Archive opens the closing section here too, as on one row (#48595): every selected
+                            // Archive opens the closing section here too, as on one row: every selected
                             // row takes the right-clicked row's new state (`workspace.toggleArchive`). Leo, 2026-11-21:
                             // "there's no right click archive chat in the left bit."
                             close: ["workspace.toggleArchive", "closeWorkspace", "palette.closeOtherWorkspaces", "palette.closeWorkspacesBelow"],

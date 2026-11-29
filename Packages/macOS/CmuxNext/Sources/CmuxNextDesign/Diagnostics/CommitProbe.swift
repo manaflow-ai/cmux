@@ -6,7 +6,7 @@ public import QuartzCore
 /// transaction, after AppKit's layout and display of the window and before the encode and the
 /// window-server transaction; the run loop block queued from there runs once that commit's run
 /// loop source returns (an upper bound of the commit's end). `onCommit` gets both times (`CACurrentMediaTime`). On macOS 26 the update
-/// cycle commits once per frame from its own run loop source, not at the run loop's idle (cx-8w027.25).
+/// cycle commits once per frame from its own run loop source, not at the run loop's idle.
 @MainActor
 public final class CommitProbe {
     private nonisolated final class Layer: CALayer {

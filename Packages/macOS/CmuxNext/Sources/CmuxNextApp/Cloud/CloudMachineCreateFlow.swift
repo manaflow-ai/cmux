@@ -3,8 +3,8 @@ import CmuxNextDaemon
 import Foundation
 import os
 
-/// Creates one Cloud machine through the Cloud app server (cx-t2rz), with
-/// the person in the loop for the G8 approval (cx-wb5.65):
+/// Creates one Cloud machine through the Cloud app server, with
+/// the person in the loop for the G8 approval:
 ///
 /// 1. A create that no person started (an agent, the CLI, a script) first
 ///    shows the native confirmation; nothing is sent until a person clicks.

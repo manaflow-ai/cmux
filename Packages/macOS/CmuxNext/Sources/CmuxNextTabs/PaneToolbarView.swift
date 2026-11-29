@@ -141,7 +141,7 @@ public final class PaneToolbarView: NSView {
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated { restObservation?.cancel() }
@@ -430,7 +430,7 @@ public final class PaneToolbarView: NSView {
         return intrinsic <= cap ? intrinsic : min(max(0, cap), tabRowWidth(fitting: cap))
     }
 
-    /// The bar's width beside a parked chat in a pane `width` wide (#37548): its width the last time a chat of the pane
+    /// The bar's width beside a parked chat in a pane `width` wide: its width the last time a chat of the pane
     /// was selected, else the trailing gap alone (beside a chat the bar shows no pin), never the bar as it is
     /// beside the terminal selected now.
     public func paneWidthBesideChat(in width: CGFloat) -> CGFloat { min(trailingSlots.parkedChatToolbar ?? Self.trailingGap, width / 2) }

@@ -107,7 +107,7 @@ extension ControlWorkspaceInfo {
 }
 
 /// A pane of a cached workspace value, captured when the entry was built
-/// (cx-1ox9m): the publisher applies app facts from it without reading the
+///: the publisher applies app facts from it without reading the
 /// workspace tree again. `pageTabs` is empty for a pane without page tabs,
 /// else one element per tab (the store page tabs, nil for the others).
 struct ControlPaneSlot {
@@ -129,7 +129,7 @@ enum ControlTopologyMapper {
         case .failed: "failed"
         }
         // The groups the sidebar draws: the home session's personal groups
-        // when it serves them (cx-qno.17), else the daemon's shared groups.
+        // when it serves them, else the daemon's shared groups.
         let groups = store.personal.isLoaded ? store.personal.groups : store.groups
         topology.workspaceGroups = groups.map { group in
             ControlWorkspaceGroupInfo(id: group.id.rawValue, name: group.name, color: group.color, isCollapsed: group.collapsed)

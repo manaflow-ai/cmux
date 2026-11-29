@@ -1,7 +1,7 @@
 public import CmuxNextDaemon
 public import Foundation
 
-/// A composer Cloud send's agent, warmed on its machine before the chat's page asks for it (cmux#45953).
+/// A composer Cloud send's agent, warmed on its machine before the chat's page asks for it.
 ///
 /// The page starts the chat's agent at its first send (`agent-session-start`), after the copy, the chat's workspace and
 /// tab, the folder's trust and the page's own load; the harness's start then ran cold, after all of them (3.4 to 4.3 s
@@ -107,7 +107,7 @@ public struct CloudAgentPrewarm: Sendable, Equatable {
 }
 
 /// The copy's preflight of a send's folder (`start-chat-preflight`, a read: no machine, nothing sent), begun as the start
-/// begins so it runs beside Cloud first use's read rather than after it (cmux#45953). The start takes its answer only for
+/// begins so it runs beside Cloud first use's read rather than after it. The start takes its answer only for
 /// the folder it then checks (``root``); anything else runs its own.
 public struct CloudStartPreflight: Sendable {
     public let root: String

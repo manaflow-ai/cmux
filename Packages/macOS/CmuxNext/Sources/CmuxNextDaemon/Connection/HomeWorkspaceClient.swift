@@ -157,7 +157,7 @@ public struct BindConversationTabSessionRequest: DaemonRequest {
     public var session: String
     public var expectedSession: String?
     /// The agent the session runs, as acpmux reports it: written with the session, and a bind of
-    /// the tab's own session with another harness changes the harness alone (cx-w4bbw).
+    /// the tab's own session with another harness changes the harness alone.
     public var harness: String?
 
     public init(surface: SurfaceID, session: String, expectedSession: String? = nil, harness: String? = nil) {

@@ -4,7 +4,7 @@
 /// owner; cmux never copies or stores the GitHub CLI's credentials.
 public nonisolated struct FeedGitHubSettings: Sendable, Equatable {
     // Paths, defaults and the interval range: schemas/settings/source/feed.json
-    // (SettingsSchema+Feed.generated.swift, cx-d5b5d).
+    // (SettingsSchema+Feed.generated.swift).
     /// Whether this Mac reads GitHub notifications and review requests.
     public var enabled: Bool
     /// Seconds between background refreshes. Manual refresh runs immediately.

@@ -8,7 +8,7 @@ import AppKit
 /// views made before the key and leave the other space its own.
 /// Cmd-N's turn then only configures and places its row, also in a burst faster than the frames (key repeat): on the
 /// bench the view's `init` was 5.7 ms of the 10.4 ms sidebar redraw in the key's turn (SHORTCUT LATENCY SL-2). A spare
-/// never showed a row, so a new row still gets a view that no other row showed (cx-ai79). It waits as a parked view
+/// never showed a row, so a new row still gets a view that no other row showed. It waits as a parked view
 /// does: hidden in the list, already in the window. A hidden sidebar or window makes none (hidden windows do no view
 /// work); it makes them once it shows again.
 extension SidebarListViewComponents {

@@ -99,7 +99,7 @@ final class CloseUndoToasts {
         }
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // Each handle here is Sendable and stops from any thread: a release off main cleans up too.
     nonisolated deinit {
         observation?.cancel()
@@ -117,7 +117,7 @@ final class CloseUndoToasts {
     static func close(in pane: PaneController, _ ids: [StripTabID], selecting: StripTabID? = nil) { close([(pane: pane, ids: ids)], selecting: selecting.map { (pane: pane, id: $0) }) }
 
     /// One gesture over tabs of several panes (a pane's close others): one
-    /// question and one toast decision over every closing tab (cx-lb4al).
+    /// question and one toast decision over every closing tab.
     static func close(_ parts: [(pane: PaneController, ids: [StripTabID])], selecting: (pane: PaneController, id: StripTabID)? = nil) {
         // A tab still being created is cancelled now and leaves the gesture: no question, read or daemon close for it (CancelledCreation).
         let pending = Set(parts.flatMap { part in part.ids.filter { part.pane.daemon.store.creations.isPending(tab: $0.rawValue) } })
@@ -243,7 +243,7 @@ final class CloseUndoToasts {
 
     /// A tab's name in its toast, as its strip and the sidebar name it
     /// (`TabTitleResolver`): an agent chat by its chat, a page tab (a diff,
-    /// Settings) by its page (cx-u1yn), a New Tab page or blank browser tab
+    /// Settings) by its page, a New Tab page or blank browser tab
     /// "New Tab", never the `about:blank` address their records carry.
     static func title(of tab: TabModel, titles: TabTitleResolver) -> String {
         titles.title(tab)

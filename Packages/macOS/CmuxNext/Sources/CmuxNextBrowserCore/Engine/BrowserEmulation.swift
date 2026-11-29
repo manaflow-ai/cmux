@@ -1,7 +1,7 @@
 public import Foundation
 
 /// A device emulation as the daemon resolved it for one tab (the tab's
-/// `extra.emulation`, browser-devices-v1, cx-ocbf3). The daemon owns the
+/// `extra.emulation`, browser-devices-v1). The daemon owns the
 /// device list, the choice and every value; an engine only applies them.
 public nonisolated struct BrowserEmulation: Sendable, Hashable {
     /// The device's CSS viewport size.

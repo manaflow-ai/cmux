@@ -5,7 +5,7 @@ public import AppKit
 /// `viewDidChangeEffectiveAppearance`, which re-applies the field's colors and those of its
 /// active field editor (text, caret, selection). Its placeholder is the scope's secondary ink, never
 /// macOS's gray. It draws no focus ring: it sits inside a styled container whose own state shows
-/// focus, and AppKit's ring is a system-blue square around the field (cx-ncc.57).
+/// focus, and AppKit's ring is a system-blue square around the field.
 public final class ThemedTextField: NSTextField, ThemedTextInput {
     /// The fill behind the text, resolved in the field's scope.
     public var fill: @MainActor () -> NSColor = { Palette.windowBackground }

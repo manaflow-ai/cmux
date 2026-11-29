@@ -24,7 +24,7 @@ nonisolated enum AcpmuxStatusClient {
 
     /// The Network endpoint of the Unix socket `path` (``NWEndpoint/unixSocket(path:)``), or
     /// ``Failure/socketPathTooLong(_:)`` for a path that does not fit one, where `NWEndpoint.unix`
-    /// traps (the page's `_acpmux/status` read with a long TMPDIR crashed the process, #28492).
+    /// traps (the page's `_acpmux/status` read with a long TMPDIR crashed the process).
     static func unixEndpoint(_ path: String) throws -> NWEndpoint {
         do { return try NWEndpoint.unixSocket(path: path) } catch { throw Failure.socketPathTooLong(error.path) }
     }
@@ -44,7 +44,7 @@ nonisolated enum AcpmuxStatusClient {
     }
 
     /// The peers of the daemon's `_acpmux/status`. It waits for the answer as long as a loaded
-    /// daemon takes (#28083), up to `deadline` (the caller's share of ``AcpmuxHost/lookupDeadline``),
+    /// daemon takes, up to `deadline` (the caller's share of ``AcpmuxHost/lookupDeadline``),
     /// then ``AgentPaneDeadlineExceeded``; the caller's cancel ends the wait sooner (a picker that closed).
     @concurrent static func chatPeers(socketPath: String, deadline: Duration) async throws -> [AgentChatPeer] {
         AgentChatPeer.read(try await call(socketPath: socketPath, method: "_acpmux/status", deadline: deadline))
@@ -72,7 +72,7 @@ nonisolated enum AcpmuxStatusClient {
     }
 
     /// `_acpmux/chat_transcript`: the past turns of one device-wide chat, read from its own
-    /// transcript (cx-khns1). The page's handshake waits on it, so the deadline is `chat_open`'s.
+    /// transcript. The page's handshake waits on it, so the deadline is `chat_open`'s.
     @concurrent static func chatTranscript(socketPath: String, key: String,
                                            deadline: Duration = AcpmuxEnvironment.answerDeadline) async throws -> [AgentPanePastTurn] {
         let result = try await call(socketPath: socketPath, method: "_acpmux/chat_transcript", params: ["key": key], deadline: deadline)

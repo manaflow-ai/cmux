@@ -1,7 +1,7 @@
 public import Foundation
 
 /// The host CPU/RAM budget acpmux and cmux NEXT share (the host-budget
-/// contract, cmuxterm-hq#2995): a formula derived from the machine, never a
+/// contract): a formula derived from the machine, never a
 /// hand-set cap. Its keys are the contract's; an override file may change any
 /// of them (`HostBudgetOverride`).
 public struct HostBudgetFormula: Equatable, Sendable {

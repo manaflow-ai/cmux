@@ -40,7 +40,7 @@ final class QuitCoordinator {
     /// The app's main-thread watchdog (AppDelegate): a quit that is ending
     /// stops its debug hang assertion.
     weak var watchdog: MainThreadWatchdog?
-    /// Ends the process if the engine stop never returns (cx-ccjnn), recording the agent panes' state
+    /// Ends the process if the engine stop never returns, recording the agent panes' state
     /// files still saving then (`AgentPaneStateLoss`). Tests replace it.
     var deadline: QuitDeadline
     /// Holds each quit step to its limit and marks its end in the launch marks.
@@ -51,7 +51,7 @@ final class QuitCoordinator {
         await self?.services.cache.cef.shutdown(timeout: QuitDeadline.engineCloseWait, stopsEngine: self?.services.updater.relaunchingForUpdate != true, beforeEngineStop: { await self?.engineWillStop() }) // an update's relaunch skips CefShutdown (ask-ad4a68e740)
     }
 
-    /// Right before CefShutdown, which never returned before the 4 s deadline in the quit hang files (cmuxterm-hq#8608, #11994): the windows
+    /// Right before CefShutdown, which never returned before the 4 s deadline in the quit hang files: the windows
     /// go (a decided quit looks done), the drafts the closing pages queued reach disk, and the process ends `engineShutdownLimit` later.
     func engineWillStop(hide: () -> Void = { for window in NSApp?.windows ?? [] where window.isVisible { window.orderOut(nil) } }) async {
         hide()
@@ -60,7 +60,7 @@ final class QuitCoordinator {
     }
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.quit {wedge_engine_stop: true}`: the next quit's engine stop
-    /// blocks the main thread for good, as a wedged CefShutdown did (cx-ccjnn).
+    /// blocks the main thread for good, as a wedged CefShutdown did.
     var wedgesEngineStop = false
     #endif
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.quit")

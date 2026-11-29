@@ -3,7 +3,7 @@ import CmuxNextCompat
 public import CmuxNextDesignTokens
 
 /// The Liquid Glass tint of a window backdrop moving to a new color with the color transition
-/// (`appearance.colorTransition`, cx-3rf4z). `NSGlassEffectView.tintColor` is not a layer
+/// (`appearance.colorTransition`). `NSGlassEffectView.tintColor` is not a layer
 /// property Core Animation can interpolate, so the glass takes the new color once and
 /// ``overlay`` (a plain layer over the glass) shows the tint that was on screen and fades out on
 /// the transition's curve on the render server (I5, cx-8w027.3: no per-frame main-thread step).

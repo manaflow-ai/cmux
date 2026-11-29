@@ -170,7 +170,7 @@ public final class AgentPaneLaunchImages {
     }
 
     /// `key`'s last page without handing it out: a released page's held frame, else the page the last quit saved
-    /// while the launch read keeps it. The hover card's miniature shows it for a chat not on screen since (#51768).
+    /// while the launch read keeps it. The hover card's miniature shows it for a chat not on screen since.
     /// A held frame taken in the other light or dark look than `appearance` is skipped, as ``take(_:size:appearance:)`` does.
     public func lastPage(_ key: String, appearance: NSAppearance.Name? = nil) -> CGImage? {
         if let record = held[key], appearance == nil || record.appearance == nil || record.appearance == appearance?.rawValue {

@@ -6,7 +6,7 @@ extension DaemonLauncher {
     private static let buildLogger = Logger(subsystem: "com.cmuxterm.next", category: "daemon")
 
     /// The app daemon's session and state directory of `build` (per-build
-    /// isolation S3, cx-is1kf.4): ``BuildIdentity/appSession`` and
+    /// isolation S3): ``BuildIdentity/appSession`` and
     /// ``BuildIdentity/daemonStateDirectory(appSupport:)`` under
     /// `<applicationSupport>/cmux-next` (``nextSupport(_:)``). With `log` (the app launcher), a build
     /// whose names are of its key (the untagged DEV build among them) logs
@@ -16,7 +16,7 @@ extension DaemonLauncher {
         let session = build.appSession ?? "cmux-app"
         let stateDirectory = build.daemonStateDirectory(appSupport: nextSupport(applicationSupport))
         // An untagged NIGHTLY, RC or staging build keeps the old shared session it ran
-        // before cx-6so.41, once adopted (cx-r650e): `cmux-app` in cmux-tui's default root.
+        // before cx-6so.41, once adopted: `cmux-app` in cmux-tui's default root.
         if LegacyChannelSession(applicationSupport: applicationSupport)
             .adopts(bundleID: build.bundleID, session: session, stateDirectory: stateDirectory) {
             return (LegacyChannelSession.session, nil)

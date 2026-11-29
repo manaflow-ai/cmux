@@ -10,7 +10,7 @@ nonisolated struct AcpmuxPeerUpdateReply: Decodable, Sendable, Equatable {
         /// It already did; nothing changed.
         case current
         /// It refused the build and kept its own; nothing changed: `current` with reason
-        /// `newerInstalled` (the host's install step keeps a binary of a newer commit, #43770),
+        /// `newerInstalled` (the host's install step keeps a binary of a newer commit),
         /// `newer` or `ownBuild` (`--keep-newer`), or `busy` with reason `restartWindow` (an update
         /// restarted its daemon within the hour, #43709; its error names the next time).
         case kept(DaemonUpdateOutcome.Kept)

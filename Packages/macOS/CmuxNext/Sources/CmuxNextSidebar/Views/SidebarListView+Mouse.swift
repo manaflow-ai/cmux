@@ -70,7 +70,7 @@ extension SidebarListViewComponents {
                 // on mouse-up if no drag happens.
                 press.deferredClick = id
             case .showsOnRelease:
-                // The multi-view prototype (#23437): a press selects nothing; the release on this row navigates.
+                // The multi-view prototype: a press selects nothing; the release on this row navigates.
                 press.clickOnRelease = id
             case .shows:
                 // A click switches at once, on the press (Lawrence 2026-10-21: a switch on the release read as lag).
@@ -81,9 +81,9 @@ extension SidebarListViewComponents {
             // The fill moves now, on the two rows (a switch drew it already, `SidebarSameTurn`).
             if !patchSelection(from: oldItem, oldSelection: oldSelection) { reload(animated: true) }
         case let .group(group):
-            // Arrow keys continue from this group; the ring is for keyboard focus only (cx-qno.17).
+            // Arrow keys continue from this group; the ring is for keyboard focus only.
             SidebarGroupKeys(list: self).setFocus(group, ring: false)
-            // Every click toggles, also fast ones (cx-q5jw): the bar collapses or expands.
+            // Every click toggles, also fast ones: the bar collapses or expands.
         case let .item(item):
             // An item opens at once, as a workspace row does (`LayoutItemRef.activatesOnPress`); the press can
             // still drag the row. A new-tab launcher runs on mouse-up, so a press meant as a move makes no tab.

@@ -13,7 +13,7 @@ final class WorkspaceContentView: NSView {
     let bar: TabStripView
     private(set) var emptyView: NSView?
     /// The menu of a right-click that no pane or control took: the window's background
-    /// (Change Background…, cx-t2x.4).
+    /// (Change Background…).
     var backgroundMenu: (@MainActor () -> NSMenu?)?
     var showsBar = false {
         didSet {
@@ -59,7 +59,7 @@ final class WorkspaceContentView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {

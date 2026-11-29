@@ -169,7 +169,7 @@ public final class PageRouter {
     /// The page view's answer to ``PageNativeOp/pageSight``; nil (a view not wired) answers in sight.
     public var inSight: (@MainActor () -> Bool)?
 
-    /// A popup op (`cmux.app.popup.*`, cx-6k6cg) with its params: the page view's WebPopupHost.
+    /// A popup op (`cmux.app.popup.*`) with its params: the page view's WebPopupHost.
     public var popup: (@MainActor (String, [String: Any]) -> JSONValue)?
 
     /// A right-click menu (`cmux.app.contextMenu.show`) with its params: the page view's native

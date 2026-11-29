@@ -84,7 +84,7 @@ public actor DaemonUpdatePolicy {
         }
     }
 
-    // Named functions, not async closure literals, as default arguments (crash ratchet, cx-bsue);
+    // Named functions, not async closure literals, as default arguments (crash ratchet);
     // public, since the public init's defaults name them.
     /// No targets: ``Dependencies/targets`` by default.
     @Sendable public nonisolated static func noTargets() async -> [any DaemonUpdateTarget] { [] }
@@ -481,7 +481,7 @@ public actor DaemonUpdatePolicy {
         updating = nil
         updatesRun[target.id] = ((updatesRun[target.id]?.count ?? 0) + 1, outcome)
         Self.logger.info("\(Self.logLine(target.displayName, to: local.hash, whileBusy: whileBusy, outcome), privacy: .public)")
-        // A host whose daemon an update restarted within the hour (#43709) is asked again like a
+        // A host whose daemon an update restarted within the hour is asked again like a
         // busy one; its line says until when.
         var window: DaemonUpdateOutcome.Kept?
         if case .kept(let kept) = outcome, case .restartWindow = kept { window = kept }
@@ -598,7 +598,7 @@ public actor DaemonUpdatePolicy {
         return switch outcome {
         case .updated(let reported): DaemonUpdateEvent(target, .updated(build: reported ?? build), build: build)
         case .current: DaemonUpdateEvent(target, .updated(build: build), build: build)
-        // It refused the build: never "updated" (a host keeping a newer commit, #43770).
+        // It refused the build: never "updated" (a host keeping a newer commit).
         case .kept(let kept): DaemonUpdateEvent(target, .kept(kept), build: build)
         case .busy: DaemonUpdateEvent(target, .retrying)
         case .unreachable: DaemonUpdateEvent(target, .offline)

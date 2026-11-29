@@ -1,6 +1,6 @@
 import CmuxNextCompat
 
-/// Releases the terminal surfaces and browser pages of tabs their daemon tree dropped (cx-x15rz). Closing a
+/// Releases the terminal surfaces and browser pages of tabs their daemon tree dropped. Closing a
 /// workspace tears its panes down, which only hides their terminals: each closed tab kept its
 /// surface in the warm set until the LRU took it, and its preview image in the preview cache.
 /// A churn of workspace opens and closes grew the app by about 1.5 MB per cycle.

@@ -6,7 +6,7 @@ import CmuxNextTabs
 import CmuxNextDaemon
 import Foundation
 
-/// New agent chats in a workspace of another machine (SSH, owner Cloud VM; cx-k21v): the tab's
+/// New agent chats in a workspace of another machine (SSH, owner Cloud VM): the tab's
 /// host is that store (`registry:<id>`); the chat starts in that machine's acpmux
 /// (`agent-session-start`, policy `ask`) at the first send, never on this Mac.
 extension AgentTabStore {
@@ -73,7 +73,7 @@ extension AgentTabStore {
             return .init(surface: surface, session: session)
         }
         // A teammate's Cloud machine (the Cloud API's answer on its link): its owner starts chats
-        // there, so none is sent, and the card offers New Cloud Machine (cmux#29214). The owner
+        // there, so none is sent, and the card offers New Cloud Machine. The owner
         // check below is unchanged: only an owner answer ever sends a start.
         if ownerLink != nil, let teammate, await teammate() { throw AgentRemoteStartRefusal.teamMachine(machine: machineName ?? machine) }
         // Only an absolute folder of that machine (a `~` or relative one is not its path).

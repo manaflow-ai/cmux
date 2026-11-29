@@ -35,7 +35,7 @@ public struct CookieImportRequester: Sendable, Equatable {
     }
 
     /// The name a Chief's run shows (`caller.home_chat`): its turn's session is temporary and has
-    /// no tab, so the panel names the Chief and reveals Home's chat (#32960).
+    /// no tab, so the panel names the Chief and reveals Home's chat.
     static let chiefName = "Chief"
 
     /// Finds who asked among the open tabs: the agent chat whose session is

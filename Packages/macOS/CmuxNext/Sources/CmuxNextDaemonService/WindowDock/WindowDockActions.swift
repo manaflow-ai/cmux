@@ -93,7 +93,7 @@ public struct WindowDockActions {
             guard let frame = host.dockFrame(invocation) else { return .refused(RefusalStrings.noWindowOpen) }
             return Self.openChiefDock(in: frame, host, registry, origin: invocation.origin)
         }
-        // Undock Chief (cmux#37372): a docked Chief panel floats again over the stage, shown.
+        // Undock Chief: a docked Chief panel floats again over the stage, shown.
         registry.bindEffect("home.undockChief") { invocation in
             guard let frame = host.dockFrame(invocation) else { return .refused(RefusalStrings.noWindowOpen) }
             return frame.undockChiefPanel() ? .done : .refused(RefusalStrings.chiefNotDocked)

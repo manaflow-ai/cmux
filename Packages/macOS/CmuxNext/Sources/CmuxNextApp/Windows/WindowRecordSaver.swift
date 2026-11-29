@@ -172,7 +172,7 @@ final class WindowRecordSaver {
 
     /// Writes the records; returns why they were not stored, or nil. Nothing is written while the
     /// stored records are unread (`WindowManager.savedWindowsUnread`): they would be replaced by this
-    /// launch's windows alone, and the next launch would lose the others (#26681). That skip answers
+    /// launch's windows alone, and the next launch would lose the others. That skip answers
     /// nil: the action that asked for the save did its work, only its record is not kept.
     @discardableResult
     func saveNow() async -> (any Error)? {
@@ -217,7 +217,7 @@ final class WindowRecordSaver {
     }
 
     /// Front first by the registry's recency (`WindowManager.windowDidOrder`): a save never asks the
-    /// window server (`NSApp.orderedWindows` is a synchronous query, cx-8w027.25).
+    /// window server (`NSApp.orderedWindows` is a synchronous query).
     func currentRecords() -> [WindowRecord] {
         guard let manager = owner else { return [] }
         let value = manager.registry.value

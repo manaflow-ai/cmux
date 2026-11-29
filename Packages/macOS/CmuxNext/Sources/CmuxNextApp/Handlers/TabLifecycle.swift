@@ -98,7 +98,7 @@ enum TabLifecycle {
             guard !named else { return }
             // Cmd-T (and Cmd-I through it) can arrive while the active workspace is still empty (no pane
             // controller): populate it through the shared first-terminal owner (awaiting callers see the pane
-            // mount). A person gets the New Tab page, as on a pane (cx-hvc57); a script or remote, a terminal.
+            // mount). A person gets the New Tab page, as on a pane; a script or remote, a terminal.
             guard invocation.target == nil,
                   let workspace = ctx.scope(invocation).workspace,
                   let key = workspace.key,
@@ -133,7 +133,7 @@ enum TabLifecycle {
         // `tab new` always gets a terminal or browser it can drive.
         let onAgentTab = user && controller != nil && selectedID.map { ctx.services.agentTabs.isAgentTab($0) } == true
         // Cmd-T opens a tab in the current workspace, like a browser, also in a pane that hides its
-        // tab bar (an agent chat alone): Lawrence decided 2026-10-11 (cx-04fy), replacing the
+        // tab bar (an agent chat alone): Lawrence decided 2026-10-11, replacing the
         // "follows the tab bar" rule of cx-xt5k. New Workspace (Cmd-N) opens one in a new workspace.
         // The kind is Rust's (cmux-window-rules `tabs::new_tab_kind`); agent tabs and the page live in a
         // shown pane whose daemon holds agent tabs.
@@ -237,7 +237,7 @@ enum TabLifecycle {
         guard let invoked = ctx.daemonPane(invocation) else { return }
         let engine = plan.engine
         if openBrowserFromDock(ctx, invocation, pane: invoked, url: url, engine: engine, profile: profileRequest) { return }
-        // From the docked agent chat, a tab in the strip (ChatColumnPlacement); the header's Preview as an agent's. A lone chat's New Browser Tab (Shift-Cmd-L, menus, palette) stays a tab in its pane, never docks (#49625).
+        // From the docked agent chat, a tab in the strip (ChatColumnPlacement); the header's Preview as an agent's. A lone chat's New Browser Tab (Shift-Cmd-L, menus, palette) stays a tab in its pane, never docks.
         let pane: PaneModel
         var docked = false
         if invocation.origin == .user, !invocation.besideCaller, let chat = ctx.services.paneController(for: invoked), ChatColumnPlacement.resolve(from: chat, services: ctx.services) != .dockChat {
@@ -503,7 +503,7 @@ extension TabLifecycle {
             let background = placed != nil || invocation.opensInBackground
             switch profile {
             case .cascade:
-                // No URL given: a blank tab, as from any other pane (#37384).
+                // No URL given: a blank tab, as from any other pane.
                 return target.newBrowserTab(url: url, engine: engine, background: background, placementOwner: placed != nil, then: then)
             case .explicit(let id):
                 return target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, then: then)

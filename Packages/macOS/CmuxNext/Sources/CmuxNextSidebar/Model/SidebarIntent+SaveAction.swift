@@ -1,7 +1,7 @@
 import Foundation
 
 extension SidebarIntent {
-    /// The catalog action this sidebar change stands for when its save fails (#26382), and the notice's title when
+    /// The catalog action this sidebar change stands for when its save fails, and the notice's title when
     /// the action's own does not name the change (a drag, a reorder: "Move"). The App shows "<change> did not apply:
     /// <reason>" with it, the notice of a failed action effect.
     @MainActor public var saveAction: (id: String, title: String?) {

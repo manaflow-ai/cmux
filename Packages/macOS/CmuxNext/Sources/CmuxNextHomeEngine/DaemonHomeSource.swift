@@ -108,7 +108,7 @@ public nonisolated final class DaemonHomeSource: HomeSource {
     /// host, created it after this connection's inbox read) reads the
     /// owner's inbox again, so the store always learns the conversation:
     /// without it Home shows no Chief and its first send goes nowhere
-    /// (cx-ebm.55).
+    ///.
     public func publish(_ event: ConversationEvent, summary: CmuxNextDaemon.ConversationSummary?) {
         switch event.change {
         case .message(let message), .messageUpdated(let message):

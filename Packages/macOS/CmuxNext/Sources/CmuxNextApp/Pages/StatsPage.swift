@@ -10,7 +10,7 @@ nonisolated extension InternalPageID {
     static let artifacts = InternalPageID(rawValue: "artifacts")
 }
 
-/// The Stats page (``StatsPageProvider``, hq#1920) and the Artifacts page as internal page tabs, one per
+/// The Stats page (``StatsPageProvider``) and the Artifacts page as internal page tabs, one per
 /// window. Stats is a preview feature until styled: `stats.show` needs `labs.previewFeatures`.
 enum StatsPageTab {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {

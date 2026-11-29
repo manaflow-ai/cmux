@@ -65,7 +65,7 @@ enum AgentPaneHandshakeReply {
             // The surface holds after the chat has a session (a reload
             // of the quick panel stays compact).
             handshake.surface = model.seed?.surface
-            // A chat opened for its workspace gets its context until it has a session (cx-ihyx2).
+            // A chat opened for its workspace gets its context until it has a session.
             // A chat on another machine does not: its remote wire carries only the prompt text.
             if model.sessionId == nil, model.seed?.workspaceContext == true, handshake.connection?.remote == nil {
                 handshake.workspaceContext = true
@@ -95,7 +95,7 @@ enum AgentPaneHandshakeReply {
             // available", never another chat (P1 2026-10-09).
             if model.sessionId != nil { handshake.sessionMustExist = true }
             // A chat its host already started (on another machine) gets no new-chat folder steps:
-            // they read this Mac's folders and disk (cx-k21v).
+            // they read this Mac's folders and disk.
             let started = handshake.connection?.remote != nil
             if started { await model.startFolders.applyRemote(to: &handshake, model: model) }
             // A peer's folder belongs to that peer. Never resolve it against this Mac's
@@ -138,7 +138,7 @@ enum AgentPaneHandshakeReply {
             // A handshake starts a connection: the page says when its client is ready (`pane.clientReady`).
             model.clientReady = false
             model.acpmuxRestartOffered = nil
-            // A filled-in folder stays the workspace's, no root of its own (cx-9aps).
+            // A filled-in folder stays the workspace's, no root of its own.
             if let cwd = handshake.cwd, !filled { model.handshakeCwd = cwd }
             if let session = handshake.sessionId { model.transport.sessions.add(session) }
             if handshake.connection?.remote != nil || handshake.peer != nil { model.remoteChat = true }

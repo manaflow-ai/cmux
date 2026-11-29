@@ -19,7 +19,7 @@ import Darwin
 ///
 /// The sockets live in the user's own state folder (0700), not in `/tmp`: a
 /// host's /tmp cleaner deleted a running app's `/tmp/cmux-debug-<tag>.sock`
-/// two nights running (readiness soak, hq#1870). Each non-release socket
+/// two nights running (readiness soak). Each non-release socket
 /// keeps a compatibility symlink at its old `/tmp` name
 /// (``compatibilityLink(bundleID:tag:isDebugBuild:home:)``), so tools that
 /// still use the old path connect. A path that would not fit `sun_path`

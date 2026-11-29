@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 
-/// The link rows of a terminal right-click (cx-k9go): a right-click on a web
+/// The link rows of a terminal right-click: a right-click on a web
 /// link Ghostty underlines offers the page link rows (Open Link in New Tab,
 /// in New Window, in Split Right, Copy Link, ...) from the `browserLink`
 /// placements, the same catalog actions a page's link menu, the palette and

@@ -360,7 +360,7 @@ public final class MenuSwatchStrip: NSView {
     }
 
     /// The strip takes the press itself. NSView's default hands it up the responder chain to the menu's own
-    /// tracking, which then keeps the release, so `mouseUp` never ran and a click on a swatch did nothing (#39953).
+    /// tracking, which then keeps the release, so `mouseUp` never ran and a click on a swatch did nothing.
     public override func mouseDown(with event: NSEvent) { setHovered(swatch(at: event)) }
 
     public override func mouseDragged(with event: NSEvent) { setHovered(swatch(at: event)) }

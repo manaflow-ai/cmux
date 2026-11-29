@@ -10,7 +10,7 @@ internal import os
 
 /// The values of a main-actor expression over time, with the call shape of
 /// the Observation module's `Observations` sequence (macOS 26), so that
-/// cmux-next runs on macOS 14 (plans/cmux-next/macos-floor.md, cx-s6wi.4).
+/// cmux-next runs on macOS 14 (plans/cmux-next/macos-floor.md).
 ///
 ///     for await scale in ObservationStream({ DesignSettings.shared.uiScale }) { ... }
 ///

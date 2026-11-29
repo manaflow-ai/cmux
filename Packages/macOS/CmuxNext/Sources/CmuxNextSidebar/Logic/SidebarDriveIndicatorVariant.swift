@@ -12,7 +12,7 @@ public nonisolated enum SidebarDriveIndicatorVariant: String, Sendable, CaseIter
     case glyph
     /// The glyph knocked out of a solid disc of the agent's color.
     case badge
-    /// The presence dot (cx-gg84), the look before this redesign.
+    /// The presence dot, the look before this redesign.
     case dot
 
     public var tunableTitle: String {

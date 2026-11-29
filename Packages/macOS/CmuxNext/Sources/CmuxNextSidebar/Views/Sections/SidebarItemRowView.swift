@@ -104,7 +104,7 @@ class SidebarItemRowView: NSView {
         (view.tracksWindowOcclusion, view.usesStatusColors) = (true, true) // the sidebar's status colors (Lawrence msg 11983)
         return view
     }()
-    /// Set only by the hover owner (`PointerHover`, cx-3wu5): the pointer
+    /// Set only by the hover owner (`PointerHover`): the pointer
     /// now over the row's frame now. Leaving also ends a press.
     private(set) var isHovered = false {
         didSet {
@@ -264,7 +264,7 @@ class SidebarItemRowView: NSView {
     /// its hover takes the next neutral step (`ChromeHover.raisedHoverFill`, never
     /// the accent selection) and still shows a change (R97). Keyboard focus is one
     /// step past hover: `selectionFill`, or `pressedFill` over a fill that is
-    /// already that (cx-wqn5).
+    /// already that.
     var fill: NSColor? {
         // A menu from the hover more button lights that button alone (`layoutHoverActions`), not the pill.
         let state = ChromeHover.State(hovering: isHovered, pressed: isPressed, selected: info.isActive || (showsMenu && !showsHoverActions))
@@ -303,11 +303,11 @@ class SidebarItemRowView: NSView {
         let side = isRailButton ? SidebarStyle.railIconBox : SidebarStyle.iconBox
         // A text-only workspace item beside its title draws no glyph (WORKSPACE-ROWS-NO-DEFAULT-ICON).
         let bare = info.textOnly && !style.isIconOnly
-        // One icon column for every row (Lawrence 2026-10-28, "home and pinned are not aligned"; #38061): a band row's
+        // One icon column for every row (Lawrence 2026-10-28, "home and pinned are not aligned"): a band row's
         // glyph and a pinned row's pin start their ink on the icon column's leading edge, the row inset (its inset plus
         // the pill inset) where text-only titles start (Lawrence 2026-11-09), and a title after that glyph starts at the
         // one text column (`SidebarStyle.leadingTextX`). Every pinned row draws its pin in that column, and its own icon or color
-        // dot, when it has one, in the next column (`SidebarPinnedRowLeading.pinThenIcon`, #42431, #63247). The Debug
+        // dot, when it has one, in the next column (`SidebarPinnedRowLeading.pinThenIcon`). The Debug
         // `ownIcon` look draws that icon in the pin's place instead.
         let columns = bandColumns(in: b)
         // A missing workspace (its fallback glyph, dimmed) keeps its pin: the glyph is not the workspace's own icon.
@@ -349,7 +349,7 @@ class SidebarItemRowView: NSView {
         pill.cornerCurve = isRailButton ? .continuous : Metrics.tabCornerCurve // one curve with the tabs
         // A text-only workspace with a color draws it as its list row does: a dot before the title. A pinned row's dot
         // centers in the rows' one optical glyph square of its column, as a favicon or emoji there does: the column after
-        // the pin by default, the pin's own in the Debug `ownIcon` look (`SidebarOpticalGlyph`, #42431).
+        // the pin by default, the pin's own in the Debug `ownIcon` look (`SidebarOpticalGlyph`).
         let dot = SidebarStyle.dotSize, dotInk = CGRect(x: 0, y: 0, width: dot, height: dot)
         let dotScale = max(1, window?.backingScaleFactor ?? 2)
         chip.frame = showsSwatchDot
@@ -385,7 +385,7 @@ class SidebarItemRowView: NSView {
         } else {
             showGlyph(side: glyphSide)
             // A bare glyph beside a title (Home, the band's rows, a pinned workspace's own icon after its pin) centers its
-            // ink in the rows' one optical glyph square of its column (`SidebarOpticalGlyph`, #42431). A glyph in a well
+            // ink in the rows' one optical glyph square of its column (`SidebarOpticalGlyph`). A glyph in a well
             // centers its square in the well, a tile's in its tile.
             icon.frame = style == .builtIn && !isRailButton
                 ? inkColumnGlyphFrame(side: glyphSide, column: iconFrame)
@@ -496,7 +496,7 @@ class SidebarItemRowView: NSView {
     static let pinGlyph = "pin|\(IconName.statePinned.rawValue)|solid"
 
     /// The leading pin's frame: its drawn ink, not its square, centers in the rows' one optical glyph square starting at
-    /// `leading` (`SidebarOpticalGlyph`), the line Home's glyph centers on (#42431), centered on the row, on the device
+    /// `leading` (`SidebarOpticalGlyph`), the line Home's glyph centers on, centered on the row, on the device
     /// pixel grid. The pin's ink is much narrower than its
     /// square and than Home's house (Leo 2026-10-21), so the ink, not the square, is what aligns.
     private func pinGlyphFrame(side: CGFloat, leading: CGFloat, height: CGFloat) -> NSRect {
@@ -574,7 +574,7 @@ class SidebarItemRowView: NSView {
         if info.textOnly, let initial = Self.initialImage(info.caption ?? info.title, side: side) { return initial }
         if let brand = info.brand, let mark = AgentBrandCatalog.templateImage(brand: brand, size: side) { return mark }
         var glyphIcon = info.icon, symbolName = info.symbol
-        // The Notifications item draws the Debug Settings glyph (`NotificationIconLook`, cx-epgo).
+        // The Notifications item draws the Debug Settings glyph (`NotificationIconLook`).
         if glyphIcon == .notification {
             let look = observedNotificationIcon()
             glyphIcon = look.icon
@@ -629,7 +629,7 @@ class SidebarItemRowView: NSView {
     }
 
     /// A `side` square whose drawn ink, not its square, sits in the icon column `column` and on the column's center line,
-    /// on the device pixel grid: the ink centers in the rows' one optical glyph square (`SidebarOpticalGlyph`, #42431), so
+    /// on the device pixel grid: the ink centers in the rows' one optical glyph square (`SidebarOpticalGlyph`), so
     /// a wide glyph starts on the column's leading edge and a narrow one centers under it. Without measurable ink, the square itself takes the rule.
     private func inkColumnGlyphFrame(side: CGFloat, column: NSRect) -> NSRect {
         let scale = window?.backingScaleFactor ?? 2

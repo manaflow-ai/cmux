@@ -277,7 +277,7 @@ public final class AddressBarView: NSView {
     /// The machine badge last applied (`setMachineBadge`), so an unchanged one returns at once.
     private var shownMachineBadge: (text: String?, help: String?)?
 
-    /// The machine chip's menu (the host's machine actions, cx-2cob).
+    /// The machine chip's menu (the host's machine actions).
     public var machineBadgeMenu: (() -> NSMenu?)? {
         get { machineBadgeView.makeMenu }
         set { machineBadgeView.makeMenu = newValue }

@@ -272,7 +272,7 @@ package final class ChildProcess: Sendable {
 
     /// SIGTERM to this process only, not its process group: a `remote
     /// connect` link client still needs its ssh child to send the session's
-    /// close frame, and then ends ssh itself (cx-bj1o). `terminate()` signals
+    /// close frame, and then ends ssh itself. `terminate()` signals
     /// the whole group, so ssh died first and the remote daemon held the
     /// session for its resume lease.
     package func terminateProcessOnly() {

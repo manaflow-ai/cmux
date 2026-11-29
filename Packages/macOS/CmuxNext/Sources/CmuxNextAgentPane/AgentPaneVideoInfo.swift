@@ -399,7 +399,7 @@ extension AgentPaneModel {
     func videoSnapshot(_ src: String) async -> URL? {
         guard !chatIsElsewhere else { return nil }
         guard let copy = await AgentPaneVideoInfo.snapshot(src, in: replyPathScope(), into: replyLinks.videoFolder) else { return nil }
-        // A chat that turned remote while the disk was read gets nothing (cx-k21v).
+        // A chat that turned remote while the disk was read gets nothing.
         guard !chatIsElsewhere else {
             await AgentPaneVideoInfo.discard(copy)
             return nil
@@ -416,7 +416,7 @@ extension AgentPaneModel {
         guard let file = await AgentPaneVideoInfo.identify(src, in: scope),
               let copy = await replyLinks.videoCopies.take(file, make: { await AgentPaneVideoInfo.snapshot(src, in: scope, into: folder, matching: file) })
         else { return nil }
-        // A chat that turned remote while the disk was read gets nothing (cx-k21v).
+        // A chat that turned remote while the disk was read gets nothing.
         guard !chatIsElsewhere else {
             replyLinks.videoCopies.release(file)
             return nil

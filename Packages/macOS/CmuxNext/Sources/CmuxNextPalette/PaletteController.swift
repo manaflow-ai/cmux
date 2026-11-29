@@ -423,7 +423,7 @@ public final class PaletteController {
     public var isSteppedAside: Bool { steppedAside != nil }
 
     /// A page's pick that opens another window of the app for the person arms this (Connect to GitHub opens GitHub's
-    /// page in the sign-in panel, cmux#55104). The next time the palette loses the keys, within `seconds`, it steps
+    /// page in the sign-in panel). The next time the palette loses the keys, within `seconds`, it steps
     /// aside instead of closing. It leaves the screen as it is, and nothing is left, so the page's owner sees no
     /// close. The app calls ``stepBackIfAside()`` when that window ends.
     public func stepAsideOnNextResign(within seconds: TimeInterval = 5) {

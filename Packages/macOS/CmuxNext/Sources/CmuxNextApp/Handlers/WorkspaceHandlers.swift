@@ -64,7 +64,7 @@ enum WorkspaceHandlers {
     /// it is born in its window's space. `daemon` holds it (default: the
     /// active window's machine). `configure` works on its first terminal.
     /// The one create path (`WorkspaceSpawner`): the window claims it in this
-    /// turn and waits for it (#31658), and a failure releases the claim.
+    /// turn and waits for it, and a failure releases the claim.
     static func createAndShow(services: AppServices, name: String? = nil, cwd: String? = nil,
                               newWindow: Bool = false, window: String? = nil, room: ProfileID? = nil, daemon chosen: DaemonService? = nil,
                               then configure: (@Sendable (DaemonConnection, CreateTerminalResult) async throws -> Void)? = nil) {

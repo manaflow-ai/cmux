@@ -1,6 +1,6 @@
 public import Observation
 
-/// The machine list read an ended Cloud app link starts (`CloudMachineSession.showEnded`, #34284).
+/// The machine list read an ended Cloud app link starts (`CloudMachineSession.showEnded`).
 /// A pause ends the app link before the list says paused (the idle pause, and soon the pause between
 /// tool calls): a link that went down on a machine whose record does not read paused reads the list
 /// at once, past the 30 s throttle, once per ended link, and reads as on its way (``confirming``,

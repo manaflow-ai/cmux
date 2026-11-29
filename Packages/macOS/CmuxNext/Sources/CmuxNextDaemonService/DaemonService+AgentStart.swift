@@ -4,8 +4,8 @@ import Foundation
 
 extension DaemonService {
     /// The store's answer for where a new agent chat of `workspace` starts
-    /// (`workspace.agent_start.get`, cx-9aps). Nil from a daemon without `workspace-agent-start-v1`
-    /// or when the read fails, so the pane keeps its own rules (compatibility only, cx-6bf9).
+    /// (`workspace.agent_start.get`). Nil from a daemon without `workspace-agent-start-v1`
+    /// or when the read fails, so the pane keeps its own rules (compatibility only).
     public func agentStart(_ cwd: String?, workspace: ResourceID) async -> AgentPaneStartFolder? {
         guard supports(DaemonCapability.workspaceAgentStart.rawValue), let connection else { return nil }
         do {

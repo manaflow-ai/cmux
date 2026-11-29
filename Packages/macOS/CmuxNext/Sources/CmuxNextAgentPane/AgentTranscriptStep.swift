@@ -2,7 +2,7 @@
 /// focused chat, and a page command (``pageCommand``) the page turns into the window event its
 /// thread minimap handles (App.tsx `command`).
 public nonisolated enum AgentTranscriptStep: String, CaseIterable, Sendable {
-    /// Ctrl-Opt-Up and Ctrl-Opt-Down: the prompt before or after the one being read (cx-f7c).
+    /// Ctrl-Opt-Up and Ctrl-Opt-Down: the prompt before or after the one being read.
     case previousTurn, nextTurn
     /// No default key: the bookmarked prompt before or after the one being read.
     case previousBookmarkedPrompt, nextBookmarkedPrompt

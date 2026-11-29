@@ -153,7 +153,7 @@ extension CloudWait {
 
     /// Waits while `status` reads `pausing` (an idle pause or a Pause Machine landing), up to `limit`, as
     /// ``outwaitResume(of:within:read:)`` waits out a resume: a start that found its machine not running resumes it
-    /// once it is paused, never refuses it as pausing (cmux#47638). Returns at once for any other status.
+    /// once it is paused, never refuses it as pausing. Returns at once for any other status.
     public static func outwaitPause(of status: @escaping @MainActor @Sendable () -> CloudMachine.Status, within limit: Duration,
                                     read: @escaping @MainActor @Sendable () async -> Void) async {
         guard status() == .pausing else { return }
@@ -221,7 +221,7 @@ extension CloudWait {
         return .proceed
     }
 
-    /// A start whose machine's exec route refused it as not running (`vm_not_running`, cmux#47638) though its link may be up:
+    /// A start whose machine's exec route refused it as not running (`vm_not_running`) though its link may be up:
     /// a click's link connect starts a paused machine and answers before its record runs, and an idle pause can land as the
     /// link comes up. The record is read again (`read(true)`, whatever the link says), a pause in flight is waited out, a
     /// paused machine resumes (`resume`: Resume Machine, as an attach does), and a resume in flight is waited out, each up

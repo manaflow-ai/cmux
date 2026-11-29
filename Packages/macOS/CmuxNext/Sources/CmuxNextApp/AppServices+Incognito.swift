@@ -3,7 +3,7 @@ import CmuxNextDaemon
 import Foundation
 
 extension AppServices {
-    /// The workspace that holds tab `id` (the first machine's), or this very `tab` (a fork keeps ids, cmuxterm-hq#5338).
+    /// The workspace that holds tab `id` (the first machine's), or this very `tab` (a fork keeps ids).
     /// Each store's tab index answers (a lookup per tab or row must not walk every tab of every
     /// workspace: space-switch-fast).
     func workspaceID(ofTab id: String) -> String? {

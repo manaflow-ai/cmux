@@ -9,7 +9,7 @@ package import CmuxNextCompat
 /// interaction; cmux does not.
 package struct PageProbe: Hashable, Sendable {
     /// What the tab's own media state says plays: its speaker (sound outside the document too, issue
-    /// 38062), media its mute silences (cx-d0d.24), or a video in Picture in Picture, which plays on in its
+    /// 38062), media its mute silences, or a video in Picture in Picture, which plays on in its
     /// floating window, paused or muted alike.
     package static func tabPlays(_ media: BrowserMediaState?, muted: Bool) -> Bool {
         media.map { $0.isSounding || ($0.isPlaying && muted) || $0.isPictureInPicture } ?? false

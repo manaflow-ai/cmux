@@ -134,7 +134,7 @@ extension ControlRouter {
                     }
                     // The request may have answered `not_run` already: then never run.
                     guard progress.begin(), scope.noting("handler") else { throw expired }
-                    // The queue runs this from a run-loop block, where no task is current (cx-bpcj).
+                    // The queue runs this from a run-loop block, where no task is current.
                     return ControlCommandScope.$current.withValueInTask(scope) {
                         var ran: [ControlActionRun] = []
                         ran.reserveCapacity(transaction.count)

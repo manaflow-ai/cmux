@@ -5,9 +5,8 @@ public import CmuxNextSettings
 public import Foundation
 public import Observation
 
-/// One agent pane's host-side state: which acpmux session it shows. The
-/// session, its transcript and every chat action live in acpmux and the
-/// page; this only answers the page's host requests.
+/// One agent pane's host-side state: which acpmux session it shows. Chat state and
+/// actions live in acpmux and the page; this answers the page's host requests.
 @Observable
 public final class AgentPaneModel {
     /// The session the page last reported, nil for a new chat that has not sent its first prompt.
@@ -20,62 +19,54 @@ public final class AgentPaneModel {
     @ObservationIgnored public internal(set) var composerFilled = false
     /// The page commands the native palette may run in this chat now (`pane.commandAvailability`).
     public internal(set) var pageCommands: Set<String> = []
-    /// The page drew its first frame after the handshake (`pane.painted`), the
-    /// first that shows what it is. Until then its pane keeps what it showed.
+    /// The page drew its first frame after the handshake (`pane.painted`).
+    /// Until then the pane keeps what it showed.
     public internal(set) var hasPainted = false
-    /// That first frame drew a chat from a kept tail (`pane.painted`'s
-    /// `drewKeptTail`, tailCache.ts): it is already on screen, so the pane's
-    /// loading state shows the page in one frame instead of fading it in
-    /// (``AgentPaneView/pageFades(hasNewTab:isVisible:fromKeptTail:)``). False
-    /// for a chat read cold, for a page that says nothing, and for the host's
-    /// own give-up path, which keep the fade unless a child-window page is replacing a saved frame.
+    /// That first frame drew a chat from a kept tail (`drewKeptTail`): the pane shows the
+    /// page in one frame instead of fading it in (``AgentPaneView/pageFades(hasNewTab:isVisible:fromKeptTail:)``).
+    /// False for a cold read, a silent page, and the host's give-up path.
     public internal(set) var paintedFromKeptTail = false
-    /// That first frame was the chat's settled view (`pane.painted`'s `settled`, hq#9655 stage 1):
-    /// the chat as it stands, not a partial page on its way to it. The loading state ends on it in
-    /// one step, as for a kept tail. False for a page that says nothing and for the give-up path.
+    /// That first frame was the chat's settled view (`pane.painted`'s `settled`), not a
+    /// partial page: the loading state ends in one step. False for a silent page and the give-up path.
     public internal(set) var paintedSettled = false
     /// The first reveal came from the page's after-render report, rather than the watchdog.
     @ObservationIgnored var pageReportedPaint = false
     @ObservationIgnored var paintWaiters: [() -> Void] = []
     /// Told each paint report of a page reloading under its picture (``AgentPaneView/reloadUnderCover(_:)``),
-    /// with whether that frame drew the chat as it stands (a kept tail or the settled view).
+    /// with whether that frame drew the settled chat.
     @ObservationIgnored var reloadPaintWaiters: [(_ settled: Bool) -> Void] = []
     /// The chat whose settled paint this pane last published (``RemoteChatEvents``): a repaint publishes nothing.
     @ObservationIgnored var livePaintedSession: String?
     /// The waits for another process this open ran before its first paint, as the host sees them.
     @ObservationIgnored public internal(set) var openWaits = AgentPaneOpenWaits()
-    /// The page's acpmux client is connected and its page actions answer (`pane.clientReady`); false
-    /// while it connects or after it lost its connection. A prewarmed New Tab page serves a tab
-    /// opening an existing chat only while this holds (`NewTabSparePool.takeConnectedSpare`).
+    /// The page's acpmux client is connected (`pane.clientReady`). A prewarmed New Tab page serves
+    /// a tab opening an existing chat only while this holds (`NewTabSparePool.takeConnectedSpare`).
     @ObservationIgnored public internal(set) var clientReady = false
-    /// Tells the page to take the files another app sent (``AgentPaneView/attachExternal(_:claimed:)``).
-    /// Runs on every `pane.clientReady` while files are still held (``AgentPaneDroppedPaths/holdsExternal``),
-    /// not once: a command sent to a page whose connection then restarts (a handshake sets
-    /// `clientReady` false) is lost, and the files waited for the next file sent.
+    /// Tells the page to take files another app sent (``AgentPaneView/attachExternal(_:claimed:)``).
+    /// Runs on every `pane.clientReady` while files are held, since a command sent before a
+    /// connection restart is lost.
     @ObservationIgnored var sendHeldExternal: (@MainActor () -> Void)?
     /// The page's finish sound (`pane.finishSound`), with its own gap between sounds.
     @ObservationIgnored let finishSound = AgentPaneFinishSound()
 
-    /// The tab this pane shows (the store's id), asked each time: what a pane keeps per view, not per
-    /// chat, is kept by it (its transcript's place, ``AgentPaneScrollAnchors``; its Session Info, the
-    /// page's `sessionInfoState.ts`), since one chat can be open in two tabs at once. Nil for a page
-    /// that is no tab's (a prewarmed spare until a tab adopts it, the quick panel): those keep by chat.
+    /// The tab this pane shows (the store's id), asked each time: per-view state (scroll place,
+    /// Session Info) is kept by tab, since one chat can be open in two tabs. Nil for a page no
+    /// tab owns (a prewarmed spare, the quick panel): those keep by chat.
     @ObservationIgnored public var tabKey: @MainActor () -> String? = { nil } { didSet { onTabKeyChange?() } }
     /// The view tells a page that already had its handshake (a spare a tab adopted) its tab.
     @ObservationIgnored var onTabKeyChange: (() -> Void)?
     /// Called when the page switches to or creates a session, so the App can keep it with the tab.
     @ObservationIgnored public var onSessionChange: ((String) -> Void)?
     @ObservationIgnored var onQuestionKeySessionChange: (() -> Void)?
-    /// Called when acpmux reports the agent the pane's session runs (its `session/new` or
-    /// `_acpmux/attach` reply; ``AcpmuxPaneSessions/harness(of:)``), so the App records the
-    /// harness on the tab (cx-w4bbw). Only for the session the pane shows.
+    /// Called when acpmux reports the agent the shown session runs (``AcpmuxPaneSessions/harness(of:)``),
+    /// so the App records the harness on the tab.
     @ObservationIgnored public var onSessionHarness: ((_ session: String) -> Void)?
     @ObservationIgnored public var onUnsentDraft: ((String) -> Void)? // a new chat's typed text, until it has a session
     @ObservationIgnored public var onCloudStartQueue: ((String) -> Void)? // what Return sent while a Cloud start was out
     @ObservationIgnored public var onNewChatLeftover: ((String) -> Void)? // what a new chat leaves when its tab opens another chat
     @ObservationIgnored public var onNewChatLeftoverTaken: ((String) -> Void)? // a New Tab page showed that text as its draft
     /// What a new chat of this page's window left (``AgentUnsentDrafts/leftover(inWindow:)``), for a
-    /// New Tab page whose host gave it none (``newTabForPage``).
+    /// New Tab page whose host gave it none.
     @ObservationIgnored public var newChatLeftoverDraft: (() -> String?)?
     @ObservationIgnored public var machineLink: AgentPaneMachineLink? // the chat's machine dot (``AgentPanePageHost/currentEvents(_:)``)
     /// The questions this pane's Cloud starts wait on in their cards (`cloud.answerStart`).
@@ -84,8 +75,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onFramePacing: (([Double]) -> [String: Any])?
     /// Applies the page's adaptive rendering decision.
     @ObservationIgnored public var onRenderRate: ((Bool) -> Void)?
-    /// Every `pane.painted` report, the first one too, after ``markPainted()``: a page that loaded again
-    /// (a reload, a crash retry) reports its first frame here (``AgentPaneDocumentCover``).
+    /// Every `pane.painted` report, after ``markPainted()``: a reloaded page reports its first frame here.
     @ObservationIgnored var onPaintReport: (() -> Void)?
     /// The page's error boundary caught a render error (`pane.renderFailed`): the view covers the empty document.
     @ObservationIgnored var onRenderFailed: (() -> Void)?
@@ -123,22 +113,21 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onEditorsList: (@MainActor () -> [String: Any])?
     /// Resolves the explicit Browse… fallback in the project picker.
     @ObservationIgnored public var onBrowseProject: (() async -> String?)?
-    /// A new chat's Sandboxed send (`sandbox.run`, hq#3367): the App runs one task on a throwaway
-    /// Cloud VM behind Labs and answers the page's reply (the receipt, or a typed refusal). Nil: no
-    /// sandboxes in this app. `incognito` is ``sendIsIncognito``'s answer as the send was issued.
+    /// A new chat's Sandboxed send (`sandbox.run`): the App runs one task on a throwaway Cloud VM
+    /// and answers the receipt or a refusal. Nil: no sandboxes. `incognito` is ``sendIsIncognito``'s
+    /// answer when the send was issued.
     @ObservationIgnored public var onSandboxRun: (@MainActor (_ task: String, _ agent: String?, _ key: String, _ incognito: Bool) async -> [String: Any])?
-    /// Whether this pane's tab is in an incognito window now, as the App knows it. Read when a
-    /// Sandboxed send is issued, before its send line drains: the tab may close during that wait
-    /// (#31109). Nil: taken as incognito.
+    /// Whether this pane's tab is in an incognito window, read when a Sandboxed send is issued
+    /// (the tab may close before it drains). Nil: taken as incognito.
     @ObservationIgnored public var sendIsIncognito: (@MainActor () -> Bool)?
-    /// A Cloud chat's hand-off turn (`cloud.handoffTurn`, ``AgentPaneHandoffPrompt``): the App opens
-    /// it and answers `{turn}` or a refusal. Nil: no hand-offs in this app.
-    /// Another machine picked for this pane's Cloud chat whose first send has not run
-    /// (``AgentPaneCloudRepick``): the App moves the chat there and sends its first prompt again.
+    /// A Cloud chat's hand-off turn (`cloud.handoffTurn`): the App answers `{turn}` or a refusal.
+    /// Nil: no hand-offs.
+    /// Another machine picked for this pane's Cloud chat before its first send ran
+    /// (``AgentPaneCloudRepick``): the App moves the chat and sends its first prompt again.
     @ObservationIgnored public var onCloudRepickChat: (@MainActor (AgentPaneCloudRepick) async -> [String: Any])?
     @ObservationIgnored public var onCloudHandoffTurn: (@MainActor (_ sessionId: String) async -> [String: Any])?
-    /// "Fork first" on a risky step (``AgentPaneForkFirst``): the App forks the chat's Cloud machine with the
-    /// person's token and answers `{fork, forkMs}` or a refusal. Nil: no Fork first in this app.
+    /// "Fork first" on a risky step (``AgentPaneForkFirst``): the App forks the chat's Cloud machine
+    /// and answers `{fork, forkMs}` or a refusal. Nil: unsupported.
     @ObservationIgnored public var onCloudForkFirst: (@MainActor (AgentPaneForkFirst) async -> [String: Any])?
     /// The session a pane with no chat yet asked hand-off turns for (`cloud.handoffTurn`).
     @ObservationIgnored private var handoffSession: String?
@@ -149,8 +138,8 @@ public final class AgentPaneModel {
     @ObservationIgnored private var cloudReservationComposeKey: String?
     /// The empty local chat that reservation was made for (``AgentPaneCloudReservationRequest/replacesChat``); nil: none.
     @ObservationIgnored private var cloudReservationReplaces: String?
-    /// Reservations this pane stopped owning when its chat changed (``adoptSession(_:)``): no Send binds them,
-    /// but the page's release of each still reaches Rust, so none waits out the platform's hold.
+    /// Reservations this pane stopped owning when its chat changed: the page's release of each
+    /// still reaches Rust, so none waits out the platform's hold.
     @ObservationIgnored private var cloudReservationsLeft: Set<String> = []
     /// ``AgentPaneCloudLeaseOnOpenFlag``: a composer that opens on Cloud leases its machine with no gesture.
     @ObservationIgnored public var cloudLeaseOnOpen = AgentPaneCloudLeaseOnOpenFlag.current.enabled
@@ -160,9 +149,9 @@ public final class AgentPaneModel {
     /// This New Tab page took its one no-gesture lease (``takeCloudOpenLease(_:)``); a new page gets another.
     @ObservationIgnored private var cloudOpenLeaseSpent = false
 
-    /// The one reserve a shown composer that opened on Cloud makes without a gesture: under the flag, once per
-    /// New Tab page, never for a hidden page. The page releases it after RESERVATION_IDLE_RELEASE_MS with no
-    /// intent, and the platform's hold bounds it if the page is gone. Every other reserve needs the pick's gesture.
+    /// The one gesture-free reserve: a shown composer that opened on Cloud, once per New Tab page,
+    /// under the flag. The page releases it after RESERVATION_IDLE_RELEASE_MS; the platform's hold
+    /// bounds it if the page is gone. Every other reserve needs a gesture.
     func takeCloudOpenLease(_ request: AgentPaneCloudReservationRequest) -> Bool {
         guard request.atOpen, cloudLeaseOnOpen, !cloudOpenLeaseSpent, paneShown() else { return false }
         cloudOpenLeaseSpent = true
@@ -175,8 +164,8 @@ public final class AgentPaneModel {
     /// Whether a Cloud start may bind the pane's currently live reservation.
     func ownsCloudReservation(_ key: String) -> Bool { cloudReservationComposeKey == key }
 
-    /// A Send names the pane's reservation `key`: a chat change after this never leaves it to a cold Send
-    /// (``releaseLeftCloudReservation(_:)``), since a retry of a Send whose answer was lost must not make a second machine.
+    /// A Send names the pane's reservation `key`: a later chat change never leaves it to a cold
+    /// Send, since a retried Send must not make a second machine.
     func markCloudReservationSent(_ key: String) { if cloudReservationComposeKey == key { cloudReservationSent = true } }
 
     /// The start that named `key` began its chat on that machine: the reservation is spent, and no longer this pane's.
@@ -186,9 +175,8 @@ public final class AgentPaneModel {
         cloudReservationReplaces = nil
     }
 
-    /// A Send that names a reservation this pane left when its chat changed (the page sent before it reset its
-    /// compose): that machine is released here, as the page no longer will (it handed the key off), and true:
-    /// the Send goes without it. False: not such a reservation.
+    /// A Send naming a reservation this pane left on a chat change: release that machine here
+    /// (the page handed the key off) and return true, so the Send goes without it.
     func releaseLeftCloudReservation(_ key: String) async -> Bool {
         guard cloudReservationsLeft.remove(key) != nil else { return false }
         if let onCloudReservation,
@@ -200,23 +188,22 @@ public final class AgentPaneModel {
     /// The reserve still out, and whether a Send went without it meanwhile (``dropCloudReservation()``).
     @ObservationIgnored private var cloudReserveOut: (key: String, dropped: Bool)?
 
-    /// A Cloud Send went without the pane's reservation while its reserve is still out (the page stopped
-    /// waiting for it, cloudComposeReservation.ts): this pane releases it as it answers, so no machine stays
-    /// reserved when the tab has closed by then.
+    /// A Cloud Send went without the pane's still-pending reservation: release it as we answer,
+    /// so no machine stays reserved after the tab closes.
     func dropCloudReservation() {
         guard let out = cloudReserveOut, !out.dropped else { return }
         cloudReserveOut?.dropped = true
         AgentPaneCloudReservationRequest.log.notice("cloud reserve: the Send went without it (the page stopped waiting); it is released as it answers")
     }
-    /// The person pressed Send with Cloud picked: the page reserved that Send's gesture, before its speculative lease settles and
-    /// ``onCloudStartChat`` runs (up to `RESERVATION_SEND_WAIT_MS`). Its tab reads as a Cloud chat from now (cmux#51000).
+    /// The person pressed Send with Cloud picked, before the speculative lease settles and
+    /// ``onCloudStartChat`` runs: the tab reads as a Cloud chat from now.
     @ObservationIgnored public var onCloudSendGesture: (@MainActor () -> Void)?
     /// A new chat's first send with Cloud picked (``AgentPaneCloudStart``); nil: no Cloud chats here.
     @ObservationIgnored public var onCloudStartChat: (@MainActor (AgentPaneCloudStart) async -> [String: Any])?
     /// Signs into the app's Cloud account for inline first-send recovery; nil when Cloud is unavailable.
     @ObservationIgnored public var onCloudSignIn: (@MainActor () async -> Bool)?
-    /// The Set up Cloud card's way in, then the wait for a connection serving the family (``CloudSetup/setUp(_:family:)``);
-    /// The result binds the retry to its Cloud placement. Nil means the wait ended or Cloud is unavailable.
+    /// The Set up Cloud card's way in, then the wait for a connection serving the family
+    /// (``CloudSetup/setUp(_:family:)``). Nil means the wait ended or Cloud is unavailable.
     @ObservationIgnored public var onCloudSetUp: (@MainActor (CloudSetup.Action, String, String?, String?) async -> Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>)?
     /// Per family a Cloud chat runs, readiness and the reason when disconnected (``CloudSetup/served()``); nil when Cloud is unavailable.
     @ObservationIgnored public var onCloudServed: (@MainActor (String?, String?) async -> CloudSetup.Readiness)?
@@ -241,16 +228,16 @@ public final class AgentPaneModel {
         onCloudSetupState = { await setup.serving() }
         onCloudConnect = { setup.connect(family: $0, machine: $1, environment: $2, recoverySession: $3) }
     }
-    /// Whether the app's Cloud account is signed in now (in another pane, window or Settings, say):
-    /// a `cloud.signIn` then resumes without opening the browser. nil reads as not signed in.
+    /// Whether the app's Cloud account is signed in now, so `cloud.signIn` resumes without the
+    /// browser. Nil reads as not signed in.
     @ObservationIgnored public var onCloudSignedIn: (@MainActor () -> Bool)?
     /// Bumped by `cloud.signInCancel`: a `cloud.signIn` that began under an older value keeps no click.
     @ObservationIgnored var cloudSignInGeneration = 0
-    /// The empty chat of this pane a `cloud.startChat` named as the one it replaces (``AgentPaneCloudStart/replacesChat``):
-    /// its start's `cloud.signIn` and `cloud.setUp` are taken while this pane still shows that chat.
+    /// The empty chat a `cloud.startChat` replaces: its `cloud.signIn` and `cloud.setUp` are taken
+    /// only while this pane still shows that chat.
     @ObservationIgnored var cloudStartReplaces: String?
-    /// The Cloud start this pane's page sent, from its run to its end, for a page built again meanwhile
-    /// (``AgentPaneCloudStartResume``): nil when none runs or ended unseen.
+    /// The Cloud start this pane's page sent, for a page rebuilt while it runs
+    /// (``AgentPaneCloudStartResume``); nil when none runs.
     @ObservationIgnored public internal(set) var cloudStartResume: AgentPaneCloudStartResume?
     /// This pane's browser sign-in while a `cloud.signIn` waits on it; an expired `cloud.signInCancel` cancels it.
     @ObservationIgnored var cloudSignInBrowser: Task<Bool, Never>?
@@ -258,27 +245,24 @@ public final class AgentPaneModel {
     @ObservationIgnored var cloudSetUpWait: Task<Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>, Never>?
     /// The model picker's set up wait (`cloud.setUp` with no key), apart from the card's ``cloudSetUpWait``.
     @ObservationIgnored var pickerSetUpWait: Task<Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>, Never>?
-    /// The click a `cloud.signIn` kept once it signed in, for the page's one send again of that start
-    /// (``AgentPaneModel/takeCloudSignInGrant(_:)``); `cloud.signInCancel` drops it.
+    /// The click a `cloud.signIn` kept once signed in, for the page's single resend of that start
+    /// (``takeCloudSignInGrant(_:)``); `cloud.signInCancel` drops it.
     @ObservationIgnored var cloudSignInGrant: (key: String, generation: Int, until: ContinuousClock.Instant, completion: CloudSetup.SetupCompletion)?
     /// Reads this Mac's local repository catalog through its cmux daemon frame connection.
     @ObservationIgnored public var onCloudRepositoryLocal: (@MainActor () async throws -> Data)?
     /// For a Cloud chat, forwards machine actions through its tab host even while the page's
     /// ACP transport is a local connection.
-    /// This pane's Sandboxed send, kept across a page reload (``AgentPaneSandboxRuns``).
+    /// This pane's Sandboxed send, kept across a page reload.
     @ObservationIgnored public let sandboxRuns = AgentPaneSandboxRuns()
-    /// Agent session avatars (the app's ``ChiefAvatarUploads``, keyed per session): the avatar as a
-    /// small data URL, Set Avatar… (an open panel, then the upload; the new data URL, nil when
-    /// cancelled or refused, which the app says itself) and Remove Avatar.
-    /// A custom harness's SF Symbol icon for the page (`harness.symbol`); the app may share one
-    /// cache between panes.
+    /// Agent session avatars (``ChiefAvatarUploads``, per session): get as a data URL, Set
+    /// Avatar… (nil when cancelled or refused) and Remove Avatar.
+    /// A custom harness's SF Symbol icon for the page (`harness.symbol`); may be shared between panes.
     @ObservationIgnored public var harnessSymbols = HarnessSymbolImages()
     @ObservationIgnored public var onAgentAvatar: ((String) async -> String?)?
     @ObservationIgnored public var onSetAgentAvatar: ((String) async -> String?)?
     @ObservationIgnored public var onRemoveAgentAvatar: ((String) -> Void)?
-    /// The agent session the floating mini stands for (nil: the Chief), and Show in Mini for one
-    /// (nil: the Chief again): the chat menu's Show in Mini row. Unset, or for a chat the mini cannot
-    /// reach (`miniUnreachable`: a Chief home's or another machine's tab), the page hides the row.
+    /// The agent session the floating mini stands for (nil: the Chief), and Show in Mini for one.
+    /// Unset, or for a chat the mini cannot reach, the page hides the row.
     @ObservationIgnored public var onMiniSubject: (() -> String?)?
     @ObservationIgnored public var onShowInMini: ((String?) -> Void)?
     @ObservationIgnored public var miniUnreachable = false
@@ -287,19 +271,17 @@ public final class AgentPaneModel {
     /// Returns bounded project paths for the picker, optionally filtered by query.
     @ObservationIgnored public var onListProjects: ((String?) async -> [String])?
     /// The folders a chat on another machine can pick: that machine's (its workspace's folders
-    /// there), never this Mac's (cx-k21v).
+    /// there), never this Mac's.
     @ObservationIgnored public var onListRemoteProjects: ((String?) async -> [String])?
     /// The new chat folder picker's GitHub section (`github.status`, `github.connect`, `github.repos.list`);
     /// nil: the picker shows none.
     @ObservationIgnored public var gitHub: AgentPaneGitHub?
-    /// A chat on another machine (set by the host when it makes the page, and by a handshake that
-    /// gives a remote connection; never cleared): the page's folder tools (project list, Browse,
-    /// Choose Folder, Use Folder, the shell box) act there or are refused, never on this Mac (cx-k21v).
+    /// A chat on another machine (never cleared): the page's folder tools act there or are refused,
+    /// never on this Mac.
     @ObservationIgnored public var remoteChat = false
     @ObservationIgnored var repositoryClone = AgentPaneRepositoryClone()
-    /// The origin the pane's page is served from, which its granted media URLs use (the page's CSP
-    /// plays media only from its own origin): the pane's own host, or the shared page host's
-    /// (``AgentPaneMediaGrants/pageOrigin``), set by the view that hosts the page there.
+    /// The origin the page is served from, which its granted media URLs use (the page's CSP plays
+    /// media only from its own origin).
     @ObservationIgnored var mediaOrigin = AgentPaneSource.bundledOrigin
     /// Logs each missing-chat view the page reports (`chat.missing`).
     @ObservationIgnored let missingChatLog = AgentPaneMissingChatLog()
@@ -309,10 +291,9 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onChatsPage: ((AgentPaneChatsQuery) async -> AgentPaneChatsPage?)? // `chats.page` (cx-n0i9)
     /// The chat's own right-click menu on empty space: detached items the App renders from its placements.
     @ObservationIgnored public var chatMenuItems: (@MainActor () -> [NSMenuItem])?
-    /// The right-click rows of another chat the transcript names (a link, a name, a sender: a
-    /// `session` part), after Open on Right and Go to Chat: that chat's sidebar row menu, detached
-    /// items the App renders from the catalog's placements. Leo, 2026-11-05: "right clicking on a
-    /// deeplink/link to another session/name of another session/rendering of it shuold give thes options".
+    /// The right-click rows for another chat the transcript names (a link, name or sender), after
+    /// Open on Right and Go to Chat: that chat's sidebar row menu, rendered from the catalog.
+    /// Leo, 2026-11-05: "right clicking on a deeplink/link to another session/name of another session/rendering of it shuold give thes options".
     @ObservationIgnored public var sessionMenuItems: (@MainActor (String) -> [NSMenuItem])?
     /// Search the Web on selected chat text: a browser tab with the omnibar's search engine.
     @ObservationIgnored public var onSearchWeb: (@MainActor (String) -> Void)?
@@ -324,9 +305,8 @@ public final class AgentPaneModel {
     @ObservationIgnored public let tabRow = AgentPaneTabRow(defaults: .standard, firstLaunchWidth: AgentPaneTabRow.firstLaunchWidth)
     /// Page-owned Session Info content drawn by AppKit.
     @ObservationIgnored public let sessionInfo = AgentPaneSessionInfo()
-    /// The page's bottom stack (a question, the tray, queued prompts, the composer) in its viewport,
-    /// CSS pixels: the window's toasts rest above it (AgentPaneView+ToastAvoidance.swift). Nil while
-    /// the page reports none.
+    /// The page's bottom stack (question, tray, queued prompts, composer) in viewport CSS pixels:
+    /// the window's toasts rest above it. Nil while the page reports none.
     @ObservationIgnored public internal(set) var toastAvoidance: AgentPaneSessionInfoOverlay?
     /// Called when ``toastAvoidance`` changes: the view moves the window's toasts clear of it.
     @ObservationIgnored var onToastAvoidance: (() -> Void)?
@@ -343,29 +323,25 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onCustomizationsMenuRequested: ((CGPoint) -> Bool)?
     /// Gets the composer's dictation requests (the pane's mic).
     @ObservationIgnored public var onDictation: ((AgentPaneDictationCommand) -> Void)?
-    /// Takes back a long recording the pane's dictation gave the page, for chat `session`
-    /// (``AgentPaneDictation/takeRecording(_:session:)``); nil for any other path.
+    /// Takes back a long recording the pane's dictation gave the page for chat `session`; nil for any other path.
     @ObservationIgnored var onDictationRecording: ((_ path: String, _ session: String) -> AgentPaneIssuedRecording?)?
-    /// Gives back a long recording of chat `session` whose upload failed, so the page may try again
-    /// (``AgentPaneDictation/giveBackRecording(_:session:)``).
+    /// Gives back a long recording whose upload failed, so the page may retry.
     @ObservationIgnored var onDictationRecordingUnsent: ((_ recording: AgentPaneIssuedRecording, _ session: String) -> Void)?
     /// The long recordings uploading now, and the ones whose chip's × stopped them.
     @ObservationIgnored var dictationUploads = AgentPaneDictationUploads()
     /// Opens a changed file the page names; false when it could not.
     @ObservationIgnored public var onOpenFile: (@MainActor (URL, AgentPaneFileTarget, Int?) async -> Bool)?
-    /// Opens a file of a Cloud chat's machine (an absolute path there) in cmux's file pages, read through that machine's
-    /// daemon with no symlink followed, or a folder there in the Files tree; never this Mac's of the same path. False
-    /// when it could not, or when the path reaches through a symlink there.
+    /// Opens a file (absolute path) on a Cloud chat's machine in cmux's file pages, or a folder in
+    /// the Files tree, never this Mac's same path. False on failure or when the path crosses a symlink.
     @ObservationIgnored public var onOpenMachineFile: (@MainActor (String) async -> Bool)?
     /// Opens a turn's local web page in a browser tab beside the agent;
     /// false when it could not.
     @ObservationIgnored public var onOpenPreview: (@MainActor (URL) -> Bool)?
     /// Opens an authenticated Cloud preview for this chat's machine.
     @ObservationIgnored public var onOpenCloudPreview: (@MainActor (Int) async throws -> Bool)?
-    /// Claude's automatic sign-in page of a Cloud chat (``AgentPaneSignInPage/callbackPort(_:)``),
-    /// in a Chromium tab whose localhost is the chat's machine: the open, or nil when no such tab
-    /// can be made here (the card then opens the page that gives a code to paste). Asked before any
-    /// gesture is spent.
+    /// Claude's automatic sign-in page of a Cloud chat, in a Chromium tab whose localhost is the
+    /// chat's machine; nil when no such tab can be made (the card then offers a paste code).
+    /// Asked before any gesture is spent.
     @ObservationIgnored public var onOpenSignInOnMachine: (@MainActor (URL) -> (@MainActor () -> Bool)?)?
     /// Start Agent's panel (``AgentPaneQuickHooks``): its page's `quick.*` requests.
     @ObservationIgnored public var quick: AgentPaneQuickHooks?
@@ -375,15 +351,13 @@ public final class AgentPaneModel {
     /// A `#turn-<turnId>` link's turn the page has not been handed yet; the
     /// next handshake carries it (`revealTurn`) and clears it.
     @ObservationIgnored public var pendingRevealTurn: String?
-    /// The subagent this tab's page shows, with its chat (``AgentPaneShownSubagent``): every fresh page
-    /// of the tab gets it (`subagentPane`), so a page built again while it shows (a crash, a reload)
-    /// never comes back as the chat. ``pendingRevealTurn`` is one page's.
+    /// The subagent this tab's page shows: every fresh page of the tab gets it, so a rebuilt page
+    /// never comes back as the chat. ``pendingRevealTurn`` is per page.
     @ObservationIgnored public var shownSubagent: AgentPaneShownSubagent?
     /// What this chat's last page held when it let go (hibernation); the next handshake
     /// carries it (`wake`) and clears it.
     @ObservationIgnored public var pendingWake: AgentPaneWakeState?
-    /// The last quit's state of this chat while the launch still reads it (``AgentPaneRelaunchWake/hand(_:to:)``):
-    /// the page's first `ready` awaits it into ``pendingWake``.
+    /// The last quit's state of this chat during launch; the page's first `ready` awaits it into ``pendingWake``.
     @ObservationIgnored public var wakeSource: (@MainActor () async -> AgentPaneWakeState?)?
     /// The state the page's last `ready` took, kept for a quit the page does not answer in time.
     @ObservationIgnored public internal(set) var handedWake: AgentPaneWakeState?
@@ -392,29 +366,25 @@ public final class AgentPaneModel {
     @ObservationIgnored public internal(set) var hasHandshake = false
     /// A tab took this New Tab page before its handshake (``AgentPaneView/adoptNewTab(_:)``): that can be unheard. Read with no page host only.
     @ObservationIgnored var newTabAdoptUnheard = false
-    /// The New Tab context came from the spare pool's prepare (the tab a Cmd-T would make), not from a tab: the
-    /// handshake (a reconnect too) never takes its folder, which is no tab's yet (SHORTCUT FRAMES F2 review).
+    /// The New Tab context came from the spare pool's prepare, not a tab: the handshake never
+    /// takes its folder, which is no tab's yet.
     @ObservationIgnored public internal(set) var newTabPrepared = false
-    /// The binary on the socket when the last handshake was refused with a daemon this app may
-    /// replace: only then does `acpmux.restart` stop it, and only while that same binary holds
-    /// the socket (``AgentPaneHandshakeReply/restartAcpmux(in:)``).
+    /// The binary on the socket when the last handshake was refused by a replaceable daemon:
+    /// `acpmux.restart` stops it only while that same binary holds the socket.
     @ObservationIgnored var acpmuxRestartOffered: AcpmuxSocketOwner?
-    /// Runs a git read on the session host and returns its JSON result.
-    /// Throws an ``AgentPaneGitFailure`` saying who failed; any other error
-    /// reaches the page as `native.failed`.
+    /// Runs a git read on the session host and returns JSON. Throws ``AgentPaneGitFailure``
+    /// naming who failed; other errors reach the page as `native.failed`.
     @ObservationIgnored public var onGit: (@MainActor (AgentPaneGitRequest) async throws -> Data)?
-    /// Runs a commit or push on the session host in the given folder (the pane's session's,
-    /// from the host) and returns its `MutationResult` as JSON; throws like ``onGit``.
+    /// Runs a commit or push on the session host and returns its `MutationResult` JSON; throws like ``onGit``.
     @ObservationIgnored public var onGitWrite: (@MainActor (AgentPaneGitWrite, String) async throws -> Data)?
-    /// Whether the Changes view's git writes (cx-tcwj) may run here: only a chat on this Mac. Unset: never.
+    /// Whether the Changes view's git writes may run here: only a chat on this Mac. Unset: never.
     @ObservationIgnored public var gitWritesHere: (@MainActor () -> Bool)?
-    /// Whether a Cloud or SSH chat's git writes reach that chat's own machine (its daemon's link,
-    /// never this Mac's): New Worktree makes the worktree there. Unset: never.
+    /// Whether a Cloud or SSH chat's git writes reach that chat's machine (New Worktree makes it there). Unset: never.
     @ObservationIgnored public var gitWritesOnChatMachine: (@MainActor () -> Bool)?
     /// Moves a file the turn created to the Trash (`turn.undo`); tests replace it.
     @ObservationIgnored public var trashFile: @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
 
-    /// Whether this pane's tab may turn into a terminal or browser tab (`tab.open`, `tab.typeAhead`): a local tab's, also one that adopted the spare (cx-ckt2z).
+    /// Whether this pane's tab may turn into a terminal or browser tab: a local tab's, including an adopted spare.
     @ObservationIgnored public package(set) var allowsTabConversion: Bool
     /// The host's acpmux socket for this pane (in the app the page never holds one).
     @ObservationIgnored public let transport: AgentPaneTransport
@@ -423,54 +393,48 @@ public final class AgentPaneModel {
     @ObservationIgnored public let replyLinks = AgentPaneReplyLinks()
     /// The last handshake's connection, until the page opens it: used once, so the LocalApp token is never kept beyond one handshake.
     @ObservationIgnored var pendingConnection: AcpmuxConnection?
-    /// The folders of this pane's workspace the App knows (its local tabs' folders). With the
-    /// handshake's cwd and the new tab page's folders they are the roots every `cwd` or `path`
-    /// the page sends must be under (``AcpmuxPathPolicy``).
+    /// This workspace's folders the App knows. With the handshake's cwd and the New Tab folders,
+    /// every `cwd` or `path` the page sends must be under one (``AcpmuxPathPolicy``).
     @ObservationIgnored public var workspaceRoots: (@MainActor () -> [String])?
-    /// The workspace's agent-home folder (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE): a root once it
-    /// exists, and where a new chat starts when the workspace has no folder (no other root).
+    /// The workspace's agent-home folder: a root once it exists, and where a new chat starts when
+    /// the workspace has no folder.
     @ObservationIgnored public var workspaceAgentHome: (@MainActor () -> AgentHomeFill?)?
-    /// Where this pane's new chat starts: the store's answer and its rules (cx-9aps).
+    /// Where this pane's new chat starts: the store's answer and its rules.
     @ObservationIgnored public let startFolders = AgentPaneStartFolders()
-    /// Makes and keeps the JSON text of the New Tab context's shared part (``AgentPaneNewTabText``): the app gives
-    /// each page's model its one, so the pages share the text.
+    /// The shared part of the New Tab context's JSON (``AgentPaneNewTabText``), shared across pages.
     @ObservationIgnored public var newTabText = AgentPaneNewTabText() { didSet { newTabSharedGeneration = nil } }
     /// The generation of the shared text that this page's document has; nil for none (a new document).
     @ObservationIgnored var newTabSharedGeneration: Int?
-    /// Shows the native folder sheet for "Choose Folder…" and saves the pick as the workspace's
-    /// agent folder; a refusal carries its localized text (an older background service, a save
-    /// that failed).
+    /// Shows the folder sheet for "Choose Folder…" and saves the pick as the workspace's agent
+    /// folder; a refusal carries its localized text.
     @ObservationIgnored public var onChooseFolder: (@MainActor () async -> AgentPaneFolderChoice)?
-    /// Choose Folder… for a chat whose folder is missing: the native folder sheet on this pane,
-    /// then acpmux's `chat_open` with the pick (cx-nn3e.1).
+    /// Choose Folder… for a chat whose folder is missing: the folder sheet, then acpmux's `chat_open` with the pick.
     @ObservationIgnored public var onChooseChatFolder: (@MainActor (_ chat: String) async -> AgentPaneChatFolderResult)?
     /// Share with Me: grants the signed-in person chats on this remote chat's Cloud machine.
     @ObservationIgnored public var onShareMachineWithMe: (@MainActor () async -> AgentPaneMachineShare)?
     /// The Share dialog's ops on this pane's chat; the app answers for the tab it shows (``AgentPaneShareOp``).
     @ObservationIgnored public var onShareOp: (@MainActor (AgentPaneShareOp, _ session: String?) async -> AgentPaneShareReply?)?
-    /// A native notice's button (`pane.noticeAction`): the pane runs the action of the notice `id`;
-    /// false when it shows no such notice with an enabled button.
+    /// A native notice's button (`pane.noticeAction`); false when no such notice with an enabled button shows.
     @ObservationIgnored var onPaneNoticeAction: (@MainActor (_ id: String) -> Bool)?
-    /// The folder this pane's user chose with "Choose Folder…": new chats start there until the
-    /// workspace's own field (``workspaceRoots``) carries it.
+    /// The folder chosen with "Choose Folder…": new chats start there until ``workspaceRoots`` carries it.
     @ObservationIgnored public internal(set) var chosenFolder: String?
     @ObservationIgnored internal(set) var handshakeCwd: String?
-    /// The project the person picked on the New Tab page (`workspace.useFolder`) before the first
-    /// send: where a terminal from this pane starts until the chat's session names its own.
+    /// The project picked on the New Tab page before the first send: where a terminal from this
+    /// pane starts until the session names its own.
     @ObservationIgnored internal(set) var pickedFolder: String?
     /// Counts `workspace.useFolder` picks and folder choices, so a pick that finishes after a
     /// later one never replaces it (``notePicked(_:_:)``).
     @ObservationIgnored var pickSequence = 0
 
-    /// Saves the inspector's exported log or a side panel document where the user picks; true
-    /// when saved, false when the user cancelled. Nil leaves the page to copy the text instead.
+    /// Saves an exported log or side panel document where the user picks; false when cancelled.
+    /// Nil leaves the page to copy the text instead.
     @ObservationIgnored public var onSaveFile: (@MainActor (AgentPaneSave) async throws -> Bool)?
     /// Add Files to Project's open panel: the files the user picked, none when they cancelled.
     @ObservationIgnored public var onChooseFiles: (@MainActor () async -> [URL])?
     /// Attach files or folders' open panel: what the user picked, none when they cancelled.
     @ObservationIgnored public var onChooseAttachments: (@MainActor () async -> [URL])?
-    /// Whether this chat's folder is on this Mac and the chat was not moved to Cloud: files the
-    /// person drops or pastes then go as their own paths (``AgentPaneDroppedPaths``). Nil: never.
+    /// Whether this chat's folder is on this Mac (not moved to Cloud): dropped or pasted files then
+    /// go as their own paths. Nil: never.
     @ObservationIgnored public var onLocalPaths: (@MainActor () -> Bool)?
     /// The file URLs of the person's last native drop or paste on the page.
     @ObservationIgnored var droppedPaths = AgentPaneDroppedPaths()
@@ -481,8 +445,8 @@ public final class AgentPaneModel {
     /// The mic's hand-off to the dictation app `agentPane.dictationSource` names.
     @ObservationIgnored var dictationHandoff = AgentPaneDictationHandoff()
     @ObservationIgnored public internal(set) var composer = AgentPaneComposerSetting.fallback
-    /// The native Debug Settings baseline for the sidebar's latest-reply preview. A user's
-    /// `layout.sidebarPreviewVariant` can temporarily override it in the page.
+    /// The Debug Settings baseline for the sidebar's reply preview; the page's
+    /// `layout.sidebarPreviewVariant` may override it.
     @ObservationIgnored public internal(set) var sidebarPreviewVariant = AgentPaneSidebarPreviewVariant.card
     /// Diff Colors (`diff.colors`) as the page last got it: "theme", "muted" or "standard".
     @ObservationIgnored public internal(set) var diffColors = "theme"
@@ -494,8 +458,7 @@ public final class AgentPaneModel {
     /// The app's feature tip records (`tips.state`); a test gives its own defaults.
     @ObservationIgnored public var featureTipRecords = AgentPaneFeatureTipRecords()
     @ObservationIgnored public var onDisplaySetting: (@MainActor ([String], JSONValue?) async throws -> Void)?
-    /// The chat's tool cards (``AgentPaneToolCard``), and the App's answer to a click on one: the card's id, the button's
-    /// and what the person typed in the card's field, if the button sends it.
+    /// The chat's tool cards and the App's answer to a click: card id, button, and the field's text if the button sends it.
     @ObservationIgnored public internal(set) var toolCards: [AgentPaneToolCard] = []
     @ObservationIgnored public var onToolCard: (@MainActor (_ card: String, _ action: String, _ value: AgentPaneToolCard.Entered?) -> Void)?
     /// The chat's live preview card (``AgentPaneComputerUsePreview``), and the App's answer to a click on it (its session).
@@ -506,16 +469,14 @@ public final class AgentPaneModel {
     /// The App's upload for this chat (a chat moved to a Cloud machine), nil when it takes none (``AgentPaneUpload``).
     @ObservationIgnored public var onUpload: (@MainActor () -> AgentPaneUploader?)?
     @ObservationIgnored public var onUploadStage: (@MainActor () -> AgentPaneUploadStager?)?
-    /// Runs the Cloud machine + latest transcript fork and opens its sibling without selecting this chat.
-    /// The session is the one this pane showed when the click arrived, so a pane that switched
-    /// sessions meanwhile never forks the newly selected chat.
+    /// Runs the Cloud machine + transcript fork and opens its sibling. Uses the session shown when
+    /// the click arrived, so a pane that switched meanwhile never forks the new chat.
     @ObservationIgnored public var onTryAnotherApproach: (@MainActor (_ throughSeq: Int, _ session: String) async throws -> [String: Any])?
-    /// Runs a Cloud chat's turn checkpoint or rewind for the session this pane showed when the call
-    /// arrived; nil unless the app offers it (signed in, a Cloud chat, `cloud.turnCheckpoints` on).
+    /// Runs a Cloud chat's turn checkpoint or rewind for the session shown when the call arrived;
+    /// nil unless offered (signed in, Cloud chat, `cloud.turnCheckpoints` on).
     @ObservationIgnored public var onCloudTurnRewind: (@MainActor (_ request: AgentPaneCloudTurnRewind, _ session: String) async throws -> [String: Any])?
-    /// Sources > Add Folder: the person picks a Mac folder, its read-only copy goes to the chat's Cloud
-    /// machine and joins the chat's folders; answers `{applied, path, from}` (`applied` "cancelled"
-    /// when no folder was picked). Nil unless the app offers it (a Cloud chat, `cloud.addFolderLive` on).
+    /// Sources > Add Folder: a read-only copy of a picked Mac folder joins the Cloud chat's folders;
+    /// answers `{applied, path, from}` ("cancelled" with no pick). Nil unless `cloud.addFolderLive` is on.
     @ObservationIgnored public var onCloudFolderAdd: (@MainActor (_ session: String) async throws -> [String: Any])?
     public static let cloudFolderAddMethod = "cloud.folder.add"
     /// The application-owned marked-tab list shared by this page and the palette.
@@ -523,13 +484,11 @@ public final class AgentPaneModel {
 
     /// The page's host; a Cloud start in place re-homes it onto the Cloud machine's (``rehome(onto:seed:)``).
     @ObservationIgnored private(set) var host: any AgentPaneHostProviding
-    /// Writes the page's `pane.copyText` text and says whether it took: the person's clipboard in the app
-    /// (``writeGeneralClipboard(_:)``), a recorder in a test, which must never replace the clipboard of whoever
-    /// runs it and runs where a session has no pasteboard server (the fleet's: every write failed there).
+    /// Writes `pane.copyText` and says whether it took: the clipboard in the app, a recorder in
+    /// tests (which must never touch the runner's clipboard, and may have no pasteboard server).
     @ObservationIgnored let writeClipboard: @MainActor (String) -> Bool
 
-    /// `newTab.cloudPick`'s answer: Cloud's last folder (`cloudStarted`) and its own agent pick (`cloudAgent`:
-    /// harness, model, effort), each when there is one.
+    /// `newTab.cloudPick`'s answer: Cloud's last folder and agent pick, each when present.
     nonisolated static func cloudPickReply(folder: String?, agent: AgentPaneLastPicks.Pick?) -> [String: Any] {
         var reply: [String: Any] = [:]
         if let folder { reply["cloudStarted"] = folder }
@@ -547,7 +506,7 @@ public final class AgentPaneModel {
         NSPasteboard.general.clearContents()
         return NSPasteboard.general.setString(text, forType: .string)
     }
-    /// The page's host is another machine's (cx-k21v): it never becomes this Mac's prewarmed spare.
+    /// The page's host is another machine's: it never becomes this Mac's prewarmed spare.
     @ObservationIgnored public var neverPooled = false
     /// Its page was closed (``AgentPaneView/close()``): it is no longer a live page (``AgentPageLiveness``).
     @ObservationIgnored public internal(set) var pageClosed = false
@@ -611,10 +570,10 @@ public final class AgentPaneModel {
     /// Asks the user to enable a folder harness profile (the view's native Enable harness sheet).
     @ObservationIgnored public var onConfirmHarness: (@MainActor (_ prompt: AgentPaneHarnessEnablePrompt, _ answer: @escaping @MainActor (Bool) -> Void) -> Void)?
 
-    /// Cmd-T adopted this prewarmed new tab page: `page` is the context of the tab it became
-    /// (plans/cmux-next/new-tab.md section 2.2). A page that already became a chat keeps its chat.
-    /// User input reached the page (the host marks it first: ``hostTouch``), or it ran any op beyond boot (the handshake, frame pacing, render
-    /// rate, capabilities). A touched page is never recycled into the prewarm pool (coordinator: strictly untouched).
+    /// Cmd-T adopted this prewarmed New Tab page: `page` is its tab's context. A page that already
+    /// became a chat keeps it.
+    /// User input reached the page (``hostTouch`` marks it first) or it ran any op beyond boot.
+    /// A touched page is never recycled into the prewarm pool.
     public var userTouched: Bool { pageTouched || hostTouch.marked }
     private var pageTouched = false
     public let hostTouch = AgentPaneHostTouch()
@@ -626,9 +585,8 @@ public final class AgentPaneModel {
         newTab = page
     }
 
-    /// The New Tab page's context as the page gets it: with what a new chat of its window left
-    /// (cmux#32276) when the host gave it none. The slot gives it up only once the page reports it
-    /// showed it (`chat.leftoverTaken`).
+    /// The New Tab context as the page gets it, with a window leftover when the host gave none.
+    /// The slot gives it up once the page reports it showed it (`chat.leftoverTaken`).
     public var newTabForPage: AgentPaneNewTab? {
         guard var page = newTab else { return nil }
         if page.draft == nil { page.draft = newChatLeftoverDraft?() }
@@ -636,11 +594,9 @@ public final class AgentPaneModel {
         return page
     }
 
-    /// A tab bound to session `session` (an existing chat it opens) adopted this prewarmed, connected
-    /// New Tab page: the model is that tab's from here, as if its handshake had named the session
-    /// (``AgentPaneView/adoptSession(_:revealTurn:)``). Its first paint is ahead again: the pane
-    /// keeps its cover until the page draws the chat. False, changing nothing, for a page that is
-    /// not an untouched, connected New Tab page.
+    /// A tab bound to `session` adopted this prewarmed, connected New Tab page, as if its handshake
+    /// named the session. The pane keeps its cover until the page draws the chat. False, changing
+    /// nothing, unless the page is an untouched, connected New Tab page.
     @discardableResult
     public func adoptSpareSession(_ session: String) -> Bool {
         guard sessionId == nil, newTab != nil, hasHandshake, !userTouched, !remoteChat, !neverPooled else { return false }
@@ -655,9 +611,8 @@ public final class AgentPaneModel {
         return true
     }
 
-    /// A new workspace's first tab (its view made before the store's reply
-    /// named it a new tab page): a chat that has no session yet becomes the
-    /// page. A chat with a session keeps it.
+    /// A new workspace's first tab, made before the store named it a New Tab page: a chat with no
+    /// session becomes the page; one with a session keeps it.
     public func becomeNewTab(_ page: AgentPaneNewTab) {
         guard sessionId == nil else { return }
         newTab = page
@@ -670,19 +625,13 @@ public final class AgentPaneModel {
              .transportOpen, .transportSend, .transportClose, .transportAck, .transportGesture, .transportGestureRelease, .chatsPage, .quickFloatingState, .quickContext,
              .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .miniSubject, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList), .cloudMachine(.recoveryList), .cloudMachine(.prewarm),
              .sandboxState, .subagentShown, .dictationSources: break
-        // The composer reports whether its harness takes audio on every mount (dictation.ts), and the
-        // header, project notice and New Tab project list read their state on mount: boot traffic too (HQ#5914).
+        // The composer, header, project notice and New Tab list read their state on mount: boot traffic.
         case .dictation(.recordAudio), .tabState, .projectInstructions, .listProjects, .gitHub(.status), .gitHub(.repos): break
-        // Every page reads its tip records on mount (featureTipsModel.ts); counted as a touch, it
-        // kept every subagent, side chat and sender open off the prewarmed page ("touched by
-        // featureTips"), each one making a cold page instead.
+        // Every page reads tip records on mount; counting that as a touch made every page cold.
         case .featureTips(.read): break
-        // A claim is the page's own question (may this install see the tip now), sent with no input of the
-        // person, and the X of a tip keeps one record. Both change the app's records
-        // (``AgentPaneFeatureTipRecords``) and nothing a page keeps past its next adoption (cloudChatHintModel.ts
-        // reads the records again then). Counted as touches, they kept every closed New Tab page of a default
-        // profile out of the spare pool, one cold page per Cmd-W. `used` still touches: the person used the
-        // tip's control in this page (picked Cloud there), and the page holds that pick.
+        // A claim (may this install see the tip) and a tip's X change only app records, nothing the page
+        // keeps, so they are not touches; counting them evicted every closed New Tab page from the
+        // spare pool. `used` still touches: the page holds that pick.
         case .featureTips(.claim), .featureTips(.keep(id: _, state: "closed")): break
         case .reply(let reply) where reply.isPassive: break
         case .cloudReservation: break
@@ -740,17 +689,14 @@ public final class AgentPaneModel {
             if newTab == nil { AgentPaneLaunchTimings.shared.inputEchoed(at: echoedAt) }
             return AgentPaneReply.success()
         case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn):
-            // A context arrives before the lazy screen. Never release or capture the preserved
-            // composer on that empty frame; the page reports again after the screen mounts.
+            // A context arrives before the lazy screen: never release or capture the preserved composer
+            // on that empty frame; the page reports again after mount.
             if newTab != nil, newTabDrawn == false { return AgentPaneReply.success() }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
             if settled, newTab == nil { AgentPaneLaunchTimings.shared.mark("agent_pane.painted_settled") }
-            // The page's own app drew the chat (not the inert saved copy): what the relaunch bench times as
-            // the chat drawn live (scripts/ci/relaunch_restore_check.py `page_painted_ms`, goal restart-to-chat).
+            // The live page drew the chat (not the saved copy): the relaunch bench's `page_painted_ms`.
             if !copy, newTab == nil { AgentPaneLaunchTimings.shared.mark("agent_pane.page_painted") }
-            // The first report only, and before `markPainted`: the pane's loading state leaves on
-            // that call, and what that frame drew is what decides whether the page fades in
-            // (``AgentPaneView/pageFades``). A later report describes a frame nothing is waiting on.
+            // The first report only, before `markPainted`: what that frame drew decides whether the page fades in.
             if !hasPainted {
                 paintedFromKeptTail = fromKeptTail
                 paintedSettled = settled
@@ -760,9 +706,8 @@ public final class AgentPaneModel {
             onPaintReport?()
             let reloadWaiters = reloadPaintWaiters
             for waiter in reloadWaiters { waiter(fromKeptTail || settled) }
-            // The chat on screen is the live one: acpmux's settled view, or the page's attach to the chat
-            // answered (`live`, a chat's first open, which has no settled view yet). A remote chat's
-            // `agent.chat.live_paint`, once per chat.
+            // The live chat is on screen (settled view, or a first open's attach answered): a remote
+            // chat's `agent.chat.live_paint`, once per chat.
             if settled || live, let events = machineLink?.events { livePaintedSession = events.livePainted(session: sessionId, last: livePaintedSession) }
             return AgentPaneReply.success()
         case .openTab(let request): return request.open(in: self)
@@ -770,7 +715,7 @@ public final class AgentPaneModel {
         case .invalidRunAttach: return AgentPaneRunAttach.invalidReply
         case .typeAhead(let text): return AgentPaneOpenTab.typeAhead(text, in: self)
         case .touched: return AgentPaneReply.success()
-        // A chat on another machine runs its commands there, never on this Mac (cx-k21v).
+        // A chat on another machine runs its commands there, never on this Mac.
         case .shellRun, .shellRead, .shellStop:
             return await respondToShell(request)
         // Tab completes against this Mac's shell and files: never for a chat on another machine.
@@ -808,15 +753,14 @@ public final class AgentPaneModel {
         case .chooseChatFolder: return await chooseChatFolder()
         case .shareMachineWithMe: return await shareMachineWithMe(userGesture: userGesture)
         case .shareOp(let op, let session): return await shareOp(op, session: session, userGesture: userGesture)
-        // The panel picks this Mac's files: never for a chat on another machine (cx-k21v).
+        // The panel picks this Mac's files: never for a chat on another machine.
         case .chooseAttachments where remoteChat: return Self.unsupported("chat.attach.choose")
         case .chooseAttachments: return await chooseAttachments()
-        // Nor the paths of files dropped or pasted from this Mac. Before its handshake a page
-        // reached over a remote route still reads `remoteChat == false`, so refuse it too.
+        // Nor the paths of files dropped or pasted from this Mac. A remote page reads
+        // `remoteChat == false` before its handshake, so refuse it too.
         case .attachDropped where remoteChat || !hasHandshake: return Self.unsupported("chat.attach.dropped")
         case .attachDropped(let kind, let names, let gestureAt): return await attachDropped(kind, names: names, gestureAt: gestureAt)
-        // A chat on another machine, or a page before its handshake, gets the pasteboard's claim
-        // only, never this Mac's file metadata (`attachSource`).
+        // A remote chat, or a page before its handshake, gets only the pasteboard's claim, never this Mac's file metadata.
         case .attachSource(let kind, let names, let gestureAt): return await attachSource(kind, names: names, gestureAt: gestureAt)
         case .attachExternal: return await takeExternalAttachments()
         case .attachmentSourceIcon(let bundleId):
@@ -825,8 +769,7 @@ public final class AgentPaneModel {
         case .useFolder(let cwd, _) where AgentPaneGitHubFolder.isRepository(cwd):
             return AgentPaneReply.failure(code: AgentPaneGitHubFolder.cloudOnlyReason, message: Self.gitHubFolderCloudOnlyMessage)
         case .useFolder(let cwd, let confirm) where remoteChat:
-            // A folder of that machine: its store answers as this Mac's does (cx-1bhjj), its acpmux
-            // checks the folder and its trust at the start; this Mac's disk is never read (cx-k21v).
+            // A folder of that machine: its store and acpmux answer; this Mac's disk is never read.
             guard cwd.hasPrefix("/") else { return Self.transportFailure(.pathInvalid) }
             return await startFolders.useRemote(cwd, confirm: confirm, transport: transport)
         case .useFolder(let cwd, let confirm):
@@ -834,8 +777,7 @@ public final class AgentPaneModel {
             return await notePicked(pick, startFolders.use(cwd, confirm: confirm, transport: transport))
         case .browseProject where remoteChat: return Self.unsupported("project.browse")
         case .listProjects(let query) where remoteChat:
-            // `machine`: the folders are the chat's machine's, so its folder menu lists them and a
-            // pick there goes through `workspace.useFolder` (cmux#29213).
+            // `machine`: the folders are the chat machine's; a pick goes through `workspace.useFolder`.
             return AgentPaneReply.success(["projects": await onListRemoteProjects?(query) ?? [], "machine": true])
         case .browseProject:
             guard let onBrowseProject else { return Self.unsupported("project.browse") }
@@ -865,7 +807,7 @@ public final class AgentPaneModel {
         case .chiefFace(let chief):
             return AgentPaneReply.success(await onChiefFace?(chief) ?? [:])
         case .projectIcon where remoteChat:
-            // A chat on another machine: its folders are there, and this Mac's disk is never read (cx-k21v).
+            // A chat on another machine: its folders are there, and this Mac's disk is never read.
             return AgentPaneReply.success()
         case .completeFolder where remoteChat:
             // A chat on another machine: its folders are there, and this Mac's disk is never listed.
@@ -908,17 +850,15 @@ public final class AgentPaneModel {
             guard let onCloudRepickChat, remoteChat, newTab == nil else { return Self.unsupported("cloud.repickChat") }
             guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             return await onCloudRepickChat(repick)
-        // A start's question in its card: only this pane's, and a yes only on the person's own click
-        // (never a gesture left by typing); declining needs none.
+        // A start's question in its card: only this pane's, and a yes only on the person's own click.
         case .cloudAnswerStart(let answer):
             guard cloudAsks.declines(answer) || transport.gestures.consumeAnswerClick() else { return Self.transportFailure(.gestureRequired) }
             return cloudAsks.answer(answer) ? AgentPaneReply.success() : AgentPaneReply.failure(code: "cloud_ask_gone", message: "cloud_ask_gone")
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
         case .cloudHandoffTurn(let session):
-            // Only this pane's own chat on another machine: its chat, or the one it is starting now
-            // (a remote chat's session is made by its first send, just before this ask). A pane
-            // with no chat yet is held to the first session it asks for.
+            // Only this pane's own remote chat: its chat or the one it is starting. A pane with no chat yet
+            // is held to the first session it asks for.
             let own = sessionId ?? handoffSession ?? session
             guard let onCloudHandoffTurn, remoteChat, own == session else {
                 return Self.unsupported("cloud.handoffTurn")
@@ -957,8 +897,7 @@ public final class AgentPaneModel {
             if let current = cloudReservationComposeKey, current != composeKey {
                 return AgentPaneReply.failure(code: "unavailable_now", message: "unavailable_now")
             }
-            // Picking Cloud is a page gesture recorded by the native pane. Consume it before
-            // the await so concurrent page calls cannot both authorize a paid reservation.
+            // Consume the Cloud-pick gesture before the await so concurrent calls cannot both authorize a paid reservation.
             if cloudReservationComposeKey != composeKey {
                 guard takeCloudOpenLease(request) || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
                 cloudReservationComposeKey = composeKey
@@ -980,8 +919,8 @@ public final class AgentPaneModel {
             return reply
         case .cloudEnvironment(let request):
             guard let onCloudEnvironment else { return Self.unsupported("cloud.environment.\(request.action)") }
-            // The person's own click; or, on a Mac whose administrator's profile forces "Computer use can act
-            // as me", a click another process posted (``AgentPaneActAsMe/managedCovers``).
+            // The person's own click, or a posted click when a managed profile forces "Computer use can act
+            // as me" (``AgentPaneActAsMe/managedCovers``).
             if request.action == "update" || request.action == "create", !transport.gestures.consume(),
                !transport.gestures.consumePosted(for: "cloud.environment.\(request.action)") {
                 return Self.transportFailure(.gestureRequired)
@@ -997,8 +936,7 @@ public final class AgentPaneModel {
             guard remoteChat, newTab == nil, let session = sessionId, let onTryAnotherApproach else {
                 return Self.unsupported(AgentPaneTryAnotherApproach.method)
             }
-            // A Cloud machine snapshot plus a durable sibling chat: only the person's click starts
-            // one (the host's authenticated click, or the legacy bridge's one-use gesture credit).
+            // A Cloud snapshot plus a durable sibling chat: only the person's click starts one.
             guard userGesture || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             do {
                 return AgentPaneReply.success(try await onTryAnotherApproach(request.throughSeq, session))
@@ -1010,8 +948,7 @@ public final class AgentPaneModel {
             guard remoteChat, newTab == nil, let session = sessionId, let onCloudTurnRewind else {
                 return Self.unsupported(request.method)
             }
-            // A checkpoint follows each completed turn with no click (the setting is the person's
-            // consent); a rewind replaces the machine, so only the person's click starts one.
+            // A checkpoint needs no click (the setting is consent); a rewind replaces the machine, so it needs one.
             if case .rewind = request, !(userGesture || transport.gestures.consume()) {
                 return Self.transportFailure(.gestureRequired)
             }
@@ -1070,11 +1007,9 @@ public final class AgentPaneModel {
             onDictation(command)
             return AgentPaneReply.success()
         case .dictationHandoff:
-            // It posts keys into whichever app is in front: only for the person's own click on the mic,
-            // just now (``AgentPaneUserGestures/answerWindow``), spent once. Not the page's
-            // `userGesture` (a page counts a click another process posted too) and not the generic
-            // credit, which any key press leaves for half a minute, so page script cannot wait for
-            // unrelated typing and spend it here. A key on the mic goes through Globe-D instead.
+            // It posts keys into the frontmost app: only for the person's own fresh click on the mic
+            // (``AgentPaneUserGestures/answerWindow``), spent once. Not `userGesture` (counts posted clicks)
+            // nor the generic credit (any key press leaves it, so page script could spend it).
             guard transport.gestures.consumeAnswerClick() else { return Self.transportFailure(.gestureRequired) }
             return dictationHandoff.reply(composer)
         case .dictationSources:
@@ -1121,9 +1056,8 @@ public final class AgentPaneModel {
         case .computerUsePreview(let action): return AgentPaneComputerUsePreview.respond(action, in: self)
         case .upload(let files): return await AgentPaneUpload.respond(files, in: self)
         case .uploadStage(let stage):
-            // A native drop on another machine names the host-side path token instead of
-            // streaming bytes through the page. Consume that one-shot token before the normal
-            // staged uploader, whose batch target quite intentionally rejects unknown tokens.
+            // A native drop on another machine names a host-side path token instead of streaming bytes:
+            // consume it before the staged uploader, which rejects unknown tokens.
             switch stage {
             case .begin(let name, _, let batchToken?, _)
                 where AgentPaneDroppedPaths.isPutToken(batchToken):
@@ -1133,9 +1067,8 @@ public final class AgentPaneModel {
             default:
                 break
             }
-            // A chat with no session yet (a new chat, the New Tab page) stages too: its stager says
-            // whether it can take one. Refusing it as unsupported told the page this host is too old
-            // to stream, so a recording over the one-frame size failed with Retry (#28647).
+            // A chat with no session yet stages too. Refusing it as unsupported made the page think the
+            // host could not stream, so long recordings failed.
             guard let stager = onUploadStage?() else { return Self.unsupported("chat.upload.stage") }
             // A batch's first begin needs no key press or click (Leo, 2026-11-17: "go remove this").
             if case .begin(_, _, let batchToken, _) = stage, batchToken == nil { _ = transport.gestures.consumeUpload() }
@@ -1152,10 +1085,8 @@ public final class AgentPaneModel {
     }
 
     /// A Cloud start that fronts this Mac tab in place keeps this page (Leo, 2026-11-25: "the pane itself
-    /// switches over when you're in cloud"): from here its host is the Cloud machine's, and its next handshake
-    /// starts the chat there from `seed` (the start's prompt and ticket). The page stays mounted: only its
-    /// connection goes (``AgentPaneView/rehome(onto:seed:)``), and its own reconnect asks this host. An empty
-    /// local chat the start replaces is no longer this page's.
+    /// switches over when you're in cloud"): its host becomes the Cloud machine's, and its next handshake
+    /// starts the chat there from `seed`. Only the connection goes (``AgentPaneView/rehome(onto:seed:)``).
     func rehome(onto host: any AgentPaneHostProviding, seed: AgentPaneSeedSource?) {
         self.host = host
         self.seed = seed
@@ -1164,9 +1095,8 @@ public final class AgentPaneModel {
         newTab = nil
         (remoteChat, neverPooled, miniUnreachable) = (true, true, true)
         handshakeCwd = nil
-        // The start's hold (``AgentPaneHandOff``) kept this pane from starting a chat here too; from here the
-        // page's own `session/new` starts that very Cloud chat on its new host, so the hold ends, or the start
-        // is refused ("Couldn't start Claude Code: The app refused this request", cmux#55519).
+        // The start's hold kept this pane from starting a chat here; now the page's own `session/new`
+        // starts the Cloud chat on its new host, so the hold ends.
         transport.replacements.endSandbox()
     }
 
@@ -1175,8 +1105,7 @@ public final class AgentPaneModel {
         guard id != sessionId else { return }
         if sessionId != nil { droppedPaths.clearForSessionChange() }
         sessionId = id
-        // The reservation stays this pane's only for the empty chat it was made for (a reserve that went before
-        // the host adopted that chat); another chat leaves it to the page's release.
+        // The reservation stays this pane's only for the empty chat it was made for; otherwise the page releases it.
         if let key = cloudReservationComposeKey, cloudReservationReplaces != id {
             if !cloudReservationSent { cloudReservationsLeft.insert(key) } // one a Send named is that start's, never released or sent cold here
             cloudReservationComposeKey = nil

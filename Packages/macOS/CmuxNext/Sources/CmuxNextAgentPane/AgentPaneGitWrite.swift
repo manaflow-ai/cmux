@@ -13,16 +13,16 @@ import Foundation
 /// another repository. (The read-only git requests still take the page's
 /// `cwd`.)
 ///
-/// `git.worktree.create` with `{cwd, name?, idempotency_key}` (cx-lyqio.2) is
+/// `git.worktree.create` with `{cwd, name?, idempotency_key}` is
 /// a new chat's New Worktree: it has no session yet, so it runs in the `cwd`
 /// the page names, which the model takes only when a chat may start there
 /// (the check a picked folder gets).
 ///
-/// `git.worktree.apply` with `{session_id, idempotency_key}` (cx-lyqio.4) is
+/// `git.worktree.apply` with `{session_id, idempotency_key}` is
 /// a worktree chat's Apply: like a push it runs in the folder of the pane's
 /// own session, and brings that worktree's work to its main checkout.
 /// `git.worktree.remove` with `{session_id, discard?, idempotency_key}`
-/// (cx-lyqio.5) is its Remove, in the same folder: the worktree and the
+/// is its Remove, in the same folder: the worktree and the
 /// branch New Worktree made go, and `discard` (the page's "Remove anyway")
 /// lets work found nowhere else go with them.
 ///
@@ -45,12 +45,12 @@ public nonisolated enum AgentPaneGitWrite: Equatable, Sendable {
     /// `setUpstream` false so Rust establishes tracking only for a fresh branch and preserves
     /// the published head identity of an existing branch.
     case push(sessionId: String, expectedHead: String?, setUpstream: Bool, key: String)
-    /// A new chat's own worktree of `cwd`, the chat's folder (cx-lyqio.2).
+    /// A new chat's own worktree of `cwd`, the chat's folder.
     case worktree(cwd: String, name: String?, key: String)
-    /// The chat's worktree work, onto its main checkout (cx-lyqio.4).
+    /// The chat's worktree work, onto its main checkout.
     case worktreeApply(sessionId: String, key: String)
     /// The chat's worktree removed; `discard` removes work found nowhere
-    /// else too (cx-lyqio.5).
+    /// else too.
     case worktreeRemove(sessionId: String, discard: Bool, key: String)
     /// The setup of the worktree at `cwd` run again, or for the first time
     /// once `approve` (a recipe fingerprint) says the person read it.

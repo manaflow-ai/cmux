@@ -4,7 +4,7 @@ public import CmuxNextDesign
 // Dogfood nxdog12/nxdog14: "tabs at top drag full window around". The strip
 // answers the window's one titlebar decision (`TitlebarDragPolicy`): only
 // empty strip space in the top row moves the window; a tab's pill, a chip and
-// + never do. The gaps between them are empty space (#48653).
+// + never do. The gaps between them are empty space.
 extension TabStripView: TitlebarPressDeciding {
     public func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress {
         pressIsTitlebar(at: convert(windowPoint, from: nil)) ? .movesWindow : .staysPut

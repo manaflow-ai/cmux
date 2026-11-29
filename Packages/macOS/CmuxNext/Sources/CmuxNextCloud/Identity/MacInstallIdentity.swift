@@ -9,7 +9,7 @@ import os
 /// the server caps it) when the user signs in, then short-lived install
 /// tokens minted from the key without the Stack session. Sign-out revokes the
 /// install and forgets its key and record, so the next sign-in registers a
-/// new install. The credential relay (cx-wb5.63) sends Cloud ops with these
+/// new install. The credential relay sends Cloud ops with these
 /// tokens; a Stack bearer never leaves the app.
 ///
 /// Every bind has a generation: a registration that is still in flight when

@@ -1,7 +1,7 @@
 public import CmuxNextActions
 public import CmuxNextDesign
 
-/// `tabs.overflow` in cmux.json: "shrink" (default, Chrome's) or "scroll" (cx-kp9b4). The palette's
+/// `tabs.overflow` in cmux.json: "shrink" (default, Chrome's) or "scroll". The palette's
 /// Tabs: Use Scrolling Tabs and Tabs: Use Shrinking Tabs (`tabs.overflow.scroll`, `tabs.overflow.shrink`)
 /// and Settings write it. A crowded strip never asks: it scrolls, keeping the selected tab in view.
 public nonisolated struct TabOverflowSetting: Sendable {

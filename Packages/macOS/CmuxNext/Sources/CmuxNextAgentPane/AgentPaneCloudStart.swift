@@ -234,7 +234,7 @@ struct AgentPaneHandOff {
 
     func sandbox(task: String, agent: String?, key: String) async -> [String: Any] {
         guard let run = model.onSandboxRun else { return AgentPaneModel.unsupported("sandbox.run") }
-        // Read as the send is issued, before `held` waits on the send line: the tab may close by then (#31109).
+        // Read as the send is issued, before `held` waits on the send line: the tab may close by then.
         let incognito = model.sendIsIncognito?() ?? true
         return await held("sandbox.run") { replacements, _ in
             await model.sandboxRuns.run(task: task, key: key) {
@@ -563,7 +563,7 @@ extension AgentPaneModel {
         return AgentPaneReply.success(["ready": true])
     }
 
-    /// A set up whose in-place sign-in failed (cmux#63349): `cloud_setup_failed` with acpmux's code, so the card
+    /// A set up whose in-place sign-in failed: `cloud_setup_failed` with acpmux's code, so the card
     /// stops waiting, says why and offers Try again. Nil for any other end.
     static func setUpFailure(_ result: Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>) -> [String: Any]? {
         guard case .failure(.failed(let code)) = result else { return nil }

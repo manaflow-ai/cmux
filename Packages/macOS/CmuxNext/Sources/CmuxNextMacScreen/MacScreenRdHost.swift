@@ -98,7 +98,7 @@ nonisolated final class MacScreenRdHost: Sendable {
             var connected = false
             for await line in process.lines {
                 guard let self else { return }
-                // Every line's kind, so a session's log shows the stage it reached (cmuxterm-hq#13721).
+                // Every line's kind, so a session's log shows the stage it reached.
                 logger.info("cmux rd: host line \(line.kinds, privacy: .public)")
                 if let displays = line.displays {
                     var document = answer ?? MacScreenRdDocument(key: "")

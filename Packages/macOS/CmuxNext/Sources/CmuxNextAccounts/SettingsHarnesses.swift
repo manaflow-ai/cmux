@@ -6,7 +6,7 @@ public import CmuxNextSettings
 public import Foundation
 import Observation
 
-/// Settings > Agents > Harnesses (cx-mg91): this app's acpmux harnesses
+/// Settings > Agents > Harnesses: this app's acpmux harnesses
 /// (`_acpmux/harnesses`) for the React Settings page, and its gestures.
 /// Sign in, Check and Browse ACP Registry type `acpmux harness login <id>`,
 /// `acpmux harness login <id> --status` or `acpmux harness registry` into a
@@ -76,7 +76,7 @@ public final class SettingsHarnesses {
 
     public init(environment: @escaping @MainActor () -> AcpmuxEnvironment?,
          // nil, resolved below: an async function as a default argument is compiled again into every
-         // calling module under one symbol name with a different async context size (cx-bsue); the
+         // calling module under one symbol name with a different async context size; the
          // linker paired them and readHealth's free aborted the process ("freed pointer was not the
          // last allocation", macOS 27 minis).
          fetch: (@Sendable (AcpmuxEnvironment) async throws -> [AcpmuxHarnessRow])? = nil,

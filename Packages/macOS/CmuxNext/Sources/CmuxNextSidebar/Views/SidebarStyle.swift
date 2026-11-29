@@ -84,7 +84,7 @@ enum SidebarStyle {
     /// `ink`, in the icon column whose box starts at `leading`: the workspace rows' rule (`iconColumnGlyphX`), so its
     /// ink starts on the row inset where text-only titles and workspace icons start, and glyphs of every ink width
     /// share that left edge. Lawrence 2026-11-09 ("home/pin icons not left aligned with 'Fix…'"): centering each ink in
-    /// the column (#38061) put the house and the pins 2 to 4 pt right of the titles below them.
+    /// the column put the house and the pins 2 to 4 pt right of the titles below them.
     static func bandGlyphX(leading: CGFloat, ink: CGRect) -> CGFloat {
         iconColumnGlyphX(leading: leading, ink: ink)
     }
@@ -333,7 +333,7 @@ enum SidebarStyle {
     /// THIS INDENT"). Only a nested group's rows step in, one gutter per level below the first.
     static func groupOffset(depth: Int) -> CGFloat { SidebarIndent(step: groupGutter).offset(level: depth, width: .greatestFiniteMagnitude) }
     /// The members' line sits just left of their rows, in the list's leading inset for a
-    /// top-level group, so no hover or selection fill covers it (cx-q5jw) and the rows keep
+    /// top-level group, so no hover or selection fill covers it and the rows keep
     /// the ungrouped rows' left edge.
     static func groupLineX(membersMinX: CGFloat) -> CGFloat { max(0, membersMinX - groupRailReach) }
     /// A group header bar's left edge over members at `membersMinX`: the rail's x less the line layout's overhang,
@@ -373,7 +373,7 @@ enum SidebarStyle {
     /// How much further left than its rail a group header's bar reaches: `inside`, the corner inset, so the line sits
     /// under the bar's rounded corner (never past the list's edge, `SidebarListView.railReach(for:)`).
     static var groupHeaderOverhang: CGFloat { groupLineLayout == .inside ? groupLineCornerInset : 0 }
-    /// The quiet group headers' color dot, in the header's leading corner (cx-25az).
+    /// The quiet group headers' color dot, in the header's leading corner.
     static var groupDotSize: CGFloat { max(6, (Metrics.sidebarRowHeight * 0.28).rounded()) }
     /// A section or list header ("Pinned", "Projects", "Recents", a computer's name): the Codex sidebar's quiet
     /// heading (https://github.com/manaflow-ai/cmux/issues/39956), the rows' own size at the regular weight in the

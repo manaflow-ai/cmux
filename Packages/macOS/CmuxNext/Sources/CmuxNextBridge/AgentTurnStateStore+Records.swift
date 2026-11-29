@@ -47,7 +47,7 @@ extension AgentTurnStateStore {
     }
 
     /// The record of the names of the chat `ref` shows: this Mac's (or a mirrored acpmux's), else what its page
-    /// noted of a chat on another machine (``remote(_:)``, cmux#55668).
+    /// noted of a chat on another machine (``remote(_:)``).
     private func named(_ ref: AgentSessionRef) -> Session? {
         local(ref) ?? remote(ref)
     }

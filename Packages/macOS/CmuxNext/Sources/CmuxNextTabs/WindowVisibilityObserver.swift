@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextCompat
 
 /// Follows the strip's window occlusion: busy tab indicators spin only while the window is on
-/// screen and not fully covered (cx-qtgj2), as the sidebar list pauses its rows. Shaped like
+/// screen and not fully covered, as the sidebar list pauses its rows. Shaped like
 /// `WindowMainObserver`: the block captures only `self`.
 @MainActor
 final class WindowVisibilityObserver {

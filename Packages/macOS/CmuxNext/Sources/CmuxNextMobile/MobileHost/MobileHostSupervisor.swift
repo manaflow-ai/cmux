@@ -203,7 +203,7 @@ public actor MobileHostSupervisor {
         process?.send(line)
     }
 
-    /// The app Feed's open requests (#33818) of `user`'s feed: kept for each new hostd of that
+    /// The app Feed's open requests of `user`'s feed: kept for each new hostd of that
     /// account and sent to the running one now when it serves that account. hostd serves them to
     /// phones and pushes each one once. Another account's set replaces the kept one outright.
     public func setNeedsYou(_ requests: [MobileHostNeedsYouRequest], user: String) {

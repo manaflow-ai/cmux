@@ -34,7 +34,7 @@ public struct RemoteInstaller: Sendable {
     /// dev build compiles its cmux-tui tree itself, and the same tree was
     /// published under its tree key (`treeKey`, `key=` in cmux-tui.version)
     /// by an earlier commit T: on a 404 the plan is T's build, whose digest
-    /// must also match the tree's own `source.json` (cx-z0uk). Release and
+    /// must also match the tree's own `source.json`. Release and
     /// nightly builds always have their own manifest.
     public func plan(commit: String, treeKey: String? = nil, platform: RemotePlatform, remoteBinary: String) async throws -> RemoteInstallPlan {
         try await plan(commit: commit, treeKey: treeKey, artifact: platform.artifact, remoteBinary: remoteBinary)
@@ -131,7 +131,7 @@ public struct RemoteInstaller: Sendable {
     /// unreachable host still fails within about two minutes.
     static let transferIdle: Duration = .seconds(120)
 
-    /// Gives the machine's install lock back (cx-3r9mt); a failure leaves it to expire.
+    /// Gives the machine's install lock back; a failure leaves it to expire.
     public func releaseLock(_ plan: RemoteInstallPlan, on host: SSHHost, environment: [String: String]) async {
         _ = try? await ssh(host, script: RemoteInstallPlan.releaseLockScript(remoteBinary: plan.remoteBinary, token: plan.lockToken),
                            environment: environment, label: "install unlock", deadline: .seconds(30))

@@ -24,7 +24,7 @@ public struct URLSessionDeviceHubConnector: DeviceHubSocketConnector {
     /// The socket's own session. URLSession fails a WebSocket receive that sees no frame within
     /// `timeoutIntervalForRequest` ("The request timed out"), and between pings the only frame is the
     /// hub's pong, so this bound must outlast the ping interval with room for a slow pong. The REST
-    /// transport's 30 s did not once the ping went to 60 s (#54449): each socket timed out between pings.
+    /// transport's 30 s did not once the ping went to 60 s: each socket timed out between pings.
     public static let idleTimeout: Duration = DeviceHubSocket.defaultPingInterval * 2
 
     /// A session for one connector's sockets (built per connector, not a shared static).

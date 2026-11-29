@@ -1,7 +1,7 @@
 import Foundation
 
 /// The sidebar edits the user made that the store has not shown yet
-/// (cx-odqn). The rows the sidebar shows are one derivation: the live rows
+///. The rows the sidebar shows are one derivation: the live rows
 /// with these edits applied in order (`SidebarEdits`, the same reducer the
 /// drop preview uses). An edit leaves when its commands replied and the
 /// store holds their result (`settle`), or when they failed. A live

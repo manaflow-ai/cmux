@@ -6,7 +6,7 @@ import CmuxNextHomeEngine
 import CmuxNextLayout
 import CmuxNextPages
 
-/// The docked Home's two views over `HomeDockSwitchView` (cx-ebm.59.5, cx-frn2y): Messages, the native MessagesLab
+/// The docked Home's two views over `HomeDockSwitchView`: Messages, the native MessagesLab
 /// list and transcript (`TopHomePageView`, as classic Home; the sidebar's Home entry), and Channels, hq-ec's `home-channels`
 /// page (the sidebar's Channels entry). Messages -> Channels opens `#/conversation/<id>[/message/<id>]` in the page;
 /// Channels -> Messages asks the page for its selection (`home.currentSelection`).
@@ -38,7 +38,7 @@ final class HomeDockView: HomeDockSwitchView, PageWebViewContainer {
             return messages
         case .channels:
             guard let page = PageFactory(services: services).homeChannelsWebPage(dock: self) else { return nil }
-            // A web link the person clicks opens on the Home workspace's right side (cx-ebm.59.6).
+            // A web link the person clicks opens on the Home workspace's right side.
             page.onOpenExternal = { [weak services] in services?.home.dock.openLink($0, on: services?.daemon.connection) }
             channels = page
             return page

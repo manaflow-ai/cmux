@@ -168,7 +168,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         let fallbackCreate = emptyWorkspaceRepair.create
         emptyWorkspaceRepair.createFirst = { [weak services, weak daemon] key in
             guard let services, let daemon, let workspace = daemon.store.workspaces.first(where: { $0.key == key }) else { throw DaemonError.notConnected }
-            // Another machine's empty workspace gets a terminal: its chats start only when asked (cx-k21v).
+            // Another machine's empty workspace gets a terminal: its chats start only when asked.
             if services.agentTabs.opensFirstPage(on: daemon) {
                 return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services)
             }
@@ -229,7 +229,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         }
         // A first terminal or a close that starts or ends while the
         // workspace is empty decides whether it shows its title; a first
-        // terminal that failed adds why (cx-tzlqb).
+        // terminal that failed adds why.
         let repair = emptyWorkspaceRepair
         settlingObservation = Task { [weak self] in
             for await _ in ObservationStream({ workspace.key.map { "\($0.rawValue):\(repair.isSettling($0)):\(repair.failure($0) ?? "")" } ?? "" }) {
@@ -252,7 +252,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
             for await marks in ObservationStream({ [weak self] in self?.currentAttention() ?? [:] }) { guard let self else { return }; self.applyAttention(marks) }
         }
     }
-    /// A tab click's mouse-up: the rings catch up with its press's selection now, not on the observation's next turn, so going in blinks one out (cmux#46908).
+    /// A tab click's mouse-up: the rings catch up with its press's selection now, not on the observation's next turn, so going in blinks one out.
     func refreshAttention() { if attentionObservation?.isCancelled == false { applyAttention(currentAttention()) } }
     private func currentAttention() -> [LayoutPaneID: AttentionMark] { // a pane shows the tab this window's strip selects
         services.notifications.attentionMarks(for: workspace) { [weak self] pane in self?.panes[LayoutPaneID(pane.id)]?.stripModel.selectedID?.rawValue }
@@ -416,7 +416,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         if panes.count == 1, services.settingsWindow.isWaiting { Task { [settings = services.settingsWindow] in settings.windowDidShowContent() } }
         // So does the App Store (S22: never a window of its own).
         if panes.count == 1, services.apps.isStoreWaiting { Task { [apps = services.apps] in apps.windowDidShowContent() } }
-        // So does a link from another app that waited for a workspace made to hold it (#27897):
+        // So does a link from another app that waited for a workspace made to hold it:
         // the workspace shows before its first pane mounts. And a Dock menu row picked with no window open.
         if panes.count == 1, !services.externalOpen.pending.isEmpty { Task { [open = services.externalOpen] in open.flush() } }
         if panes.count == 1, services.dockMenu.isWaiting { Task { [dockMenu = services.dockMenu] in dockMenu.windowDidShowContent() } }

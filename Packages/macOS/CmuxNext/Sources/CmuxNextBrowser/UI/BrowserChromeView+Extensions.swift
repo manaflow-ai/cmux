@@ -35,7 +35,7 @@ extension BrowserChromeView {
     /// Opens the Extensions menu (or `id`'s menu) on the next run-loop turn, for callers that must return first
     /// (CLI, palette, debug socket): its tracking loop runs in a run-loop callout, so main-actor work keeps running.
     /// The tab has the extension toolbar but the Extensions button is not shown, so More offers the Extensions
-    /// menu (cx-d0d.81). The button now shows on every Chromium tab, so this holds only while it is unbound.
+    /// menu. The button now shows on every Chromium tab, so this holds only while it is unbound.
     public var offersExtensionsMenuInMore: Bool {
         extensionToolbar.host != nil && !extensionToolbar.isShowingExtensions
     }

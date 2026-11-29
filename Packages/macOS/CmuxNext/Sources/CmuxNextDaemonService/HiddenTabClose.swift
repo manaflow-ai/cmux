@@ -1,7 +1,7 @@
 public import CmuxNextDaemon
 
 /// Tabs a person's close took out of their strips in the key's turn while the daemon's read decides (SHORTCUT
-/// LATENCY SL-3; lead, #31875): a close intent hides them (``DaemonStore/intendClose(_:)``) and nothing is sent, so
+/// LATENCY SL-3; lead): a close intent hides them (``DaemonStore/intendClose(_:)``) and nothing is sent, so
 /// their terminals stay alive. The close lifts the hide in the turn its own close intent takes them out again (no
 /// flash); a running program rolls it back, and the tabs come back at their places.
 @MainActor

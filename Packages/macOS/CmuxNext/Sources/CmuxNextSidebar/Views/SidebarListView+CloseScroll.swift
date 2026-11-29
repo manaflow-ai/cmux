@@ -9,7 +9,7 @@ extension SidebarListViewComponents {
     /// selection (`selectionReveal`) when it changed, or its row when it moved
     /// or was pushed out of view, by anyone (sidebar-focused-visible: the
     /// focused row is always in view); the reveal animates with `Motion`
-    /// (instant under Reduce Motion, and to a new row, Cmd-N's, cx-evo3q) and
+    /// (instant under Reduce Motion, and to a new row, Cmd-N's) and
     /// is the only scroll this change makes.
     func applyKeepingViewport(_ layout: SidebarLayout, animated: Bool) {
         let active = selectionRevealKey
@@ -124,7 +124,7 @@ extension SidebarListViewComponents {
     /// tall): the row that stands for it, or its item inside a block row, with
     /// the context `SidebarLayout.revealExtent` adds (the header above it, the
     /// list's top when only top items draw before it: Home, the App Store, the
-    /// first workspace under them, as `SidebarItemOrder.revealsTop`, #22253).
+    /// first workspace under them, as `SidebarItemOrder.revealsTop`).
     /// A top item the band above the list draws reveals the list's top alone.
     /// Read from the drawn rows only: never the whole item order (a space
     /// switch with 500 workspaces). Nil when the list shows nothing for it.
@@ -132,7 +132,7 @@ extension SidebarListViewComponents {
         guard let id = selectionRevealKey else { return nil }
         // Room above it for the header that sticks over its group (`SidebarListView+StickyHeader`).
         if let extent = listedReveal(id, in: layout, height: height) { return revealClearOfStuckHeader(extent, in: layout) }
-        // A top item the band above the list draws: the list shows its top (#22253).
+        // A top item the band above the list draws: the list shows its top.
         if case .topItem? = model.selectedItem { return .init(id: id, start: 0, length: 0) }
         return nil
     }

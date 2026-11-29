@@ -1,5 +1,5 @@
 // TasksLayoutPreference, the path and the default are generated from schemas/settings/source/tasks.json
-// (SettingsSchema+Tasks*.generated.swift, cx-d5b5d).
+// (SettingsSchema+Tasks*.generated.swift).
 
 /// `tasks.layout` in cmux.json: "list", "board" or "inbox" (default).
 public struct TasksLayoutSetting {

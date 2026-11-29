@@ -3,7 +3,7 @@ import CmuxNextDesign
 import QuartzCore
 
 // Closing and reorder motion: what a tab shows while it leaves or while
-// another tab passes over it (cx-f6i7).
+// another tab passes over it.
 extension TabCell {
     /// The model dropped this tab: it shrinks out from here. Its selection
     /// and hover go at once (the selection moved to another tab in the same

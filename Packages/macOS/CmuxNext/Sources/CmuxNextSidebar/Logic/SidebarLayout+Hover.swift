@@ -9,7 +9,7 @@ public import CoreGraphics
 /// stays lit under a pointer on the next one (Leo 2026-10-20: "hover must
 /// follow the pointer instantly ... only one row hovered at a time"). Only the
 /// gap between rows keeps the row hovered now, so a sweep down or up the list
-/// never drops it between rows (#20315). The margin beside a row hovers nothing.
+/// never drops it between rows. The margin beside a row hovers nothing.
 /// Other rows (headers, empty sections, blocks) hover on their whole tile.
 extension SidebarLayout {
     /// Main actor: `frame` is the list view's own `frame(for:)`.

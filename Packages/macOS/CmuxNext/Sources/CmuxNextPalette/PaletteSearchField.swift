@@ -26,7 +26,7 @@ final class PaletteSearchField: EditorAlignedTextField {
 
 /// AppKit's text field cell answers an AX client from its own attribute list, which leaves out the
 /// label and identifier set on it: VoiceOver read an unnamed field once a query was typed
-/// (cx-9ce.44). This cell answers both, and the placeholder it draws itself.
+///. This cell answers both, and the placeholder it draws itself.
 final class PaletteSearchFieldCell: EditorAlignedTextFieldCell {
     nonisolated override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
         super.accessibilityAttributeNames() + [.description, .identifier, .placeholderValue]

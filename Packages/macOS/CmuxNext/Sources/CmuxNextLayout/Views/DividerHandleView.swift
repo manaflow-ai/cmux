@@ -104,7 +104,7 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
         needsLayout = true
     }
 
-    /// Layout calls since the handle was made (tests: a focus move lays out no handle, cx-3j8y.2).
+    /// Layout calls since the handle was made (tests: a focus move lays out no handle).
     private(set) var layoutCount = 0
 
     override func layout() {

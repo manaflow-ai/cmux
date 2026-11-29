@@ -3,7 +3,7 @@ public import CmuxNextDesignTokens
 
 /// One look for every native popover and menu (hover cards, group editors,
 /// the icon picker, page info, the palette's actions menu): the web's popup
-/// surface (webviews/src/ui/popupSurface.css, #18729) in AppKit. Rounded rects,
+/// surface (webviews/src/ui/popupSurface.css) in AppKit. Rounded rects,
 /// compact rows and one subtle shadow (`elevation`); each surface keeps its own
 /// material and theme colors. A popover is a top-level surface, so its corner is the
 /// one corner radius (`Metrics.surfaceCornerRadius`) and a row's corner is concentric

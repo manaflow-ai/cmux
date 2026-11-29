@@ -284,7 +284,7 @@ extension NSView {
 
     /// The page answered with its width: the drag is over. After the drag ended the page's width is
     /// the one drawn even where it differs from the drag's (a pushed panel the pane narrows below the
-    /// drag's 260px, cmuxterm-hq#6137), so the panel's frame is the room the page keeps for it.
+    /// drag's 260px), so the panel's frame is the room the page keeps for it.
     func update(_ next: AgentPaneSessionInfoModel?) {
         if let next, let dragWidth, dragSent || abs(next.width - dragWidth) < 1 {
             self.dragWidth = nil

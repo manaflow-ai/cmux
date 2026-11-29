@@ -28,7 +28,7 @@ public final class CloudAuth {
     /// absent. Existing token readers are joined before deletion.
     @ObservationIgnored private var captureCleanupActive = false
     @ObservationIgnored private var activeTokenReads = 0
-    /// The GitHub installs this sign-in finished this launch (``CloudGitHubCompletion/handle(_:auth:)``, #46018).
+    /// The GitHub installs this sign-in finished this launch (``CloudGitHubCompletion/handle(_:auth:)``).
     @ObservationIgnored public let gitHubChanges = CloudGitHubChanges()
     /// The bundled cmux that runs this sign-in's person calls on the daemon (``CloudOwnerAPIClient``'s `cloud.owner.*`):
     /// the Cloud service sets it once at start. Nil (a test, a build without cmux): those calls answer "cmux is not available".
@@ -270,7 +270,7 @@ public final class CloudAuth {
             ? CaptureFixtureBrowserAuthSessionFactory()
             : ASWebBrowserAuthSessionFactory(anchor: anchor)
         // Every open here follows the person's Sign In, so the browser comes to the front:
-        // opened behind cmux, the click looked dead (2026-10-31). The open never blocks (cx-050n).
+        // opened behind cmux, the click looked dead (2026-10-31). The open never blocks.
         let openExternalURL: @MainActor @Sendable (URL) -> Bool = { url in
             guard !useCaptureFixture else { return false }
             return NSWorkspace.shared.openInForeground(url)

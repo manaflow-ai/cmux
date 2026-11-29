@@ -43,7 +43,7 @@ public nonisolated struct AgentPageEvent: Equatable, Sendable {
     public static func preview(_ on: Bool) -> AgentPageEvent { AgentPageEvent(kind: "preview", value: .bool(on)) }
     /// Whether the live-tree experiment shows.
     public static func liveTree(_ on: Bool) -> AgentPageEvent { AgentPageEvent(kind: "liveTree", value: .bool(on)) }
-    /// Whether agents suggest tasks (``AgentPaneSuggestedTasks``, cx-lo9yf).
+    /// Whether agents suggest tasks (``AgentPaneSuggestedTasks``).
     public static func suggestedTasks(_ on: Bool) -> AgentPageEvent { AgentPageEvent(kind: "suggestedTasks", value: .bool(on)) }
 
     /// `{themeCSS, layout}`. A missing theme sends `""`, which clears the style a deleted `theme.css`

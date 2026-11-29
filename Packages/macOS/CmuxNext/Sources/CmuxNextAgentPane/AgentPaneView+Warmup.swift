@@ -3,7 +3,7 @@ import CmuxNextPages
 import WebKit
 
 /// Starts WebKit for the agent pages once the first window frame is committed
-/// (cx-z9kz0): its first-use setup and the shared pool's first web content
+///: its first-use setup and the shared pool's first web content
 /// process then run before an agent page opened after that frame loads. It
 /// used to run before NSApplication.run, where it held the main thread
 /// 80-350 ms ahead of the first frame. It does not start once an agent page
@@ -11,7 +11,7 @@ import WebKit
 /// goes once an agent page has loaded or the launch settled (`LaunchSettle`).
 ///
 /// It no longer has the pool prewarm a second, page-less web content process
-/// (`-[WKProcessPool _warmInitialProcess]`, cx-z9kz0, #19847). On some Macs
+/// (`-[WKProcessPool _warmInitialProcess]`). On some Macs
 /// the first load that takes that process holds the main thread for about
 /// 11 s: WebKit issues its font sandbox extensions to the prewarmed process
 /// while that process's network setup is stalled. A standalone WKWebView app
@@ -20,7 +20,7 @@ import WebKit
 /// every launch on the first (the New Tab spare took the process); a Release
 /// build froze. The
 /// prewarm saved about 65 ms before the first agent page went live on a
-/// cold launch (cx-z9kz0). To bring it back, call `_warmInitialProcess` on
+/// cold launch. To bring it back, call `_warmInitialProcess` on
 /// ``processPool`` after the warmup view's load, once WebKit's stall is
 /// understood.
 extension AgentPaneView {

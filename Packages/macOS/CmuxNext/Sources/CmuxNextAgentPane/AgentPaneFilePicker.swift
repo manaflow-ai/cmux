@@ -1,7 +1,7 @@
 public import AppKit
 public import CmuxNextDesign
 
-/// Add Files to Project's open panel (cx-ncc.67): a sheet on the pane's window for files, several
+/// Add Files to Project's open panel: a sheet on the pane's window for files, several
 /// at a time. None when the user cancels, the pane has no window, or the panel came back dead (no
 /// GUI session: no sheet is shown, so nothing waits on it). The model asks for it only
 /// after a real gesture. Both sheets take the app's panel made ahead (`MadeAheadOpenPanel`).

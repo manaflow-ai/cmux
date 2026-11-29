@@ -10,7 +10,7 @@ import Foundation
 /// as soon as the shim has copied them. With a `hold`, every password stays
 /// until the store replies (up to `CEFRuntime.passwordImportTimeout`), since
 /// only the reply says which conflict: those are kept for the person's
-/// Replace (cx-dwg.6) and the rest are zeroed then. A reply of -1 counts is
+/// Replace and the rest are zeroed then. A reply of -1 counts is
 /// the store's failure, never counts.
 struct AppPasswordDestination: PasswordDestination {
     let available: Bool

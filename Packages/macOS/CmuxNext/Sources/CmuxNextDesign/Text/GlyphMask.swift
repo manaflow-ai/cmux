@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextCompat
 
 /// The one glyph drawing of the text classes whose color blends (``ChromeLabel``,
-/// ``ChromeTextLayer``; cx-8w027.12).
+/// ``ChromeTextLayer``).
 ///
 /// The glyphs draw once into an image whose alpha is their coverage. A fill layer whose
 /// `backgroundColor` is the text color shows through that image, so a color change blends on the

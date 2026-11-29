@@ -13,7 +13,7 @@ extension TabStripView {
     /// Content moved under a possibly still pointer (layout, scroll,
     /// animation frame, the pane moved in its window): hover follows what
     /// is under the pointer now, and the coordinator re-hit-tests. Outside
-    /// the visible strip (its visible rect can pass its bounds) is an exit (cx-3wu5).
+    /// the visible strip (its visible rect can pass its bounds) is an exit.
     func geometryDidChange() {
         guard let window else { return }
         let point = convert(window.convertPoint(fromScreen: hoverCards.currentPointer()), from: nil)

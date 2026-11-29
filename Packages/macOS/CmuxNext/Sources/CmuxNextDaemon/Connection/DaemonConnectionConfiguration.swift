@@ -19,7 +19,7 @@ public struct DaemonConnectionConfiguration: Sendable {
     public var heartbeat: Duration = .seconds(15)
     public var heartbeatMisses = 2
     /// Heartbeat a local daemon too: an owner stopped (SIGSTOP) or wedged
-    /// keeps its socket open, so no EOF ends the connection (cx-jniyz.4).
+    /// keeps its socket open, so no EOF ends the connection.
     /// Only the app's main connection sets it (it drives the not-answering
     /// state and the Restart offer), so page relays and short reads add no idle wakeups.
     public var localHeartbeat = false

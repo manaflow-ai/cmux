@@ -2,7 +2,7 @@ import CmuxNextDesign
 import CmuxNextSettings
 import Foundation
 
-/// Browse more art (cx-t2x.8) for one Settings page: the latest museum results by key, so the page
+/// Browse more art for one Settings page: the latest museum results by key, so the page
 /// names a work by key and cmux fetches only that work's own images (``MuseumArtSearch``).
 @MainActor
 final class MuseumArtSession {

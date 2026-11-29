@@ -12,7 +12,7 @@ extension DeepLink {
     /// The link `url` opens in this app, in the `cmux` scheme or `linkScheme` (this build's): a
     /// workspace, pane, tab, chat session or outside agent session; a Chief subagent's chat on this
     /// machine when this app has a Chief (`chiefHost`), for any Chief home: a named Chief's links
-    /// name its own home id, not the app's (#28877), and opening checks the home
+    /// name its own home id, not the app's, and opening checks the home
     /// (`ChiefSidebar.openSubagentLink`). Nil for anything else (an unknown scheme or host, a
     /// malformed id, a legacy UUID link, another machine's subagent).
     /// - Parameters:

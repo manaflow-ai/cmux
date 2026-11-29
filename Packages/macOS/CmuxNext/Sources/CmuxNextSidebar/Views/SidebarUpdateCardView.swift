@@ -11,7 +11,7 @@ import QuartzCore
 /// Restart to Update button (one click installs and relaunches; disabled,
 /// Installing…, once taken). Hovering the card shows what it leaves out (Leo
 /// 2026-10-13): the full build, the highlights and "See all changes", in the
-/// themed popup beside it (the React surface, cx-urd.61.2). A small "Hide"
+/// themed popup beside it (the React surface). A small "Hide"
 /// button in the top right corner hides this version's card at once until a
 /// newer one (UPDATE-CARD-CLOSE, Lawrence 2026-10-14); the right-click menu
 /// adds Remind Me in 1 Day / 3 Days / 1 Week. Hidden without a staged update.
@@ -77,7 +77,7 @@ final class SidebarUpdateCardView: NSView {
     var hoverCards: @MainActor () -> HoverCardCoordinator? = { nil }
     /// The highlights page's place while the popover is closed.
     let parking = SidebarIslandParking()
-    /// Set by the hover owner (`PointerHover`, cx-3wu5).
+    /// Set by the hover owner (`PointerHover`).
     private(set) var isHovered = false
     private var pointerHover: PointerHover?
     /// The card's own move tracking: every move over the card asks the hover owner again, so the
@@ -156,7 +156,7 @@ final class SidebarUpdateCardView: NSView {
         presence.setShown(card != nil)
         guard let card else {
             // The card went away: its page goes too (a web page per window
-            // kept loaded with no staged update, cx-asynu).
+            // kept loaded with no staged update).
             hideNotes()
             highlights?.close()
             highlights = nil
@@ -195,7 +195,7 @@ final class SidebarUpdateCardView: NSView {
     // MARK: Geometry
 
     /// Every card's padding (``Metrics/cardPadding``, 10 pt at Default; Leo 2026-10-19 asked for a 10 pt inset, and the
-    /// card had drifted to 5): the detail right under the title, ``Metrics/cardRowGap`` between the rows (#49579).
+    /// card had drifted to 5): the detail right under the title, ``Metrics/cardRowGap`` between the rows.
     private static var padding: CGFloat { Metrics.cardPadding }
     /// The card's corner, concentric with its buttons: the button corner plus ``padding``, the gap from its edges to them.
     static var cardCornerRadius: CGFloat { Metrics.cardCornerRadius }

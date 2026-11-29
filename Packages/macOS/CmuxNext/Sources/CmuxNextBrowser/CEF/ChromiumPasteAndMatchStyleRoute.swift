@@ -6,7 +6,7 @@ public import AppKit
 /// (`RenderWidgetHostViewCocoa`) answers only `pasteAndMatchStyle:`, the
 /// selector Chrome's own Edit menu sends for Cmd-Shift-V. Without this route the
 /// menu item finds no target while a Chromium page has the keyboard, so it is
-/// disabled and the chord does nothing (#27619). The app resolves every
+/// disabled and the chord does nothing. The app resolves every
 /// nil-targeted paste action through its key router's paste target.
 @MainActor
 public struct ChromiumPasteAndMatchStyleRoute {

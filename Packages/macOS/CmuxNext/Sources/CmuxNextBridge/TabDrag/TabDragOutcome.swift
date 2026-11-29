@@ -90,7 +90,7 @@ public nonisolated struct TabDragContext: Hashable, Sendable {
 
     /// A split onto `pane` with every tab it holds: the tabs stay and the
     /// New Tab page opens on the far side (`TabMoves.splitBehind`), where
-    /// classic cmux fills bonsplit's placeholder (#22287). Never refused.
+    /// classic cmux fills bonsplit's placeholder. Never refused.
     public func splitsBehind(pane: String) -> Bool {
         pane == sourcePaneID && emptiesSourcePane
     }

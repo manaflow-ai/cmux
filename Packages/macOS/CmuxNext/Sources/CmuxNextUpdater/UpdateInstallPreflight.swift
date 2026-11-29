@@ -1,7 +1,7 @@
 public import Foundation
 
 /// The checks before Restart to Update hands the app to the installer
-/// (cx-ncc.45.7). Sparkle's installer replaces the bundle after the app quit,
+///. Sparkle's installer replaces the bundle after the app quit,
 /// so a failure there leaves no app on screen and no message: a read-only
 /// folder made the app vanish (update harness nx 1011-044617-6401b4). Each
 /// check here reads the file system only; a failure keeps the app running

@@ -62,7 +62,7 @@ public final class PersonalStore {
     /// Browser profile records (`browser-profiles-v1`), in order.
     public internal(set) var browserProfiles: [BrowserProfileSnapshot] = []
     /// Groups a client is deleting because they lost their last member
-    /// (cx-rcby). Client state, never from the daemon: the sidebar hides an
+    ///. Client state, never from the daemon: the sidebar hides an
     /// ending group that shows no member until the delete lands.
     public var endingGroups: Set<WorkspaceGroupID> = []
     /// The newest pending organization write per workspace or group field (client state): a newer write supersedes

@@ -4,7 +4,7 @@ import CmuxNextRemote
 import CmuxNextSidebar
 import CmuxNextTabs
 
-// Machine icons (`session-icon-v1`, cx-qno.11.4): the home daemon's session
+// Machine icons (`session-icon-v1`): the home daemon's session
 // registry keeps each machine's icon on its session record. The app only
 // reads the record and sends `set-session-icon`; the daemon validates and
 // stores it.

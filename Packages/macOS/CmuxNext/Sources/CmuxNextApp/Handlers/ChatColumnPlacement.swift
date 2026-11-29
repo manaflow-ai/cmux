@@ -49,7 +49,7 @@ extension ChatColumnPlacement {
     }
 
     /// Whether a person's New Tab page from `controller`'s pane opens there (the chat dock's top pane), and whether
-    /// `controller` is a pane Split Down made below the chat in the chat dock (#29848).
+    /// `controller` is a pane Split Down made below the chat in the chat dock.
     @MainActor static func keepsNewTabPage(in controller: PaneController) -> Bool { read(controller, services: controller.services)?.keepsNewTabPage ?? false }
     @MainActor static func isBelowChat(_ controller: PaneController) -> Bool { read(controller, services: controller.services)?.belowChat ?? false }
 
@@ -63,7 +63,7 @@ extension ChatColumnPlacement {
 
     /// Whether `tab` is an agent chat. The New Tab page is an agent tab too, but not a chat.
     /// Reads `tab` itself: finding it again by id walks every workspace's tabs, once per
-    /// tab of a pane whose tab bar is drawn (cx-6so.21).
+    /// tab of a pane whose tab bar is drawn.
     @MainActor static func isChat(_ tab: TabModel, services: AppServices) -> Bool {
         tab.agentSession != nil && !services.agentTabs.isNewTabPage(tab.id)
     }

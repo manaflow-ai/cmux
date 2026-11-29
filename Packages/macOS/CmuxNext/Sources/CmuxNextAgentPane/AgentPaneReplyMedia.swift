@@ -156,7 +156,7 @@ extension AgentPaneModel {
     /// any size, as a URL the pane plays. Web media is refused (the pane fetches nothing itself).
     func loadReplyMedia(_ src: String) async -> [String: Any] {
         if let url = URL(string: src), let scheme = url.scheme?.lowercased(), scheme != "file" { return await loadWebMedia(url) }
-        // A chat on another machine never reads this Mac's disk (cx-k21v): its agent names paths
+        // A chat on another machine never reads this Mac's disk: its agent names paths
         // there, and a path here with the same spelling is not its file. Its video (one its agent
         // named, or a composer chip's upload there) streams from that machine instead.
         if remoteChat { return await loadRemoteVideo(src) }

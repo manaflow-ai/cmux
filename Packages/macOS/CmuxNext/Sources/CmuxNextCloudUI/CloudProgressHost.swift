@@ -1,7 +1,7 @@
 public import AppKit
 public import CmuxNextPages
 
-/// The window content of one Cloud creation (cx-lu8f): the React progress page
+/// The window content of one Cloud creation: the React progress page
 /// (``CloudProgressPageProvider``) and the creation it shows. Swift keeps only this bridge (Leo,
 /// 2026-11-06: "btw we ought to have a lot of that ui in react and not swift"); the page draws the
 /// steps, the time so far, the detail and Retry, Copy Error and Dismiss. The window code finds the

@@ -35,7 +35,7 @@ extension SidebarListViewComponents {
     /// the slot between two rows opens its new-workspace gap only after the
     /// pointer has stayed in it this long; before that the row under the
     /// pointer takes the tab, so a hand crossing the slot on its way to the
-    /// row does not slide the row away from under it (cx-8g6ez).
+    /// row does not slide the row away from under it.
     func externalDragMoved(windowPoint: NSPoint, sourceMachine: MachineID?,
                            slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false) -> (SidebarTabDrop, NSRect)? {
         guard drag == nil, !model.isFiltering else { return nil }

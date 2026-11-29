@@ -7,7 +7,7 @@ import CmuxNextWakeups
 import Foundation
 import UniformTypeIdentifiers
 
-/// Import from Another Browser… (`browser.importFromFiles`, cx-d0d.65): cmux
+/// Import from Another Browser… (`browser.importFromFiles`): cmux
 /// reads no other browser's own data here. The person picks the browser,
 /// sees its export steps, and picks the exported files in the cmux picker;
 /// each file goes by its content to the password CSV import or the bookmarks

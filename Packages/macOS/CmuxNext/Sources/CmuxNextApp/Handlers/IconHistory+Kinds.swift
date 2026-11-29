@@ -2,7 +2,7 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextSidebar
 
-// The icon histories of the objects other than tabs (cx-k9go). Each finds
+// The icon histories of the objects other than tabs. Each finds
 // its object again by id when it applies a change, so an undo after the
 // object moved still reaches it and one after it closed does nothing.
 extension IconHistory {

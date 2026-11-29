@@ -3,7 +3,7 @@ import Foundation
 
 /// A restart of a conversation owner that may run only while the owner is idle
 /// (`OwnerIdleProbe`): a DEV app's one install-key restart of its keyless Chief
-/// owner (cx-ebm.59.5). `attempt` tries at once. While the owner is busy, `note`
+/// owner. `attempt` tries at once. While the owner is busy, `note`
 /// tries again on each owner event that can end the business: a client left or
 /// changed its kind (an open `cmux chief` chat ends, another app or a page
 /// disconnects) or a typing set changed (a Chief turn ends). It restarts at most once.

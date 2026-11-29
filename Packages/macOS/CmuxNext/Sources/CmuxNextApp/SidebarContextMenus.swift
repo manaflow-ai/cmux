@@ -16,13 +16,13 @@ enum SidebarContextMenus {
         let registry = services.registry
         switch target {
         case .workspaces(let ids):
-            // A connecting SSH machine's row (cx-gaq9) has its machine's menu: Reconnect, Disconnect, Forget.
+            // A connecting SSH machine's row has its machine's menu: Reconnect, Disconnect, Forget.
             if ids.count == 1, let machine = ids.first.map(\.rawValue).flatMap(ConnectingRowWindows.machine(of:)) {
                 return registry.makeContextMenu(for: .sshMachine, target: ActionTargetRef(kind: .machine, id: machine)).themeRows(in: scope)
             }
             // A placeholder row is no workspace yet: no menu, not one that does nothing.
             guard let first = ids.first, !ids.contains(where: { model.isPlaceholder($0) || CloudCreationRows.isRow($0, services) }) else { return nil }
-            // Dismiss Highlight shows only while the row's workspace draws an attention ring (cx-epgo).
+            // Dismiss Highlight shows only while the row's workspace draws an attention ring.
             let owner = (workspaceMachineID ?? model.workspace(first)?.machineID.rawValue).flatMap { services.machines.daemon(machine: $0) }
             let highlighted = owner?.store.workspaces.first { $0.id == first.rawValue }.map(services.notifications.hasHighlight) ?? false
             // Several selected rows get Chrome's menu for several tabs (ContextMenuEssentials.selectionMenus).
@@ -79,7 +79,7 @@ enum SidebarContextMenus {
             return registry.makeContextMenu(for: .sidebarBackground).themeRows(in: scope)
         case .newButton: return registry.makeContextMenu(for: .sidebarNew).themeRows(in: scope) // the + button's short list
         case .footer:
-            // Show for each piece hidden from the band (cx-wab7m); with none hidden, the sidebar's menu.
+            // Show for each piece hidden from the band; with none hidden, the sidebar's menu.
             let band = registry.makeContextMenu(for: .sidebarFooter, customize: false)
             if band.items.contains(where: { !$0.isSeparatorItem }) {
                 registry.appendCustomizeItem(to: band, for: .sidebarFooter)

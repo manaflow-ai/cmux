@@ -21,7 +21,7 @@ public nonisolated struct AgentPaneCloudStarted: Sendable, Equatable {
     }
 
     /// How soon after its start a Cloud chat that goes counts as one that never got going: its prompt goes
-    /// back into the Mac tab's composer (cmux#55066). A chat that went later says only that it ended.
+    /// back into the Mac tab's composer. A chat that went later says only that it ended.
     public static let freshEnd: TimeInterval = 10 * 60
 
     /// The seed of the Mac tab whose Cloud chat `started` (shown there in place) went at `now`: its new page

@@ -21,7 +21,7 @@ enum ChatDockRules {
         read(pane, services: services)?.chatDock ?? false
     }
 
-    /// Whether Split Down of `pane` grows its chat dock (`chat::Dock::splits_down`, #29848) on a daemon that takes it.
+    /// Whether Split Down of `pane` grows its chat dock (`chat::Dock::splits_down`) on a daemon that takes it.
     /// The rule reads topology only; a daemon without `dock-column-split-down-v1` never asks it.
     @MainActor static func splitsDownInDock(_ pane: PaneModel, services: AppServices) -> Bool {
         guard services.daemon(for: pane).supports(DaemonCapability.dockColumnSplitDown.rawValue) else { return false }

@@ -75,7 +75,7 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
             /// Whether a window on space `room` draws it in its group, whose own space is `groupRoom` (its top-level
             /// group's stored space, `Group.room`): one that stores the group's own space draws only there, so a group
             /// that also lists in another space (rule 1's fallback, an open workspace of it there) does not take it
-            /// along (#31378). One that stores no space, or another space than the group's (a link moved in from a
+            /// along. One that stores no space, or another space than the group's (a link moved in from a
             /// window the group lists in by that fallback), lists wherever its group lists: the group draws in its own
             /// space, so no member is ever left out of every window. `room` nil: no space filter.
             public func lists(inRoom room: String?, groupRoom: String?, spaces: Set<String>? = nil) -> Bool {

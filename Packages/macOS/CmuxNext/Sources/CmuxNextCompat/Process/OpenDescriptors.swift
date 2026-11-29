@@ -12,7 +12,7 @@ import os
 /// `/dev/fd` listed once, a few microseconds for a few hundred descriptors.
 ///
 /// NIGHTLY held about 2,000 open pipes, 452 of them full at 64 KB, when its main thread waited
-/// 391 s in a pipe write (2026-11-09, cmuxterm-hq#8747): the kernel's pipe memory was used up and
+/// 391 s in a pipe write (2026-11-09): the kernel's pipe memory was used up and
 /// nothing had watched the count. Hang and stall reports carry it now, and ``noteBudget(_:)`` logs
 /// a fault while the pipe count is over ``pipeBudget`` (never refusing anything).
 package struct OpenDescriptors: Sendable, Equatable {

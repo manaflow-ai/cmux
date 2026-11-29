@@ -5,7 +5,7 @@ public import AppKit
 /// theme: dialog fields and Home's sheet and settings fields. While its field edits, the border is
 /// the theme's focus ring (`Palette.focusRing`) at 1.5 pt (2 pt under Increase Contrast), on the
 /// box's rounded corners: the Tab cue of a form with several fields, never AppKit's square blue
-/// ring (cx-ncc.88). It shows under `appearance.borders` none too. A click anywhere in the box,
+/// ring. It shows under `appearance.borders` none too. A click anywhere in the box,
 /// padding included, gives the field the keyboard. Callers set its width; it sets its own height.
 /// Without chrome (`drawsChrome` false) it is the bare themed field, for a caller that draws its
 /// own container (a row, a capsule search, a filled reply box).

@@ -174,7 +174,7 @@ final class MachineRegistry {
 
     /// The daemon of agent tab `tab`, whose record names a host other than this Mac (its chat
     /// runs on another machine): the remote daemon whose tree lists it. Refused, never this Mac's
-    /// daemon in its place (hq-84, cx-cmok), when this Mac's tree lists it, or when the record
+    /// daemon in its place (hq-84), when this Mac's tree lists it, or when the record
     /// names a store (`registry:<id>`) other than the one listing it.
     func agentDaemon(forTab tab: TabModel) throws(MachineRoutingRefusal) -> DaemonService {
         let daemon = daemon(forTab: tab)

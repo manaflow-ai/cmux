@@ -27,7 +27,7 @@ nonisolated enum AgentPaneRefusalLog {
     static let maximumNames = 8
     static let maximumNameLength = 64
 
-    /// One refusal's line, in the format of the params rule's (cmux#44964).
+    /// One refusal's line, in the format of the params rule's.
     static func line(_ rule: Rule, method: String?, session: String?, cause: String) -> String {
         "agent pane \(rule.words) refused method=\(method.map(bounded) ?? "-") session=\(session.map(bounded) ?? "none") rule=\(rule.rawValue) cause=\(cause)"
     }

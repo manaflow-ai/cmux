@@ -46,7 +46,7 @@ public final class CmuxToastView: NSView {
     public var onClose: (() -> Void)?
     public var onNeverShow: (() -> Void)?
     /// The pointer came onto or left the toast, or the toast moved or went
-    /// under a still pointer (`PointerHover`, cx-3wu5).
+    /// under a still pointer (`PointerHover`).
     public var onHover: ((Bool) -> Void)?
     /// The prompt's second action (Later, Show Crash Log), a quiet text button before the primary one.
     public private(set) var secondaryButton: CmuxToastButton?
@@ -163,7 +163,7 @@ public final class CmuxToastView: NSView {
 
     /// The concentric geometry of a toast in `look` built with `tuning`.
     static func geometry(look: CmuxToastLook, tuning: CmuxToastTuning) -> ConcentricContainer {
-        // The tuned points are Default's: they follow the density's spacing grid as every card's spacing does (#49579), and
+        // The tuned points are Default's: they follow the density's spacing grid as every card's spacing does, and
         // the interface scale; a compact toast takes two thirds of the padding.
         let points = look.compact ? (tuning.padding * 2 / 3).rounded() : tuning.padding
         let padding = Metrics.scale(Metrics.tokens.space(points))

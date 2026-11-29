@@ -330,7 +330,7 @@ public struct JoinConsentServices {
     }
 
     /// The default confirm: this Mac can't ask, so nothing is granted. A named function, not a closure
-    /// literal default (an async closure default is a crash class, cx-bsue).
+    /// literal default (an async closure default is a crash class).
     @MainActor
     public static func cannotConfirm(_ surface: JoinConsentSurface) async -> JoinConsentConfirm {
         .unavailable

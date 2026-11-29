@@ -18,7 +18,7 @@ public nonisolated struct FeedMirrorPreferences: Hashable, Sendable, Codable {
     public var terminal: FeedTerminalMirror = Self.terminalDefault
     /// `feed.agentPermissionPrompts`: each pending agent permission request
     /// (its tool and command summary) goes to the person's own feed, so the
-    /// iPhone can answer it (cx-aocz). Off by default: it sends prompt text
+    /// iPhone can answer it. Off by default: it sends prompt text
     /// to the Cloud feed and pushes once per prompt.
     public var agentPermissionPrompts = Self.agentPermissionPromptsDefault
     public init() {}

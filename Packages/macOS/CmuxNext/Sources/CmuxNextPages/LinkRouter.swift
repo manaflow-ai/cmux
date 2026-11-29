@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxNextSettings
 import CmuxNextCompat
 
-/// The one place a link the person clicks in cmux goes (cx-ir3z4): terminals, agent chats, the
+/// The one place a link the person clicks in cmux goes: terminals, agent chats, the
 /// Home transcript, cmux pages, the Help menu and update notes all open through ``shared``. The
 /// rule is ``LinkRouting`` (`browser.openLinksInCmuxBrowser`, `.hostsToOpenInEmbeddedBrowser`,
 /// `.urlsToAlwaysOpenExternally`): an http(s) link opens in a cmux browser tab unless the rule
@@ -152,7 +152,7 @@ public final class LinkRouter {
     /// Returns where it went (an app link counts as cmux), or nil when it opened nothing because
     /// `terminal` was named but no tab shows it (`source` nil) and the link would open in a cmux
     /// tab: that tab never lands beside whichever pane has focus, which may be another window or
-    /// browser profile (#29224). With no `terminal` the focused pane is meant.
+    /// browser profile. With no `terminal` the focused pane is meant.
     public func openTerminalLink(_ url: URL, terminal: String?, source: String?, explicit: Bool,
                                  background: Bool) -> LinkRouting.Target? {
         if terminal != nil, source == nil, routing().browserEnabled, explicit || target(for: url) == .cmuxBrowser { return nil }

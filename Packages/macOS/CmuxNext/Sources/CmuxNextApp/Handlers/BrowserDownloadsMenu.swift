@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import CmuxNextCompat
 
 /// A download row's menu in the toolbar's Downloads popup
-/// (`BrowserDownloadsPopup`, Edge's downloads flyout, cx-6qwm.1): open the
+/// (`BrowserDownloadsPopup`, Edge's downloads flyout): open the
 /// file, show it in Finder, pause, resume or cancel it, retry it, or copy
 /// its link. cmux opens a file only on a click there, never by itself. Every
 /// row has an icon; the row view themes the menu (`themedMenu()`).

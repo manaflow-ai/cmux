@@ -1,6 +1,6 @@
 public import AppKit
 
-/// The update surfaces the What's New design draws in React (cx-urd.61.2): the staged
+/// The update surfaces the What's New design draws in React: the staged
 /// update's highlights in the card's hover popover, the "cmux Updated!" card after an update,
 /// and that card's changes in the same kind of popover beside the sidebar
 /// (``UpdatedCardPreviewMode/beside``).
@@ -247,7 +247,7 @@ extension SidebarViewComponents {
     }
 
     /// Proofs (`debug.update_surfaces {action: "state"}`): which update
-    /// pages this sidebar holds now (each is a web page, cx-asynu).
+    /// pages this sidebar holds now (each is a web page).
     public func debugUpdateSurfaceState() -> [String: String] {
         ["card": String(updateCardView.card != nil),
          "highlights": String(updateCardView.highlights != nil),

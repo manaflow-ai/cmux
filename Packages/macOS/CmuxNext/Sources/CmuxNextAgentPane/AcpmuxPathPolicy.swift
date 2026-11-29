@@ -37,7 +37,7 @@ nonisolated enum AcpmuxPathPolicy {
         /// The canonical path that is outside every root (the host may offer to add it).
         public var outsidePath: String? = nil
         /// Whether ``outsidePath`` is the user's home folder or above it: never a root by a plain
-        /// click (cx-nn3e); the pane asks about it first (`workspace.useFolder`).
+        /// click; the pane asks about it first (`workspace.useFolder`).
         public var outsideIsHomeOrAbove = false
         /// Why, as a code the page words (``AgentPaneGitHubFolder/cloudOnlyReason``); nil for most refusals.
         public var reason: String?
@@ -130,7 +130,7 @@ nonisolated enum AcpmuxPathPolicy {
         let homeOrAbove = { (path: String) in path == "/" || userHome.map { contains(root: path, path: $0) } == true }
         // The home folder is a root only when the user granted it (`workspace.useFolder`), and
         // nothing above it ever is: not from the host's roots, not from the New Tab page's open
-        // folders (a terminal at `~` lists `~` there), not from a grant (cx-nn3e).
+        // folders (a terminal at `~` lists `~` there), not from a grant.
         var context = Context(roots: scope.roots.compactMap(canonical).filter { !homeOrAbove($0) }
                                   + scope.granted.compactMap(canonical).filter { $0 == userHome || !homeOrAbove($0) },
                               gestureRoots: scope.gestureRoots.compactMap(canonical).filter { !homeOrAbove($0) },
@@ -157,7 +157,7 @@ nonisolated enum AcpmuxPathPolicy {
                 // A read of a folder's trust answer reaches nothing in it, so it is not held to the
                 // pane's roots: a chat opened from the CLI (`cmux agents chat new --cwd`) lands in a
                 // workspace whose roots need not hold its folder, and a refused read left the pane
-                // with a stale question it could not clear (cmux#66062). Shape only, as named.
+                // with a stale question it could not clear. Shape only, as named.
                 guard isPeerFolder(cwd) else { return .failure(Refusal(error: .pathInvalid, requestID: id, method: method)) }
                 fields.removeValue(forKey: "cwd")
                 peerCwd = cwd
@@ -250,7 +250,7 @@ nonisolated enum AcpmuxPathPolicy {
             } else if onPeer, fields["cwd"] != nil {
                 // A start on another machine (an ssh peer): its folder is that machine's, which
                 // this Mac's disk and roots say nothing about. Only its shape is checked here, it
-                // goes as the page named it, and that machine's acpmux checks it (cx-k21v).
+                // goes as the page named it, and that machine's acpmux checks it.
                 guard let cwd = fields.removeValue(forKey: "cwd") as? String, isPeerFolder(cwd) else {
                     return .failure(Refusal(error: .pathInvalid, requestID: id, method: method))
                 }

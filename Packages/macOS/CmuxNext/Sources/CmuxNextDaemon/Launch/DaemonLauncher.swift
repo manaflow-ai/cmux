@@ -408,7 +408,7 @@ public struct DaemonLauncher: Sendable {
         async let reapGrace = supportsReapGrace()
         // The bundled binary reports restore progress (`--restore-progress`): the app
         // then waits while the owner restores, with no fixed cap, and gives up
-        // only when the progress lines stop for `ensureTimeout` (cx-n3bs). The
+        // only when the progress lines stop for `ensureTimeout`. The
         // daemon itself ends the wait once the owner stops working. A fixed cap
         // killed every owner of a 59 GB registry partway through its restore
         // (2026-11-08). An external binary may lack the option; the cap bounds it.

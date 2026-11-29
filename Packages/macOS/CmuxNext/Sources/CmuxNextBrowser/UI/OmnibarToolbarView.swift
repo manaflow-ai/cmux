@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextDesign
 
 /// The browser toolbar's omnibar row for a surface that is not a browser page: the New Tab page
-/// shows it on top (cx-e2aa), so Cmd-L there types an address in the same omnibar a browser tab
+/// shows it on top, so Cmd-L there types an address in the same omnibar a browser tab
 /// has (one implementation: `AddressBarView`, its suggestions and its state machine). The bar sits
 /// at the toolbar's height, top padding and side insets; its suggestion card opens flush under it,
 /// clipped to `cardClip`. The cursor follows the browser toolbar's rules (`ArrowCursorView`,

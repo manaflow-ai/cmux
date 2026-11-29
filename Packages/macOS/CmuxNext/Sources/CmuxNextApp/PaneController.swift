@@ -495,7 +495,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if shownBefore != key { stoppedDrawing(shownBefore) }
         DebugTabSwitch.mark(self, "view")
         // Terminals come in on their first frame (`LaunchSettle`), or at once with their frame from the last quit or kill (`TerminalLaunchFrames`, which takes over one
-        // shown ahead and keeps it on disk); other content is ready once shown, and so is a pane with nothing selected: nothing is coming to it (#36274).
+        // shown ahead and keeps it on disk); other content is ready once shown, and so is a pane with nothing selected: nothing is coming to it.
         if case .terminal(let terminal) = content, let key { launchFrames.show(key, on: terminal.session, in: view.contentHost); launchFrames.keep(key, session: terminal.session, work: services.work) } else { launchFrames.withdrawAhead(in: view.contentHost) }
         if key == nil { services.launchReveal.markReady(.pane) } else if let content, !content.isTerminal {
             services.launchReveal.markReady(.pane)

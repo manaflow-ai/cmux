@@ -29,7 +29,7 @@ extension ProfileBarView {
         let rects = slotRects()
         let centers = rects.dropLast().map(\.midX)
         // The dot follows the pointer between the first and last drawn dots: never off the bar, under the "+" or
-        // into the leading inset (#32981).
+        // into the leading inset.
         let drawn = drawnDotIndices(in: rects)
         guard let first = drawn.first.map({ centers[$0] }), let last = drawn.last.map({ centers[$0] }) else { return }
         let x = min(max(point.x - drag.grab, first), last)
@@ -96,7 +96,7 @@ extension ProfileBarView {
         let container = CALayer()
         container.frame = bounds
         // The dots stay inside the strip's drawn range: a dot sliding past the "+" or the bar's edges is cut there,
-        // never painted over the "+", the search button or the avatar (#32981). The dragged dot's lift stays whole.
+        // never painted over the "+", the search button or the avatar. The dragged dot's lift stays whole.
         let range = visibleDotRange(plus: rects[model.profiles.count]), mask = CALayer()
         mask.backgroundColor = CGColor(gray: 0, alpha: 1) // colour-allow: a mask layer, never drawn: only its alpha clips
         mask.frame = CGRect(x: range.lowerBound, y: bounds.minY - bounds.height, width: range.upperBound - range.lowerBound, height: bounds.height * 3)

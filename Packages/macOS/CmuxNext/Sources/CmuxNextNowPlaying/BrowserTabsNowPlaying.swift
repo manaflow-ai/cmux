@@ -4,7 +4,7 @@ public import CmuxNextSidebar
 public import Observation
 import CmuxNextWakeups
 
-/// The sidebar Now Playing card's source (cx-ouoxo): the browser tab that
+/// The sidebar Now Playing card's source: the browser tab that
 /// plays, in either engine, picked the way macOS Now Playing picks it
 /// (`NowPlayingSession.pick`), with its artwork loaded through the tab
 /// (its cookies, its proxy). Controls run the media hub's commands on it.

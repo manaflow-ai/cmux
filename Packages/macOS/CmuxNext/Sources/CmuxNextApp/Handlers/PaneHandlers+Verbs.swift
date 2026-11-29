@@ -77,7 +77,7 @@ extension PaneHandlers {
         })
         // Every other pane of the right-clicked pane's screen closes with its
         // tabs, as a user's tab close does: no question, the closed history
-        // keeps them and an undo toast offers them back (cx-k9go).
+        // keeps them and an undo toast offers them back.
         registry.bind("pane.closeOthers", invoke: { invocation in
             guard let pane = ctx.daemonPane(invocation) else { return }
             let screens = ctx.services.machines.daemons.lazy.flatMap(\.store.workspaces).flatMap(\.screens)
@@ -92,7 +92,7 @@ extension PaneHandlers {
             let shown = others.compactMap { ctx.services.paneController(for: $0) }
             let unshown = others.filter { ctx.services.paneController(for: $0) == nil }
             ctx.services.keyRouter.creationInputCoordinator.drop(closing: unshown)
-            // One gesture: one question, one toast decision and one closed group over every closing tab (cx-lb4al).
+            // One gesture: one question, one toast decision and one closed group over every closing tab.
             CloseUndoToasts.close(shown.map { (pane: $0, ids: $0.stripModel.orderedTabs.map(\.id)) })
             for other in unshown { ctx.services.daemon(for: other).closePane(other.handle) { _ in } } // its own daemon, never the active one
         })

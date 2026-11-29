@@ -63,7 +63,7 @@ extension DividerDrag {
         }
     }
 
-    /// The strip overflows its viewport and the camera rests at its end (#55403): a column edge's width change alone
+    /// The strip overflows its viewport and the camera rests at its end: a column edge's width change alone
     /// cannot move that edge on screen.
     nonisolated static func cameraHoldsStripEnd(maxOffset: CGFloat, camera: CGFloat) -> Bool {
         maxOffset > 0.5 && camera >= maxOffset - 0.5

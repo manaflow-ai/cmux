@@ -3,7 +3,7 @@ import Foundation
 /// One workspace's panes and layouts, as a layout builder reads them after each command it sends: the
 /// workspace handle, and per screen its pane handles with their tabs' surfaces and the layout of each column
 /// (one entry for a split screen). Made from the app's store model (O(that workspace)) or from a workspace of the
-/// daemon's whole tree, whose read grows with the session (#32408).
+/// daemon's whole tree, whose read grows with the session.
 public struct WorkspaceShape: Sendable, Hashable {
     public var handle: WorkspaceHandle
     public var screens: [Screen]

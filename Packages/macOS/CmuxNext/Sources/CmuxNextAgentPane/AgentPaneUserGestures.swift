@@ -64,7 +64,7 @@ import CmuxNextCompat
         return consume()
     }
 
-    /// How old the person's click may be when a permission answer uses it (cx-ocdz).
+    /// How old the person's click may be when a permission answer uses it.
     public static let answerWindow: TimeInterval = 1.5
     private var lastClick: TimeInterval?
     /// A distinct native witness for one nonrepeating Chromium Return. New page input revokes

@@ -354,7 +354,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     /// Keys typed during a picked menu item's blink, run after its action (File > New Tab, then typing at once). Made with
     /// the router, never lazily at the first key: a key typed in a menu's blink comes after the menu began tracking.
     let menuPickKeys = MenuPickKeyHold(tracking: MenuTracking()) { NSApp.sendEvent($0) }
-    /// A pending split or terminal tab owns its window's keys until the new terminal has the keyboard (cx-wb5.76).
+    /// A pending split or terminal tab owns its window's keys until the new terminal has the keyboard.
     lazy var creationInputCoordinator = CreationInputCoordinator(router: self, replay: heldKeyReplay)
     /// Browser focus mode's double-Escape exit (``routesFocusModeEscape(_:in:)``).
     var focusModeEscape = BrowserFocusModeEscapeExit()

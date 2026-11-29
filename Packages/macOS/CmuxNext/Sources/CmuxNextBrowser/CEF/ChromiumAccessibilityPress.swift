@@ -2,7 +2,7 @@ import AppKit
 import ObjectiveC
 import os
 
-/// Counts a VoiceOver press on a Chromium page as the person's gesture (#37809).
+/// Counts a VoiceOver press on a Chromium page as the person's gesture.
 ///
 /// A cmux page runs a person-only op only after a key or mouse event the app saw
 /// (``CEFLinkClickTracker/onGesture``). A VoiceOver press (AXPress) sends no event:

@@ -25,7 +25,7 @@ struct CmuxToastPlaygroundSamples {
     ]
 
     /// What every light and dark sheet shows, in order: every kind, then the sidebar refusal's three copies
-    /// (#43233). The sheets and their test read this one list.
+    ///. The sheets and their test read this one list.
     static let sheet: [CmuxToast] = kinds + sidebarRefusals
 
     /// What Fire it shows, as real toasts in the window: a hint, an Undo and a prompt (the stack's three).

@@ -47,7 +47,7 @@ nonisolated extension SidebarLayoutOptions {
     }
 
     /// Clears every fold a drag or an external drop unfolds: Done, Archived and Settled. Archived rows stay
-    /// out of the sidebar (``archiveSection``): a drag never draws them back (cmux#51635).
+    /// out of the sidebar (``archiveSection``): a drag never draws them back.
     mutating func unfoldsAll() {
         (foldsDone, foldsArchived) = (false, false)
         settled = []

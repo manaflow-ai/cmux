@@ -28,12 +28,12 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
     /// `collapsed` restores a group folded (undo of Ungroup). `index`, a
     /// section node index counted without the joining workspaces, places it
     /// instead (`Int.max`: last); New Workspace in New Group forms it at its
-    /// final slot that way, never at the new row's slot first (cx-f6i7).
+    /// final slot that way, never at the new row's slot first.
     case createGroup(GroupID, name: String, color: GroupTint, workspaces: [WorkspaceID], anchor: WorkspaceID? = nil, collapsed: Bool = false,
                      index: Int? = nil)
     case renameGroup(GroupID, String)
     /// The group's name editor closed (commit or cancel). The App removes a
-    /// group made with no member that is still empty (cx-rcby). No local change.
+    /// group made with no member that is still empty. No local change.
     case groupEditorEnded(GroupID)
     case setGroupColor(GroupID, GroupTint)
     /// Dissolve a group, leaving its workspaces in place.
@@ -88,7 +88,7 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
     /// A link in the update card's popover (a pull request, the release notes).
     case openUpdateLink(URL)
     /// The update card's "See all changes": the What's New page for the
-    /// staged update (cx-7rone).
+    /// staged update.
     case openUpdateChanges
     /// A notice card button (`SidebarModel.noticeCard`): the card's id and
     /// the action's id (a tip's Try It, an update's Update).
@@ -99,7 +99,7 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
     case openWhatsNew
     /// The "cmux Updated!" card's x: this version is seen.
     case dismissUpdated
-    /// A Now Playing card control (cx-ouoxo), for the App's Now Playing source.
+    /// A Now Playing card control, for the App's Now Playing source.
     case nowPlaying(SidebarNowPlayingCommand)
     /// The Now Playing card's x (u2437): the App runs `nowPlaying.hideCard`, which hides the card
     /// until other media starts.

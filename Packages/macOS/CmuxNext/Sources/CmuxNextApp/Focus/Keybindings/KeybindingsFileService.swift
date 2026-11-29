@@ -4,7 +4,7 @@ import CmuxNextDaemon
 import Foundation
 import OSLog
 
-/// The user's keybindings.json in the binding table (cx-9ce.17): the home
+/// The user's keybindings.json in the binding table: the home
 /// daemon owns the file (`keybindings-v1`, cmux-config); this reads it when
 /// the daemon serves it and after every `keybindings-changed`, and loads its
 /// entries and removals as the table's user layer (`KeyBindingLoader`, which

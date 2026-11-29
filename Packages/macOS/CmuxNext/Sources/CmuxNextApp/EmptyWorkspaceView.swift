@@ -5,7 +5,7 @@ import CmuxNextDesign
 ///
 /// A workspace may be created by another client without its first terminal,
 /// or may be waiting for the user after a prior terminal was closed. When its
-/// first terminal failed to start, it says why under the title (cx-tzlqb).
+/// first terminal failed to start, it says why under the title.
 /// With no pane there is no tab strip, so its top row is titlebar space: a
 /// press there moves the window (Leo, 2026-11-03: "i also can't drag from
 /// this top area at all").

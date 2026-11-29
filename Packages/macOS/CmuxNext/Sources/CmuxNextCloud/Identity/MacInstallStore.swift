@@ -1,7 +1,7 @@
 public import CmuxNextCompat
 public import Foundation
 
-/// Where the Mac app keeps its install keys and records (cx-wb5.64), one
+/// Where the Mac app keeps its install keys and records, one
 /// key per Stack user (two users on one Mac never share or rotate each
 /// other's key).
 /// - ``files(directory:)``: a debug build without a Team ID: software P-256

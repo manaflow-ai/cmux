@@ -67,7 +67,7 @@ final class FeedInstallPrincipal {
 
     /// This Mac's context (environment, user, install from its token) and the
     /// owner's presence keys (`user.presence_key.list`, owner Mac installs
-    /// only), for the agent permission bridge's allow check (cx-aocz).
+    /// only), for the agent permission bridge's allow check.
     func presenceKeys() async throws
         -> (context: FeedApproveProofCheck.Context, keys: [String: FeedApproveProofCheck.Key]) {
         let token = try await identity.installToken()

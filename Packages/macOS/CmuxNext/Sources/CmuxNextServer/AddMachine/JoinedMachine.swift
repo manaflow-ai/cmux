@@ -161,7 +161,7 @@ public nonisolated enum JoinedDialAnswer: Equatable, Sendable {
 
     /// As ``init(refusal:)``, for a machine that reported `platform` at join. Only a Mac has the consent
     /// card that answers `consent_required`; a Linux box whose acpmux still asks predates its join counting
-    /// as the consent (#51683), so it reads as `service.outdated`: the row's "Update cmux on …".
+    /// as the consent, so it reads as `service.outdated`: the row's "Update cmux on …".
     public init(refusal reason: String?, platform: String?) {
         let mac = ["macos", "darwin"].contains(platform?.lowercased() ?? "")
         if reason == "consent_required", !mac {

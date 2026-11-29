@@ -2,7 +2,7 @@ public import CmuxNextDaemon
 public import CmuxNextSidebar
 
 /// The hover card's miniature of a workspace's splits (``SidebarPaneShape``), read from its shown screen's tree:
-/// each pane's share, its front tab (whose picture the tile shows, #51768) and its focus.
+/// each pane's share, its front tab (whose picture the tile shows) and its focus.
 extension SidebarMapping {
     /// The shown screen's split layout; nil when it shows one pane (or is zoomed to one), so a one-pane card draws
     /// no miniature. Ratios are rounded to hundredths: a divider drag does not re-map the row each point.

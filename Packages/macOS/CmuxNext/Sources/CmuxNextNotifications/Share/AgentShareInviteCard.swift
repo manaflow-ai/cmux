@@ -10,7 +10,7 @@ import Observation
 ///
 /// The dialog's card, one fixed size while it shows: the list scrolls in a fixed band and the status
 /// line keeps two lines of room, so nothing moves when a row comes or goes. It follows the model
-/// through Observation; rows get values and a closure, never the model (cmux#2586). The App's
+/// through Observation; rows get values and a closure, never the model. The App's
 /// `AgentShareInviteSheetPresenter` puts it over the window and gives it the close icon.
 package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
     static let width: CGFloat = 440

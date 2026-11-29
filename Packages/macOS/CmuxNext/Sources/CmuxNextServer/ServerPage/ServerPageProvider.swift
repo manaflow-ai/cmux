@@ -39,7 +39,7 @@ public final class ServerPageProvider: PageProvider {
         self.qr = ServerPageProvider.lastOnly(qr)
     }
 
-    // Not an isolated deinit (cx-t7hu): the handle is Sendable and cancels from any thread.
+    // Not an isolated deinit: the handle is Sendable and cancels from any thread.
     nonisolated deinit {
         watch?.cancel()
     }

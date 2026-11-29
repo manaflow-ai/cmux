@@ -25,7 +25,7 @@ extension AppServices {
         }
         hibernation.workspaceTabs = { [weak self] workspace, window in self?.windows.controller(for: window)?.shownTabsIfSelected(workspace) ?? [] }
         hibernation.agentPages = AgentPageHibernation(services: self)
-        // On by default (#61534); CMUX_NEXT_CHAT_RENDERER_RECYCLE=0 turns it off so the bench can compare.
+        // On by default; CMUX_NEXT_CHAT_RENDERER_RECYCLE=0 turns it off so the bench can compare.
         if CEFChatRendererRecycle.isEnabledHere {
             hibernation.agentPages?.startRendererRecycle(services: self)
         }
@@ -50,8 +50,8 @@ extension AppServices {
     /// Whether tab `key` holds memory in this app: a terminal surface, a live page, a chat page.
     func holdsTabMemory(_ key: String) -> Bool { cache.holdsMemory(key) || madeAgentTabs?.existingView(key) != nil }
 
-    /// A window opened or closed (`WindowManager.controllers`): none left means background mode (cx-ghagp), and a
-    /// close can hide a space, so workspace hibernation re-plans (#30854).
+    /// A window opened or closed (`WindowManager.controllers`): none left means background mode, and a
+    /// close can hide a space, so workspace hibernation re-plans.
     func windowsDidChange() {
         background.windowsDidChange(); workspaceHibernation.windowsDidChange()
         chiefSidePanel.windowsDidChange(dockFrames) // a new window gets Chief in Side Panel

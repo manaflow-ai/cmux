@@ -36,7 +36,7 @@ extension KeyRouter {
     nonisolated static func keyContext(for focus: FocusState, appContext: ActionContext, facts: Facts) -> KeyContext {
         var bits = appContext.subtracting(ActionContext.focusBits)
         let implied = focus.context
-        // A text input outside the named terminal has the keyboard (#52840): the key is that input's.
+        // A text input outside the named terminal has the keyboard: the key is that input's.
         if implied.terminal, !facts.typingOutsideFocusedTerminal { bits.insert(.terminalFocused) }
         if implied.browser { bits.insert(.browserFocused) }
         if implied.agent { bits.insert(.agentPaneFocused) }

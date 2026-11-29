@@ -1,6 +1,6 @@
 import Foundation
 
-// A Chief dragged in draws, counts as placed and comes off before the daemon answers (#23933). The mirror owns the
+// A Chief dragged in draws, counts as placed and comes off before the daemon answers. The mirror owns the
 // pending change, its order and its rollback, so where the Chief draws is the mirror's row: the Chief's item has one id
 // (`chiefItemID`), and the daemon refuses a second item with that id. What the row shows comes from the add itself
 // (`SidebarPendingChief`, kept by intent key until its echo, refusal or a load settles it): its fields and the section

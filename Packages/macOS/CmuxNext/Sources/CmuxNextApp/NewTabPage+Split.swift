@@ -11,20 +11,20 @@ private final class SplitPageKey {
     var value: String?
 }
 
-/// Split Right/Down from a browser tab, the New Tab page or an agent chat (cx-jfo7): the new pane
+/// Split Right/Down from a browser tab, the New Tab page or an agent chat: the new pane
 /// opens on the New Tab page instead of a terminal, with an Open Tabs list of the workspace's
 /// tabs to move there. One daemon commit makes the page in the new pane (`conversation-tab-split-v1`:
 /// one gesture, one transaction, one tree delta); an older daemon opens it hidden in the source pane
 /// and then moves it to a new split on `edge`, the way a new chat reaches its dock (NewChatPlacement.dock).
 extension NewTabPage {
     /// Whether a person's split of `pane` opens the New Tab page: a browser tab, the page, a chat or Home (the Chief pane, NEXT is
-    /// GUI-first, cmux#36300). Terminal splits keep the terminal; with `tabs.newTabTemplate` Terminal every split does.
+    /// GUI-first). Terminal splits keep the terminal; with `tabs.newTabTemplate` Terminal every split does.
     static func splitsToPage(_ pane: PaneController?, direction: PaneDirection, byPerson: Bool) -> Bool {
         guard byPerson, direction == .right || direction == .down, let pane, let key = pane.currentTabKey, pane.services.settings?.snapshot.newTabTemplate != .terminal else { return false }
         return pane.selectedTab.map { HomeService.isHomeTab(page: $0.page, app: $0.appTab?.app) } == true || NewTabKind.of(key, tab: pane.selectedTab, services: pane.services) != .terminal
     }
 
-    /// `focusesPage` false (a tab dropped on its own pane's edge, #22287): the page neither takes the
+    /// `focusesPage` false (a tab dropped on its own pane's edge): the page neither takes the
     /// keys nor focus; the dropped tab keeps them. `swapsBack`: once the page's pane is placed on `edge`,
     /// the two panes swap, so the page ends across from `edge` (as Split Left splits right, then swaps).
     /// Returns whether the page was started.
@@ -40,7 +40,7 @@ extension NewTabPage {
         page.openTabs = openTabs(services, in: source.pane)
         page.draft = services.windowController(showing: source).flatMap { services.agentTabs.unsentDrafts.leftover(inWindow: $0.state.id) }
         let opened = SplitPageKey()
-        // Keys typed after the split wait for the new page's field, in order (cx-kql5h): the page
+        // Keys typed after the split wait for the new page's field, in order: the page
         // is made, moved to the new pane and shown before it can take them.
         let input = services.keyRouter.newTabInputCoordinator
         let keys = focusesPage ? input.beginIncoming(in: source.view.window) : nil

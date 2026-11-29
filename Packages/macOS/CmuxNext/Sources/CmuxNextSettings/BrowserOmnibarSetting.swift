@@ -13,7 +13,7 @@ import Foundation
 ///   "omnibar": { "remoteSuggestions": true, "inlineAutocomplete": true, "maxRows": 6, "calculator": true,
 ///                "showFullURLs": false,         // the whole address, scheme and www. included
 ///                "quietIcons": false,           // fade the site-info icon and star until hover or focus
-///                // the bar's look (cx-gkz5):
+///                // the bar's look:
 ///                "glass": "off",                // transparent, regular, clear
 ///                "glassTint": "background",     // accent, none
 ///                "glassTintStrength": 0.35,     // 0 to 1

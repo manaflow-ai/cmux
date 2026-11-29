@@ -20,7 +20,7 @@ enum EphemeralWorkspaces {
     }
 
     /// The workspaces `daemon` flags ephemeral. Membership observes them (`observeMembership`): a flag can land
-    /// after reconcile placed its workspace in a normal window, and the ledger drops it then (#31039).
+    /// after reconcile placed its workspace in a normal window, and the ledger drops it then.
     static func ephemeralIDs(_ daemon: DaemonService) -> Set<String> {
         Set(daemon.store.workspaces.lazy.filter(\.ephemeral).map(\.id))
     }

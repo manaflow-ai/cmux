@@ -2,11 +2,11 @@ import AppKit
 import CmuxNextDesign
 import Observation
 
-/// Each open group's members' line (cx-qno.17, cx-q5jw) as one view under
+/// Each open group's members' line as one view under
 /// the rows. The lines move on the rows' own springs (`RowMotion.animate`:
 /// the render server's `.move` spring, from the rows' begin time), so a
 /// line's end tracks its group's last row in every frame and never runs past
-/// it (cx-ai79); a spring of another kind beside the rows' drifted apart
+/// it; a spring of another kind beside the rows' drifted apart
 /// from them.
 @MainActor
 final class SidebarGroupLineViews {

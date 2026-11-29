@@ -77,7 +77,7 @@ extension SidebarDocStore {
             move([item(group: group)], to: anchored.target, title: title)
         case .move(let ids, let group):
             // The displayed group's indexed section includes pending adopts and placements. Its provisional record
-            // may have no section yet, or predate a pending pin; the reducer's displayed placement wins (#26382).
+            // may have no section yet, or predate a pending pin; the reducer's displayed placement wins.
             let parent = item(group: group)
             guard let section = model.groupSection(group).flatMap({ drag.section($0.id) })
                 ?? shownRecords.items[parent]?.section else { return false }

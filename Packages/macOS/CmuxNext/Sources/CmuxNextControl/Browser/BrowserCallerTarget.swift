@@ -1,7 +1,7 @@
 import CmuxNextSettings
 import Foundation
 
-/// The browser an agent drives when it names none (#26648): the one nearest
+/// The browser an agent drives when it names none: the one nearest
 /// its caller (`caller`, ControlCaller), never the person's focused tab in
 /// another window. Nearest is, in order: a browser in the caller's own
 /// workspace, then one in a workspace of its sidebar group, then one in
@@ -173,7 +173,7 @@ struct BrowserCallerTarget: Sendable, Equatable {
 extension ControlRouter {
     /// Aims an existing-browser action (`browser back`, `browser edit-source`) that an
     /// agent or a cmux terminal runs without a target at the
-    /// browser nearest its caller (#26648), so it never acts on the person's focused browser in
+    /// browser nearest its caller, so it never acts on the person's focused browser in
     /// another window. A pane-target action gets the pane that shows that browser (the mirroring
     /// pane for a mirrored tab), a tab-target action the tab. A browser no pane shows, or one an
     /// untargeted action cannot name while the person's focus is elsewhere, is refused with the

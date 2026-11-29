@@ -24,7 +24,7 @@ import os
 /// this page's own) are what a remove or an open acts on, older search hits included, whatever another
 /// page lists; a remove or clear also drops the pages
 /// from every profile's omnibar suggestions. A remove or clear (``gestureOperations``) goes only on
-/// the person's own click, each click once, whatever the daemon checks (cmux#37302).
+/// the person's own click, each click once, whatever the daemon checks.
 @MainActor
 public final class HistoryCookieBackupsPageProvider: PageProvider {
     public static let prefix = "cmux.history.cookie_backups."

@@ -3,7 +3,7 @@ public import Foundation
 import Security
 
 /// The process at the other end of a connected unix socket, read on that very descriptor
-/// (cx-fcaq, cx-l2ai). A caller that sends a secret checks the connection it writes on, never
+///. A caller that sends a secret checks the connection it writes on, never
 /// a probe connection: a same-uid process could take the socket path between the two.
 ///
 /// - `uid`: `LOCAL_PEERCRED`;

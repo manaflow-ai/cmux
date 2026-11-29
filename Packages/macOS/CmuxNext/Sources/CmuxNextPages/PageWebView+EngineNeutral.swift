@@ -69,7 +69,7 @@ extension PageWebView {
     /// off the main actor here. A `clip` (with or without a `scale`) makes Chromium emulate another
     /// viewport for the capture (`EmulationHandler::SetDeviceEmulationParams`): the page on screen is laid
     /// out and rastered again, twice, and shows the bare page ground meanwhile. Every hover of a tab or
-    /// workspace whose chat was on screen flashed the whole chat white for about a second (cmux#56141).
+    /// workspace whose chat was on screen flashed the whole chat white for about a second.
     ///
     /// - Parameter maxPixelWidth: The widest the picture may be, in pixels.
     /// - Returns: The picture, or nil when the page has no size or the engine gave none.
@@ -88,7 +88,7 @@ extension PageWebView {
     }
 
     /// `Page.captureScreenshot` for ``picture(maxPixelWidth:)``: a fast-mode PNG of the viewport as it draws. Never a
-    /// `clip` or `captureBeyondViewport`: either re-lays out the page on screen for the capture (cmux#56141).
+    /// `clip` or `captureBeyondViewport`: either re-lays out the page on screen for the capture.
     nonisolated static var pictureParams: [String: any Sendable] { ["format": "png", "optimizeForSpeed": true] }
 
     /// The picture in `data` (an encoded image) scaled to at most `maxPixelWidth` pixels wide, alpha kept, decoded off

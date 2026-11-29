@@ -29,7 +29,7 @@ public final class SessionRegistration<Record: Hashable & Sendable> {
     }
 
     /// The DemandTimers cancel themselves when released; an isolated deinit of a generic main-actor
-    /// class crashes the Release optimizer (#23050).
+    /// class crashes the Release optimizer.
     nonisolated deinit {}
 
     /// Sends `record` for `session` with `send` unless the ledger holds it already (sent, recorded,

@@ -85,7 +85,7 @@ enum TabMoves {
         }
     }
 
-    /// Every tab of `pane` dropped on its own `edge` (#22287): they stay, and the New Tab page (a new
+    /// Every tab of `pane` dropped on its own `edge`: they stay, and the New Tab page (a new
     /// pane's default, as a person's split opens it) opens on the far side, so they end at `edge`.
     static func splitBehind(_ pane: PaneModel, edge: PaneEdge, services: AppServices, completion: @escaping Completion) {
         if ChatDockRules.isChatDock(pane, services: services) { services.registry.refuse(RefusalStrings.chatDockCannotSplit); return completion(false) }
@@ -124,7 +124,7 @@ enum TabMoves {
         let surface = tab.surface, paneHandle = pane.handle
         let echoes = daemon.supports(DaemonCapability.tabDrag.rawValue), emptied = respawn == nil ? services.locateTab(model: tab)?.1 : nil, sizing = services.splitSizing(for: pane, edge: edge, emptying: emptied?.tabs.count == 1 ? emptied : nil)
         // The even sizing lands with the move's echo, in the same layout update as the new split, not a
-        // reply later (a visible resize after the drop, #22287); it runs only if the tab left its pane.
+        // reply later (a visible resize after the drop); it runs only if the tab left its pane.
         // That waiter has no barrier, so a resync snapshot from before the move can settle it with the
         // tab still in its pane: the sizing then goes once the reply's events are in the store (below).
         let from = services.locateTab(model: tab)?.1.handle
@@ -177,7 +177,7 @@ enum TabMoves {
         })
     }
 
-    /// A new left dock's share of the window width (cx-ihyx2).
+    /// A new left dock's share of the window width.
     static let leftDockWidth = 0.5
 
     /// Moves the tab into a new column pinned to `edge` on `anchor`'s screen,

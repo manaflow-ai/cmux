@@ -110,7 +110,7 @@ public final class SidebarModel {
         groupPaths[id].map { storedSections[$0.section] }
     }
     /// `sectionsRevision` at the user's last keyboard move (never a drop): the next structural set may scroll to the moved
-    /// active row; nil, none waits. Changes from others never move the view (DESIGN.md scroll reveal, cx-ml98q).
+    /// active row; nil, none waits. Changes from others never move the view (DESIGN.md scroll reveal).
     @ObservationIgnored public private(set) var userMoveRevision: UInt64?
     /// Members a collapsed group keeps drawing after the selection left them, until it folds or opens (a click moves no row).
     @ObservationIgnored var revealedMembers: [GroupID: Set<WorkspaceID>] = [:]
@@ -248,9 +248,9 @@ public final class SidebarModel {
     /// The shared notice card (the update status or the "Did you know"
     /// tip), shown only while ``updateCard`` and ``updatedCard`` are nil.
     public var noticeCard: SidebarNoticeCard?
-    /// The "cmux Updated!" card (cx-7py7), shown only while ``updateCard`` is nil.
+    /// The "cmux Updated!" card, shown only while ``updateCard`` is nil.
     public var updatedCard: SidebarUpdatedCard?
-    /// The Now Playing card (cx-ouoxo), shown only while ``updateCard`` is nil.
+    /// The Now Playing card, shown only while ``updateCard`` is nil.
     public var nowPlaying: SidebarNowPlaying?
     /// What workspace rows show (`sidebar.workspaceRow.*`).
     public var workspaceRow = WorkspaceRowPreferences.defaults
@@ -463,7 +463,7 @@ public final class SidebarModel {
     public func section(_ id: SectionID) -> SidebarSection? { sections.first { $0.id == id } }
 
     /// Selected ids in visual order.
-    /// A pinned workspace drawn only as a tile is no section node: such ones come first, in drawn order (#27701).
+    /// A pinned workspace drawn only as a tile is no section node: such ones come first, in drawn order.
     public var orderedSelection: [WorkspaceID] {
         let listed = SidebarEdits.treeOrder(selection, in: sections)
         // Every selected row listed: no drawn-order read and no Rust call (the rule's own first answer).
@@ -585,7 +585,7 @@ public final class SidebarModel {
         // A set that only closes or moves one loose workspace row: the list takes it out (and puts it back) the same way.
         let removal = splicesRemovals && filterText.isEmpty && added == nil ? looseRemoval(to: next) : nil
         // A set that adds and closes several loose rows (a batch of sessions started and ended, a row moved to another
-        // computer's list): the list takes each out and splices each in the same way (cmuxterm-hq#13493).
+        // computer's list): the list takes each out and splices each in the same way.
         let edits = splicesEdits && filterText.isEmpty && added == nil && removal == nil ? looseEdits(to: next) : nil
         setDisplayedSections(next) // the setter skips an unchanged list
         rowEdits = edits.map { SidebarLooseEdits(from: from, to: sectionsRevision, content: contentRevision, sections: $0) }

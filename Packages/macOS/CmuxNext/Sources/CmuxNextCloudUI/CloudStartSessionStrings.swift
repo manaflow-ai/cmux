@@ -64,7 +64,7 @@ public struct CloudStartSessionStrings {
     /// Cloud row that sets it up (`cmux://settings/cloud/claude` or `/chatgpt`, the running build's scheme). With
     /// `localLogin` (a Claude Code or Codex login on this Mac, which serves only this Mac) it says why that one does not count.
     /// `gatewayTeam`, `gatewayCode`: the team gateway the refusal read and why it counted none (the CLI's error code, or
-    /// `not_serving` when it read the gateway off or offline), said last (hq#19758); nil when none was read.
+    /// `not_serving` when it read the gateway off or offline), said last; nil when none was read.
     public static func setupRequired(agent: String, family: String, localLogin: Bool, link: String, command: String,
                                      gatewayTeam: String? = nil, gatewayCode: String? = nil) -> String {
         let text = String(format: String(localized: "cloud.startSession.setupRequired", defaultValue: "No Cloud connection serves %1$@ yet. Add one in Settings > Cloud (ChatGPT, Claude or an API key), then run `%2$@` again.", table: "CloudSessions", bundle: .localizedModule), agent, command)
@@ -152,7 +152,7 @@ public struct CloudStartSessionStrings {
 
     /// A failed start's error once the machine it made for itself is deleted: its `message` without the steps that name
     /// that machine (`machine:ID`), which `cmux` refuses for a gone machine ("No Cloud machine has the id"), then that a
-    /// new chat starts on a new machine. Production, 2026-11-28 05:20Z-07:45Z (cmuxterm-hq#36372): four starts said
+    /// new chat starts on a new machine. Production, 2026-11-28 05:20Z-07:45Z: four starts said
     /// "Run `cmux vm start-session --target vm:…` again" for a machine already deleted. Nil when `message` names none.
     /// The code that ends `message` (`(route.unavailable: claude.team.no_origin)`, which check refused) stays at the end:
     /// cutting at the steps once dropped it from every refused start whose new machine was deleted (cmuxterm-hq run
@@ -189,7 +189,7 @@ public struct CloudStartSessionStrings {
             : String(format: String(localized: "cloud.startSession.agentSignedOut", defaultValue: "Machine `%1$@` started, but %4$@ isn't signed in on that machine. Sign it in there, then run `cmux cloud start-session --target machine:%2$@ --agent %3$@` again.", table: "CloudSessions", bundle: .localizedModule), name, id, agent, agentName)
     }
 
-    /// The `agent-session-start` refusals that name their cause (cmux-tui agent_session_start.rs, hq#11225): an agent
+    /// The `agent-session-start` refusals that name their cause (cmux-tui agent_session_start.rs): an agent
     /// not signed in, an agent the machine lacks, a model route that can't serve the start.
     public static let namedRefusals: Set<String> = ["agent_session.sign_in_required", "agent_session.harness_missing", "agent_session.route_unavailable"]
 
@@ -208,7 +208,7 @@ public struct CloudStartSessionStrings {
         }
     }
 
-    /// The machine is up and the agent isn't installed there (`agent_session.harness_missing`, hq#11225);
+    /// The machine is up and the agent isn't installed there (`agent_session.harness_missing`);
     /// `agentName` is the agent as a person reads it (Cursor).
     public static func agentMissing(_ name: String, id: String, agent: String, agentName: String) -> String {
         String(format: String(localized: "cloud.startSession.agentMissing", defaultValue: "Machine `%1$@` started, but %4$@ (`%3$@`) isn't installed on that machine. Install it there, or run `cmux cloud start-session --target machine:%2$@ --agent AGENT` with another agent.", table: "CloudSessions", bundle: .localizedModule), name, id, agent, agentName)

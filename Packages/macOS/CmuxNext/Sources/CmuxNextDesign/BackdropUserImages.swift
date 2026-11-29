@@ -1,10 +1,10 @@
 public import Foundation
 
-/// The person's own background images (cx-t2x.8): files in the backgrounds folder that are not
+/// The person's own background images: files in the backgrounds folder that are not
 /// downloaded art. Choosing or dropping an image copies it there, so the background keeps working
 /// after the original moves, and the picker lists it under "Your images".
 public nonisolated struct BackdropUserImages: Sendable {
-    /// The image and video types the picker and the window backdrop read; a video loops (cx-14vdf).
+    /// The image and video types the picker and the window backdrop read; a video loops.
     public static let extensions = Set(["jpg", "jpeg", "png", "heic", "heif", "avif", "webp", "tif", "tiff", "gif"])
         .union(AppleWallpapers.videoExtensions)
 

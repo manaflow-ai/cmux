@@ -1,7 +1,7 @@
 public import CmuxNextSettings
 import Foundation
 
-/// What Move Sessions from Another cmux Build… did (cx-yxmkh), as its toast
+/// What Move Sessions from Another cmux Build… did, as its toast
 /// says it: that the sessions moved, then each session or build that did not
 /// and why.
 public nonisolated struct SessionMoveOutcome: Equatable {

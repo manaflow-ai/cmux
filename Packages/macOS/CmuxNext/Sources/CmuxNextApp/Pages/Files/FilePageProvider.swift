@@ -58,7 +58,7 @@ extension FilePageHosting {
 /// One file page tab's `cmux.markdown.*` or `cmux.editor.*` namespace (diff-host.md S6 "Markdown
 /// page contract", "Editor page"). The tab has one file at a time (none: the empty state); the
 /// provider reads, saves and watches it through ``files`` (this Mac's disk, or the machine of the
-/// tab's pane, #25581) for the `changes` stream, and serves the markdown page's images and
+/// tab's pane) for the `changes` stream, and serves the markdown page's images and
 /// libraries (``PageDynamicResourceSource``).
 final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     let kind: FilePageKind

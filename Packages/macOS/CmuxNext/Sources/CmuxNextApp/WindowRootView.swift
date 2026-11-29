@@ -35,7 +35,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// Internal for the same reason as `reduceTransparency`.
     let applyWindowBlur: @MainActor (NSWindow, Int) -> Void
     /// The workspace content: the curved main pane, inset and rounded
-    /// (cx-rkgu), or edge to edge.
+    ///, or edge to edge.
     let contentHost = MainPaneCardView(frame: .zero)
     /// The shade over the chrome around the curved main pane.
     let mainPaneShade = MainPaneChromeShadeView(frame: .zero)
@@ -201,7 +201,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -294,7 +294,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         sidebar.updateResizeLine(cardMaxY: contentHost.frame.maxY)
         // The band starts after the traffic lights (on the top row's line, `TrafficLightsLine`) and is
         // as wide as the sidebar's on-screen share: 0 wide, with no gap
-        // after the lights, while the sidebar is hidden (cx-uxdr).
+        // after the lights, while the sidebar is hidden.
         let rowHeight = titlebarStyle == .minimal ? Metrics.tabStripHeight : Metrics.titlebarHeight
         var (lightsMaxX, lead, midY) = (CGFloat(0), Metrics.space3, bounds.maxY - rowHeight / 2)
         if let window, let lights = WindowTitlebar.trafficLightsFrame(in: window) {
@@ -339,7 +339,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// Called after `show(_:)` swaps the content (a top page or a workspace).
     var onContentChange: (() -> Void)?
     /// A workspace's view is about to hide (a switch to another workspace or a top page) while it is still on screen:
-    /// its chats are pictured now, since a hidden chat never is (`AgentPanePictures.willHide`, #56159).
+    /// its chats are pictured now, since a hidden chat never is (`AgentPanePictures.willHide`).
     var willHideWorkspace: ((NSView) -> Void)?
 
     /// Keeps the outgoing content until its unpainted pages paint, or show their pictures after two frames of its screen.

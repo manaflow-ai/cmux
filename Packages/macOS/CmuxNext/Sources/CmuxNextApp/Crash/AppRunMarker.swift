@@ -16,7 +16,7 @@ nonisolated(unsafe) private var fatalSignalDescriptor: Int32 = -1
 /// - any other signal, or one sent by a process or by raise/abort (SIGTERM,
 ///   SIGINT, SIGHUP, abort's SIGABRT): re-raise it, or it would be lost.
 ///
-/// On Darwin arm64 `si_code` cannot tell them apart (XNU never reports `SI_USER`, cx-sjv65), so a
+/// On Darwin arm64 `si_code` cannot tell them apart (XNU never reports `SI_USER`), so a
 /// signal that arrives as a system call returns (raised, or sent to a waiting thread) is re-raised.
 /// One sent to a thread running user code still reads as a fault and is lost, as before.
 ///

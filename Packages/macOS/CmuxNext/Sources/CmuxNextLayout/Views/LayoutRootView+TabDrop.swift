@@ -12,7 +12,7 @@ extension LayoutRootView {
     /// pane edge splits only after the pointer has stayed on it this long;
     /// before that it joins the pane (cmuxterm-hq#1829: eager split targets).
     /// `joinsFrom`: the source pane of a terminal tab; the edge of the pane
-    /// next to it that faces it joins that pane (bonsplit, #22287).
+    /// next to it that faces it joins that pane (bonsplit).
     @discardableResult
     public func updateTabDrag(_ tab: TabID, locationInWindow: NSPoint, removing: PaneID? = nil,
                               joinsFrom: PaneID? = nil, edgeDwell: CFTimeInterval = 0) -> DropTarget? {
@@ -118,7 +118,7 @@ extension LayoutRootView {
 
     /// Ends a tab drag. Emits `.dropTab` when over a target and returns it.
     /// The drop resolves with the pane the preview's split room was decided
-    /// with, so it lands where the ring shows (cx-ohle).
+    /// with, so it lands where the ring shows.
     @discardableResult
     public func endTabDrag(_ tab: TabID, locationInWindow: NSPoint) -> DropTarget? {
         let target = updateTabDrag(tab, locationInWindow: locationInWindow, removing: tabDragRemoving, joinsFrom: tabDragJoinsFrom)

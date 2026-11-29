@@ -9,7 +9,7 @@ import CmuxNextRemoteView
 /// is unconfirmed and asks before it connects (`RemoteViewTabPolicy`). A
 /// confirmation binds one tab, by its key, to the exact record it confirmed;
 /// a changed record asks again, and no other tab showing the same record
-/// inherits it (#29208). Not persisted: after a relaunch every remote view
+/// inherits it. Not persisted: after a relaunch every remote view
 /// tab asks again.
 @MainActor
 final class RemoteViewPageService {

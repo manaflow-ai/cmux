@@ -204,7 +204,7 @@ public final class FeedHandoffDriver {
             return false
         }
         // An unlisted normal workspace can be placed into an incognito window while the adopt is in flight
-        // (#31309): check again now it has committed, and withdraw the item when it is no longer a normal window's.
+        //: check again now it has committed, and withdraw the item when it is no longer a normal window's.
         guard policy().frozenContent(for: item) != nil else { return await withdraw(item) }
         do {
             _ = try await daemon.done(item.id, Self.home)
@@ -219,7 +219,7 @@ public final class FeedHandoffDriver {
         return true
     }
 
-    /// A frozen item that may not leave now (an incognito window's, #31210): `feed.adopt.cancel`, then the
+    /// A frozen item that may not leave now (an incognito window's): `feed.adopt.cancel`, then the
     /// daemon takes it back (`cancelled: true`) or records the earlier adopt that committed (`cancelled: false`), whose
     /// cloud copy is archived first.
     /// Returns false when the pass should stop, as `adopt` does.
@@ -239,7 +239,7 @@ public final class FeedHandoffDriver {
             return false
         }
         // `cancelled: false`: an earlier adopt committed (a crashed run's, or one that raced a move into an
-        // incognito window, #31309). Archive the cloud copy, which also clears its pending iPhone push, before the
+        // incognito window). Archive the cloud copy, which also clears its pending iPhone push, before the
         // daemon records the move; a failure leaves the item handing off, and the next pass withdraws it again.
         if !cancelled, let install = installID() {
             let archive: [String: Any] = ["op": "feed.archive",

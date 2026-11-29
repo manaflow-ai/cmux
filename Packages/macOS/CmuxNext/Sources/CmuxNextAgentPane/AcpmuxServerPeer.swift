@@ -5,7 +5,7 @@ import Security
 import CmuxNextCompat
 import CmuxNextWakeups
 
-/// Who answers on an acpmux socket path (cx-fcaq). Before the app enrolls a person key, or
+/// Who answers on an acpmux socket path. Before the app enrolls a person key, or
 /// proves one, it checks the server peer of its own connection:
 ///
 /// - the peer runs as this user (`LOCAL_PEERCRED`): another user's process is refused;
@@ -116,7 +116,7 @@ nonisolated enum AcpmuxServerPeer {
     // ``call(socketPath:method:params:executable:allowForeign:deadline:)``, ``AcpmuxCheckedLine``).
 
     /// Whether every same-uid process that listens on TCP `port` is the acpmux this app runs
-    /// (cx-fcaq): the pane's WebSocket has no peer credential, so before it connects the app
+    ///: the pane's WebSocket has no peer credential, so before it connects the app
     /// finds the port's listeners (a libproc scan of this user's processes' sockets) and checks
     /// each one as ``check(descriptor:executable:)`` checks a unix peer. No listener, or any
     /// other one, refuses (logged once per port).
@@ -130,7 +130,7 @@ nonisolated enum AcpmuxServerPeer {
     /// Measured cost is not known yet; if pane connects show it, scan only processes whose
     /// executable is the acpmux this app runs, plus this process.
     ///
-    /// After the pane connected (cx-fcaq): the process that holds the accepted end of each of
+    /// After the pane connected: the process that holds the accepted end of each of
     /// this process's connections to `port` (local port `port`, remote port = ours) is the
     /// acpmux this app runs, so the scan before connecting and the connect are not separated.
     /// Nil: refused. Otherwise whether the accepted end is this app's own acpmux or another

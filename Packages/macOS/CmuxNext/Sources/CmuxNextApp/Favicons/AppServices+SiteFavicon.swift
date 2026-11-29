@@ -7,7 +7,7 @@ import CmuxNextTabs
 import Foundation
 
 /// Favicons of pages that are not open tabs (a bookmark, a recent page) and favicons as a
-/// cmux page draws them (cx-d0d.8).
+/// cmux page draws them.
 extension AppServices: OpenTabFaviconSource {
     /// The favicon URL of the site at `origin` (`https://host[:port]`): the icon an open, not incognito, browser tab on
     /// that origin shows, else the origin's `/favicon.ico`. One read of the kept table, no walk: after a change of an open

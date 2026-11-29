@@ -7,7 +7,7 @@ import Observation
 /// `sidebar_launch_order`, Leo 2026-11-09: "tens of seconds after restarting to update the sidebar kinda reshuffled or
 /// something weird"): until the home session's owner serves. It serves once the home daemon is connected, this
 /// connection's live tree has replaced the launch snapshot's (`liveTreeEpoch`, so a reconnect in place holds too; the
-/// connection object alone stays set while it reconnects, #39219), and the sidebar document is the daemon's, not the
+/// connection object alone stays set while it reconnects), and the sidebar document is the daemon's, not the
 /// launch snapshot's.
 @MainActor public struct SidebarLaunchOrderHold {
     private let home: DaemonStore

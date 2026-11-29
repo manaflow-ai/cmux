@@ -3,7 +3,7 @@ public import Foundation
 import CmuxNextPages
 import CmuxNextWindowRules
 
-/// The app `file.open {where: editor}` opens a file with (#16723): this Mac's text editor, and the
+/// The app `file.open {where: editor}` opens a file with: this Mac's text editor, and the
 /// open itself. The App holds one; tests pass a fake that records the open.
 @MainActor public protocol AgentPaneEditorApps: AnyObject {
     /// The app that edits source code or plain text on this Mac; nil when none does.

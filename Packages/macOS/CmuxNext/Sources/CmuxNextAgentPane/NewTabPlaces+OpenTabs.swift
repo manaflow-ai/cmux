@@ -1,7 +1,7 @@
 public import CmuxNextDaemon
 
 extension NewTabPlaces {
-    /// `tabs` as the Open Tabs list of a split's New Tab page shows them (cx-jfo7), each a tab to
+    /// `tabs` as the Open Tabs list of a split's New Tab page shows them, each a tab to
     /// move into the page's pane. New Tab pages and page tabs (Todo, Settings) are left out: a page
     /// tab is no place, as in the bar's tab rows (``place(_:)``), and showed its agent-home folder as a path.
     /// - Parameters:

@@ -130,7 +130,7 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
         frame.origin.y += pen.y - at.y
         frame.size.width = max(0, maxX - frame.minX)
         // The field's top on a whole device pixel. AppKit puts the field editor on whole pixels and re-places it when
-        // the field sits between them, so a field left on a fractional y (a title centered on its capitals, #27598)
+        // the field sits between them, so a field left on a fractional y (a title centered on its capitals)
         // drew its text a whole pixel off the title's. Snapped, the text lands within half a pixel of the title's.
         let scale = list.window?.backingScaleFactor ?? 2
         var top = list.convert(frame.origin, to: nil)

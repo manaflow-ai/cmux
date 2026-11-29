@@ -65,7 +65,7 @@ public final class LiveCode {
     }
 
     private func watch(_ folder: LiveFolder) {
-        // Debug and bench load any patch; any other live code build only its own team's (cmux#13742).
+        // Debug and bench load any patch; any other live code build only its own team's.
         #if DEBUG || CMUX_BENCH_HOOKS
         let signer: LiveCodeSigner? = nil
         #else

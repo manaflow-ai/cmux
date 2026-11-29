@@ -42,7 +42,7 @@ public nonisolated final class AgentPaneRemoteRoute: Sendable {
     public let machine: String
     /// The canonical host key used by session lineage (`registry:<id>`).
     public let hostID: String?
-    /// The keyed restart of the machine's acpmux, when the app can do one (cx-0q7o).
+    /// The keyed restart of the machine's acpmux, when the app can do one.
     public let approvals: AgentPaneRemoteApprovals?
     private let make: @Sendable () -> any AcpmuxPaneWire
 
@@ -58,7 +58,7 @@ public nonisolated final class AgentPaneRemoteRoute: Sendable {
     public func makeWire() -> any AcpmuxPaneWire { make() }
 }
 
-/// What a chat's machine offers when its acpmux holds no person key of this app (cx-0q7o): its
+/// What a chat's machine offers when its acpmux holds no person key of this app: its
 /// name for the pane's notice, and the keyed restart (nil on success, else what failed).
 public nonisolated struct AgentPaneRemoteApprovals: Sendable {
     /// Why a keyed restart failed; the pane says it in the user's language.
@@ -69,12 +69,12 @@ public nonisolated struct AgentPaneRemoteApprovals: Sendable {
         case daemonTookNoKey(String?)
         /// The daemon that answers does not hold this app's key.
         case keyNotHeld
-        /// The machine's agent daemon is too old for a keyed start (a Cloud machine, cx-psxg).
+        /// The machine's agent daemon is too old for a keyed start (a Cloud machine).
         case daemonTooOld
         /// The machine is not running.
         case machineNotRunning
         /// The person does not alone own the machine, or it is a team machine: approvals from
-        /// this app stay off there (cx-psxg).
+        /// this app stay off there.
         case notSingleOwner
         /// ssh, the Cloud service or the machine failed (its own message).
         case failed(String)
@@ -87,15 +87,15 @@ public nonisolated struct AgentPaneRemoteApprovals: Sendable {
     /// Who decided that a keyed restart before a new chat loses nothing.
     public enum Preparation: Sendable, Equatable {
         /// That machine's cmux-tui answered `agent_session.needs_keyed_start` with
-        /// `safe_to_restart` (cx-0w0jj): restart now.
+        /// `safe_to_restart`: restart now.
         case daemonSaidSafe
         /// A cmux-tui without `agent-session-start-keyed-reason-v1`: the app reads the acpmux
-        /// status itself (cx-oa6ah). Remove when the oldest supported cmux-tui has the capability.
+        /// status itself. Remove when the oldest supported cmux-tui has the capability.
         case checkStatus
     }
 
     /// The keyed restart before a new chat starts there, only when that machine's agent daemon
-    /// runs no agent (none to hand off, cx-oa6ah): true when this app's key is then bound. A
+    /// runs no agent (none to hand off): true when this app's key is then bound. A
     /// daemon with live agents is left as it is; its Allow then shows the restart notice, and only
     /// the person's click restarts it. Nil where the app cannot tell.
     public let prepare: (@Sendable (Preparation) async -> Bool)?

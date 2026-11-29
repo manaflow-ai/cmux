@@ -104,7 +104,7 @@ public enum SSHLinkError: Error, Sendable, CustomStringConvertible {
 ///
 /// The link process owns everything from the first dial to ready: the SSH
 /// probe of the machine's cmux-tui and every redial, under one budget
-/// (cmuxterm-hq#7766). The app never retries any of it. It reads where the
+///. The app never retries any of it. It reads where the
 /// link is from the link's admin socket (``SSHLinkAdmin``) each time the link
 /// says a dial failed, and passes a person's deadline down to it
 /// (``awaitReady(within:)``). A link that exits before it connected says why
@@ -325,7 +325,7 @@ public actor SSHMachineLink {
 
     /// Ends the link client so it can close the remote session at once
     /// (its close frame goes over its own ssh child), then the whole process
-    /// group if it has not exited within `closeDeadline` (cx-bj1o).
+    /// group if it has not exited within `closeDeadline`.
     private func tearDown() {
         if let child {
             child.terminateProcessOnly()
@@ -444,7 +444,7 @@ public actor SSHMachineLink {
         guard machine.mayAttempt, self.child === child else {
             // A disconnect that raced the connected line already ran
             // tearDown for this child; otherwise stop it the same way, so
-            // the client still closes its new session (cx-bj1o).
+            // the client still closes its new session.
             if self.child === child { tearDown() }
             throw SSHLinkError.stopped
         }
@@ -469,7 +469,7 @@ public actor SSHMachineLink {
             .filter { !$0.hasSuffix("; redialing") && $0 != Self.socketReadyLine }.joined(separator: "\n")
         logger.error("ssh link for \(self.host.destination.description, privacy: .public) ended before it connected: \(stderr, privacy: .public)")
         if let refusal = RemoteRefusal.parse(stderr) {
-            // A typed refusal is an install or update state, not a failure (cx-z3zh).
+            // A typed refusal is an install or update state, not a failure.
             handle(.probed(.refused(refusal)))
             return .needsInstall(.refused(refusal))
         }

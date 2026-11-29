@@ -14,7 +14,7 @@ import AppKit
         // The older path: on the document every section draws in the list (SidebarBlockRowView), so these never run.
         sidebar.aboveRegion.onDropToList = { [weak sidebar] id in sidebar?.model.send(.layout(.itemRemove(id))) }
         // A drop's preview or landing changed a band's height: the bands lay
-        // out again, so no gap stays above the list (cx-odqn).
+        // out again, so no gap stays above the list.
         for region in sidebar.bandRegions { region.onHeightChange = { [weak sidebar] in sidebar?.needsLayout = true } }
     }
 

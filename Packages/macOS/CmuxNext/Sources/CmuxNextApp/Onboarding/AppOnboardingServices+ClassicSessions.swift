@@ -36,7 +36,7 @@ struct ClassicImportSummary: Equatable {
 }
 
 /// Classic cmux session import (Leo, cx-aha.5): one workspace at a time, for
-/// `workspace.importClassic` (cx-rwlb, cx-1uacm) and for the one-time
+/// `workspace.importClassic` and for the one-time
 /// migration at launch (`AppOnboardingServices+ClassicMigration.swift`).
 extension AppOnboardingServices {
 
@@ -109,7 +109,7 @@ extension AppOnboardingServices {
             // Mac's sessions: an SSH workspace's agent stays a terminal.
             if daemon.isLocal { await openClassicChats(placed, on: daemon, connection: connection) }
             // The run sets the workspace's classic group next. A slot placement still queued would land after
-            // that, take the workspace out of the group again and delete the group it emptied (#26153).
+            // that, take the workspace out of the group again and delete the group it emptied.
             await Self.placementLanded(listed, queue: services.personalPlacements, doc: services.sidebarDoc)
             summary.opened += 1
             return id
@@ -124,7 +124,7 @@ extension AppOnboardingServices {
     /// Waits for a new workspace's slot placement: listed (queued) within 5 s, then
     /// through the queue. A workspace whose window went away is never listed. On the
     /// sidebar document the slot is a document move instead (`sidebar.apply`, not the
-    /// queue): its reply must come before the group write too (#28425).
+    /// queue): its reply must come before the group write too.
     /// `doc`: the app's own sidebar document.
     private static func placementLanded(_ listed: FirstOutcome<Void>, queue: PersonalPlacementQueue, doc: SidebarDocument) async {
         let bound = DemandTimer(owner: "ClassicImport.placementLanded")

@@ -1,7 +1,7 @@
 public import Foundation
 import CmuxNextWakeups
 
-/// Reads the pull request of a folder's branch with the user's GitHub CLI (cx-tcwj):
+/// Reads the pull request of a folder's branch with the user's GitHub CLI:
 /// `gh pr view --json` ``AgentPanePullRequest/fields`` in the folder, or one pull request by its
 /// link (a hover card's `pr.inspect`). Nil when gh is not installed, there is no such pull
 /// request, or gh does not answer in time; it never prompts.
@@ -25,11 +25,11 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
     }
 
     /// The user's GitHub settings gh reads from its environment: a token-only or proxied setup has
-    /// no chip without them (cx-mb1e0).
+    /// no chip without them.
     static let githubVariables = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST",
                                   "GH_CONFIG_DIR", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"]
     /// gh runs here, two at a time, never on the cooperative pool: each may wait up to `timeout`,
-    /// and restoring many chats offline must not fill the pool (cx-mb1e0).
+    /// and restoring many chats offline must not fill the pool.
     private static let queue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "header-pull-request"

@@ -1,7 +1,7 @@
 import Foundation
 
 /// The "cmux Updated!" card's and the Share cmux modal's strings
-/// (Resources/Localizable.xcstrings; cx-7py7).
+/// (Resources/Localizable.xcstrings).
 nonisolated enum ShareCmuxStrings {
     static var cardTitle: String { UpdaterStrings.text("updater.updated.title", "cmux Updated!") }
     static var cardWhatsNew: String { UpdaterStrings.text("updater.updated.whatsNew", "See What's New") }

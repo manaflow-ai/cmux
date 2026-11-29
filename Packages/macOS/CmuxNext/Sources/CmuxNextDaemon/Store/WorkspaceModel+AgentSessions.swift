@@ -8,7 +8,7 @@ extension WorkspaceModel {
     /// Every live tab whose agent runs a harness session (``AgentStatus/harnessSessionID``), in
     /// order: the tab id, the agent (`claude`, `codex`) when known, and the session. An exited
     /// terminal keeps its last report but no longer runs it, and an ended session (`done`, a
-    /// hook's SessionEnd) keeps its id but no longer runs. `cmux://agent` links (hq#2555)
+    /// hook's SessionEnd) keeps its id but no longer runs. `cmux://agent` links
     /// resolve against these.
     public var agentHarnessSessions: [(tab: String, agent: String?, session: String)] {
         screens.flatMap(\.panes).flatMap(\.tabs).compactMap { tab in
@@ -20,7 +20,7 @@ extension WorkspaceModel {
     }
 
     /// Whether it has tabs and every one is an agent chat: a Cloud chat start's own workspace, which shows
-    /// in a window without opening its machine's other workspaces there (cmux#45947).
+    /// in a window without opening its machine's other workspaces there.
     public var holdsOnlyAgentChats: Bool {
         let tabs = screens.flatMap(\.panes).flatMap(\.tabs)
         return !tabs.isEmpty && tabs.allSatisfy { $0.agentSession != nil }

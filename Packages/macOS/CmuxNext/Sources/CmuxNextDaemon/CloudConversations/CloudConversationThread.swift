@@ -1,7 +1,7 @@
 import Foundation
 
 /// `cloud-conversation-thread`: ConversationDO's `conversation.thread` read
-/// through the proxy (cx-59n8.6), up to `limit` (1...200) replies after `afterSeq`.
+/// through the proxy, up to `limit` (1...200) replies after `afterSeq`.
 public struct CloudConversationThreadRequest: DaemonRequest {
     public typealias Response = ConversationThread
     public static let command = "cloud-conversation-thread"

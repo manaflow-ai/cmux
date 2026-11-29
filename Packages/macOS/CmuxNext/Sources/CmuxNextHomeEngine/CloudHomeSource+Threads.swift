@@ -3,7 +3,7 @@ import CmuxNextDaemon
 import Foundation
 
 nonisolated extension CloudHomeSource {
-    // MARK: Threads (cx-59n8.6)
+    // MARK: Threads
 
     public func historyPage(of conversation: ConversationID, before beforeSeq: Seq, limit: Int) async throws -> HistoryPage {
         let (commands, identity, _) = try requireEndpoint()

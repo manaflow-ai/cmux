@@ -5,7 +5,7 @@ import CmuxNextDaemonService
 import Foundation
 
 /// One row of the Chief view gallery (webviews/src/pages/chief-views/types.ts `ChiefAgent`): an
-/// acpmux chat on this Mac or a peer it mirrors (its lane, #20363), or an agent in a terminal
+/// acpmux chat on this Mac or a peer it mirrors (its lane), or an agent in a terminal
 /// that reports through a hook. Plain values, so the page provider and the tests need no store.
 struct ChiefViewsAgent: Hashable, Sendable {
     enum Kind: String, Sendable { case chat, terminal }
@@ -47,7 +47,7 @@ struct ChiefViewsAgent: Hashable, Sendable {
         case .idle: .idle
         case .failed, .lost: .failed
         }
-        // acpmux's masked step only, never a raw prompt (#21794).
+        // acpmux's masked step only, never a raw prompt.
         task = lane.step
         error = lane.error
         lastOutputAt = lane.updatedAt

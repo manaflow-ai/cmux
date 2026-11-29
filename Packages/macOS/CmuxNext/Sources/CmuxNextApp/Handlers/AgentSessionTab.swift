@@ -44,7 +44,7 @@ enum AgentSessionTab {
         // The create reply can precede tab-added. Selection follows the stand-in to the daemon tab.
         let revealed = shows && services.revealTab(pending.key, onMachine: daemon.machineID)
         let workspace = daemon.store.location(of: pane)?.workspace
-        // The run answers the new tab's ids (`cmux agents chat new`, #23026), as New Agent Chat's
+        // The run answers the new tab's ids (`cmux agents chat new`), as New Agent Chat's
         // script runs do, so the caller can find the chat it put there.
         context.registry.track(result: Task { @MainActor in
             do {
