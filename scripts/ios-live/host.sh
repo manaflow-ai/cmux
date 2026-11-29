@@ -590,6 +590,9 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 # The launchd agent runs a copy of this script that only supervise-install replaces, so an older
 # checkout's host.sh (any call copies its own to bin/host.sh) never takes supervision away.
 plist_label=com.cmux.ios-live.supervise
+# Raise it with any change the running supervisor must pick up (slot-take installs a higher one; 1: warm keeper,
+# 2: Homebrew rustup for its FFI builds).
+supervisor_version=2
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -665,9 +668,10 @@ case "$cmd" in
 
   slot-take)  # slot-take OWNER [MIN]: hold any free slot on this host (or renew yours); prints N, exit 3 when all are held
     # The supervisor (and its warm keeper) on every slot host, not only where a person slot was made. It is replaced
-    # only when the running copy has no warm keeper, so an older checkout's host.sh never takes it back.
+    # only by a copy with a higher supervisor_version, so an older checkout's host.sh never takes it back.
     # IOS_LIVE_SUPERVISE=0 (tests, a host someone watches by hand) leaves it alone.
-    if [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && "$(uname -s)" == Darwin ]] && ! grep -q '^warm_tick()' "$base_root/bin/supervise-host.sh" 2>/dev/null; then
+    running_v="$(sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$base_root/bin/supervise-host.sh" 2>/dev/null | head -n 1)"
+    if [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && "$(uname -s)" == Darwin ]] && (( ${running_v:-0} < supervisor_version )); then
       (supervise_install) >&2 || true
     fi
     slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "${3:-}" ;;
