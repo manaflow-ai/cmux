@@ -27,7 +27,7 @@ if (typeof window !== "undefined" && document.getElementById("root")) {
   const start = webHostStart(location.pathname + location.search, location.hash);
   const connection = devHostParams(location.hash);
   if (start.open === "nothing" || !connection) {
-    showNothing(start.open === "nothing" ? start.reason : "No connection to a machine was given.");
+    showNothing(start.open === "nothing" ? start.reason : "This address names no machine to open it on.");
   } else {
     const machine = start.route.machine;
     installDevHost({

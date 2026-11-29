@@ -13,6 +13,6 @@ export function webHostStart(address: string, hash: string): WebHostStart {
   const parsed = parseWebRoute(address);
   if (!parsed.ok) return { open: "nothing", reason: `This address names no chat (${parsed.error}).` };
   if (parsed.route.kind === "workspace") return { open: "nothing", reason: "Workspaces don't open on the web yet." };
-  if (!devHostParams(hash)) return { open: "nothing", reason: "No connection to a machine was given." };
+  if (!devHostParams(hash)) return { open: "nothing", reason: "This address names no machine to open it on." };
   return { open: "chat", route: parsed.route };
 }

@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import Foundation
 
 /// A subagent transcript's footer: what the subagent is doing or how it ended, or, while it runs
@@ -22,5 +23,11 @@ struct SubagentFooter: Equatable, Sendable {
         state = agent.state
         action = agent.action
         self.offline = offline
+    }
+
+    /// The transcript's footer: "Mac offline" only once the store's QuietStatusGate shows the link down
+    /// (the shared connection-quiet bound), so a blip of a few seconds never says it.
+    @MainActor init(_ agent: AgentSubagent, offline: Bool, quiet: QuietStatusGate) {
+        self.init(agent, offline: offline && quiet.isShown)
     }
 }
