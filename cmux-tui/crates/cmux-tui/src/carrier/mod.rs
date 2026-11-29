@@ -123,6 +123,10 @@
 //! refresh, park, stop, the account fence) as one state machine
 //! ([`serve_machine`]), talking to the app in JSON lines ([`supervise`]).
 //!
+//! `cmux carrier supervise-hub` runs every app session's supervisor in one
+//! process, each line tagged with its session ([`supervise_hub`]): the app
+//! starts one hub, not one supervisor per machine it knows.
+//!
 //! `cmux carrier capabilities [--json] [--wg-hub PATH]` prints one JSON
 //! object on stdout and exits 0: the routes this device can carry a Cloud
 //! session over (`routes`), the faults a probe can inject (`faults`), and
@@ -174,6 +178,7 @@ mod source;
 mod ssh;
 mod state_root;
 mod supervise;
+mod supervise_hub;
 mod supervise_wire;
 pub(crate) mod tunnel;
 mod tunnel_cli;
@@ -570,6 +575,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
     if args.first().is_some_and(|verb| verb == "supervise") {
         return supervise::run(args);
+    }
+    if args.first().is_some_and(|verb| verb == "supervise-hub") {
+        return supervise_hub::run(args);
     }
     if args.first().is_some_and(|verb| verb == "secrets") {
         return secrets::run(args);
