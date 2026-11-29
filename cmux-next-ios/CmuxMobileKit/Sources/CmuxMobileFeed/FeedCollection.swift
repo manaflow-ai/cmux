@@ -1241,19 +1241,24 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         state.replyDraft = text
         states[id] = state
         // Only a new line count changes the row; otherwise the field grows nothing.
-        guard let item = items[id], let before, let old = layouts.cached(before) else {
-            return refreshRows([id], animated: false) { [weak self] in self?.revealReply(id) }
-        }
+        guard let item = items[id], let before, let old = layouts.cached(before) else { return growReply(id) }
         let layout = makeLayout(key(for: item))
         layouts.store(layout, for: layout.key)
         if abs(layout.height - old.height) > 0.25 || (layout.composer?.height != old.composer?.height) {
-            // A new line grew the field: it stays above the keyboard.
-            refreshRows([id], animated: false) { [weak self] in self?.revealReply(id) }
+            growReply(id)
         } else {
             shownKeys[id] = layout.key
             shownHeights[id] = layout.height
             cell(id)?.apply(layout, item: items[id], settled: rowsSettled)
         }
+    }
+
+    /// A new line grew the reply field: the row is laid out again and the field stays above the keyboard,
+    /// moved in the same pass as the row grows (no frame shows the new line under the keyboard) and once
+    /// more when the table's update has ended, should that end put back the offset it began with.
+    private func growReply(_ id: String) {
+        refreshRows([id], animated: false) { [weak self] in self?.revealReply(id) }
+        revealReply(id)
     }
 
     // MARK: Keyboard
