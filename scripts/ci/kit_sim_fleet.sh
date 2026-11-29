@@ -132,6 +132,27 @@ PY
   fi
   cases="$(grep -c '<testcase' "$dir/result/junit.xml" 2>/dev/null || true)"
   cases="${cases:-0}"
+  # A failed step spilled to a Linux pool run returns no artifact (ci-step-overflow.yml uploads one only
+  # after exit 0), so a red run came back as "0 test cases" and no verdict: step d8a01cf883c5e8a1f6f047ed
+  # (kit run 46208133402) ran 3304 tests, 29 failed, read as none. Its verdict line is in the step's whole
+  # log, which the controller keeps for a spilled step (step_spill_full_log.go) and may store a little after
+  # the end, so it is read up to 4 times (KIT_SIM_LOG_PAUSE s apart).
+  if [[ "$cases" == 0 && -n "$step" ]]; then
+    local line="" try
+    for try in 1 2 3 4; do
+      line="$(python3 "$client" log --full "$step" 2>/dev/null \
+        | grep -o -E 'suite kit: exit [0-9]+, .*passed [0-9]+, failed [0-9]+' | tail -n 1 || true)"
+      [[ -n "$line" || $try == 4 ]] && break
+      sleep "${KIT_SIM_LOG_PAUSE:-15}"
+    done
+    if [[ -n "$line" ]]; then
+      echo "the step returned no result files; its log says: $line"
+      local passed failed
+      passed="$(sed -E 's/.*passed ([0-9]+).*/\1/' <<<"$line")"
+      failed="$(sed -E 's/.*failed ([0-9]+).*/\1/' <<<"$line")"
+      cases=$(( passed + failed ))
+    fi
+  fi
   if [[ "$rc" == 0 && "$cases" -gt 0 ]]; then verdict=pass; reason="step ${step:-?} passed $cases tests"
   elif [[ "$rc" == 1 && "$cases" -gt 0 ]]; then verdict=fail; reason="step ${step:-?} ran $cases tests and some failed"
   else verdict=none; reason="step ${step:-none} gave no verdict (exit $rc, $cases test cases)"; fi
