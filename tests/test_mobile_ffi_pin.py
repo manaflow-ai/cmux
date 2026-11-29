@@ -114,12 +114,21 @@ class Workflow(unittest.TestCase):
         self.assertEqual(build["release"]["uses"], "./.github/workflows/cmux-mobile-ffi-release.yml")
         self.assertEqual(sorted(build["release"]["with"]), ["checksum", "run_id", "source"])
         self.assertNotIn("gh workflow run", json.dumps(build))
-        # The wildcard-push build workflow hands the release only the base pin's
-        # push identity; the FFI release App credentials never pass through it.
-        self.assertEqual(sorted(build["release"]["secrets"]), ["CMUX_PR_AUTOFIX_APP_ID", "CMUX_PR_AUTOFIX_APP_KEY"])
+        # The wildcard-push build workflow hands the release the base pin's push
+        # identity and the FFI release App credentials by name only: the caller
+        # has no environment, so its value is empty, and GitHub gives a called
+        # job its own ffi-release value only for a name the caller passed (not
+        # passed, it was "" and the publish failed: runs 46247187514, 46298962770).
+        self.assertNotIn("environment", build["release"])
+        self.assertEqual(
+            build["release"]["secrets"],
+            {name: "${{ secrets.%s }}" % name for name in (
+                "CMUX_PR_AUTOFIX_APP_ID", "CMUX_PR_AUTOFIX_APP_KEY",
+                "CMUX_FFI_RELEASE_APP_ID", "CMUX_FFI_RELEASE_APP_KEY")},
+        )
         others = {name: job for name, job in build.items() if name != "release"}
         self.assertNotIn("secrets.", json.dumps(others), "no other build job reads a secret")
-        self.assertNotIn("CMUX_FFI_RELEASE_APP", WORKFLOW.read_text())
+        self.assertNotIn("CMUX_FFI_RELEASE_APP", json.dumps(others))
         release = yaml.safe_load(RELEASE_WORKFLOW.read_text())
         on = release.get("on", release.get(True))
         self.assertEqual(sorted(on), ["push", "workflow_call", "workflow_dispatch"])
