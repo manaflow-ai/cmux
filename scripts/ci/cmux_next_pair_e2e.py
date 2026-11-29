@@ -1728,9 +1728,13 @@ class RigKeychain:
 
     NO_DEFAULT = "A default keychain could not be found"
 
-    def __init__(self, app):
-        self.bundle, tag, _ = step_tag(app)
-        self.dir = os.path.join(os.path.dirname(os.path.realpath(app)), f"pair-rig-keychain-{tag}")
+    def __init__(self, app, bundle=None, label=None):
+        # The pair rig's tagged app names its own bundle and tag; another fleet step's app (the Cloud MVP
+        # readback's side copy, cloud-mvp-nightly-readback.py) passes its bundle id and a label.
+        if bundle is None:
+            bundle, label, _ = step_tag(app)
+        self.bundle = bundle
+        self.dir = os.path.join(os.path.dirname(os.path.realpath(app)), f"pair-rig-keychain-{label}")
         self.path = os.path.join(self.dir, "rig.keychain-db")
         self.state = os.path.join(self.dir, "state.json")
 

@@ -139,3 +139,32 @@ fn a_new_sent_again_resends_its_unsettled_start() {
     slot.note("new:key-2", &Ok(json!({"sessionId": "s-1"})));
     assert_eq!(slot.key(), None);
 }
+
+/// cmux#57593: the app's "New Agent Chat on" a machine only the hub reaches starts there through
+/// the hub, held to the folder-trust gate there, instead of being refused as no peer. A Web
+/// client, a peer's forward and the phone's gated start on the local socket still are refused.
+#[test]
+fn the_apps_new_chat_on_a_hub_only_machine_starts_through_the_hub() {
+    let plain = json!({"cwd": "/tmp"});
+    let app = json!({"cwd": "/tmp", "_meta": {"acpmux": {"via": "app"}}});
+    let phone = json!({"cwd": "/tmp", "_meta": {"acpmux": {"via": "cloud-mobile"}}});
+    assert!(hub_start_admits(Origin::Local, ConnAuth::LocalSocket, &plain));
+    assert!(hub_start_admits(Origin::LocalApp, ConnAuth::LocalApp, &plain));
+    assert!(hub_start_admits(Origin::LocalApp, ConnAuth::LocalApp, &app));
+    assert!(!hub_start_admits(Origin::Local, ConnAuth::LocalSocket, &phone));
+    assert!(!hub_start_admits(Origin::Local, ConnAuth::LocalSocket, &app));
+    assert!(!hub_start_admits(Origin::Web, ConnAuth::ListenerToken, &plain));
+    assert!(!hub_start_admits(Origin::Peer, ConnAuth::PeerToken, &plain));
+    // The app's origin without the app's proof is not the app.
+    assert!(!hub_start_admits(Origin::LocalApp, ConnAuth::ListenerToken, &plain));
+    // What goes to the hub for the app is marked as the app's, so the daemon there gates it.
+    let mut forwarded = plain.clone();
+    crate::server::remote_guard::mark_forwarded(
+        Origin::LocalApp,
+        ConnAuth::LocalApp,
+        &plain,
+        &mut forwarded,
+    );
+    assert_eq!(forwarded.pointer("/_meta/acpmux/via"), Some(&json!("app")));
+    assert!(crate::server::trust_gate::gated(Origin::Peer, &forwarded));
+}

@@ -118,6 +118,7 @@ FIX_TITLE = re.compile(r"^\s*(?:fix|hotfix|bugfix)(?:\([^)]*\))?!?:|^\s*fix(?:es
                        r"|^[^:\n]{1,60}:\s*(?:fix|hotfix|bugfix)(?:es|ed)?\b|^[^:\n]{1,60}\b(?:fix|hotfix|bugfix):", re.I)
 FIX_NO_LOOK = "Fix to an existing surface, no new UI: lands without a look (Leo 2026-11-28)"
 DECLARED_NOT_NEW = re.compile(r"^\s*Visible-UI:\s*none\b", re.M | re.I)
+LOOK_CMD = "cmux-ci hot-verify {pr} --look --record"  # works from any host; exit 3 = a look is already queued
 PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {pr}"
 # A look that could not run is a failure with its reason, never a pending that waits for ever.
 LOOK_FAILED = "UI look could not run"
@@ -225,7 +226,7 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
         return "success", FIX_NO_LOOK
     if not diffed:
         what = "no screens diffed against NIGHTLY" if passing else "no look at this head"
-        return "pending", f"Visual change, {what}: hot-verify.py look --pr {pr} --record; {preview}"[:140]
+        return "pending", f"Visual change, {what}: {LOOK_CMD.format(pr=pr)}; {preview}"[:140]
     best = max(diffed, key=lambda r: len(r.get("captures") or []))
     if added_ui and not DECLARED_NOT_NEW.search(body or ""):
         if not DECLARED_COMPLETE.search(body or ""):
@@ -496,7 +497,7 @@ def show_both(path: str) -> list[str]:
 def look_failed(reason: str, pr: str | int = "N", again: bool = False) -> tuple[str, str]:
     """The (state, description) of a look that could not run: failure, with its reason and the next step."""
     why = " ".join((reason or "no reason given").split())
-    then = "one more look is queued" if again else f"hot-verify.py look --pr {pr} --record"
+    then = "one more look is queued" if again else LOOK_CMD.format(pr=pr)
     return "failure", f"{LOOK_FAILED}: {why}; {then}"[:140]
 
 
@@ -1041,8 +1042,14 @@ def main(argv: list[str] | None = None) -> int:
         (out / "proof-record.md").write_text(text)
         print(text)
         if args.post:
-            subprocess.run(["gh", "pr", "comment", str(args.pr), "--repo", args.repo, "--body-file",
-                            str(out / "proof-record.md")], check=True)
+            posted = proof_record.gh_run(["gh", "pr", "comment", str(args.pr), "--repo", args.repo, "--body-file",
+                                          str(out / "proof-record.md")])
+            if posted.returncode:
+                # The record is kept, never dropped: it is in OUT, and the printed command posts it.
+                print(f"ui proof: the record was not posted ({posted.returncode}): {posted.stderr.strip()[-400:]}\n"
+                      f"post it with: gh pr comment {args.pr} --repo {args.repo} --body-file {out / 'proof-record.md'}",
+                      file=sys.stderr)
+                return 5
             print(rerun_gate(args.repo, args.head), file=sys.stderr)
         return 0 if record["verdict"] == "pass" else 1
     if args.cmd == "post-record":

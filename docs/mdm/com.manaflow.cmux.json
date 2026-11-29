@@ -566,6 +566,14 @@
       "title" : "Shimmer Speed",
       "type" : "number"
     },
+    "agentPane.display.thinking.shimmerSteps" : {
+      "default" : 0,
+      "description" : "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly.",
+      "maximum" : 120,
+      "minimum" : 0,
+      "title" : "Shimmer Steps",
+      "type" : "number"
+    },
     "agentPane.display.transcriptLook" : {
       "default" : "cmux",
       "description" : "How messages, cards and spacing look.",
@@ -8453,6 +8461,12 @@
       ],
       "title" : "Update Channel",
       "type" : "string"
+    },
+    "updates.checkExtensions" : {
+      "default" : false,
+      "description" : "Checks your installed extensions for new versions every few hours and sends a notification when one is available.",
+      "title" : "Check for Extension Updates",
+      "type" : "boolean"
     },
     "updates.checkIntervalSeconds" : {
       "default" : 3600,
