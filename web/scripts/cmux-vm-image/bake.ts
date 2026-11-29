@@ -1268,7 +1268,20 @@ export function acpmuxHarnessChecksDoneCommand(limitSeconds = 180): string {
  * scan (10 s), the TERM and KILL waits (2 x 5 turns of a 1 s sleep and a 10 s scan, 110 s), the final scans and slack.
  */
 export function acpmuxProbesQuietStepMs(limitSeconds = 120): number {
-  return (limitSeconds + 300) * 1000;
+  return (limitSeconds + 300 + 30 + ACPMUX_KEPT_PROBES_SETTLE_S) * 1000;
+}
+
+/**
+ * A daemon start defers the probes of the model lists it kept on disk until the lists are first read or 60 s pass
+ * (acpmux hub/model_probe.rs wait_kept_list_probe). A layer bake restarts acpmux over the lists of the layer below, so
+ * without a read those probes start after this wait has seen nothing and write /tmp after clean. One read
+ * (`acpmux daemon models`, bounded) starts them now; the settle lets them spawn before the wait looks.
+ */
+export const ACPMUX_KEPT_PROBES_SETTLE_S = 3;
+
+function acpmuxKeptProbesStartCommand(): string {
+  const user = 'XDG_RUNTIME_DIR="/run/user/$(id -u "$CMUX_TUI_USER")" setpriv --reuid="$CMUX_TUI_USER" --regid="$CMUX_TUI_USER" --init-groups env HOME="$CMUX_TUI_HOME" USER="$CMUX_TUI_USER" LOGNAME="$CMUX_TUI_USER"';
+  return `{ ${user} timeout 30 "$CMUX_TUI_HOME/.local/bin/acpmux" daemon models >/dev/null 2>&1 || echo "acpmux daemon models did not answer; kept lists' probes start on their own bound" >&2; sleep ${ACPMUX_KEPT_PROBES_SETTLE_S}; }`;
 }
 
 export function acpmuxProbesQuietCommand(limitSeconds = 120, unattended?: string): string {
@@ -1280,7 +1293,9 @@ export function acpmuxProbesQuietCommand(limitSeconds = 120, unattended?: string
     "done",
   ].join("\n");
   return [
-    ...(unattended === undefined ? [cmuxTuiLayoutSelector(), 'if [ "$CMUX_TUI_LAYOUT" != user ]; then echo acpmux-probes-no-service; exit 0; fi'] : []),
+    ...(unattended === undefined
+      ? [cmuxTuiLayoutSelector(), 'if [ "$CMUX_TUI_LAYOUT" != user ]; then echo acpmux-probes-no-service; exit 0; fi', acpmuxKeptProbesStartCommand()]
+      : []),
     `dir=${dir}`,
     `probes() {\n${probes}\n}`,
     `t0=$(date +%s); i=0; while [ "$i" -lt ${limitSeconds} ] && [ -n "$(probes)" ]; do sleep 1; i=$(($(date +%s) - t0)); done`,

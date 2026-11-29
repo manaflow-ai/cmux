@@ -1447,6 +1447,9 @@ pub struct Hub {
     /// launcher checks) in the background. Session creation and agent
     /// spawns wait for it; every other request is answered at once.
     pub(super) startup_ready: tokio::sync::watch::Sender<bool>,
+    /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
+    /// after startup: background probes of lists already served wait for it (`model_probe.rs`).
+    pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
     /// The first local client reached the daemon. Deferred peer dials wait for this so remote
     /// handshakes cannot consume the runtime while the app paints its first chat.
     pub(super) local_ready: tokio::sync::watch::Sender<bool>,
@@ -2045,6 +2048,7 @@ impl Hub {
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
+            kept_list_probes: tokio::sync::watch::channel(true).0,
             local_ready: tokio::sync::watch::channel(start_peers).0,
             spawn_ready: tokio::sync::watch::channel(true).0,
             startup_work_done: tokio::sync::watch::channel(true).0,
