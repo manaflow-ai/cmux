@@ -4331,8 +4331,10 @@ function TranscriptView({
   // change since the room last took it). The room takes it once the rows move anyway: the next pass
   // whose rows grow (a reply streaming on, a send) gives it all (what opened) or as far as they grew
   // (what folded, whose room the rows fill), and Jump to latest or the reader's wheel past the end
-  // gives it at once (`takeRoom`, `giveTrayRoom`). A line that joins or leaves the tray, and the
-  // tray coming or going, make room as before; scrolled up the room is held anyway.
+  // gives it at once (`takeRoom`, `giveTrayRoom`). A line that joins the tray, and the tray coming,
+  // make room as before; a line that leaves on its own, and the tray going, keep their room under the
+  // last row until the rows move anyway, so a background command that ends and the next that runs move
+  // no row (issue 66758); scrolled up the room is held anyway.
   // The rows' own growth: room taken or given above them for older history is none.
   // Never over the running turn's live line, though: while it is the last row, what the reader opens
   // lies over at most half the line's rest gap, and the rows make room for the rest at once, so the

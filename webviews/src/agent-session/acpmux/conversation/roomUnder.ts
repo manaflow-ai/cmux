@@ -4,7 +4,8 @@
 // returns; nothing else adds room under the rows.
 //
 // The terms it combines, each the bottom stack's part (composer card, tray, notices) or the list's:
-// - `trayHold`: what the reader opened or folded in the running tray, which lies over the rows' foot;
+// - `trayHold`: what the reader opened or folded in the running tray, which lies over the rows' foot,
+//   and the room the tray took and then gave up on its own (a command that ended), kept under the rows;
 // - `cardHold`: the overlay composer's growth where the view follows but cannot lift;
 // - `noticeHold`: a host line or notice that came taller than the rest gap, or left;
 // - `lifted`: the composer's growth the rows are drawn up by instead of given room;
@@ -200,8 +201,15 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
     following && !sessionSwitched && openedAtLatest && dockSpace > 0 && dockCard > 0 && bases.cardRest > 0;
   const grown = lifting ? Math.min(dockSpace, dockCard - bases.cardRest) : 0;
   // The tray: what the reader opened or folded lies over the rows' foot until the rows move.
+  // The tray's own shrink (a background command's line that left, the hat going once nothing runs)
+  // moves no row either (issue 66758: "the transcript keeps shifting up and down" while an agent
+  // works and its background commands come and go): the room it took stays under the last row, as a
+  // notice's that left does, until the rows move anyway (they grew: the room fills as they come) or
+  // Jump to latest takes it. The next line that joins comes back into that room, so a hat that comes
+  // and goes over a running turn moves the rows once, when it first grows, not on every change.
+  const ownShrink = !bases.trayToggled && dockTray < bases.tray - 0.5;
   const heldBase =
-    sessionSwitched || !following || dockSpace <= 0 || !bases.trayToggled
+    sessionSwitched || !following || dockSpace <= 0 || (!bases.trayToggled && !ownShrink)
       ? dockTray
       : released
         ? dockTray - Math.min(0, dockTray - bases.tray + input.rowsGrew)
@@ -212,7 +220,11 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
   // and rest on the folded hat. Held, it left the list's height as blank room under the last row
   // until the rows grew again, the transcript's end gone from view over the hat's one line (Leo,
   // ask-31a1e4b192, 2026-11-27: "this isn't great").
-  const trayBase = Math.min(dockTray, input.lineLast ? Math.max(heldBase, dockTray - input.restExtra / 2) : heldBase);
+  // The tray's own shrink is the exception: its room stays (a negative hold) under the rows.
+  const trayBase =
+    ownShrink && heldBase > dockTray
+      ? heldBase
+      : Math.min(dockTray, input.lineLast ? Math.max(heldBase, dockTray - input.restExtra / 2) : heldBase);
   const trayHold = Math.min(dockSpace, dockTray - trayBase);
   // The overlay card's growth where the view follows but cannot lift, until the rows move.
   const cardHolds =
