@@ -6,6 +6,7 @@
 //!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
 //!          [--forward-auth-config JSON] [--ingress-listen ADDR]
 //!          [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]
+//! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
 //! ```
 //!
 //! The front door (`cmux_vmd::ingress`) serves nothing unless `--ingress-listen` (plain HTTP,
@@ -18,6 +19,9 @@ use cmux_vmd::host::{Config, Host};
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("fleet") {
+        return cmux_vmd::fleet::run(std::env::args().skip(2)).await;
+    }
     let mut cfg = Config::default();
     let mut listen = "127.0.0.1:7070".to_owned();
     let mut token_file: Option<PathBuf> = None;
@@ -26,6 +30,8 @@ async fn main() -> Result<()> {
     let mut ingress_tls_listen: Option<String> = None;
     let mut ingress_tls_cert: Option<PathBuf> = None;
     let mut ingress_tls_key: Option<PathBuf> = None;
+    let mut credproxy_rules: Option<PathBuf> = None;
+    let mut credproxy_port: u16 = 7071;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--no-ipv6" {
@@ -44,7 +50,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -57,6 +63,8 @@ async fn main() -> Result<()> {
             "--ingress-tls-listen" => ingress_tls_listen = Some(value),
             "--ingress-tls-cert" => ingress_tls_cert = Some(value.into()),
             "--ingress-tls-key" => ingress_tls_key = Some(value.into()),
+            "--credproxy-rules" => credproxy_rules = Some(value.into()),
+            "--credproxy-port" => credproxy_port = value.parse()?,
             "--root" => cfg.root = value.into(),
             "--firecracker" => cfg.firecracker = value.into(),
             "--image" => cfg.default_image = value,
@@ -93,6 +101,23 @@ async fn main() -> Result<()> {
     let listener =
         tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("bind {listen}"))?;
     eprintln!("cmux-vmd: listening on {listen}, {} machines reattached", host.list().len());
+    // The credential proxy (credproxy.rs): guests reach it on their gateway's host side, port
+    // `--credproxy-port`; off unless a rules file is named.
+    // Owns the proxy's task; it lives as long as `main`.
+    let scope = cmux_scope::Scope::new("cmux-vmd credproxy");
+    if let Some(path) = credproxy_rules {
+        let proxy = cmux_vmd::credproxy::Proxy::new(cmux_vmd::credproxy::Rules::load(&path)?)?;
+        let addr = std::net::SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], credproxy_port));
+        let l =
+            tokio::net::TcpListener::bind(addr).await.with_context(|| format!("bind {addr}"))?;
+        cmux_vmd::net::allow_guest_port(credproxy_port).await?;
+        eprintln!("cmux-vmd: credential proxy on guest port {credproxy_port} ({})", path.display());
+        scope.spawn_named("credproxy", async move {
+            if let Err(e) = cmux_vmd::credproxy::serve(l, proxy).await {
+                eprintln!("cmux-vmd: credential proxy stopped: {e:#}");
+            }
+        });
+    }
     let own = cmux_vmd::ownhost::OwnHost::open(std::sync::Arc::clone(&host)).await?;
     let ingress = cmux_vmd::ingress::Ingress::open(
         &host.config().root,

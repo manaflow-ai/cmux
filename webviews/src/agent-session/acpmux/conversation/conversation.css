@@ -2041,6 +2041,12 @@ img.cv-user__image {
 .cv-iconbtn.cv-codeblock__action[aria-pressed="true"] {
   color: var(--cv-text);
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): Copy's glyph read 1.7:1 on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-iconbtn.cv-codeblock__action {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
 .cv-codeblock__body {
   display: block;
   margin: 0 1px 13px 13px;
@@ -2561,8 +2567,11 @@ pre.cv-math-source {
      may give arrivals their own step (--cmux-motion-arrive, 0 to 600 ms; 0 lands rows in place);
      off or reduced motion drops it (below), so the host's clock rules again. */
   --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms)));
-  /* Its width is what a row's 100cqw reads. */
-  container-type: inline-size;
+  /* Never a size container (nor .acpmux-stage above it): WebKit re-resolves a size container's whole
+     subtree on every width change, so a pane drag restyled every mounted row each step (23 ms a step at
+     2000 turns, 2 ms without; Leo, 2026-11-29: "we don't fucking adjust fast like Claude Code does when
+     the, you know, the pane is resized"). #60500 removed the last 100cqw read here; a block that needs
+     its width declares its own container (cv-fit, MessageGroupHead). test/css-invalidation-scope.test.ts. */
 }
 /* Off or reduced motion keeps cmux's arrival clock, whatever a look sets (the guaranteed-invalid
    value, so the read above falls back to the host's move token). */
@@ -9230,6 +9239,12 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   min-width: 0;
   height: 100%;
   cursor: default;
+}
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): "Working for" read 4.39:1. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-worked__toggle {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
 }
 /* The label and its chevron, hugging (#55615), and an unseen copy of them at the widest time in the
    same cell: the cell is as wide as the wider, so the slack while the seconds tick sits after the

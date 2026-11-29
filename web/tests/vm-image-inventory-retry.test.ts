@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runChild } from "./helpers/run-child";
-import { INVENTORY_STEP_BUDGET_MS, inventoryFailure, SYFT_GOMEMLIMIT, SYFT_MEMORY_MAX, sbomScanCommand } from "../scripts/cmux-vm-image/bake";
+import { INVENTORY_STEP_BUDGET_MS, inventoryFailure, SYFT_GOMEMLIMIT, SYFT_GOMEMLIMIT_SHARE_PCT, SYFT_MEMORY_MAX, SYFT_MEMORY_MAX_SHARE_PCT, sbomScanCommand } from "../scripts/cmux-vm-image/bake";
 import { guestShellProblems } from "../scripts/cmux-vm-image/shell-check";
 import {
   STEP_TIMEOUT_MS,
@@ -19,6 +19,8 @@ import {
   INVENTORY_SHAPE,
   growForInventory,
   INVENTORY_GROW_WAIT_MS,
+  budgetTimedOut,
+  INVENTORY_BUDGET_RETRIES,
 } from "../scripts/cmux-vm-image/inventory";
 import type { GuestShape } from "../scripts/cmux-vm-image/large-image";
 
@@ -139,8 +141,13 @@ describe("the SBOM scan cannot wedge its builder, and a silent builder is not re
   test("syft runs under the Go memory limit and the cgroup cap, and the guest's /bin/sh accepts it", () => {
     const command = sbomScanCommand("/tmp/cmux-out", ["/home/cmux/dev"]);
     expect(guestShellProblems(command).refused).toEqual([]);
-    expect(command).toContain(`GOMEMLIMIT=${SYFT_GOMEMLIMIT}`);
-    expect(command).toContain(`-p MemoryMax=${SYFT_MEMORY_MAX} -p MemorySwapMax=0`);
+    // The bounds follow the guest's memory (the 8 GiB inventory builder), never under the base-size floors.
+    expect(command).toContain("GOMEMLIMIT=${gml}MiB");
+    expect(command).toContain(`gml=$(( \${mem:-0} * ${SYFT_GOMEMLIMIT_SHARE_PCT} / 100 )); [ "$gml" -ge ${Number.parseInt(SYFT_GOMEMLIMIT, 10)} ]`);
+    expect(command).toContain(`max=$(( \${mem:-0} * ${SYFT_MEMORY_MAX_SHARE_PCT} / 100 )); [ "$max" -ge ${Number.parseInt(SYFT_MEMORY_MAX, 10)} ]`);
+    expect(command).toContain("-p MemoryMax=${max}M -p MemorySwapMax=0");
+    // A scan that runs out of its budget shows what it was doing (rolls 46230316940, 46254450007 printed nothing).
+    expect(command).toContain("syft-progress");
     expect(command).toContain("--exclude './home/cmux/dev/**'");
   });
 
@@ -155,9 +162,11 @@ describe("the SBOM scan cannot wedge its builder, and a silent builder is not re
   }
 
   test("a scan that finishes is gzipped and timed, with the limit it ran under", async () => {
-    const r = await runScan('[ "$GOMEMLIMIT" = 1800MiB ] || exit 3; for a; do case "$a" in cyclonedx-json=*) echo "{}" > "${a#cyclonedx-json=}";; esac; done');
+    const r = await runScan('echo "env $GOMEMLIMIT"; for a; do case "$a" in cyclonedx-json=*) echo "{}" > "${a#cyclonedx-json=}";; esac; done');
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain("syft-cap  gomemlimit 1800MiB");
+    const gml = Number(/syft-cap  gomemlimit (\d+)MiB/.exec(r.stdout)?.[1]);
+    expect(gml).toBeGreaterThanOrEqual(Number.parseInt(SYFT_GOMEMLIMIT, 10));
+    expect(r.stdout).toContain(`env ${gml}MiB`);
     expect(r.stdout).toMatch(/syft-secs \d+/);
     expect(r.gz).toBe(true);
   });
@@ -165,7 +174,7 @@ describe("the SBOM scan cannot wedge its builder, and a silent builder is not re
   test("a syft the cap killed fails the step at once with the reason", async () => {
     const r = await runScan("kill -9 $$");
     expect(r.status).toBe(137);
-    expect(r.stderr).toContain(`syft killed (status 137): its ${SYFT_MEMORY_MAX} memory cap`);
+    expect(r.stderr).toMatch(/syft killed \(status 137\): its \d+M memory cap/);
     expect(r.stdout).not.toContain("syft-secs");
   });
 });
@@ -288,6 +297,49 @@ describe("collectWithRetries: a builder that stops answering (roll 46078031124)"
       answers: async () => false,
       clone: async () => clone,
     })).rejects.toThrow("step sbom failed");
+    expect(tries).toBe(1);
+  });
+
+  test("a step that ran out of its budget is retried once, on a clone (rolls 46230316940, 46254450007)", async () => {
+    const ran: string[] = [];
+    const lines: string[] = [];
+    const inventory: Record<string, unknown> = {};
+    let answered = 0;
+    await collectWithRetries(builder, inventory, (l) => lines.push(l), {
+      collect: async (vm, attempt) => {
+        ran.push(`${(vm as unknown as { id: string }).id}:${attempt}`);
+        if ((vm as unknown as { id: string }).id === "builder") throw new Error("step sbom failed (status 124, timed out)");
+      },
+      answers: async () => { answered++; return true; },
+      clone: async () => clone,
+    });
+    // Before: the roll failed at the first budget timeout (components=none).
+    expect(ran).toEqual(["builder:1", "clone:2"]);
+    expect(answered).toBe(0);
+    expect(inventory.error).toBeUndefined();
+    expect(inventory.inventoryClone).toBe("vm-clone");
+    expect(lines.some((l) => l.includes("ran a step out of its budget"))).toBe(true);
+  });
+
+  test("a second budget timeout, a cgroup kill (137) or a failed step stays final", async () => {
+    let tries = 0;
+    await expect(collectWithRetries(builder, {}, () => {}, {
+      collect: async () => { tries++; throw new Error("step sbom failed (status 124, timed out)"); },
+      answers: async () => true,
+      clone: async () => clone,
+    })).rejects.toThrow("timed out");
+    expect(tries).toBe(1 + INVENTORY_BUDGET_RETRIES);
+    expect(budgetTimedOut(new Error("step sbom failed (status 137, timed out)"))).toBe(false);
+    expect(budgetTimedOut(new Error("step sbom failed"))).toBe(false);
+    expect(budgetTimedOut(new Error("step file-manifest failed (status 124, timed out)"))).toBe(true);
+  });
+
+  test("without a snapshot id a budget timeout is final, as before", async () => {
+    let tries = 0;
+    await expect(collectWithRetries(builder, {}, () => {}, {
+      collect: async () => { tries++; throw new Error("step sbom failed (status 124, timed out)"); },
+      answers: async () => false,
+    })).rejects.toThrow("timed out");
     expect(tries).toBe(1);
   });
 
