@@ -32,4 +32,8 @@ getrandom-02 = { package = "getrandom", version = "0.2", features = ["js"] }
 async-trait.workspace = true
 bytes.workspace = true
 cmux-remote.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
+# examples/ws_daemon.rs: the WebSocket front the browser test (webviews/test/remote-web-browser) dials.
+tokio-tungstenite.workspace = true

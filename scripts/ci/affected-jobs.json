@@ -63,7 +63,8 @@
           "name": "cmux remote web against the daemon",
           "crates": ["cmux-tui/crates/cmux-remote-web", "cmux-tui/crates/cmux-remote"],
           "inputs": [
-            "ghostty-next", "scripts/install-zig-ci.sh", "scripts/ci/init-submodule.sh", "scripts/ci/apt-ensure.sh"
+            "ghostty-next", "scripts/install-zig-ci.sh", "scripts/ci/init-submodule.sh", "scripts/ci/apt-ensure.sh",
+            "webviews/package.json", "webviews/bun.lock"
           ]
         },
         "acpmux-protocol-ir": {
