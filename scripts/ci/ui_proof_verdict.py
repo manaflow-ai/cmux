@@ -1042,8 +1042,14 @@ def main(argv: list[str] | None = None) -> int:
         (out / "proof-record.md").write_text(text)
         print(text)
         if args.post:
-            subprocess.run(["gh", "pr", "comment", str(args.pr), "--repo", args.repo, "--body-file",
-                            str(out / "proof-record.md")], check=True)
+            posted = proof_record.gh_run(["gh", "pr", "comment", str(args.pr), "--repo", args.repo, "--body-file",
+                                          str(out / "proof-record.md")])
+            if posted.returncode:
+                # The record is kept, never dropped: it is in OUT, and the printed command posts it.
+                print(f"ui proof: the record was not posted ({posted.returncode}): {posted.stderr.strip()[-400:]}\n"
+                      f"post it with: gh pr comment {args.pr} --repo {args.repo} --body-file {out / 'proof-record.md'}",
+                      file=sys.stderr)
+                return 5
             print(rerun_gate(args.repo, args.head), file=sys.stderr)
         return 0 if record["verdict"] == "pass" else 1
     if args.cmd == "post-record":
