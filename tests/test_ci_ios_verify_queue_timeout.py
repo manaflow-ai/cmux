@@ -18,7 +18,7 @@ def dispatch(env: dict, code: int):
     def stream(cmd, tag, env=None):
         seen["cmd"] = cmd
         seen["env"] = env
-        return code, "step abc still queued\n"
+        return code, "step abcdef0123 still queued\n"
     with mock.patch.dict(ios_verify.os.environ, env, clear=False), \
             mock.patch.object(ios_verify, "stream", stream), \
             mock.patch.object(ios_verify, "xcode_label", lambda: None), \
