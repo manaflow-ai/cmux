@@ -1446,24 +1446,55 @@ jobs:
           CHECKOUT: ${{ steps.pin-checkout.outcome }}
           MOVE: ${{ steps.pin.outcome }}
         run: echo "::warning title=Platform pin::the settle did not move cmux-platform's pin (token ${MINT}, checkout ${CHECKOUT:-skipped}, move ${MOVE:-skipped}); platform-pin-follow.yml's hourly run moves it"
+      # The retried deploy's dispatch spends the cmux-bot App's own REST hour first, then github.token. On
+      # 2026-11-28 roll 46197177694's retry (run 46199187610) died on "HTTP 403: API rate limit exceeded for
+      # installation" with github.token's shared hour spent, so settle recorded rollback_failed and the roll was
+      # lost. Same shape as cmux-next-dev-kick.yml's kick.
+      - name: Mint the cmux-bot token for the retried deploy
+        id: retry-token
+        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'retry'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
       # A rollback not yet verified: deploy production again (the tip, which no longer has the image first) and
       # settle that deploy the same way, with the next attempt number.
       - name: Deploy the rollback again
         id: retry
         if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'retry'
         env:
-          GH_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ steps.retry-token.outputs.token }}
+          REPO_TOKEN: ${{ github.token }}
           IMAGE: ${{ steps.roll.outputs.image }}
           ROLL: ${{ steps.roll.outputs.run }}
           NEXT: ${{ steps.roll.outputs.next }}
           KIND: ${{ steps.roll.outputs.kind }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           redeploy=false; what="rollback is not verified yet"
           if [ "$KIND" = roll ]; then redeploy=true what="roll's production deploy or smoke did not run"; fi
-          gh workflow run cmux-vm.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f action=deploy-production \
-            -f image_rollback="$IMAGE" -f image_roll_run="$ROLL" -f image_rollback_attempt="$NEXT" -f image_roll_redeploy="$redeploy"
-          echo "::warning title=Image ${KIND}::${IMAGE}'s ${what}; production deploy ${NEXT} dispatched"
+          # Each token in turn; a rate limit or GitHub 5xx on every token waits and tries again (3 rounds, about
+          # 4 min, inside the job's 15). Any other failure is red at once.
+          for round in 1 2 3; do
+            for token in "$BOT_TOKEN" "$REPO_TOKEN"; do
+              [ -n "$token" ] || continue
+              if out="$(GH_TOKEN="$token" gh workflow run cmux-vm.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
+                  -f action=deploy-production -f image_rollback="$IMAGE" -f image_roll_run="$ROLL" \
+                  -f image_rollback_attempt="$NEXT" -f image_roll_redeploy="$redeploy" 2>&1)"; then
+                [ -z "$out" ] || printf '%s\n' "$out"
+                echo "::warning title=Image ${KIND}::${IMAGE}'s ${what}; production deploy ${NEXT} dispatched"
+                exit 0
+              fi
+              printf '%s\n' "$out" >&2
+              grep -qiE 'rate limit exceeded|secondary rate limit|HTTP 429|HTTP 5[0-9][0-9]' <<<"$out" || exit 1
+            done
+            [ "$round" = 3 ] || sleep $((round * 60))
+          done
+          echo "::error title=Image ${KIND}::${IMAGE}'s retried deploy ${NEXT} was not dispatched: every token rate-limited or a GitHub 5xx for 3 rounds"
+          exit 1
       - name: Record the production smoke and any rollback
         if: always() && steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.run != ''
         env:

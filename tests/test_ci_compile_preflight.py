@@ -649,6 +649,40 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertIn('if [[ "$WEB_BUNDLE_HIT" != true ]]; then', size)
 
 
+    def test_no_consumer_builds_only_the_live_base_and_uploads_nothing(self) -> None:
+        # A pr-router run whose size budget and pr web pipeline do not run reads no bundle: the consumer tree's build
+        # and the run artifact upload fed nobody (job 141202064758: 118 s + 86 s of a 5.5 min job).
+        import yaml
+        router = yaml.safe_load(ROUTER.read_text())["jobs"]
+        publish = router["compile-preflight"]["with"]["publish"]
+        for reader in ("size-budget", "web-pipeline"):
+            self.assertIn("compile-preflight", router[reader]["needs"])
+        self.assertIn("'cmux-next-size-budget.yml'", publish)
+        self.assertIn("'pr-pipeline.yml'", publish)
+        self.assertIn("'web-browser'", publish)
+        workflow = yaml.safe_load(CALLEE.read_text())
+        self.assertIs((workflow.get("on") or workflow[True])["workflow_call"]["inputs"]["publish"]["default"], True)
+        steps = workflow["jobs"]["web"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        self.assertIn("(inputs.publish || steps.live-web.outputs.build != 'true')",
+                      by_name["Build the web bundles (the build NIGHTLY runs)"]["if"])
+        self.assertNotIn("inputs.publish", by_name["Validate the different live-base web sources"]["if"])
+        for name in ("Bind the artifact to its source key and output bytes", "Select the run artifact transport",
+                     "Name this run's web bundles"):
+            self.assertIn("inputs.publish", by_name[name]["if"])
+        swap_in = by_name["Put the live-base web bundles where the cache save reads"]["run"]
+        swap_out = by_name["Put the consumer tree's web bundles back"]["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "live-web-bundles-out").mkdir()
+            (root / "live-web-bundles-out" / "live.js").write_text("live")
+            env = dict(os.environ, RUNNER_TEMP=tmp)
+            subprocess.run(["bash", "-e", "-c", swap_in], env=env, check=True)
+            self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["live.js"])
+            subprocess.run(["bash", "-e", "-c", swap_out], env=env, check=True)
+            self.assertFalse((root / "web-bundles-out").exists())
+
+
 class R2WebTransport(unittest.TestCase):
     """Exercise the real archive client with only the remote store replaced."""
 
