@@ -582,4 +582,84 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     ("care install-timer", &[("Run the tick every five minutes", "acpmux care install-timer")]),
+    (
+        "gh-read",
+        &[
+            (
+                "A run's jobs through this machine's one GitHub poller",
+                "acpmux gh-read 'repos/octo/app/actions/runs/1/jobs?per_page=100'",
+            ),
+            (
+                "Take a kept answer up to five minutes old",
+                "acpmux gh-read repos/octo/app/pulls/1234 --fresh 300",
+            ),
+        ],
+    ),
+    (
+        "restore",
+        &[(
+            "Bring an archived chat back, its log fetched from cloud history if offloaded",
+            "acpmux restore api-review",
+        )],
+    ),
+    (
+        "scorecard replay",
+        &[
+            ("Check every recorded session's cache-prefix invariants", "acpmux scorecard replay"),
+            (
+                "Check a fixture state directory in CI",
+                "acpmux scorecard replay --home ./fixtures/state",
+            ),
+        ],
+    ),
+    (
+        "care",
+        &[
+            ("The disk, its budget and what each family would free", "acpmux care status"),
+            ("What a pass would remove, acting on nothing", "acpmux care clean --dry-run"),
+        ],
+    ),
+    ("care status", &[("The disk, its budget and forecast", "acpmux care status")]),
+    (
+        "care clean",
+        &[
+            ("Run a pass now, under the disk budget", "acpmux care clean"),
+            ("Only report, for worktrees alone", "acpmux care clean --dry-run --family worktrees"),
+        ],
+    ),
+    (
+        "care why",
+        &[("Why a path was kept or removed", "acpmux care why ~/.wt/checkouts/app/lane--fix")],
+    ),
+    (
+        "care tick",
+        &[
+            ("Sample the disk and run a pass if one is due", "acpmux care tick"),
+            ("Run the pass even with auto cleanup off", "acpmux care tick --force"),
+        ],
+    ),
+    (
+        "care install-timer",
+        &[("Install the five-minute timer that runs tick", "acpmux care install-timer")],
+    ),
+    (
+        "care paused-clean",
+        &[
+            (
+                "Plan a paused machine's clean of a checkout; removes nothing",
+                "acpmux care paused-clean ~/src/app --cache ~/.cache/sccache",
+            ),
+            (
+                "Remove what the plan names, ended worktrees too",
+                "acpmux care paused-clean ~/src/app --ended-worktrees --apply",
+            ),
+        ],
+    ),
+    (
+        "gh-write",
+        &[(
+            "Run a gh write with this shell's own login",
+            "acpmux gh-write -- pr merge 12 --squash",
+        )],
+    ),
 ];
