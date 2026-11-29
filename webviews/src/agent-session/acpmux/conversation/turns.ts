@@ -4110,6 +4110,12 @@ function steeredLiveTurn(
       turnStartedAtMs,
       before.some(isFinalAnswer),
     ).filter((row) => row.id !== provisional.id);
+    // Its "Worked for" reads what the ended turn's first fold reads, from the prompt to the message
+    // (`segment.until`): one fold alone here, its clock widened to a call that ran on past the send
+    // read longer while the turn ran than at its end (24s, then 35s, then 24s again).
+    const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
+    if (header >= 0 && user.kind === "user")
+      ended[header] = { ...ended[header]!, durationMs: Math.max(0, steer.at - user.at) };
   }
   // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
   const going = [

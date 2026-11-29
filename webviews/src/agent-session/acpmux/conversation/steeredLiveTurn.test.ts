@@ -165,6 +165,14 @@ test("a call still running when the person sent stays in the fold it started in,
   expect(kept(ended).some((id) => id.startsWith("build"))).toBe(false);
   expect(headers(going).map((row) => row.id)).toEqual(["worked-p1", "worked-s1"]);
   expect(headers(ended).map((row) => row.id)).toEqual(["worked-p1", "worked-s1"]);
+  // The stretch's time reads the same while the call runs on past the send, after it ended, and at
+  // the turn's end: prompt to message (the dev build read 24s, 35s, 24s).
+  const endedLater = {
+    ...done,
+    items: [{ ...done.items![0]!, tool: { ...done.items![0]!.tool!, startedAt: T + 150_000, endedAt: T + 230_000 } }],
+  };
+  const ranOn = live(at([endedLater, steer, call("docs", T + 207_000, "in_progress")]));
+  for (const rows of [going, ranOn, ended]) expect(headers(rows)[0]!.durationMs).toBe(STEER_AT - T);
 });
 
 test("the stretch's Worked for reads the ended turn's time when the harness started after the prompt", () => {
