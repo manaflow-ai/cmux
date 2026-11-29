@@ -172,7 +172,7 @@ impl Hub {
         if session.status() != SessionStatus::Closed {
             return false;
         }
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return true;
         }
         // A move only begun is not: a stopped chat is closed for its whole move.
@@ -711,6 +711,10 @@ impl Hub {
         steps.step("lock");
         let dir = receive_dir(text("receiveId").unwrap_or(""))?;
         let (manifest, files) = receive_manifest(&dir)?;
+        // Only names a start here lacks, by the finish's `envAsk` (step 10,
+        // `transfer_secrets.rs`): a name this daemon does not lack, or no `envAsk`, is not set.
+        let offered = self.offers_lacking(offered, params, &manifest).await;
+        let secrets_set: Vec<String> = offered.names().map(str::to_owned).collect();
         let incoming_epoch = manifest_epoch(&manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         require_epoch(incoming_floor, parse_epoch(params.get("epoch"))?)?;
@@ -798,7 +802,8 @@ impl Hub {
         steps.step("fence");
         let mut replace_native = false;
         if let Some(g) = &guard {
-            let replaceable = old.as_ref().and_then(|o| o.meta().agent_session_id);
+            let replaceable =
+                old.as_ref().and_then(|o| o.read_meta(|m| m.agent_session_id.clone()));
             let (meta, replace) =
                 self.guard_session(&bundle, g, text("cwd"), &from, replaceable.as_deref()).await?;
             replace_native = replace;
@@ -846,7 +851,7 @@ impl Hub {
         steps.step("meta_edits");
         if let Some(old) = old.as_ref() {
             if let Some(g) = &guard
-                && g.folder(&old.meta().cwd.to_string_lossy()).await.is_none()
+                && g.folder(&old.read_meta(|m| m.cwd.clone()).to_string_lossy()).await.is_none()
             {
                 return Err(transfer_error(
                     "exists",
@@ -1000,6 +1005,9 @@ impl Hub {
             split.set("importSteps", import);
         }
         summary.set("finishSteps", split);
+        if !secrets_set.is_empty() {
+            summary.set(super::transfer_secrets::SET_FIELD, json!(secrets_set));
+        }
         planted.keep();
         Ok(summary)
     }

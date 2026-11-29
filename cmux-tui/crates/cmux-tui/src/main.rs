@@ -1931,9 +1931,18 @@ pub fn main() -> std::process::ExitCode {
 
 /// The programs this binary runs when argv[0]'s file name is theirs (links
 /// beside bin/cmux, scripts/cmux-next/link-folded-hosts.sh, CMUX-570).
+/// The Cloud app server is `cmux-cloud-plugin`: `cmux-cloud` is the cmux Cloud
+/// CLI that people install and type, and bin/ comes first on PATH in every
+/// cmux terminal (CMUX-938).
 #[cfg(unix)]
 pub const FOLDED_HOSTS: &[&str] =
-    &["cmux-browser-host", "cmux-app-host", "cmux-agent-screen-detection", "cmux-cloud"];
+    &["cmux-browser-host", "cmux-app-host", "cmux-agent-screen-detection", "cmux-cloud-plugin"];
+
+/// Old argv[0] names this binary still answers as, but that no bundle links
+/// anymore: an app whose first-party manifest is older than this binary (a
+/// hot-applied bin/) still starts its Cloud server as bin/cmux-cloud.
+#[cfg(unix)]
+const LEGACY_FOLDED_HOSTS: &[&str] = &["cmux-cloud"];
 
 /// Set to `1` on a run through a folded name: the binary prints
 /// `folded-hosts: <name>...` ([`FOLDED_HOSTS`]) and exits, so the bundle
@@ -1957,7 +1966,7 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
         let exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
         return cmux_tui_core::tool_packs::run_as(name, &exe).map(low_byte);
     }
-    if !FOLDED_HOSTS.contains(&name) {
+    if !FOLDED_HOSTS.contains(&name) && !LEGACY_FOLDED_HOSTS.contains(&name) {
         return None;
     }
     if std::env::var_os(FOLDED_HOSTS_PROBE_ENV).is_some_and(|value| value == "1") {
@@ -1972,7 +1981,7 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
         // unwind: `cli::run` installs that hook (its own build is panic=abort).
         "cmux-agent-screen-detection" => cmux_agent_screen_detection::cli::run(args()),
         // What a `main` returning `io::Result` prints and exits with on an error.
-        "cmux-cloud" => match cmux_cloud::run_stdio() {
+        "cmux-cloud-plugin" | "cmux-cloud" => match cmux_cloud::run_stdio() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("Error: {error:?}");

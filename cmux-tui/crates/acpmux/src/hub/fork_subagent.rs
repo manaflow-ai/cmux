@@ -540,7 +540,7 @@ impl Hub {
         fork: &Arc<Session>,
         turns: &[crate::adopt_replay::PastTurn],
     ) -> bool {
-        let agent_sid = fork.meta().agent_session_id.unwrap_or_default();
+        let agent_sid = fork.read_meta(|m| m.agent_session_id.clone()).unwrap_or_default();
         let _order = fork.append_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.catch_up_locked(fork, false);
         for (i, turn) in turns.iter().enumerate() {
