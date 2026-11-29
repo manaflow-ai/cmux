@@ -328,10 +328,32 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
                 pass
             open_runs.append(run)
         busy_count = 0
+        jobs_by_id: dict = {}
+
+        def jobs_once(run: dict) -> list[dict]:
+            if run.get("id") not in jobs_by_id:
+                jobs_by_id[run.get("id")] = jobs_of(run)
+            return jobs_by_id[run.get("id")]
+
+        def only_open_holder(retry: dict) -> bool:
+            """Whether no other open loop run holds the push group. A run whose nightly-next-one left the slot
+            (or finished) keeps running its tail but holds nothing: 2026-11-29, push run 46214298365 of b9665b95
+            left the slot at 02:25 and ran on to 02:33; tick 46215681987 at 02:27 counted two open runs, so it
+            did not skip the head's retry 46215755555 (in resolve), read it as building and promoted nothing.
+            That retry then left the slot too, and no nightly built from 02:25 to 02:55."""
+            if len(every_open) == 1:
+                return True
+            others = [run for run in open_runs if run is not retry]
+            if len(others) + 1 < len(every_open):
+                # An open run outside RUN_LOOKBACK is not read here: keep the old answer.
+                return False
+            return not any(watch.run_holds_group(run, jobs_once(run), now) and not leaving_slot(jobs_once(run))
+                           for run in others)
+
         for run in open_runs:
-            jobs = jobs_of(run)
-            if (oldest_waiting is not None and len(every_open) == 1 and retry_of(run, head)
-                    and not retry_may_be_replaced(jobs)):
+            jobs = jobs_once(run)
+            if (oldest_waiting is not None and retry_of(run, head)
+                    and not retry_may_be_replaced(jobs) and only_open_holder(run)):
                 skipped_retry = True
                 continue
             # A finishing holder lets ONE run be promoted: only while no more loop runs are open than there are
