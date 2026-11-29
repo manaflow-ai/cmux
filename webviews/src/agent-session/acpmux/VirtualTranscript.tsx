@@ -5858,7 +5858,11 @@ function TranscriptView({
       Boolean(lastRow.below) &&
       turnEndCapture.current === undefined &&
       !thread.current?.hasAttribute(TURN_END_ATTR) &&
-      !(sends !== seenSends.current || performance.now() < sendRiseUntil.current);
+      // Only while the send's own motion plays (its rows rise with the line): the reply's first
+      // words landing after it, still inside the 1 s window `sendRiseUntil` keeps for late rows,
+      // left the line unpinned, and it jumped 30 px down and crept back (send-motion contract,
+      // chromium latest message).
+      !(sends !== seenSends.current || performance.now() < sendClockUntil.current);
     const carry = pinLiveLine(thread.current, pinLive, !followingRef.current);
     // The glide reads where the rows lie from this placement (each frame's `top` is set from it), not
     // from every mounted row's box. Rows that flow (a live resize) lie where the page puts them: read.
