@@ -8,6 +8,8 @@ full matrix untouched).
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -17,6 +19,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -100,6 +103,32 @@ class PlanTest(unittest.TestCase):
         p = fv.plan([*files, KIT + "Tests/CmuxMobileVoiceTests/VoiceTests.swift"], root=root)
         self.assertEqual(p["tests"], ["CmuxMobileVoiceTests"])
         self.assertFalse(p["app"])
+
+    def test_a_sparse_checkout_reads_rust_from_the_commit(self) -> None:
+        # Both CI callers check out sparsely, with cmux-tui/ left off disk. Before: every Rust path read as
+        # unreadable and took the Mac, so cmux#61886 (a cloud server change whose only routed files were
+        # generated cmux-cloud-wire .rs) ran the ios fast verdict on 5 heads (2026-11-28 01:58-07:35Z).
+        # After: the commit's text decides; a path the commit lacks (a deletion) still builds.
+        server = {
+            "cmux-tui/crates/cmux-cloud-wire/src/generated/ops_02.rs": "pub struct Op { pub id: u32 }\n",
+            "cmux-tui/crates/cmux-cloud-wire/src/generated/index.rs": "pub mod ops_02;\n",
+        }
+        ffi = {"cmux-tui/crates/cmux-mobile-core/src/api.rs": "#[uniffi::export]\npub fn ping() {}\n"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git = ["git", "-C", tmp, "-c", "user.email=t@t", "-c", "user.name=t"]
+            subprocess.run([*git, "init", "-q"], check=True)
+            for rel, text in {**server, **ffi}.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
+            subprocess.run([*git, "add", "-A"], check=True)
+            subprocess.run([*git, "commit", "-qm", "head"], check=True)
+            for rel in [*server, *ffi]:
+                (root / rel).unlink()  # what the sparse checkout leaves on disk: nothing under cmux-tui/
+            self.assertFalse(fv.affects(list(server), root=root))
+            self.assertFalse(fv.plan(list(server), root=root)["run"])
+            self.assertTrue(fv.affects(list(ffi), root=root))
+            self.assertTrue(fv.affects(["cmux-tui/crates/cmux-cloud-wire/src/gone.rs"], root=root))
 
     def test_the_matrix_cells_run_the_tests_that_read_them(self) -> None:
         p = self.plan("cmux-next-ios/reliability-matrix/cells.json")
@@ -254,6 +283,25 @@ class PlanTest(unittest.TestCase):
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0)
         self.assertIn("not posted", r.stdout)
+
+    def test_status_refused_on_every_token_fails_so_it_can_be_rerun(self) -> None:
+        # cmux#64513: every token refused on a spent rate limit; the job passed, so the verdict was lost.
+        def refuse(req, seconds=0, **kw):
+            return 403, b'{"message": "API rate limit exceeded for installation."}', {}
+
+        old, old_sleep = fv.gh_http.request, fv.time.sleep
+        fv.gh_http.request, fv.time.sleep = refuse, (lambda s: None)
+        env = {"REPO": "o/r", "SHA": "abc", "TOKENS": "t1 t2", "GITHUB_RUN_ID": "77"}
+        out = io.StringIO()
+        try:
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                code = fv.main(["status", "success", "Passed: kit build"])
+        finally:
+            fv.gh_http.request, fv.time.sleep = old, old_sleep
+        self.assertEqual(code, 1)
+        self.assertIn("::error::cmux/ios-fast (success) was not posted at abc", out.getvalue())
+        self.assertIn("gh run rerun 77 --failed", out.getvalue())
 
     def test_status_posts_the_context_capped(self) -> None:
         seen = []
@@ -503,8 +551,11 @@ class LandAffectedRouteTest(unittest.TestCase):
     def test_unknown_files_start_the_verdict(self) -> None:
         self.assertIn("pr-pipeline.yml", self.route(None)[0])
 
-    def test_a_landing_head_off_ios_starts_nothing(self) -> None:
-        self.assertNotIn("pr-pipeline.yml", self.route(["web/app/page.tsx"])[0])
+    def test_a_landing_head_off_ios_starts_no_ios_verdict(self) -> None:
+        self.assertNotIn("pr-pipeline.yml", self.route(["docs/a.md"])[0])
+        # A web head starts pr-pipeline.yml for the nightly gate's web typecheck alone, never the ios fast verdict.
+        start, why = self.route(["web/app/page.tsx"])
+        self.assertNotIn("ios fast verdict", why.get("pr-pipeline.yml", ""))
 
     def test_a_cheap_head_not_landing_still_waits(self) -> None:
         start, why = self.route([KIT + "Package.swift"], decided=("cheap", "ready head before ready-to-land"))
@@ -514,7 +565,13 @@ class LandAffectedRouteTest(unittest.TestCase):
         old = os.environ.get("CI_IOS_FAST_VERDICT")
         os.environ["CI_IOS_FAST_VERDICT"] = "0"
         try:
-            self.assertNotIn("pr-pipeline.yml", self.route([KIT + "Package.swift"])[0])
+            # The switch turns off the ios fast verdict's start only. pr-pipeline.yml can still start on the same head
+            # for another reason (the nightly gate's egress-scan-guards step routes the kit's Package.swift), and
+            # that start is not the verdict's.
+            start, why = self.route([KIT + "Package.swift"])
+            self.assertNotIn("ios fast verdict", why.get("pr-pipeline.yml", ""))
+            if "pr-pipeline.yml" in start:
+                self.assertIn("nightly gate", why["pr-pipeline.yml"])
         finally:
             if old is None:
                 os.environ.pop("CI_IOS_FAST_VERDICT")
@@ -532,7 +589,7 @@ class WorkflowTest(unittest.TestCase):
         # unset switch enabled and still lets an explicit '0' disable the verdict.
         # The hosted control probe is recorded in the 2026-11-27-ios-fast-unset-switch workflow note.
         self.assertEqual(self.jobs["ios-fast-runner"]["if"],
-                         "${{ !cancelled() && !inputs.web_browser_only && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
+                         "${{ !cancelled() && !inputs.web_browser_only && !inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
 
     def test_the_picker_plans_then_picks_only_when_a_target_changed(self) -> None:
         runner = self.jobs["ios-fast-runner"]
@@ -552,6 +609,18 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--device-family iphone", pick["run"])
         self.assertEqual(runner["runs-on"], self.jobs["ios-runner"]["runs-on"])
 
+    def test_the_fast_verdict_alone_can_name_its_hosted_mac(self) -> None:
+        # vars.CI_IOS_FAST_RUNNER (unset: off) sends only the fast verdict to a larger hosted Mac; the fork and
+        # non-manaflow clauses still come first, and the shared MACOS_RUNNER_* chain follows unchanged.
+        pick = next(s for s in self.jobs["ios-fast-runner"]["steps"] if s.get("id") == "pool")
+        variable = pick["env"]["RUNNER_VARIABLE"]
+        self.assertIn("'blacksmith-6vcpu-macos-26' || vars.CI_IOS_FAST_RUNNER || vars.MACOS_RUNNER_TESTS || "
+                      "vars.MACOS_RUNNER_IOS }}", variable)
+        self.assertLess(variable.index("head.repo.full_name != github.repository"), variable.index("CI_IOS_FAST_RUNNER"))
+        others = [s for job, spec in self.jobs.items() if job != "ios-fast-runner" for s in spec.get("steps", [])
+                  if "CI_IOS_FAST_RUNNER" in str(s.get("env", {}))]
+        self.assertEqual(others, [])
+
     def test_a_skipped_caller_need_never_skips_the_picker(self) -> None:
         # pr-router.yml's pipeline needs fast-gates, which skips on a landing head; the implicit success() reads the
         # caller's needs too, so without !cancelled() the picker skipped and cmux/ios-fast stayed pending (cmux#57755).
@@ -564,7 +633,17 @@ class WorkflowTest(unittest.TestCase):
         # A pass on the same inputs (ios-fast-runner's reuse lookup) skips the Mac.
         self.assertEqual(job["if"], "${{ needs.ios-fast-runner.outputs.run == 'true' && needs.ios-fast-runner.outputs.reused != 'true' }}")
         self.assertIn("needs.ios-fast-runner.outputs.runs_on", job["runs-on"])
-        self.assertIs(job["steps"][0]["with"]["clean"], False)
+        owned = next(s for s in job["steps"] if s.get("name") == "Checkout the merge commit")
+        self.assertIs(owned["with"]["clean"], False)
+        # A hosted Mac starts empty: it fetches blobless and leaves out only the verify/ proof media (47 of 54 s
+        # was the fetch, run 46185444100); an owned Mac's reused workspace keeps the full checkout.
+        hosted = job["steps"][0]
+        self.assertIn("hosted Mac", hosted["name"])
+        self.assertIn("startsWith(runner.name, 'blacksmith')", hosted["if"])
+        self.assertIn("CI_IOS_FAST_SPARSE_CHECKOUT", hosted["if"])
+        self.assertEqual(owned["if"], "${{ !(" + hosted["if"][4:-3] + ") }}")
+        self.assertEqual(hosted["with"]["filter"], "blob:none")
+        self.assertEqual(hosted["with"]["sparse-checkout"].split(), ["/*", "!/cmux-next-ios/verify/"])
         names = [s.get("name") for s in job["steps"]]
         run = next(s for s in job["steps"] if "ios_fast_verdict.sh" in s.get("run", ""))
         # owned_pool_rescue.py reads "Select Xcode" by name; the run needs the selected Xcode.
@@ -649,13 +728,147 @@ class WorkflowTest(unittest.TestCase):
 
     def test_no_new_switch_reads_unset_as_zero(self) -> None:
         bare = re.compile(r"(?<!format\('\{0\}', )\bvars\.([A-Z0-9_]+) *(?:!=|==) *'0'")
-        found = {m.group(1) for f in (ROOT / ".github/workflows").glob("*.y*ml") for m in bare.finditer(f.read_text())}
+        # A YAML comment that names the switch is prose, not an expression (pr-pipeline.yml's CI_RUN_FAIL_FAST note
+        # "with vars.CI_PR_PIPELINE_LINUX_FAIL_FAST == '0'" turned this red on the base with no bare read anywhere).
+        found = {m.group(1) for f in (ROOT / ".github/workflows").glob("*.y*ml")
+                 for line in f.read_text().splitlines() if not line.lstrip().startswith("#")
+                 for m in bare.finditer(line)}
         self.assertEqual(found - self.BARE_ZERO_SWITCHES, set(),
                          "use format('{0}', vars.NAME) != '0' (or (vars.NAME || '1') == '0'): unset reads as '0'")
 
     def test_the_runner_script_parses(self) -> None:
         subprocess.run(["bash", "-n", str(ROOT / "scripts/ci/ios_fast_verdict.sh")], check=True)
 
+    def test_the_kit_tests_are_bounded(self) -> None:
+        # A hung kit test is named by the stall window; the total bound is a backstop under the job's ceiling.
+        text = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
+        run = text[text.index('if [[ -n "$tests" ]]; then'):text.index('phase "kit tests')]
+        self.assertIn("hung_test_watchdog.py", run)
+        self.assertIn('--stall-seconds "${IOS_FAST_TEST_STALL_SECONDS:-300}"', run)
+        self.assertIn('--timeout-seconds "${IOS_FAST_TEST_TIMEOUT_SECONDS:-2100}"', run)
+        self.assertLess(run.index("hung_test_watchdog.py"), run.index("xcodebuild test-without-building"))
+
+    def test_the_watchdog_sees_each_test(self) -> None:
+        # Runs 46183201681 and 46183241499 (cmux#65273, two Macs): with -quiet the watchdog saw only "Testing started",
+        # and the 900 s total killed CmuxMobileLiveTests (1962 s healthy, run 46154061623) as "no test was in flight".
+        text = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
+        run = text[text.index('if [[ -n "$tests" ]]; then'):text.index('phase "kit tests')]
+        line = run[run.index("xcodebuild test-without-building"):].split("\n", 1)[0]
+        self.assertNotIn('"${common[@]}"', line)
+        self.assertIn('"${test_common[@]}"', line)
+        self.assertIn('[[ "$arg" == -quiet ]] || test_common+=("$arg")', run)
+        # The total bound fits under the job's ceiling with the setup and the kit build before it.
+        self.assertLess(2100 + 300, self.jobs["ios-fast"]["timeout-minutes"] * 60 + 1)
+
+    def test_the_kit_build_is_outside_the_test_bound(self) -> None:
+        # cmux#59376 run 46168068598: the bound covered the build too; the kit was still compiling at 900 s.
+        text = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
+        run = text[text.index('if [[ -n "$tests" ]]; then'):text.index('phase "kit tests')]
+        self.assertLess(run.index("xcodebuild build-for-testing"), run.index("hung_test_watchdog.py"))
+        self.assertNotIn("xcodebuild test \"", run)
+
+    def test_the_kit_test_run_streams_so_a_hang_is_named(self) -> None:
+        # cmux#59376 run 46185679058: -quiet left the watchdog "Testing started" only, 15 min, no test named.
+        text = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
+        run = text[text.index('if [[ -n "$tests" ]]; then'):text.index('phase "kit tests')]
+        test_run = run[run.index("hung_test_watchdog.py"):]
+        self.assertIn('"${test_common[@]}"', test_run)
+        self.assertNotIn('"${common[@]}"', test_run)
+        self.assertIn('[[ "$arg" == -quiet ]] ||', run)
+        self.assertIn("--stall-seconds", test_run)
+        self.assertIn("--sample-also", test_run)
+
+
+class LinuxAppBuildTest(unittest.TestCase):
+    """RFD 0051 route 9: CMUX_IOS_APP_BUILD_LINUX routes the ios-fast app build to the build fleet's Linux pool."""
+
+    SCRIPT = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
+
+    def harness(self, mode: str | None, client_exit: int | None, mac_exit: int = 0) -> tuple[int, str, str]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        client = d / "cmux-ci"
+        if client_exit is not None:
+            client.write_text(f"#!/usr/bin/env bash\necho \"client $*\"\nexit {client_exit}\n")
+            client.chmod(0o755)
+        leg = self.SCRIPT[self.SCRIPT.index("# --- the app on the build fleet's Linux pool"):
+                          self.SCRIPT.index("# --- CmuxMobileLinkFFI.xcframework")]
+        verdict = self.SCRIPT[self.SCRIPT.index("# The app's verdict:"):
+                              self.SCRIPT.index("# --- the kit: the changed targets'")]
+        shadow = self.SCRIPT[self.SCRIPT.index("# Shadow: the Mac's app verdict stands"):
+                             self.SCRIPT.index('phase "fast verdict total"')]
+        summary = d / "summary.md"
+        body = "\n".join([
+            "set -uo pipefail", f"tmp={d}", "app=1", 'phase() { echo "phase $1"; }', 'mac_app=""',
+            f'app_build() {{ echo MAC_APP_BUILD; mac_app={mac_exit}; return {mac_exit}; }}',
+            f"summary={summary}", leg, verdict, "status=0", "app_verdict || status=1", shadow, 'exit "$status"'])
+        env = {"PATH": os.environ["PATH"], "CMUX_CI_CLIENT": str(client), "HOME": str(d)}
+        if mode is not None:
+            env["CMUX_IOS_APP_BUILD_LINUX"] = mode
+        r = subprocess.run(["bash", "-c", body], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr, summary.read_text() if summary.exists() else ""
+
+    def agreement(self, out: str) -> dict:
+        line = next(l for l in out.splitlines() if l.startswith("IOS_APP_BUILD_AGREEMENT "))
+        return json.loads(line.split(" ", 1)[1])
+
+    def test_unset_is_shadow_the_mac_verdict_with_linux_recorded(self) -> None:
+        code, out, summary = self.harness(None, client_exit=0)
+        self.assertEqual(code, 0)
+        self.assertIn("MAC_APP_BUILD", out)
+        self.assertIn("app build on Linux (shadow): build fleet ios-build sim-products at ", out)
+        a = self.agreement(out)
+        self.assertEqual((a["linux"], a["mac"], a["agree"]), ("pass", "pass", "yes"))
+        self.assertIn("Linux shadow", summary)
+
+    def test_shadow_never_changes_the_verdict(self) -> None:
+        code, out, _ = self.harness("shadow", client_exit=1, mac_exit=0)
+        self.assertEqual(code, 0)
+        a = self.agreement(out)
+        self.assertEqual((a["linux"], a["mac"], a["agree"]), ("fail", "pass", "no"))
+        code, out, _ = self.harness("shadow", client_exit=0, mac_exit=1)
+        self.assertEqual(code, 1)
+
+    def test_shadow_no_answer_does_not_count(self) -> None:
+        _, out, _ = self.harness("shadow", client_exit=4)
+        self.assertEqual(self.agreement(out)["agree"], "none")
+
+    def test_on_a_linux_pass_takes_no_mac(self) -> None:
+        code, out, _ = self.harness("on", client_exit=0, mac_exit=1)
+        self.assertEqual(code, 0)
+        self.assertNotIn("MAC_APP_BUILD", out)
+        self.assertNotIn("IOS_APP_BUILD_AGREEMENT", out)
+
+    def test_on_a_linux_failure_is_red(self) -> None:
+        code, out, _ = self.harness("on", client_exit=1, mac_exit=0)
+        self.assertEqual(code, 1)
+        self.assertNotIn("MAC_APP_BUILD", out)
+
+    def test_on_no_answer_falls_back_to_the_mac(self) -> None:
+        code, out, _ = self.harness("on", client_exit=5, mac_exit=0)
+        self.assertEqual(code, 0)
+        self.assertIn("MAC_APP_BUILD", out)
+        self.assertIn("no answer from the build fleet", out)
+
+    def test_no_client_is_the_mac_only(self) -> None:
+        for mode in ("on", "shadow"):
+            with self.subTest(mode=mode):
+                code, out, _ = self.harness(mode, client_exit=None, mac_exit=0)
+                self.assertEqual(code, 0)
+                self.assertIn("MAC_APP_BUILD", out)
+                self.assertNotIn("IOS_APP_BUILD_AGREEMENT", out)
+
+    def test_off_starts_no_linux_build(self) -> None:
+        code, out, _ = self.harness("off", client_exit=0)
+        self.assertEqual(code, 0)
+        self.assertIn("MAC_APP_BUILD", out)
+        self.assertNotIn("app build on Linux", out)
+
+    def test_the_pipeline_passes_the_switch_shadow_by_default(self) -> None:
+        jobs = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]
+        run = next(s for s in jobs["ios-fast"]["steps"] if "ios_fast_verdict.sh" in s.get("run", ""))
+        self.assertEqual(run["env"]["CMUX_IOS_APP_BUILD_LINUX"], "${{ vars.CMUX_IOS_APP_BUILD_LINUX || 'shadow' }}")
 
 if __name__ == "__main__":
     unittest.main()

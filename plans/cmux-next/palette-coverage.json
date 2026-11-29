@@ -3,7 +3,9 @@
   "inventoried": [
     "action",
     "menu",
-    "cli"
+    "cli",
+    "shortcut",
+    "setting"
   ],
   "keep": [
     {
@@ -22,7 +24,7 @@
       "reason": "keep: an agent asks to show a site's cookie import card (`cmux import suggest`); a person imports with the palette's Import from Browser (importFromBrowser)"
     }
   ],
-  "cli_source": "cmux-tui 2b2b65097183bd9a12694c57ab8539f3d06cc378",
+  "cli_source": "cmux-tui 3078491b9abd71056846161b2adfa2ae6d0937b8",
   "cli_verbs": [
     {
       "verb": "accounts list",
@@ -62,6 +64,10 @@
     },
     {
       "verb": "acp capabilities",
+      "reason": "keep: acpmux's own agent-session CLI for scripts and other agents (dispatch, briefs, stdio, peers); a person starts and finds chats with the palette's New Agent Chat and Search Agent Chats"
+    },
+    {
+      "verb": "acp care",
       "reason": "keep: acpmux's own agent-session CLI for scripts and other agents (dispatch, briefs, stdio, peers); a person starts and finds chats with the palette's New Agent Chat and Search Agent Chats"
     },
     {
@@ -113,6 +119,10 @@
       "reason": "keep: acpmux's own agent-session CLI for scripts and other agents (dispatch, briefs, stdio, peers); a person starts and finds chats with the palette's New Agent Chat and Search Agent Chats"
     },
     {
+      "verb": "acp exec-router",
+      "reason": "keep: acpmux's own agent-session CLI for scripts and other agents (dispatch, briefs, stdio, peers); a person starts and finds chats with the palette's New Agent Chat and Search Agent Chats"
+    },
+    {
       "verb": "acp fetch",
       "reason": "keep: acpmux's own agent-session CLI for scripts and other agents (dispatch, briefs, stdio, peers); a person starts and finds chats with the palette's New Agent Chat and Search Agent Chats"
     },
@@ -126,6 +136,10 @@
     },
     {
       "verb": "acp gc",
+      "reason": "keep: acpmux's own agent-session CLI for scripts and other agents (dispatch, briefs, stdio, peers); a person starts and finds chats with the palette's New Agent Chat and Search Agent Chats"
+    },
+    {
+      "verb": "acp gh-read",
       "reason": "keep: acpmux's own agent-session CLI for scripts and other agents (dispatch, briefs, stdio, peers); a person starts and finds chats with the palette's New Agent Chat and Search Agent Chats"
     },
     {
@@ -222,6 +236,10 @@
     },
     {
       "verb": "acp resolve",
+      "reason": "keep: acpmux's own agent-session CLI for scripts and other agents (dispatch, briefs, stdio, peers); a person starts and finds chats with the palette's New Agent Chat and Search Agent Chats"
+    },
+    {
+      "verb": "acp restore",
       "reason": "keep: acpmux's own agent-session CLI for scripts and other agents (dispatch, briefs, stdio, peers); a person starts and finds chats with the palette's New Agent Chat and Search Agent Chats"
     },
     {
@@ -597,6 +615,10 @@
       "reason": "keep: a developer tool: apps published from a folder on this machine (`cmux app publish`), not the cmux app"
     },
     {
+      "verb": "app mac-screen-replay",
+      "reason": "keep: a developer tool: plays a recorded screen share into a Screen Sharing tab and prints decode timing, for perf work"
+    },
+    {
       "verb": "app mac-screens",
       "reason": "keep: a read for scripts and agents (Mac Screen viewer speed: first frame, fps, round trip); the tab's stats line shows the same"
     },
@@ -917,46 +939,6 @@
       "palette": "history.reopen"
     },
     {
-      "verb": "coderouter claude add api-key",
-      "palette": "accounts.connect"
-    },
-    {
-      "verb": "coderouter claude add bedrock",
-      "palette": "accounts.connect"
-    },
-    {
-      "verb": "coderouter claude add oauth-token",
-      "palette": "accounts.connect"
-    },
-    {
-      "verb": "coderouter claude clear",
-      "reason": "keep: CodeRouter account plumbing (clear a team's accounts); the palette's Accounts… (accounts.show) manages accounts for a person"
-    },
-    {
-      "verb": "coderouter claude disable",
-      "reason": "keep: CodeRouter account plumbing (disable one account); the palette's Accounts… (accounts.show) manages accounts for a person"
-    },
-    {
-      "verb": "coderouter claude enable",
-      "reason": "keep: CodeRouter account plumbing (enable one account); the palette's Accounts… (accounts.show) manages accounts for a person"
-    },
-    {
-      "verb": "coderouter claude list",
-      "reason": "keep: a read for scripts and agents (CodeRouter accounts); the app shows the same state on screen"
-    },
-    {
-      "verb": "coderouter claude remove",
-      "palette": "accounts.remove"
-    },
-    {
-      "verb": "coderouter machines",
-      "reason": "keep: a read for scripts and agents (CodeRouter machines); the app shows the same state on screen"
-    },
-    {
-      "verb": "coderouter status",
-      "reason": "keep: a read for scripts and agents (CodeRouter's state); the app shows the same state on screen"
-    },
-    {
       "verb": "completion bash",
       "reason": "keep: prints a shell completion script to stdout for a shell's setup"
     },
@@ -1069,12 +1051,20 @@
       "reason": "keep: a person runs it as `/customize discard` in the chat Customize… (customize.open) opens"
     },
     {
+      "verb": "customize docs",
+      "reason": "keep: what the customizing agent reads and checks, not a person action; a person customizes with Customize… (customize.open)"
+    },
+    {
       "verb": "customize doctor",
       "reason": "keep: what the customizing agent reads and checks, not a person action; a person customizes with Customize… (customize.open)"
     },
     {
       "verb": "customize generations",
       "reason": "keep: a read (every generation, newest first)"
+    },
+    {
+      "verb": "customize go",
+      "reason": "keep: a person runs it from the Go button on the try card Customize… (customize.open) shows; the verb is that button's script form"
     },
     {
       "verb": "customize keep",
@@ -1113,8 +1103,16 @@
       "reason": "keep: a read (which library entries are on)"
     },
     {
+      "verb": "customize pack",
+      "reason": "keep: packages a stylesheet or settings for the customizing agent and scripts; a person customizes with Customize… (customize.open)"
+    },
+    {
       "verb": "customize profiles",
       "reason": "keep: a read (the saved profiles)"
+    },
+    {
+      "verb": "customize prompts",
+      "reason": "keep: what the customizing agent reads and checks, not a person action; a person customizes with Customize… (customize.open)"
     },
     {
       "verb": "customize recipes",
@@ -1229,8 +1227,60 @@
       "reason": "keep: a read for scripts and agents (this Mac's bytes per service through its link host); the app shows the same state on screen"
     },
     {
+      "verb": "docs guide",
+      "palette": "help.documentation"
+    },
+    {
       "verb": "docs search",
       "reason": "keep: searches the CLI's command catalog for scripts; the palette's cmux Documentation… is the person's row"
+    },
+    {
+      "verb": "env add-file",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env create",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env default",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env edit",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env list",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env logs",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env rm-file",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env set-secret",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env set-var",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env show",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env unset-secret",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
+    },
+    {
+      "verb": "env unset-var",
+      "reason": "keep: Cloud environment setup for scripts and agents (repo, files, secrets, variables); a person sets environments up in Settings"
     },
     {
       "verb": "errors",
@@ -1385,6 +1435,10 @@
       "reason": "keep: runs gh with cmux's GitHub credential for agents"
     },
     {
+      "verb": "github login",
+      "palette": "accounts.githubConnect"
+    },
+    {
       "verb": "github setup",
       "palette": "accounts.githubConnect"
     },
@@ -1395,10 +1449,6 @@
     {
       "verb": "harness codex-runtime",
       "reason": "keep: installs or inspects the managed Codex runtime for setup scripts"
-    },
-    {
-      "verb": "harness disable",
-      "reason": "keep: withdraws a repo folder profile's confirmation for scripts and setup (`--folder DIR`); a confirmation already lapses on its own when the profile's bytes change, and the app asks again on the next run with its Enable harness sheet"
     },
     {
       "verb": "harness doctor",
@@ -1619,6 +1669,14 @@
     {
       "verb": "link uninstall-agent",
       "reason": "keep: the overlay link's lifecycle (key, peers, serve, dial) that pairing and the server run, not a person action"
+    },
+    {
+      "verb": "login",
+      "palette": "palette.auth.signIn"
+    },
+    {
+      "verb": "login eval",
+      "reason": "keep: a sign-in for scripts and evals (a non-interactive token login), not a person's sign-in; the palette's Sign In is that"
     },
     {
       "verb": "machine ls",
@@ -2117,6 +2175,10 @@
       "palette": "openSettings"
     },
     {
+      "verb": "settings explain",
+      "reason": "keep: a read for scripts and agents (why a setting has its value: file, default or override); the app shows the same state in Settings"
+    },
+    {
       "verb": "settings get",
       "reason": "keep: a read for scripts and agents (a setting); the app shows the same state on screen"
     },
@@ -2513,6 +2575,38 @@
       "reason": "keep: synthetic input (keys, text, mouse, wheel, write) for scripts and agents; a person types into the pane"
     },
     {
+      "verb": "token create",
+      "reason": "keep: API token management for scripts and CI (create, list, revoke, scoped GitHub access); a person signs in with the palette's Sign In"
+    },
+    {
+      "verb": "token github allow",
+      "reason": "keep: API token management for scripts and CI (create, list, revoke, scoped GitHub access); a person signs in with the palette's Sign In"
+    },
+    {
+      "verb": "token github list",
+      "reason": "keep: API token management for scripts and CI (create, list, revoke, scoped GitHub access); a person signs in with the palette's Sign In"
+    },
+    {
+      "verb": "token github remove",
+      "reason": "keep: API token management for scripts and CI (create, list, revoke, scoped GitHub access); a person signs in with the palette's Sign In"
+    },
+    {
+      "verb": "token list",
+      "reason": "keep: API token management for scripts and CI (create, list, revoke, scoped GitHub access); a person signs in with the palette's Sign In"
+    },
+    {
+      "verb": "token revoke",
+      "reason": "keep: API token management for scripts and CI (create, list, revoke, scoped GitHub access); a person signs in with the palette's Sign In"
+    },
+    {
+      "verb": "token uses",
+      "reason": "keep: API token management for scripts and CI (create, list, revoke, scoped GitHub access); a person signs in with the palette's Sign In"
+    },
+    {
+      "verb": "usage cache waste",
+      "reason": "keep: a read for scripts and agents (prompt-cache misses and their cost); a measurement, not an action"
+    },
+    {
       "verb": "video open",
       "reason": "keep: a script or agent opens a video file or URL in a tab; a person opens files with Open File… (file.open)"
     },
@@ -2699,6 +2793,10 @@
     {
       "verb": "window list",
       "reason": "keep: a read for scripts and agents (windows); the app shows the same state on screen"
+    },
+    {
+      "verb": "window record",
+      "reason": "keep: records a window to an mp4 for scripts and agents (bug videos, demos); a person records with the system's screen recording"
     },
     {
       "verb": "workflow list",
