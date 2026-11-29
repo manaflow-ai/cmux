@@ -82,10 +82,20 @@
       "fallback": "ubuntu-24.04 when unset; the selector keeps fork pull requests on the untrusted hosted runner",
       "after_minutes": 5
     },
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "an overflow switch, not a host: unset (the default), own-branch Linux jobs take cmux-linux, the label on the shared Linux runners (vars.CI_OVERFLOW_LINUX || 'cmux-linux'); an operator or the watchdog sets it only during an outage of those runners and deletes it after, which puts new runs back on cmux-linux",
+      "after_minutes": 5,
+      "note": "Read by cmux-next-ios-verify-requeue.yml and cmux-tui-artifacts.yml (scripts/ci/one_linux_label.py)."
+    },
     "CI_OVERFLOW_MAC": {
       "fallback": "an overflow switch, not a host: unset (the default), every own-branch Mac job that needs only a plain Mac with Xcode 26.6 takes cmux-mac, the label on the 60 shared Mac runners (vars.CI_OVERFLOW_MAC || 'cmux-mac'); an operator or the watchdog sets it to a bare Blacksmith macOS label only during an outage of those runners and deletes it after, which puts new runs back on cmux-mac",
       "after_minutes": 5,
       "note": "docs/design/ci-v2.md, \"Blacksmith is a switch, not a route\". Leo, 2026-11-21: \"unfuck the labels. idk why you guys named them such stupid things in the first place\" (ask c-ab6690acae)."
+    },
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "an overflow switch, not a host: unset (the default), the Linux jobs that read it take cmux-linux, the shared Linux pool label (vars.CI_OVERFLOW_LINUX || 'cmux-linux'); an operator sets it only during an outage of that pool and deletes it after, which puts new runs back on cmux-linux",
+      "after_minutes": 5,
+      "note": "Read by cmux-next-ios-verify-requeue.yml's requeue job and cmux-tui-artifacts.yml's daemon-test pool (scripts/ci/one_linux_label.py); the Linux twin of CI_OVERFLOW_MAC."
     },
     "CI_FORK_LINUX_RUNNER": {
       "fallback": "unset by default, so a fork pull_request's Linux job (pinned-files-mirror.yml mirror, swift-linux-packages.yml linux-targets) takes GitHub-hosted ubuntu-24.04 in the same runs-on (`vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04'`); it is read only on a pull_request from a fork, never on a push or a same-repository pull_request, which take cmux-linux. Clearing it puts fork runs back on ubuntu-24.04",
