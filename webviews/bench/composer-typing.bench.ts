@@ -511,6 +511,11 @@ async function measure(
         () => (window as unknown as { __longTasks?: { at: number; ms: number }[] }).__longTasks ?? [],
       )) as { at: number; ms: number }[]
     ).filter((task) => task.at + task.ms >= since && task.at <= until);
+    // Where each long task falls: its start from the window's start, against the typing run's length.
+    if (long.length)
+      console.log(
+        `LONG-TASKS ${mode} ${length}: ${long.map((task) => `${Math.round(task.ms)}ms at +${Math.round(task.at - since)}ms`).join(", ")} (keys typed over ${Math.round(typedMs)} ms)`,
+      );
     let cpuProfile: CpuProfile | undefined;
     if (PROFILE) {
       const { profile } = (await cdp.send("Profiler.stop")) as { profile: CpuProfile };
@@ -523,7 +528,9 @@ async function measure(
     })) as { renders: Record<string, number>; typing: Record<string, any> };
     await streaming;
     if (PROBE)
-      console.log(`PROBE ${JSON.stringify({ mode, length, probe: await page.evaluate(() => (window as any).__probe?.()) })}`);
+      console.log(
+        `PROBE ${JSON.stringify({ mode, length, probe: await page.evaluate(() => (window as any).__probe?.()) })}`,
+      );
     if (typedEvents) {
       await cdp.send("DOM.getDocument", { depth: 0 });
       await reportTrace(`${mode}-typing ${rows}rows`, typedEvents, { keys: KEYS }, mapUrl, cdp);

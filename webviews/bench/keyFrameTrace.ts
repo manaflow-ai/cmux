@@ -244,6 +244,20 @@ export function reportFrames(
         .map(([k, v]) => `${r2(v)}ms ${k}`)
         .join(" | ")}`,
     );
+    // The tasks right after it: a longtask entry can be the task plus the frame it delays.
+    const after = windowTasks.filter((n) => n.start >= t.end && n.start < t.end + 150000 && n.end - n.start >= 4000);
+    out(
+      `LONG-AFTER ${after
+        .map(
+          (n) =>
+            `+${r2((n.start - t.end) / 1000)}ms ${r2((n.end - n.start) / 1000)}ms ${whatTask(n)} [${[...within(n)]
+              .filter((x) => x !== n && x.end - x.start >= 3000)
+              .slice(0, 5)
+              .map((x) => `${x.name}=${r2((x.end - x.start) / 1000)}`)
+              .join(",")}]`,
+        )
+        .join(" ; ")}`,
+    );
   }
   return summary;
 }
