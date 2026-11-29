@@ -644,10 +644,16 @@ jobs:
       # Same toolchain as reload-build.yml: the webviews `vp build` runs on node,
       # and check-webviews-bun-version.sh refuses a bun older than the
       # webviews/package.json devEngines pin, which stopped run 41798237731.
+      # TOOLCHAIN_R2_ALL: this job runs on the self-hosted nightly Macs, which the
+      # restore skips by default; without it Setup Node read GitHub's version
+      # manifest and the installation's hourly limit refused it (runs
+      # 46236449453 and 46245954782 on 2026-11-29), as backend.yml already guards.
       - name: Restore pinned Node 24.22.1 from the CI cache bucket
         if: env.CMUX_PROOF_BUILD != 'published'
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       # Node comes from the runner's tool cache, else nodejs.org (scripts/ci/ensure-setup-node.sh: sha256 checked, curl
@@ -663,6 +669,8 @@ jobs:
         if: env.CMUX_PROOF_BUILD != 'published'
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
