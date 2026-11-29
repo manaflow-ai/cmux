@@ -28,6 +28,8 @@ extension AgentPaneView {
     public func adoptSession(_ session: String, tab: String? = nil, revealTurn: String? = nil, place: AgentPaneScrollAnchor?? = nil,
                              moved: (@MainActor () -> Void)? = nil) -> Bool {
         guard model.adoptSpareSession(session) else { return false }
+        // A spare adopted for a subagent's pane: the page built again after a crash or reload shows it too.
+        model.shownSubagent = AgentPaneShownSubagent(reveal: revealTurn, session: session)
         holdPageAway(moved: moved)
         // A New Tab page drew without it (AgentTabStore.makeView); the chat's pane keeps it until it drew.
         // On before the loading state begins: that is where the chat-open trace binds and takes its
