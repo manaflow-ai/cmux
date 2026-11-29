@@ -80,6 +80,11 @@ pub struct Timings {
     pub max_body: usize,
     /// How long a refused answer's body is read before its connection is dropped.
     pub drain: Duration,
+    /// How long a request whose hub credential the policy cannot fill yet waits for it
+    /// (`vault.egress_unfilled`): a credential file mid-rewrite, a failed read.
+    pub unfilled_wait: Duration,
+    /// How often that wait re-reads the policy.
+    pub unfilled_step: Duration,
 }
 
 impl Default for Timings {
@@ -95,6 +100,8 @@ impl Default for Timings {
             ping: Duration::from_secs(15),
             max_body: 64 << 20,
             drain: Duration::from_secs(10),
+            unfilled_wait: Duration::from_secs(8),
+            unfilled_step: Duration::from_millis(500),
         }
     }
 }
