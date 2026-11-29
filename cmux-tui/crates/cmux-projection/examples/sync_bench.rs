@@ -297,10 +297,9 @@ fn pick(root: &Path, manifest: &Manifest, max_files: usize) -> Vec<String> {
             let path = manifest.path_of(index);
             let name = path.rsplit('/').next().unwrap_or("");
             if name == *want {
-                match manifest.entry(index).map(|e| e.kind) {
-                    Some(Kind::File) => add(index, &mut picked),
-                    Some(Kind::Dir) => {
-                        let e = manifest.entry(index).unwrap();
+                match manifest.entry(index) {
+                    Some(e) if e.kind == Kind::File => add(index, &mut picked),
+                    Some(e) if e.kind == Kind::Dir => {
                         for child in e.first_child..e.first_child + e.children {
                             add(child, &mut picked);
                         }
@@ -344,9 +343,7 @@ fn pick(root: &Path, manifest: &Manifest, max_files: usize) -> Vec<String> {
         let mut files: Vec<u32> = (0..manifest.len() as u32)
             .filter(|&i| manifest.entry(i).is_some_and(|e| e.kind == Kind::File))
             .collect();
-        files.sort_by_key(|&i| {
-            (std::cmp::Reverse(manifest.entry(i).map_or(0, |e| e.mtime_ns)), i)
-        });
+        files.sort_by_key(|&i| (std::cmp::Reverse(manifest.entry(i).map_or(0, |e| e.mtime_ns)), i));
         for index in files.into_iter().take(max_files * 4) {
             add(index, &mut picked);
         }
@@ -418,9 +415,7 @@ fn main() -> anyhow::Result<()> {
     served.resize_with(manifest.len(), || None);
     for (relative, path) in paths {
         let Ok(meta) = std::fs::metadata(&path) else { continue };
-        if let Some(slot) =
-            manifest.resolve(&relative).and_then(|i| served.get_mut(i as usize))
-        {
+        if let Some(slot) = manifest.resolve(&relative).and_then(|i| served.get_mut(i as usize)) {
             *slot = Some(Served { path, size: meta.len(), mtime_ns: mtime_ns(&meta) });
         }
     }
@@ -498,7 +493,11 @@ fn main() -> anyhow::Result<()> {
                     };
                     fields = format!(
                         ",\"complete\":{},\"full\":{},\"away\":{},\"timed_out\":{stopped},\"requests\":{},\"projected_s\":{projected:.1},\"cache_bytes\":{}",
-                        r.complete, r.full, r.away, r.requests, overlay.cache_bytes()
+                        r.complete,
+                        r.full,
+                        r.away,
+                        r.requests,
+                        overlay.cache_bytes()
                     );
                 }
                 other => anyhow::bail!("unknown arm {other}"),
