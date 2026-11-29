@@ -39,12 +39,14 @@
 
 use super::*;
 use crate::agent::Attached;
+use crate::agent_credentials::Family as CredentialFamily;
 use crate::agent_host::{self, HostRecord, Liveness};
 use cmux_json::JsonSet as _;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 mod auth;
+mod breaker;
 mod held;
 pub(crate) mod policy;
 mod reaper;
@@ -52,6 +54,7 @@ mod reserved;
 mod spare;
 mod spare_guard;
 mod start;
+pub(crate) use breaker::status_line as breaker_status_line;
 use held::{TapSlot, holding_inbound, holding_tap};
 use policy::{Origin, Pool, PoolKey, Role, Take};
 pub(crate) use reaper::run_reaper;
@@ -128,6 +131,8 @@ pub(crate) struct PoolState {
     /// Holds spares the RSS cap ended, refuses spares that would not fit, and rate limits the
     /// spare starts the daemon makes on its own (`spare_guard.rs`).
     spare_guard: StdMutex<spare_guard::SpareGuard>,
+    /// The one budget every background start spends (`breaker.rs`).
+    breaker: StdMutex<breaker::StartBreaker>,
 }
 
 type Spec = (String, Option<String>);
@@ -152,6 +157,7 @@ impl PoolState {
             spare_restart: StdMutex::new(Vec::new()),
             spare_wake: Notify::new(),
             spare_presence_busy: AtomicBool::new(false),
+            breaker: StdMutex::new(breaker::StartBreaker::default()),
             spare_presence_retry_at: StdMutex::new(None),
             spare_guard: StdMutex::new(Default::default()),
         }
@@ -196,6 +202,9 @@ pub(super) struct Pooled {
     /// The answer its claim's spec asked for the person's own `cmux` entry
     /// (`PoolSpec::answer`): the claiming chat's start reads it (`record_spawn_inputs`).
     codex_answer: Option<crate::agent_tools::CodexAnswer>,
+    /// When it became ready on the hub's clock (`pool_want`), so an end soon after counts as
+    /// churn (`breaker.rs`).
+    ready_at: Duration,
 }
 
 impl Pooled {
@@ -262,8 +271,8 @@ pub struct PrewarmRequest {
 
 /// The parts of a coming `session/new` a hint names beyond its harness and folder: the model it
 /// pins (`_meta.acpmux.model`), its workspace (`_meta.acpmux.workspaceId`) and the owner's Cloud
-/// credential (`_meta.acpmux.credentials`, this machine's own socket only). An entry warmed with a
-/// credential is hinted only: never a spare or a last-used entry, which outlive the hint.
+/// credential (`_meta.acpmux.credentials`, this machine's own socket only). Hints carrying
+/// API keys or Claude setup tokens are declined. Other credentialed entries only live as long as the hint.
 #[derive(Debug, Clone, Default)]
 pub struct PrewarmShape {
     pub model: Option<String>,
@@ -281,13 +290,16 @@ fn pool_dir() -> PathBuf {
     agent_host::pool_dir(&agent_host::hosts_dir())
 }
 
+pub(super) fn uses_prompt_suggestions(spawn: &HarnessProfile) -> bool {
+    spawn.kind == crate::config::HarnessKind::ClaudeStdio
+        || crate::codex_app_server::is_profile_launch(&spawn.argv)
+}
+
 /// The `agents.promptSuggestions` switch a pooled agent of `spawn` reads once as its host starts
 /// (Claude Code's `initialize`, the Codex app-server translator), as `enabled` reads it now;
 /// `None` for a harness that reads none, so a change there never discards it.
 fn suggestions_at_start(spawn: &HarnessProfile, enabled: impl FnOnce() -> bool) -> Option<bool> {
-    let reads = spawn.kind == crate::config::HarnessKind::ClaudeStdio
-        || crate::codex_app_server::is_profile_launch(&spawn.argv);
-    reads.then(enabled)
+    uses_prompt_suggestions(spawn).then(enabled)
 }
 
 /// The names of the agent tool servers `tools` gives a session whose spawn env is `env`
@@ -365,6 +377,9 @@ mod key_tests;
 #[path = "model_tests.rs"]
 mod model_tests;
 
+#[cfg(all(test, unix))]
+mod prewarm_tests;
+
 /// The pool's one-reaper claim (`PoolState::reaper`), held by the running reaper task. Dropping
 /// it while held (the task unwinding from a panic) clears the flag, so `start_pool_reaper` starts
 /// a new reaper instead of only waking one that is gone. Released by hand on the normal exit, where
@@ -400,6 +415,11 @@ pub(super) fn key_env(
 ) -> std::collections::BTreeMap<&str, &str> {
     env.iter()
         .filter(|(k, _)| k.as_str() != crate::sr2_priority::PERSON_ENV)
+        // The session manifest's markers are the session's, not its launch's (`session_manifest.rs`).
+        .filter(|(k, _)| {
+            k.as_str() != crate::session_manifest::RECORDED_ENV
+                && k.as_str() != crate::session_manifest::CODEX_ENV
+        })
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect()
 }
@@ -472,7 +492,9 @@ impl Hub {
             .collect();
         drop(pool);
         let rss: u64 = lock(&self.pool.pool).ready_mut().map(|p| p.rss).sum();
-        json!({"entries": entries, "rssBytes": rss})
+        let now = lock(&self.clock).now();
+        let breaker = lock(&self.pool.breaker).view(now);
+        json!({"entries": entries, "rssBytes": rss, "breaker": breaker})
     }
 
     /// The key and spawn line a new session drafted as `draft` would get.
@@ -646,6 +668,14 @@ impl Hub {
         if req.release {
             return Ok(self.pool_release(req).await);
         }
+        // Cloud opt-out and Disconnect reach bound sessions. Keep these hints out of the pool.
+        if req.shape.credential.as_ref().is_some_and(|credential| {
+            matches!(credential.family(), CredentialFamily::Gemini | CredentialFamily::Grok)
+                || credential.key_provider().is_some()
+                || credential.uses_claude_subscription_token()
+        }) {
+            return Ok(json!({"accepted": false}));
+        }
         if crate::launch_policy::agent_launch_disabled() {
             return Ok(
                 json!({"accepted": false, "reason": crate::launch_policy::DISABLED_MESSAGE}),
@@ -717,7 +747,7 @@ impl Hub {
         };
         let (released, ended) =
             lock(&self.pool.pool).release(&spec.key.cwd, Some(&spec.key.harness));
-        self.pool_discard(ended);
+        self.pool_end_unused(ended);
         json!({"released": released})
     }
 
@@ -760,15 +790,22 @@ impl Hub {
             pool.set_hinted_per_harness(per_harness);
             pool.want(role, spec.key.clone(), now)
         };
-        self.pool_discard(wanted.evicted);
+        self.pool_end_unused(wanted.evicted);
         self.start_pool_reaper();
         let Some(generation) = wanted.start else { return };
+        // Every background start spends the breaker's budget (`breaker.rs`); over it, or while
+        // it is tripped, the key stays wanted with nothing started.
+        if !lock(&self.pool.breaker).admit(&spec.key.harness, now) {
+            lock(&self.pool.pool).failed(&spec.key, generation);
+            return;
+        }
         #[cfg(debug_assertions)]
         crate::hub::full_access_bound::POOL_STARTS.send_modify(|n| *n += 1);
         let hub = self.clone();
         self.scope.spawn_named("pool-start", async move {
             match hub.spawn_pooled(&spec, &off).await {
-                Ok(p) => {
+                Ok(mut p) => {
+                    p.ready_at = lock(&hub.clock).now();
                     let id = p.session_id.clone();
                     let back = if hub.pool.stopping.load(Ordering::SeqCst) {
                         Some(p)
@@ -860,7 +897,7 @@ impl Hub {
                 "the RSS cap ended this spare; it starts again when the person uses the harness"
             );
         }
-        self.pool_discard(evicted);
+        self.pool_end_unused(evicted);
     }
 
     /// Hold a claimed entry for `session/new` until `ensure_child` takes it.
@@ -1367,9 +1404,7 @@ impl Hub {
                     },
                     |expired| {
                         tracing::info!(count = expired.len(), "idle pooled sessions exit");
-                        for p in expired {
-                            tokio::spawn(end_pooled(p));
-                        }
+                        hub.pool_end_unused(expired);
                     },
                     RSS_TICK,
                     || {
@@ -1418,7 +1453,13 @@ pub(super) async fn end_pooled(p: Pooled) {
         signal_harness(&p.record, libc::SIGCONT);
     }
     let _ = tokio::time::timeout(END_GRACE, p.child.terminate(END_GRACE)).await;
-    end_pooled_host(&p.record).await;
+    end_pooled_host_only(&p.record).await;
+    // Its `cmux` server, which the daemon runs (`mcp_gateway.rs`), goes with the harness.
+    crate::mcp_gateway::pooled_ended(
+        &crate::config::home(),
+        &p.session_id,
+        p.claimed_under.is_some(),
+    );
 }
 
 /// Debug builds only: the mode in the file `ACPMUX_TEST_POOL_ADOPT_REPORT_FILE` names is held as a
@@ -1494,6 +1535,14 @@ fn hold_mode_report(p: &Pooled, mode: &str) {
 /// End a pooled host by nonce proof (when it still runs) and remove its
 /// pool-directory files.
 async fn end_pooled_host(record: &HostRecord) {
+    end_pooled_host_only(record).await;
+    // No chat claimed it: its `cmux` server and MCP config go too (`mcp_gateway::pooled_ended`).
+    crate::mcp_gateway::pooled_ended(&crate::config::home(), &record.session_id, false);
+}
+
+/// [`end_pooled_host`] without the session's MCP side, for [`end_pooled`], which knows whether a
+/// chat claimed it.
+async fn end_pooled_host_only(record: &HostRecord) {
     let dir = pool_dir();
     if agent_host::liveness(&dir, &record.session_id, &record.start_nonce) != Liveness::Dead {
         super::hosts::end_host_blocking(

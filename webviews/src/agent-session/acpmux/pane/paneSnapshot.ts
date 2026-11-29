@@ -72,6 +72,7 @@ import { liveThought, thoughtOnly } from "../liveThought";
 import { changeHidden } from "../drawnRows";
 import { callOnly, liveCallLine, setLiveLine } from "../liveCallLine";
 import { liveSummary, usageOnly } from "../liveSummary";
+import { hiddenReply, hiddenReplyOnly } from "../hiddenReply";
 import { pageLanes } from "../schedule/lanes";
 import type { ComposerHandle, ComposerWake } from "../Composer";
 import { composerReadback, takeExternalInto } from "../composer/externalAttach";
@@ -137,6 +138,7 @@ import {
   wakeSubagentDrafts,
 } from "../subagents/subagentDrafts";
 import { type CloudStartProgress, cloudStartPushed } from "../cloudStartProgress";
+import { cloudStartEndPushed, readCloudStartResume, resumedCloudStart } from "../cloudStartResume";
 import { configureQuickActions } from "../header/quickActions";
 import { configureNativeSidebarPreviewVariant, configureSidebarPreviewVariant } from "../sidebarPreview";
 import { handoffTurns } from "../cloudHandoffTurn";
@@ -209,7 +211,9 @@ import type { ShownChrome } from "../shownChrome";
 import { applyPaneTheme, applyPaneThemeCSS } from "../paneTheme";
 import { dismissFocusRing } from "../../../ui/focusModality";
 import { focusRoute } from "../../../ui/focusRoute";
-import { currentRegistry, NEW_TAB_CLOSE_EVENT, streamedOnly } from "../App";
+import { NEW_TAB_CLOSE_EVENT } from "../App";
+import { currentRegistry } from "../currentRegistry";
+import { streamedOnly } from "../streamedOnly";
 import {
   failedRowIds,
   heldGoesAfterTrust,
@@ -766,7 +770,12 @@ export function paneSnapshotEffect({
       setShortcuts(readShortcuts(labels));
     },
     cloudStartProgress(push) {
-      setCloudStart((current) => cloudStartPushed(current, push));
+      // A start's end the host pushes ends only a start this page did not send (cloudStartResume.ts); the
+      // sending page ends its start with its own answer.
+      setCloudStart((current) => {
+        const ended = cloudStartEndPushed(current, push);
+        return ended.ended ? ended.next : cloudStartPushed(current, push);
+      });
     },
     applyPreview(on) {
       // The environment picker, Cloud (Move to Cloud, the account's Cloud machines) and Sandboxed
@@ -929,6 +938,7 @@ export function paneSnapshotEffect({
     toolOutputEpoch.current = liveToolOutput.redraw();
     thoughtEpoch.current = liveThought.redraw();
     liveCallLine.redraw(next);
+    hiddenReply.redraw(next);
     const drewBefore = drawnSnapshot.current;
     drawnSnapshot.current = next;
     const draw = () =>
@@ -949,6 +959,11 @@ export function paneSnapshotEffect({
   // A pass drew the running turn from the pane's older rows while its line ran ahead on hidden
   // calls (liveCallLine.ts): the client's newest snapshot, at once.
   const unregisterLineFlush = liveCallLine.onFlush(() => {
+    const next = receivedSnapshot.current;
+    if (!cancelled && next) redrawPane(next, true);
+  });
+  // A pass drew a background reply the pane went around while its line hid it (hiddenReply.ts).
+  const unregisterHiddenFlush = hiddenReply.onFlush(() => {
     const next = receivedSnapshot.current;
     if (!cancelled && next) redrawPane(next, true);
   });
@@ -1100,6 +1115,8 @@ export function paneSnapshotEffect({
         /// Another chat's `/side --on cloud` or `/cd --on cloud` opened this tab (commandPlace.ts).
         cloudStartHandoff?: unknown;
         autoCloudStartKey?: string;
+        /// A Cloud start an earlier page of this pane sent, running or ended unseen (cloudStartResume.ts).
+        cloudStartResume?: unknown;
         model?: unknown;
         sandboxState?: unknown;
         /// The tab this page is (AgentPaneHandshake `tab`); an older app sends none.
@@ -1114,7 +1131,7 @@ export function paneSnapshotEffect({
       if (received.folder) setHandedFolder(received.folder);
       // A started Cloud chat's pick of another agent: this new Cloud chat's Cloud send starts on it
       // (cloudAgentPick.ts), and this Mac's own remembered pick stays as it was (cmux#51731).
-      if (received.agent) holdCloudAgentPick(received.agent);
+      if (received.agent) holdCloudAgentPick({ ...received.agent, handed: true });
       // Before anything draws the chat: its Session Info is this tab's, not another tab's of the chat.
       if (typeof host.tab === "string" && host.tab) {
         setSessionInfoTab(host.tab);
@@ -1134,6 +1151,10 @@ export function paneSnapshotEffect({
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
       if (typeof host.autoCloudStartKey === "string") setAutoCloudStartKey(host.autoCloudStartKey);
+      // A page built again while its pane's Cloud start ran shows that start, never an empty New Tab with the
+      // prompt gone (a health reload of a page that stopped answering, a hibernated page shown again).
+      const resume = !reconnect ? readCloudStartResume(host.cloudStartResume) : undefined;
+      if (resume) setCloudStart((current) => resumedCloudStart(current, resume));
       setCloudTeamMachine(host.cloudTeamMachine === true);
       const turnRewind =
         Array.isArray(host.cloudTurnRewind) && host.cloudTurnRewind.every((id) => typeof id === "string")
@@ -1379,6 +1400,14 @@ export function paneSnapshotEffect({
           const at = drawn ? streamedOnly(drawn, next) : -1;
           if (drawn && at >= 0) {
             streamingRow.set(next.rows[at]!, drawn.rows[at]!);
+            liveCallLine.follow(received, next);
+            return;
+          }
+          // Only a background turn's reply grew while its line hides it (hiddenReply.ts): no row
+          // anyone sees changed; the pane, the transcript and the composer keep what they drew.
+          const hidden = drawn ? hiddenReplyOnly(drawn, next) : -1;
+          if (drawn && hidden >= 0) {
+            hiddenReply.set(next, hidden);
             liveCallLine.follow(received, next);
             return;
           }
@@ -2105,6 +2134,7 @@ export function paneSnapshotEffect({
           harness,
           cwd,
           peer,
+          cloudRegistryId,
           deferred,
           noProject,
           model,
@@ -2229,6 +2259,8 @@ export function paneSnapshotEffect({
             noProject === true,
             peer && model ? String(model) : undefined,
             newTabRetainsDraft.current,
+            false,
+            typeof cloudRegistryId === "string" ? cloudRegistryId : undefined,
           );
           await persistSession(started);
           return started;
@@ -3195,6 +3227,7 @@ export function paneSnapshotEffect({
   return () => {
     cancelled = true;
     unregisterLineFlush();
+    unregisterHiddenFlush();
     unregisterViewBridge?.();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
