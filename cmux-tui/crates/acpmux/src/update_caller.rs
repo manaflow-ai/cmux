@@ -120,10 +120,11 @@ impl UpdateCaller {
 
     /// Shell that writes this record on the host: owner-only, beside and renamed.
     pub(crate) fn stamp_script(&self) -> String {
-        let file = format!("~/.acpmux/{CALLER_FILE}");
+        let file = format!("{}/{CALLER_FILE}", crate::cli::hosts::REMOTE_HOME);
         let body = crate::run_elsewhere::shell_quote(&self.json().to_string());
         format!(
-            "(mkdir -p ~/.acpmux && umask 077 && printf '%s\\n' {body} > {file}.$$ && mv -f {file}.$$ {file})"
+            "(mkdir -p {} && umask 077 && printf '%s\\n' {body} > {file}.$$ && mv -f {file}.$$ {file})",
+            crate::cli::hosts::REMOTE_HOME
         )
     }
 
@@ -168,9 +169,10 @@ pub(crate) fn of(host: &str, (from, to): (&Option<String>, &Option<String>)) -> 
     UpdateCaller::this(host == "localhost", from.as_deref(), to.as_deref())
 }
 
-/// The caller record of `home` (the user's `$HOME`) when written within [`FRESH`] of `now`.
-pub(crate) fn read(home: &Path, now: SystemTime) -> Option<UpdateCaller> {
-    let path = home.join(".acpmux").join(CALLER_FILE);
+/// The caller record in `acpmux` (the daemon's acpmux home) when written within [`FRESH`] of
+/// `now`.
+pub(crate) fn read(acpmux: &Path, now: SystemTime) -> Option<UpdateCaller> {
+    let path = acpmux.join(CALLER_FILE);
     let age =
         now.duration_since(std::fs::metadata(&path).ok()?.modified().ok()?).unwrap_or_default();
     if age > FRESH {

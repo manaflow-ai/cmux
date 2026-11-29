@@ -36,7 +36,7 @@ fn a_pushed_update_carries_its_caller_into_the_swap_line_and_the_ledger_row() {
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let now = SystemTime::now();
-    let caller = read(home.path(), now).expect("the swap reads the fresh record");
+    let caller = read(&home.path().join(".acpmux"), now).expect("the swap reads the fresh record");
     assert_eq!(caller, pushed());
     let note = swap_note(Some(&caller));
     assert_eq!(note, "asked by host-a host update (session s1), from b1-old to b2-new");
@@ -55,7 +55,7 @@ fn a_pushed_update_carries_its_caller_into_the_swap_line_and_the_ledger_row() {
 fn an_older_pusher_sends_no_caller_and_the_swap_names_caller_unknown() {
     let home = tempfile::tempdir().unwrap();
     let now = SystemTime::now();
-    assert_eq!(read(home.path(), now), None);
+    assert_eq!(read(&home.path().join(".acpmux"), now), None);
     assert_eq!(swap_note(None), "caller unknown");
     record(home.path(), "exe swap", None, "the installed path was replaced", now);
     let rows = rows(home.path());
@@ -67,11 +67,11 @@ fn an_older_pusher_sends_no_caller_and_the_swap_names_caller_unknown() {
     let file = home.path().join(".acpmux").join(CALLER_FILE);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, pushed().json().to_string()).unwrap();
-    assert!(read(home.path(), now).is_some());
-    assert_eq!(read(home.path(), now + FRESH + Duration::from_secs(1)), None);
+    assert!(read(&home.path().join(".acpmux"), now).is_some());
+    assert_eq!(read(&home.path().join(".acpmux"), now + FRESH + Duration::from_secs(1)), None);
     // Nor is a record that does not parse; nothing fails on it.
     std::fs::write(&file, "not json").unwrap();
-    assert_eq!(read(home.path(), now), None);
+    assert_eq!(read(&home.path().join(".acpmux"), now), None);
 }
 
 #[test]

@@ -631,7 +631,7 @@ fn a_pushed_update_names_its_caller_on_the_host() {
     assert_eq!(peer.update(true).outcome, Outcome::Updated);
     let record = peer.read(".acpmux/update.caller");
     let now = std::time::SystemTime::now();
-    let caller = crate::update_caller::read(&peer.home, now).expect(&record);
+    let caller = crate::update_caller::read(&peer.home.join(".acpmux"), now).expect(&record);
     assert_eq!(caller.tool, "host update");
     assert!(caller.builds().contains(OLD) && caller.builds().contains(NEW), "{record}");
     let ledger = peer.read(".local/state/acpmux-restarts.jsonl");

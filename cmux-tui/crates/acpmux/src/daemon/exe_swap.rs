@@ -138,7 +138,15 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
             // Who asked for the update, in this line and the host's restart ledger file.
             let asked = dirs::home_dir().map_or_else(
                 || crate::update_caller::UNKNOWN.to_owned(),
-                |home| caller_of_swap(&home, &why, &installed, std::time::SystemTime::now()),
+                |home| {
+                    caller_of_swap(
+                        &home,
+                        &crate::config::home(),
+                        &why,
+                        &installed,
+                        std::time::SystemTime::now(),
+                    )
+                },
             );
             match wake {
                 Wake::Changed => {
@@ -223,14 +231,15 @@ fn start() -> Option<Started> {
 
 /// The swap's caller as its log line names it ("asked by host-a host update, from B1 to B2", or
 /// "caller unknown" when the updater left no fresh record: an older one), after appending the
-/// swap's row to the ledger under `home` (`update_caller.rs`). Neither stops the swap.
+/// swap's row to the ledger under `home`; the record is read in `acpmux`, the daemon's acpmux home.
 pub(super) fn caller_of_swap(
     home: &Path,
+    acpmux: &Path,
     why: &str,
     installed: &Path,
     now: std::time::SystemTime,
 ) -> String {
-    let caller = crate::update_caller::read(home, now);
+    let caller = crate::update_caller::read(acpmux, now);
     let row_why = format!("{why}; swapping to the build at {}", installed.display());
     crate::update_caller::record(home, "exe swap", caller.as_ref(), &row_why, now);
     crate::update_caller::swap_note(caller.as_ref())

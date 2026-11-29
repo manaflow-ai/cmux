@@ -155,7 +155,13 @@ fn the_swap_names_who_asked_in_its_line_and_ledger_row_or_caller_unknown() {
     let home = tempfile::tempdir().unwrap();
     let installed = Path::new("/home/u/.local/bin/acpmux");
     let now = std::time::SystemTime::now();
-    let older = caller_of_swap(home.path(), "the installed path was replaced", installed, now);
+    let older = caller_of_swap(
+        home.path(),
+        &home.path().join(".acpmux"),
+        "the installed path was replaced",
+        installed,
+        now,
+    );
     assert_eq!(older, "caller unknown");
 
     let asker = crate::update_caller::UpdateCaller {
@@ -171,7 +177,13 @@ fn the_swap_names_who_asked_in_its_line_and_ledger_row_or_caller_unknown() {
         .status()
         .unwrap();
     assert!(stamp.success());
-    let asked = caller_of_swap(home.path(), "the installed path was replaced", installed, now);
+    let asked = caller_of_swap(
+        home.path(),
+        &home.path().join(".acpmux"),
+        "the installed path was replaced",
+        installed,
+        now,
+    );
     assert_eq!(asked, "asked by host-a host update, from b1 to b2");
 
     let ledger = std::fs::read_to_string(crate::update_caller::ledger_path(home.path())).unwrap();
