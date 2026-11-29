@@ -45,6 +45,7 @@ GATEWAY_MAC = frozenset({
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     "chief-evals.yml#fleet-ab",
     "cloud-mvp-nightly-readback.yml#readback-fleet",  # #65798, as chat-move
+    "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: an exclusive-class bench submit, as chat-move
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
     "cmux-next-sidebar-bench.yml#bench-fleet",
