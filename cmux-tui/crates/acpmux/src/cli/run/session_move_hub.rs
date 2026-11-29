@@ -214,9 +214,13 @@ async fn steps(
     host: &str,
     o: &mut Row,
 ) -> Result<()> {
+    // The steps before the freeze's clock starts (`Moving::run`): a person waits through them
+    // too, so the receipt names each (`prepSteps`) and the whole move (`totalMs`) on this clock.
+    let prep = PrepClock::start();
     let id = resolve_id(src, key).await?;
     o.session_id = id.clone();
     let info = src.request(method::MUX_INFO, json!({"sessionId": id})).await?;
+    let resolve_ms = prep.ms();
     o.name = info.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
     // The hub's pull (`hub/transfer_pull.rs`) does not carry `--as` to the target: refused
     // before the freeze rather than landed on the old name.
@@ -243,6 +247,7 @@ async fn steps(
     let home_text = home.to_string_lossy().into_owned();
     let leave_dirty = args.leave_dirty;
     let checkout = checkout_unless_named(&cwd, args, &Source::Here).await?;
+    let checkout_ms = prep.ms();
     // Planned with this machine's home standing for the target's: a plain folder goes as its
     // path under the home folder, which the target joins to its own.
     let planned = plan::plan_folder(
@@ -271,6 +276,7 @@ async fn steps(
     // Pre-copied when the target takes a stage over the hub: the freeze then carries only the
     // log's tail. A target that lost the stage refuses the move as unstaged: made again in full.
     let staged = precopy(src, &id, daemon).await;
+    let precopy_ms = prep.ms();
     let lane = super::lane_of(&o.name);
     let lane = lane.as_deref();
     let moving = Moving { src, id: &id, lane, args, home: &home, home_text: &home_text, cwd: &cwd };
@@ -310,6 +316,7 @@ async fn steps(
             }
         }
     }
+    prep.finish(&mut timings, [resolve_ms, checkout_ms, precopy_ms], staged.is_some());
     o.timings = Some(timings);
     o.moved = true;
     o.cwd = moved["cwd"].as_str().map(str::to_owned);
@@ -335,6 +342,38 @@ struct Moving<'a> {
 /// same object by `Moving::run`.
 fn elapsed_ms(start: std::time::Instant) -> u64 {
     start.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
+}
+
+/// The clock over a hub move's whole `steps`, from resolving the chat to the target listing it.
+struct PrepClock(std::time::Instant);
+
+impl PrepClock {
+    fn start() -> Self {
+        Self(std::time::Instant::now())
+    }
+
+    fn ms(&self) -> u64 {
+        elapsed_ms(self.0)
+    }
+
+    /// Adds `prepSteps` (each step's own ms: `resolve` the chat and read it, `checkout` its
+    /// folder, `precopy` its history to the target), `staged`, and `totalMs` (the whole move,
+    /// prep included) to TIMINGS. The 2026-11-29 00:52Z round-trip probe's moves took 2987 ms
+    /// and 5850 ms against freezes of 807 ms and 2121 ms, and no field named the rest.
+    fn finish(&self, timings: &mut Value, [resolve, checkout, precopy]: [u64; 3], staged: bool) {
+        let total = self.ms();
+        if let Some(out) = timings.as_object_mut() {
+            out.insert(
+                "prepSteps".into(),
+                json!({"resolve": resolve,
+                       "checkout": checkout.saturating_sub(resolve),
+                       "precopy": precopy.saturating_sub(checkout)}),
+            );
+            out.insert("prepMs".into(), json!(precopy));
+            out.insert("staged".into(), json!(staged));
+            out.insert("totalMs".into(), json!(total));
+        }
+    }
 }
 
 struct Timing {
@@ -622,5 +661,17 @@ mod tests {
             folder_value(&tree, home, false).unwrap(),
             json!({"repo": "o/n", "url": "https://github.com/o/n.git", "branch": "lane/x", "subdir": "sub"})
         );
+    }
+
+    #[test]
+    fn a_hub_move_receipt_names_each_prep_step_and_the_whole_move() {
+        let prep = PrepClock::start();
+        let mut timings = json!({"freezeMs": 807});
+        prep.finish(&mut timings, [120, 150, 1900], true);
+        assert_eq!(timings["prepSteps"], json!({"resolve": 120, "checkout": 30, "precopy": 1750}));
+        assert_eq!(timings["prepMs"], json!(1900));
+        assert_eq!(timings["staged"], json!(true));
+        assert_eq!(timings["freezeMs"], json!(807));
+        assert!(timings["totalMs"].as_u64().is_some());
     }
 }
