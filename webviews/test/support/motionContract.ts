@@ -159,8 +159,6 @@ export function defineMotionRecorder({ TRANSCRIPT_ROW }: { TRANSCRIPT_ROW: strin
         frame: frames.length,
       });
     }
-    (els as any).__dbg = ((window as any).__turnDbg ?? []).splice(0).join(" | ");
-    (els as any).__dom = [...scroller.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW)].map((r) => `${r.dataset.rowId}:${Math.round(r.getBoundingClientRect().height)}:${r.getBoundingClientRect().top|0}`).filter((x) => /local|date|thinking|summary-16/.test(x)).join(" ");
     frames.push({
       t,
       els,
