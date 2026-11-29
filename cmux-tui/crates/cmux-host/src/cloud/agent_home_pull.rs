@@ -86,6 +86,36 @@ pub fn prepare<H: Http>(
     })
 }
 
+/// What came before the pull's own clock: the ms its ask waited behind the minter's other asks,
+/// and the ms the bearer took to mint. The reply carries both beside the pull's `ms`, so a slow
+/// `agent_home` in a start's `timings_ms` names which of the three it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Waited {
+    pub queued_ms: u64,
+    pub mint_ms: u64,
+}
+
+impl Waited {
+    /// The queue wait, from when the ask was queued until now.
+    pub fn since(queued: Instant) -> Waited {
+        Waited { queued_ms: elapsed_ms(queued), mint_ms: 0 }
+    }
+
+    /// With the mint, from `minting` until now.
+    pub fn minted(self, minting: Instant) -> Waited {
+        Waited { mint_ms: elapsed_ms(minting), ..self }
+    }
+
+    /// `reply` with `queued_ms` and `mint_ms` added (a reply that is not an object stays as it is).
+    pub fn noted(self, mut reply: Value) -> Value {
+        if let Some(fields) = reply.as_object_mut() {
+            fields.insert("queued_ms".into(), json!(self.queued_ms));
+            fields.insert("mint_ms".into(), json!(self.mint_ms));
+        }
+        reply
+    }
+}
+
 /// The pull's arguments (no bearer: it goes in [`TOKEN_ENV`]).
 pub fn argv(job: &Job) -> Vec<String> {
     ["link", "memory", "pull", "--head", &job.origin, "--user", &job.user]
@@ -204,6 +234,7 @@ pub fn note_for(outcome: &Outcome, ms: u64, tail: &str) -> String {
 /// other asks meanwhile. As the minter's replies, none is written once `stop` is set.
 pub fn spawn(
     job: Job,
+    waited: Waited,
     mut stream: UnixStream,
     stop: Arc<Stop>,
     log: fn(&str),
@@ -217,7 +248,7 @@ pub fn spawn(
             let reply = if *stopped {
                 github::refusal("vm.agent_stopping", "the Cloud agent is stopping")
             } else {
-                reply_for(&outcome, ms)
+                waited.noted(reply_for(&outcome, ms))
             };
             let _ = write(&mut stream, &reply);
             drop(stopped);
