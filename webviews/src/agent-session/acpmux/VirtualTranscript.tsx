@@ -100,7 +100,7 @@ import { layoutWatchWanted, startLayoutWatch } from "./conversation/layoutWatch"
 import { transition, type MotionList, registerListScroll, runningTransition } from "./conversation/motionOwner";
 import { type RunDisclosure } from "./conversation/transcriptDisclosureModel";
 import { useCountedRender } from "./perfRender";
-import { drewStreamingRow, useStreamingRowCatchUp } from "./streamingRow";
+import { drewStreamingRow, lineStreamedNow, streamingRow } from "./streamingRow";
 import { drewThoughts, lineHeardNow, liveThoughtHeard, rowsDrawnNow } from "./liveThought";
 import { drewLiveLine, liveCallLineHeard } from "./liveCallLine";
 import { drewHiddenRows } from "./hiddenReply";
@@ -185,7 +185,6 @@ import {
 } from "./conversation/chatFind";
 import {
   LIVE_THINKING,
-  THINKING,
   foldCovers,
   turnFooterFrom,
   retryScanOf,
@@ -302,6 +301,10 @@ export { RowContent } from "./transcript/RowFrame";
 export type { ScrollAnchor } from "./transcript/scrollAnchors";
 export { JumpToLatest, JumpUp } from "./transcript/JumpButtons";
 import { JumpToLatest } from "./transcript/JumpButtons";
+
+/// The live line with the chunks drawn since without the transcript: the reply's (streamingRow.ts),
+/// then the thoughts' and hidden calls' (liveThought.ts).
+const lineDrawnNow = (line: AcpmuxRow): AcpmuxRow => lineHeardNow(lineStreamedNow(line));
 
 /// How soon after the last width step's work finished a new width counts as the same live resize,
 /// and how long a width holds before the whole chat is measured at it, come from
@@ -1018,47 +1021,28 @@ function TranscriptView({
   // Debug measurement (acpmuxPerf): the transcript's committed renders (perf.ts `renders`); tests
   // count them per key and per line (test/composer-smooth-grow.test.ts).
   useCountedRender("transcript");
-  // The streaming reply's newer text, when the pane has not redrawn for it (streamingRow.ts): that
-  // row only, in place, with its version moved on by the chunks it is ahead.
-  // `catchUpLive` takes the newest chunk into a synchronous pass that places a grown row (`observer`).
-  const { live, catchUp: catchUpLive } = useStreamingRowCatchUp(Boolean(streams));
-  const rows = useMemo(() => {
-    if (!streams || !live) return paneRows;
-    for (let index = paneRows.length - 1; index >= 0; index -= 1) {
-      const row = paneRows[index]!;
-      if (row.id !== live.row.id) continue;
-      if (row.text !== live.drawnText) return paneRows;
-      const next = paneRows.slice();
-      const version = row.version + live.ahead;
-      next[index] = { ...row, text: live.row.text, version };
-      // The live line under the reply stays quiet while the reply's text moves (turns.ts
-      // `quietKey` names the reply's id and version): it moves with the newer version here.
-      const stale = `${row.id}:${row.version}`;
-      for (let below = index + 1; below < next.length; below += 1) {
-        const line = next[below]!;
-        if (line.kind === THINKING && line.quietKey === stale)
-          next[below] = {
-            ...line,
-            quietKey: `${row.id}:${version}`,
-            version: line.version + live.ahead,
-          };
-      }
-      return next;
-    }
-    return paneRows;
-  }, [paneRows, live, streams]);
+  // The streaming reply's newer text, when the pane has not redrawn for it (streamingRow.ts), is read
+  // by the reply's own row (`useLiveStreamingRow` in RowFrame): a chunk renders that row, not this
+  // transcript. The live line's pulse hears it (`lineStreamedNow`, below).
+  const rows = paneRows;
   // The live line hears each pass's chunk and event here; its frame draws only when what it shows
   // changes (conversation/liveLinePulse.ts). After the line's own effects, so a line mounted in this
   // pass already listens.
   const [livePulse] = useState(createLiveLinePulse);
-  // A thought's chunk drawn without the pane renders neither the pane nor this transcript
-  // (liveThought.ts): the line hears it from that store (`lineHeardNow`) and draws for none of them.
-  useLayoutEffect(() => livePulse.note(rows, streams ? lineHeardNow : undefined), [livePulse, rows, streams]);
+  // A reply's or a thought's chunk drawn without the pane renders neither the pane nor this transcript
+  // (streamingRow.ts, liveThought.ts): the line hears it from those stores (`lineStreamedNow`,
+  // `lineHeardNow`) and draws for none of them.
+  useLayoutEffect(
+    () => livePulse.note(rows, streams ? lineDrawnNow : undefined),
+    [livePulse, rows, streams],
+  );
   useEffect(() => {
     if (!streams) return;
+    const replies = streamingRow.subscribe(() => livePulse.heardChunk());
     const thoughts = liveThoughtHeard.subscribe(() => livePulse.heardChunk());
     const calls = liveCallLineHeard.subscribe(() => livePulse.heardChunk());
     return () => {
+      replies();
       thoughts();
       calls();
     };
@@ -3073,14 +3057,8 @@ function TranscriptView({
               // (turn-transition-jumps `end`, 29 px; send-stream-motion). A second pass runs only when
               // a height moved under the first, and none while input waits (above): a streamed token
               // still places once. Still moving after them (or input came): the next commit places it.
-              // The streamed chunk still waiting on its transition goes into the same pass: that pass
-              // draws the transcript anyway, and the chunk's own pass then commits nothing. A reply's
-              // line was two whole transcript passes, one for the height and one for the chunk
-              // (test/agent-pane-stream-renders.test.ts: 1.33 passes a chunk, about 1.03 now).
-              const placeAndCatchUp = () => {
-                flushDrawn();
-                catchUpLive();
-              };
+              // A streamed chunk still waiting on its transition is its row's own (`useLiveStreamingRow`):
+              // this pass places the heights, the row draws its text.
               // A pass after the first reads the rows at the chunk it took in: a version alone moved
               // nothing, and placing it again was a third pass for no change.
               for (let pass = 0; pass <= 3; pass += 1) {
@@ -3092,12 +3070,12 @@ function TranscriptView({
                   flushDrawn();
                   break;
                 }
-                acpmuxPerf.timed("flush.drawn", () => flushSync(placeAndCatchUp));
+                acpmuxPerf.timed("flush.drawn", () => flushSync(flushDrawn));
                 measure();
               }
             } else flushDrawn();
           }),
-    [reportRow, discardEstimatedReports, flushDrawn, catchUpLive],
+    [reportRow, discardEstimatedReports, flushDrawn],
   );
   useEffect(() => () => observer?.disconnect(), [observer]);
   // A CSS motion that starts out of the view draws at its end (cmuxterm-hq
