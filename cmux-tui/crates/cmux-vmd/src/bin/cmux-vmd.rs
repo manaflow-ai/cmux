@@ -3,9 +3,14 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16] [--raw-guest-io]
+//!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
+//!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
 //! ```
+//!
+//! The abuse flags are all off by default; see `net::Limits` and the hq runbook
+//! `docs/cloud/autocloud-abuse-runbook.md`.
 
 use std::path::PathBuf;
 
@@ -24,6 +29,7 @@ async fn main() -> Result<()> {
     let mut r2_env = PathBuf::from("/etc/cmux-vmd/r2.env");
     let mut ttl = cmux_vmd::tier::Ttl::default();
     let mut concurrency = 16usize;
+    let mut forward_bind: std::net::IpAddr = std::net::Ipv4Addr::LOCALHOST.into();
     let mut credproxy_rules: Option<PathBuf> = None;
     let mut credproxy_port: u16 = 7071;
     let mut args = std::env::args().skip(1);
@@ -47,9 +53,19 @@ async fn main() -> Result<()> {
             cfg.diff_pause = false;
             continue;
         }
+        // Drop guests' outbound tcp/25 (direct mail) and count the attempts.
+        if flag == "--block-smtp" {
+            cfg.limits.block_smtp = true;
+            continue;
+        }
+        // Files and exec output cross the vsock as raw bytes, not base64 in JSON (Config::raw_guest_io).
+        if flag == "--raw-guest-io" {
+            cfg.raw_guest_io = true;
+            continue;
+        }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16] [--credproxy-rules PATH] [--credproxy-port N]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -79,6 +95,18 @@ async fn main() -> Result<()> {
             // The bucket's age rule on the prefix; a push rewrites chunks older than this less the TTL.
             "--r2-lifecycle-days" => ttl.lifecycle_days = value.parse()?,
             "--r2-concurrency" => concurrency = value.parse::<usize>()?.max(1),
+            "--conn-rate" => cfg.limits.new_conns_per_sec = value.parse()?,
+            "--egress-mbit" => cfg.limits.egress_mbit = value.parse()?,
+            "--egress-pool" => {
+                cfg.limits.egress_pool = value
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.trim().parse().with_context(|| format!("bad pool address {s:?}")))
+                    .collect::<Result<_>>()?;
+            }
+            "--quarantine-smtp" => cfg.quarantine_smtp = value.parse()?,
+            "--quarantine-rate" => cfg.quarantine_rate = value.parse()?,
+            "--forward-bind" => forward_bind = value.parse()?,
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
@@ -120,6 +148,10 @@ async fn main() -> Result<()> {
         });
     }
     let own = cmux_vmd::ownhost::OwnHost::open(std::sync::Arc::clone(&host)).await?;
-    axum::serve(listener, cmux_vmd::server::router(host, own, token)).await?;
+    axum::serve(
+        listener,
+        cmux_vmd::server::router_with_forward_bind(host, own, token, forward_bind),
+    )
+    .await?;
     Ok(())
 }

@@ -144,10 +144,10 @@ impl Outcome {
     }
 }
 
-/// How a `start_session` sub-agent starts, read before anything starts: on a fork only when the
-/// AutoCloud key is on, this daemon runs on a Cloud machine with an id, and the sub-agent works
-/// (it asked for a worktree: it edits files or runs commands). A read-only one, or any start with
-/// the key off, starts as today.
+/// How a `start_session` sub-agent starts, read before anything starts: always as today, on this
+/// machine. A harness on a fork would need the person's login on a work VM (RFD 0144; cmuxterm-hq
+/// docs/findings/2026-11-29-autocloud-subscription-login-terms.md), so [`StartPlan::Fork`] is
+/// never planned; [`place`] stays for a sub-agent that needs no login on the fork.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartPlan {
     /// Today's start on this machine; nothing of this module runs.
@@ -157,10 +157,11 @@ pub enum StartPlan {
 }
 
 pub fn start_plan(on: bool, working: bool, machine: Option<&str>) -> StartPlan {
-    match machine.map(str::trim).filter(|m| !m.is_empty()) {
-        Some(machine) if on && working => StartPlan::Fork { machine: machine.to_owned() },
-        _ => StartPlan::Today,
-    }
+    // A sub-agent's harness never starts on a fork: a fork is a work VM, and a work VM never
+    // holds a harness login ([`super::work_vm_login`]). The harness starts here, on the agent VM
+    // that holds the person's own login, and its heavy commands go to run VMs (`run_vm.rs`).
+    let _ = (on, working, machine);
+    StartPlan::Today
 }
 
 /// This daemon's Cloud machine id (`CMUX_VM_ID`, the Cloud image sets it), when it runs on one.
