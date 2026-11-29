@@ -1082,8 +1082,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_screen_share_budget_gate.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_screen_share_budget_gate.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_screen_sharing_helper_release.py"
@@ -1385,6 +1384,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_warm_verdict_worker.py"
 
 [[test]]
+path = "tests/test_webviews_batch_half.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_webviews_no_duplicate_import_names.py"
 lane = "linux-guard"
 
@@ -1423,6 +1426,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_workflow_inline_python_f_strings.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_workflow_mac_nounset_empty_array.py"
 lane = "linux-guard"
 
 [[test]]
