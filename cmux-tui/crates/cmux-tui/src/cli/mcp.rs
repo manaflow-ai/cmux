@@ -31,11 +31,11 @@ mod cloud_repo_tools;
 mod cloud_tools;
 mod code_mode;
 mod config;
-mod exec_listing;
 mod customize_kit_tools;
 mod customize_library_tool;
 mod customize_tools;
 mod device_tools;
+mod exec_listing;
 mod keybinding_tools;
 mod keys_tools;
 mod live_code_tools;
@@ -868,9 +868,10 @@ pub(super) struct Server<B> {
     exec_listings: Option<PathBuf>,
     /// A code-mode `tools/list` was answered in this process.
     exec_listed: bool,
-    /// The first answer came from `exec_listings` (its key and tools): `run` works it out again
-    /// once it is sent, and tells the client to list again when it differs.
-    exec_stale: Option<(String, Vec<Value>)>,
+    /// The first answer was not worked out whole (its key, its tools, and whether it is only
+    /// what was known without asking): `run` works it out again once it is sent, and tells the
+    /// client to list again when it differs.
+    exec_stale: Option<(String, Vec<Value>, bool)>,
     /// The client lists the tools again on `notifications/tools/list_changed` (Claude Code), so
     /// a stored first answer lasts only until the check after it.
     relists: bool,
@@ -1039,9 +1040,9 @@ impl<B: Backend> Server<B> {
     }
 
     /// The code-mode `tools/list` answer. A `serve` that can tell its client the list changed
-    /// answers its first from the last one stored (`exec_listing`), when there is one, and works
-    /// it out after it is sent ([`Self::check_exec_listing`]); every other answer is worked out
-    /// now, and stored.
+    /// answers its first from the last one stored (`exec_listing`), or with only what it knows
+    /// without asking when none is stored, and works it out after it is sent
+    /// ([`Self::check_exec_listing`]); every other answer is worked out now, and stored.
     fn exec_descriptors(&mut self) -> Vec<Value> {
         let first = !std::mem::replace(&mut self.exec_listed, true);
         let key = self.exec_listings.as_ref().and_then(|_| self.exec_key());
@@ -1054,7 +1055,21 @@ impl<B: Backend> Server<B> {
             && let (Some(dir), Some(key)) = (&self.exec_listings, &key)
             && let Some(tools) = exec_listing::load(dir, key)
         {
-            self.exec_stale = Some((key.clone(), tools.clone()));
+            self.exec_stale = Some((key.clone(), tools.clone(), false));
+            return tools;
+        }
+        // Nothing stored yet (a fresh Cloud VM, a new build): Claude's first turn waits on this
+        // answer, and working it out starts every other server (the hosted one is a round trip
+        // to the platform) and asks the app for its actions. Answer with what is known without
+        // asking, and work the whole one out once it is sent.
+        if first
+            && self.list_changed
+            && self.relists
+            && self.initialized
+            && let (Some(_), Some(key)) = (&self.exec_listings, &key)
+        {
+            let tools = code_mode::descriptors(&self.listed(), self.computer_use_only);
+            self.exec_stale = Some((key.clone(), tools.clone(), true));
             return tools;
         }
         let tools = code_mode::descriptors(&self.list(), self.computer_use_only);
@@ -1077,9 +1092,14 @@ impl<B: Backend> Server<B> {
     /// After a stored first answer went out: the answer as it is now, stored, and
     /// `notifications/tools/list_changed` when it is not the one sent.
     fn check_exec_listing(&mut self, output: &watch::Output) {
-        let Some((key, sent)) = self.exec_stale.take() else { return };
+        let Some((key, sent, known_only)) = self.exec_stale.take() else { return };
         let tools = code_mode::descriptors(&self.list(), self.computer_use_only);
         if !self.listed_whole() {
+            // An answer of only what was known lacks the other servers' tools too: those are
+            // news even while the app does not answer.
+            if known_only && tools != sent {
+                let _ = output.tools_changed();
+            }
             // The app did not answer: the stored answer, a whole one, stays; the watch tells the
             // client to list again once the app answers (`watch.rs`). Not checked again here: a
             // hung app would hold each message up for its read timeout.
