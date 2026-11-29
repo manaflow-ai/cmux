@@ -369,18 +369,12 @@ async fn a_claude_launcher_alias_reads_claudes_own_trust() {
         json!({"projects": {d.to_string_lossy(): {"hasTrustDialogAccepted": true}}}).to_string(),
     )
     .unwrap();
-    // The pane's own start in the folder passes the gate, by the profile and by its family.
-    for harness in ["fsr2"] {
-        let r = app
-            .call(
-                "session/new",
-                json!({"cwd": work, "mcpServers": [], "_meta": {"acpmux": {"harness": harness}}}),
-            )
-            .await;
-        assert!(r.get("error").is_none(), "a new {harness} chat in a folder Claude trusts: {r}");
-    }
+    // The pane's own start in the folder passes the gate.
+    let start = json!({"cwd": work, "mcpServers": [], "_meta": {"acpmux": {"harness": "fsr2"}}});
+    let r = app.call("session/new", start).await;
+    assert!(r.get("error").is_none(), "a new fsr2 chat in a folder Claude trusts: {r}");
     let r = app.call("_acpmux/prewarm", json!({"harness": "fsr2", "cwd": work})).await;
-    assert_ne!(reason(&r), "trust.pending", "a prewarm for the alias: {r}");
+    assert!(r.get("error").is_none(), "a prewarm for the alias: {r}");
     let sr2 = local.new_session(&work, "fsr2").await;
     let r = app.prompt(&sr2, "alias-trusted").await;
     assert!(r.get("error").is_none(), "Claude Code's own trust answers for its launcher: {r}");
