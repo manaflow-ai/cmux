@@ -1,3 +1,12 @@
+#[test]
+fn guest_port_rule_opens_one_port_from_guest_veths_only() {
+    let r = guest_port_rule(7071);
+    assert_eq!(
+        r,
+        "insert rule inet cmux_vmd input iifname \"vmdh*\" tcp dport 7071 ct state new accept\n"
+    );
+}
+
 use super::*;
 
 #[test]
