@@ -23,8 +23,9 @@ comments, tests, mocks and Rust #[cfg(test)] modules left out the same way.
 
 On a pull request (CMUX_GUARDS_BASE_SHA set) it reads only the files the change touched, at the base and at the
 head (tests/guard_delta.py), plus every file whose entry in egress_ungated.json the change edited, and reports the
-problems those files have at the head that they did not have at the base. A site is counted in its own file, so
-nothing else can change. A change to RULES scans everything, as does a branch's own run.
+problems those files have at the head that they did not have at the base, and any entry the change raised over the
+base's (the list only shrinks, so a `--write` on a stale base cannot list again a site the base gated). A site is
+counted in its own file, so nothing else can change. A change to RULES scans everything, as does a branch's own run.
 
 Run it: python3 tests/test_egress_gate.py. Rewrite the list after moving sites to the gate: --write.
 Print the count: --json.
@@ -133,7 +134,21 @@ def change_problems(base: str, paths: list[str], listed: dict[str, dict[str, int
                     {r: listed[r] for r in rels if r in listed})
     was = set(problems(found_in(guard_delta.blobs_at(base, rels, root, errors="replace")),
                        {r: base_listed[r] for r in rels if r in base_listed}))
-    return [p for p in head if p not in was]
+    return [p for p in head if p not in was] + growth(base_listed, listed)
+
+
+def growth(base_listed: dict[str, dict[str, int]], listed: dict[str, dict[str, int]]) -> list[str]:
+    """The list only shrinks: an entry the change raised over the base's. A `--write` run on a stale base puts back
+    entries the base had already gated (#61530 re-listed 7 sites #61822 had moved to the gate, so base went red); the
+    head's own files agree with that stale list, so only the list's growth shows it."""
+    out = []
+    for rel in sorted(listed):
+        for form, n in sorted(listed[rel].items()):
+            was = base_listed.get(rel, {}).get(form, 0)
+            if n > was:
+                out.append(f"{rel}: the change lists {n - was} more {form} site(s) than the base does: the list only "
+                           "shrinks; merge the base and rerun --write, or make the client through the gate")
+    return out
 
 
 def check(root: Path = ROOT, listed: dict[str, dict[str, int]] | None = None) -> list[str]:
@@ -272,6 +287,12 @@ class Matcher(unittest.TestCase):
         self.assertEqual(len(problems({"a.rs": {"ureq": 2}}, {"a.rs": {"ureq": 1}})), 1)
         self.assertEqual(len(problems({}, {"a.rs": {"ureq": 1}})), 1)
         self.assertEqual(problems({"a.rs": {"ureq": 1}}, {"a.rs": {"ureq": 1}}), [])
+
+    def test_the_list_only_grows_back_with_a_failure(self):
+        self.assertEqual(len(growth({}, {"a.rs": {"ureq": 1}})), 1)
+        self.assertEqual(len(growth({"a.rs": {"ureq": 1}}, {"a.rs": {"ureq": 2}})), 1)
+        self.assertEqual(growth({"a.rs": {"ureq": 2}}, {"a.rs": {"ureq": 1}}), [])
+        self.assertEqual(growth({"a.rs": {"ureq": 1}}, {}), [])
 
 
 if __name__ == "__main__":
