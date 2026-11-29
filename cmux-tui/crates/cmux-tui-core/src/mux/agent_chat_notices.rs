@@ -354,12 +354,7 @@ impl Mux {
                     .surface
                     .is_some_and(|row_surface| tabs.iter().any(|(tab, _)| *tab == row_surface))
                 && (row.title == notice.title && row.body == notice.body
-                    // A failed turn seen first since this daemon started: an unread agent
-                    // error on its tab already told it (the lost notice a daemon before the
-                    // restart posted for the same dead turn: cmux#55037).
-                    || notice.failure.is_some()
-                        && row.source == NotificationSource::Agent
-                        && row.level == NotificationLevel::Error)
+                    || notice.failure.is_some() && row.title.ends_with("stopped responding"))
         }) {
             return;
         }
@@ -1419,9 +1414,7 @@ impl Chat {
                             subtitle: (code != FailureCode::Other).then(|| code.code().to_owned()),
                             body: short(text, MAX_BODY_CHARS),
                             level: NotificationLevel::Error,
-                            // A daemon that starts after the agent died sees the failed turn
-                            // first; the dead daemon may have told it as "stopped responding".
-                            restated: before.is_none(),
+                            restated: before.is_none(), // a dead daemon's lost notice told it
                             failure: Some(code),
                         });
                     }
