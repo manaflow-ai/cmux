@@ -540,6 +540,10 @@ class ControllerReadTests(unittest.TestCase):
         minutes = int(re.search(r"^    timeout-minutes: (\d+)$", compile_job, re.M).group(1))
         wait = int(re.search(r"--wait (\d+)", compile_job).group(1))
         self.assertGreaterEqual(minutes * 60, wait + 600, (minutes, wait))
+        # A head the controller does not trust never gets a record: 45 of 82 runs 2026-11-29 03:00-04:44Z held
+        # this runner 5 min for nothing at --no-record 300.
+        no_record = int(re.search(r"--no-record (\d+)", compile_job).group(1))
+        self.assertLessEqual(no_record, 60, no_record)
 
 
 class PlanAndFallbackTests(unittest.TestCase):
