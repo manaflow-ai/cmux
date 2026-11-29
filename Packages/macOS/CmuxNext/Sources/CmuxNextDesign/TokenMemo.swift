@@ -84,4 +84,6 @@ final class TokenMemos {
     let paneChrome = TokenMemo<PaneChromeMetrics>(), cornerFlush = TokenMemo<CornerFlush>(), sidebarRow = TokenMemo<SidebarRowTokens>()
     /// Replies of the design-core ops these tokens read (`tokens.corner_flush_*`), one per distinct settings-derived request.
     let core = DesignCore.Cache(limit: 512)
+    /// The kept replies of the `tokens.metrics_*` rules (``MetricsRules``).
+    let rules = MetricsRules()
 }
