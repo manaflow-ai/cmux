@@ -35,13 +35,25 @@ import UIKit
         return list.convert(attributes.frame.origin, to: nil).y
     }
 
-    /// A row cut by the reader's top edge grows: the layout keeps the rows below it still with an
-    /// offset correction made inside the pass, which no offset move pays off. Left pending (with no
-    /// probe nothing ended the ledger's interval), it took the person's next step the same way for
-    /// UIKit's correction, and the next pass held the reader against it and undid the step: the list
-    /// stuck under the finger for the row's growth.
-    @Test func aPersonsStepAfterARowAboveTheReaderGrewStands() throws {
-        var rows = (0 ..< 200).map { Row(id: $0) }
+    /// The window y of the list's visible top edge. A scroll view's own coordinates are its bounds,
+    /// whose origin is the offset: content y 0 is not the top edge once the list has scrolled.
+    private func topEdge(_ list: UICollectionView) -> CGFloat {
+        list.convert(CGPoint(x: 0, y: list.bounds.minY + list.adjustedContentInset.top), to: nil).y
+    }
+
+    /// The person scrolls to rows never drawn before, so the row cut by the top edge measures on its
+    /// way into view, above the reader (the class ``PagedListLayout`` corrects: a new chat at the top of
+    /// Agent Chats while the reader is down the list, a Dynamic Type change, a rotation). The layout
+    /// keeps the rows below it still with an offset correction made inside the pass, which no offset
+    /// move pays off. Left pending (with no probe nothing ended the ledger's interval), it took the
+    /// person's next step the same way for UIKit's correction, and the next pass held the reader
+    /// against it and undid the step: the list stuck under the finger.
+    ///
+    /// Not a row grown by an update: the row cut by the top edge is also the anchor's first row, and
+    /// which row an update keeps still around it is the anchor's own rule, not the ledger's.
+    @Test func aPersonsStepAfterARowAboveTheReaderMeasuredStands() throws {
+        // Taller than the list's estimate, so each row measures when it first comes into view.
+        let rows = (0 ..< 200).map { Row(id: $0, height: 100) }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         let root = UIViewController()
         window.rootViewController = root
@@ -59,37 +71,29 @@ import UIKit
         controller.update(items: rows, edge: .end)
         settle(list)
 
-        // The person scrolls mid-list, leaving row 10 cut by the top edge, and lets go (rows that size
-        // from the layout's estimate on the way may move where it is cut: any cut will do).
+        // The person scrolls far down the list, to rows not drawn yet, leaving row 50 cut by the top
+        // edge, and lets go.
+        let estimated = try #require(list.layoutAttributesForItem(at: IndexPath(item: 50, section: 0)))
+        try #require(abs(estimated.frame.height - 100) > 1, "row 50 has its real height before it was drawn")
         list.tracksInTests = true
-        let row10 = try #require(list.layoutAttributesForItem(at: IndexPath(item: 10, section: 0))?.frame.minY)
-        list.contentOffset.y = row10 + 20 - list.adjustedContentInset.top
+        list.contentOffset.y = estimated.frame.minY + 20 - list.adjustedContentInset.top
         settle(list)
         list.tracksInTests = false
         settle(list)
-        let cutTop = try #require(top(list, 10))
-        let listTop = list.convert(CGPoint(x: 0, y: list.adjustedContentInset.top), to: nil).y
-        try #require(listTop - cutTop > 1 && listTop - cutTop < 59, "row 10 is not cut by the top edge (\(listTop - cutTop) pt above it)")
-
-        // Row 10 grows 30 pt above the reader's top edge.
-        let below = try #require(top(list, 11))
-        rows[10].height = 90
-        controller.update(items: rows, edge: .end)
-        settle(list)
-        let grown = try #require(list.layoutAttributesForItem(at: IndexPath(item: 10, section: 0))?.frame.height)
-        try #require(abs(grown - 90) < 0.5, "row 10 measured \(grown) pt: the growth did not land")
-        let still = try #require(top(list, 11))
-        try #require(abs(still - below) <= 0.5, "the row under the grown row moved \(still - below) pt")
+        let measured = try #require(list.layoutAttributesForItem(at: IndexPath(item: 50, section: 0))?.frame.height)
+        try #require(abs(measured - 100) < 0.5, "row 50 measured \(measured) pt on its way into view, not 100")
+        let cut = topEdge(list) - (try #require(top(list, 50)))
+        try #require(cut > 1 && cut < 99, "row 50 is not cut by the top edge (its top is \(cut) pt above it)")
 
         // The person's next step down the list, the same way as the correction: it stands.
         list.tracksInTests = true
         defer { list.tracksInTests = false }
-        let before = try #require(top(list, 12))
+        let before = try #require(top(list, 52))
         list.contentOffset.y += 12
         list.setNeedsLayout()
         list.layoutIfNeeded()
-        let after = try #require(top(list, 12))
-        #expect(abs((after - before) + 12) <= 0.5, "the person's 12 pt step moved row 12 by \(after - before) pt")
+        let after = try #require(top(list, 52))
+        #expect(abs((after - before) + 12) <= 0.5, "the person's 12 pt step moved row 52 by \(after - before) pt")
     }
 }
 #endif
