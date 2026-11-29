@@ -1025,7 +1025,6 @@ CmuxNextAgentPane	extension	AgentPaneGitPullRequest	0	LOGIC	100	0	Packages/macOS
 CmuxNextAgentPane	extension	AgentPaneGitPullRequest	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitReviewThreads.swift	from struct AgentPaneGitReviewThread:6: Git/gh write operations run from the app for the Changes view
 CmuxNextAgentPane	extension	AgentPaneGitStage	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitStage.swift	Git/gh write operations run from the app for the Changes view
 CmuxNextAgentPane	extension	AgentPaneHeaderState	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHeaderState.swift	Value pushed to or read from the page/daemon about chat state
-CmuxNextAgentPane	extension	AgentPaneHostError	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHostError+Transient.swift	Transient-error classification (retry rule)
 CmuxNextAgentPane	extension	AgentPaneHostError	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneStrings.swift	from extension AgentPaneModel:8: Localized strings
 CmuxNextAgentPane	extension	AgentPaneHostProviding	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHost.swift	Host seam protocol and errors over daemon calls
 CmuxNextAgentPane	extension	AgentPaneHostRefusal	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHost.swift	from protocol AgentPaneHostProviding:8: Host seam protocol and errors over daemon calls
@@ -2444,6 +2443,7 @@ CmuxNextApp	enum	WorkspaceSetVerbs	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Source
 CmuxNextApp	enum	WorkspaceStructureHandlers	0	MIXED	20	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceStructureHandlers.swift	duplicate workspace plan (name, color, dirs, pages)
 CmuxNextApp	enum	WorkspaceUnreadMark	0	MIXED	45	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/WorkspaceUnreadMark.swift	Intent send 31; mark/unmark step rule 25
 CmuxNextApp	enum	WorkspaceVerbHandlers	0	MIXED	20	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceVerbHandlers.swift	workspace verbs: create placement next to target, machine pick
+CmuxNextDaemonService	enum	WorkspaceVerbStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/WorkspaceVerbStrings.swift	thin action binder: parses args, calls model/daemon intent
 CmuxNextApp	enum	WorkspaceViewSet	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/WorkspaceViewSet.swift	Workspaces side-by-side split tree model (multiView)
 CmuxNextApp	extension	ActionRegistry	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/ActionRegistry+PaneCreationMenu.swift	AppKit/SwiftUI view, host or thin daemon call site
 CmuxNextApp	extension	ActionRegistry	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ActionRegistry+Bind.swift	ActionRegistry bind helpers: wiring and capability gating of handlers
@@ -12385,7 +12385,6 @@ CmuxNextSidebar	enum	RuleJSON	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/Cmu
 CmuxNextSidebar	enum	RustEditMember	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarEdits.swift	RustEditMember: Codable re-declaration of sidebar_edits member enum
 CmuxNextSidebar	enum	RustEditNode	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarEdits.swift	RustEditNode: Codable re-declaration of sidebar_edits node enum
 CmuxNextSidebar	enum	RustSidebarClient	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarClient.swift	FFI call wrapper to cmux-layout-reducer-ffi
-CmuxNextSidebar	enum	RustSidebarRules	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarRules.swift	wire structs of the Rust sidebar_rules op (cmux-layout-reducer sidebar_rules.rs) and its FFI call
 CmuxNextSidebar	enum	SectionContent	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Sections/SidebarRegion.swift	from enum SidebarRegion:10: region enum wire type
 CmuxNextSidebar	enum	SectionFlow	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Sections/SectionFlow.swift	places items on lines for inline/grid arrangements (layout math)
 CmuxNextSidebar	enum	SectionID	0	MIXED	36	64	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarSection.swift	section/machine/status/cost types copy (mirror ~140); cost estimate, redialing, machineCount LOGIC ~78
@@ -16832,7 +16831,6 @@ CmuxNextControl	struct	SessionConsentRules	0	MIRROR	0	100	Packages/macOS/CmuxNex
 CmuxNextControl	struct	SessionConsentSigner	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextControl/SessionConsent/SessionConsentSigner.swift	code signer value read from the Security framework
 CmuxNextControl	protocol	SessionConsentSignerReading	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextControl/SessionConsent/SessionConsentSigner.swift	protocol seam over the Security framework signer read
 CmuxNextControl	struct	SessionConsentCodeCheck	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextControl/SessionConsent/SessionConsentSigner.swift	SecCode guest/static code and requirement checks; Security framework shim
-CmuxNextControl	enum	AppHangsControl	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextControl/Diagnostics/AppHangsControl.swift	app.hangs control reply over the Swift main-thread watchdog (Mach thread CPU, stack symbolication)
 CmuxNextDaemon	extension	SettingsFileClient	0	MIXED	40	60	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Connection/SettingsFileClient.swift	settings history calls: wire ops and change decode MIRROR ~60; sent-field forwarding LOGIC ~40
 CmuxNextDaemon	extension	ConversationSearchRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Conversations/ConversationSearchRequest.swift	wire type: Codable shape of a Rust daemon reply, no logic
 CmuxNextDaemon	struct	DevBuildReaper	0	MIXED	60	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Launch/DevBuildReaper.swift	dev build reaper: when to reap and argv building LOGIC ~60; spawning the shell process PLATFORM ~40
@@ -17343,5 +17341,18 @@ CmuxLiveCode	struct	MachOCodeSignature	0	LOGIC	100	0	Packages/Shared/CmuxLiveCod
 CmuxNextSettingsExport	let	arguments	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSettingsExport/main.swift	let arguments: command-line tool entry
 CmuxNextSettingsExport	let	root	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSettingsExport/main.swift	let root: command-line tool entry
 CmuxNextSettingsExport	main	main.swift	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSettingsExport/main.swift	main main.swift: command-line tool entry writing export files
-CmuxNextDaemonService	enum	WorkspaceVerbStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/WorkspaceVerbStrings.swift	thin action binder: parses args, calls model/daemon intent
+CmuxNextAgentPane	extension	AgentPaneHostError	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHostError+Transient.swift	Thin FFI call: retry classes and failed-handshake details run in cmux-agent-pane-policy (handshake_reply.rs, handshake_reply op); Swift sends the error facts, reads the answer
+CmuxNextAgentPane	extension	AcpmuxFailureCause	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHostError+Transient.swift	Thin FFI call: the cause name the handshake_reply op reads (Rust Cause)
 CmuxNextSidebar	enum	RustSidebarModel	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarModel.swift	hand-written FFI wire types and calls for the sidebar_model op (Rust decides)
+CmuxNextControl	enum	AppHangsControl	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextControl/Diagnostics/AppHangsControl.swift	app.hangs control reply over the Swift main-thread watchdog (Mach thread CPU, stack symbolication)
+CmuxNextSidebar	enum	RustSidebarRules	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarRules.swift	wire structs of the Rust sidebar_rules op (cmux-layout-reducer sidebar_rules.rs) and its FFI call
+CmuxNextCloud	actor	InstallAuthClient	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	performs cmux-cloud-config install_auth effects: HTTP, signer, session, record, the shared in-flight mint; the rules are Rust
+CmuxNextCloud	enum	InstallAuthError	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	mirror of cmux-cloud-config install_auth::Error
+CmuxNextCloud	extension	Data	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	base64url encoding
+CmuxNextCloud	extension	InstallAuthError	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	log text of a failed mint
+CmuxNextCloud	extension	InstallAuthTransport	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	GET unsupported by default
+CmuxNextCloud	protocol	InstallAuthTransport	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	the HTTP exchange the app supplies
+CmuxNextCloud	protocol	InstallSigner	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	the Secure Enclave or file signer the app supplies
+CmuxNextCloud	struct	InstallProfile	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	mirror of install_auth::Profile
+CmuxNextCloud	struct	InstallRecord	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	mirror of install_auth::Record (Keychain record)
+CmuxNextCloud	struct	PublicJWK	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	public JWK of a presence key (HandPresenceKey)
