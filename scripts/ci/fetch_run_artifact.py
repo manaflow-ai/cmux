@@ -90,6 +90,16 @@ class Api:
         except urllib.error.HTTPError as error:
             raise Failed(f"artifact service {method} answered HTTP {error.code}") from error
 
+    def listed(self) -> dict[str, int]:
+        """Every artifact this run lists, name -> size in bytes (the largest when a name repeats)."""
+        found = self._call("ListArtifacts", {"workflow_run_backend_id": self.run_id,
+                                             "workflow_job_run_backend_id": self.job_id}).get("artifacts") or []
+        sizes: dict[str, int] = {}
+        for a in found:
+            name = str(a.get("name") or "")
+            sizes[name] = max(sizes.get(name, 0), int(unwrap(a.get("size")) or 0))
+        return sizes
+
     def artifact(self, name: str) -> dict:
         found = self._call("ListArtifacts", {"workflow_run_backend_id": self.run_id,
                                              "workflow_job_run_backend_id": self.job_id,
