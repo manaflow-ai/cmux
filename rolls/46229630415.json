@@ -1,0 +1,215 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46229630415",
+  "recorded_at": "2026-11-29T05:40:52Z",
+  "reason": "cmux-tui f339afe1a221 changes the image's cmux-tui (pinned c84b5e14b976)",
+  "dry_run": false,
+  "cmux_tui": "f339afe1a22114e99a7c55264fee36aed7339bd8",
+  "fixes": [
+    {
+      "sha": "f5c0eebab403c8f1862fd711c39a3bf6cb6c8df2",
+      "mergedAt": "2026-11-29T04:55:47Z",
+      "subject": "ci: cmux-next CI guard group green again (run 46163789498) (#65196)"
+    },
+    {
+      "sha": "8c51fc22f0127c59ad6a7655a994440c81c0f1d8",
+      "mergedAt": "2026-11-29T04:55:40Z",
+      "subject": "ci: idle scale gate, processes and idle CPU flat in sessions (#66583)"
+    },
+    {
+      "sha": "d7a06c7e2b8f5427d862c3ca9a417db6cd9d02c3",
+      "mergedAt": "2026-11-29T04:55:36Z",
+      "subject": "Palette coverage: a cmux-tui test fails when a CLI verb has no palette entry (#65582)"
+    },
+    {
+      "sha": "82742cd5218294977e29864e26d600959e6eeb4e",
+      "mergedAt": "2026-11-29T04:55:18Z",
+      "subject": "acpmux move: keep each link class's learned zstd level across moves (#65737)"
+    },
+    {
+      "sha": "69739e071e6d73fed75aff9dbeae95571c804ae9",
+      "mergedAt": "2026-11-29T04:53:06Z",
+      "subject": "acpmux: an agent's helper leaves a machine a person works at (#66449)"
+    },
+    {
+      "sha": "45bfae0e5f065e19251b01e4b61528bd9483a124",
+      "mergedAt": "2026-11-29T04:52:07Z",
+      "subject": "braid: one stagger rule for the first connect and the redial (RFD 0164 A2) (#65577)"
+    },
+    {
+      "sha": "dc1b8aa9e91e7c66d34b21c1d82d584ac64689d7",
+      "mergedAt": "2026-11-29T04:49:52Z",
+      "subject": "cloud start-chat: ask the effort/mode exec again when the exec itself fails (chat.settings_refused) (#65940)"
+    },
+    {
+      "sha": "5f4fd3a1fc5e721441610512970d66ec401579a9",
+      "mergedAt": "2026-11-29T04:48:25Z",
+      "subject": "cmux-design-core: window rules (press routing, click trace, top row, traffic lights, zoom, targeting, launch, diagnostics) move to Rust (#57569)"
+    },
+    {
+      "sha": "803937df37a6d782e97e6f4c73f934e40499c045",
+      "mergedAt": "2026-11-29T04:47:25Z",
+      "subject": "acpmux: a remote new reports the session it started, not a 503 (#65767)"
+    },
+    {
+      "sha": "be63eecd8c5e0cbf5b51e279ebd8bc169643d679",
+      "mergedAt": "2026-11-29T04:47:21Z",
+      "subject": "cmux-rollout, cmux-host: internal machines read the internal-first share (RFD 0224) (#66226)"
+    },
+    {
+      "sha": "8280a67ee6c5d8410142f2c89fc6d1386d82d5ec",
+      "mergedAt": "2026-11-29T04:44:15Z",
+      "subject": "acpmux: a Claude session's scratch always lands in its own TMPDIR (#66324)"
+    },
+    {
+      "sha": "23efd20dba858a07bab6125f9b9fd0ce63698a58",
+      "mergedAt": "2026-11-29T04:41:57Z",
+      "subject": "acpmux: a pausing machine tells its kept circuits' dialers to send nothing (stacks on #65854) (#66106)"
+    },
+    {
+      "sha": "dfaa86a4924c522cf4691bcd0d2a8c2db51bec94",
+      "mergedAt": "2026-11-29T04:41:40Z",
+      "subject": "machine protocols: protocol range and typed version.incompatible (RFD 0224 phase 2) (#65096)"
+    },
+    {
+      "sha": "4040114d49a0561ae153c93e46c89f36f0384eaa",
+      "mergedAt": "2026-11-29T04:40:25Z",
+      "subject": "carrier: print the platform's ticket split on the dial's phases line (#66491)"
+    },
+    {
+      "sha": "e91d8940b0b42f8231674cd5fbf192384fed933a",
+      "mergedAt": "2026-11-29T04:39:31Z",
+      "subject": "acpmux pool: warm a bound Cloud token; withdrawal ends its pooled agents (#64930)"
+    },
+    {
+      "sha": "05dec80294d7201d96d13d33ecaff852bd506181",
+      "mergedAt": "2026-11-28T20:34:44-08:00",
+      "subject": "Revert \"Agents start cmux agent chats, never terminal agents unless asked (#6…\" (#66654)"
+    },
+    {
+      "sha": "8b4d88a39878b337e85e0ea967d4df736ac25c1d",
+      "mergedAt": "2026-11-29T04:34:12Z",
+      "subject": "cmux-tui: one dead-agent notice across a daemon restart (probe notify-one-per-chat red 00:08Z) (#66041)"
+    },
+    {
+      "sha": "1c478c315f6230b2c80033c995e470e7f6be6bd7",
+      "mergedAt": "2026-11-29T04:33:00Z",
+      "subject": "swift-out panes: pane tab strip intent decisions in Rust (step A) (#66006)"
+    },
+    {
+      "sha": "9b6bfc0b3e32bf29451fda7c36078131d1c47de2",
+      "mergedAt": "2026-11-29T04:30:31Z",
+      "subject": "fix(clippy): cmux-tui-lib ratchet row and panic hits, frame_work package by tree, lib hit paths (#66122)"
+    },
+    {
+      "sha": "bf18a04915d59551aa39e7297625cd27d45a31e0",
+      "mergedAt": "2026-11-28T20:28:39-08:00",
+      "subject": "Agents start cmux agent chats, never terminal agents unless asked (#66363) (#66458)"
+    },
+    {
+      "sha": "2c263c89d98d200e1f77e6793af83c0dc9fb03ae",
+      "mergedAt": "2026-11-29T04:26:58Z",
+      "subject": "acpmux: surge triage reads chats' logs off the runtime and holds no lock across the read (#66071)"
+    },
+    {
+      "sha": "6fa3b5f71dbc7e79664ed77e519dd574fdc67152",
+      "mergedAt": "2026-11-29T04:25:47Z",
+      "subject": "WIP: automatic checkpoint (SessionEnd) (#66390)"
+    },
+    {
+      "sha": "2bb25ed7bf9a0fbf2fa8591aa93ac941a515abef",
+      "mergedAt": "2026-11-29T04:25:32Z",
+      "subject": "Cloud app server: cloud.allotment.set for the team's hold only (#61886)"
+    },
+    {
+      "sha": "2e507806203f77cde79576f7134a02d16f99c0f4",
+      "mergedAt": "2026-11-29T04:25:02Z",
+      "subject": "relay PoP answers STUN binding requests: the regional broker's reflexive address (RFD 0223) (#66339)"
+    },
+    {
+      "sha": "8a8dd8589b65ce93b07080f91e12b81d4e3d0213",
+      "mergedAt": "2026-11-29T04:24:40Z",
+      "subject": "cmux-action-catalog: clear stale awaiting-repin markers after the re-pin (#66142)"
+    },
+    {
+      "sha": "e1ba276058540551b6b2bc4b5955846ea6765782",
+      "mergedAt": "2026-11-29T04:23:44Z",
+      "subject": "acpmux: the shutdown's last checkpoint leaves metadata images and log lines to the next daemon's replay (#65644)"
+    },
+    {
+      "sha": "642fa8dab7823531c6389ec25562131e5ce3d0ec",
+      "mergedAt": "2026-11-29T04:21:20Z",
+      "subject": "agent chat: one calm model-retry line, decided in Rust (#60005)"
+    },
+    {
+      "sha": "c5e5b195d0fe739ac3249339cb2d5e40712416a3",
+      "mergedAt": "2026-11-29T04:16:14Z",
+      "subject": "acpmux inbox: notices refused in a row back off to an hour; an unstarted turn lifts no refusal (#66357)"
+    },
+    {
+      "sha": "39ff0b0081a32dd2d45210ca8f31e3212e404c40",
+      "mergedAt": "2026-11-29T04:12:48Z",
+      "subject": "acpmux move receipt: count begin retries per answer (#65206)"
+    },
+    {
+      "sha": "0eeabaadaec47e8661ff23c61762490137bdc08d",
+      "mergedAt": "2026-11-29T04:10:12Z",
+      "subject": "acpmux: a match watch armed after a turn ended is not spent by that turn's hibernate/resume (#65697)"
+    },
+    {
+      "sha": "067430f31d3c87799721a00d1406321b1914a13e",
+      "mergedAt": "2026-11-28T20:09:57-08:00",
+      "subject": "acpmux: read the pause-policy file only for a parkable sleep (65869 Claude tool overhead) (#66484)"
+    },
+    {
+      "sha": "15c7825db275ef7a0516f9d8ce42727d866f4c2a",
+      "mergedAt": "2026-11-29T04:09:38Z",
+      "subject": "cloud-chaos: the agent daemon restart row says whether each chat was asleep at the kill (#65625)"
+    },
+    {
+      "sha": "4c70c81d940a7ca310841248132536a6fce535d6",
+      "mergedAt": "2026-11-29T04:09:03Z",
+      "subject": "acpmux: a due time watch starts its turn without waiting for the cold-wake batch (#65453)"
+    },
+    {
+      "sha": "76fa980ad00b8830423f9c4850aafdd9b88ff8e7",
+      "mergedAt": "2026-11-29T04:07:39Z",
+      "subject": "acpmux: keep a purged chat's spend by hour (#65760)"
+    },
+    {
+      "sha": "a0b4192faf05bf3ded177b310e2d175548a63879",
+      "mergedAt": "2026-11-29T04:02:37Z",
+      "subject": "acpmux: a same-user socket peer whose pid can't be read is not refused (#65889)"
+    },
+    {
+      "sha": "7ccc4504294dfd3ba5c4b2c3a20d3a063690e696",
+      "mergedAt": "2026-11-29T04:00:40Z",
+      "subject": "acpmux: the lane cap counts resident chats (residency::costs_for_cap), not records (#54563)"
+    },
+    {
+      "sha": "d82c80623aa044b97943c2f37cef410693c8fcb6",
+      "mergedAt": "2026-11-29T03:59:57Z",
+      "subject": "acpmux: a subagent's spawn update carries the model and permission mode it started with; fork hammer tests (#66090)"
+    },
+    {
+      "sha": "4a93177ff0a2cb8d782b914c4cbb6f0f852e4801",
+      "mergedAt": "2026-11-29T03:59:03Z",
+      "subject": "egress: a seeded canary walks every hosts.txt row through the gate (#65801)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T05:40:52Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
