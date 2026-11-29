@@ -11,7 +11,7 @@ public final class ScreenVideoView: UIView, @preconcurrency RTCVideoViewDelegate
     private let metal = RTCMTLVideoView(frame: .zero)
     private let stamper: MetalStamper
     private let tap = FrameTap()
-    private var track: VideoTrackBox?
+    private var track: TrackRef?
 
     public override init(frame: CGRect) {
         stamper = MetalStamper(metal: metal)
@@ -33,7 +33,10 @@ public final class ScreenVideoView: UIView, @preconcurrency RTCVideoViewDelegate
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    public func attach(_ box: VideoTrackBox) {
+    /// `handle`: a received track (CmuxVNCWebRTC's `VideoTrackBox.handle`, a libwebrtc `RTCVideoTrack`).
+    public func attach(_ handle: AnyObject) {
+        guard let video = handle as? RTCVideoTrack else { return }
+        let box = TrackRef(track: video)
         track?.track.remove(stamper)
         track?.track.remove(tap)
         track = box
@@ -99,7 +102,7 @@ public final class ScreenVideoView: NSView {
     private let display = AVSampleBufferDisplayLayer()
     private let sink: SampleBufferSink
     private let tap = FrameTap()
-    private var track: VideoTrackBox?
+    private var track: TrackRef?
 
     public override init(frame: NSRect) {
         sink = SampleBufferSink(renderer: display.sampleBufferRenderer)
@@ -132,7 +135,10 @@ public final class ScreenVideoView: NSView {
     /// Input goes to the view underneath (the owner's event view), never the renderer.
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    public func attach(_ box: VideoTrackBox) {
+    /// `handle`: a received track (CmuxVNCWebRTC's `VideoTrackBox.handle`, a libwebrtc `RTCVideoTrack`).
+    public func attach(_ handle: AnyObject) {
+        guard let video = handle as? RTCVideoTrack else { return }
+        let box = TrackRef(track: video)
         detach()
         track = box
         box.track.add(sink)
@@ -286,4 +292,9 @@ private final class FrameTap: NSObject, RTCVideoRenderer, @unchecked Sendable {
     func setSize(_ size: CGSize) {}
     func renderFrame(_ frame: RTCVideoFrame?) { if frame != nil { onFrame?() } }
 }
+#endif
+
+#if canImport(UIKit) || canImport(AppKit)
+/// A received libwebrtc track the view renders.
+private struct TrackRef { let track: RTCVideoTrack }
 #endif
