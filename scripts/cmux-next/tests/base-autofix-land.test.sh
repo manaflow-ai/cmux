@@ -341,6 +341,8 @@ grep -qF 'printf '"'"'%s\n'"'"' "$changed" > "$RUNNER_TEMP/changed.txt"' "$workf
 # are applied again without unused_imports. It starts cargo (cargo-locks.py), so it runs here, in this
 # whole-tree test, not as a pool command of its own.
 bash "$here/autofix-clippy.test.sh" || fail "autofix-clippy.test.sh failed"
+# base-autofix-repair.sh cuts a clippy --fix past its bound and still runs cargo fmt (run 46290120348).
+bash "$here/base-autofix-repair-clippy-bound.test.sh" || fail "base-autofix-repair-clippy-bound.test.sh failed"
 
 # 9. Swift the repair rewrote (the namespace lint's rewrites) never goes straight onto the branch: this
 #    job cannot compile the app, and 8f33d7030473 pushed a rewrite that broke its Release compile on

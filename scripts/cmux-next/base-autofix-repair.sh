@@ -88,8 +88,23 @@ fi
 [[ "${PHONEAPI:-}" == true ]] && args+=(--phone-api)
 [[ "${IOSFFI:-}" == true ]] && args+=(--ios-ffi)
 [[ "${FMT:-}" == true ]] || args+=(--no-fmt)
+# clippy --fix is bounded (CMUX_BASE_AUTOFIX_CLIPPY_SECONDS, default 20 min): past it, its partial edits
+# are undone and the other repairs, cargo fmt among them, still run. Unbounded, a full-workspace clippy
+# (241 crates) and its second pass without unused_imports (#66445) ran the job into its 65-minute
+# timeout before cargo fmt (run 46290120348, 2026-11-29: clippy 17:59-18:25Z, again until the 19:03Z
+# cancel), so a fmt red stayed on feat-cmux-next all day and the tip watcher's fmt step failed 461 times
+# in 24 h. A failed run also writes no "since" marker, so the next one repaired the full workspace again.
 if [[ "${CLIPPY:-}" == true && -n "${CLIPPY_CHANGED:-}" && -s "$CLIPPY_CHANGED" ]]; then
-  "${CMUX_BASE_AUTOFIX_CLIPPY:-$here/autofix-clippy.sh}" --affected "$repo" <"$CLIPPY_CHANGED" \
-    || echo "left: cargo clippy --fix failed (see the job log)"
+  clippy_seconds="${CMUX_BASE_AUTOFIX_CLIPPY_SECONDS:-1200}"
+  clippy_status=0
+  timeout --kill-after=30 "$clippy_seconds" \
+    "${CMUX_BASE_AUTOFIX_CLIPPY:-$here/autofix-clippy.sh}" --affected "$repo" <"$CLIPPY_CHANGED" \
+    || clippy_status=$?
+  if ((clippy_status == 124 || clippy_status == 137)); then
+    git -C "$repo" checkout --quiet -- cmux-tui
+    echo "left: cargo clippy --fix ran past ${clippy_seconds}s; its edits were undone (the next run tries again)"
+  elif ((clippy_status != 0)); then
+    echo "left: cargo clippy --fix failed (see the job log)"
+  fi
 fi
 "$autofix" ${args[@]+"${args[@]}"} "$repo"
