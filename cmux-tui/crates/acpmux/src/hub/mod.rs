@@ -531,6 +531,7 @@ mod unread_steer;
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 mod update_repeats;
+mod update_turns;
 mod usage_answer;
 // Opt-in team usage sharing: one record per turn (`cmux-usage-share`).
 mod sidecars;
