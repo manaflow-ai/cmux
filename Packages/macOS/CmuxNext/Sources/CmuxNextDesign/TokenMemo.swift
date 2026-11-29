@@ -82,4 +82,6 @@ nonisolated private final class TokenMemoSignal: Observable, Sendable {
 final class TokenMemos {
     let tabStripHeight = TokenMemo<CGFloat>(), tabHeight = TokenMemo<CGFloat>(), chromeRowHeight = TokenMemo<CGFloat>()
     let paneChrome = TokenMemo<PaneChromeMetrics>(), cornerFlush = TokenMemo<CornerFlush>(), sidebarRow = TokenMemo<SidebarRowTokens>()
+    /// cmux-design-core replies for theme-input ops (`tokens.omnibar_ink_*`): one op per distinct theme and window.
+    nonisolated let designCore = DesignCore.Cache()
 }
