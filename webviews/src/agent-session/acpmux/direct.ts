@@ -291,7 +291,7 @@ import {
 import { promptCoachDismissed, rememberPromptCoachDismissed } from "./conversation/promptCoachDismissed";
 import { promptCoachEnabled } from "./chatDisplay";
 import { afterNextPaint } from "./afterNextPaint";
-import { PromptHeads, type PromptHead } from "./promptHeads";
+import { PromptHeads, REPLY_HEAD_CHARS, type PromptHead } from "./promptHeads";
 import { ADMISSION_WAITING_METHOD, PLACE_CHAT_METHOD } from "./autoWhereModel";
 import { noteDeviceKinds } from "../../ui/deviceKinds";
 import {
@@ -8718,16 +8718,24 @@ export class AcpmuxDirectClient {
   /// its records leave (promptHeads.ts): its seq, time, the start of its text and its promptId.
   private promptsHeldIn(from: number, before: number): PromptHead[] {
     const prompts: PromptHead[] = [];
+    // The last prompt kept, until its turn's first assistant text: its reply head (minimapTurns reads the same row).
+    let open: PromptHead | undefined;
     for (const row of this.rows.rowsFrom(from)) {
       if (this.rows.orderOf(row.id) >= before) continue;
+      if (open && row.kind === "assistant" && row.text) {
+        open.reply = String(row.text).slice(0, REPLY_HEAD_CHARS);
+        open = undefined;
+        continue;
+      }
       if (row.kind !== "user" || !/^user-\d+$/.test(row.id)) continue;
-      prompts.push({
+      open = {
         seq: Number(row.id.slice("user-".length)),
         at: row.at,
         text: String(row.text ?? "").slice(0, 240),
         ...(row.promptId ? { promptId: row.promptId } : {}),
         ...(sentByPerson(row) ? {} : { others: true as const }),
-      });
+      };
+      prompts.push(open);
     }
     return prompts;
   }
@@ -17814,6 +17822,10 @@ export class AcpmuxDirectClient {
                 ...(promptId ? { promptId } : {}),
                 // acpmux marks a prompt the person did not type (hub/paging.rs `prompt_index_msg`).
                 ...(event.msg?.others === true ? { others: true as const } : {}),
+                // The turn's reply head, from a daemon that sends it (hub/paging.rs `prompt_index`, RFD 0199 §1).
+                ...(typeof event.msg?.reply === "string" && event.msg.reply
+                  ? { reply: event.msg.reply.slice(0, REPLY_HEAD_CHARS) }
+                  : {}),
               });
             }
             if (page.length > 0) pages.push(page);
@@ -18932,14 +18944,24 @@ export class AcpmuxDirectClient {
     }
     // Index retained tools once. Paging must reconcile O(page tools) rows, never scan all retained
     // rows for every item (a 20k-row chat otherwise makes one page quadratic).
-    const heldTools = new Map<string, { rowId: string; tool: NonNullable<AcpmuxActivity["tool"]>; scope?: string }[]>();
+    type HeldTool = { rowId: string; tool: NonNullable<AcpmuxActivity["tool"]>; scope?: string };
+    const heldTools = new Map<string, HeldTool[]>();
+    // The same entries by call id alone, for a page tool with no scope: it matches the call in every scope, and
+    // finding those by a prefix scan of `heldTools` cost every held tool per page tool, so each older page a
+    // fling brought in cost the held history again (degenerate-chat-frames, god fling).
+    const heldToolsByCall = new Map<string, HeldTool[]>();
     for (const row of held.values())
       for (const entry of row.items ?? [])
         if (entry.tool) {
-          const key = `${entry.tool.id}\u0000${this.toolRowScopes.get(row.id) ?? ""}`;
+          const scope = this.toolRowScopes.get(row.id);
+          const key = `${entry.tool.id}\u0000${scope ?? ""}`;
+          const held_ = { rowId: row.id, tool: entry.tool, scope };
           const list = heldTools.get(key) ?? [];
-          list.push({ rowId: row.id, tool: entry.tool, scope: this.toolRowScopes.get(row.id) });
+          list.push(held_);
           heldTools.set(key, list);
+          const byCall = heldToolsByCall.get(entry.tool.id) ?? [];
+          byCall.push(held_);
+          heldToolsByCall.set(entry.tool.id, byCall);
         }
     for (const { callId, rowId, item, scope } of pageToolRows) {
       const liveRowId = live.toolRows.get(callId);
@@ -18964,11 +18986,7 @@ export class AcpmuxDirectClient {
             ]
           : []),
         ...(heldTools.get(`${callId}\u0000${scope ?? ""}`) ?? []),
-        ...(scope === undefined
-          ? [...heldTools.entries()]
-              .filter(([key]) => key.startsWith(`${callId}\u0000`))
-              .flatMap(([, entries]) => entries)
-          : []),
+        ...(scope === undefined ? (heldToolsByCall.get(callId) ?? []) : []),
       ];
       const seenCandidates = new Set<string>();
       const match = candidates

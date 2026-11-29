@@ -25,7 +25,7 @@ impl Logged {
         let dir = cmux_unix_socket::short_test_dir("srl-server");
         mux.open_slow_request_log(dir.path(), None, clock);
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         let scheduler =
             Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
         Self { mux, dir, client, writer, outbound, scheduler }
