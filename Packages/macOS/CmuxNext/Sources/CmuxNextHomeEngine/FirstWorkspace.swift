@@ -68,7 +68,7 @@ public struct FirstWorkspaceLanding: Sendable {
         return nil
     }
 
-    /// What the launch window opens when no saved window is open (#31514) and the launch made no first
+    /// What the launch window opens when no saved window is open and the launch made no first
     /// workspace: the tree has one of the person's own, and Home is ensured (`opens` waited for it).
     public func opensWithNoSavedWindowOpen(classicHome: Bool, homeEnsured: Bool) -> Opens? {
         let facts = WindowRules.FreshFacts(emptyTree: false, noSavedWindowOpen: true, classicHome: classicHome,

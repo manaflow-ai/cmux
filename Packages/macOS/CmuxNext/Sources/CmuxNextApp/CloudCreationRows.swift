@@ -4,7 +4,7 @@ import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextSidebar
 
-/// Cloud creations in the sidebar (cx-lu8f): a New Cloud Workspace has a row
+/// Cloud creations in the sidebar: a New Cloud Workspace has a row
 /// from the click, before its machine or workspace exists, and a Cloud
 /// machine's header says why it cannot connect. Its own type, so the
 /// sidebar bridge does not grow.
@@ -54,7 +54,7 @@ enum CloudCreationRows {
             // A pause, resume or delete on its way reads as itself, whatever the link says.
             header.status = changing
         } else if case .paused(let idle) = stage {
-            // Paused never reads failed or connected (a frozen machine's link may still read up, cmux#57136); an attach resumes it.
+            // Paused never reads failed or connected (a frozen machine's link may still read up); an attach resumes it.
             header.status = idle ? .pausedIdle : .paused
         } else if let failure = stage.failure, header.status == .connecting || header.status == .offline {
             header.status = session.stageInput.isDisconnect ? .disconnected : .failed
@@ -107,7 +107,7 @@ enum CloudCreationRows {
         return SidebarMachine.Cost(hourlyRateUsd: machine.hourlyRateUsd, runningSince: since, cap: cap)
     }
 
-    /// A Cloud creation's row (cx-lu8f): no workspace yet, so no daemon command and no context menu.
+    /// A Cloud creation's row: no workspace yet, so no daemon command and no context menu.
     static func isRow(_ id: WorkspaceID, _ services: AppServices) -> Bool {
         services.cloud.creations.creation(row: id.rawValue) != nil
     }

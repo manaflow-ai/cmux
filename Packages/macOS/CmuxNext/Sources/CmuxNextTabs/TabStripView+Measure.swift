@@ -32,7 +32,7 @@ extension TabStripView {
 
     /// The narrowest strip at which no tab shrinks: its end gaps, the window controls it keeps clear of, the pinned tabs,
     /// chips and every other tab at its full width, and the + controls. A row gives its accessories only what is past
-    /// this (``TabRowAccessoryFit``, #53314); infinite for a tab that fills the strip (Full Width Tab).
+    /// this (``TabRowAccessoryFit``); infinite for a tab that fills the strip (Full Width Tab).
     public var naturalWidth: CGFloat {
         if case .fullWidth = result.share { return .infinity }
         let padding = metrics.endGap(scale: window?.backingScaleFactor ?? 2)
@@ -42,7 +42,7 @@ extension TabStripView {
     }
 
     /// Lays the superview (the pane) out again when the layout just made changed ``naturalWidth`` (a tab opened or
-    /// closed, a group collapsed, Full Width Tab): the room a chat's summary gets in the row follows it (#53314). Only
+    /// closed, a group collapsed, Full Width Tab): the room a chat's summary gets in the row follows it. Only
     /// then, never on a title or a badge.
     func noteNaturalWidth() {
         let width = naturalWidth

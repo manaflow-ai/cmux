@@ -6,12 +6,12 @@ import CmuxNextFocus
 import CmuxNextFocusUI
 import CmuxNextTerminal
 
-/// Where a creation hold's keys run again (#28436): `AppDelegate` passes `NSApp.sendEvent`, to the key window a person types
+/// Where a creation hold's keys run again: `AppDelegate` passes `NSApp.sendEvent`, to the key window a person types
 /// in; a test, whose window is never key, passes its window. Arguments: the key, the window that held it, the key router.
 typealias HeldKeyReplay = @MainActor (NSEvent, NSWindow, KeyRouter) -> Void
 
 /// Owns a window's keys from the moment a pane or terminal tab creation is handled (a split, New
-/// Terminal Tab) until the new terminal has the keyboard (cx-wb5.76). Without it, keys typed
+/// Terminal Tab) until the new terminal has the keyboard. Without it, keys typed
 /// right after Cmd-D or Ctrl-` went to the old pane or tab: focus moves to the new one only after
 /// the reply, and the optimistic split's swap to the daemon's pane remounts its view. Every
 /// key-down of the window waits here, in order, until each creation resolved (its reply, or its
@@ -225,7 +225,7 @@ final class CreationInputCoordinator {
         if let replaying { return !replaying.lane && kind == .content && keepsFromWindow(event, in: shell) }
         if asking[shell.windowNumber] != nil { return false } // a close's question is up: a key typed now is its own, the held keys wait for its answer
         // The focus names a terminal whose surface is not shown yet (a reopened window, a workspace shown
-        // cold, a launch's restored window under a selection's hold): the key waits for it, at most `holdLimit`, and goes to that terminal (REOPEN-F4, hq#22681); a second one gets its own lane.
+        // cold, a launch's restored window under a selection's hold): the key waits for it, at most `holdLimit`, and goes to that terminal (REOPEN-F4); a second one gets its own lane.
         if buffers[shell.windowNumber]?.mayAwaitFocusedContent ?? true, kind == .content, let controller, ActionRunScope.viewChangeAllowed(),
            let awaited = Self.awaitedContent(controller), buffers[shell.windowNumber]?.awaitedTab != awaited.tab, awaited.hasTerminalLane || !holdEnds.pageExpired.contains(awaited.tab) {
             buffer(in: shell).awaitContent(awaited, machine: controller.content?.daemon.machineID)
@@ -247,7 +247,7 @@ final class CreationInputCoordinator {
             return false
         }
         // A close key while a close of the focused terminal (or a hidden close) still reads: it acts now, and the held keys
-        // keep waiting (flushed, they ran into the closing terminal or the neighbour, #29409).
+        // keep waiting (flushed, they ran into the closing terminal or the neighbour).
         if closes, buffer.isClosing(tab: controller?.focus.state.terminalTab) { return false }
         // Focus left the content (a sidebar or bar field) or the hold lets this key go: the held
         // keys go on first, then this one (into a hold a replayed key opened, if it keeps it). A surface hold keeps a chord no app shortcut takes (Ctrl-C).

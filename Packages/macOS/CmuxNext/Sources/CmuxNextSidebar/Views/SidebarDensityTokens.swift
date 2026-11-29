@@ -62,7 +62,7 @@ enum SidebarDensityTokens {
     /// has above its capitals and below its baseline, which the row centers, so the first glyph, the last trailing box
     /// and the text all sit this far inside the fill. On the half-point grid. Read from the density's list row (one
     /// line, not Minimal Mode's shorter row) and the title font, so a text size or type scale change follows. At
-    /// Default (``matchesCodex``) it is Codex's `--padding-row-x`, 8 pt, on both sides (#39984).
+    /// Default (``matchesCodex``) it is Codex's `--padding-row-x`, 8 pt, on both sides.
     static var contentInset: CGFloat { SidebarRowTuning.contentInset.value }
     /// ``contentInset`` as the density and the title font derive it (`sidebarRows.contentInset`'s default).
     static var derivedContentInset: CGFloat {

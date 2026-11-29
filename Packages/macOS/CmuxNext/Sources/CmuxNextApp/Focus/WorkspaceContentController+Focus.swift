@@ -147,7 +147,7 @@ extension PaneController {
     /// This pane as the focus topology sees it: strip order (pending closes
     /// hidden, session browser tabs included) and the selected tab.
     var focusPane: FocusTopology.Pane {
-        // One pass over the pane's tabs, not one per strip tab (cx-6so.21).
+        // One pass over the pane's tabs, not one per strip tab.
         let byID = Dictionary(pane.tabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let tabs = stripModel.orderedTabs.map { item -> FocusTopology.Tab in
             let id = item.id.rawValue

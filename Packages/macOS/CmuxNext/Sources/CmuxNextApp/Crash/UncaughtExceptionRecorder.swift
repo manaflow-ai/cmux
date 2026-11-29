@@ -12,7 +12,7 @@ import os
 ///
 /// Swift cannot catch an Objective-C exception, so this records and lets the
 /// process end; it never resumes. It also keeps the main-thread throws inside
-/// Swift jobs (``JobThrowLog``) that name what left an executor record dead (#44060).
+/// Swift jobs (``JobThrowLog``) that name what left an executor record dead.
 nonisolated enum UncaughtExceptionRecorder {
     /// The file ``handle(_:)`` writes, the preprocessor this one chains to, the kept job throws and
     /// where a lost-executor report goes. C callbacks with no context reach it: process-wide.

@@ -46,7 +46,7 @@ public nonisolated struct ActionContext: OptionSet, Sendable, Hashable {
     /// The code editor page (Monaco, `cmux.editor`) has the keyboard: its
     /// editing chords win over the app chords that share them (R127).
     public static let codeEditorFocused = ActionContext(rawValue: 1 << 18)
-    /// `home.channelsEnabled` is on (cx-frn2y): the Channels actions (Open Channels) are available.
+    /// `home.channelsEnabled` is on: the Channels actions (Open Channels) are available.
     public static let homeChannelsEnabled = ActionContext(rawValue: 1 << 19)
     /// A web view has the keyboard, or had it last before the palette
     /// opened: a browser tab (WebKit or Chromium), the Markdown page, an

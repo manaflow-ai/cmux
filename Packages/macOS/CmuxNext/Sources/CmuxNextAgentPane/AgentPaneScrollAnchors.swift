@@ -1,6 +1,6 @@
 public import Foundation
 
-/// Where a chat's transcript rests (cx-6bgzj): the row at the top of the view and how far into it.
+/// Where a chat's transcript rests: the row at the top of the view and how far into it.
 /// A chat at its latest message has none: it reopens following the reply anyway.
 public nonisolated struct AgentPaneScrollAnchor: Codable, Sendable, Equatable {
     public var rowId: String

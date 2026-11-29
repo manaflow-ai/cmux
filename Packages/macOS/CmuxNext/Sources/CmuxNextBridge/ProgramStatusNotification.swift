@@ -8,7 +8,7 @@ public import CmuxNextDesign
 /// record's message as the body, `warning` for a wait, `error` for a failure,
 /// `info` for done. The app finds the record again in the terminal's
 /// `extra.program_status` for the banner's badge and the done-visibility
-/// rule (cx-kxa2). Pure.
+/// rule. Pure.
 public struct ProgramStatusNotification: Hashable, Sendable {
     /// Why the program notified: the banner's reason line and badge.
     public enum Reason: String, Hashable, Sendable, CaseIterable {
@@ -88,7 +88,7 @@ public struct ProgramStatusNotification: Hashable, Sendable {
     }
 
     /// Whether it shows at all: `done` only for a terminal the user cannot
-    /// see (Lawrence, cx-kxa2); the rest follow the normal notification rules.
+    /// see (Lawrence); the rest follow the normal notification rules.
     public func notifies(visibility: TerminalVisibility) -> Bool {
         reason != .done || !visibility.isVisible
     }

@@ -39,7 +39,7 @@ public nonisolated struct SidebarTab: Identifiable, Hashable, Sendable {
     /// The brand id (CmuxAgentBrands) of the agent running in the tab or the chat's harness;
     /// the row draws its mark in place of the kind icon.
     public var brand: String?
-    /// A browser tab's page favicon, drawn as is in the kind icon's place (cx-d0d.8).
+    /// A browser tab's page favicon, drawn as is in the kind icon's place.
     public var favicon: SidebarFavicon?
     /// A cmux page's own icon (a Cloud desktop's cloud), drawn where a favicon goes; nil for a site and every other kind.
     public var pageIcon: IconName?

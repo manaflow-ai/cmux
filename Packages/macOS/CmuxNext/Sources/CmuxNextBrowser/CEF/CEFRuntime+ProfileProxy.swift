@@ -1,6 +1,6 @@
 import Foundation
 
-/// A browser profile's own proxy in Chromium (#24432): the profile's
+/// A browser profile's own proxy in Chromium: the profile's
 /// persistent request context uses it from its first request.
 extension CEFRuntime {
     /// Hands `profile`'s proxy (or its clear) to the shim when it changed since

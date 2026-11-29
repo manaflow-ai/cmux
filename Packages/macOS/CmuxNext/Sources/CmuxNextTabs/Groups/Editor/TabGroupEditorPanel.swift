@@ -49,7 +49,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
     /// The bubble's material: glass, or opaque under Reduce Transparency.
     private(set) var glass: OverlaySurfaceView?
     private var swatches: [TabGroupSwatchView] = []
-    /// After the palette dots: a custom color from the system color panel (cx-wqn5).
+    /// After the palette dots: a custom color from the system color panel.
     private let customSwatch = GroupCustomSwatchView(label: Strings.editorCustomColor)
     private let colorPanel = GroupColorPanel.shared
     private var saveRow: TabGroupEditorRow?

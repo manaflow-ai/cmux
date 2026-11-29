@@ -26,7 +26,7 @@ public final class WindowOverlayHost {
     /// The parent window; nil for the app host.
     public private(set) weak var window: NSWindow?
     public let panel: OverlayHostPanel
-    /// Where each press in this window went (`cmux app clicks`, #49788): this host's own take and forward, a divider
+    /// Where each press in this window went (`cmux app clicks`): this host's own take and forward, a divider
     /// catcher's forward and each page focus grant report here.
     public let clickTrace = ClickTrace()
     let isAppHost: Bool

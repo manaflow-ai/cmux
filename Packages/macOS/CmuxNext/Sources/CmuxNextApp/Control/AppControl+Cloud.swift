@@ -114,7 +114,7 @@ extension AppControl {
             "machine_id": session.daemon.identity?.machineResourceID.map { .string($0.rawValue) } ?? .null,
             "title": .string(session.machine.title),
             "team": session.machine.team.map(JSONValue.string) ?? .null, // the machine's own team, which the app's dial sends (the active team may be another)
-            // The record's status, except a connected daemon is running (cx-lu8f).
+            // The record's status, except a connected daemon is running.
             "status": .string(session.effectiveStatus.rawValue),
             "api_status": .string(session.machine.status.rawValue),
             "stage": .string(session.stage.name),
@@ -140,7 +140,7 @@ extension AppControl {
 }
 
 // `runs.sandbox.create|runs.wait|runs.cancel`: the methods `cmux run --sandboxed` sends
-// (hq#3367). The app holds the Stack session, so the CLI never sees a token: it asks the
+//. The app holds the Stack session, so the CLI never sees a token: it asks the
 // app, the app asks the cmux daemon's `cloud.runs.*` (messages in Resources/Runs.xcstrings), and the answer (the Run's view and its receipt,
 // which hold no secrets or provider handles) passes through as JSON. Not behind Labs
 // (Leo, 2026-10-30): signed in and Cloud allowed by policy.

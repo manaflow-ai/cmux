@@ -31,7 +31,7 @@ public protocol PaletteVerbHost: AnyObject {
     func paletteToast(_ message: String, duration: Duration)
 }
 
-/// Step B of the palette rows for four CLI verbs (cmux#46170); each row runs what its verb runs:
+/// Step B of the palette rows for four CLI verbs; each row runs what its verb runs:
 /// - Reset Customization Library (`customize.library.reset`): `cmux customize library reset`.
 /// - Follow Session in Space… (`space.followSession`): `set-profile-follows` with the session added to the ones the
 ///   space follows, read from the daemon when it runs (`list-personal`), never the mirror, which lags a reply.

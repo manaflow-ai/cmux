@@ -56,7 +56,7 @@ enum SurfaceDiagnosticsReport {
                     #if DEBUG || CMUX_BENCH_HOOKS
                     if let grid = Self.grid(entry.session.surfaceView, window: row.window) { object["grid"] = grid }
                     // The font zoom the terminal draws at, as a scale of the configured
-                    // `font-size` (1 at that size); its tab record saves it (cx-mzuqi).
+                    // `font-size` (1 at that size); its tab record saves it.
                     object["font_scale"] = .number(TerminalFontScale(entry.session.surfaceView).current ?? 1)
                     #endif
                 }

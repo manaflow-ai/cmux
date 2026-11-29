@@ -3,7 +3,7 @@ import CmuxNextBrowser
 import CmuxNextDaemon
 
 /// Which live browser tab of a pane a page-requested tab reuses instead of opening a duplicate
-/// (#17444): the first, in strip order, that shows the same page (``samePage(_:_:)``) in the
+///: the first, in strip order, that shows the same page (``samePage(_:_:)``) in the
 /// same browser profile and engine. A foreground reuse loads the requested address when its
 /// fragment differs, so a link to a section still opens at it. Explicit Duplicate Tab does not
 /// come here (BrowserTabDuplicate).

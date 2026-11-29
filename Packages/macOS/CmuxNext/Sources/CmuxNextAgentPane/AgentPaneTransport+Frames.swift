@@ -294,7 +294,7 @@ extension AgentPaneTransport {
         return pending.isEmpty && !draining
     }
 
-    /// The person proof (acpmux `hub/person.rs`, cx-fcaq), sent right after the page's first frame
+    /// The person proof (acpmux `hub/person.rs`), sent right after the page's first frame
     /// and before any other: the HMAC of the daemon's challenge from the `initialize` reply under
     /// this launch's key for ``socketPath``. The key itself never crosses the socket. No challenge
     /// (a remote wire, an older daemon): no proof, nothing to report.
@@ -456,12 +456,12 @@ extension AgentPaneTransport {
             // once and without a sheet (Lawrence 2026-10-07, "Remove dialogues."). A folder harness
             // never: its program comes from that folder, so outside the roots it stays refused. The
             // home folder (or above it) never by a plain click either: the pane asks about it first
-            // (`workspace.useFolder`, cx-nn3e), and only that answer makes it a root.
+            // (`workspace.useFolder`), and only that answer makes it a root.
             if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, refusal.outsidePath != nil,
                !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, gestures.consume() {
                 startGesture = true
                 // The one gesture grants every typed folder the frame names, not only the first:
-                // a new chat's Add folder… can name several (cmux#34407).
+                // a new chat's Add folder… can name several.
                 guard let checked = await Self.grantTypedFolders(result, grant: { self.grant($0) }, recheck: {
                     let next = await self.checkPathsInScope(box)
                     return id == self.current && self.socket === socket ? next : nil
@@ -512,7 +512,7 @@ extension AgentPaneTransport {
                     && !automationSeedHolds(facts, personSent: redeemed || gestures.consumeForSend())
                 ticketPick = granted
                 // A prompt that goes with its own ticket spends the start's credit too, as one
-                // without a ticket does: the credit never grants a later prompt (#23031).
+                // without a ticket does: the credit never grants a later prompt.
                 if granted, facts.method == "session/prompt" {
                     _ = startCredit.take(connection: id, now: gestures.uptime, lifetime: Self.startCreditLifetime)
                 }
@@ -525,7 +525,7 @@ extension AgentPaneTransport {
                     }
                 }
             } else if remoteWire, facts.method == "session/new" {
-                // A new chat on another machine starts only from the person's own send (cx-k21v);
+                // A new chat on another machine starts only from the person's own send;
                 // its first prompt goes with the same gesture, after the start. A prompt a
                 // person's action seeded starts it once through its seed ticket, and goes out
                 // with that ticket (gap 4); a CLI, MCP or script seed has none and is refused.
@@ -535,7 +535,7 @@ extension AgentPaneTransport {
                 } else if remoteTrustCredit.take(connection: id, now: ProcessInfo.processInfo.systemUptime,
                                                  lifetime: AgentPaneUserGestures.lifetime, dropOthers: true) == true {
                     // The person's Trust click on that machine's folder question re-runs the start
-                    // it held (cx-1bhjj), as a held prompt goes after Trust on this Mac.
+                    // it held, as a held prompt goes after Trust on this Mac.
                     granted = true
                     startCredit.give(connection: id, at: gestures.uptime)
                 } else {
@@ -553,7 +553,7 @@ extension AgentPaneTransport {
                 // The folder check above may have spent the person's one gesture on this frame (a
                 // typed folder made a root): that click is this frame's, so the rule takes it as
                 // given. Asking for a second one refused a Trust click on a folder outside the
-                // roots with "Couldn't save that" (cmux#66062).
+                // roots with "Couldn't save that".
                 granted = !automationSeedHolds(facts, personSent: sent || credit)
                     && (redeemedQuestion || !facts.needsGesture || (startGesture && AcpmuxPaneMethods.answerAllowed(facts.method, gestures)) || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
                     && (facts.method == "session/prompt" ? gestures.consumeForSend() : gestures.consume())) || credit
@@ -616,7 +616,7 @@ extension AgentPaneTransport {
         }
         // A Trust answer on another machine for the folder the person chose there by Use Home
         // Folder (a root of this pane): that machine's daemon trusts its home folder only with
-        // this mark, which no page can send (known params), so one click never trusts it (cx-1bhjj).
+        // this mark, which no page can send (known params), so one click never trusts it.
         if remoteWire, facts.method == "acp.trust.set", let cwd = box.param("cwd"), remoteHomeChosen.contains(cwd) {
             box.setParam(RemoteAcpmuxWire.homeChosenParam, "true")
         }

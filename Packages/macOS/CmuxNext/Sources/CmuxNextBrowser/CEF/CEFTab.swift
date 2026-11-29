@@ -106,7 +106,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The one automatic reload a memory end of the renderer owes (``BrowserExitRecovery``).
     @ObservationIgnored var exitRecovery = BrowserExitRecovery()
     /// Ends the renderer of a page that stays hung while hidden, where no one sees its "Page unresponsive"
-    /// card (``BrowserHiddenHangBound``, hq#13463). A test gives it a manual clock.
+    /// card (``BrowserHiddenHangBound``). A test gives it a manual clock.
     @ObservationIgnored lazy var hiddenHangBound = BrowserHiddenHangBound(
         owner: "CEFTab.hiddenHang",
         mayEnd: { [weak self] in self?.mayEndHiddenHungRenderer ?? false },
@@ -285,10 +285,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored public internal(set) var deviceEmulation: BrowserEmulation?
     @ObservationIgnored var deviceEmulationViewport: BrowserEmulation.Viewport?
     /// View points per CSS px the emulation applies now (the viewport's scale; 1 for none). Observed:
-    /// the app announces it to the browser host, which scales an agent's mouse input by it (cx-mogig).
+    /// the app announces it to the browser host, which scales an agent's mouse input by it.
     public internal(set) var emulationInputScale: Double = 1
     /// The emulation turned touch on (a phone or tablet preset). Observed: the app announces it, and the
-    /// browser host sends an agent's pointer input as touch, which Chromium answers (cx-3ny35).
+    /// browser host sends an agent's pointer input as touch, which Chromium answers.
     public internal(set) var emulationTouch = false
     @ObservationIgnored var deviceEmulationApplied = false
     @ObservationIgnored var deviceEmulationTask: Task<Void, Never>?
@@ -298,7 +298,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var faviconTask: Task<Void, Never>?
     /// Chromium reported the committed document's favicon (`CEFTab+DocumentFavicon`).
     @ObservationIgnored var faviconReported = false
-    /// The read of a document's icon list when Chromium reported none for it (#42435).
+    /// The read of a document's icon list when Chromium reported none for it.
     @ObservationIgnored var documentFaviconRead: Task<Void, Never>?
     @ObservationIgnored private(set) var isClosed = false
     /// The flow this tab was opened for (a sign-in, GitHub's install) handed back to the app and asked for the tab's

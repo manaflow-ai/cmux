@@ -1,5 +1,5 @@
 /// `mobile.*` in cmux.json: phones reaching this Mac. `allowIPhoneConnections`
-/// (on by default since 2026-11-20, cmux#13742) lets the app run its cmux iPhone host while an
+/// (on by default since 2026-11-20) lets the app run its cmux iPhone host while an
 /// account is signed in, so the cmux app on the same account's iPhone
 /// can open this Mac's workspaces, terminals and agent chats once the person allowed that phone.
 /// `siteDataHandoff` (off by default) shares the current Mac browser tab's cookies and site storage

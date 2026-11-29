@@ -10,7 +10,7 @@ public import CmuxNextSettings
 /// within `limit`, so targets resolve against state that includes the
 /// caller's writes.
 ///
-/// The daemon round trip has no wall clock (#32724): on a loaded Mac it
+/// The daemon round trip has no wall clock: on a loaded Mac it
 /// answers late, and a deadline there failed requests on a healthy app and
 /// daemon. It waits while the daemon connection lives (the App's barrier asks
 /// with no deadline; the connection ends only when the daemon process is

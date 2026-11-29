@@ -4,7 +4,7 @@ internal import ObjectiveC
 internal import os
 
 /// What the Swift concurrency runtime records about the job running on the current thread, and the
-/// one way that record goes bad in cmux (#44060, #44185).
+/// one way that record goes bad in cmux.
 ///
 /// Every frame that runs a Swift job synchronously (`swift_job_run` for a main-queue job,
 /// `Task.immediate`, an isolated `deinit` run inline) puts an executor record on the thread's stack,

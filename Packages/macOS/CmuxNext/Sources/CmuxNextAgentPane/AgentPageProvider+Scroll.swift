@@ -4,7 +4,7 @@ import Foundation
 
 extension AgentPageProvider {
     /// `chat.scrollAnchor` (`sessionId`, `rowId` or null, `offset`) and `chat.scrollAnchor.get`
-    /// (`sessionId`): a chat's kept place in ``AgentPaneScrollAnchors/shared`` (cx-6bgzj). It is
+    /// (`sessionId`): a chat's kept place in ``AgentPaneScrollAnchors/shared``. It is
     /// kept per tab (`tab`, the pane's ``AgentPaneModel/tabKey``), so the model never sees these.
     static func scrollAnchor(_ method: String, params: JSONValue, op: String, tab: String? = nil) throws -> JSONValue {
         let body = params.foundationObject as? [String: Any]

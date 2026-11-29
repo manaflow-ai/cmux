@@ -85,7 +85,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
     }
 
     /// The buttons made so far: each is made the first time it shows (a new pane shows More
-    /// alone by default; making all nine was a fifth of Shift-Cmd-L's key turn, #32909).
+    /// alone by default; making all nine was a fifth of Shift-Cmd-L's key turn).
     private var buttons: [BrowserToolbarButton: ChromeIconButton] = [:]
     private var states: [BrowserToolbarButton: BrowserToolbarButtonState] = [:]
     private(set) weak var tab: (any BrowserTab)?

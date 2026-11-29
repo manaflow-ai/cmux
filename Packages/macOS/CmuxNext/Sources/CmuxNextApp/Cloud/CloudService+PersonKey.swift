@@ -3,7 +3,7 @@ import CmuxNextCloud
 import CmuxNextRemote
 import Foundation
 
-/// cx-0q7o slices 2d (cx-psxg) and 2e (cx-kvmz): remote approvals for a Cloud machine. The app
+/// cx-0q7o slices 2d and 2e: remote approvals for a Cloud machine. The app
 /// restarts the machine's acpmux with a new person key of its own through the Cloud service, then
 /// checks over a fresh nonce of its own that the new daemon run holds that key (`person-holds`).
 /// Only then does the pane sign relayed allows for that run. The key goes only into that one

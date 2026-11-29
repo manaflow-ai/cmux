@@ -6,7 +6,7 @@ import CmuxNextCompat
 import CmuxNextSettings
 
 /// The native notification of a chat handed off to a Cloud machine (cloud work mode; the hand-off
-/// store, cmux#26578): a hand-off lasts the whole session and counts turns (hq#4706). When a turn
+/// store): a hand-off lasts the whole session and counts turns. When a turn
 /// is done, failed, or stops for the person (`needs-you`), a banner titled with the chat says so,
 /// once per turn and status, under the notification settings of agent events (the `agent` source).
 /// Never for a cancel or for progress, and never while the person looks at that chat. Clicking the
@@ -98,7 +98,7 @@ final class HandoffNotices {
                     self.follower.refresh(handoff.id, changed: Date(timeIntervalSince1970: updatedAt / 1_000), running: handoff.isRunning)
                 }
             }
-            // An incognito hand-off that closed while the app was stopped is neither followed nor open: its saved id goes (#31208).
+            // An incognito hand-off that closed while the app was stopped is neither followed nor open: its saved id goes.
             self.follower.keepIncognito(listed: Set(handoffs.filter(\.isOpen).map(\.id)))
         }
     }

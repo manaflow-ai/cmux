@@ -17,7 +17,7 @@ nonisolated extension Strings {
 }
 
 /// The media controls' titles for surfaces outside the browser (the
-/// sidebar's Now Playing card, cx-ouoxo), the same words as the media hub's.
+/// sidebar's Now Playing card), the same words as the media hub's.
 public nonisolated struct BrowserMediaStrings {
     public nonisolated init() {}
     public static var play: String { Strings.mediaPlay }

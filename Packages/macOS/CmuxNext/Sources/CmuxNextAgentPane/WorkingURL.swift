@@ -1,7 +1,7 @@
 package import Foundation
 
-/// A tab's working folder (#16620). New Browser Tab never takes an address from
-/// the selected tab: it opens blank (#37384).
+/// A tab's working folder. New Browser Tab never takes an address from
+/// the selected tab: it opens blank.
 package struct WorkingURL {
     package init() {}
 

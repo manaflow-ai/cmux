@@ -146,7 +146,7 @@ enum SidebarSectionHandlers {
             guard let registry, registry.action(for: "app.hide") != nil else { throw ActionFailure.needsAppCapability("app.hide") }
             _ = registry.perform("app.hide", invocation: ActionInvocation(arguments: ["app": .string(app)], origin: invocation.origin))
         })
-        // The bottom slot draws app sections. Generic item sections remain unavailable (cx-n0i9);
+        // The bottom slot draws app sections. Generic item sections remain unavailable;
         // new and moved item sections go above the workspaces.
         bind("sidebar.section.add") { invocation, _ in
             let region = invocation["region"]?.stringValue.flatMap(SidebarRegion.init(rawValue:)) ?? .top

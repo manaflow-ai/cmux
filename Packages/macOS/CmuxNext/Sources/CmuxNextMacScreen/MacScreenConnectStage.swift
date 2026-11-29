@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a viewer's connect waits for next (cmuxterm-hq#13721): the host's answer, then the
+/// What a viewer's connect waits for next: the host's answer, then the
 /// secure link, then the first picture. ``MacScreenSession`` gives a connect 15 s to show a
 /// picture; past that it fails with the stage it was in, so the card says where it stopped
 /// instead of "Connecting..." forever.

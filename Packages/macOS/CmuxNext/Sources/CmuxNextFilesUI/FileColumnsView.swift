@@ -59,7 +59,7 @@ final class FileColumnsView: NSObject, FileContentView, NSBrowserDelegate {
     func reveal(_ name: String) {}
     func beginRename(_ name: String) {}
 
-    /// A click that leaves no selection sends the action with selectedColumn -1 (#24776): the
+    /// A click that leaves no selection sends the action with selectedColumn -1: the
     /// checked accessors (CmuxNextCompat) answer nil there instead of raising.
     @objc private func clicked() {
         guard !applying, let node = browser.selectedItemIfValid as? FileColumnNode else { return }

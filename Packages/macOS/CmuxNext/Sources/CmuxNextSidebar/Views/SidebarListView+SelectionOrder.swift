@@ -1,6 +1,6 @@
 import AppKit
 
-// Shift-click and Shift+Arrow ranges across pinned and listed workspaces (#27701), as classic: the range is
+// Shift-click and Shift+Arrow ranges across pinned and listed workspaces, as classic: the range is
 // every workspace drawn between its ends, pinned tiles and list rows alike, and none a collapsed section hides.
 
 extension SidebarRegionView.Content {

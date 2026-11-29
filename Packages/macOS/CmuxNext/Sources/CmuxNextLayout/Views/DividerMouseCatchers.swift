@@ -75,7 +75,7 @@ public final class DividerMouseCatchers {
     /// A panel that holds a press stays where the press found it, shown and taking the mouse, until the release: the
     /// drag's events and its release come to that panel's window wherever the pointer goes, so parking it (no size, no
     /// mouse) or ordering it out mid-drag drops the drag. A divider press can detach the page under it (an unfocused page
-    /// leaves the window for the resize motion, #36541): that left no page over the divider, so the next update parked
+    /// leaves the window for the resize motion): that left no page over the divider, so the next update parked
     /// the panel that held the press and took it out of the window. The release applies the last update again.
     public func update(_ areas: [LayoutMouseArea], active: Bool) {
         (lastAreas, lastActive) = (areas, active)
@@ -120,7 +120,7 @@ public final class DividerMouseCatchers {
         // a workspace switch passes through one (the old workspace's pages hide before the new one's show), and closing
         // the spares there made a new window for every divider of every switch, 6 for one switch away and back over 3
         // panes (Leo's NIGHTLY, 2026-11-22 04:14:49Z, two minutes before his clicks into a chat's composer stopped
-        // landing, #49788). A parked spare has no
+        // landing). A parked spare has no
         // size and takes no mouse; ``teardown()`` closes them.
         while spares.count > Self.maxSpares { remove(spares.removeFirst()) }
     }

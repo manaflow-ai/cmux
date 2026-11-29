@@ -1,6 +1,6 @@
 import AppKit
 
-/// Off-screen sidebar row views, keyed by their row's stable id (cx-ai79).
+/// Off-screen sidebar row views, keyed by their row's stable id.
 /// Views exist only for rows near the viewport; a row that scrolls away waits
 /// here and gets its own view back. A view is never rebound to another row:
 /// a new workspace always gets a new view, so no view flies in from another

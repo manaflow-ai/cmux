@@ -3,7 +3,7 @@ import CmuxNextDesign
 import CmuxNextSidebar
 import Foundation
 
-/// The hover card's extra facts of a workspace row (`SidebarWorkspaceDetail`, cx-swovq).
+/// The hover card's extra facts of a workspace row (`SidebarWorkspaceDetail`).
 extension SidebarMapping {
     /// `indicator` is the row's merged status; `agentTab` the tab the row names as its agent;
     /// `front` the tab the row stands for; `notification` the row's unread notification text

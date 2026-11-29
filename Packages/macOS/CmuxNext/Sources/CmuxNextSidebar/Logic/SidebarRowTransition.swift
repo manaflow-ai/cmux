@@ -5,11 +5,11 @@ import CoreGraphics
 /// collapsing group's, section's or workspace's rows slide up beneath it,
 /// and an expand brings them back out from under it. Any other row that
 /// appears or leaves (a new or closed workspace, tab or group) opens or
-/// closes its slot in place, like a browser's vertical tabs (cx-bqm6, cx-ai79).
+/// closes its slot in place, like a browser's vertical tabs.
 nonisolated enum SidebarRowTransition {
     /// Where an inserted row (a row of `new` that `old` lacks) starts: under
     /// the header that unfolds it at full height, or else at the top of its
-    /// run of inserted rows at zero height (cx-ai79). A run (a group header
+    /// run of inserted rows at zero height. A run (a group header
     /// and its members) opens as one slot: each row's top tracks
     /// the rows above it in the run, so none overlaps a row still sliding down.
     static func insertFrame(_ row: SidebarRow, target: CGRect, runTop: CGFloat?, from old: SidebarLayout, to new: SidebarLayout) -> CGRect {

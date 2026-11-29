@@ -88,7 +88,7 @@ public nonisolated final class AcpmuxSecretKey: @unchecked Sendable { // crash-a
     }
 
     /// Writes the key line to `stream` (the body of the app's own keyed-start request to the
-    /// Cloud service, cx-psxg), from a buffer that is zeroed right after. False when the line
+    /// Cloud service), from a buffer that is zeroed right after. False when the line
     /// did not go out whole.
     @discardableResult
     public func writeLine(to stream: OutputStream) -> Bool {

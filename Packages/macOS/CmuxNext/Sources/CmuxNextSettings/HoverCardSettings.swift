@@ -1,7 +1,7 @@
 // The paths, defaults and range are generated from schemas/settings/source/hover-cards.json
 // (Schema/SettingsSchema+HoverCards.generated.swift); this file only parses.
 
-/// `sidebar.hoverCards.*` in cmux.json (cx-23e1f): the hover cards of sidebar
+/// `sidebar.hoverCards.*` in cmux.json: the hover cards of sidebar
 /// workspace rows and tabs are on, and wait `HoverCardTiming.showDelay` (Chrome's), unless the user
 /// turns them off or sets another delay. The workspace card's layout, sections and history
 /// length (u3320) too.

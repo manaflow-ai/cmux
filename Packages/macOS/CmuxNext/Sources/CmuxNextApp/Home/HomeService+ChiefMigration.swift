@@ -61,7 +61,7 @@ extension HomeService {
         cloudChiefs.chief(for: id.rawValue) != nil || homeStore.summary(id)?.owner == .cloud
     }
 
-    /// The notice row of a conversation: on the local Chief, agents off in this build session (cx-tgf4h)
+    /// The notice row of a conversation: on the local Chief, agents off in this build session
     /// or its organizing status while a turn waits; else where the Chief runs (a move, a rollback, a
     /// fork); else the merge notice.
     func conversationNotice(for id: ConversationID) -> String? {

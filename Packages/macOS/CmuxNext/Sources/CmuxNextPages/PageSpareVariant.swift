@@ -9,7 +9,7 @@ public enum PageSpareVariant: String, Sendable, CaseIterable {
     case painted
     /// The Settings bundle loaded and parsed, but no React root until the claim (the claim mounts it).
     case unmounted
-    // Measured and dropped (cmux#48756): a spare hidden from its park (-12 MB) queued a first-paint
+    // Measured and dropped: a spare hidden from its park (-12 MB) queued a first-paint
     // report the claim then took for its own, and a blank document (-64 MB) opened Settings cold in 278 ms.
 
     /// The variant this launch uses: `CMUX_NEXT_SETTINGS_SPARE`, else ``defaultVariant``.

@@ -7,7 +7,7 @@ extension AgentPaneModel {
     func roots() -> [String] {
         var roots = (chosenFolder.map { [$0] } ?? []) + (workspaceRoots?() ?? [])
         if let handshakeCwd { roots.append(handshakeCwd) }
-        // The store's start folder is where the chat runs, so it is a root (cx-9aps), while it
+        // The store's start folder is where the chat runs, so it is a root, while it
         // is still current (``AgentPaneStartFolders/current(of:)``).
         if let folder = startFolders.current(of: self), !roots.contains(folder) { roots.append(folder) }
         if let cwd = tabsNewTabFolder { roots.append(cwd) }
@@ -43,7 +43,7 @@ extension AgentPaneModel {
     /// What ``primaryRoot()`` chooses from, read without touching the disk; choosing may
     /// (`standardizingPath`), so a caller off the main actor resolves it there.
     func primaryRootChoice() -> AgentPanePrimaryRoot {
-        // The store's answer when it gave one (cx-9aps): a real folder, else agent-home (nil).
+        // The store's answer when it gave one: a real folder, else agent-home (nil).
         if startFolders.answer != nil {
             return AgentPanePrimaryRoot(answered: true, candidates: [chosenFolder ?? startFolders.current(of: self)].compactMap { $0 })
         }
@@ -127,7 +127,7 @@ extension AgentPaneModel {
         }
     }
 
-    /// Choose Folder… for a chat whose folder is missing (cx-nn3e.1): the sheet only after a real
+    /// Choose Folder… for a chat whose folder is missing: the sheet only after a real
     /// gesture; a resumable chat comes back as the adopt the page resumes in this pane.
     func chooseChatFolder() async -> [String: Any] {
         guard let needed = seed?.folderNeeded, onChooseChatFolder != nil || Self.chatFolderChooser != nil else {

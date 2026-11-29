@@ -3,7 +3,7 @@ public import CmuxNextDaemon
 public import Foundation
 
 /// Reopen Closed Tab brings back a browser tab's back/forward history
-/// (cx-d0d.59), as Chrome's Cmd-Shift-T does. The daemon's closed record
+///, as Chrome's Cmd-Shift-T does. The daemon's closed record
 /// keeps a tab's URL, not its history, so the App keeps the history each
 /// closing page saves (the state hibernation saves) for as many closes as
 /// the daemon keeps. A reopen hands the newest history saved at each closed

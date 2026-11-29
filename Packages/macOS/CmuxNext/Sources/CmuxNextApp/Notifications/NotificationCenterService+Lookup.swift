@@ -13,7 +13,7 @@ extension NotificationCenterService {
     /// Settings, the App Store) covers the workspace, whose focus model still names the pane
     /// underneath. Every "viewed" and "typed into" rule reads this, never the raw focus model.
     static func shownFocus(_ c: WindowController) -> FocusState.Resolved? { c.shownTopPage == nil ? c.focus.state.resolved : nil }
-    /// The tab `c` shows in its focused pane: its content's, or a loading pane's shown tab (an agent chat whose page is not up yet, cmux#42210).
+    /// The tab `c` shows in its focused pane: its content's, or a loading pane's shown tab (an agent chat whose page is not up yet).
     func viewedTab(_ c: WindowController) -> String? { guard let r = Self.shownFocus(c) else { return nil }; if case let .emptyPane(p) = r { return c.content?.paneModel(key: p).flatMap(shownTab(of:)) }; return r.tab }
 
     /// The content tab of the window whose focus owns `window` (a Chromium
@@ -36,7 +36,7 @@ extension NotificationCenterService {
         guard let services, services.appActiveSource() else { return false }
         return services.windows.controllers.contains { ownsKey($0) && viewedTab($0) == tabID }
     }
-    /// `c`'s window is key, or a window it owns is: a Chromium page (an agent chat) takes the key from it (cmux#42210).
+    /// `c`'s window is key, or a window it owns is: a Chromium page (an agent chat) takes the key from it.
     func ownsKey(_ c: WindowController) -> Bool { _ = viewedRevision; return c.focus.state.windowKey || c.window?.holdsKeyboard(key: services?.keyWindowSource()) == true }
 
     static func tab(id: String, in store: DaemonStore) -> TabModel? { // perf-hot: 0.1ms key-dispatch (every key-down: noteTyping)
@@ -46,7 +46,7 @@ extension NotificationCenterService {
 
     /// This Mac's daemon notification `id`'s banner id, or `machine`'s (DesktopNotifier.tabBannerID).
     func bannerID(of id: NotificationID, machine: String? = nil) -> String { DesktopNotifier.tabBannerID(id.rawValue, daemonPID: machine == nil ? services?.daemon.store.identity?.pid : nil, machine: machine) }
-    /// The machine a tab banner of another machine names (`cmux-notification-<id>@<machine>`, cmux#66086); nil: this Mac's.
+    /// The machine a tab banner of another machine names (`cmux-notification-<id>@<machine>`); nil: this Mac's.
     static func bannerMachine(_ id: String?) -> String? { id.flatMap { $0.hasPrefix(DesktopNotifier.tabBannerPrefix) ? $0.split(separator: "@", maxSplits: 1).dropFirst().first.map(String.init) : nil } }
     /// A tab's banners, by machine: tab ids are each daemon's (a forked machine shares them).
     static func bannerKey(_ tab: String, machine: String?) -> String { machine.map { "\($0)/\(tab)" } ?? tab }
@@ -123,7 +123,7 @@ extension NotificationCenterService {
     /// The handoff rules under the current settings. Muted workspaces are
     /// matched by durable key and by public id (`ws_…`, an item's context).
     /// Only the workspaces in normal windows now (not `WindowManager.isIncognito`)
-    /// hand off, matched by key, public id or terminal (#31210).
+    /// hand off, matched by key, public id or terminal.
     func feedHandoffPolicy() -> FeedHandoffPolicy {
         var muted = preferences.mutedWorkspaces, normal = Set<String>()
         for workspace in services?.daemon.store.workspaces ?? [] {
@@ -192,7 +192,7 @@ extension NotificationCenterService {
                                                                  agentChat: true, quiet: quietAgentFinishes.contains(shown.id))
                     continue
                 }
-                // An unread tab rings whatever kind it is, as its dot shows (cmux#34447): the
+                // An unread tab rings whatever kind it is, as its dot shows: the
                 // agent chat setting covers the turn-end ring above, never an owner-held unread
                 // mark. A chat draws its own look when that is on, else the terminal look.
                 guard attention.rings(agentChat: agentChatLook),
@@ -230,11 +230,11 @@ extension NotificationCenterService {
     /// The bit an agent's attention ring carries, apart from manual marks.
     static let attentionRingBase: UInt64 = 1 << 62
 
-    /// A viewed tab reads its notifications and needs-you requests at once (cmux#42210), so it draws no ring (a mark stays). A tab a strip press holds is no look yet: it rings until the click's mouse-up blinks it out (cmux#46908).
+    /// A viewed tab reads its notifications and needs-you requests at once, so it draws no ring (a mark stays). A tab a strip press holds is no look yet: it rings until the click's mouse-up blinks it out.
     func readsOnSight(_ t: TabModel) -> Bool { reads(.focus, t) && isViewed(t.id) && !viewHolds.contains(t.id) }
     /// Going into `t`'s pane by `trigger` reads its ring: it clears every reason the ring draws for, an unread notification, a needs-you request, a mark (a click) and a finished turn (`turn`), by the policy.
     func reads(_ trigger: NotificationTrigger, _ t: TabModel, turn: Bool = false) -> Bool { let p = NotificationPolicy(prefs: preferences), finished = turn && agentFinished[t.id] != nil && t.agentSession != nil && DesignSettings.shared.attention.rings(agentChat: true); return (t.hasUnread || t.attention != nil || t.markedUnread || finished) && (!t.hasUnread || p.clears(trigger, for: source(of: t))) && (!t.markedUnread || trigger == .click) && (t.attention == nil || p.clears(trigger, for: .agent)) && (!finished || p.clears(trigger, for: .agent)) }
-    /// The person went into ringing `pane` (a focus, a click) in the window they look at, its keys or a loading chat's page not attached yet: read it now (cmux#46908). A press on this pane reads it by its click, after a strip press holds it; one elsewhere (a sidebar row) is no look at it.
+    /// The person went into ringing `pane` (a focus, a click) in the window they look at, its keys or a loading chat's page not attached yet: read it now. A press on this pane reads it by its click, after a strip press holds it; one elsewhere (a sidebar row) is no look at it.
     func readOnEntry(_ pane: LayoutPaneID, click: Bool, in content: WorkspaceContentController) -> Bool {
         guard let services, services.appActiveSource(), click || NSApp?.currentEvent.map({ [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains($0.type) && clickedTab(in: $0.window, at: $0.locationInWindow)?.pane == pane }) != true,
               let window = services.windows.controllers.first(where: { $0.content === content }), window.shownTopPage == nil, ownsKey(window) || services.windows.active === window && services.keyWindowSource().map({ services.windows.owner(of: $0) == nil }) == true,
@@ -279,7 +279,7 @@ extension NotificationCenterService {
                             session: daemon?.identity?.session, id: tab.id)
     }
 
-    /// Dismiss Highlight (cx-epgo): reads `workspace` as classic's dismiss did (cmux#42210): every
+    /// Dismiss Highlight: reads `workspace` as classic's dismiss did: every
     /// unread notification, manual mark and agent request goes, so the tab dot, the row dot and the
     /// Dock badge clear with the ring, and each ring blinks out. The hide below keeps a ring hidden
     /// where a daemon cannot take the read, until a newer notification or mark comes.

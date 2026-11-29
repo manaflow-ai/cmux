@@ -92,7 +92,7 @@ final class HomeNewMessageView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // The last reference can go on any thread (OffMainReleaseCleanupTests' shape, 39256ad7181). This view owns no
     // Sendable handle; its composer's own HomeStore is main-actor and only stop() ends its connection, resend and
     // prune tasks and flushes its cache, so the stops run on the main actor. A guard that returned off main

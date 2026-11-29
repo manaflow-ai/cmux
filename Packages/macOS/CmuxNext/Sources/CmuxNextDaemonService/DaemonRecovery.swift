@@ -5,7 +5,7 @@ import Foundation
 public import Observation
 import os
 
-/// The local daemon's recovery while it cannot be reached (cx-jniyz.1): the
+/// The local daemon's recovery while it cannot be reached: the
 /// launch window offers Retry Now and, once a plain `server ensure` failed or the
 /// connected daemon stopped answering (``offersRestart``), Restart cmux-tui, with
 /// why the start failed (``startFailure``: a full disk is told apart, restore fuzz

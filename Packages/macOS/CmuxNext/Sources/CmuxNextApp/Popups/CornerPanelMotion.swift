@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDesign
 
 /// Open and close of a panel pinned to its window's top-right corner with no
-/// control under it (the notifications and feed panels, cx-f6i7): it appears
+/// control under it (the notifications and feed panels): it appears
 /// in one frame and fades/shrinks back into that corner on close. A reopen
 /// during the close continues from what is on screen.
 @MainActor

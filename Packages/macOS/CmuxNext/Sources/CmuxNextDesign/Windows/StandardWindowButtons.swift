@@ -3,7 +3,7 @@ public import AppKit
 /// A window's traffic-light buttons, found once. AppKit asks the window for them each time it
 /// rebuilds the titlebar drag regions (`_resetDragMargins`, after a view frame or first-responder
 /// change), and its own lookup searches the whole view tree: about 7 ms per tab switch in a
-/// 16-pane window (cx-8w027.25). A window subclass answers `standardWindowButton(_:)` from here.
+/// 16-pane window. A window subclass answers `standardWindowButton(_:)` from here.
 /// A button AppKit replaced (a style or full-screen change) has left the window, so the cache
 /// misses and looks again. A type the window does not have is an answer too, kept while the window shape holds.
 @MainActor

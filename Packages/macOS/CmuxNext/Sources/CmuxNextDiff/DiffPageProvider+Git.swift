@@ -4,7 +4,7 @@ import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
 
-/// Runs the diff tab's git reads and writes (cx-ueuc8) in a repository: the agent pane's git
+/// Runs the diff tab's git reads and writes in a repository: the agent pane's git
 /// link and staging, so the viewer stages, commits and pushes as the chat's changes view does.
 public protocol DiffGitRunning: AnyObject {
     /// True when reads belong to a daemon on another machine. Remote tabs never
@@ -51,7 +51,7 @@ extension DiffGitRunning {
     }
 }
 
-/// The diff tab's Stage, Commit and Push (cx-ueuc8): `cmux.diff.git.status {}`,
+/// The diff tab's Stage, Commit and Push: `cmux.diff.git.status {}`,
 /// `cmux.diff.git.diff {scope}` (the files only, for Commit's "Include new files"),
 /// `cmux.diff.git.fingerprint {scope}` (the session host's `git.fingerprint`: digits that move
 /// when the scope's diff moves, so the viewer sees an agent's edit and no diff is made or moved

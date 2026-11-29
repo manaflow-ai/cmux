@@ -128,7 +128,7 @@ public final class GalleryStageView: NSView, WKNavigationDelegate {
         }
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // The task handle is Sendable and cancels from any thread: a release off main cleans up too.
     nonisolated deinit {
         scaleObservation?.cancel()

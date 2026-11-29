@@ -22,7 +22,7 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
     /// focused its primary input, or keys typed before still wait.
     public var pageInputPending = false
     /// The key goes to the Chromium page window of a page the focus model does not name (a chat
-    /// beside the focused Markdown page, #25666): AppKit sends it to that page, so the focused
+    /// beside the focused Markdown page): AppKit sends it to that page, so the focused
     /// page's type-ahead queue and primary input never take it.
     public var keyInOtherPage = false
     /// The focused React page's id (`cmux.markdown`): context key
@@ -69,7 +69,7 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
     /// The focus model names a terminal, but the key goes elsewhere: the key window is a page
     /// window over the cmux window (a Chief chat page), or its first responder is a text input the
     /// person can type in outside that terminal (a click put the caret in Home's or the Chief's
-    /// message box while the model still named the terminal beside it, #52840). The key is that
+    /// message box while the model still named the terminal beside it). The key is that
     /// input's: the terminal's shortcuts (Paste, Copy, Select All) do not run on the terminal, and
     /// the key goes on to the input through AppKit.
     public var typingOutsideFocusedTerminal = false

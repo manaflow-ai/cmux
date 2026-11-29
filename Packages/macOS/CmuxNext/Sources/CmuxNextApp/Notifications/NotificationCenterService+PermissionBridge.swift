@@ -3,7 +3,7 @@ import Foundation
 import CmuxNextFeedClient
 
 extension NotificationCenterService {
-    /// Runs the agent permission feed bridge (cx-aocz) only while
+    /// Runs the agent permission feed bridge only while
     /// `feed.agentPermissionPrompts` is on: each pending prompt's tool and
     /// command summary then goes to the person's own feed, and the phone gets
     /// a push per prompt. Off (the default) stops it; nothing is posted.

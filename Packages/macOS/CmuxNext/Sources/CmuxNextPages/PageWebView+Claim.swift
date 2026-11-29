@@ -45,7 +45,7 @@ final class PageClaimState {
     }
 }
 
-/// Claiming the parked spare's document without a reload (cx-5vg7).
+/// Claiming the parked spare's document without a reload.
 ///
 /// A pooled host loads its document parked: a document-start script sets `__cmuxPageParked`, and
 /// the shared page client (webviews/src/pages/shared/pageClient.ts) holds every call and

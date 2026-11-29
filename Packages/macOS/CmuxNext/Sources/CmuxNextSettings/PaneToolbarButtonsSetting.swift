@@ -58,7 +58,7 @@ public nonisolated struct PaneToolbarButtonsSetting: Sendable, Hashable {
 
     // MARK: tabs.hiddenButtons
 
-    /// The key this list replaced: the buttons right-clicked away from the old row (cx-kk7lm).
+    /// The key this list replaced: the buttons right-clicked away from the old row.
     public static let legacyHiddenPath = ["tabs", "hiddenButtons"]
 
     /// The old row's buttons for `hidden`: the first four of a terminal's actions not hidden.

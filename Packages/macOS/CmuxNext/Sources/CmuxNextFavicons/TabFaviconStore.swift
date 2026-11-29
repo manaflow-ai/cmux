@@ -18,7 +18,7 @@ public import Observation
 /// fetched again for ``failureMemory``, doubling for each failure in a row up to
 /// ``longestFailureMemory`` (a site with no icon is not fetched every minute); when that ends, the scopes that read it re-render and
 /// fetch it again (one failure, offline at launch or a timeout, kept a site's globe for the
-/// session, #42435). Failures end in batches, one timer per backoff step (``FailureBatch``): 500 pages with no icon
+/// session). Failures end in batches, one timer per backoff step (``FailureBatch``): 500 pages with no icon
 /// wake the app once a minute at most, not 500 times, each time mapping every row again.
 @MainActor
 @Observable
@@ -55,7 +55,7 @@ public final class TabFaviconStore {
     /// Times the failure memory (a test moves its own).
     @ObservationIgnored private let clock: any Clock<Duration>
 
-    /// How long a failed icon is not fetched again (#42435).
+    /// How long a failed icon is not fetched again.
     public static let failureMemory: Duration = .seconds(60)
     /// The longest a URL that keeps failing is held off.
     public static let longestFailureMemory: Duration = .seconds(30 * 60)
@@ -117,7 +117,7 @@ public final class TabFaviconStore {
     /// The icon a page already fetched for `key` (its engine's own fetch, kept in the loader's cache), taken
     /// without a second fetch, also while `key`'s failure is remembered: another page of the site (a Spotify
     /// album after the home page's fetch failed) loaded it, so its row and strip item show it now and not when
-    /// the failure memory ends (#42435). Reading the live page's `favicon` maps the reading scope again when that
+    /// the failure memory ends. Reading the live page's `favicon` maps the reading scope again when that
     /// page's own fetch lands. A read writes nothing observed (no other scope maps again in the middle of an
     /// update): the icon is kept in ``adopted``, and the held-off address keeps its failure until its memory ends.
     private func adopt(_ key: Key, tab: (any BrowserTab)?) -> TabImage? {

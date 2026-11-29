@@ -156,7 +156,7 @@ extension TabStripView {
             let resolved = TabGroupDropMath.resolveGroup(entries: entries, start: start, draggedMinX: contentX - width / 2)
             return TabGroupDropResolution(index: pinnedCount + resolved.tabIndex, groupID: nil)
         }
-        // A tab goes to the slot edge nearest the pointer, as its ghost card follows it (cx-6ggef).
+        // A tab goes to the slot edge nearest the pointer, as its ghost card follows it.
         let resolved = TabGroupDropMath.resolveTab(
             entries: entries,
             start: start,

@@ -35,7 +35,7 @@ public protocol WindowHomeHost: AnyObject {
                         _ done: @escaping @MainActor (Bool) -> Void)
 }
 
-/// Each window's own Home (cmux#27880). The store has one home workspace, and a workspace lives
+/// Each window's own Home. The store has one home workspace, and a workspace lives
 /// in one window: Home clicked in a second window brought the first window forward with its Home,
 /// and moving that Home over would have taken the first window's panes and tabs with it. A window
 /// that does not hold the store's home gets a Home of its own the first time it shows Home: a

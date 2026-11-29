@@ -9,7 +9,7 @@ public enum HomeMentions {
         // Lowercase every name once, and compare each `@` against a window as
         // long as the longest name (plus slack for case mappings that change
         // length), never against the whole rest of the text: that was
-        // quadratic in a pasted text full of `@` (cx-9c8m).
+        // quadratic in a pasted text full of `@`.
         let names = participants.map { ($0, $0.displayName.lowercased()) }.filter { !$0.1.isEmpty }
         guard let longest = names.map(\.1.utf16.count).max() else { return [] }
         let window = longest + 8

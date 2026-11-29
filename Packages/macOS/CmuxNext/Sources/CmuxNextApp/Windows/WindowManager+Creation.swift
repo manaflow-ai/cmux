@@ -29,7 +29,7 @@ extension WindowManager {
 
     /// New workspace, on the New Tab page, in `state`'s window when it is
     /// open, else in a new window (the app has no open window: Dock, CLI, menu).
-    /// `slot` places it in that window's sidebar once it is reported; `picksCloud`: its composer has Cloud picked (cmux#46021).
+    /// `slot` places it in that window's sidebar once it is reported; `picksCloud`: its composer has Cloud picked.
     func newWorkspace(in state: WindowState?, on daemon: DaemonService? = nil, at slot: WorkspaceSlot? = nil, picksCloud: Bool = false) {
         let target = targetWindow(preferring: state?.id)
         var spawn = WorkspaceSpawn(newTabPage: true)
@@ -46,7 +46,7 @@ extension WindowManager {
     /// New window with a new workspace. Returns the window id right away;
     /// the window opens once the daemon reports the workspace.
     @discardableResult
-    /// `holdingKeysFrom`: Cmd-Shift-N's window; keys typed there meanwhile go to the new page (cx-kql5h).
+    /// `holdingKeysFrom`: Cmd-Shift-N's window; keys typed there meanwhile go to the new page.
     func newWindow(frame: CGRect? = nil, holdingKeysFrom keyWindow: NSWindow? = nil) -> String {
         let windowID = UUID().uuidString.lowercased(), input = services.keyRouter.newTabInputCoordinator
         let keys = input.beginIncoming(in: keyWindow, followsNewWindow: true)
@@ -108,7 +108,7 @@ extension WindowManager {
             }
             return
         }
-        // A background create on a Cloud machine nobody opened here waits with its machine (#28609).
+        // A background create on a Cloud machine nobody opened here waits with its machine.
         if !ActionRunScope.viewChangeAllowed(), isHeldCloudWorkspace(workspaceID) { return }
         // Already mirrored (the claim came after the delta): place it now.
         claims.pending[workspaceID] = nil
@@ -119,7 +119,7 @@ extension WindowManager {
         }
     }
 
-    /// A create into a window failed or a close cancelled it: its row goes, and its claim unless it listed (#31502).
+    /// A create into a window failed or a close cancelled it: its row goes, and its claim unless it listed.
     func createFailed(_ id: String, _ error: any Error) -> any Error {
         PendingWorkspaceRows.shared.remove(id)
         services.machines.local.store.personal.forgetExpectedPin(key: id)

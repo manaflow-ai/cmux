@@ -6,7 +6,7 @@ import CmuxNextSettings
 import CmuxNextSidebar
 import CmuxNextUpdater
 
-/// The React update surfaces in the sidebar (cx-urd.61.2): the changelog page's bundle, opened on
+/// The React update surfaces in the sidebar: the changelog page's bundle, opened on
 /// `#/surface/ready` (the staged update's highlights), `#/surface/updated` (the "cmux Updated!"
 /// card) or `#/surface/updated-notes` (its changes in a popover). The page reads
 /// ``UpdateHighlights`` and sends its buttons back through `cmux.changelog.surface.*`.

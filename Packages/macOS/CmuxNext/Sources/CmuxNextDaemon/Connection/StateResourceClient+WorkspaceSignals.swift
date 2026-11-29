@@ -2,7 +2,7 @@ import Foundation
 
 /// A workspace's status lines, progress and log (`workspace_status.*`, `workspace_progress.*`,
 /// `workspace_log.*`, cmux-tui/spec/resource-operations-v2.json), written for a Cloud chat's
-/// allowed CLI calls (`CloudCallerPolicy`, cmux#66086) on the workspace that shows the chat.
+/// allowed CLI calls (`CloudCallerPolicy`) on the workspace that shows the chat.
 extension StateResourceClient {
     public func setWorkspaceStatus(_ workspace: ResourceID, key: String, text: String, icon: String? = nil,
                                    color: String? = nil) async throws {

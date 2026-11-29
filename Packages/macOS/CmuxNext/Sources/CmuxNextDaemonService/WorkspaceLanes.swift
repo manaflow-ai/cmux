@@ -2,7 +2,7 @@ public import CmuxNextActions
 public import CmuxNextDaemon
 
 /// One window's workspace creates and closes run one at a time, in the order
-/// they were asked for (cx-7cit9). Cmd-N at key-repeat speed used to start
+/// they were asked for. Cmd-N at key-repeat speed used to start
 /// every create at once: the daemon numbered them in whatever order the
 /// requests arrived, and a Cmd-Shift-W pressed before its workspace was
 /// reported closed the workspace the window still showed. In a lane, each

@@ -1,7 +1,7 @@
 import CmuxNextActions
 import CmuxNextDaemon
 
-/// Remove Icon only where there is an icon to remove (cx-k9go): every
+/// Remove Icon only where there is an icon to remove: every
 /// object whose icon can be set (workspace, workspace group, space, tab,
 /// screen, screen group, tab group, browser profile) leaves "Remove Icon"
 /// out of its right-click menu while it shows no icon of its own. The palette, the CLI and MCP keep

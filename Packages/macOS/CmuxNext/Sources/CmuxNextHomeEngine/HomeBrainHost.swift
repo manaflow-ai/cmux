@@ -65,7 +65,7 @@ public nonisolated struct HomeBrainHost: Sendable {
                                 bundledBinDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true),
                                 bundledChiefAllowed: Bool = HomeBrainHost.bundledChiefAllowed(bundleID: Bundle.main.bundleIdentifier,
                                                                                               isDebugBuild: DevTools.isDebugBuild)) -> Bool {
-        // The build-session kill switch: no Chief host, so no brain starts (cx-9ettq); the rules
+        // The build-session kill switch: no Chief host, so no brain starts; the rules
         // name no candidate then.
         let plan = resolvePlan(environment: environment, bundledBinDirectory: bundledBinDirectory,
                                bundledChiefAllowed: bundledChiefAllowed, usesAppAcpmux: true, acpmuxHome: "")
@@ -96,7 +96,7 @@ public nonisolated struct HomeBrainHost: Sendable {
     }
 
     /// Home's notice on this Mac's Chief while the build-session kill switch
-    /// is on (cx-tgf4h): no host starts, so the Chief cannot answer; nil else.
+    /// is on: no host starts, so the Chief cannot answer; nil else.
     public static func agentsDisabledNotice(environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
         nonisolated struct Request: Encodable { var environment: [String: String] }
         nonisolated struct Reply: Decodable { var disabled: Bool }
@@ -239,7 +239,7 @@ public nonisolated struct HomeBrainHost: Sendable {
     /// runs, so it is called only when the host must start.
     @concurrent public func start(mintToken: @Sendable () async throws -> String) async throws -> StartOutcome {
         // The rules (`chief_brain.host_start_step`) order the start; this runs each effect:
-        // cmux NEXT's one-time adoption of its old homes ends before its brain starts (cx-is1kf.9).
+        // cmux NEXT's one-time adoption of its old homes ends before its brain starts.
         // The app's own acpmux is the app's to start and hand off (its version handoff), never
         // the Chief's: it runs the person's chats too. A host still on the Chief's own daemon (the
         // previous build's after an update) moves over, and that daemon ends (ChiefAppAcpmuxMove);

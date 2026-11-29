@@ -108,7 +108,7 @@ nonisolated extension RefusalStrings {
     }
 
     /// A chat of this Mac (its session, an outside chat it resumes, a past chat of its list) in a
-    /// tab of another machine, or the reverse: a session never leaves its machine (cx-k21v).
+    /// tab of another machine, or the reverse: a session never leaves its machine.
     public static var agentTabMachineMismatch: String {
         text("handlers.refusal.agentTabMachineMismatch", "this chat runs on another machine: it cannot open in this tab")
     }

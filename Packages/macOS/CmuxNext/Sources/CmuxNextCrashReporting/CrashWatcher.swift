@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// The out-of-process half of the crash path (#22844): a watcher child ends
+/// The out-of-process half of the crash path: a watcher child ends
 /// an app that is stuck in a crash path no in-process thread can end.
 ///
 /// ``CrashDeadline`` ends a crash that blocks within 10 s, from a thread of

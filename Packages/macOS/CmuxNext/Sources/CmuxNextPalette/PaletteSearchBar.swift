@@ -84,7 +84,7 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             // Keep a caret at the end instead of a selection.
             field.currentEditor()?.selectedRange = NSRange(location: query.utf16.count, length: 0)
         }
-        // The placeholder carries its own font, so a text size change redraws it too (#26606).
+        // The placeholder carries its own font, so a text size change redraws it too.
         if placeholder != self.placeholder || field.placeholderAttributedString == nil || field.font != Typography.search {
             self.placeholder = placeholder
             field.font = Typography.search
@@ -117,7 +117,7 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             magnifier.contentTintColor = Palette.textTertiary
             // The field scrolls its text, and a scrolling cell clips a placeholder wider than the
             // field mid-glyph whatever its line break mode, so it is cut to fit here, with an
-            // ellipsis (#26606).
+            // ellipsis.
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
             let attributes: [NSAttributedString.Key: Any] = [.font: Typography.search, .foregroundColor: Palette.textSecondary,

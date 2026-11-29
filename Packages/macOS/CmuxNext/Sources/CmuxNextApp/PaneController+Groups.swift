@@ -88,7 +88,7 @@ extension PaneController {
             }
         case .moveToNewWindow:
             // The menu's Move Group to New Window: the action places the moved
-            // workspace (the raw daemon move left it at the daemon's place, cx-caoh).
+            // workspace (the raw daemon move left it at the daemon's place).
             services.registry.perform("tabGroup.moveToNewWindow", invocation: ActionInvocation(target: ActionTargetRef(kind: .tabGroup, id: id)))
         case .save:
             groupCommand(.save) { c, _, _ in _ = try await c.saveTabGroup(group) }

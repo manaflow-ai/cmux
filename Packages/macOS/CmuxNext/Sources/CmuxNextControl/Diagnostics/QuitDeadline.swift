@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import os
 
-/// The hard end of a decided quit (cx-ccjnn). The quit's last step stops the
+/// The hard end of a decided quit. The quit's last step stops the
 /// browser engines on the main thread, and CefShutdown can block it for
 /// good: on a capture mini its Chromium teardown waited forever on a
 /// keychain read (the main thread in a Chromium mach_msg; Chromium's own

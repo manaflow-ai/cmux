@@ -248,7 +248,7 @@ public nonisolated struct LayoutScreen: Hashable, Sendable, Identifiable {
 
     /// Whether `pane` is in an agent chat dock (a docked column with the ``DockRole/agentChat`` role): the daemon refuses
     /// every new pane there but Split Down (cmux-tui `ensure_pane_column_not_agent_chat`), so a split right of the chat
-    /// opens as a new strip column right of the dock instead (#46926).
+    /// opens as a new strip column right of the dock instead.
     public func inAgentChatDock(_ pane: PaneID) -> Bool {
         column(containing: pane)?.dock?.role == .agentChat
     }

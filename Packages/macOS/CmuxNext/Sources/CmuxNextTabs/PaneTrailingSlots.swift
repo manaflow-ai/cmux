@@ -15,7 +15,7 @@ public struct PaneTrailingSlots {
     /// (`shared`, nil: the page shares no row), and those tools' need (`tools`), what decides whether they fit. Never
     /// the row's accessories (header/tabRow.ts TAB_ROW_ACCESSORY): they take only the room the tabs leave free
     /// (``TabRowAccessoryFit``), so an accessory kept for a tab not selected left an empty gap the tabs were squeezed
-    /// and scrolled beside (#53314).
+    /// and scrolled beside.
     public struct Need: Equatable {
         public var intrinsic: CGFloat
         public var shared: CGFloat?

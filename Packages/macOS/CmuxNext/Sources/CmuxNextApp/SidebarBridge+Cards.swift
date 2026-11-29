@@ -103,7 +103,7 @@ enum SidebarCardFeed {
         }
     }
 
-    /// The "cmux Updated!" card (cx-7py7): its See What's New opens the What's New tab for the
+    /// The "cmux Updated!" card: its See What's New opens the What's New tab for the
     /// span this update crossed and marks it seen, as the update island's button does
     /// (``UpdaterService/openWhatsNewForLastUpdate()``). Not the palette's `updates.whatsNew`:
     /// that entry stays a Labs preview, and the card shows with Labs off (user 13935), so its

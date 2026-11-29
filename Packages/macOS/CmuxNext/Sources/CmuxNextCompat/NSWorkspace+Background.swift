@@ -1,7 +1,7 @@
 #if canImport(AppKit)
 public import AppKit
 
-/// Opening a URL or revealing a file without the main thread waiting (cx-050n).
+/// Opening a URL or revealing a file without the main thread waiting.
 ///
 /// `NSWorkspace.open(_:)` and `activateFileViewerSelecting(_:)` make synchronous LaunchServices
 /// and Finder calls. On a busy or slow system the main thread waited in

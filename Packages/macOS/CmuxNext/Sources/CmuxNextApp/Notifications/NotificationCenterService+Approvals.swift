@@ -13,7 +13,7 @@ extension NotificationCenterService {
         desktop.onApprove = { [weak self] id, surface, allow, always in
             self?.answerApproval(banner: id, surface: surface.map(SurfaceID.init(rawValue:)), allow: allow, always: always)
         }
-        // A Chief hand's waiting request: the same banner, posted and withdrawn by the hands service (cx-om025).
+        // A Chief hand's waiting request: the same banner, posted and withdrawn by the hands service.
         services.cloud.hands.texts = AgentApprovalBanners.handTexts
         services.cloud.hands.onPending = { [weak self] approval, name in
             self?.desktop.post(id: approval.key, title: AgentApprovalBanners.handTitle(name), body: approval.summary, surface: nil,

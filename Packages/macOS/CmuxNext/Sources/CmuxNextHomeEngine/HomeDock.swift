@@ -11,7 +11,7 @@ import os
 /// store's home workspace holds ONE page tab, the app's `home-dock` page (the native Messages view, the
 /// sidebar's Home entry, or hq-ec's `home-channels` page, its Channels entry while Channels is enabled;
 /// Lawrence 2026-10-14: "bring imessage chief back by default instead of slack"), in a LEFT dock column with
-/// the agent chat role: the same daemon dock Cmd-I opens (cx-ihyx2), never a second one.
+/// the agent chat role: the same daemon dock Cmd-I opens, never a second one.
 /// Everything right of it is a normal workspace.
 ///
 /// The app only asks, on every connect: one keyed `new-conversation-tab` for the page when the
@@ -285,7 +285,7 @@ public final class HomeDock {
         return nil
     }
 
-    /// The sidebar's Home and Channels entries over a dock view (cx-frn2y): `shown` gets its view now and on
+    /// The sidebar's Home and Channels entries over a dock view: `shown` gets its view now and on
     /// each switch; for its life, `home.channelsEnabled` turned off (the palette, the CLI, a cmux.json edit)
     /// moves a shown Channels view to Messages, with the selection handed over (Disable selects Home).
     public static func followChannelsSetting(_ view: HomeDockSwitchView, shown: @escaping @MainActor (HomeDockMode) -> Void) {
@@ -301,7 +301,7 @@ public final class HomeDock {
         })
     }
 
-    /// A person's click on a web link in the Home page (cx-ebm.59.6): `workspace.open_url` on the
+    /// A person's click on a web link in the Home page: `workspace.open_url` on the
     /// app's own daemon connection, with no workspace (the home workspace). The daemon picks the
     /// pane and the tab; nothing is decided here. Other schemes open nothing, as before.
     public func openLink(_ url: URL, on connection: DaemonConnection?) {

@@ -13,7 +13,7 @@ import CmuxNextDesign
 /// - a terminal asks the grid its new size fits and sends it at most once a refresh (`TerminalHostView+PaneMotion`), the
 ///   newest at the end.
 ///
-/// Per tick, only what shows lays out (#50672):
+/// Per tick, only what shows lays out:
 ///
 /// - a pane out of the viewport (a column scrolled past the screen's edge) keeps its old size, out of sight, and lays out
 ///   once at the end, before its contents hear the end (`applyPresentation`);

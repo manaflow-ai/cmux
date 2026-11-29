@@ -1,7 +1,7 @@
 public import Foundation
 
 /// What the pane asks of the system to open and reveal files. The app passes
-/// its implementation (cmux opens and reveals off the main thread, cx-050n);
+/// its implementation (cmux opens and reveals off the main thread);
 /// tests pass a recorder. Disk changes go through CmuxNextFiles' ``FileOperating``.
 @MainActor
 public protocol ScreenshotsWorkspace: AnyObject {

@@ -49,7 +49,7 @@ public final class CloudMachineWire {
     /// and the socket's team, for Rust's AutoSize feed (`cloud_autosize_frame`), which reads and checks it.
     public var onAutoSizeFrame: @MainActor (Data, String?) -> Void = { _, _ in }
     /// The teams the wire subscribes in for an active team (Rust's `wireTeams`): the active one first, then the
-    /// install token's team when it is another, where the person's spares live (#36037). Nil: the active team alone.
+    /// install token's team when it is another, where the person's spares live. Nil: the active team alone.
     public var teams: (@MainActor (String?) async -> [String]?)?
 
     public init(apiBaseURL: URL, token: @escaping @Sendable () async throws -> String,

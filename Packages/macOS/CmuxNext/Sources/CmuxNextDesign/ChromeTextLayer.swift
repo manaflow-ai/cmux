@@ -11,7 +11,7 @@ public import QuartzCore
 /// in any theme. Set `contentsScale` to the window's backing scale, like any
 /// drawn layer.
 ///
-/// The color is a layer property, not drawn ink (I5, cx-8w027.3): the glyphs
+/// The color is a layer property, not drawn ink (I5): the glyphs
 /// draw once as the mask of a fill layer whose `backgroundColor` is
 /// ``foregroundColor``, so a theme change blends the text on the render server
 /// from the color on screen (`ThemeRepaint`). A color change that moves the

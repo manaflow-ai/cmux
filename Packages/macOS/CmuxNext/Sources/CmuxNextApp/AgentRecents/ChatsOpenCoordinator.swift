@@ -22,14 +22,14 @@ final class ChatsOpenCoordinator {
         pending = PendingSessionOpen(daemon: services.daemon, activeWindow: { [weak services] in services?.windows.active },
                                      openWindows: { [weak services] in services?.windows.controllers.map { $0 as AnyObject } ?? [] },
                                      show: { [weak services] in services?.refusalHUD.show($0, in: services?.windows.active?.window ?? services?.keyWindowSource()) })
-        // Choose Folder… in a pane whose chat has no folder (cx-nn3e.1): that pane's folder
+        // Choose Folder… in a pane whose chat has no folder: that pane's folder
         // sheet, then `chat_open` again with the pick.
         AgentPaneModel.chatFolderChooser = { [weak self] model, chat in
             guard let self, let view = self.services?.agentTabs.views.values.first(where: { $0.model === model }),
                   let url = await view.pickFolder() else { return .cancelled }
             return await self.reopen(chat, in: url.path)
         }
-        // A fresh chat opened for a chat that cannot resume here shows its past (cx-khns1).
+        // A fresh chat opened for a chat that cannot resume here shows its past.
         AgentPanePastTurn.reader = { [weak self] chat in
             guard let services = self?.services, let environment = QuitAgents.environment(services) else { return [] }
             return (try? await environment.chatTranscript(key: chat)) ?? []
@@ -91,7 +91,7 @@ final class ChatsOpenCoordinator {
                                    openTab: { services.agentTabs.tab(resuming: $0) }) {
         case .needsFolder(let reason):
             // The chat opens (in its new workspace) and says why it has no folder, with Choose
-            // Folder there (cx-nn3e.1), never a bare Open panel.
+            // Folder there, never a bare Open panel.
             let seed = AgentPaneSeed(folderNeeded: AgentPaneFolderNeeded(chat: key, reason: reason), pastChat: key, revealTurn: reveal)
             if let page, replace(page, with: seed) { return }
             createWorkspace(WorkspaceSpawn(name: title), seed: seed)
@@ -115,7 +115,7 @@ final class ChatsOpenCoordinator {
         let page = services.agentTabs.resolve(page)
         guard services.agentTabs.isNewTabPage(page), let (slot, model) = services.locateTab(page, onMachine: services.machines.local.machineID),
               let pane = services.paneController(for: model) else { return false }
-        // A page of another machine never becomes a chat of this Mac (cx-k21v): the chat opens in a
+        // A page of another machine never becomes a chat of this Mac: the chat opens in a
         // new workspace of this Mac instead, as before open-here.
         guard pane.daemon.isLocal else { return false }
         if NewTabPage.opensBeside(page, in: pane, mainPane: false) {

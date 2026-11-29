@@ -1,7 +1,7 @@
 import CmuxNextDesign
 import Foundation
 
-/// Theme files in the user's Ghostty themes folder (cx-wqn5.1): Save as Ghostty Theme writes a theme
+/// Theme files in the user's Ghostty themes folder: Save as Ghostty Theme writes a theme
 /// with the user's edits there, and Import Theme File copies one in, so every picker lists it once the
 /// catalog reloads. A theme file is Ghostty config, so only color keys are written or copied: an
 /// imported `command =` or `config-file =` never reaches Ghostty. Shipped themes are never shadowed

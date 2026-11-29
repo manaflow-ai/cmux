@@ -26,7 +26,7 @@ extension AgentPaneModel {
 
     /// The page's reply for a git read or write: its JSON result, else the
     /// failure under `message`. A result that is not JSON is `native.failed`.
-    /// A git.diff with patches can be many megabytes: parsed off the main actor (cx-9c8m).
+    /// A git.diff with patches can be many megabytes: parsed off the main actor.
     static func gitReply(message: String, _ run: () async throws -> Data) async -> [String: Any] {
         do {
             let data = try await run()

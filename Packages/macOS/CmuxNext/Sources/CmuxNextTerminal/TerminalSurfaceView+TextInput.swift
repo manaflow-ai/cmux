@@ -14,7 +14,7 @@ extension TerminalSurfaceView: NSTextInputClient {
 
     // The range answers are upstream's (empty NSRange(), not NSNotFound): input
     // methods are tuned against them, and "better" answers changed what Zhuyin
-    // and Kotoeri do in cmux-classic (#3574).
+    // and Kotoeri do in cmux-classic.
     public func markedRange() -> NSRange {
         markedText.length > 0 ? NSRange(location: 0, length: markedText.length) : NSRange()
     }

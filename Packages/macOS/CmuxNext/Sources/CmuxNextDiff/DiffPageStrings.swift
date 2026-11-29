@@ -17,7 +17,7 @@ public nonisolated enum DiffPageStrings {
                table: "DiffPage", bundle: .localizedModule)
     }
 
-    /// A diff tab's repository is on `machine` (#25581), which did not answer.
+    /// A diff tab's repository is on `machine`, which did not answer.
     public static func machineOffline(_ machine: String) -> String {
         String(format: String(localized: "diff.page.machineOffline",
                               defaultValue: "“%@” is not connected. Its diff shows again when it reconnects.",

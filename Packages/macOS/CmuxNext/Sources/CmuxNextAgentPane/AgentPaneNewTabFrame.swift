@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextPages
 import CmuxNextWakeups
 
-/// The app's last New Tab page frames (cx-ec99), one per pane size: a New Tab page that has not
+/// The app's last New Tab page frames, one per pane size: a New Tab page that has not
 /// painted draws the one at its size, so Cmd-T never shows an empty pane. Each size keeps its own,
 /// so a split pane's frame never replaces the whole area's that Cmd-N's new workspace shows (Leo
 /// 2026-10-20: the page shifted in a new workspace opened from a split one). They are kept with

@@ -378,7 +378,7 @@ struct PageFactory {
                 LinkRouter.shared.open(url, otherTarget: LinkRouter.isOtherTarget(page.externalLinkModifiers), from: page)
             }
         }
-        // An image or movie dropped on Settings becomes the background (cx-t2x.8).
+        // An image or movie dropped on Settings becomes the background.
         page.fileDrop = PageFileDrop(accepts: { url in BackdropUserImages.isImage(url) }) { [weak provider] url in
             // task-owner: one short copy and settings write per drop; a failed one changes nothing
             Task { try? await provider?.useBackdropImage(url) }

@@ -273,7 +273,7 @@ extension CEFRuntime {
         switch kind {
         case .extensionActionsChanged, .inserted, .removed:
             if kind == .inserted { orphans.placeUnplaced(browser: browser, window: window) }
-            // Only a tab whose actions may have changed reads them, the shown one at once (#32912).
+            // Only a tab whose actions may have changed reads them, the shown one at once.
             extensionActionReads.tabEvent(kind, tab: tabsByBrowser[browser]) { hosts.values.filter { $0.owns(window: window) } }
             if kind == .extensionActionsChanged { extensionStores.refresh(window: window, browser: browser) }
         case .extensionsChanged:

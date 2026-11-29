@@ -4,7 +4,7 @@ import Foundation
 import os
 
 /// Whether an acpmux lookup waits for this launch's build-home adoption
-/// (``AcpmuxEnvironment/adoptBuildHomes()``, cx-is1kf.9) before it asks or starts a home's daemon.
+/// (``AcpmuxEnvironment/adoptBuildHomes()``) before it asks or starts a home's daemon.
 ///
 /// The adoption moves NEXT's pre-isolation homes in, and stops a running daemon of each home it moves
 /// first (cmux-tui `build_adopt`). A lookup that went ahead of it could connect a chat to a daemon the

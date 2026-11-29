@@ -3,7 +3,7 @@ import CmuxNextCloud
 public import Foundation
 import os
 
-/// Answers one G8 approval request (`apr_…`, cx-wb5.65) as the signed-in
+/// Answers one G8 approval request (`apr_…`) as the signed-in
 /// person's own session, only when it is the create the person confirmed:
 ///
 /// cmux-api's `integration.approval.approve` checks and answers it in one call,
@@ -17,7 +17,7 @@ import os
 /// 3. then `feed.answer {decision: allow, scope: once}`, origin `user`.
 ///
 /// When no open item carries it but that team's closed item does, the person
-/// answered it elsewhere (``Failure/answered(request:)``, cmux#32354).
+/// answered it elsewhere (``Failure/answered(request:)``).
 ///
 /// Any mismatch refuses and answers nothing. The backend accepts an
 /// integration approval only from a session (domains/feed.ts), so an
@@ -112,7 +112,7 @@ extension CloudApprovalAnswer.Failure {
     }
 
     /// The person answered `request` elsewhere (this team's item is closed); not answered here. Another
-    /// team's item, or none, is the closed-item mismatch, which fails (cmux#32354).
+    /// team's item, or none, is the closed-item mismatch, which fails.
     public func answeredElsewhere(request: String) -> Bool {
         if case .answered(request) = self { true } else { false }
     }

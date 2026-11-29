@@ -19,7 +19,7 @@ extension FileHandle {
     /// One `read(2)` of the bytes ready on this handle, for a `readabilityHandler`. Unlike
     /// `availableData`, a failed read (EBADF or EIO, for example a descriptor closed under a live
     /// handler while its process is stopped) ends the stream instead of raising an Objective-C
-    /// exception Swift cannot catch, which aborts the app (cmuxterm-hq#4753).
+    /// exception Swift cannot catch, which aborts the app.
     public nonisolated func readReady(maxLength: Int = 64 * 1024) -> PipeRead {
         var buffer = [UInt8](repeating: 0, count: maxLength)
         #if canImport(Darwin)

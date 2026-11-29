@@ -3,7 +3,7 @@ import CmuxNextCompat
 import Foundation
 
 extension ProgramStatusNotification {
-    /// The banner title in `localizations` (cx-6so.36.8): built from the matched record like the
+    /// The banner title in `localizations`: built from the matched record like the
     /// daemon's English "<title, else app, else A program> <verb>" (program_status.rs
     /// `raise_alert`), which stays the title of a notification with no record.
     func title(localizations: [String]) -> String {

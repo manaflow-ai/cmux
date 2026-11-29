@@ -3,7 +3,7 @@ import Foundation
 import GhosttyNextKit
 
 /// Ghostty's `window-inherit-working-directory`, `tab-inherit-working-directory`
-/// and `split-inherit-working-directory` (NEW-TERMINAL-INHERITS-CWD, cx-zld).
+/// and `split-inherit-working-directory` (NEW-TERMINAL-INHERITS-CWD).
 /// All three default to true, as in Ghostty: a new terminal starts in the
 /// focused terminal's folder (the daemon's new-terminal resolver). A key set to
 /// false makes that kind of new terminal start in Ghostty's `working-directory`

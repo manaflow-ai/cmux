@@ -11,12 +11,12 @@ nonisolated enum BrowserFitCommand: Sendable, Equatable {
     case zoom(Int)
 }
 
-/// The frame around a page that a fit shows (cx-qby5j), drawn under the page
+/// The frame around a page that a fit shows, drawn under the page
 /// in the page's container (WebKit's container, CEF's tab content view): a
 /// quiet backdrop, a hairline on the emulated viewport's bounds, and one bar
 /// under it that says what is happening ("Desktop 1556 × 2397 at 37%"), with
 /// the fit choices, zoom and Turn Off. The first bar of an app run also shows
-/// one muted line that explains the mode, once ever on this Mac (cx-d077f):
+/// one muted line that explains the mode, once ever on this Mac:
 /// the first bar that shows it records that in UserDefaults (as the tips card
 /// records seen tips), keeps it until the bar is used, and the status label's
 /// tooltip keeps the same sentence afterwards.

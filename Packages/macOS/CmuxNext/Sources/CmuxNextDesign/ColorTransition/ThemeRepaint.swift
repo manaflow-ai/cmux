@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextWakeups
 
-/// A color property of a layer that a theme repaint blends (I5, cx-8w027.3).
+/// A color property of a layer that a theme repaint blends (I5).
 nonisolated enum LayerColor: String, CaseIterable {
     case backgroundColor, borderColor, shadowColor
     /// `CAShapeLayer` only.
@@ -41,7 +41,7 @@ nonisolated enum LayerColor: String, CaseIterable {
     }
 }
 
-/// The theme repaint (I5, cx-8w027.3): every view a change recolors runs its theme hook once
+/// The theme repaint (I5): every view a change recolors runs its theme hook once
 /// (`viewDidChangeEffectiveAppearance` and a display), with no layout pass unless a metric
 /// changed, and every layer color the hooks change blends on the render server from the color
 /// on screen (``ColorTransition``). No window capture, no image copy, no forced commit and no

@@ -3,7 +3,7 @@ import CmuxNextDaemon
 import CmuxNextTerminal
 import CmuxNextWindowRules
 
-/// `tab.restart` (ownership.md 3.2, cx-7e7b): an ended shell restarts under its terminal id (`restart-tab`);
+/// `tab.restart` (ownership.md 3.2): an ended shell restarts under its terminal id (`restart-tab`);
 /// a failed host link is Recover (the daemon rehosts the same running shell). The overlay button, tab menu,
 /// palette and `cmux tab <id> restart` run this one action; the tree push shows the tab live again.
 enum TabRestart {

@@ -27,7 +27,7 @@ extension ProfileBarView {
     }
 
     /// The x range a dot must sit in whole to be drawn: from the strip's leading inset to the bar's trailing edge,
-    /// or to the drawn "+" (#32981). A scrolled strip slides dots past both ends; a dot cut by either edge is not drawn.
+    /// or to the drawn "+". A scrolled strip slides dots past both ends; a dot cut by either edge is not drawn.
     func visibleDotRange(plus: NSRect) -> ClosedRange<CGFloat> {
         let leading = min(bounds.width, max(0, leadingInset ?? SidebarStyle.horizontalInset))
         let showsPlus = plusIsDrawn(in: plus)
@@ -37,7 +37,7 @@ extension ProfileBarView {
 
     /// Resolve once per draw, not once per profile: long space strips stay linear.
     /// Only a dot fully inside `visibleDotRange` is drawn; nothing else (a click, a hover, a shortcut hint, a drag
-    /// layer) acts on a dot that is not drawn (#32981).
+    /// layer) acts on a dot that is not drawn.
     var drawnDotIndices: [Int] { drawnDotIndices(in: slotRects()) }
 
     func drawnDotIndices(in rects: [NSRect]) -> [Int] {
@@ -60,7 +60,7 @@ extension ProfileBarView {
     var drawnDotCount: Int { drawnDotIndices.count }
 
     /// The visible + owns its slot; a dot that is not drawn (scrolled under the +, past the bar's edge or into the
-    /// leading inset) is not pressable anywhere, not even by the sliver of its slot that shows (#32981).
+    /// leading inset) is not pressable anywhere, not even by the sliver of its slot that shows.
     func interactionIndex(at point: NSPoint) -> Int? {
         guard bounds.contains(point) else { return nil }
         let rects = slotRects()

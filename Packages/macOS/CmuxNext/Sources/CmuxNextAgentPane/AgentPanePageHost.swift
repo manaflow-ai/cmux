@@ -49,7 +49,7 @@ enum AgentPanePageHost {
     @MainActor static func currentEvents(_ view: AgentPaneView) -> [AgentPageEvent] {
         var events: [AgentPageEvent] = []
         // In the view's scope, as `applyTheme` pushes it: a reloaded chat in a workspace with its own
-        // picture stays clear over it, not opaque from the app's backdrop (#28867).
+        // picture stays clear over it, not opaque from the app's backdrop.
         if let theme = view.performWithTheme({ AgentPageEvent.theme(view.themeTokens, surface: view.surfaceKind) }) {
             events.append(theme)
         }

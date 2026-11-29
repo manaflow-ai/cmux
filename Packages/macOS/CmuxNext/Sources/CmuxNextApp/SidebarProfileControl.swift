@@ -13,7 +13,7 @@ import Observation
 /// The current profile is the browser profile new tabs of the selected
 /// workspace get (workspace, then space, then Default); real profile
 /// switching and creating are a later lane. Signed in, the control shows the
-/// cmux user instead and the menu says who it is, with Sign Out (#17601).
+/// cmux user instead and the menu says who it is, with Sign Out.
 @MainActor struct SidebarProfileControl {
     let services: AppServices
     /// The sidebar's window: its room (`profileID`, observed) gives the avatar's room default.

@@ -8,7 +8,7 @@ import CmuxNextCompat
 /// framing). All state lives on one private serial queue; callbacks run there
 /// and callers hop to their own actor.
 ///
-/// The server check runs on the connection this class writes on (cx-l2ai):
+/// The server check runs on the connection this class writes on:
 /// connect, read the peer's uid on that descriptor (`LOCAL_PEERCRED`), then
 /// send. A separate probe followed by a second connect let a same-uid process
 /// swap the socket between the two, and the first frame (with its token)
@@ -280,7 +280,7 @@ public nonisolated final class AgentActivityLineConnection: @unchecked Sendable 
 /// The cancel action of one `oneShot` call. `fire` may come before `arm` (a task cancelled before
 /// the call began): `arm` then runs the action at once and says so.
 private nonisolated final class CancelBox: Sendable {
-    /// A struct, not a tuple: `withLock` would wrap a closure held in a tuple in two more thunks per call (#40144).
+    /// A struct, not a tuple: `withLock` would wrap a closure held in a tuple in two more thunks per call.
     private nonisolated struct State: Sendable {
         var fired = false
         var action: (@Sendable () -> Void)?

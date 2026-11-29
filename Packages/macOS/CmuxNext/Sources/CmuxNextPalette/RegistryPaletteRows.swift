@@ -68,6 +68,6 @@ final class RegistryPaletteRows {
 
     init() {}
 
-    // Released with a palette page, which a search task can release off the main actor (#17590).
+    // Released with a palette page, which a search task can release off the main actor.
     nonisolated deinit {}
 }

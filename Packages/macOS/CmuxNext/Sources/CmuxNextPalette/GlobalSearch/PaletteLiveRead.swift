@@ -17,7 +17,7 @@ package final class PaletteLiveRead<Value: Sendable> {
     private var watchers: [Int: AsyncStream<State>.Continuation] = [:]
     private var nextWatcher = 0
 
-    // A generic main-actor class: an isolated deinit crashes the Release optimizer (#23050).
+    // A generic main-actor class: an isolated deinit crashes the Release optimizer.
     nonisolated deinit {}
 
     /// Reads `updates` into `initial` with `apply`; `empty` is the value once released.

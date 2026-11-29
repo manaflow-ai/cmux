@@ -93,7 +93,7 @@ public nonisolated struct ActionInvocation: Sendable, Hashable {
     /// Like ``callerAgentSession``, the caller's own claim: it names who asks, it grants nothing.
     public var callerHomeChat = false
     /// A split that opens a terminal even where a person's split opens the New Tab page (the chat
-    /// header's Terminal, cx-00n1). In-app only: the control socket never sets it.
+    /// header's Terminal). In-app only: the control socket never sets it.
     public var opensTerminal = false
     /// A run the sidebar sends for one of its rows (a row's close button or speaker, a middle-click,
     /// Delete on the selection): each row by itself, never widened to the selection. In-app only.

@@ -78,7 +78,7 @@ enum WorkspaceMetadataHandlers {
         } else {
             let update: FieldUpdate<String> = color.map { .set($0.rawValue) } ?? .clear
             let daemon = context.services.activeDaemon, resource = daemon.store.stateResourceID(workspace: key)
-            // The same store intent as the sidebar's path (#25657): shown now, rolled back on a refusal.
+            // The same store intent as the sidebar's path: shown now, rolled back on a refusal.
             let send = daemon.intendNow("set-workspace-metadata", .setWorkspaceColor(key: key, color: color?.rawValue), transaction: .generate()) {
                 try await $0.state.setWorkspaceIdentity(key, resource: resource, color: update)
             }

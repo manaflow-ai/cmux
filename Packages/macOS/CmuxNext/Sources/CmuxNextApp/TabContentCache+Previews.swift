@@ -10,7 +10,7 @@ import Foundation
 extension TabContentCache {
     /// A tab's thumbnail. Terminals render one off the main thread. A page on screen is pictured on demand when its
     /// version moved since its last picture (once per navigation or load), or while it loads with none; a hidden one
-    /// returns its last picture, in memory, else on disk (a tab not shown since the relaunch has no page, cmux#56141);
+    /// returns its last picture, in memory, else on disk (a tab not shown since the relaunch has no page);
     /// nil: the card shows its placeholder. `captureIfMissing` (a tab drag) also asks for a hidden page that has none.
     func previewImage(for key: String, maxPixelSize: CGSize, captureIfMissing: Bool = false, prompts: Bool = false) async -> CGImage? {
         if let entry = terminals[key] {
@@ -108,7 +108,7 @@ extension TabContentCache {
 }
 
 /// Browser pages' last pictures on disk (`BrowserPageFrames`), for the phones' tab overview and the next run's
-/// cards. A restored tab's pane shows the page background until its page paints, as Chrome does (cmux#57419).
+/// cards. A restored tab's pane shows the page background until its page paints, as Chrome does.
 extension TabContentCache {
     /// A browser page that is not incognito.
     func keepsFrameOnDisk(_ key: String) -> Bool {

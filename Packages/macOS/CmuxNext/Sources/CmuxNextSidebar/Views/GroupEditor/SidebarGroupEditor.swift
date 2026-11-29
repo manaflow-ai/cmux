@@ -181,7 +181,7 @@ public final class SidebarGroupEditor {
     /// happening now (the click made the sidebar's window key, which closes
     /// the bubble first): that click toggles it closed, it does not reopen it.
     /// Clicks are matched by their event number, so fast repeated clicks
-    /// toggle open, closed, open (cx-q5jw); a close outside a click falls
+    /// toggle open, closed, open; a close outside a click falls
     /// back to the double-click time.
     func closedByThisClick(_ group: GroupID, event: NSEvent?) -> Bool {
         guard let closed = lastClosed, closed.group == group, let event else { return false }

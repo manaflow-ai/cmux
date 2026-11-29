@@ -5,7 +5,7 @@ import CmuxNextDesign
 /// by clicking the pin icon"): a press on the pin unpins the group instead of folding it, and under the pointer it
 /// previews the unpinned bar (`SidebarPinToggle`), as a pinned workspace row's pin does.
 extension GroupHeaderRowView {
-    /// The pinned group's pin square in the header's coordinates; nil when it draws no pin (tests, #38061).
+    /// The pinned group's pin square in the header's coordinates; nil when it draws no pin (tests).
     var pinSquareFrame: CGRect? { pin.isHidden || pin.image == nil ? nil : pin.frame }
     /// The pin's drawn ink in the header's coordinates; nil without a pin (tests).
     var pinInkFrame: CGRect? {

@@ -2,11 +2,11 @@ import AppKit
 import CmuxNextDesign
 
 /// The rows one `SidebarListView.apply` animates, all on one spring
-/// (cx-bqm6): like a browser's vertical tabs, existing rows move, new rows
+///: like a browser's vertical tabs, existing rows move, new rows
 /// open their slot and removed rows close theirs, so no row overlaps another
 /// or waits for it. Group lines and the chat history blocks move on the same
 /// render-server springs from the same begin time (`animate`), so a line ends
-/// at its group's last row in every frame (cx-ai79).
+/// at its group's last row in every frame.
 @MainActor
 struct RowMotion {
     var targets: [(SidebarRowView, NSRect)]
@@ -199,7 +199,7 @@ struct RowMotion {
     /// Moves every row by `dy` at once, with the scroll offset (the anchor step of
     /// `SidebarListView.applyKeepingViewport`). A row still closing its slot from an earlier
     /// change moves too, and its close re-targets to its shifted end, so it keeps closing in
-    /// place beside its neighbors instead of jumping by `dy` against them (cx-y2uf5).
+    /// place beside its neighbors instead of jumping by `dy` against them.
     static func shift(_ list: SidebarListView, by dy: CGFloat) {
         let closing = list.subviews.compactMap { $0 as? SidebarRowView }.filter { $0.closingEnd != nil && !$0.isHidden }
         Motion.withoutAnimation {
@@ -233,7 +233,7 @@ struct RowMotion {
     /// held still for an insert above it, then scrolled to it) opens at its slot
     /// as the insert opened it (`SidebarRowOpening`: from zero height on `.move`,
     /// or the new row motion's start and spring) instead of showing whole over
-    /// the rows still making room (cx-ai79).
+    /// the rows still making room.
     static func place(_ view: SidebarRowView, at target: NSRect, opening: SidebarRowOpening?, hidden: Bool, in list: SidebarListView) {
         guard let opening, !hidden, Motion.sidebar.animatesMovement(in: list.window) else {
             view.frame = target
@@ -281,7 +281,7 @@ struct RowMotion {
         // it off every row first, and only a row that passes over others in this move gets one again.
         for view in list.rowViews.values { view.layer?.removeAnimation(forKey: Self.coverKey) }
         // A dragged row is hidden under its lifted card, which already draws
-        // above the list: no row passes under it, so none hides (cx-ikxz).
+        // above the list: no row passes under it, so none hides.
         // A row still opening (listed, then placed: New Workspace in New Group) draws nothing yet
         // to pass over with: the rows it crosses stay as they are.
         guard let key = list.selectedRowKey, !list.suppressed.contains(key), !appearing.contains(where: { $0.0.key == key }),
@@ -292,7 +292,7 @@ struct RowMotion {
         }
         // Only a row that crosses rows is raised: re-adding a view delays its
         // first frames, so a row an insert pushes down would lag the new row
-        // opening above it (cx-ai79).
+        // opening above it.
         guard !passed.isEmpty, let view = list.rowViews[key], let layer = view.layer else { return }
         if let top = list.subviews.last(where: { $0 is SidebarRowView }), view !== top {
             list.addSubview(view, positioned: .above, relativeTo: top)

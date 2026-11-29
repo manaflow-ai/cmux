@@ -18,7 +18,7 @@ struct LaunchSnapshotWindow {
         let daemon = manager.services.daemon
         guard daemon.store.isProvisional else { return false }
         if let document = daemon.launchSnapshotWindows, showSaved(document) { return true }
-        // Every saved window was closed at quit: none of their workspaces shows (#31514).
+        // Every saved window was closed at quit: none of their workspaces shows.
         if let windows = daemon.launchSnapshotWindows?.windows, !windows.isEmpty, windows.allSatisfy(\.isClosed) { return false }
         return showEveryWorkspace(daemon.store)
     }

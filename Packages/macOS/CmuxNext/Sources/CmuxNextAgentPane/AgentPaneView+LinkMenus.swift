@@ -9,7 +9,7 @@ extension AgentPaneView {
     /// missing or confirm-first path, or any path of a chat on another machine, keeps Copy Path
     /// alone (nil).
     func pathMenuItems(_ text: String) -> [NSMenuItem]? {
-        // A chat on another machine never offers this Mac's file of the same spelling (cx-k21v).
+        // A chat on another machine never offers this Mac's file of the same spelling.
         guard !model.chatIsElsewhere else { return nil }
         guard let resolved = model.replyPaths().resolve(text) else { return nil }
         switch resolved.place {
@@ -19,7 +19,7 @@ extension AgentPaneView {
         }
         let file = URL(fileURLWithPath: resolved.path, isDirectory: resolved.isFolder)
         // Each row holds this Mac's file; the chat may turn remote before one is picked, or while
-        // its read or panel is still out, so each checks again then (cx-k21v).
+        // its read or panel is still out, so each checks again then.
         let model = model
         let allowed: @MainActor () -> Bool = { [weak model] in model.map { !$0.chatIsElsewhere } ?? false }
         var menu = LinkMenu()

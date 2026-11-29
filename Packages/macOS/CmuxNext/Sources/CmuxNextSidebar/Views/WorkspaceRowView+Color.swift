@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextDesign
 
-/// `workspaceColors.indicatorStyle` (#25653): a colored workspace's row as a short bar at its leading
+/// `workspaceColors.indicatorStyle`: a colored workspace's row as a short bar at its leading
 /// edge (`leftRail`) or filled with its color (`fill`), in place of the dot before its name. The
 /// fill steps up for hover, multi-selection and selection, so a selected colored row still reads
 /// as selected; light and dark both use the group color's own swatch. The bar is a quiet mark on the

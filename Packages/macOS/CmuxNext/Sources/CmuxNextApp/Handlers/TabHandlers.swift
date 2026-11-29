@@ -163,7 +163,7 @@ enum TabHandlers {
     }
 
     /// pane.focus: the pane's workspace and screen shown, the pane focused.
-    /// On the invocation's machine; a bare id two machines share is refused (cmux#30755).
+    /// On the invocation's machine; a bare id two machines share is refused.
     static func revealPane(paneID: String, invocation: ActionInvocation, ctx: AppActionContext) {
         guard ActionRunScope.viewChangeAllowed() else { return }
         guard let pane = ctx.targetPane(paneID, invocation) ?? ctx.notFound(RefusalStrings.noPaneID(paneID)),
@@ -317,7 +317,7 @@ enum TabHandlers {
 
     private static func switchView(_ invocation: ActionInvocation, _ ctx: AppActionContext, asText: Bool) -> ActionEffect {
         guard let location = otherView(invocation, ctx, asText: asText) else { return .refused(FilePageStrings.notAFile) }
-        // The source pane is the tab's own, found on its machine (#28731), as the menu row resolved it.
+        // The source pane is the tab's own, found on its machine, as the menu row resolved it.
         let source = ctx.targetTab(location.tab, invocation).flatMap { ctx.services.paneController(for: $0.1) }
             ?? ctx.services.paneController(showingTab: location.tab) // an app-only tab (a Cloud file page) has no store record
         ctx.services.linkOpener.openFile(location.file, on: location.machine, from: source, asText: asText)

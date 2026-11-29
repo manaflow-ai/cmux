@@ -1,7 +1,7 @@
 import Foundation
 
 // All chats used to be a sidebar section under the workspaces (`sec_recents`).
-// It is now on the New Tab page only (Lawrence 2026-10-10, cx-n0i9). The id
+// It is now on the New Tab page only (Lawrence 2026-10-10). The id
 // and contribution stay so a stored layout or another client that still
 // names the section reads, and the sidebar leaves it out.
 extension SidebarLayoutDocument {

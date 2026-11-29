@@ -17,7 +17,7 @@ public nonisolated enum SidebarInsertMotion: String, Sendable, CaseIterable, Has
     case quick
     /// No slide: the rows below are in their slots at once, and the new row fades in at its slot on `.tabOpen`.
     case snap
-    /// The motion before this choice (#24187): the rows below travel their whole distance on `.move`.
+    /// The motion before this choice: the rows below travel their whole distance on `.move`.
     case spring
 
     public var tunableTitle: String {

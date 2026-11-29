@@ -164,7 +164,7 @@ public final class StatusIndicatorView: NSView, StatusIndicatorConfigClient {
 
     /// An ancestor hid this view: its loop stops. Hosts that push `isWindowVisible` (the sidebar list,
     /// the tab strip) already stop theirs; this covers an indicator inside a pane (the agent pane's
-    /// loading mark), which is hidden in place when its tab or workspace parks (hq#3716). Only a view
+    /// loading mark), which is hidden in place when its tab or workspace parks. Only a view
     /// with a running loop does any work, so parking a workspace costs its spinning indicators alone.
     public override func viewDidHide() {
         super.viewDidHide()

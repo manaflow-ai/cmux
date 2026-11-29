@@ -1,6 +1,6 @@
 public import Foundation
 
-/// What an agent in a Cloud chat may make this Mac do with the cmux CLI (cmux#66086): the
+/// What an agent in a Cloud chat may make this Mac do with the cmux CLI: the
 /// one table of v2 operations a call from a Cloud machine may use, each scoped to the workspace
 /// and tab that show that chat here. Everything else is refused, with a reason the agent reads.
 ///

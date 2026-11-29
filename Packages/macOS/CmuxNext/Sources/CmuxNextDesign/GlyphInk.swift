@@ -46,7 +46,7 @@ public nonisolated enum ChipInks: Sendable {
 }
 
 extension ThemeTokens {
-    /// A colored chip (the solid group header, cx-qno.22) and its one ink:
+    /// A colored chip (the solid group header) and its one ink:
     /// the ink is chosen once on `color`, then the chip color is moved away
     /// from the ink until the ink holds 4.5:1 on the chip, on its hover and
     /// drop steps, and on its buttons' hover and pressed fills over those.

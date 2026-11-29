@@ -79,7 +79,7 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     /// New Tab pages default to it (Leo 2026-10-21). Agents', CLI and socket chats never send it.
     public var started: String?
     /// The person started a Cloud chat in this folder of this Mac or GitHub repository (`cloudStarted`,
-    /// `github:owner/name`): later pages with Cloud picked default to it (cmux#53226).
+    /// `github:owner/name`): later pages with Cloud picked default to it.
     public var cloudStarted: String?
     /// The agent pick is for a Cloud machine (`place: "cloud"`): it is Cloud's last pick
     /// (``AgentPaneLastPicks/cloud``), never this Mac's.

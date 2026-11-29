@@ -5,7 +5,7 @@ public import AppKit
 ///
 /// `item(atRow:inColumn:)` raises `NSRangeException` for a column the browser has not loaded, and
 /// `clickedColumn` / `selectedColumn` are -1 when a click lands below the last row or nothing is
-/// selected: the Files pane's column view ended the app that way (#24776). Read rows and columns
+/// selected: the Files pane's column view ended the app that way. Read rows and columns
 /// through these accessors, never through the raw indices.
 public extension NSBrowser {
     /// The item at `row` in `column`, or nil when either index is outside what the browser has loaded.

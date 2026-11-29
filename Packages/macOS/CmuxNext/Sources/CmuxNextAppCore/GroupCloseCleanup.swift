@@ -2,7 +2,7 @@ public import CmuxNextDaemon
 import CmuxNextWakeups
 public import Observation
 
-/// One personal group's cleanup after a close that may empty it (cx-rcby),
+/// One personal group's cleanup after a close that may empty it,
 /// shared with that close's Undo: it deletes the group once the close
 /// lands and the group is still an unpinned group with no live member;
 /// Undo either stops it before the delete goes, or waits for the delete in

@@ -73,7 +73,7 @@ public struct TerminalFontScale {
     }
 
     /// Gives `fresh`, a surface swapped in for this one (a reconnect replay), this view's font
-    /// scale, its changed flag and its observer (cx-1bauj): the zoom outlives the swap, and later
+    /// scale, its changed flag and its observer: the zoom outlives the swap, and later
     /// changes still reach the owner. The observer is moved after the scale applies, so carrying
     /// the zoom over reports no change.
     func carry(to fresh: TerminalSurfaceView) {

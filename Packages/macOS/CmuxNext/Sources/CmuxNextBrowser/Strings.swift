@@ -8,7 +8,7 @@ nonisolated enum Strings {
     static var forward: String { String(localized: "browser.toolbar.forward", defaultValue: "Forward", bundle: .localizedModule) }
     // retry-prompt-ok: the toolbar's Reload command, not a retry prompt
     static var reload: String { String(localized: "browser.toolbar.reload", defaultValue: "Reload This Page", bundle: .localizedModule) }
-    /// The Reload button's right-click menu (cx-2lm4).
+    /// The Reload button's right-click menu.
     static var menuReload: String { String(localized: "browser.toolbar.menu.reload", defaultValue: "Reload Page", bundle: .localizedModule) }
     static var menuHardReload: String { String(localized: "browser.toolbar.menu.hardReload", defaultValue: "Hard Reload Page", bundle: .localizedModule) }
     static var stop: String { String(localized: "browser.toolbar.stop", defaultValue: "Stop Loading", bundle: .localizedModule) }

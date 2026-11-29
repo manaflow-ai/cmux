@@ -16,7 +16,7 @@ public final class NavigationPaletteProvider: PaletteProvider {
 
     // A palette reset (Cmd-Shift-P reopen) can release this inside an
     // action's task-local scope or from a search task; teardown must not
-    // need a main-actor hop (RegistryPaletteProvider, #17590).
+    // need a main-actor hop (RegistryPaletteProvider).
     nonisolated deinit {}
 
     public static var groupSection: PaletteSection {
@@ -200,7 +200,7 @@ final class ScopedNavigationPaletteProvider: PaletteProvider {
         self.filter = filter
     }
 
-    // Released like `NavigationPaletteProvider` (#17590): teardown needs no main-actor hop.
+    // Released like `NavigationPaletteProvider`: teardown needs no main-actor hop.
     nonisolated deinit {}
 
     var immediateItems: [PaletteItem]? {

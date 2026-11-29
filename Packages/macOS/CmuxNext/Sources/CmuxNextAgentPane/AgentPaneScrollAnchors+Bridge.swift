@@ -29,7 +29,7 @@ extension AgentPaneScrollAnchors {
     /// from this one store.
     ///
     /// Both hosts need them because `agent.pageHost` is off by default, so an agent pane's page
-    /// talks to the pane's own host, and `callNative` sends these there (cx-6bgzj). Served on only
+    /// talks to the pane's own host, and `callNative` sends these there. Served on only
     /// one path, a chat would reopen at its latest message for everyone with the setting off.
     ///
     /// A chat's place is the chat's, not the pane's, so ``AgentPaneModel`` never sees these. The

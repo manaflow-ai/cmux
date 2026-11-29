@@ -187,7 +187,7 @@ final class PaletteFooterView: NSView {
 
     /// A label and its keycaps, right-aligned at `right`: the label's capitals and the keycaps centered on the
     /// footer's middle, so "Search", "Run Command ↩" and "Actions ⇥" share one center line at every text size
-    /// (#48512). The button is the union of the two, so neither draws outside it.
+    ///. The button is the union of the two, so neither draws outside it.
     private func layoutButton(_ button: NSView, label: NSTextField, keys: PaletteKeycapsView, right: CGFloat) -> CGFloat {
         let midY = bounds.midY
         // A Return label naming a long row truncates rather than pushing the page title out.

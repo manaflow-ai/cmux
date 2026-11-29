@@ -6,7 +6,7 @@ public import Foundation
 /// Shortcuts a person recorded in classic cmux's Settings. Classic kept them
 /// in its own preferences (`shortcut.<action id>`, a JSON-encoded
 /// `StoredShortcut`), not in `cmux.json`, so adopting the file alone loses
-/// them on the update (hq#1870 parity audit, cx-x5bdq).
+/// them on the update (hq#1870 parity audit).
 enum ClassicShortcutImport {
     /// Classic's preference domains, the stable app first. Next ships under
     /// the same bundle identifiers, so its own channel's are its own defaults.

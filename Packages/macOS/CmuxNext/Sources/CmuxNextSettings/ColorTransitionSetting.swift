@@ -3,7 +3,7 @@
 // this file only parses.
 public import CmuxNextDesign
 
-/// `appearance.colorTransition.*` in cmux.json (cx-3rf4z): how theme and color changes animate.
+/// `appearance.colorTransition.*` in cmux.json: how theme and color changes animate.
 /// Absent keys take their defaults; a bad value takes its default plus a diagnostic.
 public nonisolated struct ColorTransitionSetting: Sendable, Equatable {
     public var transition: ColorTransition

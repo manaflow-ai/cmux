@@ -33,7 +33,7 @@ public enum TabStripIntent: Equatable, Sendable {
     case reorderTabs([TabID])
     /// `after` is nil for the new-tab button (append).
     /// `opensWorkspace` is a one-shot override for terminal tabs.
-    /// `sameKind`: Option-click on the + (New <Kind> Tab, cmuxterm-hq#1829).
+    /// `sameKind`: Option-click on the + (New <Kind> Tab).
     case newTab(after: TabID?, opensWorkspace: Bool = false, sameKind: Bool = false)
     case pin(TabID)
     case unpin(TabID)

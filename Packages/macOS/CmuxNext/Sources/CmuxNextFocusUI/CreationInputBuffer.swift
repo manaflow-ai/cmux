@@ -40,7 +40,7 @@ public final class CreationInputBuffer {
     /// ``pressLanes``): their keys are counted and logged, never typed into anything (dogfood v2.2.3, m12).
     private var strandedWorkspaces: Set<Int> = []
     /// The terminal the person typed into when they asked for each new workspace, and the count of their focus choices then,
-    /// by ticket: at the reply bound its keys go there only if the count did not change (#35275).
+    /// by ticket: at the reply bound its keys go there only if the count did not change.
     private var pressLanes: [Int: (lane: HeldLane, personMoves: UInt64)] = [:]
     /// The tickets whose keys the reply bound gave their press-time terminal: typed into it, never run again (key window).
     private var pressDelivered: Set<Int> = []
@@ -76,7 +76,7 @@ public final class CreationInputBuffer {
     public var openedCount: Int { nextID }
 
     /// `earlyTab`: the tab of the new terminal's view when that view takes keys before the reply
-    /// (its keys reach the daemon by terminal id, which queues them, cx-wb5.78).
+    /// (its keys reach the daemon by terminal id, which queues them).
     /// `tab`: the provisional tab the creation shows, so a close of it can cancel the hold (`cancel(tab:)`).
     /// `machine`: the machine the creation's terminal is on (its keys reach it there when its view is gone). `newTerminal`: a New Terminal Tab, which owns the keys typed for it (``NewTerminalKeys``); `standInSends`: its stand-in's view sends keys by the terminal's id before the daemon made it.
     /// `typesIntoTab`: false for a tab that is no terminal (a new browser tab): a close of `tab` still cancels it, but no key is bound to it as a terminal's (its keys run again into what has the keyboard, its omnibar).
@@ -275,7 +275,7 @@ public final class CreationInputBuffer {
 
     /// A key typed now makes this hold wait for the focused content still to show, in its own lane (``awaitContent(_:machine:)``):
     /// the hold waits for no creation (a selection's hold, `holdUntilShown`: at launch it opens before the restored terminal's
-    /// surface, and its keys, with no lane, ran into no view at its bound, hq#22681), it already waits for content (a second
+    /// surface, and its keys, with no lane, ran into no view at its bound), it already waits for content (a second
     /// one gets its own lane), or the person left every creation (``personLeftEveryCreation``).
     public var mayAwaitFocusedContent: Bool { !holdsCreation || awaitedTab != nil || personLeftEveryCreation }
 

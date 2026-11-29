@@ -1,6 +1,6 @@
 extension SettingsSchema {
     // `retiredKeys` is generated from schemas/settings/retired-keys.json
-    // (SettingsSchema+RetiredKeys.generated.swift, cx-d5b5d); the daemon
+    // (SettingsSchema+RetiredKeys.generated.swift); the daemon
     // reads the same file.
 
     /// Whether `path` is a retired key.

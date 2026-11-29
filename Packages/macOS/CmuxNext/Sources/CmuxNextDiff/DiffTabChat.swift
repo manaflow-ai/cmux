@@ -60,6 +60,6 @@ public struct DiffTabChat: Sendable {
 public nonisolated enum DiffOpenFailure: Error, Sendable, Equatable {
     /// The folder is in no git repository (or the session host cannot say).
     case notRepository
-    /// The folder's machine did not answer (#25581): the reason, naming the machine.
+    /// The folder's machine did not answer: the reason, naming the machine.
     case unavailable(String)
 }

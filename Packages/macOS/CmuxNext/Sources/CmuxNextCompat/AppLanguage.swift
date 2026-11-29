@@ -36,7 +36,7 @@ public final class AppLanguage: Observable, Sendable {
         /// What ``Foundation/Bundle/inAppLanguage`` answers for each adopted bundle, by its identity
         /// (the entry holds the bundle, so the identity is never reused); emptied by a language
         /// change and a pack activation (``languagePackChanged()``). Every native string read on the
-        /// main thread hits this: one dictionary lookup, no path string (hq#22770).
+        /// main thread hits this: one dictionary lookup, no path string.
         var localized: [ObjectIdentifier: Resolved] = [:]
         /// Counts language changes and pack activations, so a lookup that began before one does not
         /// cache what it found after it.

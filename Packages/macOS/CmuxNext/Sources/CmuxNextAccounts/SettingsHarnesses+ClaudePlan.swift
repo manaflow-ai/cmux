@@ -7,7 +7,7 @@ import Foundation
 /// folder when Settings or the picker opens (not from the daemon, so the keychain rule holds)").
 ///
 /// acpmux lists Claude logins with no plan: on macOS the login is the keychain item, which the
-/// daemon never reads on its own (cx-hh0vu). The app asks the CLI instead, only while the person has
+/// daemon never reads on its own. The app asks the CLI instead, only while the person has
 /// Settings open, with `CLAUDE_CONFIG_DIR` set to an added account's folder. The CLI's answer names
 /// `subscriptionType` (`pro`, `max`, `team`, `enterprise`) for a claude.ai login; only that word is
 /// kept, never a token, and the email stays acpmux's.

@@ -32,7 +32,7 @@ final class ViewerService {
     private(set) lazy var markdownPages = FilePageService(services: owner, kind: .markdown)
     /// Code editor page tabs (diff-host S7).
     private(set) lazy var editorPages = FilePageService(services: owner, kind: .editor)
-    /// Files tree tabs beside a chat (cx-p4rt).
+    /// Files tree tabs beside a chat.
     private(set) lazy var fileTrees = FileTreePageService(services: owner)
     /// Native Files pane tabs (u2360, plans/finder-parity/PARITY.md).
     private(set) lazy var filesPanes = FilesPaneService(services: owner)

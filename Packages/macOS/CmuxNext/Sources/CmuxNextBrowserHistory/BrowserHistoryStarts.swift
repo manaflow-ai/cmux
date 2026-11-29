@@ -4,7 +4,7 @@ public import CmuxNextDaemon
 public import Foundation
 import WebKit
 
-/// Restored WebKit pages that start from their saved history (cx-p0im9). The page is made
+/// Restored WebKit pages that start from their saved history. The page is made
 /// blank; once this Mac's daemon answers with the tab's saved history (`BrowserTabService`),
 /// the page restores WebKit's own state, which brings back its real back list and each page's
 /// state, or else loads its address. Either way the shown page loads once. A read slower than

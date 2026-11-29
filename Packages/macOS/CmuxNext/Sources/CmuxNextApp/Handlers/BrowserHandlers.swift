@@ -175,7 +175,7 @@ enum BrowserHandlers {
         }
         if let refusal = browserTabs.refusal(in: model) { throw ActionFailure(message: refusal) }
         if PaneBrowserTabOpener(controller: pane).opensInSplit { _ = pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction) { _ in }); return .done } // as a link to the right
-        // The split goes to the pane's own machine (cx-2cob); `refusal` named a disconnected one.
+        // The split goes to the pane's own machine; `refusal` named a disconnected one.
         let daemon = context.services.daemon(for: model)
         let connection = try daemon.isLocal ? context.requireConnection() : daemon.connection ?? context.requireConnection()
         // The default engine (never refused: no engine is requested).
@@ -240,7 +240,7 @@ enum BrowserHandlers {
                     guard let controller, case .browserPage(_, let shown) = controller.focus.state.resolved else { return false }
                     return shown == tabKey && KeyRouter.allows(.content, focus: controller.focus.state)
                 }, openInSplit: { [state = entry.state] url in
-                    // A refused split (no room, cx-yihq) says why on the page instead of doing nothing.
+                    // A refused split (no room) says why on the page instead of doing nothing.
                     do {
                         let effect = try splitBrowser(from: pane, direction: .right, url: url, profile: profile, byPerson: true, context: context)
                         context.registry.settle(effect, of: "browserLinkHintsNewSplit", ActionInvocation())

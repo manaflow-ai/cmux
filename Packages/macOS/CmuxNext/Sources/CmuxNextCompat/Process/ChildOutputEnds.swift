@@ -8,7 +8,7 @@ public import Foundation
 /// child left running (an ssh ControlPersist master, a backgrounded helper, an orphaned `perl`)
 /// inherits it, so the end of file never comes and each restart of the child leaves one more pipe
 /// open in the app. NIGHTLY held about 2,000 pipes when it hung 391 s in a pipe write
-/// (cmuxterm-hq#8747). A grandchild still writing then gets EPIPE instead of filling a pipe nobody
+///. A grandchild still writing then gets EPIPE instead of filling a pipe nobody
 /// reads.
 public struct ChildOutputEnds {
     public init() {}

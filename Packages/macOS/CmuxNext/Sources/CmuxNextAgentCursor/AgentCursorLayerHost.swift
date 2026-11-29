@@ -16,7 +16,7 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
     public typealias Labeling = (String) -> String?
 
     /// How long a cursor stays after its agent's last action: the cmux-cua
-    /// helper's idle fade (`--idle-hide-ms 10000`, cx-ujus), so in-app and
+    /// helper's idle fade (`--idle-hide-ms 10000`), so in-app and
     /// screen cursors leave together.
     public static let idleHideDelay: CFTimeInterval = 10
 

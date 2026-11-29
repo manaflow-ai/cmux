@@ -48,7 +48,7 @@ extension LayoutModel {
     /// Equalizes the same-axis chain holding `split` (a divider's double-click): every cell of that chain, on both sides
     /// of the divider and above or below it in the tree, gets an equal share (``EvenSplitRatios``). Setting only
     /// `split`'s own ratio assumed every nested same-axis split was even already, so a chain with one dragged split
-    /// stayed uneven (#57175). With `geometry` (the screen as laid out) the shares are sized for the chain's container,
+    /// stayed uneven. With `geometry` (the screen as laid out) the shares are sized for the chain's container,
     /// so a cell whose panes need more than an even share keeps its minimum and the other cells still end equal
     /// (``EvenSplitRatios/changes(equalizing:extent:style:)``); without it, leaf counts. The ratios go out as one change
     /// (one undo step). An explicit equalize springs (`explicitReflowUntil`); the sizing that follows a split or a close

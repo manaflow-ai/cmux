@@ -1,6 +1,6 @@
 public import Foundation
 
-/// One past exchange of a chat that opened before it can resume (cx-khns1): acpmux's
+/// One past exchange of a chat that opened before it can resume: acpmux's
 /// `_acpmux/chat_transcript` read it from the chat's own transcript. The page draws these
 /// read-only where a new chat's hero would be, until the chat has a session.
 public nonisolated struct AgentPanePastTurn: Codable, Sendable, Equatable {
@@ -28,7 +28,7 @@ public nonisolated struct AgentPanePastTurn: Codable, Sendable, Equatable {
     }
 }
 
-/// The app's reader of a device-wide chat's past turns (cx-khns1).
+/// The app's reader of a device-wide chat's past turns.
 extension AgentPanePastTurn {
     /// Reads a chat's past turns by its index key (`harness:id`); set at launch. Empty when the
     /// daemon cannot read them.

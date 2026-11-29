@@ -1,6 +1,6 @@
 import Foundation
 
-/// Each window's own Home (cmux#27880). The store has one home workspace (`kind` "home",
+/// Each window's own Home. The store has one home workspace (`kind` "home",
 /// `workspace.ensure_home`), and a workspace lives in one window, so a second window showed the
 /// first window's Home (its click brought that window forward). A window that does not hold the
 /// store's home gets a Home of its own: a workspace the app makes holding Home's page tab

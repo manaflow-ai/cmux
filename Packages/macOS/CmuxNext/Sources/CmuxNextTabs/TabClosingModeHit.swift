@@ -4,7 +4,7 @@ import AppKit
 /// a mouse close until the pointer leaves the strip): the next tab's close
 /// button arrives where the last one was. A press there is for that close
 /// button even while the tab still slides in, so clicks faster than the slide
-/// close one tab each and never select one (cx-ag5.11).
+/// close one tab each and never select one.
 @MainActor
 struct TabClosingModeHit {
     /// The last close press's height in the clip.
@@ -20,7 +20,7 @@ struct TabClosingModeHit {
     /// point `point`. Never a pinned tab or one whose x stays hidden there.
     /// Each tab's own hovered close target decides, not the last press's offset:
     /// a tab whose status gives the x its icon's centered slot draws its x
-    /// elsewhere than a neighbor without one (#36837).
+    /// elsewhere than a neighbor without one.
     func tab(at point: CGPoint, in strip: TabStripView) -> TabID? {
         guard let anchorY, point.x >= 0, point.x <= strip.tabsClip.bounds.width,
               abs(point.y - anchorY) <= Self.slack(strip.metrics) + strip.metrics.closeButtonSize / 2,

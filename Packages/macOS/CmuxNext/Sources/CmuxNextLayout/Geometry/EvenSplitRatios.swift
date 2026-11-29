@@ -27,7 +27,7 @@ public nonisolated enum EvenSplitRatios {
 
     /// The ratio changes that give every cell of the same-axis chain holding `split` an equal share: the chain's top is
     /// the highest ancestor reached through splits of `split`'s axis alone, so the panes on both sides of the divider and
-    /// their same-axis neighbours (above it and below it in the tree) all end even (a divider's double-click, #57175).
+    /// their same-axis neighbours (above it and below it in the tree) all end even (a divider's double-click).
     /// Perpendicular subtrees count as one cell and keep their own ratios. Unchanged splits are left out; empty when
     /// `split` is not in `root`.
     public static func changes(equalizingChainOf split: SplitID, in root: SplitNode) -> [SplitRatioChange] {
@@ -49,7 +49,7 @@ public nonisolated enum EvenSplitRatios {
     /// points along `top`'s axis (the container `SplitGeometry` lays `top` out in). Leaf counts alone (the overload
     /// above) are even only while every cell fits its even share: a cell whose panes need more (a perpendicular
     /// stack holding a row of panes, `SplitGeometry.minimumSize`) is clamped to its minimum by the layout and its
-    /// sibling alone gave up the difference, so the other cells ended uneven (#57175). Here a cell that needs more
+    /// sibling alone gave up the difference, so the other cells ended uneven. Here a cell that needs more
     /// than an even share keeps its minimum and every other cell shares the rest equally; the dividers inside the
     /// chain are counted too. Falls back to leaf counts when the panes cannot all fit (the layout then shares by
     /// minimums). A change that moves no divider by a quarter point or more is left out.

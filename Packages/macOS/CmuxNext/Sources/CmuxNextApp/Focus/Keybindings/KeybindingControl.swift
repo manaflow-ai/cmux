@@ -7,7 +7,7 @@ import CmuxNextSettings
 /// Socket methods for the binding table (R59): the read ops `keybinding.list`,
 /// `keybinding.resolve` (`{"keys": "ctrl+k s", "window"?}`) and
 /// `context.keys` (`{"window"?}`), and the edits `keybinding.set`, `remove`
-/// and `reset` (cx-9ce.26), the Keyboard Shortcuts page's own write
+/// and `reset`, the Keyboard Shortcuts page's own write
 /// (``KeybindingEdit``) with its params; each answers the action's rows as
 /// `keybinding.list` lists them. A window is named by its id; the default
 /// is the key cmux window, else the first one. The CLI and MCP verbs call

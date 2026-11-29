@@ -192,7 +192,7 @@ public final class AgentPageDrawnParking: NSView {
         // task-owner: one picture of a chat leaving the drawn keep; it hides when the picture is in
         Task { @MainActor [weak self, weak entry, weak view] in
             guard let view else { return }
-            // The saved-frame picture (#43281): a Chromium page's clear areas over the color under the page; nil when
+            // The saved-frame picture: a Chromium page's clear areas over the color under the page; nil when
             // no picture can stand in for it.
             let image: NSImage? = if let snapshot { await snapshot(view) } else { await view.drawnPicture() }
             guard let self, let entry, entry.hidden, entry.view === view, view.superview === parking, !view.isHidden else { return }

@@ -14,7 +14,7 @@ import os
 /// that ran on it is stopped (or, when it takes that, asked to hand off when its
 /// turn ends, so the heal never cuts a Chief turn), and the brain keeper's watch
 /// starts the host again, which starts the bundled acpmux. A tab still never starts that
-/// daemon itself (cx-ebm.54).
+/// daemon itself.
 ///
 /// What follows each handoff answer is `chief_brain.heal_plan` and `chief_brain.heal_finish_step`
 /// in cmux-home-rules; this type runs the handoff, the stop, the waits and the ensure in order.

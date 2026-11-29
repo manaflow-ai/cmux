@@ -3,7 +3,7 @@ import CmuxNextBridge
 import CmuxNextLayout
 import CmuxNextWindowRules
 
-/// Hide Tab Bar / Show Tab Bar and New Horizontal Tab (cx-soza): a pane's own
+/// Hide Tab Bar / Show Tab Bar and New Horizontal Tab: a pane's own
 /// tab bar choice (``PaneTabBarChoices``, the only way a tab bar hides), and
 /// a tab in the focused pane that turns its tab bar on first.
 enum PaneTabBarHandlers {
@@ -16,7 +16,7 @@ enum PaneTabBarHandlers {
             if let reason = noToggleReason(controller) { return ctx.refuse(reason) }
             controller.showTabBar(controller.hidesTabBar)
         })
-        // The row reads as the change it makes (cx-5425v): Hide Tab Bar while the pane shows it,
+        // The row reads as the change it makes: Hide Tab Bar while the pane shows it,
         // else the catalog's Show Tab Bar. The CLI keeps `pane toggle-tab-bar`.
         ActionTargetTitles.set(toggle, in: registry) { invocation in
             ctx.paneController(invocation).flatMap { $0.hidesTabBar ? nil : PaneTabBarStrings.hide }

@@ -199,7 +199,7 @@ extension ControlRouter {
     }
 }
 
-/// Tab switch timeline marks (cx-asb1): wall-clock ms, so a bench can line
+/// Tab switch timeline marks: wall-clock ms, so a bench can line
 /// them up with the page's own clock. Debug level: nothing is written unless
 /// a `log stream --level debug` reads category "tab-switch".
 private let tabSwitchLog = Logger(subsystem: "com.cmuxterm.app.next", category: "tab-switch")

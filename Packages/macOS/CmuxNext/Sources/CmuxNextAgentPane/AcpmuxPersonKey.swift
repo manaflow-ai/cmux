@@ -4,7 +4,7 @@ import os
 import CmuxNextCompat
 
 /// The person keys of the acpmux daemons this app launch started or enrolled (acpmux
-/// `hub/person.rs`, cx-1l61, cx-fcaq): the daemon accepts an allow, a question's answer, or a
+/// `hub/person.rs`): the daemon accepts an allow, a question's answer, or a
 /// grant that widens what runs without asking only from a connection that proved it. Agents run
 /// as the user, so a key lives in this process's memory only: it is never written to a file, a
 /// log, the environment or argv, never handed to the page, and never inherited by a child process.
@@ -217,7 +217,7 @@ nonisolated enum AcpmuxPersonKey {
         // One attempt, then one more per delay: every pass returns or uses up a delay.
         for _ in 0...retryDelays.count {
             do {
-                // Sent only to a server peer that is the acpmux this app runs (cx-fcaq).
+                // Sent only to a server peer that is the acpmux this app runs.
                 _ = try await AcpmuxServerPeer.call(socketPath: environment.socketPath, method: "_acpmux/person_enroll",
                                                     params: ["key": key], executable: environment.executable,
                                                     deadline: .seconds(5))

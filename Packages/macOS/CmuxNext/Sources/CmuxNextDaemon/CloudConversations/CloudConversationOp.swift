@@ -39,7 +39,7 @@ public enum CloudConversationOp: Encodable, Sendable, Hashable {
     case addParticipant(ConversationParticipant)
     case removeParticipant(String)
     /// The idempotency key must equal `clientMsgID`. `threadRoot` names the
-    /// top-level message whose thread this replies in (cx-59n8.4).
+    /// top-level message whose thread this replies in.
     case send(clientMsgID: String, parts: [ConversationPart], replyTo: ConversationPartRef?, threadRoot: String? = nil)
     case edit(messageID: String, parts: [ConversationPart])
     case retract(messageID: String)

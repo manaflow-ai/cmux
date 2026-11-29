@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 
-/// The floating chat (cx-b9qi): once a started chat stays in the panel, it
+/// The floating chat: once a started chat stays in the panel, it
 /// resizes, drags by its top edge or with ⌘ anywhere, and keeps the frame it
 /// was left at on each screen.
 extension QuickComposerPanel {

@@ -45,7 +45,7 @@ package final class CloudPageProvider: PageProvider {
     ///   - op: Runs one Cloud app server op (the app passes ``CloudAppLinks/ops(local:)``; tests a fake).
     ///   - signIn: The app's Cloud sign-in; true when the person signed in.
     ///   - signOut: The app's Cloud sign-out.
-    ///   Both default to named functions, not async closure literals (cx-bsue).
+    ///   Both default to named functions, not async closure literals.
     ///   - account: The app's account (``accountValue(signedIn:team:)``), read inside an observation;
     ///     nil: the auth stream is not served.
     package init(op: @escaping CloudAppOp, signIn: @escaping @MainActor () async -> Bool = CloudPageProvider.noSignIn,

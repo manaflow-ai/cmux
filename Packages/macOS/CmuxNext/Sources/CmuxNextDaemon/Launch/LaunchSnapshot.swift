@@ -27,7 +27,7 @@ public struct LaunchSnapshot: Sendable {
     public var writtenAtMs: UInt64?
     /// The registry id (session) this home's app last saw live, from its last handshake
     /// (``LaunchSnapshotLocation/knownRegistry(session:)``), read with the file: before the daemon answers, a tree
-    /// with another id is another session's snapshot and is never drawn (cmuxterm-hq#12660). Nil before one was recorded.
+    /// with another id is another session's snapshot and is never drawn. Nil before one was recorded.
     public var knownRegistryID: String?
 
     /// A snapshot larger than this is not read (the daemon caps it at 8 MiB).
@@ -105,7 +105,7 @@ public struct LaunchSnapshot: Sendable {
     }
 
     /// The snapshot's standing before the daemon answers (cmux-window-rules `launch::verdict`, served as
-    /// `window_launch_snapshot_verdict`, cmuxterm-hq#12660): its tree's registry id against the one this home's last
+    /// `window_launch_snapshot_verdict`): its tree's registry id against the one this home's last
     /// handshake recorded (``knownRegistryID``), no workspaces. `otherSession` for another session's snapshot, so
     /// the launch never draws its windows, not even until the live tree comes; `current` for this home's own, drawn
     /// as before. Nil when the FFI does not answer (the snapshot is drawn, as before). Workspaces the daemon lost

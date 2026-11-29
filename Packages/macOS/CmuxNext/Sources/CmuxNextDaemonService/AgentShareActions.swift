@@ -3,7 +3,7 @@ public import CmuxNextCloud
 import CmuxNextDaemon
 import Foundation
 
-/// Share Chat with Guest (design chat-multiplayer.md 1 and 6, hq#4766): one link to one agent chat
+/// Share Chat with Guest (design chat-multiplayer.md 1 and 6): one link to one agent chat
 /// that works once and expires in 24 hours by default. The palette, the chat tab's menu, `cmux share
 /// chat` and its MCP tool run `agent.share`; `cmux share list|revoke|kick` and their tools run the
 /// other three. The daemon owns the share (`agent-session-share-*` on its owner-only unix socket);
@@ -62,7 +62,7 @@ public struct AgentShareActions {
             let person = Self.ownerStarted(invocation)
             let ask = AgentShareConsentAsk(chat: chat.title, ttlSecs: ttl, uses: uses)
             return Self.answer(registry) {
-                // A link exposes the chat's whole transcript: only the owner's yes makes one (#30263).
+                // A link exposes the chat's whole transcript: only the owner's yes makes one.
                 // Asked before the owner's token is minted, so a declined run spends nothing.
                 if !person, !(await host.shareAskOwner(ask)) { throw AgentShareDeclined() }
                 let created = try await Self.create(chat, ttl: ttl, uses: uses, role: role, signedInRole: signedInRole, host: host)
@@ -117,7 +117,7 @@ public struct AgentShareActions {
     static func create(_ chat: AgentShareChat, ttl: UInt64?, uses: UInt32?, role: String? = nil, signedInRole: String? = nil,
                        host: any AgentShareHost) async throws -> AgentSessionShareCreated {
         try await chat.requireCloudOwner()
-        // The token comes from the API the daemon's room takes (cmux#31372); a daemon too old to
+        // The token comes from the API the daemon's room takes; a daemon too old to
         // say leaves the build's default.
         let room = try? await chat.connection?.request(AgentSessionShareRoomRequest())
         // A Cloud machine whose daemon has no room makes links nobody can open: refused before a

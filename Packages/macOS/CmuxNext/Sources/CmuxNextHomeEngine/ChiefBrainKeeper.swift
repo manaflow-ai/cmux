@@ -113,7 +113,7 @@ public final class ChiefBrainKeeper {
     }
 
     /// A Chief chat that found nothing on the Chief home's acpmux socket asks for the host
-    /// (#25570): it starts one when none was started in this run, and says whether a host runs
+    ///: it starts one when none was started in this run, and says whether a host runs
     /// or is starting. A watch that gave up (a host that kept dying) is armed again only by an
     /// ask, never by a chat's retries, which would relaunch a crashing host every few seconds.
     public func ensureForChat() -> Bool {

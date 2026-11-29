@@ -3,7 +3,7 @@ import CmuxNextBookmarks
 import CmuxNextDaemon
 import Foundation
 
-/// Set and remove a bookmark folder's icon (`bookmark-icon-v1`, cx-qno.11.3):
+/// Set and remove a bookmark folder's icon (`bookmark-icon-v1`):
 /// the shared icon string, the same rule as workspace group icons. An icon
 /// argument (CLI, MCP, scripts) sets it; without one (the bar's and the
 /// manager page's right-click menus) the shared icon picker opens beside

@@ -285,7 +285,7 @@ public final class UpdaterService {
     @ObservationIgnored var networkPending = false
     /// `updates.downloadAutomatically` and `meteredNetwork` as last configured (none until ``configure``).
     @ObservationIgnored var downloadSetting: (enabled: Bool, metered: UpdateMeteredMode) = (false, .deferLowData)
-    /// Notify Only (or paused): a found update nobody asked for is the notice card, not the footer icon (cmux#66319).
+    /// Notify Only (or paused): a found update nobody asked for is the notice card, not the footer icon.
     var foundUpdateAsksOnCard = false
     /// ``configure`` applied the `updates.*` settings once (before that the fast check and release push read nothing).
     @ObservationIgnored var settingsApplied = false

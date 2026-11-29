@@ -2,9 +2,9 @@ public import AppKit
 import Darwin
 
 /// Whether a key or mouse event in an agent pane is the person's own input, for the pane's gesture
-/// monitor (``AgentPaneUserGestures``; cx-ocdz). A click another process posts (CGEventPost: a
+/// monitor (``AgentPaneUserGestures``). A click another process posts (CGEventPost: a
 /// computer-use agent, a script) on the permission card's Allow must not count: only the person may
-/// allow (cx-1l61), and the page answers whatever click reaches it.
+/// allow, and the page answers whatever click reaches it.
 ///
 /// The person's input comes from the HID system, whose events carry source pid 0. Besides that,
 /// only the Apple services a person drives the Mac through (Screen Sharing, Universal Control, the

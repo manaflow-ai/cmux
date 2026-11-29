@@ -22,8 +22,8 @@ import QuartzCore
 /// chevron's column at rest and beside the + and more on hover; its member count and
 /// unread total only when their settings are on (Lawrence 2026-10-20). Minimal mode keeps
 /// the bar, only shorter: a hairline header read as a stray line, not a group (Lawrence
-/// 2026-10-18, over #19936). The more button opens the group editor (cx-rcby); a right-click
-/// shows the group's menu (cx-a9h6); a plain click anywhere else only collapses or expands
+/// 2026-10-18, over #19936). The more button opens the group editor; a right-click
+/// shows the group's menu; a plain click anywhere else only collapses or expands
 /// (Lawrence 2026-10-20).
 final class GroupHeaderRowView: SidebarRowView {
     let name = SidebarRowView.label(font: SidebarStyle.headerFont)
@@ -65,7 +65,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// The add button (+): a new workspace at the end of the group (cmuxterm-hq#1829,
     /// the Edge group header). Shows with the more button.
     let addButton = SidebarIconButton(plus: GroupEditorStrings.newWorkspace)
-    /// A pinned group's Unpin button (#27700): shows with the + and more, left of them, as a pinned
+    /// A pinned group's Unpin button: shows with the + and more, left of them, as a pinned
     /// workspace row's does; the bar's pin is only a mark, and a click there folds the group. An
     /// unpinned group shows none (Leo 2026-10-21: "no empty pin symbol by default"); Pin Group stays in
     /// its menu and editor.
@@ -226,7 +226,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// The plain folder's glyph (`SidebarGroupBackgroundStyle.folder`): the icon pack's folder, on the rows' icon column.
     static let folderIcon = WorkspaceIcon.page(.folder)
 
-    /// The disclosure convention of Finder and Edge (cx-fo2t): open points
+    /// The disclosure convention of Finder and Edge: open points
     /// down, collapsed points right.
     private static func disclosureIcon(collapsed: Bool) -> IconName {
         collapsed ? .disclosureCollapsed : .disclosureExpanded
@@ -295,7 +295,7 @@ final class GroupHeaderRowView: SidebarRowView {
         needsLayout = true
     }
 
-    /// The Debug Settings look (`sidebar.groupHeader`, cx-7yywz), the group palette (`sidebar.groupPalette`, and the
+    /// The Debug Settings look (`sidebar.groupHeader`), the group palette (`sidebar.groupPalette`, and the
     /// Wallpaper palette's color) and line
     /// layout (its joined corner, `sidebar.groupLineLayout`); a change lays the header out and paints it again.
     private var look: (style: SidebarGroupHeaderStyle, palette: GroupPalette) {
@@ -342,7 +342,7 @@ final class GroupHeaderRowView: SidebarRowView {
             }
             rim.isHidden = true
             let background = groupBackground(.band, tokens, look, glass: false)
-            // One ink for every glyph on the bar (cx-qno.22): name, icon, pin,
+            // One ink for every glyph on the bar: name, icon, pin,
             // chevron, + and more, chosen once on the bar's color; it holds
             // text contrast on every state above and the buttons' fills.
             let ink = background.ink.nsColor.withAlphaComponent(archived ? SidebarStyle.archivedAlpha : 1)
@@ -356,7 +356,7 @@ final class GroupHeaderRowView: SidebarRowView {
             addButton.tintOverride = ink
             pinButton.tintOverride = ink
             paintMachine(ink: ink)
-            // The bar carries the group's color: no dot over it (cx-rcby).
+            // The bar carries the group's color: no dot over it.
             dot.isHidden = true
             paintBackground(background, tokens)
             paintFill(nil)
@@ -487,7 +487,7 @@ final class GroupHeaderRowView: SidebarRowView {
         paintFill(isDropTarget ? Palette.selectionFill : nil)
     }
 
-    /// The quieter headers (cx-7yywz): the name in primary ink (`tinted`: in the group's color) with
+    /// The quieter headers: the name in primary ink (`tinted`: in the group's color) with
     /// the group's color as the dot where its line starts; `wash` adds a faint tint behind the name.
     /// Hover and a drop take the row's own fill; the open editor lights its more button only.
     private func paintQuiet(_ tokens: ThemeTokens, _ look: (style: SidebarGroupHeaderStyle, palette: GroupPalette)) {
@@ -565,7 +565,7 @@ final class GroupHeaderRowView: SidebarRowView {
         name.isHidden = renaming
         name.font = SidebarStyle.groupHeaderFont(barHeight: barHeight)
         count.font = SidebarStyle.groupHeaderCountFont(name: name.font ?? SidebarStyle.headerFont)
-        // The chevron takes a trailing control's size (cx-fo2t), centered
+        // The chevron takes a trailing control's size, centered
         // on the trailing column every row's dot and spinner share (SidebarStyle+TrailingColumn).
         let chevronSide = min(b.height, SidebarStyle.trailingSlotSide)
         chevronFrame = SidebarStyle.trailingColumnFrame(rowWidth: b.width, centerY: b.height / 2, side: chevronSide)
@@ -631,7 +631,7 @@ final class GroupHeaderRowView: SidebarRowView {
             self.activity.configure(.idle)
         }
         // A pinned group's icon is a pinned workspace row's size, the optical glyph square, in either look, so the two
-        // kinds of pinned row draw their icons at one size on one center line (#42431).
+        // kinds of pinned row draw their icons at one size on one center line.
         let glyphBox = pinned ? SidebarStyle.rowGlyphOpticalSide : SidebarStyle.iconColumnBox
         let glyphSide = min(glyphBox, barHeight)
         glyph.isHidden = !hasIcon || leadsWithMachineMark
@@ -640,7 +640,7 @@ final class GroupHeaderRowView: SidebarRowView {
         // aligned"; Leo 2026-10-28, "the alignment").
         let pinSide = SidebarStyle.pinGlyphSide // Home's glyph square, as a pinned workspace row's pin (#38061)
         // A pinned group keeps its pin, and its own icon (or a machine mark) takes the next column, as a pinned workspace
-        // row's does (`SidebarPinnedRowLeading.pinThenIcon`, #42431, #63247). The Debug `ownIcon` look draws it in the pin's place.
+        // row's does (`SidebarPinnedRowLeading.pinThenIcon`). The Debug `ownIcon` look draws it in the pin's place.
         let showsPin = pinned && (!(hasIcon || leadsWithMachineMark) || !SidebarStyle.pinnedRowLeadsWithOwnIcon)
         pin.isHidden = !showsPin
         // `configure` sets the image; a density or type scale change since then moves `pinGlyphSide`.
@@ -703,7 +703,7 @@ final class GroupHeaderRowView: SidebarRowView {
         // meets the chevron or a hover control, at any width.
         clearMarksMeetingIcons(keep: [chevron, moreButton, addButton, pinButton], marks: [badge], fades: false)
         // The members' line starts under this bar: one layer per group
-        // under the rows (SidebarListView+GroupLines, cx-qno.17).
+        // under the rows (SidebarListView+GroupLines).
         needsDisplay = true
     }
 

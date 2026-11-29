@@ -89,7 +89,7 @@ extension UpdaterService {
     /// build whose installer this app does not hold (Sparkle's silent cycle still resuming) cannot
     /// be cancelled: the quit proceeds and says so.
     ///
-    /// Every decided quit stops the staged build's pre-warm first (cmux#63767): its processes outlive the app, and
+    /// Every decided quit stops the staged build's pre-warm first: its processes outlive the app, and
     /// Sparkle installs (or the cancel below removes) the staged copy they run from as the app exits.
     @discardableResult
     public func prepareForQuit() -> UpdateQuitAction {
@@ -395,7 +395,7 @@ extension UpdaterService {
         }
         // Downloads came on (the setting, the link or the policy): an update a check found while they
         // were off downloads now instead of waiting for a click (the driver's own state decides; a
-        // no-op when none waits). On the build the person picked it keeps waiting for their click (#36419),
+        // no-op when none waits). On the build the person picked it keeps waiting for their click,
         // unless the organization requires it.
         if resumed && (required || !runsPickedBuild) { acceptAvailable() }
     }

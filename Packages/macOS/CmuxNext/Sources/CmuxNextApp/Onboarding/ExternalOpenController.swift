@@ -122,7 +122,7 @@ final class ExternalOpenController {
         // shows a workspace so the tab shows, as a shown internal page does.
         // Without this the open waited until the user left Home.
         controller.leaveTopPage()
-        // A Home (the store's or a window's own) keeps its layout (#27897, #38063): its focused pane is the chat's pinned
+        // A Home (the store's or a window's own) keeps its layout: its focused pane is the chat's pinned
         // dock, which moves a tab made there into a new column beside it. A tab from another app
         // opens in a workspace of the person's instead, as from the Home page. A link in this
         // build's scheme runs `link.open`, which places what it shows itself (a Chief session on Home).
@@ -283,7 +283,7 @@ extension PaneController {
 }
 
 extension WindowController {
-    /// Whether the window shows a Home as a workspace: the store's (`kind == "home"`) or its own (cmux#27880, #38063).
+    /// Whether the window shows a Home as a workspace: the store's (`kind == "home"`) or its own.
     var showsHomeWorkspace: Bool { content?.workspace.isAnyHome == true }
 
     /// Shows this window's most recently used workspace that is not a Home (`isAnyHome`),

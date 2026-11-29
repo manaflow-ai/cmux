@@ -26,7 +26,7 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
 }
 
 /// The macOS grants behind a page's camera, microphone and screen share, checked before the
-/// engine starts capturing (#66672). Chromium and WebKit capture in cmux's own process, so with
+/// engine starts capturing. Chromium and WebKit capture in cmux's own process, so with
 /// Screen Recording off a Chromium getDisplayMedia() that the prompt bar allowed failed inside
 /// ScreenCaptureKit ("Failed getShareableContent"; Meet: "Can't share your screen: Something went
 /// wrong"), and nothing ever asked macOS or said where the switch is. Chrome checks the same

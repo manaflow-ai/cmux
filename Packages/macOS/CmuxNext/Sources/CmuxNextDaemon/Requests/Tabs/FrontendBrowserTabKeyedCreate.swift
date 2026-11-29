@@ -40,7 +40,7 @@ extension NewFrontendBrowserTabRequest {
         let giveUp = started + Self.lateReplyBudget
         let linkDeadline = min(giveUp, started + (connection.configuration.requestTimeout ?? Self.lateReplyBudget))
         // wakeup-allow: one send per pass: a missed reply asks again until the budget; a lost link waits for its reconnect
-        // to end (the connected event), at most until its deadline, and is never sent again sooner (#35878)
+        // to end (the connected event), at most until its deadline, and is never sent again sooner
         while true {
             do {
                 return try await connection.request(keyed)

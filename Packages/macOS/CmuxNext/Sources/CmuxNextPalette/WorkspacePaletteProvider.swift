@@ -13,7 +13,7 @@ public final class WorkspacePaletteProvider: PaletteProvider {
 
     // A palette reset (Cmd-Shift-P reopen) can release this inside an
     // action's task-local scope or from a search task; teardown must not
-    // need a main-actor hop (RegistryPaletteProvider, #17590).
+    // need a main-actor hop (RegistryPaletteProvider).
     nonisolated deinit {}
 
     public static var section: PaletteSection {

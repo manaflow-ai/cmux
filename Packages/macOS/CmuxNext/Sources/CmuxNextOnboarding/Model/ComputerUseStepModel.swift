@@ -150,7 +150,7 @@ public final class ComputerUseStepModel {
 
     /// The window's Allow of `pane` (the page's button): only with the person's own click behind it
     /// (``ComputerUsePermissionSource/personGestureNow``). A click a computer-use agent or a script
-    /// posts, or a page call with no input behind it, opens nothing and docks no panel (cmux#65901).
+    /// posts, or a page call with no input behind it, opens nothing and docks no panel.
     public func personAllows(_ pane: ComputerUsePermissionPane) {
         guard source?.personGestureNow == true else { return }
         allow(pane)

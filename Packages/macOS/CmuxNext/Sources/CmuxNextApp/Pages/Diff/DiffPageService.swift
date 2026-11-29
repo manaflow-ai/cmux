@@ -41,7 +41,7 @@ final class DiffPageService: InternalPageProvider {
         /// The chat's session host. A remote tab must retain this link for every page read.
         var gitLink: AgentPaneGitLink?
         var runtime: DiffPageRuntime?
-        /// The daemon of the Cloud workspace's machine the repository is on (#25581); nil for this
+        /// The daemon of the Cloud workspace's machine the repository is on; nil for this
         /// Mac and for a remote chat's tab. Its file opens in that machine's file tab.
         var machine: DaemonService?
         var page: PageWebView?
@@ -70,7 +70,7 @@ final class DiffPageService: InternalPageProvider {
     /// The diff page draws at the display's full rate (120 Hz), as the agent pane does, not
     /// WebKit's default nearest 60 fps.
     static let engineOptions = PageEngineOptions(fullFrameRate: true)
-    /// Every tab's Stage, Commit and Push (cx-ueuc8), through this Mac's agent git link.
+    /// Every tab's Stage, Commit and Push, through this Mac's agent git link.
     private lazy var diffGit: any DiffGitRunning = DiffAgentGit(link: services.agentGit.local)
     /// The folder picker of `cmux.diff.chooseFolder`.
     var chooser: any DiffFolderChoosing = OpenPanelFolderChooser()
@@ -134,7 +134,7 @@ final class DiffPageService: InternalPageProvider {
               failed: (@MainActor ((any Error)?) -> Void)? = nil) async throws(DiffOpenFailure) -> String {
         let paneLink = machine.flatMap { $0.isLocal ? nil : services.agentGit.link(for: $0) }, session = pane.selectedTab?.agentSession?.session
         if let machine, let link = paneLink, readsOnPaneMachine(link, selected: pane.selectedTab) {
-            // A Cloud workspace's folder (#25581): that machine's session host reads it.
+            // A Cloud workspace's folder: that machine's session host reads it.
             let repository: DiffRepository?
             do {
                 repository = try await DiffPageRuntime.repository(at: folder, git: DiffAgentGit(link: link))
@@ -155,7 +155,7 @@ final class DiffPageService: InternalPageProvider {
     }
 
     /// Whether an open from a pane on the machine of `link` reads there. A selected chat's diff
-    /// reads where its session runs (``gitLink(for:)``, #26113), so it takes the pane's machine only
+    /// reads where its session runs (``gitLink(for:)``), so it takes the pane's machine only
     /// when that is the same one: a chat this Mac runs, or one refused, never reads the pane's VM.
     func readsOnPaneMachine(_ link: AgentPaneGitLink, selected: TabModel?) -> Bool {
         guard let selected, selected.agentSession != nil else { return true }
@@ -377,7 +377,7 @@ final class DiffPageService: InternalPageProvider {
     /// False when nothing opened (the page then says so).
     fileprivate func openFile(_ file: URL, line: Int?, target: DiffFileTarget, from key: String) -> Bool {
         guard let pane = services.linkOpener.source(tab: key) else { return false }
-        // A Cloud workspace's repository (#25581): the file's page reads it there. The provider
+        // A Cloud workspace's repository: the file's page reads it there. The provider
         // sends only `.tab` for one.
         if let machine = tabs[key]?.machine {
             guard target == .tab else { return false }

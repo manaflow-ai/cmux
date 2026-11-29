@@ -105,10 +105,10 @@ final class LayoutTabDropTarget: TabDropTargetProviding {
     var dwellDeadline: CFTimeInterval? { touched?.tabDragDwellDeadline }
 
     func dropHitTest(screenPoint: CGPoint, payload: TabDragPayload) -> TabDropProposal? {
-        // A terminal tab's own pane: the facing edge of the pane beside it joins that pane (bonsplit, #22287).
+        // A terminal tab's own pane: the facing edge of the pane beside it joins that pane (bonsplit).
         let source = window?.content(atScreen: screenPoint)?.panes.values.first { $0.pane.tabs.contains { $0.id == payload.dragID && $0.kind == .pty } }
         return proposal(screenPoint: screenPoint, dragKey: payload.dragID, joinsFrom: source?.layoutPaneID) {
-            // A drop on the tabs' own pane body leaves them where they are (bonsplit, #22287).
+            // A drop on the tabs' own pane body leaves them where they are (bonsplit).
             payload.ownPlace(in: $0.stripModel.orderedTabs)
         }
     }

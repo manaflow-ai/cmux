@@ -3,7 +3,7 @@ import CmuxNextCloud
 import CmuxNextCloudUI
 import Foundation
 
-/// Update Machine (cx-rppd.13): a Cloud machine whose image baked an older cmux-tui lacks verbs
+/// Update Machine: a Cloud machine whose image baked an older cmux-tui lacks verbs
 /// Move to Cloud and Bring Back Local need, and their CLIs name it `machine_outdated`. That stop's
 /// toast offers "Update Machine": that button runs the move again with ``argument`` set, from
 /// the person (``requested(_:)``), and the run first updates the machine's cmux-tui in place to this

@@ -3,7 +3,7 @@ public import Foundation
 /// A host-to-page call that must not hold its caller: the page's answer when it comes within
 /// `deadline`, else nil (also when the call fails). The work is cancelled at the deadline
 /// (``PageCallDeadline``). The docked Home's switch asks the Channels page for its selection
-/// with it (cx-ebm.59.5): a page that hangs never holds the switch.
+/// with it: a page that hangs never holds the switch.
 public struct PageAnswerDeadline {
     public let deadline: Duration
     private let clock: any Clock<Duration>

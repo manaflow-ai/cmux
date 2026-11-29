@@ -73,7 +73,7 @@ enum Strings {
     static var statusResuming: String { String(localized: "sidebar.machine.resuming", defaultValue: "Resuming…", bundle: .localizedModule) }
     static var statusDeleting: String { String(localized: "sidebar.machine.deleting", defaultValue: "Deleting…", bundle: .localizedModule) }
     /// The status of a computer that cannot connect until the person acts,
-    /// nil otherwise: its workspace rows name it in one list (cx-mdo0). A
+    /// nil otherwise: its workspace rows name it in one list. A
     /// paused machine is named too (it resumes on attach, nothing to fix).
     static func attentionStatus(_ status: SidebarMachine.Status) -> String? {
         switch status {
@@ -141,7 +141,7 @@ enum Strings {
     static var closeButton: String { String(localized: "sidebar.a11y.closeWorkspace", defaultValue: "Close workspace", bundle: .localizedModule) }
     static var pinWorkspace: String { String(localized: "sidebar.a11y.pinWorkspace", defaultValue: "Pin workspace", bundle: .localizedModule) }
     static var unpinWorkspace: String { String(localized: "sidebar.a11y.unpinWorkspace", defaultValue: "Unpin workspace", bundle: .localizedModule) }
-    /// The workspace row's more button (cx-a9h6): its menu.
+    /// The workspace row's more button: its menu.
     static var workspaceMenu: String { String(localized: "sidebar.a11y.workspaceMenu", defaultValue: "Workspace options", bundle: .localizedModule) }
     static func groupCount(_ value: Int) -> String { String(localized: "sidebar.a11y.groupCount", defaultValue: "\(value) workspaces", bundle: .localizedModule) }
     static var sidebarLabel: String { String(localized: "sidebar.a11y.sidebar", defaultValue: "Workspaces", bundle: .localizedModule) }

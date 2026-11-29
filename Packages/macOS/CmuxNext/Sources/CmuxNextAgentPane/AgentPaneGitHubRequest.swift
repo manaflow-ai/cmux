@@ -10,7 +10,7 @@ public import Foundation
 /// Mac's checkout of it, cloned first when there is none (``AgentPaneGitHubCheckout``).
 public nonisolated enum AgentPaneGitHubRequest: Equatable, Sendable {
     case status
-    /// `repo` (`owner/name`): a Cloud start's Connect GitHub card for the repository its machine could not clone (#55104).
+    /// `repo` (`owner/name`): a Cloud start's Connect GitHub card for the repository its machine could not clone.
     case connect(repo: String?)
     /// `github.connect {add_account: true}`: the picker's Add organization. GitHub's install page with its account
     /// chooser, even for a team already connected (a new connection beside the first; ``CloudGitHubPicker/connect(repo:addAccount:)``).
@@ -183,7 +183,7 @@ public nonisolated enum AgentPaneGitHubRequest: Equatable, Sendable {
 public struct AgentPaneGitHub {
     /// `state` (`ready`, `not_connected`, `unavailable`), `repos_scope` (`all`, `selected`, nil) and why unavailable.
     public var status: @MainActor () async -> CloudGitHubPicker.Status
-    /// Connect GitHub; its `repo` (`owner/name`) is a Cloud start card's repository, nil for the folder menu (#55104).
+    /// Connect GitHub; its `repo` (`owner/name`) is a Cloud start card's repository, nil for the folder menu.
     public var connect: @MainActor (String?) async -> AgentPaneGitHubConnect
     public var repos: @MainActor (String?) async -> Result<CloudGitHubRepos, CloudGitHubRepos.Failure>
     /// The sizes the repos list gave, shared by every pane's copy: a Cloud start in a picked repository is sized from them.
@@ -347,7 +347,7 @@ public extension AgentPaneView {
         }
     }
 
-    /// GitHub changed under the page (the app finished an install GitHub handed back to it, #46018): the folder menu
+    /// GitHub changed under the page (the app finished an install GitHub handed back to it): the folder menu
     /// reads `github.status` and the repositories again. No repository or account data goes with it.
     func gitHubChanged() {
         deliver([AgentPageEvent(kind: "github.changed", value: .null)],

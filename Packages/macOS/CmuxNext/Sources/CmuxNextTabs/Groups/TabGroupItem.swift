@@ -7,7 +7,7 @@ public struct TabGroupItem: Identifiable, Hashable, Sendable {
     public var id: TabGroupID
     /// Empty shows the chip as a color dot.
     public var name: String
-    /// A theme token or a custom color (cx-wqn5), as the daemon stores it.
+    /// A theme token or a custom color, as the daemon stores it.
     public var tint: GroupTint
     public var isCollapsed: Bool
     /// Saved groups also appear in the saved groups bar and outlive closing.

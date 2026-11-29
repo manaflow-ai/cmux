@@ -13,7 +13,7 @@ import CmuxNextSidebar
 /// synthetic pointer is in. `row: <workspace id>` instead aims at the middle
 /// of that sidebar row as drawn now (`identifier: <accessibility id>`: that control's). Returns the owners entered, exited and
 /// still inside (their class names) and `row_hovered`, the workspace whose
-/// row the sidebar shows hovered after the move. Debug builds only (cx-tupd).
+/// row the sidebar shows hovered after the move. Debug builds only.
 @MainActor
 enum DebugPointerHover {
     static func run(_ params: [String: JSONValue], services: AppServices) -> JSONValue {

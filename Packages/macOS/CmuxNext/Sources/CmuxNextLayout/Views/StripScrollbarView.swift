@@ -13,7 +13,7 @@ import QuartzCore
 /// It takes the mouse only while shown, so clicks pass to the panes below.
 /// While shown, its thumb is an occluder of the window's overlay host, so a
 /// Chromium page under it (a child window above every view) leaves the thumb
-/// showing and its clicks to the bar (cx-6so.44).
+/// showing and its clicks to the bar.
 final class StripScrollbarView: NSView {
     struct Input: Equatable {
         var mode: StripScrollbarMode
@@ -34,7 +34,7 @@ final class StripScrollbarView: NSView {
     private let thumb = CALayer()
     private(set) var thumbRect: CGRect?
     private var input: Input?
-    /// Set only by the hover owner (`PointerHover`, cx-3wu5): the pointer
+    /// Set only by the hover owner (`PointerHover`): the pointer
     /// over the shown band now.
     private(set) var isHovered = false
     private var pointerHover: PointerHover?

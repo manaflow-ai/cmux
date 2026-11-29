@@ -172,7 +172,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // first instruction (_dyld_start+0, no CPU, no reads): main_start 1447 ms
         // against 26 ms with the clone off (relaunch-restore, fronts=chat, 5
         // rounds each, one Mac). The clone guards helpers started after an update
-        // replaced the bundle under a running app (cx-dj33); that cost is paid
+        // replaced the bundle under a running app; that cost is paid
         // on every relaunch after a Chromium session instead. The staged-update
         // pre-warm opts back in because it is the only Chromium process started
         // while a newer Sparkle bundle is staged.
@@ -196,7 +196,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // (ChromeBrowserMainExtraPartsCef::PostProfileInit); CefSettings.cache_path does not choose
         // it. Without this switch that profile is `Default`, which no cmux tab uses, yet every regular
         // profile loads the --load-extension extensions: `Default` ran its own uBlock Origin
-        // background page, an extension renderer of about 105 MB, from launch on (hq#7860).
+        // background page, an extension renderer of about 105 MB, from launch on.
         // Starting in the default cmux profile leaves one regular profile at idle. An
         // off-the-record context (an incognito window's store; the app opens one at launch)
         // derives from CEF's GetPrimaryUserProfile, which is this startup profile from fork

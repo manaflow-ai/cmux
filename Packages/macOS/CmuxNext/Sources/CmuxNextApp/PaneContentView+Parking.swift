@@ -17,7 +17,7 @@ protocol PaneParkableContent: NSView {}
 extension BrowserChromeView: PaneParkableContent, PaneCommitMotionPicture {} // a page's picture: its pane rides a move, its host holds it
 extension TerminalHostView: PaneParkableContent {}
 /// An agent page (a chat or New Tab page) too: putting a WKWebView back into a window waits
-/// synchronously for its web process (170-215 ms on Cmd-W back to a New Tab page, #20516).
+/// synchronously for its web process (170-215 ms on Cmd-W back to a New Tab page).
 extension AgentPaneView: PaneParkableContent, PaneTabRowSharing, PaneCommitMotionPicture {} // a page's picture too
 /// An internal page (Markdown, a file viewer, Settings) is a WKWebView too: taking it out of the window
 /// and back on every switch re-attached its web process the same way (tab-switch-fast). Its view

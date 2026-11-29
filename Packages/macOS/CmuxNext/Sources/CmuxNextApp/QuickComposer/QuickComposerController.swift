@@ -3,14 +3,14 @@ import CmuxNextAgentPane
 import CmuxNextFloating
 import os
 
-/// Start Agent (`palette.quickAgentChat`, cx-hkat): one agent chat in a
+/// Start Agent (`palette.quickAgentChat`): one agent chat in a
 /// floating panel over any app. Every entrypoint (its key, the opt-in
 /// system-wide key, the palette, the menu, the CLI) runs `toggle`. The chat
 /// is made on first show and kept while the panel is hidden, so its draft
 /// survives Esc and a click away. Return starts it in the background (it
 /// goes to the sidebar), ⌘Return starts it and opens it in the main window;
 /// either way the next show is a fresh chat. With the floating chat on
-/// (cx-b9qi) Return keeps the started chat running in the panel instead,
+/// Return keeps the started chat running in the panel instead,
 /// until ⌘Return or the header moves it to a tab, and a chat tab's Move to
 /// Floating Chat brings its session back into the panel. A chat the panel
 /// holds when cmux quits comes back to it on the next show.
@@ -26,7 +26,7 @@ final class QuickComposerController {
     /// false when there was nowhere to put it (daemon offline, workspace
     /// creation failed).
     private let startInBackground: @MainActor (AgentPaneQuickStart) async -> Bool
-    /// The floating chat (cx-b9qi): a started chat stays in the panel.
+    /// The floating chat: a started chat stays in the panel.
     private let floating: () -> Bool
     private var window: (any QuickComposerWindow)?
     /// The hosted chat, kept while the panel is hidden.

@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextWakeups
 import QuartzCore
 
-/// Debug timing of a switch to the screen (`debug.tab_switch`, cx-8w027.25): per switch, `apply_ms`
+/// Debug timing of a switch to the screen (`debug.tab_switch`): per switch, `apply_ms`
 /// from the intent to the shown selection, `commit_ms` to the Core Animation commit that carries it
 /// (after AppKit's layout and display, ``CommitProbe``) and `commit_end_ms` to its end (an upper
 /// bound: the encode and the window-server transaction), `late_vsyncs` / `late_end_vsyncs`: the frames

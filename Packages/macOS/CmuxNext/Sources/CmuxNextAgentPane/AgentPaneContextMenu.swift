@@ -89,7 +89,7 @@ struct AgentPaneMessageTarget: Equatable, Sendable {
 
 /// The agent pane's native context menu. The pane is app chrome, so WebKit's default menu (Reload,
 /// Back, Look Up, Share...) never shows: on an image Open Image, Copy Image, Save Image As…, Quick Look and Show in Finder; the items
-/// of the code block, command, path or link under the pointer (``AgentPaneMenuPart``, cx-2lm4);
+/// of the code block, command, path or link under the pointer (``AgentPaneMenuPart``);
 /// Cut, Copy and Paste where WebKit offers them (Copy on a selection, Cut and Paste in the
 /// composer); for the message under the pointer Copy message and Copy message as Markdown,
 /// Retry/Edit and Resend, the rail-owned Pin as chapter seam, Fork from Here and Open Link; the

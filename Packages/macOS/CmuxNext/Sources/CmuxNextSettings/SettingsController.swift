@@ -648,7 +648,7 @@ extension SettingsController {
             }
             goodSource = good
             self.overlay = overlay
-            // The keys the person changed over the file keep their own value (#44894).
+            // The keys the person changed over the file keep their own value.
             let exceptions = ThemeFileExceptionsSetting.keys(in: root)
             applied = overlay.applied(to: root, managed: managed.union(exceptions))
             // Each row the file sets says where its value comes from.

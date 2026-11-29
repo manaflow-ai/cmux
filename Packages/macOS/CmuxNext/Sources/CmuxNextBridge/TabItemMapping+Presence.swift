@@ -3,7 +3,7 @@ import CmuxNextSidebar
 import CmuxNextTabs
 
 extension TabItemMapping {
-    /// The tab chip's presence mark (cx-gg84): the agent's color key, what it drives and its spoken
+    /// The tab chip's presence mark: the agent's color key, what it drives and its spoken
     /// summary. An agent driving the screen or a browser shows always; other activity only with the
     /// agent presence toggle on (`SidebarMapping.presence`).
     func presence(_ tab: TabModel) -> TabPresence? {

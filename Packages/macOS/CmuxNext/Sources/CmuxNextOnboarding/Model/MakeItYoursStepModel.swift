@@ -2,7 +2,7 @@ public import CmuxNextSettings
 public import Foundation
 public import Observation
 
-/// How a new person wants to work in cmux (cmux#48416): GUI-first, the recommended default (agent
+/// How a new person wants to work in cmux: GUI-first, the recommended default (agent
 /// chats, browsers and terminals side by side, a new tab starts a chat and Chief is in the sidebar),
 /// or terminal-first (a new tab opens a terminal, and cmux stays out of the way).
 public enum WorkStyle: String, CaseIterable, Sendable {
@@ -139,11 +139,11 @@ public extension FirstRunChoicesSource {
     func setupShelf() -> Bool { false }
 }
 
-/// The first run's one setup screen (cmux#48416): how the person wants to work, the density, and a
+/// The first run's one setup screen: how the person wants to work, the density, and a
 /// background with its opacity and material. No theme row: windows follow macOS's light or dark mode,
 /// and cmux has no setting of its own for it. Every row is already on the recommended answer, so
 /// Continue alone is a good setup. Every pick is written at once (the window behind shows it);
-/// Continue keeps them, Skip puts back what was set when the window opened (cmux#49636).
+/// Continue keeps them, Skip puts back what was set when the window opened.
 @MainActor
 @Observable
 public final class MakeItYoursStepModel {

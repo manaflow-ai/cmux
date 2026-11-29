@@ -4,7 +4,7 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextSidebar
 
-/// New workspace groups and their name editors in one window (cx-rcby):
+/// New workspace groups and their name editors in one window:
 /// New Group never stacks a second group on workspaces that already are
 /// one, and a group made with no member lives only while its editor is
 /// open. A namespace beside SidebarBridge (the bridge type is at the
@@ -42,7 +42,7 @@ struct SidebarGroupFlow {
     /// Selected, Move to New Group, New Workspace in New Group). Workspaces
     /// that already are one whole group get no second group when a person
     /// asks without a name: that group's name editor opens (repeated New
-    /// Group, cx-rcby). Automation, and a person who names the group, get
+    /// Group). Automation, and a person who names the group, get
     /// the group they asked for; the group it empties goes.
     /// A new group takes its color from the palette the person chose (`SidebarGroup.newTint`): none under glass, the
     /// default (Leo 2026-10-31: "WHY DOES THIS HAVE A LINE AND COLOR"). A person's also opens its editor (the Chrome
@@ -92,7 +92,7 @@ struct SidebarGroupFlow {
     func move(_ ids: [SidebarWorkspaceID], into group: CmuxNextSidebar.GroupID, _ intent: SidebarIntent) {
         let id = WorkspaceGroupID(rawValue: group.rawValue), members = bridge.placements(ids)
         let life = bridge.life, ending = life.emptied(by: members, into: id)
-        // A pending edit until the store holds the move (cx-odqn): no recompute in between shows the old group.
+        // A pending edit until the store holds the move: no recompute in between shows the old group.
         let (failed, applied) = bridge.rows.edits.outcome(bridge.rows.edits.add(intent), failed: bridge.saveFailed(intent))
         let writes = life.personal.writes, claim = writes.claim(workspaces: members.map { ($0.session, $0.key.rawValue) })
         life.commit("set-personal-workspace", ending: ending, recheck: { ending.filter(life.isEmptyUnpinned) }, until: claim, failed: failed, applied: applied) { connection in
@@ -109,7 +109,7 @@ struct SidebarGroupFlow {
                 room: ProfileID, index: Int? = nil, _ intent: SidebarIntent) {
         let id = WorkspaceGroupID(rawValue: group.rawValue), members = bridge.placements(ids), v2 = bridge.statePersonal
         let life = bridge.life, ending = life.emptied(by: members, into: nil)
-        // A pending edit until the store holds the new group (cx-odqn): the
+        // A pending edit until the store holds the new group: the
         // create, place and delete echoes never show the group empty or the
         // member snapping back; the header view carries on under the daemon's id.
         let token = bridge.rows.edits.add(intent), (settleFailed, applied) = bridge.rows.edits.outcome(token, failed: bridge.saveFailed(intent))

@@ -124,7 +124,7 @@ extension SidebarListView {
         // motion unless the user asked for it, and not under the pointer (`showModelChange`, calm-sidebar-movement);
         // provisional rows swap in place, as on any reload (`SidebarView.animatesReload`).
         // A changed height leaves the shown layout behind the model until that reload: no insert splices onto it. The
-        // reload moves the rows below the changed ones (`spliceHeights`), laying out none (cmuxterm-hq#13493).
+        // reload moves the rows below the changed ones (`spliceHeights`), laying out none.
         if SidebarPerfCounters.timed({ patchRowsNow(patched) }) { spliceBase = nil; showModelChange(animates: !model.sections.contains(where: \.hasProvisionalRows)) }
     }
 

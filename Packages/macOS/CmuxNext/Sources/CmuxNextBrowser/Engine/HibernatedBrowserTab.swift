@@ -7,7 +7,7 @@ public import Observation
 /// real page. Navigating or reloading asks the host (`onWake`) to restore it first.
 ///
 /// Its pane shows the page background, as Chrome shows a discarded tab while it
-/// reloads, never the last snapshot (cmux#57419): a picture taken at another pane
+/// reloads, never the last snapshot: a picture taken at another pane
 /// size, display or pixel budget drew the page blurry and at the wrong size until
 /// it painted. The snapshot is for previews and screenshots only, read from the
 /// host's bounded image cache when asked for.

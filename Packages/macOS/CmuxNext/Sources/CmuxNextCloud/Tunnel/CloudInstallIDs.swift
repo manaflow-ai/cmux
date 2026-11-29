@@ -64,7 +64,7 @@ public final class CloudInstallIDs {
         }
     }
 
-    /// Every id launches on other backends named this Mac with (#35284): a tab, a window record or a closed
+    /// Every id launches on other backends named this Mac with: a tab, a window record or a closed
     /// item saved under one is this Mac's. The kept set once ``preload(loaded:)``'s read ended; before that a
     /// read on the calling thread (the same accepted one-time read as ``CloudDeviceID/loadNow()``).
     ///

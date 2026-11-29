@@ -4,7 +4,7 @@
 /// asks them through CmuxNextWindowRules. The chat dock is
 /// the left dock column with the agent chat role: tools opened from it are
 /// tabs in the scrolling strip. It shows its tab bar like every pane
-/// (cx-v4dmy).
+///.
 public nonisolated enum ChatColumnPlacement: Equatable, Sendable {
     /// What a pick on a New Tab page in the chat dock does when a scrolling pane is beside it.
     /// Kept in the layout domain so the app's composition root only applies the decision.

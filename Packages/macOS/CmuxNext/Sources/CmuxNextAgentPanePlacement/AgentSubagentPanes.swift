@@ -147,7 +147,7 @@ public final class AgentSubagentPanes {
 
     /// Shows subagent `agent`'s pane for chat tab `chat`: focuses the open one (with `focus`), or
     /// opens one where ``RightColumnPlacement`` says; one open at a time. An
-    /// unfocused open moves the tab with the daemon's `keep_focus` (cx-3hw0i), so the chat keeps
+    /// unfocused open moves the tab with the daemon's `keep_focus`, so the chat keeps
     /// focus throughout. `asked` (default: `focus`): the person asked for it; an open nobody asked for skips a
     /// subagent this chat already showed, and hands its turn to the next waiting request. False when nothing opened.
     public func open(_ agent: String, focus: Bool, asked: Bool? = nil, chat: String, hooks: Hooks) -> Bool {
@@ -195,7 +195,7 @@ public final class AgentSubagentPanes {
     public static func reveal(_ agent: String) -> String { "subagent:\(agent)" }
 }
 
-// One tracker per source chat, and where its remembered tabs still count as beside it (#29676).
+// One tracker per source chat, and where its remembered tabs still count as beside it.
 extension AgentSubagentPanes {
     /// The tracker of source chat `source` on acpmux session `session`: a session can have several chat
     /// tabs, and each keeps its own remembered subagent tabs, so a click in one chat never reuses a tab

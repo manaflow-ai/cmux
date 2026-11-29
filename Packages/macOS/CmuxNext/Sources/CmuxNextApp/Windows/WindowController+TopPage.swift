@@ -43,7 +43,7 @@ extension WindowController {
     /// window shows (or can leave its top page for) a workspace with a pane,
     /// and Home does not stand for that workspace. A tab opened while Home
     /// stands for the home workspace lands in that hidden workspace and
-    /// shows nothing (cx-cmge7), so such a show uses a top page instead.
+    /// shows nothing, so such a show uses a top page instead.
     var holdsVisiblePageTab: Bool {
         guard let workspace = workspaceContent, !workspace.modelPanes.isEmpty else { return false }
         return !(services.home.dock.isClassic && workspace.workspace.kind == "home" && services.sidebarLayout.document.hidesHome)

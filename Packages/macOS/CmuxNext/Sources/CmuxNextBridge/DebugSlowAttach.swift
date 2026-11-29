@@ -2,7 +2,7 @@ import CmuxNextCompat
 import Foundation
 
 #if DEBUG
-/// A slow local daemon for the restore journey (cx-wwtam), debug builds
+/// A slow local daemon for the restore journey, debug builds
 /// only. `CMUX_NEXT_DEBUG_SLOW_ATTACH=<fails>:<delay ms>` makes every
 /// terminal attach wait `delay ms` first, and the first `fails` attaches of
 /// each surface then fail, as an attach to a daemon that has not answered

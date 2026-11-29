@@ -5,7 +5,7 @@ import MessagesLabSidebar
 
 /// The vendored Home transcript and conversation list cannot see `Motion` (they are
 /// MessagesLab's code), so their Reduce Motion reads their own pin and else the system
-/// setting. This keeps their pins equal to `Motion.reduceMotionOverride` (cx-sya4n), so a
+/// setting. This keeps their pins equal to `Motion.reduceMotionOverride`, so a
 /// Reduce Motion pin stills them as it stills every cmux loop, and pins them on while calm
 /// mode (`ui.calm`) is on, which `Motion.reduceMotion` counts and the system setting does not.
 /// It also hands them the app's one themed tooltip (`themedToolTip`; Lawrence 2026-11-20: one tooltip

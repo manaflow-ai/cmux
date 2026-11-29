@@ -1,6 +1,6 @@
 public import AppKit
 
-/// A page's menu drawn past its window's edge (cx-6k6cg). A page menu that has no room above or
+/// A page's menu drawn past its window's edge. A page menu that has no room above or
 /// below its anchor inside the web view hands its rows here: they show in a child panel of the
 /// window (``ContentChildPanel``, the ``Glass/makeOverlayPanel`` surface) on the screen, below the
 /// anchor or above it (``PopupPlacement``), as a Mac menu does. The page keeps its own menu,

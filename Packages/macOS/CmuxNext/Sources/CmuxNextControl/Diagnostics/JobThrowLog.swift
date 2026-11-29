@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// The newest ``JobThrow``s of the process, and the report that names the one that left a Swift
-/// executor record dead (#44060, #44185).
+/// executor record dead.
 ///
 /// A value: its owner keeps it where the exception preprocessor can reach it (the app keeps it in
 /// its uncaught-exception recorder's state) and calls ``note(_:)`` there.

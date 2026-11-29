@@ -31,7 +31,7 @@ enum TabCloseGuard {
         let ids = Set(tabs.map(\.id))
         asking.formUnion(ids)
         let known = closeReads.knownToAsk(tabs, warnings); if !known { reading.formUnion(ids) } // known: its tab stays, a next Cmd-W closes nothing
-        // The tabs leave now, their terminals alive: only the daemon's read below ends a process (SL-3; lead, #31875).
+        // The tabs leave now, their terminals alive: only the daemon's read below ends a process (SL-3; lead).
         // A page that decides its own close (beforeunload) is never hidden: it runs its decision after the read, in place.
         let decides = services.closedTabs?.undoToasts.pageDecidesClose ?? CloseUndoToasts.livePageDecidesClose
         // An emptied pane hides only if its layout shows it leaving (never the screen's last) and holds no page (asking starts its close).
@@ -126,7 +126,7 @@ enum TabCloseGuard {
     /// The question for closing `tabs` (a tab, a selection, a tab group), or nil to close at once (only a working
     /// agent or a foreground program asks), plus each terminal it asked and its answer.
     /// `confirmed`: a terminal that gives no answer asks, and counts as running its title: only a confirmed "no program"
-    /// closes it without the question (lead, #31875).
+    /// closes it without the question (lead).
     static func promptAndAnswers(closing tabs: [TabModel], on daemon: DaemonService, services: AppServices,
                                  confirmed: Bool = false) async -> (prompt: DestructiveConfirmation.Prompt?, asked: RunningPrograms) {
         guard let (warnings, reads) = reads(tabs, services: services) else { return (nil, [:]) }

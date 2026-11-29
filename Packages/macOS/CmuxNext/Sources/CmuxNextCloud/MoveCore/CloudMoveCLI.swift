@@ -336,10 +336,10 @@ public nonisolated struct CloudMoveCLI: Sendable {
 
     /// `cmux inference gateway status --json --team <team>`'s `serves` (Rust `status_answer`): the agents `team`'s gateway serves
     /// now, empty when off or offline; nil `serves` when unread, with the CLI's `error.code` (or ``badAnswer``,
-    /// ``CloudSetup/GatewayRead/timedOut``) (hq#15762). `team` is the backend team the start's machines are made in: a team's
+    /// ``CloudSetup/GatewayRead/timedOut``). `team` is the backend team the start's machines are made in: a team's
     /// gateway serves only its own machines. `held`: the install token the app holds and the API that issued it, on stdin, so
     /// the CLI mints none (its `cmux auth token --team`, up to 25 s, overran this read's 10 s bound: hq#19758); nil for a team
-    /// whose token the app does not hold (the person's own team), whose token the CLI mints (#51322).
+    /// whose token the app does not hold (the person's own team), whose token the CLI mints.
     public func inferenceGatewayStatus(team: String, held: (token: String, apiOrigin: URL)? = nil) async -> CloudSetup.GatewayRead {
         struct Call: Encodable { var verb = "inference-gateway-status"; var team: String; var held: Bool }
         let stdin = held.flatMap { try? JSONSerialization.data(withJSONObject: ["access_token": $0.token, "api_origin": $0.apiOrigin.absoluteString]) }

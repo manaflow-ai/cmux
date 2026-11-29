@@ -138,7 +138,7 @@ enum TabGroupHandlers {
             run("update-tab-group", pane: pane, ctx) { c, t in _ = try await c.updateTabGroup(group, name: name, transaction: t) }
         }
         bind("tabGroup.setColor") { invocation in
-            // The catalog offers palette tokens; read as a tint so a custom `#RRGGBB` (cx-wqn5) also lands.
+            // The catalog offers palette tokens; read as a tint so a custom `#RRGGBB` also lands.
             guard let tint = GroupTint(wire: invocation["color"]?.stringValue ?? "") else {
                 return ctx.refuse(RefusalStrings.colorArgumentRequired)
             }
@@ -194,7 +194,7 @@ enum TabGroupHandlers {
             if let controller = ctx.services.paneController(for: pane), let next = controller.stripModel.selectionAfterClosing(group: CmuxNextTabs.TabGroupID(group.rawValue)) { controller.state?.selection.closeRule.closeSelects(next.rawValue, in: controller.paneKey); controller.select(next) }
             let close = { run("close-tab-group", pane: pane, ctx) { c, t in _ = try await c.closeTabGroup(group, transaction: t) } }
             guard CloseUndoToasts.isUserClose, let undo = ctx.services.closedTabs?.undoToasts else { return close() }
-            // One undo toast for the group (REOPEN-CLOSED), decided before the close ends its terminals (cx-lb4al).
+            // One undo toast for the group (REOPEN-CLOSED), decided before the close ends its terminals.
             let tabs = pane.tabs.filter { $0.tabGroup == group }, window = ctx.services.windows.active?.window
             undo.expectGroup(tabs: tabs, in: pane, window: window, costly: undo.isCostly(tabs)); close()
         }

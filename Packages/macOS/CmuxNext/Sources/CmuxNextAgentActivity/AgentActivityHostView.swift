@@ -83,7 +83,7 @@ public final class AgentActivityHostView: NSView {
     fileprivate func applyTheme(reload: Bool = false) {
         themeFollower.rebind()
         if reload { appliedTheme = nil }
-        // In this view's scope: see-through or opaque follows its workspace's picture (#28867).
+        // In this view's scope: see-through or opaque follows its workspace's picture.
         let theme = performWithTheme { Self.theme(themeScope) }
         if theme.payloadJSON != appliedTheme {
             appliedTheme = theme.payloadJSON

@@ -3,7 +3,7 @@ import Foundation
 /// Replaces CSS custom properties in an SVG document with concrete values.
 ///
 /// Ondine's SVG declares its colours as custom properties on the root
-/// element's `style` (`--_fg:var(--ondine-fg,#000)`) and its shapes read them
+/// element's `style` (`--_fg:var(--ondine-fg)`) and its shapes read them
 /// (`fill="var(--_fg)"`), which a browser resolves but CoreSVG does not: it
 /// logs an error and drops the paint. This resolver substitutes every
 /// `var(--name, fallback)` with the host's override for `--name`, else the

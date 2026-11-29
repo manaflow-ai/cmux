@@ -1,7 +1,7 @@
 import CmuxNextCompat
 public import Foundation
 
-/// The installs guest links' owner tokens come from (cmux#31372). A share room takes only its own
+/// The installs guest links' owner tokens come from. A share room takes only its own
 /// environment's install tokens, and the daemon names that environment's API
 /// (`agent-session-share-room`, cmux-tui `platform::share_owner_api`), so there is one install per
 /// API. The owner's own install and the build's default share install are given; another is made at

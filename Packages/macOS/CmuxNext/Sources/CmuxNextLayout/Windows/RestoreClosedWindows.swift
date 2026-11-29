@@ -1,4 +1,4 @@
-/// The windows the person closed while the launch's restore ran (cx-ghagp), which the restore must
+/// The windows the person closed while the launch's restore ran, which the restore must
 /// not open again. The restore puts back the saved registry, where they are open; `keepClosed`
 /// closes them in the same registry step, so no sync ever opens (and presents) one in between.
 ///

@@ -1,7 +1,7 @@
 public import CmuxNextSettings
 import Foundation
 
-/// The per-tab agent lease on every `browser.page.*` write verb (#24413).
+/// The per-tab agent lease on every `browser.page.*` write verb.
 ///
 /// Any agent may drive any app browser tab, in any profile, extensions or
 /// not: safety is coordination, not exclusion. A write verb whose request

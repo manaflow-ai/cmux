@@ -1,6 +1,6 @@
 import Foundation
 
-/// The texts of Chief hand requests in these banners (docs/chief-hands.md, cx-om025): a hand's
+/// The texts of Chief hand requests in these banners (docs/chief-hands.md): a hand's
 /// waiting request posts in the same category (Allow once, Deny), and a level raise names the hand
 /// and the level in the Touch ID / password prompt. Levels and profiles are the server's raw values
 /// (`full`, `auto`, `ask`, `read-only`; `sandbox`, `mac`).

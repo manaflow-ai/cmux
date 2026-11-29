@@ -126,7 +126,7 @@ public final class BrowserHostProvider {
         self.dial = dial
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // Sendable cleanup only, so it runs on whatever thread releases the provider.
     nonisolated deinit {
         cycle?.cancel()

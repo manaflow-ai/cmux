@@ -19,7 +19,7 @@ enum StripNewTab {
     /// tab, `groupTabs` the group's tabs in strip order. The group's
     /// selected tab decides the kind (`newTab.default` on that tab), else
     /// its last tab (cmux keeps no per-tab focus history); a group without
-    /// tabs gets `newTab.default` on the pane, like the strip's + (cx-hvc57).
+    /// tabs gets `newTab.default` on the pane, like the strip's +.
     static func requestInGroup(selected: String?, groupTabs: [String], pane: String, machineID: String? = nil,
                                opensWorkspace: Bool = false,
                                perform: (ActionID, ActionInvocation) -> Void) {

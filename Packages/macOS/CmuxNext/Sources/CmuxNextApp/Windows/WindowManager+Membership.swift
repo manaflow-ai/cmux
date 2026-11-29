@@ -49,7 +49,7 @@ extension WindowManager {
             makeController(for: window)
         }
         repairSelections(previous: previous, preferred: preferred, gesture: gesture)
-        // A window Home that moved into a window with a Home closes (cmux#27880).
+        // A window Home that moved into a window with a Home closes.
         services.windowHomes.closeSurplus(previous: previous)
         let closing = controllers.filter { $0.state.id != launchWindowID && value.window($0.state.id)?.isOpen != true }
         let closedKey = closing.contains { $0.window?.isKeyWindow == true }
@@ -142,7 +142,7 @@ extension WindowManager {
             bringToFront(target)
             return
         }
-        // A sidebar pick never files a held normal Cloud workspace into another open window (cmux#37371).
+        // A sidebar pick never files a held normal Cloud workspace into another open window.
         if origin == .thisWindow, isHeldCloudWorkspace(workspaceID), value.isIncognito(state.id), !EphemeralWorkspaces.isEphemeral(workspaceID, self), value.mostRecentOpen(incognito: false) != nil { return services.registry.refuse(RefusalStrings.incognitoMismatch) }
         let openBefore = Set(value.openWindows.map(\.id))
         claim(workspaceID: workspaceID, in: state)
@@ -225,7 +225,7 @@ extension WindowManager {
         }
         // A workspace of another room: the window enters that room first, so the selection repair
         // after the move finds it shown there and picks it (Home took a second click otherwise).
-        // Spaces off (#48355): this window keeps its view. A workspace of another space shows in its open window, else
+        // Spaces off: this window keeps its view. A workspace of another space shows in its open window, else
         // opens in a window of its own on its space.
         if shows, !spacesOn, let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) {
             if let owner = openOwner(of: workspaceID), let target = controller(for: owner) { return select(workspaceID, in: target.state, via: "claim") }
@@ -290,7 +290,7 @@ extension WindowManager {
     /// Moves workspaces into an existing window and selects the first there;
     /// a window left without workspaces closes. They keep their space, as
     /// Merge All Windows keeps it: a window on another space switches to the
-    /// first one's space to show them, as a claim does (cmux#37366).
+    /// first one's space to show them, as a claim does.
     /// Returns false when nothing moved (a move between an incognito
     /// window and a normal one is refused with a message).
     @discardableResult
@@ -305,7 +305,7 @@ extension WindowManager {
         // (New Window opens a new one) used to list them unseen while the window they left closed: in no sidebar.
         // The first that another space shows decides (one still unreported, or already shown here, switches nothing).
         // A window on its own incognito space never leaves it (`switchProfile`).
-        // Spaces off (#48355): the window keeps its view, and workspaces of another space join it (a pin, as Move to Space).
+        // Spaces off: the window keeps its view, and workspaces of another space join it (a pin, as Move to Space).
         if !spacesOn, incognitoSpaces[windowID] == nil, let state = states[windowID] {
             pin(ids, to: state.profileID, selectIn: select ? windowID : nil)
         } else if select, !keepingSpace, incognitoSpaces[windowID] == nil, let state = states[windowID],
@@ -504,7 +504,7 @@ extension WindowManager {
         // unopened machine's ephemeral workspace opens no incognito window either.
         claims.background.formIntersection(claims.pending.keys)
         let unopened = Self.unopenedCloudWorkspaces(cloud, opensMachine: opensMachine) { registered.owner(of: $0) != nil || (placements[$0] != nil && !claims.background.contains($0)) }
-        // A background create's claim never places a held workspace (#28609): opening its machine does.
+        // A background create's claim never places a held workspace: opening its machine does.
         for id in unopened where claims.background.remove(id) != nil { (claims.pending[id], placements[id]) = (nil, nil); claims.quiet.remove(id) }
         placements.merge(EphemeralWorkspaces.placements(self, live: live.filter { !unopened.contains($0) }, placements: placements)) { claimed, _ in claimed }
         // While an ephemeral workspace is being created here, a new
@@ -558,7 +558,7 @@ extension WindowManager {
     /// person opened that machine here: one of its workspaces is in a window (open or closed) or
     /// claimed for one (Open Machine, New Cloud Workspace, a run with focus). Until then reconcile
     /// holds them, in no sidebar. Returns the workspaces of each Cloud machine in `machines` (its
-    /// live workspace ids) that has none `opened` and `opensMachine` (not only agent chats: a Cloud chat's own joins alone; cmux#45947).
+    /// live workspace ids) that has none `opened` and `opensMachine` (not only agent chats: a Cloud chat's own joins alone).
     static func unopenedCloudWorkspaces(_ machines: [[String]], opensMachine: (String) -> Bool = { _ in true }, opened: (String) -> Bool) -> Set<String> {
         Set(machines.filter { !$0.contains { opened($0) && opensMachine($0) } }.joined().filter { !opened($0) })
     }

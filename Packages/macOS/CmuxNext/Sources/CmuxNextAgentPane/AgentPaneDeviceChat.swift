@@ -21,7 +21,7 @@ public nonisolated struct AgentPaneDeviceChat: Hashable, Sendable {
     public static let maximumPushed = 24
 
     /// Writes `next` over `cards` when they differ; false when they are the same, so the caller hands nothing to its
-    /// pages: a chat index change past the cards then costs one compare, never one per open page (hq#8697).
+    /// pages: a chat index change past the cards then costs one compare, never one per open page.
     public static func replace(_ cards: inout [AgentPaneDeviceChat], with next: [AgentPaneDeviceChat]) -> Bool {
         guard cards != next else { return false }
         cards = next
@@ -44,7 +44,7 @@ extension AgentPageEvent {
 }
 
 extension AgentPaneDeviceChat {
-    /// The chats `view`'s page shows: this Mac's chats, none on a page of another machine (cx-k21v).
+    /// The chats `view`'s page shows: this Mac's chats, none on a page of another machine.
     @MainActor static func shown(_ chats: [AgentPaneDeviceChat], in view: AgentPaneView) -> [AgentPaneDeviceChat] {
         view.model.remoteChat ? [] : chats
     }

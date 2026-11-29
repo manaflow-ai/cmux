@@ -158,7 +158,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         if o.hidesWorkspaces { return .empty }
         // A row per key: a workspace id two machines list draws once (`listingEachWorkspaceOnce`).
         let once = Self.listingEachWorkspaceOnce(sections)
-        // Archived rows leave the lists: Settings > Sidebar > Archived Workspaces lists them (cmux#51635).
+        // Archived rows leave the lists: Settings > Sidebar > Archived Workspaces lists them.
         let live = Self.hidesArchived(o) ? Self.withoutArchived(once, keeping: o.activeWorkspaceID) : once
         // Projects and Recents takes the loose rows out of the computers' lists; they draw under "Recents" after them.
         let recents = Self.drawsRecents(o) ? Self.splittingRecents(live, options: o) : nil

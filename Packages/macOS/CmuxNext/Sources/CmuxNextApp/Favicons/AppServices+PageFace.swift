@@ -19,7 +19,7 @@ extension AppServices {
     }
 
     /// What the sidebar row of `workspace` shows of its front tab, or a
-    /// browser tab in its tab list: the page's favicon (cx-e32b), and while
+    /// browser tab in its tab list: the page's favicon, and while
     /// the workspace keeps the daemon's default name, the name the front tab
     /// gives it (hq#1957, `WorkspaceAutoName`; renaming it shows the user's name).
     /// A page beside `work` (an agent's PR in a split) keeps the name `work` gives.

@@ -40,7 +40,7 @@ import Foundation
     }
 
     /// The person closed the stand-in tab of `transaction` while its creation goes on (Leo 2026-11-03: "i should be
-    /// able to just close immedeiately"; #33829): the stand-in leaves the visible state now, and the daemon's fresh tab
+    /// able to just close immedeiately"): the stand-in leaves the visible state now, and the daemon's fresh tab
     /// is hidden when it arrives and closed as soon as it is known (``requestCloses(in:)``), never shown.
     static func closeStandIn(_ transaction: ClientTransactionID, in store: DaemonStore) {
         guard store.intentLog.markStandInClosed(transaction) else { return }

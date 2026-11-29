@@ -33,10 +33,10 @@ import os
 ///   coalesced it, T-KEYS 4), one grid in flight per terminal (a drag reflows live).
 /// - A dropped stream or failed attach leaves the view disconnected (last
 ///   screen and a status label). A visible view re-attaches by itself after
-///   a capped backoff (500 ms doubling to 30 s, cx-wwtam) until an attach works, offering Retry
+///   a capped backoff (500 ms doubling to 30 s) until an attach works, offering Retry
 ///   after about 90 s; a hidden one waits for an event: shown again, a key press, a click, focus or
 ///   Retry, or the App's ``reconnect()``. A restored view says "Restoring…" until its first replay
-///   and, for its first 90 s or so, retries every 2 s at most until then (#23029).
+///   and, for its first 90 s or so, retries every 2 s at most until then.
 ///   ``processExited()`` ends it until the daemon reports the terminal
 ///   running again (``processRevived()``, R41).
 nonisolated final class DaemonTerminalIO: TerminalIO {

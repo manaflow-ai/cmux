@@ -123,7 +123,7 @@ private nonisolated final class Invocation: Sendable {
         process.terminationHandler = { [self] finished in
             exited(finished.terminationStatus)
             // A git or cmux grandchild that kept stdout or stderr holds their end of file off: after the drain
-            // grace both read ends close and count as ended (cmuxterm-hq#8747), as one that reached end of file.
+            // grace both read ends close and count as ended, as one that reached end of file.
             ChildOutputEnds.closeAfterExit(reading: [replyReader, stderrReader]) { [self] in
                 receiveReply(Data(), handle: replyReader)
                 receiveStderr(Data(), handle: stderrReader)

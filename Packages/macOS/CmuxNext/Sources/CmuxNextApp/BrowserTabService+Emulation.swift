@@ -3,7 +3,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import Foundation
 
-/// Device emulation (browser-devices-v1, cx-ocbf3): the page follows the daemon's `extra.emulation`.
+/// Device emulation (browser-devices-v1): the page follows the daemon's `extra.emulation`.
 extension BrowserTabService {
     /// Applies the tab record's emulation to `page` now and on each change until `untrack`.
     func trackEmulation(_ page: any BrowserTab, id: String) {

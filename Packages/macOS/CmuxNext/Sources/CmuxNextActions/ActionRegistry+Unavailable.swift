@@ -71,7 +71,7 @@ extension ActionRegistry {
     /// control socket answers `not_found` instead of `unavailable`. Quiet: a
     /// keyboard or menu run whose target is gone (closed while the menu was
     /// open, or by a close pressed just before) is a no-op, not a notice
-    /// naming a raw id (cx-7cit9).
+    /// naming a raw id.
     public func refuseNotFound(_ reason: String) {
         if isCapturingRefusal, capturedRefusal == nil { capturedRefusalIsNotFound = true }
         refuse(reason, quiet: true)

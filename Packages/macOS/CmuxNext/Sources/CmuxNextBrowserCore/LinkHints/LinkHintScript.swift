@@ -50,7 +50,7 @@ public nonisolated extension LinkHintSession {
     """
 
     /// The page's own answer to whether a text field has the keyboard, read from the focused element only:
-    /// `{"editing": Bool}`. The browser's editable-focus flag can be stale after an address-bar load (#32573): then a
+    /// `{"editing": Bool}`. The browser's editable-focus flag can be stale after an address-bar load: then a
     /// letter typed into a field started link hints. A link-hint session asks this first and collects its targets only
     /// when no field has the keyboard (lead on STATUS 7898: a heavy page's target walk never delays a field's keys).
     /// A focused same-origin frame is looked into; a focused cross-origin frame (an embedded video, a payment form)

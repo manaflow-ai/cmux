@@ -36,7 +36,7 @@ public protocol AgentShareHost: AnyObject {
     /// Shows a person's run `message` as a notice in the active window.
     func shareNotice(_ message: String)
     /// Asks the owner in the app whether a run they did not start (an agent's, a script's, the CLI's)
-    /// may make a guest link to `ask.chat` (#30263); answers whether they allowed it. A host that
+    /// may make a guest link to `ask.chat`; answers whether they allowed it. A host that
     /// cannot ask answers no.
     func shareAskOwner(_ ask: AgentShareConsentAsk) async -> Bool
     /// Shows the Invite People sheet of one chat over the active window (the owner's own run of

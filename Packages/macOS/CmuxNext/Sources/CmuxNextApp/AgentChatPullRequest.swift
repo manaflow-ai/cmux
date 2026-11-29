@@ -3,7 +3,7 @@ import CmuxNextWakeups
 import Foundation
 import Observation
 
-/// The chat header's pull request chip, per chat (cx-tcwj): the header state reads ``badge(cwd:)``
+/// The chat header's pull request chip, per chat: the header state reads ``badge(cwd:)``
 /// while its watch observes it, so the answer is pushed to the page when it lands. A folder is
 /// asked again when the header is read after its answer is older than `freshness`, and on its own
 /// after `freshness` while its checks run, so the dot turns when they finish; nothing else polls.
@@ -40,7 +40,7 @@ final class AgentChatPullRequest {
     }
 
     /// Asks again for the folder last asked about, fresh or not: a turn ended, and the agent may
-    /// have created the pull request or pushed to it (cx-mb1e0).
+    /// have created the pull request or pushed to it.
     func askAgain() {
         if asking != nil { askAfter = true } else if let cwd = answer?.cwd { ask(cwd) }
     }

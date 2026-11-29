@@ -1,7 +1,7 @@
 public import CoreGraphics
 
 /// Tabs follow the sidebar's workspace rows (Lawrence 2026-11-11: workspace rows and tab bar rows the same height
-/// and roundness at every density; Lucas: the sidebar rows are the reference, Austin's Codex rows at Default, #39984).
+/// and roundness at every density; Lucas: the sidebar rows are the reference, Austin's Codex rows at Default).
 /// Their one corner is Chrome's tab corner on that height (``chromeRowCornerRadius(height:)``).
 /// The rows keep their own tokens; the tab pill and its strip read them here, so a row and a tab are one size by
 /// default. `appearance.metrics.sidebarRowHeight` moves the rows alone (it is not read here), and an explicit tab

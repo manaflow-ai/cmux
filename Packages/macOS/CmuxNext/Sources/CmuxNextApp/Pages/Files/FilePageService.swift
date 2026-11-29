@@ -41,7 +41,7 @@ final class FilePageService: InternalPageProvider {
         var stopFlush: (() -> Void)?
         /// The Markdown omnibar above the page (markdown tabs only).
         var bar: MarkdownOmnibarBar?
-        /// Where the file lives: the machine of the pane the tab opened in (#25581).
+        /// Where the file lives: the machine of the pane the tab opened in.
         var files: any FilePageFiles = LocalFilePageFiles()
         /// That machine's id (`local` for this Mac): a tab shows one machine's file of a path.
         var machine = "local"
@@ -196,7 +196,7 @@ final class FilePageService: InternalPageProvider {
         return true
     }
 
-    /// The files of `machine` (#25581): this Mac's disk (nil or the local daemon), or the machine's daemon over its own
+    /// The files of `machine`: this Mac's disk (nil or the local daemon), or the machine's daemon over its own
     /// read link (`noFollow`: through no symlink there, a Cloud chat's path chip, which a tab that follows links never shows).
     func machineFiles(on machine: DaemonService?, noFollow: Bool = false) -> any FilePageFiles {
         guard let daemon = machine, !daemon.isLocal else { return LocalFilePageFiles() }

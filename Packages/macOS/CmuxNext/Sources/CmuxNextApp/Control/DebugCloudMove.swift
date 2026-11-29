@@ -12,7 +12,7 @@ enum DebugCloudMoveMethods {
 }
 
 /// `debug.cloud.move_state` and `debug.cloud.move_seed`, for the restore journey
-/// (scripts/cmux-next/restore-journey.py, cx-h9os2): what Move to Cloud keeps in the app's
+/// (scripts/cmux-next/restore-journey.py): what Move to Cloud keeps in the app's
 /// defaults (``CloudMoveSetup/ledger``), so a quit, an update relaunch or a crash can be
 /// checked to keep it.
 ///

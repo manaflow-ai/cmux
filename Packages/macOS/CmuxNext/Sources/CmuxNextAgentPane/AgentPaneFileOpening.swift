@@ -13,7 +13,7 @@ public nonisolated enum AgentPaneFileRefusal: Error, Equatable, Sendable {
     case noEditor
 }
 
-/// What `file.open` opens (#16723): the checked file, and the editor app when
+/// What `file.open` opens: the checked file, and the editor app when
 /// it opens there. The agent pane's changed files, the palette and
 /// `cmux file open` all run this one check before anything opens.
 public nonisolated struct AgentPaneFileOpening: Equatable, Sendable {

@@ -32,7 +32,7 @@ enum NotificationSettingsHandlers {
             context.writeSetting("mute workspace", ["notifications", "mutedWorkspaces"], list, reloadOnFailure: true)
             return .done
         })
-        // Dismiss Highlight (cx-epgo): hides the workspace's attention rings
+        // Dismiss Highlight: hides the workspace's attention rings
         // until a newer notification; presentation only, nothing is written.
         registry.bind("notifications.dismissHighlight", run: { invocation in
             guard let workspace = context.scope(invocation).workspace else {

@@ -79,7 +79,7 @@ struct AgentTabContent {
         let images = pane.services.agentTabs.launchImages
         // From the tab's record, so a tab its launch defers (no view yet) is judged as what it is.
         let newTab = view.map { $0.model.newTab != nil } ?? pane.services.agentTabs.isNewTabPage(key)
-        // A New Tab page with no saved image of its own draws the last New Tab frame (cx-ec99), one
+        // A New Tab page with no saved image of its own draws the last New Tab frame, one
         // in Chromium too: that page lies outside the window until it painted (``AgentPaneView/holdChromiumPageUntilPainted()``).
         let newTabFrame = { view?.model.newTab == nil ? nil : AgentPaneNewTabFrame.shared.image(size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance) }
         let saved = { images.takeCovering(images.slot(key, machine: pane.daemon.machineID), newTab: newTab, size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, in: paneView) }
@@ -109,7 +109,7 @@ struct AgentTabContent {
     }
 
     /// A parked spare taken into this pane draws nothing until WebKit renders it in its new place
-    /// (2-5 frames of an empty pane after Cmd-N, cx-21zkz): the New Tab frame shows under it, and
+    /// (2-5 frames of an empty pane after Cmd-N): the New Tab frame shows under it, and
     /// the page stays clear, until its next frame there. Its own parked frame first, at the size it shows at.
     private func coverMove(of view: AgentPaneView) {
         let paneView = pane.view

@@ -232,11 +232,11 @@ public actor AgentSessionAttachClient {
         var btw = false
         /// `agent-session-page-bytes-v1`.
         var pageBytes = false
-        /// `agent-session-host-call-v1` (cmux#66086).
+        /// `agent-session-host-call-v1`.
         var hostCall = false
     }
 
-    /// A start that needs the app's person key in that machine's acpmux (cx-0w0jj): `instance`
+    /// A start that needs the app's person key in that machine's acpmux: `instance`
     /// is the acpmux run the app holds a key for, nil when it holds none.
     public struct PersonKey: Sendable, Equatable {
         public var instance: String?
@@ -384,7 +384,7 @@ public actor AgentSessionAttachClient {
     /// (`cloud start-session`'s `stages_ms`); nil when its daemon sent none.
     public private(set) var startPhases: [String: Int]?
 
-    /// `agent-session-prewarm` (cmux-tui `agent_session_prewarm.rs`, cmux#45953): served only on the owner's own Cloud
+    /// `agent-session-prewarm` (cmux-tui `agent_session_prewarm.rs`): served only on the owner's own Cloud
     /// VM, so it is no ``DaemonCapability`` case, as ``startCredentialsCapability``.
     public static let prewarmCapability = "agent-session-prewarm-v1"
 
@@ -704,7 +704,7 @@ public actor AgentSessionAttachClient {
     }
 
     /// `agent-session-permission`, with a question's `answers` and `annotations` (JSON objects)
-    /// and the person's decision proof of a relayed allow when there is one (cx-0q7o): the daemon
+    /// and the person's decision proof of a relayed allow when there is one: the daemon
     /// passes them to acpmux unchanged, and acpmux decides (an answer's proof covers both).
     public func permission(id: String, option: String, answers: Data? = nil, annotations: Data? = nil,
                            decisionNonce: String? = nil, personDecision: String? = nil) async throws {
@@ -810,7 +810,7 @@ public actor AgentSessionAttachClient {
         return data
     }
 
-    /// `agent-session-host-reply` (`agent-session-host-call-v1`, cmux#66086): this app's answer to call `callID`,
+    /// `agent-session-host-reply` (`agent-session-host-call-v1`): this app's answer to call `callID`,
     /// its JSON `result`, or a refusal's code and message the agent reads.
     public func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws {
         _ = try await liveTransport()
@@ -1215,7 +1215,7 @@ public actor AgentSessionAttachClient {
                 // A teammate's team machine names the member by its signed id and shows this name.
                 SetClientInfoRequest(name: mode.clientInfoName, kind: mode.clientInfoKind,
                                      capabilities: (served.presence ? [DaemonCapability.agentSessionPresence.rawValue] : [])
-                                        // The daemon then sends an agent's calls on this chat to this app (cmux#66086).
+                                        // The daemon then sends an agent's calls on this chat to this app.
                                         + (served.hostCall ? [DaemonCapability.agentSessionHostCall.rawValue] : []),
                                      personName: identity.supports(DaemonCapability.agentSessionMember.rawValue) ? personName : nil),
                 on: transport, timeout: requestTimeout)

@@ -115,7 +115,7 @@ extension SandboxRunFollower.Source {
     /// Where the followed hand-offs are kept between launches.
     public static let handoffsKey = "cmux.next.handoffs.following"
 
-    /// Hand-offs: a hand-off lasts the whole session and counts turns (hq#4706). Each wait passes
+    /// Hand-offs: a hand-off lasts the whole session and counts turns. Each wait passes
     /// the last version seen; Rust tells each turn's done, failed and needs-you once, never a cancel,
     /// and ends the follow when the hand-off is closed, or when it has not changed for three days
     /// while no turn runs.

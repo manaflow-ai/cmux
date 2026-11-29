@@ -17,7 +17,7 @@ extension LineTransport {
         var errorDetails: JSONValue?
         var retryable: Bool?
         /// The lines the daemon had written on this connection when the command read its state
-        /// (`data.lines_written_before_read`, `list-workspaces`): the reply's barrier (#32408).
+        /// (`data.lines_written_before_read`, `list-workspaces`): the reply's barrier.
         var linesWrittenBeforeRead: UInt64?
 
         enum CodingKeys: String, CodingKey {
@@ -59,7 +59,7 @@ extension LineTransport {
                 if let reason = try? c.decodeIfPresent(String.self, forKey: .reason) {
                     errorDetails = .object(["reason": .string(reason)])
                 } else if let data = try? c.decodeIfPresent(JSONValue.self, forKey: .data), case .object = data {
-                    // A typed refusal's facts (`agent_session.needs_keyed_start`, cx-0w0jj).
+                    // A typed refusal's facts (`agent_session.needs_keyed_start`).
                     errorDetails = data
                 } else if let details = try? c.decodeIfPresent(JSONValue.self, forKey: .errorDetails) {
                     // An `fs.*` refusal's facts (`fs.revision_mismatch` names the `current` revision).

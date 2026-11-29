@@ -16,7 +16,7 @@ import os
 ///   checks them as for WebKit. It asks once per context (``sender(of:)``), not once per message:
 ///   a context is one document of one frame for its whole life, so neither answer can change
 ///   enough to change the verdict (a same-document navigation keeps the origin, which is all the
-///   trust rule reads). A failed ask is asked again and its reason logged (cmux#48605).
+///   trust rule reads). A failed ask is asked again and its reason logged.
 /// - Replies go back into the sender's context only (`__cmuxPageHostResolve(seq, reply)`).
 /// - ``evaluate(_:)`` runs scripts in order; the ones queued together go in one `Runtime.evaluate`.
 /// - A steady push (``receive(_:)``, ``evaluate(_:argument:text:)``) is one fixed function with its data as an

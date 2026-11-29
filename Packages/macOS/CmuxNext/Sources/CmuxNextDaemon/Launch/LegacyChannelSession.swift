@@ -2,7 +2,7 @@ import CmuxNextCompat
 import Foundation
 
 /// One-time adopt of the old shared daemon session by an untagged NIGHTLY,
-/// RC or staging build (cx-r650e).
+/// RC or staging build.
 ///
 /// Before cx-6so.41 (79dbcd0baf025) these builds ran the session `cmux-app`
 /// with cmux-tui's default state root (`<Application Support>/cmux-tui/sessions`).

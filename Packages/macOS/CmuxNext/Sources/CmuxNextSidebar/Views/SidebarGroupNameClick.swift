@@ -5,7 +5,7 @@ import CmuxNextWakeups
 /// a second click in that time renames the group in place (`SidebarInlineRename`), and a fold in
 /// between would move every row under the header (user 2026-10-31: "double click to rename
 /// workspaces must not have layout shift. should also work for renaming groups too"). A click
-/// anywhere else on the bar still folds at once, every click (cx-q5jw).
+/// anywhere else on the bar still folds at once, every click.
 @MainActor final class SidebarGroupNameClick {
     /// How long a click on the name waits for a second click.
     private let delay: Duration

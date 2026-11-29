@@ -61,7 +61,7 @@ public final class ChiefConversationOwner {
     ///
     /// Off the main actor, and only when `server ensure` spawns an owner (``start(bundle:environment:)``):
     /// `brainsValue` resolves acpmux, whose team-signature check reads the whole executable (2.86 s
-    /// on the main thread at launch, cmuxterm-hq#6338). A refused acpmux still gives no `acpmux_bin`.
+    /// on the main thread at launch). A refused acpmux still gives no `acpmux_bin`.
     @concurrent nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String],
                                                          resources: URL?) async -> [String: String] {
         ownerEnvironment(home: home, process: process, brains: await timedBrainsValue(home: home, process: process, resources: resources))
@@ -136,9 +136,9 @@ public final class ChiefConversationOwner {
         // task-owner: lives as long as the app; one connection, reconnecting by itself
         runTask = Task { [weak self] in
             weak let weakSelf = self
-            // NIGHTLY's backup before this app starts the owner (cx-is1kf.7); a running owner's
+            // NIGHTLY's backup before this app starts the owner; a running owner's
             // databases are copied with SQLite's online backup.
-            // cmux NEXT's one-time adoption of its old homes ends before its owner starts (cx-is1kf.9).
+            // cmux NEXT's one-time adoption of its old homes ends before its owner starts.
             await prefetch.begin()
             await AcpmuxEnvironment.adoptBuildHomes()
             DaemonLaunchTimings.shared.mark("chief_owner.build_homes_adopted")

@@ -1,10 +1,10 @@
 public import Foundation
 import Observation
 
-/// Whether a pane shows its horizontal tab bar (cx-soza). Every pane, agent
+/// Whether a pane shows its horizontal tab bar. Every pane, agent
 /// chats and the chat dock included, shows it: the only way to hide one is
 /// Hide Tab Bar in the command palette or the pane's menu (Lawrence
-/// 2026-10-15, cx-v4dmy, cx-5425v). The retired `tabs.tabBar.<kind>`
+/// 2026-10-15). The retired `tabs.tabBar.<kind>`
 /// settings are no longer read.
 @MainActor @Observable
 public final class PaneTabBarChoices {

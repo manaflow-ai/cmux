@@ -4,7 +4,7 @@ import Foundation
 import Observation
 import os
 
-/// Each workspace's own background (cx-t2x.5), keyed `<session>/<workspace key>`, in a small
+/// Each workspace's own background, keyed `<session>/<workspace key>`, in a small
 /// app-local file (`<Application Support>/<bundle id>/workspace-backgrounds.json`). Values are
 /// `appearance.background`'s: a painting, `daily`, `none`, `desktop`, `system:` or `file:` paths.
 /// A workspace without an entry follows `appearance.background`. A second store

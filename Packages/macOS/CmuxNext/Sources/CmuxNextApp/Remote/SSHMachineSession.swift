@@ -46,7 +46,7 @@ final class SSHMachineSession {
     var staticInstallStaged = false
     /// Why the machine's cmux-tui did not start: the daemon's error and the link's output (the remote error,
     /// for example a session db the daemon cannot open). Set when the first connection gives up after the SSH
-    /// link came up at least once, cleared when the daemon connects or the link stops (cx-zdh8). Before the
+    /// link came up at least once, cleared when the daemon connects or the link stops. Before the
     /// link comes up, SSH's own status says what is wrong.
     var daemonFailure: DaemonFailure?
     /// The SSH link came up since the last connect (ssh reached the machine).
@@ -57,7 +57,7 @@ final class SSHMachineSession {
     /// Offer to install when the next probe finds cmux-tui missing or too
     /// old (set by a user-initiated connect, cleared when offered).
     @ObservationIgnored var offersInstall = false
-    /// The window whose action connected it, where its "Connecting to…" row lists (#31490).
+    /// The window whose action connected it, where its "Connecting to…" row lists.
     @ObservationIgnored var connectingWindow: String?
     /// A person's connect is under way (until its daemon connects or gives up): only it lists a "Connecting to…" row.
     var personConnectPending = false
@@ -135,7 +135,7 @@ final class SSHMachineSession {
         guard linkStatus != status else { return }
         let previous = linkStatus
         linkStatus = status
-        // The link is the only redialer (cmuxterm-hq#7766): the daemon connection waits for its state.
+        // The link is the only redialer: the daemon connection waits for its state.
         if status.wakesDaemon(after: previous) { daemon.linkWake() }
         switch status {
         case .connected:

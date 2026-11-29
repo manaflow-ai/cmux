@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextDesignTokens
 
-/// A table row whose selection is the theme's selection fill, never the system accent (cx-wqn5):
+/// A table row whose selection is the theme's selection fill, never the system accent:
 /// selected rows in dialogs and lists read like the sidebar's and the palette's. Never emphasized,
 /// so the row's text keeps its own color instead of turning white on blue.
 public final class ThemedTableRowView: NSTableRowView {
@@ -18,7 +18,7 @@ public final class ThemedTableRowView: NSTableRowView {
     }
 }
 
-/// A button in the theme's colors instead of the system accent (cx-wqn5), re-resolved in its view's
+/// A button in the theme's colors instead of the system accent, re-resolved in its view's
 /// scope when it moves into a window and on every theme change. It draws as a cmux `normal` dialog
 /// button (``CmuxDialogButtonLook``): the selection fill as its own bezel (``ThemedBezelButtonCell``),
 /// and a title in the theme's primary ink moved toward its pole until it reads at 4.5:1 on that fill over

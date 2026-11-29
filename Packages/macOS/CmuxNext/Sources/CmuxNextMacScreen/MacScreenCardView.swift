@@ -238,7 +238,7 @@ final class MacScreenCardView: MacScreenThemedView {
         let answer = RdUI.call("card.content", [
             "card": card.rd, "quiet": quiet, "hasFailedDetail": !failedDetail.isEmpty, "showsStart": setup.showsStart,
             "platform": model.platform?.rawValue ?? NSNull(),
-            // No Try Again or Reconnect while the pane retries the failure on its own (#50358).
+            // No Try Again or Reconnect while the pane retries the failure on its own.
             "retriesOnItsOwn": shown?.retriesOnItsOwn ?? model.retriesOnItsOwn(card),
         ]) as? [String: Any] ?? [:]
         let text = { (value: Any?) in Self.text(value, card: card, name: self.name, failedDetail: failedDetail) }

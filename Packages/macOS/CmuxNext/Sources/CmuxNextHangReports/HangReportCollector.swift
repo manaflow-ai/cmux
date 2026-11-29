@@ -13,7 +13,7 @@ import Foundation
 /// of stalls under load costs it one job, not one per stall. The main thread's part allocates
 /// nothing: the waiting list keeps its reserved storage, and a job starts by signalling a dispatch
 /// source made once at init, not by creating a task (the main thread hung 2.0 s in that task's
-/// allocation and in the list's growth at a stall's end, hq#18810). Nothing here runs while the app is idle.
+/// allocation and in the list's growth at a stall's end). Nothing here runs while the app is idle.
 ///
 /// ```swift
 /// let collector = HangReportCollector(resolve: { addresses in frames(for: addresses) })
@@ -132,7 +132,7 @@ public final class HangReportCollector: Sendable {
 
     /// A copy of what is recorded, for a preview.
     /// The copy has storage of its own: one sharing the recorded arrays would make the main thread's
-    /// next count copy them (an allocation at a stall's end, hq#18810).
+    /// next count copy them (an allocation at a stall's end).
     public func snapshot() -> StallAggregate {
         var copy = StallAggregate()
         aggregate.withLock { copy.merge($0) }

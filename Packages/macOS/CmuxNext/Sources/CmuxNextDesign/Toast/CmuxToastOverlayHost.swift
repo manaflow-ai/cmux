@@ -10,7 +10,7 @@ public import AppKit
 /// that ends fades where it is, and a toast replaced under its id is swapped in one frame.
 ///
 /// Toasts never cover what they avoid (``CmuxToastAvoiding``: the agent chat's composer, which
-/// never moves for a toast, #37545): each toast rests above every avoided view in the window, wherever
+/// never moves for a toast): each toast rests above every avoided view in the window, wherever
 /// it lies across, so a divider drag or a sidebar toggle never moves it (``CmuxToastAvoidance/floor(width:in:window:)``);
 /// it moves when an avoided view grows, shrinks, shows or hides (``reanchor(in:)``). The views that reserve room (``CmuxToastReserving``) hear
 /// where the toasts rest whenever that changes.
@@ -209,7 +209,7 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
             CmuxToastAvoidance.register(self, in: window)
         }
         // The toasts moved under a possibly still pointer: a hovered toast that moved away loses
-        // its hold and its timer starts again (cx-3wu5). Window-wide: the toasts' buttons moved too.
+        // its hold and its timer starts again. Window-wide: the toasts' buttons moved too.
         PointerHover.refresh(in: stack.entries.lazy.compactMap(\.view.window).first)
         // A toast that appears under a still pointer holds at once.
         for entry in fresh where entry.view.isHovered { center.pointer(onToast: entry.serial, true) }

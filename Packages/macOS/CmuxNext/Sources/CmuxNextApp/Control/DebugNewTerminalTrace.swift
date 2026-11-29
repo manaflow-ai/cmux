@@ -5,7 +5,7 @@ import CmuxNextDaemon
 import CmuxNextSettings
 import CmuxNextWakeups
 
-/// `debug.new_terminal_trace` (DEBUG builds, cx-6so.58): where the time goes
+/// `debug.new_terminal_trace` (DEBUG builds): where the time goes
 /// between the New Terminal Tab action and the new shell's first visible
 /// prompt, stage by stage (``NewTerminalTrace``).
 ///

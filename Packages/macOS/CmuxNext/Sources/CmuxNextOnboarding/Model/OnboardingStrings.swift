@@ -13,7 +13,7 @@ enum OnboardingStrings {
     static var findBrowsers: String { String(localized: "onboarding.import.findBrowsers", defaultValue: "Find Browsers", bundle: .localizedModule) }
     /// Where the browser list goes before Find Browsers ran (as short as "Looking for browsers…").
     static var notSearched: String { String(localized: "onboarding.import.notSearched", defaultValue: "Not looked for yet.", bundle: .localizedModule) }
-    /// The way in from the files a browser exports (cx-d0d.65), under the list.
+    /// The way in from the files a browser exports, under the list.
     static var importFromFiles: String {
         String(localized: "onboarding.import.fromFiles", defaultValue: "Import from Another Browser…", bundle: .localizedModule)
     }

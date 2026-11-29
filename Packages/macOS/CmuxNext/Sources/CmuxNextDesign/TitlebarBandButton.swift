@@ -67,7 +67,7 @@ public final class TitlebarBandButton: ClickableButton {
         badgeLabel.isSelectable = false
         badgeLabel.isHidden = true
         addSubview(badgeLabel)
-        // Hover follows the pointer and the button's frame (cx-3wu5): a band
+        // Hover follows the pointer and the button's frame: a band
         // that collapses or hides under a still pointer clears it.
         hover.followPointer(isHoverable: { [weak self] in self?.isEnabled ?? false })
         followsPointer = true
@@ -79,7 +79,7 @@ public final class TitlebarBandButton: ClickableButton {
     override public var mouseDownCanMoveWindow: Bool { false }
 
     /// Disabled under a still pointer (Back with no history left): hover
-    /// follows at once (cx-3wu5).
+    /// follows at once.
     override public var isEnabled: Bool {
         didSet {
             if followsPointer, isEnabled != oldValue { hover.pointer?.refresh() }

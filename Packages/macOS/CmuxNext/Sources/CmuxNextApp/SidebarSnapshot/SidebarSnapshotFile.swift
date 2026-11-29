@@ -64,7 +64,7 @@ nonisolated struct SidebarSnapshotFile: Sendable {
     }
 
     /// In the build's own folder (``buildDirectory(launch:)``), never in
-    /// another build's tag folder (per-build isolation S5, cx-is1kf.6).
+    /// another build's tag folder (per-build isolation S5).
     static func standard(launch: LaunchIdentity) -> SidebarSnapshotFile {
         SidebarSnapshotFile(url: buildDirectory(launch: launch).appending(path: fileName))
     }

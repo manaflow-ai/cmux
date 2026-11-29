@@ -2,7 +2,7 @@ public import Foundation
 import os
 import CmuxNextCompat
 
-/// A new chat's typed text from before it has an acpmux session (cx-z5vd), by tab, in a JSON file
+/// A new chat's typed text from before it has an acpmux session, by tab, in a JSON file
 /// beside the launch snapshot: after a relaunch that tab opens as the chat with its draft, not as
 /// the New Tab page. Once the chat has a session acpmux keeps its draft, and this copy is gone.
 ///
@@ -27,7 +27,7 @@ public final class AgentUnsentDrafts {
     /// The file exists but could not be read: the first save that runs sets it aside first.
     private let unreadable: UnreadableFile
     /// The window tab `key` shows in (its workspace's window), for its new chat's leftover
-    /// (``leave(_:inWindow:)``): the window's next New Tab page takes it (cmux#32276).
+    /// (``leave(_:inWindow:)``): the window's next New Tab page takes it.
     /// (By the tab's id and machine.)
     public var windowOfTab: (_ key: String, _ machine: String?) -> String? = { _, _ in nil }
     /// This Mac's machine id. Its tabs' drafts keep the bare tab id (the file's keys before tabs had
@@ -116,7 +116,7 @@ public final class AgentUnsentDrafts {
         }
     }
 
-    /// A new chat of `window` left `text` when its tab opened another chat (cmux#32276): kept in the
+    /// A new chat of `window` left `text` when its tab opened another chat: kept in the
     /// window's one slot, on disk with the tabs' drafts, after what an earlier one left (never
     /// over it), for the window's next New Tab page (``leftover(inWindow:)``). Nothing sends it.
     public func leave(_ text: String, inWindow window: String) {

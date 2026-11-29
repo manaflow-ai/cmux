@@ -178,7 +178,7 @@ final class DropHighlightView: NSView {
         // A self-driven style (the outline ring) fades itself out on hide.
         // Updating it after that would show its last target again: the
         // layout's frames after a drop (the new split animating) brought
-        // the ring back, and it stayed (cx-ohle, cx-x7pl).
+        // the ring back, and it stayed.
         if isShowing || !renderer.drivesOwnMotion {
             renderer.update(DropOverlayFrame(target: targetSpring.rect, finalTarget: targetSpring.targetRect, region: regionSpring.rect,
                                              zone: zone, bounds: bounds,

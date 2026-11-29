@@ -30,7 +30,7 @@ extension AppServices: AgentShareHost {
     func shareTitle(of tab: TabModel) -> String { TabTitleResolver(services: self).title(tab) }
 }
 
-/// The owner's consent sheet for a guest link a run they did not start asks for (#30263): a cmux
+/// The owner's consent sheet for a guest link a run they did not start asks for: a cmux
 /// dialog, drawn natively above every page so no script can answer it. Unanswered, it closes as a
 /// decline before the caller's person deadline, so the waiting CLI or agent always gets an answer.
 @MainActor

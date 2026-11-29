@@ -16,7 +16,7 @@ import Foundation
 /// a different one). A view
 /// that sees the light or dark appearance flip asks too (``appearanceDidChange()``). The read is a
 /// synchronous WindowServer round trip, so it runs on the watch's own queue, never on the main
-/// thread (a busy WindowServer held a key-window change past the debug hang assertion, #26394);
+/// thread (a busy WindowServer held a key-window change past the debug hang assertion);
 /// one read runs at a time, and events during it read once more when it lands. A read that
 /// matches the last one costs nothing more; a new picture is decoded small and averaged off the
 /// main actor, once per picture (switching back to a Space reuses its color), and only while
@@ -256,7 +256,7 @@ public final class DesktopWallpaperWatch {
     /// Reads the desktop again once one of the app's windows became key, was shown, unhidden or
     /// uncovered (its occlusion changed) or moved to another display (after ``start()``). The
     /// app's window owner calls it from its window delegate, for its own windows only: an
-    /// app-wide window observer woke on every menu, tooltip and panel too (#25308).
+    /// app-wide window observer woke on every menu, tooltip and panel too.
     public func windowDidChange() {
         light?.windowDidMove()
         guard !observers.isEmpty else { return }

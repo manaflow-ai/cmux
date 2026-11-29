@@ -88,7 +88,7 @@ enum WorkspaceGroupHandlers {
         registry.bind("workspaceGroup.collapse", requires: DaemonCapability.profiles.rawValue, daemon: home, run: { invocation in try setCollapsed(true, invocation, context) })
         registry.bind("workspaceGroup.expand", requires: DaemonCapability.profiles.rawValue, daemon: home, run: { invocation in try setCollapsed(false, invocation, context) })
         registry.bind("workspaceGroup.setColor", requires: DaemonCapability.profiles.rawValue, daemon: home, run: { invocation in
-            // A palette token or a custom `#RRGGBB` (cx-25az), the group editor's two kinds.
+            // A palette token or a custom `#RRGGBB`, the group editor's two kinds.
             guard let raw = invocation["color"]?.stringValue, let color = GroupTint(wire: raw) else {
                 throw ActionFailure.invalidTarget(RefusalStrings.colorMustBeOneOf((GroupColor.allCases.map(\.rawValue) + ["#RRGGBB"]).joined(separator: ", ")))
             }
@@ -161,7 +161,7 @@ enum WorkspaceGroupHandlers {
             guard let anchor = context.services.iconPicker.anchor(group: group.id.rawValue) else {
                 throw ActionFailure.invalidTarget(RefusalStrings.noWindowOpen)
             }
-            // A stored image or SVG goes to the home daemon, which keeps the group (cx-qno.11.1).
+            // A stored image or SVG goes to the home daemon, which keeps the group.
             context.services.iconPicker.pick(current: group.icon, target: "workspaceGroup:\(id)", at: anchor,
                                              assets: IconAssetStore.owner(home)) { result in
                 switch result {
@@ -284,7 +284,7 @@ enum WorkspaceGroupHandlers {
         try context.sidebar().groupFlow.newGroup(of: members, name: name, byUser: byUser)
     }
 
-    /// Takes `workspaces` out of their groups as one move of their rows per section (#26382): they leave in this turn,
+    /// Takes `workspaces` out of their groups as one move of their rows per section: they leave in this turn,
     /// the way a drag out of a group does, and the same path saves them (and brings them back, saying why, when the
     /// save fails). They go, in tree order, after the loose rows when the sidebar lists those first (before its first
     /// unpinned group), else just below the first one's group. A workspace no sidebar shows in a machine section's

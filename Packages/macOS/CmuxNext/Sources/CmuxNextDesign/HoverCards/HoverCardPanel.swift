@@ -139,7 +139,7 @@ final class HoverCardPanel: NSPanel {
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {

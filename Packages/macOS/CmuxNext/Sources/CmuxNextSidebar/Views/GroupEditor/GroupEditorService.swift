@@ -8,7 +8,7 @@ import CmuxNextWakeups
 /// a group header, or the first open; never at launch) and kept for every later open, like the icon picker,
 /// until it has gone ``idleLimit`` with no open: ``release()`` then frees the page, and the next sign of intent makes it again.
 ///
-/// Group editors are menus and open at once, fully drawn (#26400, #27056). While closed the panel stays
+/// Group editors are menus and open at once, fully drawn. While closed the panel stays
 /// ordered in over its window with its card transparent and click-through, so the page keeps painting
 /// (WebKit draws only what is in a window and not hidden). An open pushes the group to the page, which
 /// paints it and answers ready with its height; the card is then placed at that height and shown in

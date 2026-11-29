@@ -35,7 +35,7 @@ enum DebugNewTab {
         case "switch_and_type": return switchAndType(params, services: services)
         case "field": return await field(params, services)
         case "open_tab":
-            // Clicks Open Tabs row `index` of the focused split page (cx-jfo7), as a person does.
+            // Clicks Open Tabs row `index` of the focused split page, as a person does.
             let index = params["index"]?.intValue ?? 0
             return await field(params, services, before: "document.querySelectorAll('.nt-open-tab')[\(index)]?.click();")
         case "bench_close", "bench_bang", "bench_open", "bench_settings":

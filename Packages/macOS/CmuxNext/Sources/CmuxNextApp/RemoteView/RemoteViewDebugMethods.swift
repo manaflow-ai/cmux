@@ -6,7 +6,7 @@ import Foundation
 
 /// `remote_view.state` and `remote_view.mode` (every build; `mode` takes only `view`, Hand back):
 /// the live Cloud desktop tabs (``RemoteViewTabsControl``, `cloudOnly`). `debug.remote_view` (development
-/// builds): every remote view tab, for live checks of the desktop pane (cx-wb5.75), with the same
+/// builds): every remote view tab, for live checks of the desktop pane, with the same
 /// actions plus `open` {url, pane?}, which opens `url` (a `cmux://remote-view` record) in a new tab
 /// of `pane`, else the active window's focused pane, else the first window's. Connect stands in
 /// for the person's click; control input still comes only from the person's own pane.

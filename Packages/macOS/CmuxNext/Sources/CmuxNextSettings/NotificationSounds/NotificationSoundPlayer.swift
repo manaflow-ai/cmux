@@ -36,7 +36,7 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
         guard name != "none", !name.isEmpty else { return }
         guard name == "default" else { return start(name, volume: volume) }
         // A banner carries its own sound; without one the person's alert sound plays here, at
-        // `notifications.sounds.volume` like every other sound (#66101), or the beep stands in.
+        // `notifications.sounds.volume` like every other sound, or the beep stands in.
         guard !banner else { return }
         guard let alert = alertSound() else { return NSSound.beep() }
         start(alert, volume: volume)

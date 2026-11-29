@@ -2,7 +2,7 @@ import CmuxNextBrowser
 import CmuxNextDaemon
 import Foundation
 
-/// Duplicate Tab on a browser tab (cx-d0d.56), as in Chrome: the copy
+/// Duplicate Tab on a browser tab, as in Chrome: the copy
 /// lands right after the original (the opener slot, so it also stays in
 /// the original's tab group) and keeps its back/forward history, through
 /// the state hibernation saves, in the same engine, profile and zoom. A

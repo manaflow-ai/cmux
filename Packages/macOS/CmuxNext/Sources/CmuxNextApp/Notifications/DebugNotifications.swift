@@ -14,7 +14,7 @@ import CmuxNextSettings
 /// `{"action": "mark_read", "surface": <handle>, "id": <banner id>}` runs a banner's Mark as Read
 /// (`DesktopNotifier.markRead`).
 /// `{"action": "dismiss_highlight", "workspace": <id>}` hides that
-/// workspace's attention rings until a newer notification (cx-epgo).
+/// workspace's attention rings until a newer notification.
 enum DebugNotifications {
     @MainActor
     static func handle(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
@@ -36,7 +36,7 @@ enum DebugNotifications {
             center.desktop.markRead(id: params["id"]?.stringValue ?? "", surface: surface)
         }
         let store = services.daemon.store
-        // `{"action": "dismiss_highlight", "workspace": <id>}`: the Dismiss Highlight path (cx-epgo).
+        // `{"action": "dismiss_highlight", "workspace": <id>}`: the Dismiss Highlight path.
         if params["action"]?.stringValue == "dismiss_highlight", let id = params["workspace"]?.stringValue,
            let workspace = store.workspaces.first(where: { $0.id == id }) {
             center.dismissHighlight(workspace)

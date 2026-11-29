@@ -3,7 +3,7 @@ import CmuxNextActions
 import CmuxNextNowPlaying
 import UniformTypeIdentifiers
 
-/// cmux's own music player (cx-imt2i): Play Music… picks songs or folders (or plays its `url`, an
+/// cmux's own music player: Play Music… picks songs or folders (or plays its `url`, an
 /// http(s) stream, else its `path`, a file or a folder) on the Now Playing card and the media keys;
 /// Stop Music ends it. Streams take `url` because the CLI resolves a relative `path` against its
 /// working directory, which turns a URL into a file path. A preview feature: without

@@ -35,7 +35,7 @@ extension SettingsController {
         }
     }
 
-    /// The Plain Backgrounds edit for the person's Opacity or Material write (#44894): a window they
+    /// The Plain Backgrounds edit for the person's Opacity or Material write: a window they
     /// ask to see through (opacity under 1, or a blur) draws only with `ui.reducedBackgrounds` off,
     /// so that write turns it off too instead of saving a value the window never draws. Off is the
     /// default, so the key goes; a theme file that turns it on gets an explicit `false` over it.

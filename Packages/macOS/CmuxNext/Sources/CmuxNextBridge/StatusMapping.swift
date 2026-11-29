@@ -53,7 +53,7 @@ public struct StatusMapping {
             // The title only: `app` is a machine name, never the only label.
             reports.append(StatusReport(id: "program:\(tab.id)", source: .program, state: state, label: record.title))
         }
-        // A finished turn is no row symbol of its own (cmux#66105): the chat's daemon notification
+        // A finished turn is no row symbol of its own: the chat's daemon notification
         // says it, as the tab's blue dot and its pane's ring, and reading that is what clears the
         // row. acpmux's `done` alone drew a blue dot with no ring to dismiss, went when the person
         // entered the workspace before the tab's dot did, and stayed while the next turn ran.
@@ -117,7 +117,7 @@ public struct StatusMapping {
     }
 
     /// The turn state still to show. acpmux owns what the person has seen of
-    /// a chat (cx-n8ou): a completed turn is `done` only while it is unread.
+    /// a chat: a completed turn is `done` only while it is unread.
     public func visibleTurn(_ tab: TabModel) -> AgentTurnState? {
         turn(tab)
     }
@@ -145,21 +145,21 @@ public struct StatusMapping {
     /// `done` a success, until the user looks at the terminal. Nil while a
     /// stronger record (blocked, working) is live or nothing is unseen.
     /// An agent chat's failed or lost turn is the same failure (acpmux owns
-    /// it); its completed turn shows as its notification's dot (cmux#66105).
+    /// it); its completed turn shows as its notification's dot.
     public func outcome(_ tab: TabModel) -> TabStatus? {
         switch ProgramStatusRecord.strongest(seen.visible(tab))?.state {
         case .error?: return .failure
         case .done?: return .success
         default: break
         }
-        // A chat's finished turn is its notification's blue dot, never a badge of its own (cmux#66105).
+        // A chat's finished turn is its notification's blue dot, never a badge of its own.
         switch visibleTurn(tab) {
         case .failed?, .lost?: return .failure
         default: return nil
         }
     }
 
-    /// The shown OSC 7501 record's title and message for a hover detail (cx-6so.36.9): program
+    /// The shown OSC 7501 record's title and message for a hover detail: program
     /// text, untrusted, folded to one plain line after the program's `app` name, so it says
     /// whose words they are; nil when it has neither or nothing shows.
     public func detail(_ tab: TabModel) -> String? {
@@ -255,7 +255,7 @@ public struct StatusMapping {
     }
 
     /// The reports of a workspace's status entries that carry a state (`cmux status set --state`,
-    /// `status run`; cx-lko8w): busy with its progress, waiting, error, success. `info` and plain
+    /// `status run`): busy with its progress, waiting, error, success. `info` and plain
     /// lines draw only their text. The daemon clears owned entries (TTL, owner exit).
     public func reports(_ status: WorkspaceStatus?) -> [StatusReport] {
         (status?.entries ?? []).compactMap { entry in

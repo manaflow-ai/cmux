@@ -1,7 +1,7 @@
 public import Foundation
 
 /// Which theme applies each item (a terminal surface) has taken, so an apply reaches only what is
-/// shown and a parked item catches up when it shows (I5, cx-8w027.12).
+/// shown and a parked item catches up when it shows (I5).
 ///
 /// Not generic: a generic `ThemeApplyLedger<Item: AnyObject>` over an `NSMapTable<Item, NSNumber>`
 /// crashes the Swift 6.3.3 (Xcode 26.6) optimizer in Release (EarlyPerfInliner on the deinit,

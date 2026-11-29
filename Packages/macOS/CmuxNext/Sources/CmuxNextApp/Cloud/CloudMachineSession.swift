@@ -42,7 +42,7 @@ final class CloudMachineSession {
     /// The list read an ended app link starts; its ``CloudLinkEndRead/confirming`` is
     /// ``CloudMachineStageInput/linkEndConfirming``, false once it answers or a connect starts.
     @ObservationIgnored let linkEndRead = CloudLinkEndRead()
-    /// The link as this session's endpoint calls see it (cx-lu8f): starting,
+    /// The link as this session's endpoint calls see it: starting,
     /// up, or the last start's failure. Drives the booting and connecting
     /// stages; never set from elapsed time.
     private(set) var linkPhase: CloudLinkPhase = .idle
@@ -91,7 +91,7 @@ final class CloudMachineSession {
     @ObservationIgnored var refresher: (@MainActor (_ force: Bool) async -> Void)?
     /// A resume an attach started is in flight.
     private(set) var resuming = false
-    /// A person's resume waits to dial on the first record that reads it started (`resume_dial`, cmux#66354).
+    /// A person's resume waits to dial on the first record that reads it started (`resume_dial`).
     @ObservationIgnored private var dialOnceStarting = false
     /// Why the last attach's resume failed (localized), until the next attach.
     /// For an app link, a click's connect on a paused machine is its resume.
@@ -358,7 +358,7 @@ final class CloudMachineSession {
         await refresher(true)
     }
 
-    // MARK: Progress (cx-lu8f)
+    // MARK: Progress
 
     /// The daemon's first connect gave up with a failed attempt's text; nil
     /// while it still tries, and for a deadline with no failed attempt.

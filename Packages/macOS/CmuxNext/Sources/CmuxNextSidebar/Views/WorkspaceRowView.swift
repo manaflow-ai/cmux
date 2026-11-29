@@ -91,7 +91,7 @@ final class WorkspaceRowView: SidebarRowView {
     var agentPill: SidebarAgentPill?
     var shownAgentPill: (workspace: WorkspaceID, pill: SidebarAgentPill?)?
     var agentPillView: SidebarAgentPillView?, agentBeamView: SidebarAgentBeamView?
-    /// The agents acting in the workspace (`sidebar.presenceDots`, cx-gg84).
+    /// The agents acting in the workspace (`sidebar.presenceDots`).
     let presenceDots = PresenceDotsView()
     /// An agent driving the screen or a browser in the workspace (`sidebar.driveIndicator`), shown with the dots off.
     let driveIndicator = AgentDriveIndicatorView()
@@ -114,7 +114,7 @@ final class WorkspaceRowView: SidebarRowView {
     /// under the button. Shows on hover only, over the end of the title
     /// behind a fade (Lawrence 2026-10-11: no layout shift).
     let moreSlot = RowControlSlot { (row: WorkspaceRowView) in row.makeMoreButton() }
-    /// An expanded pinned row's Unpin (cx-13w3), on hover beside the menu button.
+    /// An expanded pinned row's Unpin, on hover beside the menu button.
     let pinSlot = RowControlSlot { (row: WorkspaceRowView) in row.makePinButton() }
     /// `sidebar.workspaceRow.tabCount`: the workspace's tab count, in a fixed-width slot.
     let tabCount = SidebarRowView.label(font: SidebarStyle.subtitleFont)
@@ -191,7 +191,7 @@ final class WorkspaceRowView: SidebarRowView {
     var onToggleAudio: (() -> Void)?
     /// The row draws a placeholder bar instead of a title.
     internal(set) var isShowingPlaceholder = false
-    /// Any placeholder, titled or not: no hover fill, no marquee, no press (cx-gaq9).
+    /// Any placeholder, titled or not: no hover fill, no marquee, no press.
     var isPlaceholderRow = false
     /// The row's workspace can close (`SidebarWorkspace.isClosable`); the
     /// home row shows no close button.
@@ -341,7 +341,7 @@ final class WorkspaceRowView: SidebarRowView {
             row: row.content, signature: signatureGlyph
         )
         guard needsConfigure(content) else { return }
-        // A placeholder with a title (a connecting SSH machine, cx-gaq9) draws its text, not the bar.
+        // A placeholder with a title (a connecting SSH machine) draws its text, not the bar.
         isShowingPlaceholder = ws.rowState == .placeholder && ws.title.isEmpty
         isPlaceholderRow = ws.rowState.isPending
         isClosable = ws.isClosable
@@ -360,7 +360,7 @@ final class WorkspaceRowView: SidebarRowView {
         // glyph, an agent mark in the status's place); nil (off, idle, failed) keeps the shipped mark.
         let pill = content.agentBadges.showsPills && !isPlaceholderRow && !isShowingPlaceholder ? SidebarAgentPill.of(ws) : nil
         // The leading slot is the row's own icon and its state only, never where it runs: no row draws a cloud, only a
-        // Cloud chat's tab does (2026-11-25, cmux#55668).
+        // Cloud chat's tab does (2026-11-25).
         icon.configure(icon: shown.icon)
         iconKind = shown.icon
         configureColor(shown)

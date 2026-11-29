@@ -1,6 +1,6 @@
 import CmuxNextActions
 
-/// The user's palette ranking settings (cmux.json `palette.aliases` and `palette.pins`, cx-9ce.43):
+/// The user's palette ranking settings (cmux.json `palette.aliases` and `palette.pins`):
 /// an alias names a command, and pinned commands lead the empty palette.
 public nonisolated struct PaletteRankSettings: Sendable, Equatable {
     /// Words by action id: a query that is one of an action's words puts its row first.

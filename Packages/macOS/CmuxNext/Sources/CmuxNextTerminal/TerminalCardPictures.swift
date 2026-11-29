@@ -1,7 +1,7 @@
 public import CoreGraphics
 
 /// Keeps each terminal's picture past this run as it leaves the screen, so a hover card (a tab's, the sidebar
-/// workspace card's split miniature) shows it after a relaunch too, before the terminal is shown again (#56159).
+/// workspace card's split miniature) shows it after a relaunch too, before the terminal is shown again.
 ///
 /// The user, 2026-11-25: "the terminal and chat previews dont seem to show up". Every picture of a terminal lived in
 /// memory (its surface's frame, the picture taken as it paused, an evicted one's), and the frames saved at quit are

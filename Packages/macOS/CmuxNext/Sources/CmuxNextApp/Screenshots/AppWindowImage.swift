@@ -107,7 +107,7 @@ extension ScreenshotMask.Rules {
         covers: ScreenshotMask.covers,
         area: { view in
             // A browser pane whole, its toolbar and tab strip included: the address bar shows a URL, which can carry a
-            // token or a one-time link, and the title and the badges come from the page (#23983). It is an `area`, not a
+            // token or a one-time link, and the title and the badges come from the page. It is an `area`, not a
             // `covers`, so `read` still descends and sees a page whose pixels moved out from under the mask. A pane hidden
             // while the capture runs stays masked: the mask is every reading's, and the screen lags the view tree by less
             // than ``ScreenshotMask/settle``, the wait between the first reading and the capture.

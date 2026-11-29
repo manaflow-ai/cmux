@@ -161,7 +161,7 @@ public final class ChatOpenTrace {
     /// other page are not this open's.
     private var page: ObjectIdentifier?
     /// The marks a page left (``mark(_:page:)``, ``mark(_:chromiumPane:)``): a page that marked before
-    /// the open's pane bound may not be the pane's (a spare warming during the open, #36060), and the
+    /// the open's pane bound may not be the pane's (a spare warming during the open), and the
     /// pane's bind drops them with that page.
     private var pageMarks: Set<Mark> = []
     /// The Chromium pane key of the traced chat's page (`ChromiumPageHost`), for the marks of the
@@ -261,7 +261,7 @@ public final class ChatOpenTrace {
     public func bind(view: NSView, page: AnyObject?, surface: @escaping () -> Surface, engine: @escaping () -> String) -> Bool {
         guard isArmed, self.surface == nil else { return false }
         // The first pane made after arming is the open's, and its page with it: a page that marked
-        // before it is another (a spare warming during the open under load, #36060), so its marks go.
+        // before it is another (a spare warming during the open under load), so its marks go.
         if let page, self.page != ObjectIdentifier(page) {
             if self.page != nil {
                 for mark in pageMarks { current?.marks[mark.rawValue] = nil }

@@ -7,7 +7,7 @@ import os
 /// Notices that a control socket's file is gone and asks for it back.
 ///
 /// A host's /tmp cleaner deleted a running app's `/tmp/cmux-debug-<tag>.sock`
-/// at the same hour two nights running (readiness soak, hq#1870): the app kept
+/// at the same hour two nights running (readiness soak): the app kept
 /// listening on the unlinked inode and no client could connect until a
 /// relaunch. This watches with kqueue (no timer) the entry at the path itself
 /// when it can be opened (a symlink, such as the /tmp compatibility link:

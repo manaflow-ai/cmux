@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxTheme
 public import CmuxNextDesignTokens
 
-/// A workspace group's color (cx-25az): one of the group palette tokens, a
+/// A workspace group's color: one of the group palette tokens, a
 /// custom color a person picked, or no color at all. The wire form is the
 /// token's raw value, `#RRGGBB`, or `none`, the shapes the daemon stores for
 /// a group color.
@@ -63,7 +63,7 @@ public nonisolated enum GroupTint: Hashable, Sendable {
         }
     }
 
-    /// The solid group header chip (cx-qno.22): its rest color and the one
+    /// The solid group header chip: its rest color and the one
     /// ink every glyph on it takes (`ThemeTokens.chip`), in the active scope.
     /// The ink is white or near-black, whichever reads better on the color
     /// (cg-design-judge 2026-10-14: the theme's text color read grey on a dark

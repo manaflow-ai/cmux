@@ -34,7 +34,7 @@ extension SSHService {
             }
             // The answer only a run that holds this key can give; whatever else answers on the
             // socket path cannot (a `person_prove` reply alone would prove nothing). A dropped ssh
-            // call is asked once more, with a new nonce (cx-hd3rw): else the new run would hold a key
+            // call is asked once more, with a new nonce: else the new run would hold a key
             // this app never bound.
             var proved = false
             for attempt in 1...2 where !proved {
@@ -58,7 +58,7 @@ extension SSHService {
     /// cx-oa6ah: the keyed restart before a new chat starts on `session`, only when nothing on
     /// that machine's acpmux can be lost: none runs, or it is ready, keeps agent hosts across a
     /// restart, and runs no live agent and no proxied peer session. That machine's cmux-tui
-    /// decides it (`.daemonSaidSafe`, cx-0w0jj); for an older cmux-tui the app reads the status
+    /// decides it (`.daemonSaidSafe`); for an older cmux-tui the app reads the status
     /// itself (`.checkStatus`), and anything else (live agents, an ssh error, a reply it cannot
     /// read) leaves the daemon as it is (fail closed). Its Allow then shows the restart notice,
     /// and only the person's click restarts it. One preparation per machine at a time. True once

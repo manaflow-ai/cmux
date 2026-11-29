@@ -1,6 +1,6 @@
 public import Foundation
 
-/// One acpmux session's lane (cx-v9k2f): an agent chat on this Mac or on an acpmux peer it
+/// One acpmux session's lane: an agent chat on this Mac or on an acpmux peer it
 /// mirrors, with the state acpmux decided for it (the summary's `lane`). The Priority view, the
 /// Chief item and the session tree read it; acpmux owns the decision.
 public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
@@ -40,7 +40,7 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
     public let error: String?
     /// The harness that runs it, as acpmux names it ("claude", "codex").
     public let harness: String?
-    /// What it is doing now, one line (hq#2509): the lane's `step`, which acpmux masks secrets in.
+    /// What it is doing now, one line: the lane's `step`, which acpmux masks secrets in.
     public let step: String?
     /// The running turn's prompt, for distinguishing prompt-derived lane steps from status.
     public let turnPrompt: String?

@@ -20,7 +20,7 @@ public final class SlackPageProvider: PageProvider {
     }
 
     /// No Chief to keep awake: every awake-time read or write throws. An overload, not an async closure default
-    /// argument (crash_ratchet.py async_closure_default_arg, cx-bsue).
+    /// argument (crash_ratchet.py async_closure_default_arg).
     public convenience init(request: @escaping @MainActor (String, SlackOwnBot?) async throws -> Data,
                             open: @escaping @MainActor (URL) -> Void) {
         self.init(request: request, open: open, awake: Self.noChief)

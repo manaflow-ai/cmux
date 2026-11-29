@@ -3,7 +3,7 @@ import CmuxNextCompat
 
 /// Starts and opens of a chat in this pane (`session/new`, `session/load`, `session/resume`,
 /// `_acpmux/attach`) that may still replace an unstarted new chat, so a Sandboxed send
-/// (`sandbox.run`, hq#3367) is refused while any is out (``beginSandbox()``), and each is refused
+/// (`sandbox.run`) is refused while any is out (``beginSandbox()``), and each is refused
 /// while a Sandboxed send runs. One is counted before it is handed to the socket, by its decoded
 /// method (``sending(method:connection:)``), never by its text, so its answer can't come first;
 /// `sandbox.run` is admitted only once the pane's send line is drained
@@ -15,7 +15,7 @@ import CmuxNextCompat
 /// ended and its last frames were read (``ended(connection:)``), no answer of it can reach the page
 /// any more, so it can open no chat here and stops counting: before, such a start held the tab for
 /// good, and every Cloud start in it was refused as "A chat is already starting in this tab"
-/// (cmux#63348). The check and the count are one step under the lock, so a start and a Sandboxed
+///. The check and the count are one step under the lock, so a start and a Sandboxed
 /// send can't both pass.
 public nonisolated final class AcpmuxPaneReplacements: Sendable {
     private struct State {

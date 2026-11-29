@@ -149,7 +149,7 @@ final class SidebarListView: NSView {
     var holdsModelChange = false
     /// The sections the list lays out. The drag's hit geometry and the shown rows use the same ones.
     var listSections: [SidebarSection] { model.sections }
-    /// Workspaces a pin drop took to the band: out of the list until its card lands (cx-odqn).
+    /// Workspaces a pin drop took to the band: out of the list until its card lands.
     var leaving: Set<WorkspaceID> = []
     /// The "Done (N)" rows the person opened (`SidebarLayout+DoneFold`): kept on the model, which numbers what they show.
     var openDoneFolds: Set<SidebarDoneFoldID> {
@@ -330,7 +330,7 @@ final class SidebarListView: NSView {
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -402,7 +402,7 @@ final class SidebarListView: NSView {
         super.viewDidUnhide()
         scheduleSpareRow() // the sidebar folded open again
     }
-    /// Pauses (or resumes) every row's activity animation, down to a row badge's glyphs (cx-m8buz).
+    /// Pauses (or resumes) every row's activity animation, down to a row badge's glyphs.
     func setWindowVisible(_ visible: Bool) {
         // Depth first in subview order; an indicator's own subviews are not entered. An explicit
         // stack, not a recursive local function (Swift 6.3.3's SendNonSendable pass crashed now and

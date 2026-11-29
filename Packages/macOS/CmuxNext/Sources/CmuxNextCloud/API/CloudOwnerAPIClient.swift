@@ -1,7 +1,7 @@
 public import CMUXAuthCore
 public import Foundation
 
-/// The person's own calls on the cmux-next API Worker (`ownerAPIBaseURL`; cx-kvmz), outside the op path: the keyed
+/// The person's own calls on the cmux-next API Worker (`ownerAPIBaseURL`), outside the op path: the keyed
 /// acpmux start and its person_holds check on a Cloud machine of the app server link, a fork run, the person's
 /// hand-offs and their turns (CloudHandoffs.swift, CloudHandoffTurns.swift) and the GitHub App routes.
 ///

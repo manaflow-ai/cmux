@@ -12,7 +12,7 @@ extension AgentPaneModel {
     /// file the record names by URL answers its own metadata's source (AttachmentSourceFiles.swift),
     /// read off the main actor. Any other (a pasted picture, an image dragged from a page) answers the
     /// app the pasteboard said wrote it (`org.nspasteboard.source`), else none. A chat on another
-    /// machine gets only that claim: this Mac's files are never read for it (cx-k21v). Nor for a
+    /// machine gets only that claim: this Mac's files are never read for it. Nor for a
     /// page before its handshake: a page on a remote route still reads `remoteChat == false` until
     /// the handshake sets it, so a drop then gets the claim only, as `chat.attach.dropped` is refused.
     func attachSource(_ kind: AgentPaneDroppedPaths.Kind, names: [String], gestureAt: TimeInterval? = nil,

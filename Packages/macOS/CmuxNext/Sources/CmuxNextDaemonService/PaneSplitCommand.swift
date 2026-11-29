@@ -84,7 +84,7 @@ public struct PaneSplitCommand: Sendable {
         }
     }
 
-    /// The optimistic split (cx-wb5.72). It was off while keys typed after Cmd+D could be lost;
+    /// The optimistic split. It was off while keys typed after Cmd+D could be lost;
     /// the key route of a pending creation (cx-wb5.76, `CreationInputCoordinator`) fixed the loss.
     public static let optimisticSplitEnabled = true
 

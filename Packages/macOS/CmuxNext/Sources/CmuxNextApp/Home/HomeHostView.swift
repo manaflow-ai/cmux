@@ -129,7 +129,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             if url.isFileURL, url.path.hasPrefix("/") { fileActions?.open(URL(fileURLWithPath: url.path)); return }
             guard let services else { return }
             // A link to elsewhere opens only its target; the floating Chief comes with it only when the person
-            // turned on `home.chiefDock.openBeside` (off by default, cmux#45889).
+            // turned on `home.chiefDock.openBeside` (off by default).
             WindowDockActions(host: services).chiefLinkWillOpen(in: self?.window.flatMap(services.windows.owner(of:)))
             CmuxAppLinks.open(url, services: services, click: .init(source: self.flatMap(LinkRouter.shared.sourceTab)))
         }
@@ -164,7 +164,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                         row.flatMap { HomeService.soleChief(of: $0.summary.participants) }, row?.summary.lastSeq ?? 0)
             }) {
                 guard let self else { return }
-                // A named Chief's conversation: its panel, Stop and avatar name it (cx-327wl).
+                // A named Chief's conversation: its panel, Stop and avatar name it.
                 if named != control.chief {
                     control.chief = named
                     card.view?.use(control.engineSource())
@@ -324,7 +324,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // The last reference can go on any thread (OffMainReleaseCleanupTests' shape, 39256ad7181): the observation
     // Tasks are Sendable and end here. Two stops are main-actor work with no Sendable handle, so they run on the
     // main actor: the settings popover's window, and the transcript's stop, which releases its dictation claim in
@@ -399,7 +399,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             _ = services?.registry.perform("home.chatColors", invocation: ActionInvocation(arguments: ["conversation": .string(conversation)], origin: .user)) })
         chatLookRows?.install(addRow: { [settingsView] in settingsView.addAppearanceRow($0, control: $1) })
         // Each Chief's tile reads its own brain home: this re-reads them, so only the
-        // Chief whose picture changed draws differently (cx-327wl).
+        // Chief whose picture changed draws differently.
         settingsView.onAvatar = { [weak self, weak service] in self?.loadAvatar(); service?.refreshChiefAvatars() }
         // A new engine of this Chief: the Home list's badge follows it.
         settingsView.onEngineChanged = { [weak service] in service?.refreshChiefHarnesses() }

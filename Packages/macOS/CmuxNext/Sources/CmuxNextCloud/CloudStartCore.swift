@@ -261,7 +261,7 @@ public nonisolated struct CloudStartCore: Sendable {
 }
 
 /// The composer's Cloud send as a hybrid start: its first turn runs on this Mac while the Cloud
-/// machine boots, then the chat moves there with the app's own Move (fenced, cmux#55785). Every
+/// machine boots, then the chat moves there with the app's own Move (fenced). Every
 /// decision is cmux-cloud-start-core `hybrid_gui` (FFI `cloud_hybrid_gui_start`); this only passes
 /// the facts, logs the probe line (`cloud hybrid gui start: here` or `... off <reason>`) and runs
 /// `cmux cloud hybrid-begin SESSION new` once the chat here has its session. Kill switches:

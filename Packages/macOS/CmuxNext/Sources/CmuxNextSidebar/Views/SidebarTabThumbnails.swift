@@ -1,6 +1,6 @@
 public import CoreGraphics
 
-/// Pictures of tabs for the hover card's split miniature (``WorkspacePaneShapeView``, #51768): each tile shows its
+/// Pictures of tabs for the hover card's split miniature (``WorkspacePaneShapeView``): each tile shows its
 /// pane's front tab as it last looked, not only its kind's mark.
 ///
 /// The sidebar's hover card controller owns one; the app sets its ``provider`` (`SidebarView.tabPictures`) (its tab previews: a terminal's live frame, a page's capture, a chat's picture). Every

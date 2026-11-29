@@ -1,7 +1,7 @@
 public import CmuxNextAgentActivity
 
 /// A chat on an acpmux peer (huge-blue, cmux16…) as this Mac's daemon mirrors it. A tab never binds
-/// to another machine's daemon (cx-k21v); it binds to the mirrored session on this Mac's acpmux,
+/// to another machine's daemon; it binds to the mirrored session on this Mac's acpmux,
 /// which forwards to the peer, as the sidebar's machine groups and the Priority view open one. So
 /// `agent.openSessionTab {session, host: "<peer>"}` opens the mirrored session with no host.
 public enum AgentPeerSession: Equatable {

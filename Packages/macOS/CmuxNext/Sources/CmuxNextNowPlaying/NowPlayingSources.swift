@@ -1,6 +1,6 @@
 public import CmuxNextSidebar
 
-/// Who holds Now Playing (cx-imt2i): cmux's player while it plays, else a browser tab playing
+/// Who holds Now Playing: cmux's player while it plays, else a browser tab playing
 /// aloud, else another app that plays (Spotify, Music: `system`), else a paused player (it stays
 /// until stopped), else the tabs' pick, paused or not, else another app's paused track.
 /// Other apps take part only while ``otherApps`` says so (`sidebar.nowPlaying.otherApps`, off by

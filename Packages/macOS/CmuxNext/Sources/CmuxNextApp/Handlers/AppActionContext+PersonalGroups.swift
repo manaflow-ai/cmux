@@ -94,7 +94,7 @@ extension AppActionContext {
         let home = services.machines.local, key = WorkspaceKey(rawValue: qualified.key)
         let resource = home.store.personalStateID(session: qualified.session, key: key)
         let life = PersonalGroupLife(machines: services.machines), placement = PersonalSidebarPlanner.Placement(session: qualified.session, key: key, resource: resource)
-        // The group it leaves empty goes too (cx-rcby).
+        // The group it leaves empty goes too.
         let failed: @MainActor (ActionWorkFailure) -> Void = { [weak services] failure in
             services?.windows.active?.sidebar.resync()
             services?.registry.reportFailure(of: "removeWorkspaceFromGroup", failure)

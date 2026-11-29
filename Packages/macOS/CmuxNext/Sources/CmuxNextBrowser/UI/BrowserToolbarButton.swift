@@ -2,7 +2,7 @@ public import CmuxNextIcons
 import Foundation
 
 /// The buttons at the trailing end of the browser toolbar, in order, after
-/// the pinned extensions (cx-6qwm): the media hub while a
+/// the pinned extensions: the media hub while a
 /// tab plays media, the zoom level while
 /// the page is not at 100 %, Favorites, Downloads once this session has
 /// downloaded something, then the classic browser pane's
@@ -37,7 +37,7 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
     case overflow
 
     /// A press opens a menu or popover (media, Downloads, profile, theme,
-    /// More), so a right-click presses it too (cx-2lm4). Zoom resets and
+    /// More), so a right-click presses it too. Zoom resets and
     /// the toggles toggle, so a right-click leaves them alone.
     public var opensMenu: Bool {
         switch self {

@@ -1,7 +1,7 @@
 import CmuxUpdater
 import Foundation
 
-/// The staged update's highlights (cx-ncc.45.5): what the "Update ready"
+/// The staged update's highlights: what the "Update ready"
 /// popover and card show before the restart, and the span "See all changes"
 /// opens. Data and flow only; the whats-new-design lane draws them.
 extension UpdaterService {

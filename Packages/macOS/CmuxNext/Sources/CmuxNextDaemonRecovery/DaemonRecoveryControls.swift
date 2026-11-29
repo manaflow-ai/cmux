@@ -41,7 +41,7 @@ enum DaemonRecoveryStrings {
 }
 
 /// Restart cmux-tui from the launch window's button and the App Store banner, one path for both
-/// surfaces (cx-jniyz.1). No question first: the terminal hosts are separate processes that
+/// surfaces. No question first: the terminal hosts are separate processes that
 /// outlive the stuck owner and the next owner adopts them (`DaemonRecovery.restart`), so nothing
 /// is lost, and the automatic restart already runs the same replace without asking.
 enum DaemonRestart {
@@ -60,7 +60,7 @@ enum DaemonRestart {
     }
 }
 
-/// Restart cmux-tui under the launch window's failure (cx-jniyz.1). Restart shows once a plain
+/// Restart cmux-tui under the launch window's failure. Restart shows once a plain
 /// ensure failed, or the connected daemon stopped answering (`DaemonRecovery.offersRestart`).
 ///
 /// No Retry Now: the connection already tries again by itself at least every 30 s

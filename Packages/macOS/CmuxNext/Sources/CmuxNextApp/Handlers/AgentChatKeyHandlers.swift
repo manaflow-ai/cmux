@@ -4,7 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextChiefPetWiring
 import WebKit
 
-/// Copy Last Code Block (Opt-Cmd-;) and Archive Chat (Ctrl-Cmd-A), as in the Codex app (cx-ncc.72), and Show in Mini:
+/// Copy Last Code Block (Opt-Cmd-;) and Archive Chat (Ctrl-Cmd-A), as in the Codex app, and Show in Mini:
 /// the focused agent chat's page copies its latest answer's last code block, or archives the chat
 /// the way its menu's Archive does.
 enum AgentChatKeyHandlers {

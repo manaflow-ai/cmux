@@ -116,7 +116,7 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
     /// The on filter's chip under the search row (Unread ×): a click turns the filter off.
     let filterChip = HomeFilterChip(title: CmuxSidebarView.unreadTitle, metrics: .current)
     /// The search field's glass capsule (Messages' search field, the user 2026-10-28); a hairline
-    /// rim shows while the field edits (the composer's focus, #22114), never AppKit's blue ring.
+    /// rim shows while the field edits (the composer's focus), never AppKit's blue ring.
     let searchCapsule = HomeSearchCapsule()
     /// The header's frames at the last layout (tests, `debug.home.sidebar_fixture`).
     public private(set) var header = HomeSidebarHeaderLayout(width: 320, searchOpen: false)

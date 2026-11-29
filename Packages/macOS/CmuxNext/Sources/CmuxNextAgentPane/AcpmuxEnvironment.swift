@@ -6,7 +6,7 @@ public import Foundation
 /// Same rule as `cmux acp` (cmux-tui `acp::build_home`), so the pane and
 /// the CLI in its terminals reach one daemon: `ACPMUX_HOME` wins (except one naming
 /// `~/.acpmux` or another build's home for a build with a home of its own, as every
-/// agent shell exports it: ``inheritsAnotherBuildsHome(_:ownHome:root:)``, cmux#29050), else the
+/// agent shell exports it: ``inheritsAnotherBuildsHome(_:ownHome:root:)``), else the
 /// build's own home (``BuildIdentity/acpmuxHome(userHome:)``, per-build
 /// isolation cx-is1kf): NIGHTLY keeps `~/.acpmux`, shared with a standalone
 /// `acpmux`; every other build has `~/.acpmux/builds/<key>`, so no build
@@ -17,7 +17,7 @@ public import Foundation
 /// daemon's socket.
 public nonisolated struct AcpmuxEnvironment: Sendable, Equatable {
     /// How long the app waits for the daemon's answer to one request. A loaded daemon answers
-    /// late, not never (#28083); a 2 s bound turned its late answers into failures.
+    /// late, not never; a 2 s bound turned its late answers into failures.
     public static let answerDeadline: Duration = .seconds(30)
 
     public var executable: URL
@@ -64,14 +64,14 @@ public nonisolated struct AcpmuxEnvironment: Sendable, Equatable {
     public static let agentPairCapKey = "ACPMUX_AGENT_PAIR_MAX_MESSAGES"
     public static let agentPairWindowKey = "ACPMUX_AGENT_PAIR_WINDOW_SECS"
 
-    /// The build-session kill switch (cx-9ettq): with either set, acpmux
+    /// The build-session kill switch: with either set, acpmux
     /// starts no agent and the Chief host does not start. A GUI test job sets
     /// one on the app; `childEnvironment` passes it to every acpmux daemon,
     /// router and Chief host the app starts.
     public static let agentLaunchKeys = ["ACPMUX_AGENT_LAUNCH", "CMUX_AGENTS_DISABLED"]
 
     /// Passed to every acpmux daemon the app starts when the app's launch set them: `CMUX_TRACE_FILE`, the
-    /// daemon's Chrome trace of each user action (perf_trace.rs, cmux#55505).
+    /// daemon's Chrome trace of each user action (perf_trace.rs).
     public static let traceKeys = ["CMUX_TRACE_FILE"]
 
     /// Whether `environment` turns agent launches off (`ACPMUX_AGENT_LAUNCH=deny`
@@ -92,7 +92,7 @@ public nonisolated struct AcpmuxEnvironment: Sendable, Equatable {
     /// included; a Chief host passes its own home with no build, so it never comes here). Every
     /// agent shell under acpmux exports its daemon's home, so a tagged
     /// DEV app launched from one inherits it; honoring it made that app hand NIGHTLY's daemon off
-    /// to its own and every new NIGHTLY chat waited on the re-adoption (cmux#29050). Reading
+    /// to its own and every new NIGHTLY chat waited on the re-adoption. Reading
     /// another build's chats is ``attachKey``'s job, which never hands off. Any other home (a
     /// test's, one a person names) still wins.
     static func inheritsAnotherBuildsHome(_ custom: String, ownHome: URL, root: URL) -> Bool {
@@ -179,7 +179,7 @@ extension AcpmuxEnvironment {
         return isAttached && canonical(self.home) == canonical(home)
     }
 
-    /// `_acpmux/tag`: sets and removes tags of one session (a chat's mute, cx-sg1qz).
+    /// `_acpmux/tag`: sets and removes tags of one session (a chat's mute).
     public nonisolated func tag(session: String, set: [String: String], remove: [String]) async throws {
         try await AcpmuxStatusClient.tag(socketPath: socketPath, sessionId: session, set: set, remove: remove)
     }

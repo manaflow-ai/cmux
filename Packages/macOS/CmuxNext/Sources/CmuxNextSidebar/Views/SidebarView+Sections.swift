@@ -58,7 +58,7 @@ extension SidebarViewComponents {
         // The launch stops waiting for the document (it came, or never will): the bands lay out again.
         model.onAwaitsDocumentChange = { [weak self] in self?.bandsDirty = true; self?.needsLayout = true }
         SidebarPinDrops.install(self)
-        // A Shift range runs from the tiles pinned above the list into its rows (#27701).
+        // A Shift range runs from the tiles pinned above the list into its rows.
         list.leadingSelectionOrder = { [weak self] in self?.aboveRegion.content?.workspaceOrder ?? [] }
         // The footer row's items (the profile control) do not drag; its space
         // dots reorder by their own drag, dropped on the footer band
@@ -87,7 +87,7 @@ extension SidebarViewComponents {
         region.onActivateWithModifiers = { [weak self, weak region] id, flags in
             // The profile control opens its menu over itself.
             if let view = region?.itemView(id), view.showsAvatar, self?.footerBand.showProfileMenu(from: view) == true { return }
-            // A pinned workspace's tile selects as its row does: Shift the drawn range, Cmd toggles (#27701).
+            // A pinned workspace's tile selects as its row does: Shift the drawn range, Cmd toggles.
             if let workspace = region?.itemView(id)?.info.workspace,
                self?.list.modifierSelect(workspace, flags: flags.intersection(.deviceIndependentFlagsMask)) == true { return }
             self?.model.send(.activateItem(id, opensWorkspace: flags.contains(.option)))
@@ -106,7 +106,7 @@ extension SidebarViewComponents {
         let width = bounds.width
         bandsFollowHeight = false // `appHeights` sets it for an app section sized from the sidebar's height
         var hidden = SidebarItemInfo.hiddenItems(in: model.layout.sections, infos: model.resolvedItemInfo)
-        // `sidebar.showProfileControl` off (cx-wab7m): the profile button draws in no band.
+        // `sidebar.showProfileControl` off: the profile button draws in no band.
         if !design.sidebarSections.showProfileControl {
             for section in model.layout.sections { hidden.formUnion(section.items.filter { $0.ref == .builtIn(.account) }.map(\.id)) }
         }
@@ -185,7 +185,7 @@ extension SidebarViewComponents {
 
     /// Draws the one selection on the top item it names, in every band and list block: the old and new
     /// item repaint, nothing lays out (a workspace switch to a workspace with a tile, I6).
-    /// The multi-selection draws on the pinned workspaces' tiles the same way (#27701).
+    /// The multi-selection draws on the pinned workspaces' tiles the same way.
     func showActiveTopItem() {
         let active: LayoutItemID? = if case let .topItem(id)? = model.selectedItem { id } else { nil }
         for region in [aboveRegion, belowRegion, footerRegion] { (region.activeItem, region.selectedWorkspaces) = (active, model.selection) }

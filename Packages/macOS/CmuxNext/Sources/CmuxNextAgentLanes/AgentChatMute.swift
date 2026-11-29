@@ -3,7 +3,7 @@ public import CmuxNextBridge
 public import CmuxNextDaemon
 import Foundation
 
-/// Mute one agent chat's notifications (cx-sg1qz) from its tab's or sidebar
+/// Mute one agent chat's notifications from its tab's or sidebar
 /// row's menu. The mute is the chat's acpmux tag `notifications: muted`, so it
 /// lives with the chat: every window, device and the phone feed honor it, and
 /// the cmux-tui daemon posts nothing for a muted chat (no banner, no badge).

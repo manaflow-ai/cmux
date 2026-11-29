@@ -122,10 +122,10 @@ extension CloudOwnerAPIClient {
     /// `integration.connect {provider: "github"}` on `/v1/ops`, as the person, in ``teamID``'s team (`x-cmux-team`), under
     /// `key`: a replay of the key answers the same pending connection and page.
     /// `returnTo` is the app's completion link (``CloudGitHubCompletion/link(scheme:)``): GitHub's redirect comes back
-    /// to this app, which finishes the connection with its own sign-in (#46018).
+    /// to this app, which finishes the connection with its own sign-in.
     /// `repo` (`owner/name`, a Cloud start's Connect GitHub card): the API reuses an active connection that already covers
     /// it (``CloudGitHubConnects/Answer/connected``), and for an owner the App is installed on already it answers GitHub's
-    /// authorize page instead of the install page, so the person only approves and comes straight back (#55104).
+    /// authorize page instead of the install page, so the person only approves and comes straight back.
     public func gitHubConnect(key: String, returnTo: String? = nil, repo: String? = nil) async -> CloudGitHubConnects.Answer {
         var args: [String: any Sendable] = ["idempotencyKey": key]
         if let returnTo { args["returnTo"] = returnTo }
@@ -174,7 +174,7 @@ public final class CloudGitHubConnects {
     /// What one `integration.connect` answered.
     public enum Answer: Equatable, Sendable {
         case page(URL)
-        /// An active connection already covers the asked repository (`{connected: true}`): nothing to open (#55104).
+        /// An active connection already covers the asked repository (`{connected: true}`): nothing to open.
         case connected
         /// A definitive refusal or a reply this client will not use: the next click asks with a new key.
         case refused
@@ -192,7 +192,7 @@ public final class CloudGitHubConnects {
 
     /// A completion finished (``CloudGitHubChanges/count`` moved): every page asked before is spent, since its state names
     /// a connection that is no longer pending. The next click asks again, so a repository the link still left out gets
-    /// a fresh page instead of the used one (#55104).
+    /// a fresh page instead of the used one.
     public func forgetPages() { flows = [:] }
 
     /// The page to open for `team` at `now`: the one asked before while it holds, else what `ask(key)` answers.
@@ -426,7 +426,7 @@ public struct CloudGitHubPicker {
     /// team's status says nothing of that repository (a connection on the person's own account is `ready`, and its
     /// settings page can never add an organization's repository, nor does GitHub's save there carry a state to finish
     /// anything with), so the API is asked for it: an active connection that covers it answers ``Connect/connected``,
-    /// and an owner with the App installed answers GitHub's authorize page, whose redirect the app finishes (#55104).
+    /// and an owner with the App installed answers GitHub's authorize page, whose redirect the app finishes.
     ///
     /// `addAccount`: the picker's Add organization. A connected team gets GitHub's install page too (its account chooser
     /// lists the organizations the App is not on yet), as a new connection beside the first, instead of the first one's
@@ -449,7 +449,7 @@ public struct CloudGitHubPicker {
             case .refused, .noAnswer: return .failed
             }
         }
-        // A pending connection never blocks a click (#46018): one this launch can't resume (another launch's, or one
+        // A pending connection never blocks a click: one this launch can't resume (another launch's, or one
         // whose return failed) can't be finished, and it expires on its own; the API adds a new one beside it.
         let returnTo = CloudGitHubCompletion.link(scheme: auth.configuration.callbackScheme)
         // An API from before the completion link refuses its params (`validation.invalid`): ask again without it, and the

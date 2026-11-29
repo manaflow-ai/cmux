@@ -1,6 +1,6 @@
 public import CmuxNextSettings
 
-/// What Start Agent's floating chat (cx-b9qi) draws around its chat, pushed
+/// What Start Agent's floating chat draws around its chat, pushed
 /// as the `floatingState` event whenever it changes (the page's
 /// floatingState.ts): whether the panel holds a running chat, floats over
 /// other windows, and is folded to its compact bar.

@@ -31,7 +31,7 @@ nonisolated final class AcpmuxSocketWait: Sendable {
         }
         // Ends once the source has let go of the descriptor (its cancel handler ran).
         let released = AcpmuxSocketWait()
-        // Both handlers are set before the source is activated (#46746). Changing a handler of an
+        // Both handlers are set before the source is activated. Changing a handler of an
         // active source is not a plain store: libdispatch routes it through a barrier on the
         // source, racing the event handler that a ready descriptor keeps firing and the cancel
         // right after it. That race crashed this queue's drain on a listless source.

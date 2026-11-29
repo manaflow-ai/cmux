@@ -52,7 +52,7 @@ public struct SidebarMapping {
     }
 
     /// Whether an idle shell at a machine's home names its account there, not the work: this Mac (a new Mac's first
-    /// terminal read "admin", its login name; first-run findings row 19) and a Cloud machine ("cmux", #36283). Such a
+    /// terminal read "admin", its login name; first-run findings row 19) and a Cloud machine ("cmux"). Such a
     /// workspace reads `terminalTitle` ("Terminal"). An SSH computer or a paired server keeps its folder: the account
     /// there names which computer it is.
     public static func homeNamesAccount(_ kind: SidebarMachine.Kind) -> Bool { kind == .local || kind == .cloud }
@@ -72,7 +72,7 @@ public struct SidebarMapping {
     public typealias ListingSource = (WorkspaceModel, @escaping () -> Bool) -> Bool
 
     /// What a browser workspace's row shows of its front tab's page
-    /// (cx-e32b): the title in place of a name the user never gave, and the
+    ///: the title in place of a name the user never gave, and the
     /// favicon in place of an icon the user never chose.
     public struct PageFace {
         public var title: String?
@@ -142,7 +142,7 @@ public struct SidebarMapping {
             newTabTitle: newTabTitle, pageFace: pageFace,
             tabTitle: tabTitle, notificationText: notificationText, iconAsset: iconAsset, harnessIcons: harnessIcons,
             homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces))
-        // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are what
+        // The home workspace (`kind` "home") and a window's own Home are what
         // the Home item in the top section shows; neither is also a workspace row (nxdog28)
         // while that item is in the layout (`hidesHomeWorkspace`).
         let listed = daemonSections.map { section in
@@ -170,7 +170,7 @@ public struct SidebarMapping {
                     id: GroupID(group.id.rawValue),
                     name: group.name,
                     color: color(group.color) ?? .grey,
-                    // A custom `#RRGGBB` (cx-25az) or no color (`none`) draws instead of the token. No stored color, or one
+                    // A custom `#RRGGBB` or no color (`none`) draws instead of the token. No stored color, or one
                     // this Mac cannot read, is no color: a group shows a color only when a person picked one
                     // (Leo 2026-10-31: "WHERE IS ORANGE COMING FROM").
                     custom: color(group.color) != nil ? nil : (group.color.flatMap { GroupTint(wire: $0)?.wire } ?? GroupTint.noneWire),
@@ -307,7 +307,7 @@ public struct SidebarMapping {
     }
 
     /// Whether a workspace's `name` is a name its chat had before a rename (acpmux `formerNames`) and has no longer.
-    /// `agents chat new --name` pins the workspace to the chat's name (user, revision 1, #56422); renaming the chat
+    /// `agents chat new --name` pins the workspace to the chat's name (user, revision 1); renaming the chat
     /// later moves that name into `formerNames`, and the workspace follows the rename (Leo, 2026-11-22: "RENAMES
     /// NEED TO BE PROPAGATED TO THE VISIBLE AREAS AND IT SHOULD ALL BE REFLECTED"). A name the chat still has
     /// stays pinned, so its first-prompt title never replaces it.
@@ -458,7 +458,7 @@ public struct SidebarMapping {
 
     /// A folder of another computer (SSH, Cloud) as its shell prompt writes it: its account's
     /// home (`/Users/<name>` or `/home/<name>`) as `~`. The app does not know that machine's home
-    /// otherwise, and this Mac's home says nothing about it (cx-gaq9).
+    /// otherwise, and this Mac's home says nothing about it.
     public static func abbreviateRemote(_ path: String) -> String {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count >= 3, parts[0].isEmpty, parts[1] == "Users" || parts[1] == "home", !parts[2].isEmpty,

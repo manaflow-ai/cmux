@@ -1,7 +1,7 @@
 extension DaemonStore {
     /// The scrolling column holding `pane`: the column a tab opened beside it follows, so a new
     /// column opens right of it, where the pane keeping focus keeps it in view. The daemon's default
-    /// is after the last column, past the panes already beside it and off screen (cx-u1yn). Nil for
+    /// is after the last column, past the panes already beside it and off screen. Nil for
     /// a pane in a docked column or on a screen without columns.
     /// - Parameter pane: The pane a new column opens beside (an agent chat's, a link's source).
     /// - Returns: Its column's handle, or nil.

@@ -51,7 +51,7 @@ package protocol HiddenChatPagesHost: AnyObject {
     func dropReleasedFrame(_ key: String)
 }
 
-/// The hidden agent chat pages' clocks (cx-x15rz): when a hidden page freezes, thaws or goes (`AgentPageHibernation` does it).
+/// The hidden agent chat pages' clocks: when a hidden page freezes, thaws or goes (`AgentPageHibernation` does it).
 ///
 /// A chat that is not drawn and is proven idle gives back its page (Leo, 2026-11-14: "obviously if
 /// something isn't drawn/is completely proven idle then dont bother taking memory... but if it's working
@@ -156,7 +156,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         self.freezeDeadline = freezeDeadline
     }
 
-    // A generic main-actor class's isolated deinit crashes the Release optimizer (#23050); nothing to clean up.
+    // A generic main-actor class's isolated deinit crashes the Release optimizer; nothing to clean up.
     nonisolated deinit {}
 
     /// Re-plan only when the watch or the turn of a hidden or frozen page changes, never for another chat's turn:
@@ -390,7 +390,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
 
     /// The release of tab `key` kept its page (it held prompts, or said nothing in time): it is
     /// asked again after ``keptRecheck``, on the planner's own deadline, as nothing else may plan
-    /// again (cmux#32277). Its hide or show resets that.
+    /// again. Its hide or show resets that.
     package func keptForNow(_ key: String) {
         guard let host, hiddenAt[key] != nil else { return }
         retryAt[key] = host.pageClock() + .seconds(Self.keptRecheck)

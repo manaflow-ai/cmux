@@ -75,7 +75,7 @@ public extension JSONValue {
 /// (nil for a read), and the wire origin.
 public typealias CloudAppOp = @Sendable (_ op: String, _ args: JSONValue, _ key: String?, _ origin: AppsRunRequest.Origin) async throws -> JSONValue
 
-/// A machine's pause or start on the app-server link (`cloud.machine.pause`, `cloud.machine.start`; cmux#32708), never
+/// A machine's pause or start on the app-server link (`cloud.machine.pause`, `cloud.machine.start`), never
 /// the classic `/api/vm`, which cannot reach a CloudDO machine. CloudDO answers once the provider call landed, so a
 /// pause's answer means its active slot is free; a call longer than CloudDO's wait answers `mutation.indeterminate`,
 /// asked again with the same key (it joins the call in flight) while Rust says so

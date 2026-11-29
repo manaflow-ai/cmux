@@ -4,7 +4,7 @@ import Foundation
 
 /// One ``AgentPaneGitLink`` per machine. A chat tab's git reads go to the session
 /// host of the machine that holds it, so a Cloud or SSH chat's Changes and file search read the
-/// folder on that machine, never a folder of the same path on this Mac (cx-d0tq).
+/// folder on that machine, never a folder of the same path on this Mac.
 final class AgentPaneGitLinks {
     /// This Mac's link.
     let local: AgentPaneGitLink

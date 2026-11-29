@@ -1,7 +1,7 @@
 public import Foundation
 public import Network
 
-/// A browser profile's own proxy (#24432): every page of the profile, in
+/// A browser profile's own proxy: every page of the profile, in
 /// either engine, exits through it; a profile without one stays direct.
 ///
 /// The record holds no secret. An upstream that needs credentials goes

@@ -75,7 +75,7 @@ struct PaneBrowserTabOpener {
         let browserTabs = services.cache.browserTabs
         let route = BrowserTabRoute(isLocal: daemon.isLocal, connected: daemon.connection != nil,
                                     servesTabs: browserTabs.isAvailable(in: controller.pane))
-        // Another machine that is not connected says so (cx-2cob).
+        // Another machine that is not connected says so.
         if route == .refuseNotConnected {
             child?.close()
             services.registry.refuse(RemoteStrings.browserMachineNotConnected(browserTabs.machineName(daemon)))

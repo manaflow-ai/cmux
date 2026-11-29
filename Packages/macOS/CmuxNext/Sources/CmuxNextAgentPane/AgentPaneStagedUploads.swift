@@ -68,7 +68,7 @@ package final class AgentPaneStagedUploads<Target> {
         expiry = DemandTimer(owner: owner)
     }
 
-    // A generic main-actor class's isolated deinit crashes the Release optimizer (#23050, #23233);
+    // A generic main-actor class's isolated deinit crashes the Release optimizer;
     // the DemandTimer cancels its own deadline when it goes.
     nonisolated deinit {}
 

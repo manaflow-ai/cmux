@@ -28,7 +28,7 @@ enum SidebarDaemonReorder {
     }
 
     /// Sends reorder commands one after another in one task: each index
-    /// assumes the previous command applied. A rejection re-syncs and says why (#26382).
+    /// assumes the previous command applied. A rejection re-syncs and says why.
     private static func run(_ commands: [WorkspaceMovePlan.Command], on daemon: DaemonService, edit: SidebarPendingEdits.Token?,
                             failed: @escaping @MainActor (ActionWorkFailure) -> Void, bridge: SidebarBridge) {
         let keys = Dictionary(daemon.store.workspaces.compactMap { model in model.key.map { (model.id, $0) } },

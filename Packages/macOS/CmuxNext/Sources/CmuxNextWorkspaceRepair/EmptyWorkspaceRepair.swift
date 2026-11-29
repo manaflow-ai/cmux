@@ -33,7 +33,7 @@ import os
 /// Observable through `states` (`isSettling`): a window shows nothing,
 /// rather than the new-workspace actions, while its workspace is settling.
 /// A failed first terminal is kept in `failures` and shown with a retry,
-/// not refilled by itself on that connection (cx-tzlqb).
+/// not refilled by itself on that connection.
 @MainActor @Observable
 public final class EmptyWorkspaceRepair {
     /// Who is giving a workspace its first terminal.
@@ -125,7 +125,7 @@ public final class EmptyWorkspaceRepair {
         observe(store)
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -235,7 +235,7 @@ public final class EmptyWorkspaceRepair {
     /// The store's home workspace (workspace-kind-v1) starts empty on
     /// purpose and the daemon never closes it: HomeService owns its content
     /// (the Chief conversation tab), so it is neither repaired nor closed; nor is a window's own
-    /// Home (cmux#27880), whose page the app makes.
+    /// Home, whose page the app makes.
     private static func isHome(_ workspace: WorkspaceModel) -> Bool {
         workspace.isAnyHome
     }
@@ -286,7 +286,7 @@ public final class EmptyWorkspaceRepair {
             } catch {
                 // Still open: keep the last-tab-close evidence, so the next
                 // change this repair sees closes it again instead of refilling
-                // it with a terminal (#17632). Only when nothing newer replaced
+                // it with a terminal. Only when nothing newer replaced
                 // it: after a reconnect (a new epoch) the old evidence is stale,
                 // and a pane seen on the new connection already recorded its own.
                 // Either way the workspace is examined again on the next change:
@@ -373,7 +373,7 @@ public final class EmptyWorkspaceRepair {
 
     /// A person's first tab in an existing empty workspace (Cmd-T): a failure
     /// releases it with its reason; `populating` would leave it `.closing`
-    /// (blank, every later Cmd-T dropped, cx-tzlqb).
+    /// (blank, every later Cmd-T dropped).
     public func fillFirstTab<T>(_ key: WorkspaceKey, _ body: () async throws -> T) async throws -> T {
         states[key] = .awaitingPane
         clearFailure(key)

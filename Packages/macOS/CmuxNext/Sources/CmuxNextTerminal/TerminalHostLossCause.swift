@@ -1,4 +1,4 @@
-/// What a lost host left as evidence (tab `end.cause`, cx-0tgl): the first
+/// What a lost host left as evidence (tab `end.cause`): the first
 /// signal it recorded and who sent it, and whether it had panicked. The
 /// banner names it after the reason, in localized words.
 public nonisolated struct TerminalHostLossCause: Sendable, Equatable {

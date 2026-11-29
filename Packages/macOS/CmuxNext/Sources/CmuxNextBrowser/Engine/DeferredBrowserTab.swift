@@ -9,7 +9,7 @@ public import Observation
 /// cannot take the app down on every launch), for a Chromium tab while
 /// Chromium cannot start, and for a restored Chromium tab while its page is
 /// made. It shows the page background, as Chrome does while it loads a tab
-/// restored after a relaunch, never a picture of the run before (cmux#57419).
+/// restored after a relaunch, never a picture of the run before.
 @Observable
 public final class DeferredBrowserTab: BrowserTab {
     public let id: BrowserTabID

@@ -15,7 +15,7 @@ nonisolated public struct AppcastItem: Sendable, Equatable {
     public var releaseNotesURL: URL?
     public var downloadURL: URL?
     /// The item's `<description>`: on nightly-next, a short plain-text
-    /// changelog ("New: …", one line per change; cx-lntk).
+    /// changelog ("New: …", one line per change).
     public var itemDescription: String?
     /// `<pubDate>`.
     public var date: Date?

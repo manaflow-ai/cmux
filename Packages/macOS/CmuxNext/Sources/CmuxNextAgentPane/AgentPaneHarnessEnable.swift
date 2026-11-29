@@ -108,8 +108,8 @@ extension AgentPaneTransport {
     /// check and the gesture rule: acpmux's prompt for the frame's (canonical) folder and id, the
     /// sheet, and on Enable the prompt's sha256 in the frame. Declined on Cancel, without a sheet,
     /// while another confirmation is open (app-wide, one at a time), or without a prompt. Without a
-    /// prompt the page learns why: acpmux's refusal (`detail`, cx-cuk4), or `reason`
-    /// ``promptUnavailable`` when acpmux did not answer with one (down, too slow; cx-nt39g).
+    /// prompt the page learns why: acpmux's refusal (`detail`), or `reason`
+    /// ``promptUnavailable`` when acpmux did not answer with one (down, too slow).
     func confirmHarnessEnable(_ box: FrameBox) async -> (confirmed: Bool, detail: String?, reason: String?) {
         guard let folder = box.param("folder"), let id = box.param("id"), let requestHarnessEnable else { return (false, nil, nil) }
         let gate = confirmationGate

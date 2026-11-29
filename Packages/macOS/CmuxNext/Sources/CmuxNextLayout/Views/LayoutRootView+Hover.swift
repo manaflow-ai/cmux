@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 
-/// Divider hover (cx-ww20): each screen view owns the hover of its
+/// Divider hover: each screen view owns the hover of its
 /// handles and recomputes it from the pointer and the current frames. The
 /// root adds the window-level inputs: key-window changes and the app's
 /// pass-through panels.

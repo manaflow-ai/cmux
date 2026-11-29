@@ -21,7 +21,7 @@ extension ChiefWelcome {
 
     /// The welcome with `registry`'s current shortcuts; unbound actions are left out. `anyAppOn`:
     /// whether Start Agent from Any App's system-wide key is on now (no link to turn it on). The actions
-    /// and their order are `welcome.shortcutActions`: the shortcuts people use every day (cmux#48416),
+    /// and their order are `welcome.shortcutActions`: the shortcuts people use every day,
     /// then Start Agent from Any App, whose key is off until the person turns it on.
     @MainActor public static func text(_ registry: ActionRegistry, anyAppOn: Bool = false) -> String {
         let actions: ShortcutActions = welcomeRule("welcome.shortcutActions", HomeRules.Empty(),

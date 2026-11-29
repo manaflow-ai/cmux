@@ -58,7 +58,7 @@ public enum SSHFailure: Error, Hashable, Sendable {
     /// A failed link (`cmux-tui remote connect`): ssh's own failures as
     /// `classify` names them; otherwise the last distinct stderr lines, so
     /// the machine's cmux-tui error that ssh relayed (a daemon that cannot
-    /// open its state) stays next to the client's last line (cx-zdh8).
+    /// open its state) stays next to the client's last line.
     public static func classifyLink(stderr: String) -> SSHFailure? {
         guard let failure = classify(status: 255, stderr: stderr) else { return nil }
         guard case .remoteFailed = failure else { return failure }

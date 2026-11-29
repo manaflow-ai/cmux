@@ -181,7 +181,7 @@ public final class PageInputReadiness {
     /// Reads the page's readiness state now instead of waiting for its message: the key dispatcher asks
     /// while it keeps keys for a page that is not ready. Under a busy launch the page's `true` could be
     /// lost on its way (Chromium's Runtime gap after a commit), and every key typed then waited for a
-    /// message that never came: all 600 at L4 (hq#15723). The state is an evaluation's value, so no
+    /// message that never came: all 600 at L4. The state is an evaluation's value, so no
     /// message has to arrive. A state read before a new document reported not ready is dropped. Until the page
     /// is ready the state is read again every ``refreshInterval``, ``refreshLimit`` times at most.
     public func refresh() {
@@ -220,7 +220,7 @@ public final class PageInputReadiness {
     /// the page's state is read again, and when its focus moved since `expected` to another editable element, text
     /// typed before the page took keys goes there. A chat composer that mounts again at launch (a new chat
     /// attaching) moves the focus right after the page reports ready, and the first keys typed were dropped with
-    /// the old element (1 to 9 of 600 per launch, hq#15723).
+    /// the old element (1 to 9 of 600 per launch).
     public func epochAfterRefusedInsert(at expected: Int) async -> Int? {
         let before = notReadyReports
         guard let state = Self.parseState(await readState()), notReadyReports == before else { return nil }

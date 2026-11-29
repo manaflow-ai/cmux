@@ -159,7 +159,7 @@ import QuartzCore
     /// a finished settle would otherwise show the page back at 0 for the
     /// frames before its completion removes it (the old rows drawn over the
     /// new list). A move without a spring holds its value the same way
-    /// (cx-gq1k): AppKit's geometry pass for a page just inserted at a
+    ///: AppKit's geometry pass for a page just inserted at a
     /// swipe's first event reset its transform, so the next space's rows drew
     /// at 0 over the live list until the next event. At 0 nothing is held.
     private func translate(_ view: NSView, _ x: CGFloat, animated spring: MotionSpring?) {

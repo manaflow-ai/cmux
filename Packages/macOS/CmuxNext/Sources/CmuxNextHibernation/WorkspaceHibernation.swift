@@ -201,7 +201,7 @@ public final class WorkspaceHibernation {
 
     /// A window opened or closed (`WindowManager.controllers`' didSet). The window list is not observable, so the
     /// shown-set follow can miss a close; this re-reads both shown sets, and closing the last window of a space
-    /// plans a pass within a minute like a space switch (#30854). Re-reading an unchanged set does nothing.
+    /// plans a pass within a minute like a space switch. Re-reading an unchanged set does nothing.
     public func windowsDidChange() {
         noteShown(host.hibernationShownWorkspaces())
         noteShownSpaces(host.hibernationShownSpaces())

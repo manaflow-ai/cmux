@@ -187,7 +187,7 @@ public final class BrowserHistoryWriter {
         return entries.count == history?.entries.count && keepsFileAccess(entries, shown: shown)
     }
 
-    /// Engine tags of state saved under the file-field and form-post rules (cx-5djb2). State
+    /// Engine tags of state saved under the file-field and form-post rules. State
     /// saved before them ("webkit", "chromium") can name chosen files, so restore drops it.
     static let webKitTag = "webkit-2", chromiumTag = "chromium-2"
 

@@ -5,20 +5,20 @@ public import Foundation
 /// What the chat header shows from the chat's tab, read with `pane.tabState` and pushed as the
 /// `headerState` event when it changes (the page's header/headerState.ts): the pin the "..." menu's
 /// labels read, whether the panes beside the chat show ([+] New tab reads Hide tabs), and the
-/// header splits whose button is lit because the split it opened is open (cx-00n1).
+/// header splits whose button is lit because the split it opened is open.
 public struct AgentPaneHeaderState: Equatable, Sendable {
     public var pinned: Bool
     public var sideTabs: Bool
     /// The header actions (`splitRight`, `splitBrowserRight`) whose split is open, sorted.
     public var lit: [String]
-    /// The chat folder's branch's pull request, when it has one (cx-tcwj).
+    /// The chat folder's branch's pull request, when it has one.
     public var pullRequest: AgentPanePullRequest?
     /// The chat's workspace, for the glass toolbar's title (`experiments.glassToolbarGroups`); nil
     /// when the store does not list the chat.
     public var workspace: AgentPaneHeaderWorkspace?
-    /// The "..." menu offers Move to Floating Chat (Start Agent's floating chat is on, cx-b9qi).
+    /// The "..." menu offers Move to Floating Chat (Start Agent's floating chat is on).
     public var floatingChat: Bool
-    /// The header offers Session Info (Debug Settings `agent.sessionInfo`, cx-ncc.101). The init
+    /// The header offers Session Info (Debug Settings `agent.sessionInfo`). The init
     /// reads the toggle unless given, so a watch that builds the state observes it. The page reads it as `inspector` (``json``), a wire name kept so a page and an
     /// app from either side of the rename still agree.
     public var sessionInfo: Bool

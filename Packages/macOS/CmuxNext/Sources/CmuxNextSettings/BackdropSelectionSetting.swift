@@ -54,7 +54,7 @@ public struct BackdropSelectionSetting: Sendable {
     }
 
     /// The background when neither key is set, or the set one is invalid: off. Art is opt-in
-    /// (cx-t2x); turning it on by default is this one line (for example `.art(.degasHalevy)`).
+    ///; turning it on by default is this one line (for example `.art(.degasHalevy)`).
     public nonisolated static let defaultSelection: BackdropSelection? = nil
 
     /// ``defaultSelection``'s bundled art, if it is art.

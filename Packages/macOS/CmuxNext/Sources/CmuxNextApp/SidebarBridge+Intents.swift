@@ -108,7 +108,7 @@ extension SidebarBridge {
             for (daemon, key) in keys(ids) {
                 let update: FieldUpdate<String> = color.map { .set($0.rawValue) } ?? .clear
                 let resource = daemon.store.stateResourceID(workspace: key)
-                // A store intent (#25657): the color stays through every live recompute until the reply settles it,
+                // A store intent: the color stays through every live recompute until the reply settles it,
                 // and a refusal takes it back; without it the next recompute showed the old color until the echo.
                 command("set-workspace-metadata", on: daemon, for: intent, change: .setWorkspaceColor(key: key, color: color?.rawValue)) { c in try await c.state.setWorkspaceIdentity(key, resource: resource, color: update) }
             }
@@ -122,7 +122,7 @@ extension SidebarBridge {
             // One gesture, one closed group per daemon: one Reopen Closed brings the group's workspaces back.
             var closes: [(label: String, daemon: DaemonService, body: DaemonCommandBody)] = []
             WorkspaceClose.close(members) { daemon, label, body in closes.append((label, daemon, body)) }
-            // A pending edit until every close is in its store (#26382): the rows leave in this turn and no live
+            // A pending edit until every close is in its store: the rows leave in this turn and no live
             // recompute shows them again; a failed close brings back what did not close and says why.
             rows.send(rows.edits.add(intent), closes, failed: saveFailed(intent))
         case .switchProfile(let profile):
@@ -161,7 +161,7 @@ extension SidebarBridge {
     }
 
     /// `set-workspace-metadata` with the pin, per owning daemon, for `intent`. `edit` (the pending edit that shows the
-    /// pin, #26382) holds until every daemon's store has it, or a failure takes it back and says why. A daemon without
+    /// pin) holds until every daemon's store has it, or a failure takes it back and says why. A daemon without
     /// `workspace-pin-v1` gets nothing and says so: its rows go back where they were when the edit settles.
     private func sendPinned(_ ids: [SidebarWorkspaceID], _ pinned: Bool, edit: SidebarPendingEdits.Token?, for intent: SidebarIntent) {
         let owners = keys(ids), failed = saveFailed(intent), plan = SidebarBridgeRules().pinCommands(supports: owners.map { $0.0.supports(DaemonCapabilities.workspacePin) })
@@ -191,7 +191,7 @@ extension SidebarBridge {
         return (daemon, pairs.map(\.1))
     }
 
-    /// What a failed save of `intent` does (#26382): the rows show their owner's state again, and the person sees
+    /// What a failed save of `intent` does: the rows show their owner's state again, and the person sees
     /// why where refusals show ("<change> did not apply: <reason>", `SidebarIntent.saveAction`).
     func saveFailed(_ intent: SidebarIntent) -> @MainActor (ActionWorkFailure) -> Void {
         { [weak self] failure in
@@ -219,7 +219,7 @@ extension SidebarBridge {
                                      harnessIcons: { [weak services] in services?.harnessIconLookup ?? .none })
         sections = WorkspaceGroupConfigLook(config: services.settings?.snapshot.workspaceGroups ?? WorkspaceGroupConfig(), machines: services.machines)
             .applying(to: sections)
-        // A connecting SSH machine keeps its pending row through a resync (cx-gaq9).
+        // A connecting SSH machine keeps its pending row through a resync.
         if !model.groupsByComputer { sections = SSHConnectingRows.adding(services.machines, to: sections, window: state.id, windows: services.windows.connectingRowWindows(making: state.id)) }
         rows.show(SidebarScreenActions(macs: services.macScreenPages.hub?.macScreenAvailability ?? [:], aliases: DaemonService.screenDeviceAliases(in: services.machines.daemons), sharing: services.macScreenPages.hub?.thisDevice?.macScreenShared ?? false).applying(to: sections), shownAt: shownAt)
         model.profiles = SidebarSpaceBar.profiles(services.machines.local, window: state.id, windows: services.windows)
@@ -227,7 +227,7 @@ extension SidebarBridge {
     }
 
     /// Sends one command for `intent`, shown at once through the store's intent log when it has a store
-    /// `change`; a failure re-syncs the sidebar and says why (#26382).
+    /// `change`; a failure re-syncs the sidebar and says why.
     private func command(_ label: String, on daemon: DaemonService, for intent: SidebarIntent, change: Intent? = nil,
                          _ body: @escaping DaemonCommandBody) {
         // The change goes in the store in this turn, with the row's own update, so no recompute between shows the old value.

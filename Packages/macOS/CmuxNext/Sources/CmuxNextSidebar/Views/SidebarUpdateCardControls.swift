@@ -39,7 +39,7 @@ public nonisolated enum SidebarUpdateButtonStyle: String, Sendable, CaseIterable
 
 /// How the Update Ready card lays out its one action, Restart to Update (Leo 2026-11-07, once
 /// updates download by themselves: "we're gonna need a more, probably a more prominent sort of
-/// button or something"; #39682). Three directions for the gallery
+/// button or something"). Three directions for the gallery
 /// (`AARestartToUpdateGalleryTests`); `card` stays the default until one is picked.
 public nonisolated enum SidebarUpdateCardLayout: String, Sendable, CaseIterable, Hashable, TunableChoice {
     /// Title and Hide, the version, the Automatic Updates switch, then a full-width Restart to Update.

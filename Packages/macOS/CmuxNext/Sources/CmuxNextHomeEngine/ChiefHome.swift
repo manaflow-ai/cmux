@@ -71,7 +71,7 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     }
 
     /// Whether this home may take in the old per-tag Chiefs (`ChiefMigration`):
-    /// only NIGHTLY's (per-build isolation S6, cx-is1kf.7), never a build's
+    /// only NIGHTLY's (per-build isolation S6), never a build's
     /// own home, an explicit test home (rule 1) or a home of no bundle.
     public var importsOldChiefs: Bool { described?.importsOldChiefs ?? false }
 

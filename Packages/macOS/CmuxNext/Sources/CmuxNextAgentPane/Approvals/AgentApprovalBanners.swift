@@ -1,7 +1,7 @@
 import Foundation
 public import UserNotifications
 
-/// One agent chat permission prompt a banner can answer (cx-kz6m0.2): the only pending prompt
+/// One agent chat permission prompt a banner can answer: the only pending prompt
 /// of a chat on this Mac's acpmux, read when its "needs input" banner posts.
 public nonisolated struct AgentApproval: Sendable, Equatable {
     public var session: String
@@ -39,7 +39,7 @@ public extension AgentApprovalAnswering {
     func answerAlways(_ approval: AgentApproval) async -> Bool { false }
 }
 
-/// The approval banners of this launch, by tab (cx-kz6m0.2). A banner waits for its chat's
+/// The approval banners of this launch, by tab. A banner waits for its chat's
 /// prompt read; a read the tab outlived (read meanwhile, or notified again) posts nothing. A
 /// newer banner on a tab retires the older one's buttons, so each tab holds at most one.
 @MainActor

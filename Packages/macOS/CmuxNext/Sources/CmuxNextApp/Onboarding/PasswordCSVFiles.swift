@@ -81,7 +81,7 @@ struct PasswordCSVFiles {
     static let toastID = "password-csv-imported"
 
     /// One toast per file (the prefix and a hash of its path), so a second import's toast stands
-    /// beside the first file's offer instead of replacing it (cx-dwg.8).
+    /// beside the first file's offer instead of replacing it.
     static func fileToastID(_ url: URL) -> String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325 // FNV-1a: stable across launches, unlike Hasher
         for byte in url.standardizedFileURL.path.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
@@ -94,7 +94,7 @@ struct PasswordCSVFiles {
     /// not go in (a conflict keeps the saved password, a rejected row), the
     /// file may be the only copy: it stays and the toast offers Move to Trash,
     /// as it does when the move fails. Conflicts the `hold` kept are offered
-    /// for Replace first (cx-dwg.6).
+    /// for Replace first.
     static func trash(_ url: URL, report: PasswordImportReport, hold: PasswordConflictHold? = nil,
                       windowLookup: @escaping @MainActor () -> NSWindow? = { NSApp.keyWindow ?? NSApp.mainWindow }) {
         let summary = summaryLines(report)

@@ -151,7 +151,7 @@ final class AgentPageChats {
         }
     }
 
-    /// Sandboxed sends run through `services`' signed-in Cloud client (hq#3367), only while Labs >
+    /// Sandboxed sends run through `services`' signed-in Cloud client, only while Labs >
     /// Show Preview Features is on and Cloud isn't turned off by policy. Each waits for its Run's
     /// receipt through ``CloudDaemon/runSandbox(task:agent:timeoutMs:idempotencyKey:incognito:teardown:callsMargin:now:follow:)``,
     /// which answers by the task timeout plus teardown whatever the calls do. The Run's wait is

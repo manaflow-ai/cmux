@@ -81,7 +81,7 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
     }
 
     /// A transcript's lines with this process's environment: `load`'s default reader, a named
-    /// function because an async closure literal as a parameter default can corrupt the heap (cx-bsue).
+    /// function because an async closure literal as a parameter default can corrupt the heap.
     @concurrent package static func transcriptLines(of session: AgentTranscriptText.Session) async -> [String]? {
         await AgentTranscriptText.lines(of: session)
     }

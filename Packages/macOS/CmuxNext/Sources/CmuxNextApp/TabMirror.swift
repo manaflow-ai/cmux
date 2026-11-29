@@ -4,7 +4,7 @@ import os
 
 /// A tab the store just created, once its tree has it. The creation reply can come before the
 /// tree mirrors the tab, and an action on the tab then is refused ("no tab"): [+] New tab's page
-/// stayed in the chat's pane because its move ran in that gap (cx-65br).
+/// stayed in the chat's pane because its move ran in that gap.
 enum TabMirror {
     typealias Locate = @MainActor (String) -> (pane: PaneID, daemon: DaemonService)?
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.tab-mirror")

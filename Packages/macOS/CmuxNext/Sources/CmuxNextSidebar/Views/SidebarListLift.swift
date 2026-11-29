@@ -27,7 +27,7 @@ import AppKit
 
     /// `block` grown over the members' lines of the open groups among `rows`, each row placed by `frame`
     /// (default: its layout frame). The lift, the landing and a settled drop all use it, so a group's card
-    /// keeps one frame from lift to landing (#23975).
+    /// keeps one frame from lift to landing.
     static func withLines(_ list: SidebarListView, _ rows: [SidebarRow], _ block: NSRect,
                           frame: ((SidebarRow) -> CGRect)? = nil) -> NSRect {
         guard rows.count > 1 else { return block }
@@ -46,7 +46,7 @@ import AppKit
     static func content(_ list: SidebarListView, _ rows: [SidebarRow], in block: NSRect) -> NSView? {
         guard rows.count > 1 else { return rows.first.map { rowView(list, $0) } }
         let container = SidebarLiftBlockView(frame: NSRect(origin: .zero, size: block.size))
-        // The group's members' line rides under the rows on the card, as in the list (cx-qno.17): the list's own
+        // The group's members' line rides under the rows on the card, as in the list: the list's own
         // line view, the same shape and color, painted in the scope the card lands in.
         for line in lines(list, rows) {
             let view = GroupLineView()

@@ -2,7 +2,7 @@ public import CmuxNextSettings
 public import Foundation
 
 public extension PageDescriptor {
-    /// The Stats page (webviews/src/pages/stats, hq#1920): this computer's agent work, read only.
+    /// The Stats page (webviews/src/pages/stats): this computer's agent work, read only.
     /// Its one op `cmux.stats.summary` is relayed to the local acpmux, which folds its session logs;
     /// nothing leaves the machine.
     static let stats = PageDescriptor(id: "cmux.stats", resource: "stats", namespaces: ["cmux.stats."])

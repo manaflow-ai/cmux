@@ -19,7 +19,7 @@ final class SidebarListDrag {
     /// A workspace card's head row height (`head`, its first lifted row):
     /// the card may carry more rows below it, but drops resolve against the
     /// head alone, as for a one-row card, so its centre can still reach a
-    /// row's onto band (cx-ikxz).
+    /// row's onto band.
     var headHeight: CGFloat?
     /// A dragged group's drag (`SidebarGroupDrag`): the frozen base, the capped card and its slot. Nil for every
     /// other drag; a group drag always has one (`SidebarListView.beginGroupDrag`).

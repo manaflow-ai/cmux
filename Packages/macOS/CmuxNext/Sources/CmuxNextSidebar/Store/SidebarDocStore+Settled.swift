@@ -10,7 +10,7 @@ extension SidebarDocStore {
     /// Returns once ``isSettled`` holds: now, or when the last reply or load in flight ends.
     /// Event-driven (each reply and load end resumes the waiters), no polling and no quiet window.
     /// A classic import waits here so a workspace's group write comes after its slot move: a slot
-    /// move landing after it would take the workspace out of its group again (#28425).
+    /// move landing after it would take the workspace out of its group again.
     public func settled() async {
         while !isSettled {
             await withCheckedContinuation { waiter in

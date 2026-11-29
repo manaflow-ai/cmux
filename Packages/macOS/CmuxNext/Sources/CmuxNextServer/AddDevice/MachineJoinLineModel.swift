@@ -47,13 +47,13 @@ public final class MachineJoinLineModel {
     }
 
     /// `Task.sleep(for:)`, the countdown's default sleep: a named function, not an async closure
-    /// literal, as a default argument (crash ratchet, cx-bsue).
+    /// literal, as a default argument (crash ratchet).
     @Sendable public nonisolated static func taskSleep(_ duration: Duration) async throws {
         // wakeup-allow: the visible countdown's one-second step (startCountdown), only while a line shows.
         try await Task.sleep(for: duration)
     }
 
-    // Not an isolated deinit (cx-t7hu): each handle is Sendable and stops from any thread.
+    // Not an isolated deinit: each handle is Sendable and stops from any thread.
     nonisolated deinit {
         countdown?.cancel()
         mesh?.cancel()

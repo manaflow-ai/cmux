@@ -2,7 +2,7 @@ import CmuxHomeCore
 import CmuxNextDaemon
 import Foundation
 
-/// The owner's thread and page reads (`conversation-thread-v1`, cx-59n8.6) as the shared Home
+/// The owner's thread and page reads (`conversation-thread-v1`) as the shared Home
 /// core's types, through the `mapping.thread`, `threadPage`, `conversationPage` and `historyPage`
 /// ops. `identity`: a cloud owner's rows (its account's id as Home's); nil keeps every id.
 nonisolated extension HomeCoreMapping {

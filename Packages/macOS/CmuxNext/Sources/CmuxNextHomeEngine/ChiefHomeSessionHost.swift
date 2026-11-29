@@ -1,7 +1,7 @@
 public import CmuxNextAgentPane
 public import Foundation
 
-/// The pane host of a tab whose record names a Chief home other than the app's (#25262): its chat
+/// The pane host of a tab whose record names a Chief home other than the app's: its chat
 /// opens from that home's acpmux when that home keeps it (``AcpmuxChiefSessionRouter``), else from
 /// `fallback`, this Mac's (a home no longer here, a session NIGHTLY's Chief ran on the app's
 /// acpmux). Never "belongs to another machine": the home is this Mac's.

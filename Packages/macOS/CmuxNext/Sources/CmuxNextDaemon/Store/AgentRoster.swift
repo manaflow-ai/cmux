@@ -19,7 +19,7 @@ public struct AgentRoster: Sendable {
     public static let timelineSurfaceLimit = 512
 
     /// Applies one `agent-changed`; false (and nothing changes) when it is older than the status
-    /// held: an event held across a resync can arrive after the connect seed (cx-ag5.6.8).
+    /// held: an event held across a resync can arrive after the connect seed.
     @discardableResult
     mutating func apply(_ status: AgentStatus) -> Bool {
         // The terminal's status held, under whichever surface it was named by before.

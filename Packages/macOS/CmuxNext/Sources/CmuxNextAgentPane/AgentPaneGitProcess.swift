@@ -3,7 +3,7 @@ import CmuxNextDaemon
 import CmuxNextWakeups
 import Foundation
 
-/// One `git` run for the Changes view's writes (cx-tcwj): `/usr/bin/git` with a plain environment,
+/// One `git` run for the Changes view's writes: `/usr/bin/git` with a plain environment,
 /// no prompt for credentials, and a deadline that holds even when a child git started (a filter, a
 /// hook) keeps its output open.
 nonisolated enum AgentPaneGitProcess {

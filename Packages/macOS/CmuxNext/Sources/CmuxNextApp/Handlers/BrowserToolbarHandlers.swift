@@ -141,7 +141,7 @@ enum BrowserToolbarHandlers {
     }
 
     /// The More menu (cx-6qwm, `ActionRegistry.makeBrowserMoreMenu`) on glass, as ChatGPT Atlas's: the hidden toolbar
-    /// buttons (and Extensions while none is pinned) and Show in Toolbar (cx-d0d.81) in Tools; no Design Mode row.
+    /// buttons (and Extensions while none is pinned) and Show in Toolbar in Tools; no Design Mode row.
     static func overflowMenu(for entry: BrowserEntry, registry: ActionRegistry, settings: SettingsController?) -> NSMenu {
         var entries: [ContextMenuEntry] = []
         let buttons = entry.chrome?.toolbarButtons

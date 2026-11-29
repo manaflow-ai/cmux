@@ -23,7 +23,7 @@ nonisolated public struct ReleaseNotes: Codable, Equatable, Sendable {
     /// release-notes.py embedded one; older notes have none.
     public var whatsNew: WhatsNewDocument?
     /// The short user-facing changelog (at most 8 lines, New / Fixed /
-    /// Changed) the update cards show; older notes have none (cx-lntk).
+    /// Changed) the update cards show; older notes have none.
     public var summary: [SummaryLine]?
     /// The commit the build was cut from (release-notes.py `head`); older notes may lack it.
     public var head: String?

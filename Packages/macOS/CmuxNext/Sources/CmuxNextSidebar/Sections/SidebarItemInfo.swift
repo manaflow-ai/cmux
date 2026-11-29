@@ -43,7 +43,7 @@ public nonisolated struct SidebarItemInfo: Hashable, Sendable {
     public var textOnly = false
     /// The item's icon is its workspace's shown tab's (``SidebarWorkspace/iconFromShownTab``), not the workspace's own.
     public var iconFromShownTab = false
-    /// A workspace in Pinned drawn as a row: a pin leads it, before its icon and title (#63247).
+    /// A workspace in Pinned drawn as a row: a pin leads it, before its icon and title.
     public var leadingPin = false
     /// The open workspace a workspace tile names: its row shows a workspace row's hover controls, the ✕, the ⋮ and
     /// Unpin (`SidebarItemRowView+HoverActions`). Nil for every other item.
@@ -177,7 +177,7 @@ extension SidebarBuiltIn {
     /// The built-in's cmux icon, or nil where its SF Symbol (``symbol``) draws.
     ///
     /// The Chief Activity item draws the pack's `sparkles` glyph, not the `agent.chief` crown (Lawrence
-    /// 2026-11-23, msg 48175: "get rid of the crown"); the Chief's top row draws Home's house (#53281).
+    /// 2026-11-23, msg 48175: "get rid of the crown"); the Chief's top row draws Home's house.
     public var icon: IconName? {
         switch self {
         case .home: .home
@@ -288,7 +288,7 @@ extension SidebarItemInfo {
     /// the item (a closed workspace's last known name) when it has one. A
     /// workspace item the App has not described is a closed workspace
     /// (`closedWorkspace`): never drawn as its raw `<session>:<ws_…>`
-    /// reference, also before the App's first pass at launch (#42372).
+    /// reference, also before the App's first pass at launch.
     public static func fallback(for item: LayoutItem) -> SidebarItemInfo {
         var info = fallback(for: item.ref)
         if info.isMissing, let label = item.label { info.title = label }

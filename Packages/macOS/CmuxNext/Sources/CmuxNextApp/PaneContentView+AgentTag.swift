@@ -4,7 +4,7 @@ import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextTabs
 
-/// The agent name tag over the pane's content (cx-gg84): the presence of the
+/// The agent name tag over the pane's content: the presence of the
 /// strip's selected tab, at the content's top-right (prompts and text start
 /// on the left). Not over a browser whose band holds the strip. A Chromium page draws in
 /// its own child window above the pane, so the tag shows over terminals and

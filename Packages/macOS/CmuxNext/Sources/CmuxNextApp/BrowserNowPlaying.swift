@@ -6,14 +6,14 @@ import CmuxNextSidebar
 import MediaPlayer
 
 /// The playing Chromium tab in macOS Now Playing (Control Center, the lock
-/// screen) and on the media keys (cx-6qwm.3), from the media hub's
+/// screen) and on the media keys, from the media hub's
 /// sessions: an audible playing tab, else the tab shown so far while it
 /// stays (paused or muted), else a muted playing one. Play, pause and
 /// play/pause run the hub's play/pause on that tab; next and previous reach
 /// the page's `mediaSession` handlers and are enabled only when it has
 /// them. With no such tab Now Playing is cleared and the commands are
 /// disabled. WebKit tabs are left out: WebKit publishes its pages' media
-/// itself, from its GPU process. cmux's own music player (cx-imt2i) takes
+/// itself, from its GPU process. cmux's own music player takes
 /// Now Playing and the keys by the card's rule (`NowPlayingSources.playerHolds`);
 /// turning `labs.previewFeatures` off stops it.
 final class BrowserNowPlaying {

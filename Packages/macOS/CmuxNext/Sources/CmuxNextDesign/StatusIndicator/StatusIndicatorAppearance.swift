@@ -27,7 +27,7 @@ public nonisolated struct StatusIndicatorConfig: Hashable, Sendable {
     /// The terminal font the braille style draws in (`terminal.fontFamily`).
     public var terminalFontFamily: String?
     /// The status icon set (`appearance.statusIndicator.iconSet`, or the Debug Settings
-    /// `status.iconSet` override, cx-kxa2).
+    /// `status.iconSet` override).
     public var iconSet: StatusIconSet
     /// System Reduce Motion (or its test override).
     public var reduceMotion: Bool
@@ -61,7 +61,7 @@ public nonisolated struct StatusIndicatorConfig: Hashable, Sendable {
         self.workingLook = workingLook
     }
 
-    /// The static look (cx-sya4n): the setting says static, or Reduce Motion
+    /// The static look: the setting says static, or Reduce Motion
     /// is on. Nothing animates and each state draws its own still shape in
     /// the same slot and size, whatever the icon set.
     public var isStatic: Bool { settings.animation == .static || reduceMotion }

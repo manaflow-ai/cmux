@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextDesign
 
-/// One open group's members' line (cx-qno.17), in the coordinates of the
+/// One open group's members' line, in the coordinates of the
 /// row frames it was computed from.
 struct SidebarGroupLine: Equatable {
     var group: GroupID
@@ -34,7 +34,7 @@ extension SidebarListViewComponents {
     /// group's line goes with its card (SidebarListLift). `current` places
     /// each row where its view is drawn now, the animation's start (mid-move
     /// too: the model frame is already at the move's end), so a new line
-    /// starts over its rows and moves with them (cx-ai79).
+    /// starts over its rows and moves with them.
     ///
     /// Only the lines near the visible rows (`lineWindow`): a pass costs the rows on screen and the groups they sit in,
     /// never every row the list holds. A scroll past `lineCover` shows the lines it reaches (`showLinesInView`).

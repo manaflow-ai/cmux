@@ -1,6 +1,6 @@
 public import Foundation
 
-/// Where a file page's file lives (#25581): this Mac's disk, or the machine of the pane the tab
+/// Where a file page's file lives: this Mac's disk, or the machine of the pane the tab
 /// opened in. A tab in a Cloud workspace reads, saves and watches the file on the VM, never a
 /// file of the same path on this Mac.
 @MainActor public protocol FilePageFiles: AnyObject {

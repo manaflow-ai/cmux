@@ -1,6 +1,6 @@
 package import Foundation
 
-/// Per-token color edits to Ghostty themes (`appearance.themeEdits` in cmux.json, cx-wqn5): a
+/// Per-token color edits to Ghostty themes (`appearance.themeEdits` in cmux.json): a
 /// derived custom theme ("Rose Pine (custom)") that never changes the theme's own file. The theme
 /// loads, then its edits, so an edited token wins and the others stay the theme's. Keyed by theme
 /// name, so the edits follow the theme wherever it applies (the app, a space, a workspace, a terminal).

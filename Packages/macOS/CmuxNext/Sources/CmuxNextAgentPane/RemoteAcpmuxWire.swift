@@ -27,7 +27,7 @@ import os
 /// `remote.unsupported`: nothing on the other machine reads a folder or spawns a process from here.
 ///
 /// A new chat's wire (``init(start:)``) has no session yet: its page's first `session/new` (the
-/// first send, cx-k21v) starts the chat on that machine through the host's start
+/// first send) starts the chat on that machine through the host's start
 /// (`agent-session-start`, policy `ask`) once, and the wire then serves that one session. No
 /// session exists on the other machine before that send.
 public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
@@ -122,7 +122,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
 
     /// A new chat's first prompt out (`prompt`), its start answered (`start`) and its agent's first text
     /// (`first token`), each told once: a Cloud send's timeline to the first token (CmuxNextCloud
-    /// `CloudSendTimeline`, cmux#45953). Names only.
+    /// `CloudSendTimeline`). Names only.
     public typealias Milestone = @Sendable (_ step: String) -> Void
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.remote")
@@ -391,7 +391,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             guard !isReadOnly else { return refuseReadOnly(id, method) }
             let client = state.withLock { $0.client }
             // A new chat with no session yet (its start refused because its agent is not signed in
-            // there, hq#11225): a step that names no chat signs the agent in on its machine itself.
+            // there): a step that names no chat signs the agent in on its machine itself.
             let sessionless = client == nil && params["sessionId"] == nil ? machineLogin : nil
             let parsed = sessionless == nil
                 ? Self.login(method, params, names: names)
@@ -652,7 +652,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                 // An untrusted folder is the page's folder trust question (`trust.pending` and the
                 // folder, as acpmux's own gate names it), answered here when the wire can.
                 // A refusal's typed facts (an agent not signed in: its `reason` and `errorKind`) go
-                // along, so the page names the cause and offers its sign-in (hq#11225).
+                // along, so the page names the cause and offers its sign-in.
                 let question: [String: Any] = refused?.code == "agent_session.untrusted_folder" && self?.trust != nil
                     ? ["reason": "trust.pending", "cwd": refused?.folder ?? cwd ?? ""] : refused?.facts ?? [:]
                 self?.fail(id, code: refused?.code ?? Self.unsupported, message: refused?.message ?? String(describing: error), data: question)
@@ -716,7 +716,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     }
 
     /// Hands this chat's own summary (the attach, then each change) to ``chatNoted`` on the main actor with the tab's host: the
-    /// app notes the chat's names, so its tab and workspace take its title as a local chat's do (cmux#55668). A wire
+    /// app notes the chat's names, so its tab and workspace take its title as a local chat's do. A wire
     /// with no host or no ``chatNoted`` (tests, an old route) notes nothing.
     private func noteChat(_ summary: [String: Any]) {
         // A read-only view (a teammate's chat, observe mode) never names this Mac's tabs or workspaces.
@@ -840,7 +840,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
 
     // MARK: Host calls
 
-    /// One call an agent in the chat made on its machine (cmux#66086): checked here against
+    /// One call an agent in the chat made on its machine: checked here against
     /// ``CloudCallerPolicy`` (the machine is never trusted), run on the chat's own place through
     /// ``hostCall``, and answered on the attachment. A read-only view, a machine that is not the
     /// person's own and a wire with no executor refuse every call.
@@ -1063,7 +1063,7 @@ public nonisolated struct AgentSessionRemoteError: Error, Sendable, Equatable {
     /// The folder a refused start named (`agent_session.untrusted_folder`).
     public var folder: String?
     /// A refused start's typed facts for the page's `data` (`agent_session.sign_in_required`'s
-    /// `reason` and `errorKind`, hq#11225), never words.
+    /// `reason` and `errorKind`), never words.
     public var facts: [String: String]
 
     public init(code: String, message: String, folder: String? = nil, facts: [String: String] = [:]) {

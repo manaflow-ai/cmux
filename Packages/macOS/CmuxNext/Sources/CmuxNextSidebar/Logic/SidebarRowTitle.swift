@@ -37,7 +37,7 @@ nonisolated extension SidebarWorkspace {
     /// The row's name. `inheritsSingleChat`: a workspace whose one tab is an agent chat shows the
     /// chat's name alone in every mode (Leo: "either you can just directly inherit the thing if
     /// it's only that one agent chat"). A tab named like the workspace is not repeated: automatic
-    /// workspace names follow the focused chat's title (cmux#25416), so "Fix login › Fix login"
+    /// workspace names follow the focused chat's title, so "Fix login › Fix login"
     /// would say one name twice. The rule runs in Rust (`sidebar_row_content::title::row_title`).
     public func rowTitle(_ mode: SidebarRowTitleMode, inheritsSingleChat: Bool = false) -> String {
         // A placeholder's empty name draws the loading bar; it gains no crumbs.

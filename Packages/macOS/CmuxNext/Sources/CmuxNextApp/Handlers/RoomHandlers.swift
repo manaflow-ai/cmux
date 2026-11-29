@@ -209,7 +209,7 @@ enum RoomHandlers {
                 // The reply comes before the home store mirrors the room
                 // (`personal-changed`, then a resync). Entering it earlier
                 // files the new workspace unpinned (so in `default`) and
-                // the window falls back as from a deleted room (cx-d8x5).
+                // the window falls back as from a deleted room.
                 await services.machines.local.store.mirrored(profile: id)
                 if incognito {
                     services.windows.newIncognitoWindow(space: id)
@@ -231,7 +231,7 @@ enum RoomHandlers {
     /// (`switchProfile`, which creates the workspace there). Any other run
     /// (a script, the CLI without `focus`) files the workspace, pinned to
     /// `profile`, into that window without showing it: the window stays in
-    /// its space, which never lists the new workspace (cx-f8aw). With no
+    /// its space, which never lists the new workspace. With no
     /// open window, a new window opens in the space (behind for a run
     /// without view permission).
     private static func startNewSpace(_ profile: ProfileID, from windowID: String?, windows: WindowManager, newTabPage: Bool = false) async throws {

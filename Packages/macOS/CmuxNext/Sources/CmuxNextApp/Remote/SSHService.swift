@@ -39,7 +39,7 @@ final class SSHService {
     @ObservationIgnored private var forgotten: Set<String> = []
     /// Saved hosts on the home daemon's current connection (`SSHService+SavedHosts`).
     @ObservationIgnored var savedHosts: (connection: ObjectIdentifier, store: SavedHostsStore)?
-    /// Machines with an install (and its handoffs) running from this app: one at a time (cx-3r9mt).
+    /// Machines with an install (and its handoffs) running from this app: one at a time.
     @ObservationIgnored private var installing: Set<String> = []
     /// Automatic updates tried in this app run (``RemoteAutoUpdateLedger``).
     @ObservationIgnored private var autoUpdated = RemoteAutoUpdateLedger()
@@ -157,7 +157,7 @@ final class SSHService {
         let destination: SSHDestination
         do { destination = try SSHDestination(parsing: text) } catch { throw ActionFailure(message: RemoteStrings.invalidDestination(text, error)) }
         // SSH… with only a destination names the machine, not a new entry: a machine already in
-        // the list for the same host, user and port is reused, never added twice (cx-k21v).
+        // the list for the same host, user and port is reused, never added twice.
         if nonEmpty(name) == nil, nonEmpty(binary) == nil, nonEmpty(stateDir) == nil, let saved = existing(destination) {
             saved.autoConnect = true
             rememberHost(saved)
@@ -180,7 +180,7 @@ final class SSHService {
         peerForgets.connected(host.machineID)
         // The same machine (route, session, state directory) with another
         // cmux-tui path: the old link goes and the record takes the new
-        // path, so a connect never runs the old binary again (cx-vuvc).
+        // path, so a connect never runs the old binary again.
         if let saved = machines.sshSession(host.machineID), saved.host != host {
             logger.info("\(host.destination.description, privacy: .public): cmux-tui path is now \(host.remoteBinary, privacy: .public)")
             saved.close()
@@ -391,7 +391,7 @@ final class SSHService {
     // MARK: Install
 
     /// Installs the app's cmux-tui build on the machine and reconnects.
-    /// `automatic` (cx-3r9mt): the remote `build_identity` the update was decided for; that build
+    /// `automatic`: the remote `build_identity` the update was decided for; that build
     /// is skipped, a changed binary refused, and the link never shown as failed.
     func install(_ session: SSHMachineSession, automatic: String? = nil) async throws {
         if policyDisabled { throw ActionFailure(message: RefusalStrings.turnedOffByOrganization) }
@@ -404,7 +404,7 @@ final class SSHService {
         guard let platform = report?.platform else { throw ActionFailure(message: RemoteStrings.unsupportedPlatform(host.label)) }
         // The running daemon of this session, restarted onto the new build.
         let daemonPID = session.daemon.connection != nil ? session.daemon.identity?.pid : nil
-        // One install and handoff per machine at a time (cx-3r9mt): this app's own, then the
+        // One install and handoff per machine at a time: this app's own, then the
         // machine's lock for every Mac (taken by the install script, given back below).
         guard installing.insert(session.machineID).inserted else { throw ActionFailure(message: RemoteStrings.installFailure(RemoteInstallError.remote(status: RemoteInstallError.busyStatus, message: "another install runs"))) }
         defer { installing.remove(session.machineID) }
@@ -436,7 +436,7 @@ final class SSHService {
             logger.info("installed cmux-tui \(plan.commit, privacy: .public) on \(host.destination.description, privacy: .public)")
             session.updateOffered = false
             if automatic == nil { await link.handle(.installFinished(.success)) }
-            // The machine's agent daemon still runs the replaced binary (cx-brq9m): hand it over to
+            // The machine's agent daemon still runs the replaced binary: hand it over to
             // the new one, keeping its agents, before the next chat needs it.
             await handOffAgentDaemonAfterInstall(session)
             await installer.releaseLock(plan, on: host, environment: environment)

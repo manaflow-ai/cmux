@@ -9,7 +9,7 @@ import CmuxNextTabs
 import Foundation
 import Observation
 
-/// A Cloud chat started from this Mac's tab shows in that tab, in place (cmux#47677). The chat runs in its own
+/// A Cloud chat started from this Mac's tab shows in that tab, in place. The chat runs in its own
 /// workspace on the Cloud machine (a workspace never mixes machines), but that workspace stays out of every
 /// window: no new row, nothing at the sidebar's end, no switch. The Mac tab keeps its pane, its row and its place
 /// in the strip, and draws the Cloud tab's page (``AgentTabStore/view(for:machine:known:)``) and title.
@@ -96,7 +96,7 @@ extension CloudFrontedChats {
             // task-owner: one close request; the workspace's row never showed, so nothing waits on it
             Task { _ = try? await connection.closeWorkspace(WorkspaceKey(rawValue: front.workspace)) }
         }
-        // Its new page says the Cloud chat ended, the start's prompt back in its composer: never a blank chat (cmux#55066).
+        // Its new page says the Cloud chat ended, the start's prompt back in its composer: never a blank chat.
         // After the release that dropped the front: a show now would make the Mac tab's page inside that release.
         fronts.reshow = { [weak services] mac, cloud in
             if let tabs = services?.agentTabs, let seed = AgentPaneCloudStarted.endedSeed(tabs.pageChats.cloudStarted.removeValue(forKey: cloud), machine: services?.machines.session(cloud.machine)?.machine.title) { tabs.seeds[mac] = seed }
@@ -157,7 +157,7 @@ extension CloudStartChat {
     }
 }
 
-/// A Cloud chat's Terminal and Browser on its Cloud machine (``CloudChatToolRoute``, cmux#55413).
+/// A Cloud chat's Terminal and Browser on its Cloud machine (``CloudChatToolRoute``).
 extension CloudFrontedChats {
     /// Opens tool `kind` of chat tab `chat` on its Cloud machine: true once routed there (a refusal says why), nil
     /// for a chat that is not a Cloud machine's or a tool its own pane opens on the machine already.

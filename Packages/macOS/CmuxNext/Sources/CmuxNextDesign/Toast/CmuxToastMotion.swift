@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextCompat
 import CmuxNextDesignTokens
 
-/// How a toast arrives, restacks and leaves (cx-f6i7). It rises from the
+/// How a toast arrives, restacks and leaves. It rises from the
 /// window's bottom edge, where toasts live, as it fades in; when a toast
 /// below it goes, it slides down to its new slot from where it is on screen;
 /// it fades out in place when it ends. A toast replaced by a newer one with

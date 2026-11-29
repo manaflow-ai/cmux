@@ -481,7 +481,7 @@ public final class WindowMaterialView: NSView {
         if artImage != nil { artView.layer?.contents = artContents(for: artImage) }
         // The video and living wallpaper change every frame, so they keep a live filter: the blur
         // alone. A CIAffineClamp before it (an infinite extent) filled only the bottom left at 2x,
-        // as it did on the still (scripts/measure/frosted-art-2x.sh, cmux#51381). The views run past
+        // as it did on the still (scripts/measure/frosted-art-2x.sh). The views run past
         // the clip instead, so the blur's edges read the picture and its fading rim is cut off.
         let reach = Self.liveBlurReach(radius)
         for view in [videoView as NSView, liveView as NSView, shaderView as NSView] {

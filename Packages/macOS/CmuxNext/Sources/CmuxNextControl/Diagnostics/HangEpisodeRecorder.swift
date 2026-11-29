@@ -352,7 +352,7 @@ public final class HangEpisodeRecorder: Sendable {
     }
 
     /// The first file name for a hang started at `started` that no file, entry or episode already
-    /// holds, so hangs starting in one millisecond keep their own files (hq#20008). Recorder queue only.
+    /// holds, so hangs starting in one millisecond keep their own files. Recorder queue only.
     private func uniqueURL(_ started: Date) -> URL {
         let taken = state.withLock { state in Set(state.entries.map(\.url) + state.episodes.map(\.entry.url)) }
         // At most maxFiles names are kept, so one of the first maxFiles + 1 is free.

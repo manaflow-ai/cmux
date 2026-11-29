@@ -51,9 +51,9 @@ extension AcpmuxHost {
     }
 
     /// How long the read waits for acpmux to be ready (``readyEnvironment()``): a loaded Mac's daemon is waited out,
-    /// as the host's own lookup is (#28083). One 5 s deadline over readiness and the read together came back unread
+    /// as the host's own lookup is. One 5 s deadline over readiness and the read together came back unread
     /// on a Mac at load 63-73 on 15 cores, though the read itself answers in tens of milliseconds, and the Cloud start
-    /// that asked went on with no connection and ended "aren't routed through the Cloud service" (cmux#66059).
+    /// that asked went on with no connection and ended "aren't routed through the Cloud service".
     nonisolated static let cloudConnectionsReadyWait: Duration = .seconds(30)
     /// The read's own deadline once acpmux is ready.
     nonisolated static let cloudConnectionsReadDeadline: Duration = .seconds(10)

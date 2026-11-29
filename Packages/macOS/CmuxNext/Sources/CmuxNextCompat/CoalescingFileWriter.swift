@@ -5,7 +5,7 @@ public import Foundation
 /// once, and one background queue writes the newest value of each path after a short window, so a
 /// burst of changes costs one disk write instead of one per change. macOS reports a process that
 /// writes more than its disk-write budget (the "resource: disk writes" hang-watch reports, cmuxterm-hq
-/// hq#11120, #13152), and a whole-file save per change, or a log line per event, is how an app
+/// hq#11120), and a whole-file save per change, or a log line per event, is how an app
 /// exceeds it.
 ///
 /// - Latest wins: a pending write of a path is replaced by a newer one; the older one never runs.

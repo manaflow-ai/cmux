@@ -97,7 +97,7 @@ enum WorkspaceMerge {
             repair.endClosing(key)
             return
         }
-        // No terminal to end: every tab moved out; a tab opened there since keeps it, and repairs apply again (cx-nsiyx).
+        // No terminal to end: every tab moved out; a tab opened there since keeps it, and repairs apply again.
         daemon.send("close-workspace", onFailure: { _ in repair.endClosing(key) }) { try await WorkspaceClose.close(key, terminals: [], on: $0, ifEmpty: true) }
     }
 

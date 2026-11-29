@@ -20,7 +20,7 @@ public nonisolated enum TitleAreaTone: String, Sendable, CaseIterable, Codable {
     case subtleTone
 
     /// Subtle Tone's share of the flush corner's frame shade at a title area contrast of 1 (the older two tones
-    /// drew all of it): picked from the chrome-divider gallery (cmux#41640), where it parts the sidebar and the tab
+    /// drew all of it): picked from the chrome-divider gallery, where it parts the sidebar and the tab
     /// row from the content in light and dark without reading as a second surface. Contrast 2 is the older shade.
     public static let subtleShare: CGFloat = 0.5
 }

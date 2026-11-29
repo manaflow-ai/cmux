@@ -1,7 +1,7 @@
 import Foundation
 
 extension ControlMethod {
-    /// `agent.acpmux` (#23026): where the app's own acpmux listens, the one its agent chat tabs
+    /// `agent.acpmux`: where the app's own acpmux listens, the one its agent chat tabs
     /// use. `cmux agents chat new` starts a chat there, so a caller whose own acpmux is another
     /// one (a Chief turn runs in its home's) starts a chat the app shows as an ordinary chat, as
     /// New Agent Chat and a first message do, not a subagent. Read only: `{socket_path, home}`,

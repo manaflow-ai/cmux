@@ -2,7 +2,7 @@ public import CmuxNextRemoteView
 import Foundation
 
 #if DEBUG
-/// Why a remote tab shows no page (cx-erey). The tab says it in its page
+/// Why a remote tab shows no page. The tab says it in its page
 /// area and its title (`RemoteBrowserStrings.failure`), instead of staying
 /// blank.
 public nonisolated enum RemoteBrowserFailure: Error, Sendable, Hashable {

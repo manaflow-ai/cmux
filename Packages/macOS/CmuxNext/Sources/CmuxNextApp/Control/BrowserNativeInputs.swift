@@ -129,7 +129,7 @@ final class BrowserNativeInputs {
 
     private func chromium(_ input: BrowserPageInput, page: CEFTab, key: String) async throws -> JSONValue {
         try await AppBrowserPage.ensureBrowser(page)
-        // View points under a fit's or device's scale (cx-mogig), as link hints and the browser
+        // View points under a fit's or device's scale, as link hints and the browser
         // host convert agent input.
         let scale = page.emulationInputScale
         do {

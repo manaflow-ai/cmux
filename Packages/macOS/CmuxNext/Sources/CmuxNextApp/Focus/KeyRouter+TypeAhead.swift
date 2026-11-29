@@ -100,7 +100,7 @@ extension KeyRouter {
 
     /// Whether `window`, the key window, is the Chromium page window of a page shown in another pane
     /// than the focused one (``KeyFacts/keyInOtherPage``): the focus model named a Markdown page
-    /// opened beside a chat while the chat's page window kept the keys (#25666). Only a pane's page
+    /// opened beside a chat while the chat's page window kept the keys. Only a pane's page
     /// at its place counts: the hidden New Tab spare, DevTools and the focused page's own window
     /// before it is placed are not another page, and keep their type-ahead.
     func keyInOtherPage(_ window: NSWindow, controller: WindowController) -> Bool {

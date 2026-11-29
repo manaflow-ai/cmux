@@ -23,7 +23,7 @@ nonisolated final class SurfaceBridge: @unchecked Sendable {
     /// True once Ghostty reported any font size change (a zoom, a reset or a set).
     @MainActor var fontScaleChanged = false
 
-    /// The cached answers to Ghostty's link filter (cx-do47.1).
+    /// The cached answers to Ghostty's link filter.
     let linkFilter = TerminalLinkFilter()
     /// Each frame Ghostty shows on the surface's layer (Ghostty's present callback).
     let presents: TerminalPresents

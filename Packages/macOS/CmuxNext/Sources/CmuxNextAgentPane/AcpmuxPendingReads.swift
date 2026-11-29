@@ -61,7 +61,7 @@ public nonisolated struct AcpmuxPendingReads: Sendable {
         guard let id = row["sessionId"] as? String, !id.isEmpty else { return nil } // feed-key-allow: the one key's own read
         guard !isLocal(row) else { return id }
         if let qualified = row["qualifiedSessionId"] as? String, !qualified.isEmpty { return qualified }
-        // An acpmux before qualifiedSessionId on peer notices (#41294): its row's id, made the same way.
+        // An acpmux before qualifiedSessionId on peer notices: its row's id, made the same way.
         return (row["peer"] as? String).map { "\($0)/\(id)" } // feed-key-allow: the one key's fallback
     }
 

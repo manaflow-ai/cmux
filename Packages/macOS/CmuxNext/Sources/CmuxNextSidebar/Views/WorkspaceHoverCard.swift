@@ -15,7 +15,7 @@ import CmuxNextWakeups
 final class WorkspaceHoverCardController: HoverCardSource {
     let resources = ResourceCardSampler(source: nil)
     /// Hover time before a card shows: `HoverCardTiming.showDelay`, or
-    /// `sidebar.hoverCards.delay` (cx-23e1f), so a sweep down the list shows
+    /// `sidebar.hoverCards.delay`, so a sweep down the list shows
     /// none and leaving a row cancels its pending card. Once a card shows,
     /// moving down the list slides it over at once.
     var delay: Duration { DesignSettings.shared.hoverCardDelay }
@@ -58,7 +58,7 @@ final class WorkspaceHoverCardController: HoverCardSource {
     var customization: (any SidebarCustomization)?
     /// A workspace's history of prompts, waits and finished turns (u3320); the App injects it.
     var timelineSource: SidebarTimelineSource?
-    /// Every card's tab pictures (#51768): a card opened again draws its last at once.
+    /// Every card's tab pictures: a card opened again draws its last at once.
     let thumbnails = SidebarTabThumbnails()
     /// How many moments a card reads: its stats count them all, its list shows `maxRows`.
     static let timelineReadLimit = 100
@@ -885,7 +885,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
 
     /// The tab list and the summary header for `tabs`, as of `now` (their times).
     /// Shows `shape`, the workspace's splits, under the title; nil hides the miniature.
-    /// Each show asks for the tiles' newest pictures (#51768); the last ones draw meanwhile.
+    /// Each show asks for the tiles' newest pictures; the last ones draw meanwhile.
     /// `tabs` name the tiles that have no picture yet (``WorkspacePaneShapeView/label(for:)``).
     func configurePaneShape(_ shape: SidebarPaneShape?, tabs: [SidebarTab] = []) {
         paneShape.labels = Dictionary(tabs.map { ($0.id, WorkspacePaneShapeView.label(for: $0)) }, uniquingKeysWith: { first, _ in first })
@@ -1064,7 +1064,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
 
     private func addFactRow() {
         let row = HoverCardRowView()
-        // The card takes its width from its content (cx-k9mc).
+        // The card takes its width from its content.
         row.textLabel.setContentCompressionResistancePriority(.keepsTextWidth, for: .horizontal)
         factsStack.addArrangedSubview(row)
         row.widthAnchor.constraint(equalTo: factsStack.widthAnchor).isActive = true

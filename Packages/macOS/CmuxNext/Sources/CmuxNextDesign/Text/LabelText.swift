@@ -1,6 +1,6 @@
 import AppKit
 
-/// The text layout of ``ChromeLabel`` (cx-8w027.26): one TextKit stack, shared by every label on
+/// The text layout of ``ChromeLabel``: one TextKit stack, shared by every label on
 /// the main thread, lays a label's text out for its size, its baselines and its glyphs.
 ///
 /// It lays out as a label field does (measured against `NSTextField` on macOS 26 and 27 by

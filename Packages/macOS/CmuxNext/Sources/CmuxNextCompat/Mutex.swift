@@ -74,7 +74,7 @@ extension Mutex where Value: Copyable {
     /// body's form and back, and writes the converted closure back, so every
     /// read wraps the stored handler in two more reabstraction thunks. A handler
     /// read once per main-thread stall grew 74,661 frames deep in 4.5 hours and
-    /// overflowed the main thread's stack (#40144). `load()` copies the value out
+    /// overflowed the main thread's stack. `load()` copies the value out
     /// without `inout` and leaves the stored value as it was.
     ///
     /// ```swift

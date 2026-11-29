@@ -2,7 +2,7 @@ import Darwin
 public import Foundation
 
 /// A running link's own state, as `cmux-tui remote connect` answers it on `PATH.admin`
-/// (cmux-remote `admin/link.rs`): the link is the only layer that redials (cmuxterm-hq#7766),
+/// (cmux-remote `admin/link.rs`): the link is the only layer that redials,
 /// so the app reads where it is instead of inferring it.
 public struct SSHLinkState: Equatable, Sendable {
     /// `connecting` (a first dial in flight), `connected`, `reconnecting`, `disconnected`

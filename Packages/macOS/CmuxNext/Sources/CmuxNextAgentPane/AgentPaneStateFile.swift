@@ -1,7 +1,7 @@
 public import Foundation
 import CmuxNextCompat
 
-/// A small JSON state file beside the launch snapshot, written off the main thread (cmux#27749).
+/// A small JSON state file beside the launch snapshot, written off the main thread.
 ///
 /// Leo (2026-10-29): "well somehow at "100% cpu" usage claude code desktop still seems fast / how
 /// does that work? how can cmux next also do that? let's do that". Under agent disk load (git, rg,
@@ -63,7 +63,7 @@ public nonisolated final class AgentPaneStateFile: Sendable {
     }
 }
 
-/// The app's agent-pane state files, one writer per path (cmux#27749): `AppServices` makes one and
+/// The app's agent-pane state files, one writer per path: `AppServices` makes one and
 /// hands it to each store, so two stores of one file (a test's fresh store, a second window) share
 /// its queue and so its order, and the quit waits for exactly the app's files.
 public nonisolated final class AgentPaneStateFiles: Sendable {

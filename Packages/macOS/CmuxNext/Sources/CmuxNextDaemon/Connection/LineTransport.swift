@@ -89,7 +89,7 @@ final class LineTransport: Sendable {
         /// The events a reply's state holds. A reply that names the lines written before its read
         /// (`linesWrittenBeforeRead`) holds only the events on those lines: the daemon writes events
         /// on another thread than replies, so one emitted after the read can come before the reply
-        /// (#32408). Else every event read before the reply. Never more than ``eventCount``; when the
+        ///. Else every event read before the reply. Never more than ``eventCount``; when the
         /// history no longer reaches that line, the count at the request's send (every event before
         /// it was written before the daemon read the request).
         func barrier(linesWrittenBeforeRead lines: UInt64?, sentAt: UInt64?) -> UInt64 {

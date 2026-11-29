@@ -4,7 +4,7 @@ import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 
-/// The owner side of the Files page (`cmux.files.*`, cx-p4rt), for one tab's folder: `root` (the
+/// The owner side of the Files page (`cmux.files.*`), for one tab's folder: `root` (the
 /// folder), `list {path}` (one folder's children through the session host's `git.files.list`: in a
 /// repository ignored files never show; any other folder lists from the disk) and `open {path}` (a file in the file pages). `path` is relative to the
 /// tab's folder; the page never names a file outside it, and a machine's folder (`onMachine`) is never looked up here.

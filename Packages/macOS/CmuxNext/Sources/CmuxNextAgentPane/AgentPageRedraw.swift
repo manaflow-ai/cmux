@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextPages
 import WebKit
 
-/// A chat shown again after another tab (cx-f6i7): its pane may have changed size meanwhile (the
+/// A chat shown again after another tab: its pane may have changed size meanwhile (the
 /// strip hides when the tab over it closes), and WebKit shows the page's last frame, at the old
 /// size, until the page lays out again. The pane keeps what it showed until the page drew at the
 /// size it shows at (`PanePaintHold`).
@@ -57,7 +57,7 @@ public final class AgentPageRedraw {
     /// The page drew before and shows again at another size than it drew at: out of the window, or
     /// parked hidden in its pane (the pane keeps it at the size it shows at meanwhile, which a window
     /// resize changes, but it draws nothing hidden), at a size that changed or is about to (the pane
-    /// has a layout pending: the strip hides with this switch, cx-f6i7). Its own frame, not its
+    /// has a layout pending: the strip hides with this switch). Its own frame, not its
     /// host's: a chat sharing the tab row shows over the whole pane while the host behind a terminal
     /// is the area under the strip. Shown again at the size it drew at, it shows at once (perf-tabs).
     public func awaits(_ pane: NSView) -> Bool {

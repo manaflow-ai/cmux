@@ -59,7 +59,7 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
         var onQueued: (@Sendable (Int) -> Void)?
         /// Peer trust selectors are unsafe until this connection advertises support.
         var peerTrustSupported = false
-        /// The daemon's person challenge from the `initialize` reply (cx-fcaq): unread, read
+        /// The daemon's person challenge from the `initialize` reply: unread, read
         /// (nil when the reply had none), and who waits for it.
         var challengeRead = false
         var challenge: AcpmuxPersonChallenge?

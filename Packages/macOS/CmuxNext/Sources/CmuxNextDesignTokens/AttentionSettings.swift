@@ -41,10 +41,10 @@ public nonisolated struct AttentionSettings: Hashable, Sendable {
     /// `none` by default (Leo, 2026-10-21: no blinky on turn end for the GUI; cmuxterm-hq#2959):
     /// a turn that ends in a shown chat is read at once. On, `ring` is the recommended look.
     /// It never hides an unread chat's ring: that one draws the terminal look while this is
-    /// `none` (cmux#34447).
+    /// `none`.
     public var agentChatRing: FocusRingStyle = .none
     /// The agent chat ring's flashes as it goes (`notifications.attention.agentChatBlinkCount`):
-    /// one (cmuxterm-hq#2959); `blinkCount` is the terminal's.
+    /// one; `blinkCount` is the terminal's.
     public var agentChatBlinkCount = 1
     /// The look of the pane being drawn, which `surface(agentChat:)` sets from the two above.
     public var ringStyle: FocusRingStyle = .glow
@@ -79,7 +79,7 @@ public nonisolated struct AttentionSettings: Hashable, Sendable {
     public var movesToTop = true
     /// An agent's finished turn (`agent.turn.completed`) for a pane the user is not
     /// looking at moves its workspace to the top, as `movesToTop` does for every
-    /// notification (`notifications.attention.moveToTopOnAgentFinish`, cmux#31513).
+    /// notification (`notifications.attention.moveToTopOnAgentFinish`).
     /// Off by default; it matters only with `movesToTop` off.
     public var movesToTopOnAgentFinish = false
 
@@ -119,7 +119,7 @@ public nonisolated struct AttentionMark: Hashable, Sendable {
     public var generation: UInt64
     /// The pane shows an agent chat: it draws with `AttentionSettings.surface(agentChat: true)`.
     public var agentChat: Bool
-    /// The ring arrives at rest with no pulse: one of a burst of turn ends (cmuxterm-hq#2959).
+    /// The ring arrives at rest with no pulse: one of a burst of turn ends.
     public var quiet: Bool
 
     public init(color: ThemeRGB? = nil, generation: UInt64, agentChat: Bool = false, quiet: Bool = false) {

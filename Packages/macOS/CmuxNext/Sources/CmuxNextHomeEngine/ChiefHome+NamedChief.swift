@@ -17,7 +17,7 @@ extension ChiefHome {
     }
 
     /// The local Chief of a conversation's participants when it is not the
-    /// default (cx-327wl): nil with the default Chief (agent_mux) among them,
+    /// default: nil with the default Chief (agent_mux) among them,
     /// with no Chief, or with more than one (a group keeps the default rule; Rust `chief_home.named_chief`).
     public static func namedChief(in participants: [Participant]) -> String? {
         struct Member: Encodable { let id: String; let isChief: Bool }

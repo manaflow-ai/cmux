@@ -30,7 +30,7 @@ extension TabContentCache {
     }
 
     /// A session made before the store knows its tab records gives its current surface (a replay may have
-    /// swapped it, cx-1bauj) its record's scale once the session stream's first snapshot arrives (cx-mer6v:
+    /// swapped it) its record's scale once the session stream's first snapshot arrives (cx-mer6v:
     /// a relaunch draws the launch window from the launch snapshot before the daemon answers). A surface
     /// whose font changed meanwhile (a reset too) saves its size instead; a replaced session does neither.
     private func applyFontScaleWhenKnown(tab key: String, session: TerminalSession, daemon: DaemonService) -> Task<Void, Never> {

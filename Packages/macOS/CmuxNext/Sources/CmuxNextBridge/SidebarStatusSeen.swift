@@ -9,9 +9,9 @@ public import Observation
 /// sidebar layout, including a collapsed or narrow one.
 ///
 /// A running agent turn (`working`) is never seen away: it is what the workspace does now, not
-/// news about it, so the row's spinner shows exactly while a turn runs (cmux#66240). Its report
+/// news about it, so the row's spinner shows exactly while a turn runs. Its report
 /// keeps one identity for the whole turn and every later one (`acp:<session>`, no update time),
-/// so hiding it once it was seen hid the spinner of every turn that chat ran after (cmux#48270).
+/// so hiding it once it was seen hid the spinner of every turn that chat ran after.
 @MainActor @Observable
 public final class SidebarStatusSeenStore {
     private var seen: [String: Set<StatusReport>] = [:]

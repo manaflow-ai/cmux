@@ -33,7 +33,7 @@ final class ChatSettingsPush {
         }
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // The connection cancels from any thread, so a release off main cleans up too. The watcher is
     // not stopped here: its own deinit cancels its sources, and stop() must not run on its queue.
     nonisolated deinit {

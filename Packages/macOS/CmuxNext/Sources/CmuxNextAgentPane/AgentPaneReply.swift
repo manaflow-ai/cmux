@@ -23,7 +23,7 @@ public nonisolated enum AgentPaneReply {
         return ["ok": false, "error": error]
     }
 
-    /// A Sandboxed send's reply (`sandbox.run`, hq#3367): `{receipt}` from the Run's final snapshot,
+    /// A Sandboxed send's reply (`sandbox.run`): `{receipt}` from the Run's final snapshot,
     /// or the failure's typed code alone (`labs_off`, `not_signed_in`, `run_sandbox_unavailable`,
     /// `timeout`, …), which the page words itself. A snapshot with no receipt is `bad_response`.
     /// Nothing else crosses to the page: no Run id, no request path or error text (they name

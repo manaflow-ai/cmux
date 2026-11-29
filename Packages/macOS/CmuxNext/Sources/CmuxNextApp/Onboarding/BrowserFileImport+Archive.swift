@@ -4,7 +4,7 @@ import CmuxNextBrowser
 import CmuxNextBrowserImport
 import Foundation
 
-/// The zip and history parts of Import from Another Browser… (cx-d0d.65):
+/// The zip and history parts of Import from Another Browser…:
 /// Safari's Export Browsing Data zip and Google Takeout's Chrome export
 /// (its zip holds Chrome/History.json and Chrome/Bookmarks.html).
 /// An archive is read in memory (`ExportArchive`): only its

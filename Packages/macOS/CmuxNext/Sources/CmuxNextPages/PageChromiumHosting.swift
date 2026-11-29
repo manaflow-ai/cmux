@@ -194,7 +194,7 @@ public nonisolated enum PageChromiumEvent: Sendable, Equatable {
     /// a mouse down or a key down the page itself receives, the only input its health listener
     /// answers (`pageHealth.ts` counts keydown and pointerdown), so the only one App health may time:
     /// a release, drag, menu pick, drop or a key the host kept, timed, left a resting page silent,
-    /// and health reloaded it 10 s later, blank for a moment (#66860).
+    /// and health reloaded it 10 s later, blank for a moment.
     case userInput(TimeInterval, press: Bool)
     /// The person right-clicked in the page: the host shows its own menu (``PageChromiumContextMenu``).
     case contextMenu(PageChromiumContextMenu)

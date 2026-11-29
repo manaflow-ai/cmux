@@ -10,7 +10,7 @@ extension CEFRuntime {
     func routeKey(_ event: NSEvent, browser: Int32) -> Bool {
         guard event.type == .keyDown, tabsByBrowser[browser] != nil else { return false }
         let handledByHost = routeKeyToHost(event, browser: browser)
-        // The key's gesture goes to the page Chromium routes it to (never the window's middle, #66860).
+        // The key's gesture goes to the page Chromium routes it to (never the window's middle).
         windowRequests.linkClicks.recordKey(on: browser, delivered: !handledByHost, byPerson: windowRequests.linkClicks.isPerson(event))
         return handledByHost
     }
@@ -20,7 +20,7 @@ extension CEFRuntime {
         // A paste is about to reach the page: a cmux page records it first (`pagePasted`). A picture
         // the pasteboard holds as TIFF only gets its PNG first, off the main thread, and the same key
         // goes on once it is there: Chromium's own TIFF to PNG encode held the page 300 ms and more
-        // for a 5K screenshot (#41016). It goes on only where it was pressed: the person who moved
+        // for a 5K screenshot. It goes on only where it was pressed: the person who moved
         // to another window or field meanwhile does not get the paste there.
         if Self.isPaste(event), tab.pagePasted != nil, let window = event.window {
             let responder = window.firstResponder

@@ -100,7 +100,7 @@ final class AppControl {
         service.router.register(KeybindingControl.methods(services: services))
         // `video.frames`: a video's numbers and frames for the agent tools `video_info` and `video_frames`.
         service.router.register(VideoControl().methods())
-        // `agent.acpmux`: the acpmux this app's chat tabs use (`cmux agents chat new`, #23026).
+        // `agent.acpmux`: the acpmux this app's chat tabs use (`cmux agents chat new`).
         let build = services.environment.build
         service.router.register([.agentAcpmux {
             let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
@@ -257,7 +257,7 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugOmnibar.report(call.params, services: services))
             },
-            // Chief hands (cx-om025): levels, presence key, waiting requests; answers HandsService.debug JSON text.
+            // Chief hands: levels, presence key, waiting requests; answers HandsService.debug JSON text.
             .mainActor("debug.hands") { [weak services] call in
                 guard let hands = services?.cloud.hands else { return .value(.null) }
                 return .followUp { [params = call.params.compactMapValues(\.stringValue)] in .string(await hands.debug(params)) }
@@ -275,7 +275,7 @@ final class AppControl {
                 if call.params["reset_layout_passes"]?.boolValue == true { LayoutPassGuard.shared.reset() }
                 return .value(DebugLayers.report(services: services, params: call.params))
             },
-            // Repeating Core Animation loops and whether anyone can see them (hq#3716).
+            // Repeating Core Animation loops and whether anyone can see them.
             .mainActor("debug.loops") { call in .value(CmuxNextSettings.JSONValue(foundation: DebugLoops.report(limit: call.params["limit"]?.intValue ?? 50)) ?? .null) },
             // The one hover card: machine phase, card window, timer, monitor.
             // `{dismiss: true}` first dismisses the shown card as an app action would; `{press: "Show details"}` presses that button.
@@ -511,7 +511,7 @@ final class AppControl {
             .async("debug.agent_pane") { [weak services] call in
                 await DebugAgentPane.handle(call.params, services)
             }.withDeadline(.fixed(DebugAgentPane.deadline)),
-            // Instant new tab: spares, opening times, the field (new-tab.md 2.3); new terminal stages (cx-6so.58).
+            // Instant new tab: spares, opening times, the field (new-tab.md 2.3); new terminal stages.
             .async("debug.new_tab") { [weak services] call in
                 await DebugNewTab.handle(call.params, services)
             }.withDeadline(.fixed(.seconds(15))), DebugNewTerminalTrace.method(services),
@@ -600,7 +600,7 @@ final class AppControl {
                 await DebugDialog.strip(call.params, services)
             }.withDeadline(.fixed(.seconds(20))),
             // The Passwords reveal sheet with a fixture secret (no store, no device owner prompt), so a
-            // live check proves the sheet stays out of screen capture (cx-bkyn9).
+            // live check proves the sheet stays out of screen capture.
             .mainActor("debug.passwords_reveal") { [weak services] call in
                 let secret = SecretBytes(copying: Array((call.params["secret"]?.stringValue ?? "fixture").utf8))
                 let surface = NativePasswordSecretSurface(), anchor = services?.windows.active?.window?.contentView
@@ -696,7 +696,7 @@ final class AppControl {
                 return .value(DebugSidebarGroupDrag.run(call.params, services: services))
             },
             // `debug.view_key {view, key, modifiers?, window?}`: a real key-down/up into a
-            // named view made first responder; `debug.focus_ring`: the sidebar's ring (cx-tupd).
+            // named view made first responder; `debug.focus_ring`: the sidebar's ring.
             .mainActor("debug.view_key") { [weak services] call in
                 guard let services else { return .value(.null) }
                 if let refusal = DebugDialog.syntheticInputRefusal(onlyCancels: false) { return .value(refusal) }

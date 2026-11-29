@@ -3,7 +3,7 @@ import CmuxNextAgentPane
 import CmuxNextDaemon
 import CmuxNextWindowRules
 
-/// The pane an agent chat that a script or agent asks for opens in (#23016): a pane named by id,
+/// The pane an agent chat that a script or agent asks for opens in: a pane named by id,
 /// or a workspace's most recently focused pane, on any machine and whether or not a window shows
 /// it. A pane no window shows has no `PaneController`, so its chat tab opens on the workspace
 /// store (`AgentTabStore.open(in:of:…)`): nothing is shown, no workspace is switched, and focus

@@ -24,7 +24,7 @@ import Foundation
 /// resolves an unresolved one first); after the move committed Retry only opens the local tab, and
 /// the ledger keeps that until the tab opened, so the row and a relaunch still only open it.
 /// When this Mac's guard refuses the chat for a policy or mode that doesn't ask, the stop's toast
-/// offers "Ask first, then bring back" (cx-rppd.10): only that button runs the move again with
+/// offers "Ask first, then bring back": only that button runs the move again with
 /// `--ask-first` (``askFirstInvocation(tab:)``), so the machine's daemon narrows the chat there to an
 /// asking policy and mode before it moves; a plain rerun never changes the chat. The guard here is
 /// never loosened. Progress and failures are toasts, never a sheet.
@@ -141,7 +141,7 @@ struct CloudBringBack {
     }
 
     /// A stop: records what Retry does for machine tab `tabID` and offers it on the toast. Any
-    /// error that names no Retry keeps the one a stop saved before (cx-rppd.8).
+    /// error that names no Retry keeps the one a stop saved before.
     private func stopped(_ error: any Error, tab tabID: String, toast toastID: String, action: ActionID) -> ActionWorkFailure {
         let retries = services.cloud.bringBackRetries
         let failure = (error as? Failure) ?? Failure(message: (error as? ActionFailure)?.message ?? CloudBringBackStrings.failed(CloudStrings.errorText(error)),

@@ -74,7 +74,7 @@ enum PaletteLayout {
 
     /// How much larger the palette's text draws than the size its density's heights are made for:
     /// Interface Size (`appearance.metrics.chromeFontSize`) or a density's own `fontSize` grow the
-    /// text but not `Metrics` heights, and 16 pt text in a 28 pt Compact row clipped (#26606).
+    /// text but not `Metrics` heights, and 16 pt text in a 28 pt Compact row clipped.
     /// Never below 1, so smaller text keeps the density's heights.
     static var textScale: CGFloat {
         max(1, Typography.body.pointSize / Metrics.scale(Metrics.tokens.levelBodySize))
@@ -84,7 +84,7 @@ enum PaletteLayout {
     /// whole points: a row keeps its density's padding and grows only by the taller line, so a
     /// roomy row (or a height the person set) is not inflated in proportion. A face's line height
     /// scales with its point size, so the smaller face is arithmetic, not a font made per row: a
-    /// font made and dropped like that can come back nil (`CheckedFont`, #20557), which would
+    /// font made and dropped like that can come back nil (`CheckedFont`), which would
     /// silently zero the growth.
     static func textGrowth(_ font: NSFont) -> CGFloat {
         let scale = textScale
@@ -130,7 +130,7 @@ enum PaletteText {
     /// up to whole backing pixels. Not `intrinsicContentSize`, which for a truncating label
     /// depends on the field's current frame: at some scales a row set 14 points, read back 13,
     /// set 13, read 14, and each change asked for another pass until AppKit threw "more Layout
-    /// Window passes than there are views in the window" (cx-wcej).
+    /// Window passes than there are views in the window".
     static func height(_ field: NSTextField) -> CGFloat {
         let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         let natural = field.cell?.cellSize(forBounds: unbounded).height ?? field.intrinsicContentSize.height
@@ -142,7 +142,7 @@ enum PaletteText {
     /// the middle of its capitals on `midY`. Centering the frame (the line box) instead puts text of
     /// different sizes on different lines: the box's room above the capitals and below the baseline
     /// differ, and by a different amount at each size, so the footer's 13 pt "Run Command" sat lower
-    /// than its 11 pt "Search" and "Actions" (#48512). The baseline comes from the field itself
+    /// than its 11 pt "Search" and "Actions". The baseline comes from the field itself
     /// (`firstBaselineOffsetFromTop`, at `height`), so it holds for any font the label draws in.
     static func capCenteredY(_ field: NSTextField, height: CGFloat, midY: CGFloat) -> CGFloat {
         guard let font = field.font else { return midY - height / 2 }
@@ -153,7 +153,7 @@ enum PaletteText {
     /// Width that shows the whole string. `intrinsicContentSize` of a
     /// truncating label is unreliable after its value changes. At least the cell's own width
     /// without bounds, which adds its text padding: `space2` alone is less than that padding at
-    /// Ultra-compact, and "Search", "Open" and "Actions" truncated there (#26606).
+    /// Ultra-compact, and "Search", "Open" and "Actions" truncated there.
     static func fittingWidth(_ field: NSTextField) -> CGFloat {
         let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         let cell = ceil(field.cell?.cellSize(forBounds: unbounded).width ?? 0)

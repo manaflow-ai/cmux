@@ -19,7 +19,7 @@ final class RowControlSlot<Host: NSView, Control: NSView> {
     /// `make` gets the row, so the slot holds no reference to it.
     init(_ make: @escaping (Host) -> Control) { self.make = make }
 
-    // A generic main-actor class's isolated deinit crashes the Release optimizer (#23050).
+    // A generic main-actor class's isolated deinit crashes the Release optimizer.
     nonisolated deinit {}
 
     /// The control, made hidden at `frame` and added to `host` on its first use.

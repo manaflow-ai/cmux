@@ -225,7 +225,7 @@ final class PaletteContentView: NSView {
         updateRecorder(recorderState)
         if textSizes != appliedTextSizes {
             // Labels keep the font they were made with; a text size or density change while the
-            // palette exists resizes them (#26606).
+            // palette exists resizes them.
             appliedTextSizes = textSizes
             refreshPaletteFonts()
             list.reloadRows()

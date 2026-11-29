@@ -236,7 +236,7 @@ nonisolated enum UpdaterStrings {
     static var runningBuildPulled: String { text("updater.notice.runningBuildPulled", "This build was pulled.") }
     static var noticeCheckFailed: String { text("updater.notice.checkFailed", "Update Check Failed") }
     static func foundVersion(_ version: String) -> String { format("updater.notice.foundVersion", "Version %@", version) }
-    // The update changelog (cx-lntk)
+    // The update changelog
     static func versionDate(_ version: String, _ date: String) -> String {
         format("updater.changelog.versionDate", "%1$@ · %2$@", version, date)
     }

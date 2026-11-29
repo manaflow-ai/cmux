@@ -117,7 +117,7 @@ public final class OverflowButton: ClickableButton {
         refusesFirstResponder = true
         focusRingType = .none
         renderGlyph()
-        // Hover follows the pointer and the button's frame (cx-3wu5).
+        // Hover follows the pointer and the button's frame.
         hover.followPointer(onChange: { [weak self] in self?.needsDisplay = true })
     }
 

@@ -5,7 +5,7 @@ import Foundation
 /// status|log|progress`), as the row's status block draws it: keyed entries,
 /// the newest log line and the progress label. The bar itself is the row's
 /// `SidebarProgress`. The row draws entries first, then the log line, then
-/// the progress bar and its label, like classic's sidebar (#16431).
+/// the progress bar and its label, like classic's sidebar.
 public nonisolated struct SidebarWorkspaceStatus: Hashable, Sendable {
     /// Entries a row shows before it folds the rest into "N more".
     public static let visibleEntryLimit = 3
@@ -33,7 +33,7 @@ public nonisolated struct SidebarWorkspaceStatus: Hashable, Sendable {
         /// The daemon's explicit status state (`waiting` or `error` are actionable;
         /// `busy`, `success`, and `info` stay in the existing glyph/text treatment).
         public var state: String?
-        /// The stored image or SVG `icon` names, once read (cx-qno.11.1).
+        /// The stored image or SVG `icon` names, once read.
         public var image: SidebarFavicon?
 
         public init(key: String, text: String, icon: String? = nil, tint: Tint? = nil,

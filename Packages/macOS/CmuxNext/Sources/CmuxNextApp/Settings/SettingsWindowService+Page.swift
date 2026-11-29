@@ -22,7 +22,7 @@ extension SettingsWindowService {
         SettingsHostSection.merged(pageHostSections().map { $0.read() })
     }
 
-    /// The host lists by section, each filling its own keys (hq#20297): the page's watch observes each
+    /// The host lists by section, each filling its own keys: the page's watch observes each
     /// on its own (``SettingsHostSection/watch(_:onEvent:)``), so a change rebuilds only its section.
     func pageHostSections() -> [SettingsHostSection] {
         func section(_ name: String, _ build: @escaping @MainActor @Sendable (SettingsWindowService) -> [String: JSONValue]) -> SettingsHostSection {

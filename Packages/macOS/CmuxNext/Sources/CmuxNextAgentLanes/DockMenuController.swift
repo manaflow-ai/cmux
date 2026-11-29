@@ -200,7 +200,7 @@ public nonisolated struct DockMenuChoices: Equatable, Sendable {
     /// Chat harnesses (not `terminal`) with no known problem, by id; machines that are ready, listed only when there
     /// is one besides this Mac.
     @MainActor public static func make(harnesses: [AcpmuxHarnessRow], machines: [AgentChatDestinations.Destination]) -> DockMenuChoices {
-        // A terminal harness opens a terminal, not a chat (#33727).
+        // A terminal harness opens a terminal, not a chat.
         let usable = harnesses.filter { $0.problem == nil && $0.kind != "terminal" }.sorted { $0.id < $1.id }
             .map { Choice(id: $0.id, title: $0.name ?? harnessTitle($0.id)) }
         let ready = machines.filter { $0.isReady && $0.route != .pending }.map { Choice(id: $0.id, title: $0.title) }

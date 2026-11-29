@@ -14,7 +14,7 @@ import os
 /// (off by default, coordinator decision 2026-10-06: a system-wide key is
 /// taken from every other app only when the user asks for it), and Start
 /// Agent from Any App only while `app.startAgentGlobalHotKey` is on
-/// (cx-hkat), and Capture Screenshot to Chat only while
+///, and Capture Screenshot to Chat only while
 /// `app.captureScreenshotGlobalHotKey` is on; turning a setting off releases
 /// its key. Each gate's default is off, as each setting's is; the App's
 /// `GlobalHotKeyService.app(_:)` reads the live settings.

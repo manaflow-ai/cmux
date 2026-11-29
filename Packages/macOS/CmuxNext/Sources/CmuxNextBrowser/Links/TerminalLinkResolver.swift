@@ -1,7 +1,7 @@
 import CmuxNextCompat
 public import Foundation
 
-/// Where a Cmd-clicked terminal link goes (cx-do47).
+/// Where a Cmd-clicked terminal link goes.
 public nonisolated enum TerminalLinkTarget: Equatable, Sendable {
     /// A URL with a scheme, or a web host typed without one (`localhost:3000/docs`, `docs.rs/serde`).
     case url(URL)
@@ -9,7 +9,7 @@ public nonisolated enum TerminalLinkTarget: Equatable, Sendable {
     case file(URL, isDirectory: Bool)
 }
 
-/// Resolves the text Ghostty matched under a Cmd-click (cx-do47). Programs print paths in
+/// Resolves the text Ghostty matched under a Cmd-click. Programs print paths in
 /// prose: `is ready: ~/Desktop/reply.md.`, `"build-fleet/ORG-BACKUP.md",`, `src/app.ts:3:5`.
 /// The surrounding quotes and trailing punctuation go, as does a `:line:col`; a relative path
 /// resolves against the terminal's directory, then the git root above it. Only a path that

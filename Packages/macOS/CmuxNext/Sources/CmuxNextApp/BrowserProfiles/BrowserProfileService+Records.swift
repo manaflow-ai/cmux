@@ -32,7 +32,7 @@ extension BrowserProfileService {
         }
     }
 
-    /// Gives both engines each profile's proxy (#24432); a profile without one goes direct.
+    /// Gives both engines each profile's proxy; a profile without one goes direct.
     /// A record whose proxy this app cannot read keeps its pages off the direct path.
     func applyProxies() {
         guard usesDaemonRecords else { return }

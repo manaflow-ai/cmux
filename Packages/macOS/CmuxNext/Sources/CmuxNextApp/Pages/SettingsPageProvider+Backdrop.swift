@@ -3,7 +3,7 @@ import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 
-/// The person's own background (cx-t2x.8): an image chosen in the picker or dropped on the page is
+/// The person's own background: an image chosen in the picker or dropped on the page is
 /// copied into the backgrounds folder and set as `appearance.background`.
 extension SettingsPageProvider {
     /// `cmux.settings.backdrop.choose_image`: the person picks an image; nil id when they left it.

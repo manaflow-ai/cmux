@@ -160,7 +160,7 @@ public final class LayoutModel {
     /// again, so a later pass cannot turn the blink into a fade (``setAttention(_:readByEntry:)``).
     public var attentionReadByEntry: Set<PaneID> = []
     /// The layout just came on screen (a workspace switch): its rings wait for the frame that shows its content, so no
-    /// ring draws on the overlay before the workspace it belongs to (cmux#46908). The App lets them go after that commit.
+    /// ring draws on the overlay before the workspace it belongs to. The App lets them go after that commit.
     /// The marks stay meanwhile: a ring read by the switch starts its dismiss blink, which shows once the hold ends.
     public var holdsAttentionUntilShown = false {
         didSet { if holdsAttentionUntilShown != oldValue { attentionWhileHeld = holdsAttentionUntilShown ? attention : [:] } }
@@ -168,7 +168,7 @@ public final class LayoutModel {
     /// The rings a held layout's chrome takes (``holdsAttentionUntilShown``): the App's newest marks, and a ring read
     /// by going in during the hold (the switch's own entry), kept so its dismiss blink plays once the hold ends. It
     /// follows the marks, not the chrome's parked state: a pane that rang while its workspace was parked has its ring
-    /// on the chrome before the switch reads it, or the ring never shows at all (cmux#56125).
+    /// on the chrome before the switch reads it, or the ring never shows at all.
     public internal(set) var attentionWhileHeld: [PaneID: AttentionMark] = [:]
     /// Which hold a release lets go (``LayoutRootView/releaseHeldAttention(after:)``): a newer hold or a park voids an older one.
     @ObservationIgnored var attentionHold: UInt64 = 0
@@ -444,7 +444,7 @@ public final class LayoutModel {
     }
 
     /// Scrolls the column holding `pane` into view, the least that shows it, and leaves focus where it
-    /// is: a tab opened beside a chat that keeps focus (cx-27j7). The strip otherwise follows focus
+    /// is: a tab opened beside a chat that keeps focus. The strip otherwise follows focus
     /// only, so a column added out of view would stay there. Client-local, like ``centerColumn(containing:)``.
     public func revealColumn(containing pane: PaneID) {
         revealRequest = ColumnCenterRequest(pane: pane, sequence: (revealRequest?.sequence ?? 0) &+ 1)

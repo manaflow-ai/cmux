@@ -3,7 +3,7 @@ import AppKit
 import CmuxNextCompat
 
 /// A page's links to other apps (mailto:, tel:, an app's own scheme), from a
-/// click in the main frame, in both engines (cx-d0d.22). A non-gesture
+/// click in the main frame, in both engines. A non-gesture
 /// navigation (such as an OAuth return) reaches this path too and must still
 /// ask before opening its app, without inheriting a saved permission from the
 /// previously committed page. Chromium asks before the first launch for each

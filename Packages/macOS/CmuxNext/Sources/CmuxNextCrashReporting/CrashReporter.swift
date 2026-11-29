@@ -112,7 +112,7 @@ public final class CrashReporter: Sendable {
     @discardableResult
     public func start() -> Bool {
         guard policy.shouldStart, !isStarted else { return false }
-        // The main app's startup race (#836): Sentry's init thread reads the
+        // The main app's startup race: Sentry's init thread reads the
         // environment while the main thread first builds the locale.
         _ = Locale.current
         _ = NSLocale.preferredLanguages
@@ -149,7 +149,7 @@ public final class CrashReporter: Sendable {
         CrashDeadline.install()
     }
 
-    /// Starts the out-of-process crash watcher (``CrashWatcher``, #22844) off
+    /// Starts the out-of-process crash watcher (``CrashWatcher``) off
     /// the main thread. Call once at launch, after ``installCrashDeadline()``.
     /// - Parameter sampleFile: Where the watcher writes its `sample` of an app
     ///   it ends.
@@ -166,7 +166,7 @@ public final class CrashReporter: Sendable {
     }
 
     /// A crash path that blocks while every thread is suspended, for the crash
-    /// gate's `debug.crash.app {"signal": "suspended"}` only (#22844): begins
+    /// gate's `debug.crash.app {"signal": "suspended"}` only: begins
     /// the crash path, suspends the crash deadline's thread (as Sentry's report
     /// writer does) and blocks the calling thread forever. Only
     /// ``CrashWatcher`` can end the process.

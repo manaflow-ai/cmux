@@ -36,7 +36,7 @@ public nonisolated struct DeepLink: Sendable, Hashable, Codable {
         /// `home` (8 lowercase hex, optchat-chief `paths::home_id`), whose agent tabs record
         /// host `chief:<home>`. The Chief writes it in its text (`workspaces::subagent_link`).
         case chiefSession(home: String, session: String)
-        /// An outside agent's session by the harness's own id (hq#2555):
+        /// An outside agent's session by the harness's own id:
         /// `agent/<harness>/<harnessSessionId>`, where the harness is an acpmux
         /// name (`claude`, `codex`, `opencode`, …) and the session is the id the
         /// harness gives it (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`). An

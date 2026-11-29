@@ -10,7 +10,7 @@ public nonisolated enum AgentPaneGitScope: String, CaseIterable, Equatable, Send
 }
 
 /// Which files a diff covers and how much unchanged text its patches carry: the changes view's
-/// Show more lines (cx-ncc.85) asks for one file with enough context to hold the whole file.
+/// Show more lines asks for one file with enough context to hold the whole file.
 /// Empty `paths` is every changed file; nil `contextLines` is git's default.
 public nonisolated struct AgentPaneGitDiffOptions: Equatable, Sendable {
     public var paths: [String]

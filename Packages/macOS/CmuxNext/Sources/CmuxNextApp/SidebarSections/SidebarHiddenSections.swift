@@ -5,7 +5,7 @@ import CmuxNextSidebar
 
 /// Projects hides from its header's menu and comes back from the sidebar's
 /// menu or Settings (`sidebar.showProjects`; Leo 2026-10-06). All chats left
-/// the sidebar for the New Tab page (cx-n0i9): Hide Section on its old header
+/// the sidebar for the New Tab page: Hide Section on its old header
 /// still turns off `sidebar.showChats` (Show All Chats on New Tab), but Show
 /// Hidden Sections brings back only sidebar sections. Each is a setting, so
 /// the choice follows cmux.json.
@@ -95,7 +95,7 @@ enum SidebarHiddenSections {
         }
     }
 
-    /// The bottom band's pieces (cx-wab7m): Hide on the piece's own menu while it shows, Show on
+    /// The bottom band's pieces: Hide on the piece's own menu while it shows, Show on
     /// the band's menu while it is hidden. Hide Profile Button is on the profile button's menu only.
     private static func bindBand(into registry: ActionRegistry, context: AppActionContext) {
         let settings = { @MainActor @Sendable in context.services.settings?.snapshot.sidebarSections ?? .defaults }

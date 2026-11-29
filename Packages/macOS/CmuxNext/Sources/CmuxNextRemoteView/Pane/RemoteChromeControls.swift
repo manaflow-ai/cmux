@@ -10,7 +10,7 @@ enum RemoteChrome {
         field.font = mono ? .monospacedDigitSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
         field.lineBreakMode = .byTruncatingTail
         field.translatesAutoresizingMaskIntoConstraints = false
-        // The pane's bars are sized by their row's fitting size (cx-k9mc).
+        // The pane's bars are sized by their row's fitting size.
         field.setContentCompressionResistancePriority(.keepsTextWidth, for: .horizontal)
         return field
     }

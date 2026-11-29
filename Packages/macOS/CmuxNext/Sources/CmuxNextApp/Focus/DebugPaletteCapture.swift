@@ -8,7 +8,7 @@ import Darwin
 /// panel to a PNG at `path` from this process (its own window, so no Screen
 /// Recording grant and no focus change). Falls back to AppKit drawing the
 /// panel on a flat backdrop when the window server gives no image of it (the
-/// Cmd-Shift-P palette over an inactive app, cx-ytt0): drawing only the layer
+/// Cmd-Shift-P palette over an inactive app): drawing only the layer
 /// tree left the views' content out, a flat gray image. Also answers the palette's `query` and its
 /// `selected` row's title, so a real-key proof checks what Return will run before it presses it.
 enum DebugPaletteCapture {

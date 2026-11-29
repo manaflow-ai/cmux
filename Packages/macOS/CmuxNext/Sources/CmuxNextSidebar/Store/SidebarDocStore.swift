@@ -129,7 +129,7 @@ public final class SidebarDocStore {
     @ObservationIgnored var projectionCache: SidebarDocProjectionCache?
     /// Changes whose outcome no reply told (all asks unanswered, or answered only after an ask went unanswered: the
     /// echo may have gone to a closed connection). They stay pending until the next document load, which says where
-    /// the rows really are: the load drops them (cx-ml98q).
+    /// the rows really are: the load drops them.
     @ObservationIgnored private var unanswered: Set<String> = []
     var unansweredCount: Int { unanswered.count }
     /// Loads failed in a row while unanswered changes wait (a `sidebar.get` that timed out under the same load).
@@ -138,7 +138,7 @@ public final class SidebarDocStore {
     @ObservationIgnored private var adopting: Set<SidebarDocWorkspaceRef> = []
     /// What to run when a fold (`setGroupCollapsed`) is refused, by its key.
     @ObservationIgnored private var foldRefusals: [String: @MainActor () -> Void] = [:]
-    /// What pending changes write on records (a group's name, color, icon; a new group), drawn over `records` (#26382).
+    /// What pending changes write on records (a group's name, color, icon; a new group), drawn over `records`.
     @ObservationIgnored private var pendingRecords = SidebarDocPendingRecords()
 
     /// The records the rows draw: the confirmed ones with the pending changes' writes (`SidebarDocPendingRecords`).
@@ -426,7 +426,7 @@ public final class SidebarDocStore {
                 try await remote.apply(ops: stamped ?? data, key: key)
             }
         } catch {
-            // Refused at once (the document is not active, or the mirror refuses it): say why, as a later refusal does (#26382).
+            // Refused at once (the document is not active, or the mirror refuses it): say why, as a later refusal does.
             foldRefusals[intent.idempotencyKey] = nil
             refused()
             showIfPerson(error)
@@ -497,10 +497,10 @@ public final class SidebarDocStore {
         let changeOrigin = changeOrigin
         if let chief = SidebarPendingChief(ops: intent.ops) { pendingChief.append((intent.idempotencyKey, chief)) }
         let key = intent.idempotencyKey
-        // A rename, recolor or new group draws from its records: they show with the rows, not at the echo (#26382).
+        // A rename, recolor or new group draws from its records: they show with the rows, not at the echo.
         pendingRecords.add(key: key, ops: stamped ?? intent.ops, records: shownRecords)
         if redraws { bump() }
-        // An undo's or redo's inverse fills the step the undo put; a user's change puts its own step now (cx-kpicb).
+        // An undo's or redo's inverse fills the step the undo put; a user's change puts its own step now.
         let origin = undoOrigin ?? (undoable ? onUndoPending(title) : nil)
         inFlight += 1
         // task-owner: one sidebar mutation; settles its pending intent

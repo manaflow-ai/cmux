@@ -4,7 +4,7 @@ import CmuxNextHome
 import CmuxNextHomeModel
 import CmuxNextHomeEngine
 
-/// Home as the home workspace with its left dock (classic off, cx-ebm.59.5): Home's actions run in
+/// Home as the home workspace with its left dock (classic off): Home's actions run in
 /// the dock's shown view. In Messages (the default) they do what classic Home does (the native
 /// list, its sheets); in Channels they open a route of hq-ec's page, which draws its own sheets on
 /// the daemon ops (COORD.md, 2026-10-14: no Swift adapter). The host only shows Home, focuses the

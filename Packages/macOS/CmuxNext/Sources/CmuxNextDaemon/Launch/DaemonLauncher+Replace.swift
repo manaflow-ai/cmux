@@ -1,7 +1,7 @@
 import CmuxNextCompat
 import Foundation
 
-/// "Restart cmux-tui" (cx-jniyz.1): `server ensure --replace-unresponsive`
+/// "Restart cmux-tui": `server ensure --replace-unresponsive`
 /// stops a session owner that accepts connections but never answers, then
 /// ensures as usual (status `replaced`, or `running`/`started` when nothing
 /// was stuck). The app offers it once a plain ensure failed (``EnsureOutcome``),

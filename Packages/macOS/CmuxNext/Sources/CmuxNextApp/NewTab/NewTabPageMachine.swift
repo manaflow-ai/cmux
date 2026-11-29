@@ -1,7 +1,7 @@
 import CmuxNextDaemon
 import Foundation
 
-/// The machine a New Tab page opens on (cx-gaq9): the folder and home it shows
+/// The machine a New Tab page opens on: the folder and home it shows
 /// are that machine's, from its daemon's tree, never this Mac's when the tab
 /// runs on an SSH or Cloud machine.
 struct NewTabPageMachine {
@@ -12,7 +12,7 @@ struct NewTabPageMachine {
     /// know, so a typed `~/path` is never read as a file on this Mac.
     let home: String?
     /// The project choices on another machine: the folders its workspaces' tabs report there;
-    /// nil for this Mac (the page lists this Mac's projects). Never this Mac's folders (cx-k21v).
+    /// nil for this Mac (the page lists this Mac's projects). Never this Mac's folders.
     let remoteFolders: [String]?
 
     /// `pane`: the pane the page opens in. With no selected tab (an empty pane) its machine

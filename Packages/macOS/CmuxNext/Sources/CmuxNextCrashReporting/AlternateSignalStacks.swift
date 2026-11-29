@@ -22,7 +22,7 @@ nonisolated(unsafe) private var threadHookInstalled = false
 
 /// Gives the calling thread an alternate signal stack, so a fatal-signal
 /// handler installed with `SA_ONSTACK` still runs when that thread has
-/// overflowed its own stack (cx-30ko). Returns the mapping it made, or nil
+/// overflowed its own stack. Returns the mapping it made, or nil
 /// when it made none. A usable alternate stack that is already there
 /// (Sentry's) is kept.
 @discardableResult
@@ -64,7 +64,7 @@ nonisolated(unsafe) private var alternateStackKey = pthread_key_t()
 
 /// Gives every thread that starts from now on (Chromium's, the system's
 /// workers, ours) its own alternate signal stack, so a stack overflow on
-/// any of them is recorded too (cx-feao0). `PTHREAD_INTROSPECTION_THREAD_START`
+/// any of them is recorded too. `PTHREAD_INTROSPECTION_THREAD_START`
 /// (2) runs on the new thread before its start routine. Threads that were
 /// already running keep none until the system replaces them.
 private let threadStartHook: ThreadIntrospectionHook = { event, thread, address, size in

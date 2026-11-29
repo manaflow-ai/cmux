@@ -4,7 +4,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// The Settings page's stored icons (cx-qno.2.3): `cmux-page://cmux.settings/icon/<ref>` answers a
+/// The Settings page's stored icons: `cmux-page://cmux.settings/icon/<ref>` answers a
 /// PNG of a local daemon's `image:`/`svg:` asset, decoded as the sidebar draws it
 /// (``IconAssetImages/decode(_:mediaType:)``), so the page never loads SVG markup itself.
 enum SettingsIconAssets {

@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 
-/// "Share cmux" (cx-7py7): a centered modal in the cmux dialog style
+/// "Share cmux": a centered modal in the cmux dialog style
 /// (theme grays, no accent color): a title, one short line, an editable
 /// message that carries the plain public download link, a Copy Link button
 /// that copies the message as shown and turns into "Copied", and an x.
@@ -32,7 +32,7 @@ public final class ShareCmuxView: NSView {
     private let bodyLabel = ChromeLabel(wrappingLabelWithString: ShareCmuxStrings.body)
     private let messageScroll = OverlayScrollView()
     private let stack = NSStackView()
-    /// The modal's material, below the lines (like the tip card, cx-367y): this Mac's glass with
+    /// The modal's material, below the lines (like the tip card): this Mac's glass with
     /// no card fill, like every overlay since #23801, solid only under Reduce Transparency (Leo 2026-10-21: "glass is never
     /// opaque (the only exception is the Reduce Transparency fallback)").
     let surface: OverlaySurfaceView

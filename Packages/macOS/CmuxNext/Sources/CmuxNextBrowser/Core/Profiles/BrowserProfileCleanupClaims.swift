@@ -1,6 +1,6 @@
 import Foundation
 
-/// The deleted profiles whose engine data is being removed now (SW-08, #30757). An in-flight
+/// The deleted profiles whose engine data is being removed now (SW-08). An in-flight
 /// deletion owns its id until both engines' data is gone, so a second cleanup task never runs for
 /// it and never races a later re-creation. The App keeps one in memory; it is never saved, since
 /// a new launch has no cleanup in flight.

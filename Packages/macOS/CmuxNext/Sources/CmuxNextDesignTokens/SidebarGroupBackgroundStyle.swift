@@ -50,7 +50,7 @@ public nonisolated enum SidebarGroupBackgroundStyle: String, Hashable, Sendable,
 
     /// Whether a group's members sit one indent step in from its header, so the tree reads with no line beside
     /// them: true for `folder` and `tree`. Every other look keeps a top-level group's members on the loose rows' x (Leo
-    /// 2026-10-21, #23975), where the header's band and the members' line mark the group.
+    /// 2026-10-21), where the header's band and the members' line mark the group.
     public var indentsMembers: Bool { self == .folder || self == .tree }
 
     /// Whether a header without an icon of its own leads with the icon pack's folder glyph: `folder` and `tree`.

@@ -1,7 +1,7 @@
 /// The pending "Connecting to <host>…" row of an SSH machine with no workspace row yet, from
-/// Connect until its first workspace lists or the link stops connecting (cx-gaq9): its row id, and
-/// the one window it lists in (#31490). A row lists in the window that asked for the connect while
-/// it is open, else in the oldest open normal window, so a window opened later starts clean (#26632).
+/// Connect until its first workspace lists or the link stops connecting: its row id, and
+/// the one window it lists in. A row lists in the window that asked for the connect while
+/// it is open, else in the oldest open normal window, so a window opened later starts clean.
 public struct ConnectingRowWindows: Equatable, Sendable {
     /// The row id prefix; the rest is the machine id.
     public static let prefix = "ssh-connecting:"

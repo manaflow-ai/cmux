@@ -111,7 +111,7 @@ enum DaemonClosedHistory {
         let daemon = entry.daemon, item = entry.item
         let pane = item.paneID.flatMap { id in daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).first { $0.resourceID == id } }
         let clock = ContinuousClock(), start = clock.now
-        // Its browser tabs' pages restore the history they closed with (cx-d0d.59).
+        // Its browser tabs' pages restore the history they closed with.
         if daemon.isLocal { services.cache.pageRequests.closedHistories.expect(item) }
         services.registry.track(Task { @MainActor in
             guard let connection = daemon.connection else { return ActionWorkFailure(MiscHandlerStrings.daemonOffline) }
@@ -188,7 +188,7 @@ enum DaemonClosedHistory {
     }
 
     /// Sends the agent-home folders of deleted closed workspaces (the
-    /// daemon moved them to `.trash-pending`, cx-gzh.9.2) to the Trash, off
+    /// daemon moved them to `.trash-pending`) to the Trash, off
     /// the main thread. At launch and after each delete or clear.
     static func emptyAgentHomeTrash() { AgentHome.emptyStandardTrashPendingInBackground() }
 

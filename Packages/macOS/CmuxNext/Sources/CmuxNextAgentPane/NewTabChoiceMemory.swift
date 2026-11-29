@@ -8,7 +8,7 @@ public import Observation
 /// Mac's does (`_acpmux/new_chat_picks_set`).
 /// Also the harness and model picked last, anywhere and per folder (`AgentPaneLastPicks`): the
 /// agent pages' own storage ends with the launch, so the app keeps them.
-/// Also the template each window's dots last picked (cx-l1jv), for that
+/// Also the template each window's dots last picked, for that
 /// window's next pages; it lives as long as the window.
 @MainActor
 @Observable
@@ -53,7 +53,7 @@ public final class NewTabChoiceMemory {
     public var cloudAgent: AgentPaneLastPicks.Pick? { picks?.cloud }
 
     /// The folder or GitHub repository (`github:owner/name`) the person last started a Cloud chat in (`newTab.remember`
-    /// `cloudStarted`): a page with Cloud picked starts there, apart from This Mac's ``startedProject`` (cmux#53226).
+    /// `cloudStarted`): a page with Cloud picked starts there, apart from This Mac's ``startedProject``.
     public var cloudStartedProject: String? {
         _ = revision
         return defaults.string(forKey: Self.cloudStartedProjectKey).flatMap { AgentPaneRememberedPick.isCloudPick($0) ? $0 : nil }
@@ -91,7 +91,7 @@ public final class NewTabChoiceMemory {
 
 public extension AgentPaneNewTab {
     /// The page starting where the person last started a chat, per mode: This Mac's project and Cloud's own last
-    /// pick (cmux#53226). nil (another machine's page) names neither.
+    /// pick. nil (another machine's page) names neither.
     @MainActor func startingIn(_ choices: NewTabChoiceMemory?) -> AgentPaneNewTab {
         startingIn(choices?.startedProject, cloud: choices?.cloudStartedProject)
     }

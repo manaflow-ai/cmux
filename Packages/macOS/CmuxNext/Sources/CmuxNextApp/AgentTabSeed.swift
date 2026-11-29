@@ -2,7 +2,7 @@ import CmuxNextAgentPane
 import CmuxNextBrowser
 import Foundation
 
-/// What New Agent Chat takes from the tab it was opened from (#16620): a
+/// What New Agent Chat takes from the tab it was opened from: a
 /// terminal's cwd and selection, a page's title, URL and selection. The
 /// draft has no prose of its own, so it reads the same in every language.
 enum AgentTabSeed {

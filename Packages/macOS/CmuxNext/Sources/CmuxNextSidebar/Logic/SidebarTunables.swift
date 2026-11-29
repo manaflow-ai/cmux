@@ -107,7 +107,7 @@ public nonisolated enum SidebarTunables {
         help: "How a workspace row shows an agent using the computer or a browser: a capsule with its name, a glyph, a solid badge or the old dot.",
         default: .capsule, code: "SidebarTunables.driveIndicator")
 
-    /// Multiplayer agent presence (cx-gg84): off until the dots are styled
+    /// Multiplayer agent presence: off until the dots are styled
     /// into the row; the daemon feed (`agent-presence-v1`) runs either way.
     public static let presenceDots = Tunable<Bool>.toggle(
         "sidebar.presenceDots", .sidebar, "Agent presence dots",
@@ -261,7 +261,7 @@ public nonisolated enum SidebarTunables {
         default: false, code: "SidebarTunables.groupChromeShape")
 
     /// Every sidebar tunable, one per line in alphabetical order, so two pull requests that each add
-    /// one insert different lines and merge cleanly (#21946). Debug Settings lists them in this order.
+    /// one insert different lines and merge cleanly. Debug Settings lists them in this order.
     public static var all: [TunableDescriptor] {
         [
             agentMark.descriptor,

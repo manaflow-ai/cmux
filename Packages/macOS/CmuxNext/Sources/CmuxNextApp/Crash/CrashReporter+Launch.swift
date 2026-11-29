@@ -8,7 +8,7 @@ import CmuxNextSettings
 import Foundation
 
 extension CrashReporter {
-    /// This launch's crash reporter (cx-urd.58): the bundle's channel and
+    /// This launch's crash reporter: the bundle's channel and
     /// version, the user's `sendAnonymousTelemetry` choice in the app's own
     /// defaults (shared with the main app's same-channel bundle), and a
     /// forced `DisableTelemetry` from the managed domains, all read once.
@@ -31,14 +31,14 @@ extension CrashReporter {
     }
 }
 
-/// The app process's crash reporting (cx-urd.58): the Sentry reporter and
+/// The app process's crash reporting: the Sentry reporter and
 /// the helper crash report forwarder. Starts only for the app itself
 /// (`marksRun`), after the run marker installed its signal handlers.
 struct AppCrashReporting: Sendable {
     let reporter: CrashReporter
     /// Nil outside the app process. With reports off it only marks reports done.
     let forwarder: SystemCrashForwarder?
-    /// The app's cmux-tui owner's panic log (cx-urd.59); nil outside the app process.
+    /// The app's cmux-tui owner's panic log; nil outside the app process.
     let ownerPanics: OwnerPanicForwarder?
     /// The app's acpmux daemon's panic log (`$ACPMUX_HOME/panics.jsonl`); nil outside the app
     /// process or with no acpmux.

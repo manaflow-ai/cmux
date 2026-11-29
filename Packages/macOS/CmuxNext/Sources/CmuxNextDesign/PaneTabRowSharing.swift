@@ -29,7 +29,7 @@ public protocol PaneTabRowSharing: AnyObject {
     /// show the pane's instead, a block of another shade beside the tools. Nil: the row is clear there.
     var tabRowHoleFill: CGColor? { get }
     /// The most the row's accessories (header/tabRow.ts TAB_ROW_ACCESSORY, none today) may take, in points:
-    /// the room the tabs leave free at their full width, past the tools' need (#53314). Called before
+    /// the room the tabs leave free at their full width, past the tools' need. Called before
     /// ``setTabRow(height:trailingInset:)``; `.infinity` sets no limit.
     func setTabRowAccessoryRoom(_ points: CGFloat)
 }
@@ -44,7 +44,7 @@ extension PaneTabRowSharing {
     public func tabRowWidth(room: CGFloat) -> CGFloat { min(max(0, tabRowToolsWidth ?? 0), max(0, room / 2)) }
 
     /// ``tabRowWidth(room:)`` less the row's accessories: the tools alone (their need), which the strip always gives up.
-    /// The accessories get only the room the tabs leave at their full width (``TabRowAccessoryFit``, #53314).
+    /// The accessories get only the room the tabs leave at their full width (``TabRowAccessoryFit``).
     public func tabRowNeedWidth(room: CGFloat) -> CGFloat {
         let width = tabRowWidth(room: room)
         return min(width, max(0, tabRowToolsNeed ?? width))
@@ -148,8 +148,8 @@ extension NSView {
 
     /// Fills a pane's toolbar with `fill` (``PaneTabRowSharing/tabRowHoleFill``: a Chromium chat alone in its pane
     /// paints its surface across the row and leaves the toolbar a hole, which would show the pane's own shade beside
-    /// the chat's tools, #33261) below its top `rim` points, so the window's lit top rim runs on over it as it does
-    /// over the chat's tools (#33346); nil takes the fill away. A plate under the toolbar's buttons, not the view's
+    /// the chat's tools) below its top `rim` points, so the window's lit top rim runs on over it as it does
+    /// over the chat's tools; nil takes the fill away. A plate under the toolbar's buttons, not the view's
     /// own background, so it can leave the rim.
     public func paintTabRowHole(_ fill: CGColor?, rim: CGFloat = 0) {
         let existing = layer?.sublayers?.first { $0.name == Self.tabRowHoleID }

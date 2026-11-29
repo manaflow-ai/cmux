@@ -600,7 +600,7 @@ final class BrowserHibernation {
         cache?.trace(key, "frozen")
     }
 
-    /// Woken by a command (issue 51079): asked again after `freezeSeconds`. Lost (#44019): discarded, restored when shown.
+    /// Woken by a command (issue 51079): asked again after `freezeSeconds`. Lost: discarded, restored when shown.
     private func frozenPageChanged(_ key: String, _ change: BrowserFrozenPageChange) {
         guard change == .lost else { if frozen.remove(key) != nil { freezeKeptAt[key] = now(); replan() }; return }
         guard frozen.remove(key) != nil, let cache, cache.lifecycle.phase(key) == .mountedHidden, !probing.contains(key),

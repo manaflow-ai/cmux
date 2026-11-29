@@ -265,7 +265,7 @@ final class CEFPaneHost {
                 tab.creationFailed()
                 return false
             }
-            // A browser profile's own proxy (#24432), also before the first
+            // A browser profile's own proxy, also before the first
             // request: a page the shim cannot proxy never opens (fail closed).
             if tab.machineStore == nil, !key.offTheRecord, key.machineKey == nil, !runtime.applyProfileProxy(key.profile) {
                 tab.creationFailed()

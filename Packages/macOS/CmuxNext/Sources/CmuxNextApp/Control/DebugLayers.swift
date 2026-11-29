@@ -67,7 +67,7 @@ enum DebugLayers {
                 "class": .string(String(describing: type(of: child))),
                 "visible": .bool(child.isVisible),
                 "level": .number(Double(child.level.rawValue)),
-                // Mission Control lays out every child window that is not transient (cmux#48535).
+                // Mission Control lays out every child window that is not transient.
                 "in_mission_control": .bool(!child.collectionBehavior.contains(.transient)),
                 "frame": rect(child.frame),
                 "layout_pass_limit": .number(Double(LayoutPassGuard.limit(viewCount: LayoutPassGuard.viewCount(of: child)))),
@@ -251,7 +251,7 @@ enum DebugLayers {
             return .object(["ended": .bool(true)])
         }
         // `"report": true` reads the overlay without driving it: after a real
-        // drop the ring must be gone and stay gone (cx-ohle).
+        // drop the ring must be gone and stay gone.
         if params["report"]?.boolValue == true {
             return .object(["showing": .bool(layout.dropHighlightShowing),
                             "ring_opacity": layout.dropRingOpacity.map { .number(Double($0)) } ?? .null,

@@ -81,7 +81,7 @@ public final class StashPageProvider: PageProvider {
             return ["deleted": true]
         case "cmux.stash.import":
             guard var members = params.objectValue else { throw PageError.invalidParams("import takes an object") }
-            // Only on the person's own click, whatever the daemon checks (cmux#37302).
+            // Only on the person's own click, whatever the daemon checks.
             try spendGesture(context)
             members["engine"] = .string(importEngine())
             return try await relay.call(op, params: .object(members), context: context)

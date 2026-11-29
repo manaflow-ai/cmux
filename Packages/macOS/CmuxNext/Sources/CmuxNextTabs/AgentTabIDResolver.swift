@@ -3,7 +3,7 @@
 /// A key press asks this for the selected tab (Cmd-T's `isAgentTab(selected)`, the key router, the
 /// strip, the toolbar), also for a terminal and a browser, so every step is an index read: the
 /// state maps' id index (`AgentTabMap.keys(ofTab:)`) and each machine's own tab index (`listed`).
-/// It never walks the session's tab list: that made one key press cost O(session) (#36767).
+/// It never walks the session's tab list: that made one key press cost O(session).
 public struct AgentTabIDResolver {
     /// A provisional id's real id on its machine, for the creations not settled yet (`rekey`).
     private let aliases: AgentTabMap<String>

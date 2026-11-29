@@ -1,6 +1,6 @@
 import CmuxNextWakeups
 
-/// Which Chromium tabs read their extension toolbar actions, and when (#32912).
+/// Which Chromium tabs read their extension toolbar actions, and when.
 ///
 /// `cmux_ext_actions` has Chromium draw and PNG-encode every extension icon of one tab on the main
 /// thread. Each tab event (a tab inserted or removed, an action changed) used to read it for every

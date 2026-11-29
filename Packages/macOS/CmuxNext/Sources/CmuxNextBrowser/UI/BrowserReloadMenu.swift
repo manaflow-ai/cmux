@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextDesign
 
-/// The Reload button's right-click and long-press menu (cx-2lm4): Reload
+/// The Reload button's right-click and long-press menu: Reload
 /// Page, and Hard Reload Page for a tab that can reload past its caches
 /// (``BrowserCacheBypassingReload``, as `browserHardReload` does). Each item keeps its target alive
 /// (menu item targets are weak). Rows carry their actions' symbols

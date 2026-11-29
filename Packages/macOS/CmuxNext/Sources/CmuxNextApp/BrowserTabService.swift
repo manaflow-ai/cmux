@@ -20,7 +20,7 @@ typealias BrowserEngineTag = CmuxNextDaemon.BrowserEngine
 /// Every request goes to the daemon of the pane or tab it names
 /// (`daemonForPane`, `daemonForTab`; MachineRegistry in the App): pane and
 /// surface handles are per daemon, so a tab in another machine's workspace
-/// is that machine's daemon's (cx-2cob). Such a tab renders and runs on this
+/// is that machine's daemon's. Such a tab renders and runs on this
 /// Mac; its page says so once (`RemoteStrings.browserRunsOnThisMac`).
 final class BrowserTabService {
     /// `new-frontend-browser-tab` in `pane` with a browser profile id (nil
@@ -237,7 +237,7 @@ final class BrowserTabService {
     static let incognitoPlaceholderURL = "about:blank"
 
     /// The URL a new page of `tab` starts on: an incognito tab's from app
-    /// memory, a restored pinned tab's pinned page (cx-lle.6), else its record's.
+    /// memory, a restored pinned tab's pinned page, else its record's.
     func startURL(for tab: TabModel) -> String? {
         incognitoURLs[key(daemonForTab(tab), tab.surface)] ?? PinnedPage.restoreURL(tab, openedHere: wasOpenedHere(tab)) ?? tab.url
     }

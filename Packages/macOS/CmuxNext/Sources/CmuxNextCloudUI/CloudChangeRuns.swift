@@ -36,7 +36,7 @@ public final class CloudChangeRuns {
         return { @MainActor _ in { @MainActor in true } }
     }
 
-    // A main-actor class: its isolated deinit crashes the Release optimizer (#23050).
+    // A main-actor class: its isolated deinit crashes the Release optimizer.
     nonisolated deinit {}
 
     /// What makes two asks of a change the same run: the action, its machine, its arguments, the asking agent chat

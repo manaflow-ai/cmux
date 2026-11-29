@@ -87,7 +87,7 @@ extension DaemonStore {
     func settleIntentOnEcho(_ transaction: ClientTransactionID, needsResync: Bool, sequence: UInt64?) {
         guard let entry = intentLog.entries.first(where: { $0.transaction == transaction }) else { return }
         // A split's `pane-added` echo comes before the `layout-changed` that places the pane:
-        // it stays until the records place it (cx-ry0y), as when its reply settles it.
+        // it stays until the records place it, as when its reply settles it.
         if ProvisionalSplit.awaitsRecords(entry, in: self) { return intentLog.awaitRecords(transaction) }
         if needsResync {
             if let sequence { intentLog.settle(transaction, at: sequence) }

@@ -10,10 +10,10 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
     public var folder: String?
     public var detail: String?
     /// `agent_session.needs_keyed_start`: the machine's daemon says a keyed restart of its acpmux
-    /// loses nothing (cx-0w0jj); nil for any other refusal.
+    /// loses nothing; nil for any other refusal.
     public var keyedRestartSafe: Bool?
     /// `agent_session.sign_in_required`: the agent's name as a person reads it (Cursor), when the
-    /// refusal named its harness, and whether its sign-in expired rather than was never made (hq#11225).
+    /// refusal named its harness, and whether its sign-in expired rather than was never made.
     /// `agent_session.harness_missing` and `agent_session.route_unavailable` name their agent the same way, from
     /// the refusal's `data.harness` only.
     public var agentName: String?
@@ -36,13 +36,13 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
     }
 
     /// A start refused because its agent is not signed in on the machine (cmux-tui
-    /// `StartRefused::of_session_new`, hq#11225): its `data` names the harness and `errorKind`.
+    /// `StartRefused::of_session_new`): its `data` names the harness and `errorKind`.
     public static let signInRequiredCode = "agent_session.sign_in_required"
-    /// A start of an agent the machine's acpmux does not have (cmux-tui `start_family`, hq#11225): its `data`
+    /// A start of an agent the machine's acpmux does not have (cmux-tui `start_family`): its `data`
     /// is `{reason: "agent.not_installed", harness}`, `harness` only when it is a valid harness id.
     public static let harnessMissingCode = "agent_session.harness_missing"
     /// A start whose agent's model route cannot serve it on the machine (cmux-tui `StartRefused::naming`: the
-    /// cmux router on a Cloud machine with no signed-in local router), `data {reason, harness}` (hq#11225).
+    /// cmux router on a Cloud machine with no signed-in local router), `data {reason, harness}`.
     public static let routeUnavailableCode = "agent_session.route_unavailable"
     public static let connectionKeyRefusedCode = "agent_session.connection_key_refused"
     /// The cmux router's harness id: its route refusal names the router.
@@ -50,12 +50,12 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
 
     /// `agent-session-start`'s refusal `error` on `machine`, coded `code` (the card's code, AgentSessionAttachError.classified):
     /// its folder, words and keyed-restart answer, and for an agent not signed in its name (`name` of the refusal's
-    /// harness, else `harness`, the one asked for) and whether its sign-in expired (hq#11225).
+    /// harness, else `harness`, the one asked for) and whether its sign-in expired.
     public static func refused(_ error: AgentSessionAttachError, code: String, machine: String, folder: String?, harness: String?,
                                name: (String) -> String) -> Self {
         let signIn = code == signInRequiredCode
         let dataHarness = error.details?["harness"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-        // A missing agent or an unserved route names the harness its `data` names, never a guess (hq#11225).
+        // A missing agent or an unserved route names the harness its `data` names, never a guess.
         let named = code == harnessMissingCode || code == routeUnavailableCode
         let refusedHarness = signIn ? dataHarness ?? harness : named ? dataHarness : nil
         return Self(code: code, machine: machine, folder: folder, detail: error.message, keyedRestartSafe: error.keyedRestartSafe,
@@ -115,7 +115,7 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
     /// so a teammate's machine is never retried (the app refuses that start before it is sent), and an
     /// SSH host, which has no update, keeps the folder refusal.
     /// It also holds ``AgentSessionAttachClient/codexCredentialsUnsupported``: a Codex start carrying the owner's credential
-    /// to a machine whose acpmux would drop its provider (cmux#45774), refused here before it is sent.
+    /// to a machine whose acpmux would drop its provider, refused here before it is sent.
     public static let olderDaemonCodes: Set<String> = [AgentSessionAttachError.teamMachine, "agent_session.host_unverified", appFolderNeeded,
                                                        AgentSessionAttachClient.codexCredentialsUnsupported,
                                                        AgentSessionAttachClient.endpointCredentialsUnsupported]

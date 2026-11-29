@@ -5,7 +5,7 @@ import CmuxNextDaemonService
 import CmuxNextSettings
 import CmuxNextWakeups
 
-/// Where a new tab the user opens goes (cx-d0d.58). Cmd-T and the other new-tab keys follow `tabs.newTabPosition`: right
+/// Where a new tab the user opens goes. Cmd-T and the other new-tab keys follow `tabs.newTabPosition`: right
 /// after the selected tab by default (Lawrence 2026-10-20), else at the end or the start (after the pinned tabs); the strip's
 /// + `tabs.newTabButtonPosition` (the end). New Tab After Current Tab, at Start, at End and the tab menu's New Tab to the Right
 /// name their place whatever the setting says. The tab is made at the end, then moves into its slot (`TabMoves.move`,

@@ -100,7 +100,7 @@ enum TerminalHandlers {
 
     /// Sends a Cmd-K clear. A refusal changes nothing on screen, so it is never
     /// only logged: it goes to the crash telemetry as a non-fatal failure, which
-    /// keeps a silent no-op Cmd-K visible (cx-6so.55).
+    /// keeps a silent no-op Cmd-K visible.
     private static func clear(on daemon: DaemonService, _ ctx: AppActionContext,
                               _ body: @escaping DaemonCommandBody) {
         guard daemon.connection != nil else { return ctx.refuse(MiscHandlerStrings.daemonOffline) }

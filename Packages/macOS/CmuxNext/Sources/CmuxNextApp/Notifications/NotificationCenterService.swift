@@ -98,9 +98,9 @@ final class NotificationCenterService {
     /// Hands the daemon's local feed items to the cloud owner (feed.md 9.1).
     @ObservationIgnored var feedDriver: FeedHandoffDriver?
     /// Agent permission prompts to the person's feed, while
-    /// `feed.agentPermissionPrompts` is on (cx-aocz).
+    /// `feed.agentPermissionPrompts` is on.
     @ObservationIgnored var permissionBridge: AcpmuxPermissionFeedBridge?
-    /// Agent chat approval banners (cx-kz6m0.2) and this Mac's `install:<id>` they need.
+    /// Agent chat approval banners and this Mac's `install:<id>` they need.
     @ObservationIgnored let approvals = AgentApprovalBanners()
     @ObservationIgnored var localAgentHost: @MainActor () -> String? = { nil }
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
@@ -123,7 +123,7 @@ final class NotificationCenterService {
     @ObservationIgnored var screenLocked: () -> Bool = { NotificationPreviews.screenIsLocked }
     /// The deadline clock; tests inject their own.
     @ObservationIgnored var clock: any Clock<Duration> = ContinuousClock()
-    /// The languages banner titles the app writes are in (OSC 7501 alerts, cx-6so.36.8); tests pick one.
+    /// The languages banner titles the app writes are in (OSC 7501 alerts); tests pick one.
     @ObservationIgnored var localizations: [String] = Bundle.main.preferredLocalizations
     /// Ghostty's `desktop-notifications`: off reads terminal notifications
     /// at once, as Ghostty then posts none (read per arrival, so a config
@@ -184,7 +184,7 @@ final class NotificationCenterService {
         }
         followApprovals(services)
         let store = services.daemon.store, arrived: @MainActor (DaemonNotification, DaemonService) -> Void = { [weak self] in self?.arrived($0, from: $1) }
-        // A Cloud chat's turn ends and `cmux notify` land in its machine's store: heard as this Mac's are (cmux#66086).
+        // A Cloud chat's turn ends and `cmux notify` land in its machine's store: heard as this Mac's are.
         tasks.append(Task { [followers] in for await _ in ObservationStream({ services.machines.cloud.map { ObjectIdentifier($0.daemon) } }) { followers.sync([services.daemon] + services.machines.cloud.map(\.daemon), arrived: arrived) } })
         tasks.append(followViewedProgramStatus(store))
         tasks.append(followStatusRuns(store))
@@ -199,7 +199,7 @@ final class NotificationCenterService {
         tasks.append(Task { [dockBadge] in await dockBadge.follow(DockBadge.activationPolicies()) })
     }
 
-    /// Follows `notifications.*` as applied: each loaded snapshot and a Settings preview (a Volume drag, #66101).
+    /// Follows `notifications.*` as applied: each loaded snapshot and a Settings preview (a Volume drag).
     func follow(_ settings: SettingsController) {
         tasks.append(Task { [weak self] in
             for await prefs in ObservationStream({ settings.applied.notifications }) {
@@ -244,7 +244,7 @@ final class NotificationCenterService {
     /// another one, so a ring stays until its own pane is clicked. A click
     /// outside the panes (sidebar, titlebar, tab bar gaps) reads nothing. A
     /// left press on a pane's tab strip waits for its mouse-up (``noteMouseUp(in:at:)``):
-    /// it may start dragging the tab or the pane, and the ring goes with it. A ring the click reads blinks out at once (cmux#46908).
+    /// it may start dragging the tab or the pane, and the ring goes with it. A ring the click reads blinks out at once.
     /// `screen`: where it went down before dispatch (a titlebar press may have moved the window
     /// since); `synthetic`: the app's own input (`SyntheticInput`), whose button is no hardware's.
     func noteMouseDown(in window: NSWindow?, at location: NSPoint, left: Bool = true,
@@ -475,9 +475,9 @@ final class NotificationCenterService {
     /// An agent chat's turn ended: with `notifications.attention.agentChats` on (off by default),
     /// ring the panes that show its tab until the person goes in. Off, this records nothing:
     /// acpmux reads a turn that ends in a shown chat at once, as before #22678, and a turn that
-    /// ends unseen rings through its unread notification like any tab (cmux#34447). A chat the person is looking at
+    /// ends unseen rings through its unread notification like any tab. A chat the person is looking at
     /// (the focused content of the key window) never rings, and a burst pulses once: a finish
-    /// within `burstWindow` of the last pulse rings at rest (cmuxterm-hq#2959). Only the chat's own tabs are read, from
+    /// within `burstWindow` of the last pulse rings at rest. Only the chat's own tabs are read, from
     /// the store's index by session id: a turn end of any chat on any machine never walks every tab of every workspace
     /// (design audit 2026-11-18 finding 7).
     func agentTurnEnded(session: String) {
@@ -561,9 +561,9 @@ final class NotificationCenterService {
             acknowledge(located.tab)
             return recordDelivery(notification, suppressed: suppressed ?? .viewed)
         }
-        // A turn that finished in front of the user posts no banner (cx-slk1h); it is read at once only in the pane they
+        // A turn that finished in front of the user posts no banner; it is read at once only in the pane they
         // are in (`isWatched`) under `focus`. One only on screen (a split, Home's terminals beside its chat) keeps its dot
-        // and ring until gone into (cmux#66250), as does any under `click`. An ask or error, or an earlier one the tab
+        // and ring until gone into, as does any under `click`. An ask or error, or an earlier one the tab
         // still holds, stays unread even there (acknowledging reads the whole tab).
         let shown = visibility ?? self.visibility(of: located)
         if notification.isFinishedTurn, shown.isVisible, !located.tab.holdsUnreadAsk(besides: notification) {
@@ -603,8 +603,8 @@ final class NotificationCenterService {
                  decision held: NotificationPolicy.Decision, program: ProgramStatusNotification?,
                  visibility: TerminalVisibility? = nil, suppressed: NotificationDeliveryReason? = nil, machine: String? = nil) {
         var decision = held
-        // An OSC 7501 done for a terminal the user can see posts nothing (cx-kxa2); read at once only in the pane they
-        // are in under `focus`, else it keeps its ring until gone into (cmux#66250).
+        // An OSC 7501 done for a terminal the user can see posts nothing; read at once only in the pane they
+        // are in under `focus`, else it keeps its ring until gone into.
         if let program, case let shown = visibility ?? self.visibility(of: located), !program.notifies(visibility: shown) {
             recordDelivery(notification, suppressed: .viewed)
             guard shown.isWatched, NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {

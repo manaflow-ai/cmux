@@ -2,7 +2,7 @@ import Foundation
 
 /// The Changes view's Stage and Unstage (cx-tcwj, Codex desktop's staging): `git.stage` and
 /// `git.unstage` with `{cwd, paths}`. The App runs `git add` or `git restore --staged` in `cwd` on
-/// those files, as the user's own git does. Stage hunk and Unstage hunk (cx-ncc.74) are
+/// those files, as the user's own git does. Stage hunk and Unstage hunk are
 /// `git.stageHunk` and `git.unstageHunk` with `{cwd, paths: [path, previous path of a rename], hunk}`: `hunk` is one hunk's
 /// lines as `git.diff` showed them; the App finds that hunk in its own read of the file's diff and
 /// applies only it to the index, so the page never writes content into it. Each needs a real click

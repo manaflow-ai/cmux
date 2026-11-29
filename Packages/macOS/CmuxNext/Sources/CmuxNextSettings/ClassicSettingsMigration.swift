@@ -3,7 +3,7 @@ import Foundation
 /// Classic cmux settings that cmux-next reads under another key. Next adopts the
 /// classic `cmux.json` as is on first launch (`CmuxConfigFile.prepareDefaultURL`),
 /// so without this a classic key next renamed is silently ignored and the
-/// upgrade loses that setting (hq#1870 parity audit, cx-iy8b7).
+/// upgrade loses that setting (hq#1870 parity audit).
 ///
 /// Only renames with the same effect are listed. A key whose classic value next
 /// cannot express, or that next spells differently in kind (theme names,

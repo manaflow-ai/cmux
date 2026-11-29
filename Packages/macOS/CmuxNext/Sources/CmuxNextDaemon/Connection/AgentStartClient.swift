@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where a new agent chat of a workspace starts (`workspace.agent_start.get`, capability
-/// `workspace-agent-start-v1`, cx-9aps): the store's one answer. The app shows it and starts the
+/// `workspace-agent-start-v1`): the store's one answer. The app shows it and starts the
 /// chat there; it never decides the folder itself.
 public struct AgentStartAnswer: Decodable, Sendable, Equatable {
     /// Which rule gave the folder: `seed` (the proposed cwd), `chosen` (the workspace's agent

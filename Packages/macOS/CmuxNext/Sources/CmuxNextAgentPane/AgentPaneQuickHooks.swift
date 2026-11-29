@@ -1,8 +1,8 @@
 import Foundation
 
-/// The app side of Start Agent's panel (cx-hkat), its page's `quick.*` requests:
+/// The app side of Start Agent's panel, its page's `quick.*` requests:
 /// hide the panel, open the chat in the main window, place a started chat, and
-/// the floating chat's keep-on-top and compact bar (cx-b9qi).
+/// the floating chat's keep-on-top and compact bar.
 public struct AgentPaneQuickHooks {
     /// `quick.dismiss`: Esc hid the panel, keeping its draft.
     public var dismiss: () -> Void

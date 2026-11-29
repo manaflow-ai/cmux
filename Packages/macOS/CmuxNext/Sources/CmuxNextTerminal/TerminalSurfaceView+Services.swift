@@ -1,6 +1,6 @@
 public import AppKit
 
-// The selection as a Services requestor (TerminalServices, cx-k9go).
+// The selection as a Services requestor (TerminalServices).
 extension TerminalSurfaceView: NSServicesMenuRequestor {
     public override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
         TerminalServices.accepts(sendType, returnType, hasSelection: hasSelection) ? self : super.validRequestor(forSendType: sendType, returnType: returnType)

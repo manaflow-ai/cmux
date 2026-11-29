@@ -14,7 +14,7 @@ import CmuxNextFocus
 
 /// The app's side of the location trail (plans/cmux-next/history.md 4.2):
 /// records each window's settled focus and runs Go Back / Go Forward / Go to
-/// Last Location. The daemon owns the trail (cx-hnmbt.12): each step goes to
+/// Last Location. The daemon owns the trail: each step goes to
 /// it with `history.trail.record` on the history's one write queue, in order
 /// with visits and clears (incognito steps never leave memory), and the
 /// steps are read back from it at connect. Only the Back/Forward cursor
@@ -31,7 +31,7 @@ final class LocationTrailService {
     private var rereads = 0
     /// What the app last read of the daemon's trail.
     private var sync = HistoryTrailSync()
-    /// The trail's failure log (cx-hnmbt.14): each skipped settle, step, report and reply.
+    /// The trail's failure log: each skipped settle, step, report and reply.
     let log = HistoryTrailLog()
     private var observation: Task<Void, Never>?
     /// Forwards trackpad swipes to the page under the pointer; the page's commit runs `navigate`.
@@ -82,7 +82,7 @@ final class LocationTrailService {
         }
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // Each handle here is Sendable and stops from any thread: a release off main cleans up too.
     nonisolated deinit {
         observation?.cancel()
@@ -332,7 +332,7 @@ final class LocationTrailService {
     // MARK: The daemon's trail
 
     /// Runs one record on the trail and, when it changed the trail, reports the same step to the
-    /// daemon, which runs the same step rules on its trail (cx-hnmbt.12). Incognito steps stay here.
+    /// daemon, which runs the same step rules on its trail. Incognito steps stay here.
     @discardableResult
     private func step(_ location: HistoryLocation, at time: Date, steps: HistoryStepScope = .workspaces,
                       jump: Bool = false, _ record: (inout LocationTrail) -> Bool) -> Bool {

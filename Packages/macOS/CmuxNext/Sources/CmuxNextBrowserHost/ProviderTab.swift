@@ -11,10 +11,10 @@ public nonisolated struct ProviderTab: Hashable, Sendable {
     public var title: String
     public var visible: Bool
     /// View points per CSS px the tab's emulation applies (a fit, a device bigger than the pane;
-    /// the CEF engine's `emulationInputScale`): the host scales an agent's mouse input by it (cx-mogig).
+    /// the CEF engine's `emulationInputScale`): the host scales an agent's mouse input by it.
     public var inputScale: Double
     /// The tab's emulation has touch on (the CEF engine's `emulationTouch`): the host sends an agent's
-    /// pointer input as touch (cx-3ny35).
+    /// pointer input as touch.
     public var touch: Bool
 
     public init(targetID: String, engine: ProviderEngine, workspace: String, profile: String, url: String, title: String, visible: Bool,

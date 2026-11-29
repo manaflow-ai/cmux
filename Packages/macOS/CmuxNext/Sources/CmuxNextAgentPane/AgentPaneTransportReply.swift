@@ -11,7 +11,7 @@ enum AgentPaneTransportReply {
             guard let onGit = model.onGit else { return AgentPaneModel.gitFailure(.notConnected) }
             do {
                 let data = try await onGit(git)
-                // A git.diff with patches can be many megabytes: parse it off the main actor (cx-9c8m).
+                // A git.diff with patches can be many megabytes: parse it off the main actor.
                 guard let value = await AgentPaneModel.parseGitReply(data)?.value else {
                     return AgentPaneModel.gitFailure(.failed)
                 }
@@ -48,7 +48,7 @@ enum AgentPaneTransportReply {
         case .transportAck(let connection, let seq, let inputPending):
             model.transport.acked(connection: connection, seq: seq, inputPending: inputPending)
             return AgentPaneReply.success()
-        // This Mac's agent CLIs (cx-1mbnu): never for a chat on another machine.
+        // This Mac's agent CLIs: never for a chat on another machine.
         case .harnessUpdate, .harnessRestart:
             if model.remoteChat { return AgentPaneModel.unsupported("harness") }
             return await AgentPaneHarnessCard.reply(to: request, transport: model.transport, session: model.sessionId, host: model.host)

@@ -9,7 +9,7 @@ import Foundation
 ///
 /// Pure, so every case is tested: the App reads the tabs (``read(_:turns:page:)``), sends
 /// ``prompt`` through acpmux's one-shot completion (`_acpmux/complete`, the path made for
-/// auto-naming, hq#1957) and applies ``name(fromReply:)`` as a user rename. Only titles and short
+/// auto-naming) and applies ``name(fromReply:)`` as a user rename. Only titles and short
 /// snippets go out, never a transcript.
 public nonisolated struct WorkspaceActivityName: Equatable, Sendable {
     /// The cheapest model; the completion runs on the person's own Claude login.
@@ -68,7 +68,7 @@ public nonisolated struct WorkspaceActivityName: Equatable, Sendable {
             // The newest prompts only: a timeline holds at most `AgentTimeline.limit` events.
             let prompts = turns.timeline(for: session).events.reversed().lazy.filter { $0.kind == .prompt }
                 .compactMap(\.text).prefix(promptsPerChat).reversed()
-            // Another machine's title never steers a name kept as the person's own (cmux#55668).
+            // Another machine's title never steers a name kept as the person's own.
             let title = turns.namesAreRemote(session) ? nil : turns.generatedTitle(for: session)
             return .chat(title: snippet(title ?? tab.name), prompts: prompts.compactMap(snippet))
         }

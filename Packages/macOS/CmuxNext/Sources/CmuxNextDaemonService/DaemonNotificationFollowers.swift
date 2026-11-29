@@ -1,7 +1,7 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
 
-/// Follows daemons' new notifications for the app's notification center (cmux#66086). This Mac's daemon
+/// Follows daemons' new notifications for the app's notification center. This Mac's daemon
 /// and each Cloud machine's: a Cloud chat's "finished" or "needs input" notice (the VM daemon's
 /// `agent_chat_notices`) and its `cmux notify` land in that machine's store, and the person hears
 /// them as a local chat's (banner, sound, Dock), where before only this Mac's store was followed.

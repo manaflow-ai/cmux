@@ -86,7 +86,7 @@ final class CEFFileDragRelay {
     }
 
     /// The tab's page coordinates (CSS pixels) of a view point: under a fit's or device's scale
-    /// (cx-mogig) and the page zoom, which Chromium multiplies back in.
+    /// and the page zoom, which Chromium multiplies back in.
     private static func css(_ point: CGPoint, in tab: CEFTab) -> CGPoint {
         let scale = tab.emulationInputScale / max(tab.state.zoom, 0.01)
         return CGPoint(x: point.x * scale, y: point.y * scale)

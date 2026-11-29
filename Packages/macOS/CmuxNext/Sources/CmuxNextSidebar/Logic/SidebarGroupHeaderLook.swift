@@ -1,11 +1,11 @@
 public import CmuxNextDesign
 
-/// How a sidebar group header draws (`sidebar.groupHeader`, cx-7yywz). cg-design-judge's sidebar
+/// How a sidebar group header draws (`sidebar.groupHeader`). cg-design-judge's sidebar
 /// Thunderdome (2026-10-14, 108 blind bouts) found the solid pastel band the loudest thing in the
 /// sidebar; the quieter looks keep the name and the group's color line. The band stays the
 /// default until Leo and Lawrence pick one (Lawrence 2026-10-11 chose the band, cx-qno.22).
 public nonisolated enum SidebarGroupHeaderStyle: String, Sendable, CaseIterable, Hashable, TunableChoice {
-    /// The solid rounded bar in the group's color (cx-qno.22).
+    /// The solid rounded bar in the group's color.
     case band
     /// The name in primary ink, and the group's color only as the dot where its line starts.
     case line

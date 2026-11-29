@@ -57,7 +57,7 @@ public final class ToastUndoStep: NSObject {
         handle.ownsUndoTop = { [weak self] manager in self?.isTop(of: manager) == true }
     }
 
-    /// A step for a change sent and not answered yet (cx-kpicb): it is on the stack and its toast shows from the send, so
+    /// A step for a change sent and not answered yet: it is on the stack and its toast shows from the send, so
     /// the next Cmd-Z undoes this change, not the one before it. `fill` gives it the inverse when the reply comes; an
     /// undo that comes first runs the inverse then. `abandon` (refused, a no-op) takes it off the stack and the toast.
     public static func pending(title: String, undoManager: UndoManager?, handle: CmuxToastHandle?) -> ToastUndoStep {

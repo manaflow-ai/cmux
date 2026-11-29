@@ -230,7 +230,7 @@ struct ControlCallerLocation: Sendable, Equatable {
         }
         members["caller"] = location.callerJSON
         members["beside"] = location.besideJSON
-        // The browser its `current` browser commands drive (#26648), in its own session: the
+        // The browser its `current` browser commands drive, in its own session: the
         // daemon the CLI and MCP address.
         members["browser"] = BrowserCallerTarget.resolve(near: location, in: topology)?.json ?? .null
     }

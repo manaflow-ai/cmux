@@ -84,7 +84,7 @@ extension WorkspaceCloseFlow {
     /// The registry counts the two waits; `takeBack` runs for them too when their row left later (after the answer).
     ///
     /// The close is queued in the window's lane in this turn (`send`), not by the registry a hop later: it must keep
-    /// its place among the creates and closes pressed before it (`WorkspaceLanes`, cx-7cit9). The registry awaits
+    /// its place among the creates and closes pressed before it (`WorkspaceLanes`). The registry awaits
     /// that queued work. Nil from `start` (a close of `id` runs already) is `.done`.
     ///
     /// - Parameters:

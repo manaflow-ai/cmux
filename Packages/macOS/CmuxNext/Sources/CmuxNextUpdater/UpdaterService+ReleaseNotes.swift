@@ -20,7 +20,7 @@ extension UpdaterService {
     /// build (its bundle names the stable feed, or none, and the stable feed
     /// publishes no notes) lists the cmux-next nightly notes, built
     /// from the same branch: its page shows the newest real notes, not "No
-    /// release notes yet" (cx-7rone). Offline with an empty cache the page
+    /// release notes yet". Offline with an empty cache the page
     /// keeps that empty state.
     public var changelogNotes: ReleaseNotesStore? {
         guard changelogReadsDevelopmentNotes else { return releaseNotes }
@@ -43,7 +43,7 @@ extension UpdaterService {
     /// The cmux-next nightly feed whose `notes/` a DEV build's changelog page reads.
     nonisolated static let developmentNotesFeedURL = "https://files-next.cmux.com/nightly-next/appcast.xml"
 
-    /// The changelog page's media (cx-urd.61.1): signed highlight media, the bundled What's New
+    /// The changelog page's media: signed highlight media, the bundled What's New
     /// media (and a DEV build's `CMUX_NEXT_WHATS_NEW_DIR`), cached beside the notes.
     public var releaseMedia: ReleaseMediaStore? {
         guard let releaseNotes else { return nil }

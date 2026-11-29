@@ -8,7 +8,7 @@ public nonisolated enum ProfileBarLogic {
     /// people can still cmd shift p new space"): a lone space shows no strip,
     /// and the menus leave the space rows out (`SpacesMenuVisibility`, CmuxNextSidebarActions); the
     /// command palette, keys, CLI and MCP keep every space action, and the
-    /// second space brings it all back. Replaces the 2026-11-01 rule (#30232)
+    /// second space brings it all back. Replaces the 2026-11-01 rule
     /// that kept a lone space's dot and its + in the bottom strip.
     public static func isVisible(profileCount: Int) -> Bool { profileCount > 1 }
 

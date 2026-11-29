@@ -144,7 +144,7 @@ public final class TabStripView: NSView {
     let tabsClip = FlippedView()
     /// Holds the unpinned tabs, group chips and bands in `tabsClip`'s coordinates (its bounds origin is its
     /// frame origin) and clips them to after the fixed pinned band, so a tab scrolled under the pinned tabs
-    /// never draws over them (`TabScrollMapping`, cx-kp9b4). Pinned tabs sit in `tabsClip` itself.
+    /// never draws over them (`TabScrollMapping`). Pinned tabs sit in `tabsClip` itself.
     let scrollingLayer = CALayer()
     /// The line that ends the pinned group (Lawrence msg 20243): `TabStripView+PinnedDivider.swift`.
     let pinnedDivider = TabStripView.makePinnedDivider()
@@ -362,7 +362,7 @@ public final class TabStripView: NSView {
     public override var mouseDownCanMoveWindow: Bool { false }
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// Keyboard navigation (the key view loop, Full Keyboard Access) may focus the strip, where F2
-    /// renames the selected tab (#17188). A click never does: the window would make the strip first
+    /// renames the selected tab. A click never does: the window would make the strip first
     /// responder on mouse-down and the focus model would move the keyboard back to the content, one
     /// responder hop per tab click; the keyboard stays where it is. While an inline rename edits, a
     /// click in the strip still takes the keyboard, which ends (commits) the rename.
@@ -605,7 +605,7 @@ public final class TabStripView: NSView {
         tabsClip.frame = CGRect(x: leading + windowControlsInset, y: 0, width: viewport, height: bounds.height)
         if viewport != lastViewportWidth {
             // FRAME OWNER S1: the width is the pane's of this frame tick (a window resize, a split, a pane spring), so the tabs
-            // take it at once, with no move of their own; a close in flight keeps its own move and its closing tab (cx-y2uf5).
+            // take it at once, with no move of their own; a close in flight keeps its own move and its closing tab.
             // A narrower strip (a split) keeps the selected tab in view.
             followWidth(narrower: viewport < lastViewportWidth)
             lastViewportWidth = viewport

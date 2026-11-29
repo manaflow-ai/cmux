@@ -1,7 +1,7 @@
 public import AppKit
 
 /// `debug.loops`: every repeating Core Animation animation in the app's windows, and whether
-/// anyone can see it (hq#3716). `debug.wakeups` counts main-thread wakeups; a CA loop runs in the
+/// anyone can see it. `debug.wakeups` counts main-thread wakeups; a CA loop runs in the
 /// render server and never wakes the app, so it needs its own count. A loop is hidden when its
 /// window is occluded or a layer or view above it is hidden; `hidden_loops` should be 0.
 ///

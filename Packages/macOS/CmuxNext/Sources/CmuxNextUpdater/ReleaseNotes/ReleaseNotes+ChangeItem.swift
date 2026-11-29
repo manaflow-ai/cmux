@@ -33,7 +33,7 @@ nonisolated extension ReleaseNotes {
             self.area = area
         }
 
-        /// A commit subject: "Title (#1234)" gives the title and PR 1234;
+        /// A commit subject: "Title" gives the title and PR 1234;
         /// a subject without that suffix is the whole title (no author).
         public init(subject: String) {
             let text = subject.trimmingCharacters(in: .whitespaces)

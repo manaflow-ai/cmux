@@ -18,7 +18,7 @@ nonisolated extension AcpmuxEnvironment {
     }
 
     /// ``app(build:mock:environment:)`` off the caller's actor, so the main thread never does its
-    /// path search and signature check (#33728).
+    /// path search and signature check.
     @concurrent public static func resolvedApp(build: BuildIdentity?, mock: Bool) async -> AcpmuxEnvironment? {
         app(build: build, mock: mock)
     }

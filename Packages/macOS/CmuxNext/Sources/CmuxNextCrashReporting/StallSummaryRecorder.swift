@@ -12,7 +12,7 @@ import Sentry
 /// utility task that checks crash reporting is on and sends the report. The
 /// check never runs on the calling thread: Sentry's `isEnabled` takes its
 /// hub lock, which a Sentry thread can hold for seconds on a loaded Mac
-/// (a 3.0 s hang at load 214, hq#18814); the callers (`LagSpikeReporter`,
+/// (a 3.0 s hang at load 214); the callers (`LagSpikeReporter`,
 /// `MainThreadHangReporter`) already count only while crash reporting runs.
 /// ``close()`` sends the open window at quit and waits up to a second for it
 /// to leave. Sends nothing while crash reporting is off.

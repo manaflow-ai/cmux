@@ -3,7 +3,7 @@ public import CmuxNextDaemon
 @MainActor
 extension Array where Element == DaemonService {
     /// The pane with public or resource id `id` and its daemon, only when exactly one daemon holds
-    /// it: forks keep pane ids, so a bare id two machines share names no pane (cmux#30755).
+    /// it: forks keep pane ids, so a bare id two machines share names no pane.
     public func uniquePane(_ id: String) -> (daemon: DaemonService, pane: PaneModel)? {
         var found: (daemon: DaemonService, pane: PaneModel)?
         for daemon in self {

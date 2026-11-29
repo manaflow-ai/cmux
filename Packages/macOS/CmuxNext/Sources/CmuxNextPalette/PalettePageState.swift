@@ -12,7 +12,7 @@ final class PageState {
     var generation = 0
 
     // A palette reset (Tab Search, Cmd-Shift-P reopen) releases this inside an
-    // action's task-local scope; teardown must not need a main-actor hop (cx-t7hu).
+    // action's task-local scope; teardown must not need a main-actor hop.
     nonisolated deinit {}
 
     /// Created while another level was on top: load its providers when it

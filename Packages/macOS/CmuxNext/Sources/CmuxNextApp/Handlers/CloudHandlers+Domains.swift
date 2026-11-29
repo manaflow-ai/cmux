@@ -29,7 +29,7 @@ extension CloudHandlers {
         bindAPIActions(into: registry, context: context, reason: reason)
     }
 
-    /// A machine port as an API behind a key (#25594). The key is answered once: a person sees
+    /// A machine port as an API behind a key. The key is answered once: a person sees
     /// it in the copyable sheet, a CLI or agent run gets it as `key`; the server keeps its hash.
     static func bindAPIActions(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud, rules = CloudHandlerRules()

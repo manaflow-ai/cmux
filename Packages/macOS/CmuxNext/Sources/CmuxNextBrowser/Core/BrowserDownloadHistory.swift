@@ -2,7 +2,7 @@ package import Foundation
 import os
 
 /// The ended downloads of the Downloads list, in a small app-local file, so
-/// the list a relaunch shows keeps them, as Chrome's does (cx-d0d.72): each
+/// the list a relaunch shows keeps them, as Chrome's does: each
 /// row's name, source, file, how it ended and its size. A download of an
 /// incognito tab is never written; one still running is not either.
 package final class BrowserDownloadHistory {

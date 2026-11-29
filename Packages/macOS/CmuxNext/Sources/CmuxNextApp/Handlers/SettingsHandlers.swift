@@ -50,7 +50,7 @@ enum SettingsHandlers {
         registry.bind("help.documentation", run: { invocation in try context.open(documentationURL(topic: invocation["topic"]?.stringValue)) })
         registry.bind("app.shareCmux", run: { [weak services = context.services] _ in services.map(ShareCmuxPresenter.present) })
         // The changelog page's provider exists from launch, so a What's New tab that the session
-        // restores (or Reopen Closed brings back) shows its title and page (cx-warpr).
+        // restores (or Reopen Closed brings back) shows its title and page.
         ChangelogPageTab.register(context.services)
         WebPageTab.registerGitHub(context.services)
         UpdateHandlers.bind(into: registry, updater: context.services.updater,

@@ -21,7 +21,7 @@ extension DaemonService {
 
     /// What the app saves before tabs close, by machine and surface: the
     /// daemon copies a browser page's stored history into Reopen Closed at
-    /// the close and then deletes it (cx-d0d.73). The browser service sets it.
+    /// the close and then deletes it. The browser service sets it.
     public static var prepareClose: @MainActor @Sendable (_ machine: String, _ surfaces: [SurfaceID]) async -> Void = preparesNothing
 
     /// The default ``prepareClose``: a named function, never an async closure literal (crash ratchet).

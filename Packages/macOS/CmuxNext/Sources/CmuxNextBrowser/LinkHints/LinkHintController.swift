@@ -299,7 +299,7 @@ public final class LinkHintController {
         for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
             let pressed = type != "mouseMoved"
             _ = try? await tab.devTools(method: "Input.dispatchMouseEvent", params: [
-                // View points under a fit's or device's scale (cx-mogig), as the browser host converts agent input.
+                // View points under a fit's or device's scale, as the browser host converts agent input.
                 "type": type, "x": target.x * tab.emulationInputScale, "y": target.y * tab.emulationInputScale, "button": pressed ? "left" : "none", "clickCount": pressed ? 1 : 0,
             ])
         }

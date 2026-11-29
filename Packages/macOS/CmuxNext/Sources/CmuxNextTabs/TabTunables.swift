@@ -115,7 +115,7 @@ public nonisolated enum TabTunables {
 
     public static let compactTabWidth = points("compactTabWidth", "Compact style tab width", help: "Width of every unpinned tab in compact style. Default: 3/4 of the max width.",
                                                range: 40...400) { (Metrics.tabMaxWidth * 3 / 4).rounded() }
-    // Scrolling tabs (`tabs.overflow` scroll, cx-kp9b4): Chrome's scrollable tab strip keeps tabs this
+    // Scrolling tabs (`tabs.overflow` scroll): Chrome's scrollable tab strip keeps tabs this
     // wide and scrolls; 7/10 of the max width (140 compact, 168 comfortable) shows a whole short title.
     public static let scrollTabMinWidth = points("scrollTabMinWidth", "Scrolling tab width", help: "Narrowest an unpinned tab gets with Tab Overflow set to Scroll. Default: 7/10 of the max width.",
                                                  range: 40...400) { (Metrics.tabMaxWidth * 7 / 10).rounded() }

@@ -150,7 +150,7 @@ import CmuxPagePushBound
     public let permissionOptions = AcpmuxPermissionOptions()
     /// The sessions this pane started or shows.
     public let sessions = AcpmuxPaneSessions()
-    /// Each shown prompt's decision nonce and daemon run, for a relayed allow's proof (cx-0q7o).
+    /// Each shown prompt's decision nonce and daemon run, for a relayed allow's proof.
     public let decisions = AcpmuxDecisionContexts()
     /// The private isolated-world snapshot for the current physical Return. The page can only
     /// request a ticket matching it; it cannot create or replace this evidence.
@@ -172,7 +172,7 @@ import CmuxPagePushBound
     private(set) var remoteHostID: String?
     /// The current connection is a chat on another machine (``RemoteAcpmuxWire``): its folders are
     /// that machine's, so this Mac's folder rule does not read them (that machine's acpmux checks
-    /// its own folder trust, cx-k21v).
+    /// its own folder trust).
     private(set) var remoteWire = false
     /// The current remote chat's host reader, installed from the same wire that carries its ACP.
     var remoteImageLoader: (@Sendable (String) async throws -> Data)?
@@ -189,7 +189,7 @@ import CmuxPagePushBound
     /// out, a Sandboxed send (`sandbox.run`) is refused (``AcpmuxPaneReplacements``).
     public let replacements = AcpmuxPaneReplacements()
     /// A trusting `acp.trust.set` on a remote wire took the person's Trust click: it also allows
-    /// one `session/new` on that connection (the start the trust question held, cx-1bhjj).
+    /// one `session/new` on that connection (the start the trust question held).
     var remoteTrustCredit = AgentPaneGestureCredit()
     /// A folder pick took the person's gesture (``grantPicked(_:)``): the next `session/new` on this
     /// Mac on that connection carries it as its own (``startCredit``). Nothing else spends it.
@@ -197,7 +197,7 @@ import CmuxPagePushBound
     /// A Cloud chat's Sign in took the person's click (`_acpmux/agent_login/start`): it also opens
     /// that sign-in's page once (``takeSignInPage(_:)``), so Sign in is one click.
     var signInPageCredit = AgentPaneGestureCredit()
-    /// Home folders of the chat's machine the person chose by Use Home Folder (cx-1bhjj): only
+    /// Home folders of the chat's machine the person chose by Use Home Folder: only
     /// these may be trusted or started in there. Never this Mac's roots (``addedRoots``).
     public internal(set) var remoteHomeChosen: Set<String> = []
     /// How long a start's gesture waits for its first prompt (the start may take 75 s).
@@ -291,7 +291,7 @@ import CmuxPagePushBound
     static let personRecoveryReconnects = 3
     /// The recovery running for the current unproven connection.
     var personRecovery: Task<Void, Never>?
-    /// `_acpmux/markUnread` on the host's socket (Mark as Unread, cx-ncc.78). Replaced in tests.
+    /// `_acpmux/markUnread` on the host's socket (Mark as Unread). Replaced in tests.
     public var markUnread: @MainActor (_ sessionId: String) async throws -> Void = { _ in
         throw AcpmuxStatusClient.Failure.closed
     }

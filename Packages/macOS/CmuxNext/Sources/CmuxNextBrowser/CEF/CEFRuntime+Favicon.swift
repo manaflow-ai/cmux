@@ -1,6 +1,6 @@
 import Foundation
 
-/// Tab favicons through the tab's own Chromium request context (cx-d0d.8): CEF's
+/// Tab favicons through the tab's own Chromium request context: CEF's
 /// `DownloadImage` as a favicon fetch, so an icon behind a cookie-auth origin loads as the
 /// page saw it, from Chromium's cache when it has it. Main thread (the CEF UI thread).
 extension CEFRuntime {

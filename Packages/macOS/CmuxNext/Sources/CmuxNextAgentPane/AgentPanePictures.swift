@@ -1,6 +1,6 @@
 public import AppKit
 
-/// When a chat is pictured for the sidebar hover card's split miniature (#51768): on a hover while it is on screen, at
+/// When a chat is pictured for the sidebar hover card's split miniature: on a hover while it is on screen, at
 /// most once a ``freshness``, and as it leaves the screen (``willLeaveScreen(_:)``, at most once a
 /// ``leaveFreshness``). A hidden chat is never pictured (Chromium pictures no hidden page); the app keeps each picture
 /// (`keep`, at most ``side`` px) and shows its last one between pictures; a chat with none yet (hidden since
@@ -21,7 +21,7 @@ public final class AgentPanePictures {
 
     private let view: @MainActor (String) -> AgentPaneView?
     private let keep: Keep
-    /// Keeps a leave picture past this run (on disk), so a card shows the chat after a relaunch too (#56159).
+    /// Keeps a leave picture past this run (on disk), so a card shows the chat after a relaunch too.
     private let persist: Keep?
     private let images: AgentPaneLaunchImages?
     private var times: [String: ContinuousClock.Instant] = [:]
@@ -78,7 +78,7 @@ public final class AgentPanePictures {
     /// `content` (a workspace's view) is about to hide, while it is still on screen: each of `chats` it shows is
     /// pictured now (``willLeaveScreen(_:)``). A pane's own leave comes only after its workspace hid, when its chat
     /// can no longer be pictured, so a chat left by a workspace switch kept no picture and the sidebar card's tile
-    /// showed only its title (#56159). Returns the keys of the chats in `content`.
+    /// showed only its title. Returns the keys of the chats in `content`.
     @discardableResult
     public func willHide(_ content: NSView, chats: [(key: String, view: AgentPaneView)]) -> [String] {
         let shown = chats.filter { $0.view.isDescendant(of: content) }.map(\.key)

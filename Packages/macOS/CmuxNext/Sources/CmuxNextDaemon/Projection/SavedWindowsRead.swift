@@ -1,6 +1,6 @@
 import Foundation
 
-/// The launch's read of the saved window records (#26681). A daemon still starting (a large
+/// The launch's read of the saved window records. A daemon still starting (a large
 /// registry, journal maintenance after an update relaunch) could answer later than the 2 s
 /// control-plane deadline of the time (30 s since #35075); before, that failure read as "nothing
 /// saved": the launch window took every workspace, and its first save replaced the stored windows

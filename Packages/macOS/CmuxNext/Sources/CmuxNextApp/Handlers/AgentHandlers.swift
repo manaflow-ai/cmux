@@ -114,7 +114,7 @@ enum AgentHandlers {
         // Capture Screenshot to Chat: its key, the palette, and the same key from any app while
         // `app.captureScreenshotGlobalHotKey` is on, into the chat route from other apps.
         context.services.externalOpen.captureToChat.bind(into: registry)
-        // A chat tab's Move to Floating Chat (cx-b9qi): the same panel holds its session.
+        // A chat tab's Move to Floating Chat: the same panel holds its session.
         context.services.agentTabs.moveToFloatingChat = { [weak services = context.services] in services?.quickComposer.moveToFloatingChat(session: $0) ?? false }
         // Computer Use Setup: one model (`ComputerUseSetup`) behind the palette, the CLI, the
         // Settings card and the onboarding step. Every entry opens the guided window; the two grant
@@ -269,7 +269,7 @@ enum AgentHandlers {
                 view.runPermissionAction(command, byPerson: invocation.origin == .user)
             })
         }
-        // Previous and Next Turn and Bookmarked Prompt step the agent chat's transcript (cx-f7c).
+        // Previous and Next Turn and Bookmarked Prompt step the agent chat's transcript.
         for step in AgentTranscriptStep.allCases {
             registry.bind(ActionID(rawValue: step.actionID), run: { invocation in
                 guard let view = selectedChat(context, invocation) else { return context.registry.refuse(.noChat, ActionID(rawValue: step.actionID)) }
@@ -470,7 +470,7 @@ enum AgentHandlers {
         let logger = context.daemon.logger
         let refusals = context.services.refusalHUD, windows = context.services.windows
         let repair = context.services.emptyWorkspaces
-        // A fork into a new workspace is placed like Cmd-N: in the current group (cx-caoh).
+        // A fork into a new workspace is placed like Cmd-N: in the current group.
         let key = destination == .workspace || destination == .window ? NewWorkspacePlacements.placedKey(in: windows) : WorkspaceKey.generate()
         Task {
             do {

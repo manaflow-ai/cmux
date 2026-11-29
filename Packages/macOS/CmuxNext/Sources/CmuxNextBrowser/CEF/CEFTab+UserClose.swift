@@ -22,7 +22,7 @@ extension CEFTab: BrowserUserClosing {
     /// The flow this tab was opened for (a sign-in, GitHub's install) handed its return to the app
     /// (`BrowserExternalApps.openOwn`): the tab closes without asking its page. The page's beforeunload has nothing to
     /// guard, and a person's close (`TryCloseBrowser`) would start one on the navigation Chromium just cancelled for
-    /// the return link: the 2026-11-25 nightly SIGTRAP (#57470), `cmux_shim_try_close` from the handoff's tab close.
+    /// the return link: the 2026-11-25 nightly SIGTRAP, `cmux_shim_try_close` from the handoff's tab close.
     func closeAfterHandoff() {
         handedOff = true
         emit(.close)

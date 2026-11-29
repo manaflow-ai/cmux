@@ -1,7 +1,7 @@
 public import AppKit
 
 /// Hover as a function of where the pointer is now and where the view is
-/// now (cx-ww20, cx-3wu5). A tracking area reports only pointer moves: when
+/// now. A tracking area reports only pointer moves: when
 /// a layout pass, a scroll, a collapse or a hide moves a view under a still
 /// pointer, no exit arrives and an enter/exit-driven hover stays lit. So a
 /// view keeps no hover of its own: it owns a `PointerHover`, and the hover
@@ -56,7 +56,7 @@ public final class PointerHover: NSObject {
         Self.installKeyObserversIfNeeded()
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -70,7 +70,7 @@ public final class PointerHover: NSObject {
     // AppKit sends a tracking area's owner `mouseEntered:` and `mouseExited:`.
     // This owner is not an NSResponder, so the selectors must be named: a bare
     // `@objc` exports `mouseEnteredWith:`, and the first enter raised
-    // NSInvalidArgumentException in `_dispatchMouseEntered:` (cx-2mp6).
+    // NSInvalidArgumentException in `_dispatchMouseEntered:`.
     // The target's own event refreshes the window its view is in now.
     @objc(mouseEntered:) public func mouseEntered(with event: NSEvent) {
         Self.refresh(in: view?.window)

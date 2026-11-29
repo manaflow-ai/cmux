@@ -14,7 +14,7 @@ public nonisolated struct MainThreadHangEvent: Sendable {
     /// for a main thread waiting on a lock or a reply, the thread it waits for.
     public let otherThreads: [(name: String, addresses: [UInt])]
     /// The app's open descriptors and pipes at the report (``MainThreadHangReporter`` counts them on the watchdog
-    /// thread): a pipe leak used up the kernel's pipe memory before the 391 s pipe-write hang (cmuxterm-hq#8747).
+    /// thread): a pipe leak used up the kernel's pipe memory before the 391 s pipe-write hang.
     public let openDescriptors: Int?
     public let openPipes: Int?
 

@@ -16,7 +16,7 @@ public nonisolated enum TerminalDisconnectReason: Hashable, Sendable {
 public nonisolated enum TerminalLinkStatus: Hashable, Sendable {
     case connected
     /// A restored view has not shown its terminal yet: its first attach, or
-    /// a retry after that attach failed (cx-wwtam).
+    /// a retry after that attach failed.
     case restoring
     /// The view's terminal is not confirmed by the daemon yet (a new split or tab): its attach
     /// waits, or retries, and nothing was ever shown.

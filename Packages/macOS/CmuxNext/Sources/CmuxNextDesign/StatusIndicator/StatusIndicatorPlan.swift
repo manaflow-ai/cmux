@@ -88,7 +88,7 @@ public nonisolated struct StatusIndicatorPlan: Hashable, Sendable {
     public static let workingGlyph: Glyph = .arc
 
     /// Agent work's spinner (the agent working-state mark), turning on the shared clock so every
-    /// working row moves in phase (#29903).
+    /// working row moves in phase.
     public static func working(tint: Tint) -> StatusIndicatorPlan {
         StatusIndicatorPlan(glyph: workingGlyph, animation: .spin, tint: tint)
     }

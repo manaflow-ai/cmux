@@ -51,7 +51,7 @@ final class AttentionPaletteProvider: PaletteProvider {
         self.page = page
     }
 
-    // A palette reset can release a provider off the main actor (TabPaletteProvider, #17590).
+    // A palette reset can release a provider off the main actor (TabPaletteProvider).
     nonisolated deinit {}
 
     var immediateItems: [PaletteItem]? { page.rows() }

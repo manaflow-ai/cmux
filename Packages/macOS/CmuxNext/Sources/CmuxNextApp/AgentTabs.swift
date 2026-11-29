@@ -140,7 +140,7 @@ final class AgentTabStore {
     /// page opens only sessions of its own family (``AgentPaneHeaderHooks/isFamily``).
     var turns: AgentTurnStateStore = .shared
     var chiefHost: String?, chiefPaneHost: (any AgentPaneHostProviding)?, localSessionHost: (any AgentPaneHostProviding)? // ChiefHomeAcpmux
-    /// This Mac's other Chief homes, for tabs made under one of them (#25262); nil in tests.
+    /// This Mac's other Chief homes, for tabs made under one of them; nil in tests.
     var chiefHomes: ChiefHomeDirectory?
     /// Whether `daemon` holds agent session tabs (`agent-session-tabs-v1`).
     var holdsTabs: @MainActor (DaemonService) -> Bool = { $0.supports(DaemonCapability.agentSessionTabs.rawValue) }
@@ -153,7 +153,7 @@ final class AgentTabStore {
     /// Whether `daemon` is connected now: a disconnected owner refuses changes, nothing queues.
     var reachable: @MainActor (DaemonService) -> Bool = { $0.connection != nil }
     /// Tab `key`'s daemon: where its workspace's agent folder is saved and where the store answers
-    /// where its new chats start (cx-9aps). Nil while the tab is not found.
+    /// where its new chats start. Nil while the tab is not found.
     var daemonForTab: @MainActor (_ key: String) -> DaemonService? = { _ in nil }
     var daemonForTabScoped: @MainActor (_ key: AgentTabKey) -> DaemonService? = { _ in nil }
     /// Reads the Mac-local repository catalog through the local cmux daemon frame protocol.
@@ -170,7 +170,7 @@ final class AgentTabStore {
     }
     /// Reads this Mac's `install:<id>` (AppServices: the Cloud device id), on need.
     var resolveLocalHost: @MainActor () -> String? = { nil }
-    /// This Mac's other `install:<id>` hosts (its other Cloud backends' ids, #35284), read on need.
+    /// This Mac's other `install:<id>` hosts (its other Cloud backends' ids), read on need.
     var resolveFormerLocalHosts: @MainActor () -> Set<String> = { [] }
     private var resolvedLocalHost: String?
     /// `install:<id>` of this Mac. Only that host attaches a tab to its acpmux; nil refuses new
@@ -192,7 +192,7 @@ final class AgentTabStore {
     var rebuiltAway: Set<String> = []
     /// The tabs' pages from the last quit, drawn at launch (`AgentPaneLaunchImages`).
     var launchImages = AgentPaneLaunchImages(directory: nil)
-    /// New chats' typed text from before they have a session, kept across a relaunch (cx-z5vd).
+    /// New chats' typed text from before they have a session, kept across a relaunch.
     var unsentDrafts = AgentUnsentDrafts(file: nil, files: AgentPaneStateFiles())
     /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
     var notices: AgentTabMap<AgentTabElsewhereView> = .init()
@@ -381,7 +381,7 @@ final class AgentTabStore {
     /// The header's Terminal or Browser on chat tab `chat`'s right (``AgentChatTabActions/openTool``).
     var openTool: (@MainActor (_ chat: String, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
     var openToolScoped: (@MainActor (_ chat: AgentTabKey, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
-    /// Split Down on a Cloud chat a Mac tab shows in place: a terminal on its machine (cmux#55413); false for any other chat.
+    /// Split Down on a Cloud chat a Mac tab shows in place: a terminal on its machine; false for any other chat.
     var openCloudTerminalScoped: (@MainActor (_ chat: AgentTabKey, _ cwd: String?) -> Bool)?
     var gitLink: (@MainActor (String) -> AgentPaneGitLink?)?
     var gitLinkScoped: (@MainActor (AgentTabKey) -> AgentPaneGitLink?)?
@@ -552,7 +552,7 @@ final class AgentTabStore {
             let machine = daemon(for: tabKey).map { remoteMachineName($0) ?? $0.machineID } ?? ""
             let refused = AgentTabRefusedHost(refusal: AgentRemoteStartRefusal(code: AgentRemoteStartRefusal.listedElsewhereCode, machine: machine))
             let model = AgentPaneModel(host: refused, attentionTabs: attentionTabs, allowsTabConversion: false)
-            // Its folder tools never act on this Mac either (cx-k21v).
+            // Its folder tools never act on this Mac either.
             (model.remoteChat, model.neverPooled, model.miniUnreachable) = (true, true, true)
             guard let view = makeView(model) else { return nil }
             views[tabKey] = view
@@ -571,13 +571,13 @@ final class AgentTabStore {
         // A tab this run did not open and that has no chat yet is a New Tab page the store
         // restored after a relaunch: it opens as the page again, not as an empty chat. A seeded
         // tab is a chat this run opened (New Agent Chat's workspace, listed by the tree before
-        // new-conversation-tab replied): it stays the chat, never the page (cx-vurv).
+        // new-conversation-tab replied): it stays the chat, never the page.
         if local, seed == nil, newTabPages[tabKey] == nil, tabStores[tabKey] == nil, (sessions[tabKey] ?? record.session) == nil,
            !linkedSessions.contains(tabKey) {
             newTabPages[tabKey] = firstPage(cwd: nil, token: firstPageToken(of: key, in: store))
         }
         // A New Tab page made now (Cmd-N's first page, a restored page) adopts the prewarmed spare when there is one: no cold
-        // load and React mount on the open path (cx-ec99); its folder rides on the page context (`newTab.cwd`). A page with a kept
+        // load and React mount on the open path; its folder rides on the page context (`newTab.cwd`). A page with a kept
         // composer (``wakeStates``) gets its own page: the spare's handshake is past. A reserved Cmd-N page (`known`) asked the pool
         // already as idle work (``reserveWorkspace(on:cwd:)``): a take here was a cold open on an empty pool, marking a launch's pool used.
         if known == nil, takesWarmPage(tabKey, seed: seed, known: (thisMac: kind == .local, record: record)), let newTab = newTabPages[tabKey], let spare = warmPage(.now, leaving: leaving) {
@@ -617,7 +617,7 @@ final class AgentTabStore {
             attentionTabs: attentionTabs,
             sessionId: sessions[tabKey] ?? record.session,
             seed: seed,
-            // A new chat this app opened on another machine shows the same New Tab page (cx-k21v).
+            // A new chat this app opened on another machine shows the same New Tab page.
             newTab: local || record.host.hasPrefix(AgentTabRemoteStart.registryPrefix) ? newTabPages[tabKey].map { $0.page.listing($0.handler.listsAtViewMake(tabKey.key)) } : nil,
             allowsTabConversion: local
         )
@@ -680,7 +680,7 @@ final class AgentTabStore {
             if switched { onTabSession() }
             if let wait = firstSessionWaits.removeValue(forKey: key) ?? firstSessionWaits.removeValue(forKey: provisional) { wait(session) }
             // Another machine's store keeps its own record of the session: its daemon bound it at
-            // the start, so no bind goes from here (cx-k21v). Its git reads go there (``gitLink``).
+            // the start, so no bind goes from here. Its git reads go there (``gitLink``).
             if bindsHere(key, machine: scoped.machine) { sendSession(session, for: key, machine: scoped.machine) }
         }
         model.onSessionHarness = { [weak self] session in self.map { $0.sendSession(session, for: $0.resolve(provisional, machine: scoped.machine), machine: scoped.machine) } }
@@ -804,7 +804,7 @@ final class AgentTabStore {
         let scoped = tabKey(key, machine: machine)
         return newTabPages[scoped]
     }
-    /// The New Tab page's handler, else a chat tab's (a chat's picks are remembered too, cx-q5x6r).
+    /// The New Tab page's handler, else a chat tab's (a chat's picks are remembered too).
     func pageHandler(_ key: String, machine: String? = nil) -> NewTabPageHandler? {
         let scoped = tabKey(key, machine: machine)
         return newTabPages[scoped]?.handler ?? blankChatHandler?(scoped)

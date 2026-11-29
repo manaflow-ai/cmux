@@ -11,7 +11,7 @@ import CmuxNextSettings
 import CmuxNextTabs
 import CmuxNextWakeups
 import os
-/// Lets hidden agent chat pages go and freezes them (cx-x15rz): the policy and its clocks are
+/// Lets hidden agent chat pages go and freezes them: the policy and its clocks are
 /// ``HiddenChatPages``; this is the App's side of it. Each chat tab's page is a web view with its own
 /// renderer allocation (WebKit may share a process across pages). A page let go
 /// keeps what ``AgentPaneWakeState`` carries (chips, shell text, scroll) and acpmux's draft, but not an
@@ -142,7 +142,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         }
         pages.sync(changed) { !AgentTabKey(relaunchStorageKey: $0).machine.isEmpty || isRendering(drawnTab($0)) } // the cache keys renderers by tab id: a page whose id two machines share stays awake
     }
-    /// The tab that draws page `storageKey`: the Mac tab showing its Cloud chat in place (CloudFrontedChats; that chat's own tab is in no window and never draws, so its page froze for good, cmux#57188), else `own` (default its own id).
+    /// The tab that draws page `storageKey`: the Mac tab showing its Cloud chat in place (CloudFrontedChats; that chat's own tab is in no window and never draws, so its page froze for good), else `own` (default its own id).
     func drawnTab(_ storageKey: String, own: String? = nil) -> String { store().flatMap { tabs in tabs.frontedChats.isEmpty ? nil : tabs.frontedChats.mac(showing: tabs.resolvedKey(scopedKey(storageKey, in: tabs)))?.key } ?? own ?? AgentTabKey(relaunchStorageKey: storageKey).key }
     func replan() { pages.replan() }
     func keepsPage(_ key: String, onScreen: Bool = true) -> HibernationPlanner.Exemption? { pages.keepsPage(key, onScreen: onScreen) }

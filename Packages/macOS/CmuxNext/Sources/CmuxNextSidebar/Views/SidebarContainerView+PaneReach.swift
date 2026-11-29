@@ -36,10 +36,10 @@ extension SidebarContainerView {
     }
 
     /// The sidebar's on-screen share of its width, 0 to 1: its animated width over the user's width
-    /// (the window's toolbar band opens in step with it, cx-uxdr). Read from the width constraint,
+    /// (the window's toolbar band opens in step with it). Read from the width constraint,
     /// which the slide sets each frame and a resize drag sets to the dragged width, not from the
     /// laid-out frame: Auto Layout rounds the frame to whole pixels, so a drag's fractional width
-    /// read the share just under 1 and moved the band's toggle, Back and Forward by a pixel (#48495).
+    /// read the share just under 1 and moved the band's toggle, Back and Forward by a pixel.
     public var onScreenShare: CGFloat {
         let width = model.width
         guard width > 0 else { return model.isHidden ? 0 : 1 }

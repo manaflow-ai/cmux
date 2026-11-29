@@ -66,7 +66,7 @@ extension SettingsController {
     /// file sets, which are no problem (a working theme file shows no warning).
     public var pageDiagnostics: [SettingsDiagnostic] { diagnostics.filter { !Self.noteKinds.contains($0.kind) } }
 
-    /// What Settings shows at a row as a note, not a problem (#44894): which keys the theme file
+    /// What Settings shows at a row as a note, not a problem: which keys the theme file
     /// sets and which the person changed over it, and that Plain Backgrounds keeps the window
     /// background rows from drawing. A setting that saves without changing what you see says why.
     public var pageNotes: [SettingsDiagnostic] {

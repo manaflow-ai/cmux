@@ -7,7 +7,7 @@ import CmuxNextHistoryDaemon
 import Foundation
 
 /// The daemon history module as the owner (`history-v1`, react-pages.md H3): page visits, the
-/// location trail (cx-hnmbt.12), the merged read model and clearing go there; the app keeps only its
+/// location trail, the merged read model and clearing go there; the app keeps only its
 /// Back/Forward cursor (view state). The bundled daemon always serves it; while the local daemon
 /// (re)connects, writes wait for it (`connectedDaemonHistory`).
 extension HistoryService {
@@ -38,7 +38,7 @@ extension HistoryService {
         // read by `commands`; the local daemon lists only its own.
         let appRead: Set<HistoryEntry.Kind> = [.command]
         let kinds = query.kinds.isEmpty ? Set(HistoryEntry.Kind.allCases).subtracting(appRead) : query.kinds.subtracting(appRead)
-        // Closed rows carry their chat's session and harness, and the daemon searches them (#31871).
+        // Closed rows carry their chat's session and harness, and the daemon searches them.
         var list: DaemonHistoryList?
         if !kinds.isEmpty, let daemon { list = await DaemonHistoryClient.retrying { try await daemon.list(kinds: kinds, text: query.text, range: query.range, limit: query.limit, actor: query.actor) } }
         var all = (list?.entries ?? []).compactMap { daemonRow($0) }.map { reachable($0) }

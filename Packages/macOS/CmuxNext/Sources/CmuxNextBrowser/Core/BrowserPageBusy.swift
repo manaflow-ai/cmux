@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a page does that no element shows (cx-d0d.9): Web Audio and media capture, and form
+/// What a page does that no element shows: Web Audio and media capture, and form
 /// fields the person changed. The
 /// hibernation probe finds playing `<audio>`/`<video>` elements itself; a running
 /// `AudioContext` or a `getDisplayMedia`/`getUserMedia` stream has no element, and the page's

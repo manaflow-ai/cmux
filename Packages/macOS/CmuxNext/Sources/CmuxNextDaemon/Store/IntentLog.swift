@@ -71,7 +71,7 @@ struct PendingIntent {
     /// from ``ProvisionalTab/matched(_:in:)``'s guess. A guessed tab is only hidden (the
     /// provisional tab shows meanwhile); only a confirmed one replaces it or is ever closed.
     var createdConfirmed = false
-    /// Due, but what it shows has not reached the daemon's records yet (a split's pane, cx-ry0y):
+    /// Due, but what it shows has not reached the daemon's records yet (a split's pane):
     /// it leaves the log once they hold it, or with the next snapshot.
     var awaitsRecords = false
     /// A split's daemon pane reached the records (its `pane-added`): once it

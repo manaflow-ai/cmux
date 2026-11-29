@@ -46,7 +46,7 @@ final class SidebarIconButton: ClickableButton {
         didSet { if showsLabelToolTip != oldValue { applyToolTip() } }
     }
     /// Full Keyboard Access reaches this button (a card's x, UPDATE-CARD-CLOSE): Tab focuses it,
-    /// Space presses it, and the focus shows as a ring in the theme's focus color (cx-wqn5), not
+    /// Space presses it, and the focus shows as a ring in the theme's focus color, not
     /// the system's blue ring. Off by default: most icon buttons have a keyboard path elsewhere.
     var takesKeyFocus = false {
         didSet { refusesFirstResponder = !takesKeyFocus }
@@ -100,7 +100,7 @@ final class SidebarIconButton: ClickableButton {
         action = #selector(pressed)
         refusesFirstResponder = true
         focusRingType = .none
-        // Hover follows the pointer and the button's frame (cx-3wu5).
+        // Hover follows the pointer and the button's frame.
         hover.followPointer(onChange: { [weak self] in
             guard let self else { return }
             needsDisplay = true

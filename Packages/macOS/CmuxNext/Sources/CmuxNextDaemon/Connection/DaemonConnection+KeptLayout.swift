@@ -33,7 +33,7 @@ extension DaemonConnection {
     /// Restarts a shell in every kept tab, in parallel (up to `keptTabRestartsInFlight`): each
     /// `restart-tab` answers when its worker started, so the kept tabs restart together, each in its own slot,
     /// and each pane maps its restored tabs once, not once per create, move and close in turn
-    /// (cx-8w027.23). A tab that fails stays dead and is reported; the rest continue.
+    ///. A tab that fails stays dead and is reported; the rest continue.
     @discardableResult
     public func relaunchKeptTabs() async throws -> KeptTabsRelaunched {
         let steps = KeptTabRelaunch.steps(tree: try await listWorkspaces())

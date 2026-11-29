@@ -58,7 +58,7 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
     private let iconLayer = CALayer()
     private var measured: (name: String, count: String, font: NSFont, content: TabGroupChipLayout.Content)?
     /// The count an expanding chip still draws while its pill shrinks over
-    /// it (cx-f6i7), and that count's width.
+    /// it, and that count's width.
     private var leavingCount: (text: String, width: CGFloat)?
 
     init(group: TabGroupItem, memberCount: Int) {
@@ -190,7 +190,7 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
         x += iconAdvance
         // The pill is narrower than its content only while its width springs
         // (collapse, expand): the name keeps its width and the pill's edge
-        // reveals or covers the count, so the name never clips (cx-f6i7).
+        // reveals or covers the count, so the name never clips.
         let fullName = min(content.nameWidth, m.groupChipMaxNameWidth)
         let nameWidth = min(fullName, max(0, width - 2 * m.groupChipPadding - iconAdvance))
         nameLayer.frame = CGRect(x: pixel(x), y: textY, width: nameWidth, height: lineHeight)

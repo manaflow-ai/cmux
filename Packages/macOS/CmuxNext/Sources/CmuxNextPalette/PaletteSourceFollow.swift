@@ -33,6 +33,6 @@ public final class PaletteSourceFollow<Listing: Equatable & Sendable> {
         }
     }
 
-    // Task.cancel is thread-safe; a palette reset can drop the follow inside an action's task-local scope (cx-t7hu).
+    // Task.cancel is thread-safe; a palette reset can drop the follow inside an action's task-local scope.
     nonisolated deinit { task.cancel() }
 }

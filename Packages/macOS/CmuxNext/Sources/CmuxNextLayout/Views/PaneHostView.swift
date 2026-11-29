@@ -203,7 +203,7 @@ final class PaneHostView: NSView, RestingPlacement {
     /// shift before it shifts. Like, why are you waiting?"), as a terminal hears its final grid at the start. It is
     /// pinned at the edge nearer its rest, so it rides that edge: a pane opening on the right slides in from the right
     /// while the chat, already at its final width, keeps its place beside it. A retarget to a larger rest lays it out
-    /// once more; one to a smaller rest keeps it (`announceRest`, #26118). The clip shows what each frame shows of it.
+    /// once more; one to a smaller rest keeps it (`announceRest`). The clip shows what each frame shows of it.
     /// A host at its rest place and size holds nothing, whatever its spring flag says.
     private func contentFrame(in clip: CGRect) -> CGRect {
         if holdsUntilAfterLanding, let held = heldContentSize {
@@ -452,7 +452,7 @@ final class PaneHostView: NSView, RestingPlacement {
         if heldArea != nil { announcedRest = restContentSize }
         heldAnchor = content.notifyPaneMotionWillRest(sizeChange: change)
         // A keyboard resize keeps the start size through retargets too (fast presses): one layout, after the landing.
-        // Held content on any other spring keeps the largest size this motion laid it out at (#26118): a close
+        // Held content on any other spring keeps the largest size this motion laid it out at: a close
         // retargeted back by an early reopen grows it once, to the new rest, and a retarget to a smaller rest keeps it,
         // so an interruption never reflows the chat to a size it leaves again (`contentFrame`).
         // A structural spring that took a key hold over lays the content out at its own rest, once, as it starts.

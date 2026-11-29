@@ -87,7 +87,7 @@ public final class BrowserChromeView: NSView {
     private var reportedContentFullscreen = false
     /// The band under the toolbar rows for the pane's tab strip (R109).
     let headerBand = BrowserHeaderBand()
-    /// The find pill and the prompt bar, made when each first shows (#32909).
+    /// The find pill and the prompt bar, made when each first shows.
     private(set) lazy var pageBars = BrowserPageBars(parent: self, page: contentContainer, edge: toolbarEdge, density: density) { [weak self] in
         self?.toolbarPosition ?? .top
     }
@@ -512,7 +512,7 @@ public final class BrowserChromeView: NSView {
     /// the toolbar takes `appearance.surfaces.browserChrome` over that (R55).
     func updateColors() {
         performWithTheme {
-            // In this view's scope: its workspace's picture decides, not the app's (#28867).
+            // In this view's scope: its workspace's picture decides, not the app's.
             let paints = WindowBackdrop.current(themeTokens).panesPaintBackground
             let surface = paints ? Palette.surfaceBackground.cgColor : nil
             layer?.backgroundColor = surface

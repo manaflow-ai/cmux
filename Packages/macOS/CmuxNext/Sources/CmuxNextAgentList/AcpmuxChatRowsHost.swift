@@ -13,7 +13,7 @@ import CmuxNextCompat
 /// ``lastAckWait``), so one lost call or `taken` never stops the chat's rows. Hidden (a covered
 /// or minimized window, another tab), it paces as v1's pacer does for a pane nobody sees: a batch
 /// the page waits on (a window, a page, a blob, an error) goes at once, and ops go at most every ``hiddenInterval``, on one deadline, while the daemon's credit holds
-/// the rest. A chat started in a covered window draws its rows and its turn's end (cmux#44964);
+/// the rest. A chat started in a covered window draws its rows and its turn's end;
 /// holding every batch left it on Thinking with no row while acpmux had the answer. When
 /// the page is gone the host ends its sids, closes the connection and lets the handle go; a later
 /// open makes a new one. Every operation and batch runs on one utility queue, off the main actor.

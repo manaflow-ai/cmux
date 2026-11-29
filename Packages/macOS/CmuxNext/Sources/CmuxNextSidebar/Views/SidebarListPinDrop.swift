@@ -4,7 +4,7 @@ import AppKit
 /// workspace drag is over the tiles or the top rows of the band above, the
 /// sidebar outlines the section that would take it, the card keeps
 /// following the pointer and the list shows the drop's outcome: itself
-/// without the rows (no empty slot, cx-odqn). The drop asks the App to add
+/// without the rows (no empty slot). The drop asks the App to add
 /// the rows there and the card lands on the band slot that takes them; the
 /// list keeps them out until the card has landed, by when the store shows
 /// them in the band (or, refused, back in the list).

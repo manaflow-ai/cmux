@@ -10,7 +10,7 @@ public struct CreateWorkspaceRequest: DaemonRequest {
     /// (``WorkspaceMutationResult/firstTab``). Send it only to a daemon that serves the capability.
     public var firstTab: WorkspaceFirstBrowserTab?
     /// `.user`: `name` is exactly what the caller asked for (`agents chat new --name`, `agent open --name`), so the
-    /// daemon pins it like a rename and no automatic name or chat title replaces it (#56422). Nil: a starting name
+    /// daemon pins it like a rename and no automatic name or chat title replaces it. Nil: a starting name
     /// (Cmd-N's `workspace-N`, a moved tab's name), the automatic namer's. A daemon without it ignores the field.
     public var nameSource: WorkspaceNameSource?
 

@@ -31,7 +31,7 @@ extension ShellWindow {
 
     /// A responder change reported inside an edit's teardown let the focus model put the responder
     /// back on a moving address bar, beginning an edit inside the one ending, until the watchdog
-    /// stopped the app (cx-p0fz); the focus model hears of the teardown's changes once, at its end.
+    /// stopped the app; the focus model hears of the teardown's changes once, at its end.
     override func endEditing(for object: Any?) { holdingResponderReports { super.endEditing(for: object) } }
 
     /// Runs `body` (an edit's end, a `makeFirstResponder`); its responder changes are reported once, at the outermost end.

@@ -120,7 +120,7 @@ extension CEFTabContentView {
 /// A split's, close's or zoom's spring resizes the pane in every frame, as a key resize does: the spring's start
 /// (`PaneHostView.announceRest`, once per start or retarget) begins the key resize's page sync, so the page follows its
 /// pane's page area at each frame's size, and the landing (``paneMotionDidSettle()``) lays it out at the final size. The
-/// page window stays attached, as in a key resize (RESIZE P0 5). Detached for the spring (#37754), a page in a pane that
+/// page window stays attached, as in a key resize (RESIZE P0 5). Detached for the spring, a page in a pane that
 /// grew upward showed at its old place, clipped or blank, until a one-frame snap at the landing (Leo 2026-11-08,
 /// ask-1cbd6386ac, softened: "the upwards thing ... shit doesn't look right, shit is not smooth, shit lags"; the same
 /// 25-frame stale page RESIZE P0 5 filmed for detached key resizes). The main thread never waits for a page frame (the
@@ -129,7 +129,7 @@ extension CEFTabContentView {
 /// A page that holds the keys does not follow each frame's size (Leo 2026-11-07, ask-14c328cf18, softened: a close beside
 /// a page "first shifts over to the left ... And then after the shift, then it expands. It's not, like, expanding as it
 /// goes"). A close hands the keys to the page beside the closing pane in the close's own turn, before the spring's first
-/// frame (#37755), and that page's window, resized in every frame, is the shift-then-expand: Chromium's frames at the new
+/// frame, and that page's window, resized in every frame, is the shift-then-expand: Chromium's frames at the new
 /// sizes come after the pane has moved. So that page lays out once, at the size it rests at, when the spring starts, and
 /// keeps that size to the landing (``holdPageAtRest(_:)``): its pixels, in the window's own layers, ride the pane's
 /// top-left corner, clipped by the pane, beside the page's own backdrop while the pane is larger. Its window takes one

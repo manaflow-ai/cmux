@@ -2,7 +2,7 @@ import CmuxNextDaemon
 
 /// What a new personal group still needs after the daemon names it: its
 /// place among the loose rows (`personal-mixed-order-v1`) and, for an undo
-/// of Ungroup (cx-qno.17), its collapsed state. Kept beside SidebarBridge so
+/// of Ungroup, its collapsed state. Kept beside SidebarBridge so
 /// the bridge type stays under the god-file limit.
 enum PersonalGroupCreation {
     static func finish(_ created: WorkspaceGroupID, topIndex: FieldUpdate<Int>, collapsed: Bool, statePersonal v2: Bool,

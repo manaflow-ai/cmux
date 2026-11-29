@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextDesign
 
-/// Import from Browser never overwrites a saved password either (cx-dwg.8):
+/// Import from Browser never overwrites a saved password either:
 /// when its run found sign-ins saved with another password, a toast offers
 /// the same Replace as a CSV import. Pressing it saves the held passwords over
 /// the saved ones, each into the profile it was imported to; the toast going

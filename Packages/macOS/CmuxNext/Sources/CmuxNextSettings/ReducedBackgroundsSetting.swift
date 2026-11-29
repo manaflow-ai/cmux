@@ -26,7 +26,7 @@ public nonisolated struct ReducedBackgroundsSetting {
                                BackdropSelectionSetting.configPath]
 
     /// One note at each row it keeps from drawing while `reduced` (none while off), so a change
-    /// there says why the window stays plain (#44894).
+    /// there says why the window stays plain.
     public static func notes(reduced: Bool) -> [SettingsDiagnostic] {
         guard reduced else { return [] }
         return coveredPaths.map {

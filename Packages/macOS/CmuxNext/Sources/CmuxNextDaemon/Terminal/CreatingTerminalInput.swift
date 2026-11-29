@@ -1,7 +1,7 @@
 public import Foundation
 import CmuxNextCompat
 
-/// Input of a terminal view whose terminal is still being created (cx-wb5.78): the view of a pane
+/// Input of a terminal view whose terminal is still being created: the view of a pane
 /// Cmd+D shows before the daemon replied. Each key goes to the daemon at once by the terminal id
 /// the app minted for the creation (`send {terminal_id}`, `terminal-input-while-creating-v1`); the
 /// daemon queues it and writes it after the commit, before any later input. The app holds no keys.

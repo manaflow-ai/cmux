@@ -119,7 +119,7 @@ extension HoverCardAccessory {
 public final class HoverCardRowView: NSView {
     /// The default icon column: 13 pt, a step above the 10.5 pt caption.
     public static var iconSize: CGFloat { 13 }
-    /// The gap from the icon column to the text: `Metrics.space2` in whole points. A density scale (#44449) can make
+    /// The gap from the icon column to the text: `Metrics.space2` in whole points. A density scale can make
     /// `space2` fractional, and a stack view snaps a half-point gap to a pixel that frame-laid rows beside it do not,
     /// so the text columns part.
     public static var iconGap: CGFloat { Metrics.space2.rounded() }

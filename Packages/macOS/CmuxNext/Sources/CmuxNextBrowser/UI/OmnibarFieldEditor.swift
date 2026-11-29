@@ -112,7 +112,7 @@ final class OmnibarFieldEditor: NSTextView {
 
     /// Commits a composition. With nothing marked (AppKit and input
     /// methods also call it then) it commits nothing, so it reports no edit:
-    /// an edit report turns the shown address into typed text (cx-d0d.87).
+    /// an edit report turns the shown address into typed text.
     override func unmarkText() {
         let composing = hasMarkedText()
         super.unmarkText()

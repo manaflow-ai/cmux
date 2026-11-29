@@ -151,7 +151,7 @@ public struct CloudTryAnotherApproach: Sendable {
     public typealias MachineChange = @MainActor (_ op: String, _ arg: String, _ value: String, _ answers: String, _ key: String) async throws -> String?
 
     /// The copy of a Cloud chat's machine, as `cmux vm fork` makes it: `cloud.snapshot.create` of the source, then
-    /// `cloud.snapshot.restore` of that snapshot, both the person's own CloudDO ops. RED before (cmux#56531): the copy was
+    /// `cloud.snapshot.restore` of that snapshot, both the person's own CloudDO ops. RED before: the copy was
     /// a platform fork run, which finds its source among the team's TeamMachines records; a Cloud chat's machine is a
     /// CloudDO `vm_` row with no such record, so every run failed "fork run service unavailable" and every Cloud chat's
     /// Try another approach said "Couldn't fork this chat".

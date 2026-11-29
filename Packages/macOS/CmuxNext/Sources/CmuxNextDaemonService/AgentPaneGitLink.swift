@@ -78,7 +78,7 @@ public final class AgentPaneGitLink {
     }
 
     /// Typed command `request` on the read connection, with its own deadline: a Cloud machine's
-    /// `fs.*` reads and writes for a file page (#25581), kept off the control connection as the git
+    /// `fs.*` reads and writes for a file page, kept off the control connection as the git
     /// reads are. Throws `DaemonError.notConnected` when the link does not open (nothing was
     /// sent), else the command's own `DaemonError`.
     public func request<R: DaemonRequest>(_ request: R, timeout: Duration) async throws -> R.Response {

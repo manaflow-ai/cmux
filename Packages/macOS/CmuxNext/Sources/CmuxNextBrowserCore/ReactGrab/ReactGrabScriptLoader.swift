@@ -63,7 +63,7 @@ public actor ReactGrabScriptLoader: ReactGrabScriptSource {
     }
 
     /// The default `fetch`: the URL's bytes through `CmuxEgress.shared(site: "CmuxNextBrowserCore.ReactGrabScriptLoader")` (a named function, not
-    /// an async closure default argument; cx-bsue).
+    /// an async closure default argument).
     public nonisolated static func download(_ url: URL) async throws -> Data {
         try await CmuxEgress.shared(site: "CmuxNextBrowserCore.ReactGrabScriptLoader").data(from: url).0
     }

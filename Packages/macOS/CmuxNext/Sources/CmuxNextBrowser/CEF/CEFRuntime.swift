@@ -45,7 +45,7 @@ final class CEFRuntime {
     /// Profiles Chromium opened in this process (their files stay open until shutdown, so a deleted one's directory waits for the next launch).
     /// The startup profile is one from `CefInitialize` on (`noteStartupProfile`), before any pane uses it.
     var usedProfiles: Set<BrowserProfileID> = []
-    /// Each proxied browser profile's proxy (#24432); a profile not here is direct.
+    /// Each proxied browser profile's proxy; a profile not here is direct.
     var profileProxies: [BrowserProfileID: BrowserProfileProxy] = [:]
     /// Profiles whose proxy changed since the shim last took it (a clear included).
     var unappliedProfileProxies: Set<BrowserProfileID> = []
@@ -136,7 +136,7 @@ final class CEFRuntime {
     private(set) lazy var extensionPrompts = CEFExtensionPrompts(runtime: self)
     /// chrome.omnibox keyword sessions (fork API 12).
     let omniboxKeywords = CEFOmniboxKeywords()
-    /// Holds a cmux page's Cmd-V while a TIFF-only picture on the pasteboard gets its PNG (#41016).
+    /// Holds a cmux page's Cmd-V while a TIFF-only picture on the pasteboard gets its PNG.
     let pastedImagePNG = PastedImagePNGHold()
     #if DEBUG || CMUX_BENCH_HOOKS
     /// The new Chromium tab bench's marks (`CEFBenchMarks`, DEBUG builds).
@@ -318,7 +318,7 @@ final class CEFRuntime {
     /// ``initializeAfter`` is open. The map holds dyld's loader lock for seconds on a loaded Mac, and while the
     /// first window builds the main thread takes that lock for each AppKit class it makes first
     /// (`+[NSView clipsToBounds]` asks dyld for the linked SDK): Leo's NIGHTLY held the main thread 3.5 s in
-    /// `SidebarRailCardView.init`'s first `NSStackView` while launch's preload mapped (hq#12524).
+    /// `SidebarRailCardView.init`'s first `NSStackView` while launch's preload mapped.
     private func newLoadTask(_ candidate: CEFRuntimeLayout?, priority: TaskPriority) -> CEFEarlyLoad.LoadTask {
         if let early = earlyLoad?.task(for: candidate) { return early }
         let gate = initializeAfter

@@ -26,7 +26,7 @@ extension LayoutModel {
         emit(.setRowHeights(column, heights: heights, fit: fit))
     }
 
-    /// A row edge's double-click (#57175): every row of `column` gets an even share of the column's height and together
+    /// A row edge's double-click: every row of `column` gets an even share of the column's height and together
     /// they fit it (`SetRowHeights` with `fit`, rows.md G3 and R4). With `stack` (the column as laid out) a row whose
     /// panes need more than an even share keeps their minimum height and the other rows share the rest
     /// (``EvenSplitRatios/evenShares(of:minimums:)``). Nothing goes out when the heights are even already or when the

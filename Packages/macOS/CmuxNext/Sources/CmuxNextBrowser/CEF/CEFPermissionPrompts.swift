@@ -76,7 +76,7 @@ struct CEFPermissionPrompts {
         }
         if kind == .screenShare {
             // Chromium captures in cmux's process: with Screen Recording off the capture fails
-            // after an Allow (#66672), so macOS is asked first and the page refused until it is on.
+            // after an Allow, so macOS is asked first and the page refused until it is on.
             guard gate.allowsScreenShare(pending: tab.pendingPrompts, notify: notify) else {
                 Self.waiting.remove(token)
                 return runtime.permissionContinue(token, .deny)

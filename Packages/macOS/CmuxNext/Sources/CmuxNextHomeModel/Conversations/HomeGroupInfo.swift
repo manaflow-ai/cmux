@@ -23,7 +23,7 @@ public struct HomeGroupInfo: Hashable, Sendable {
     /// without a Chief, or a local group, whose owner has no such setting).
     public var chiefReplies: ChiefReplyPolicy?
     /// Add People… and Remove are offered: in a group, and in my Cloud Chief's conversation, which
-    /// I share with teammates (cmux#25569).
+    /// I share with teammates.
     public var canAddPeople: Bool
     /// The name can be changed (a group, not someone else's Chief conversation shared with me).
     public var canRename: Bool

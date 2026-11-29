@@ -59,7 +59,7 @@ public struct TerminalEnvironment: Sendable {
     ///   sets it again with cmux's `TERM_PROGRAM_VERSION` on every terminal
     ///   child (`cmux_pty::TERMINAL_IDENTITY`), so no libghostty version goes
     ///   out here: a Ghostty version makes Codex and Claude turn off their
-    ///   copy-on-select fallback (cmux#22585). Claude Code and Codex key
+    ///   copy-on-select fallback. Claude Code and Codex key
     ///   Ghostty features on `TERM_PROGRAM=ghostty`, so the `claude`/`codex`
     ///   wrappers start them with that name (`agent_terminal_identity`).
     /// - `GHOSTTY_RESOURCES_DIR`: themes and shell-integration lookups.

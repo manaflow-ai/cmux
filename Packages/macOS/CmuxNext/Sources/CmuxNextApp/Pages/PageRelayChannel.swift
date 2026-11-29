@@ -12,14 +12,14 @@ import os
 /// -> `history`), so the daemon applies its allow list (spec/page-router.json). A `gesture` call gets a confirmation
 /// token when a real key or pointer event backs it (``PageCallContext/userGesture``).
 ///
-/// Events (`page-events-v1`, cx-hnmbt.9): the relay connection also subscribes when its page hears
+/// Events (`page-events-v1`): the relay connection also subscribes when its page hears
 /// events (page-router.json `events`); the daemon narrows that stream to them. ``listen(event:onEvent:)``
 /// hands each one, as the daemon sent it, to the page streams that asked for it. After a reconnect
 /// or an `overflow` (events were lost) every listener gets `{resync: true}` and re-reads. An idle
 /// relay closes (``PageRelayUse``), and a channel whose service is gone leaves the table.
 ///
 /// Without `origin-claim-v1` calls go on the main connection, which nothing narrows: only the page's
-/// spec reads, or its gesture/confirm ops on an event or sheet (``PageOperations``; cmux#37302).
+/// spec reads, or its gesture/confirm ops on an event or sheet (``PageOperations``).
 @MainActor
 final class PageRelayChannel {
     private static let logger = Logger(subsystem: "dev.cmux.next", category: "page-relay")

@@ -176,7 +176,7 @@ final class SidebarIconView: NSView {
             swatch.cornerRadius = bounds.height * 0.25
         } else {
             let dot = SidebarStyle.dotSize
-            // A leading dot centers in the rows' one optical glyph square, on the line every row glyph centers on (#42431).
+            // A leading dot centers in the rows' one optical glyph square, on the line every row glyph centers on.
             let scale = max(1, window?.backingScaleFactor ?? 2)
             let x = leadsWithInk ? ((SidebarStyle.rowGlyphOpticalSide - dot) / 2 * scale).rounded() / scale
                 : (bounds.width - dot) / 2
@@ -189,13 +189,13 @@ final class SidebarIconView: NSView {
 
     /// The image view's frame that draws the shown symbol or favicon at the rows' one optical size
     /// (`SidebarStyle.rowGlyphOptics`): its measured ink's larger side is that size, its ink centers in that square from x 0
-    /// and vertically (#42431), on the pixel grid. A favicon with a transparent margin (an app icon) draws larger than its square so its
+    /// and vertically, on the pixel grid. A favicon with a transparent margin (an app icon) draws larger than its square so its
     /// ink matches a full-bleed mark's. Nil without a measurable image.
     private func leadingImageFrame(side: CGFloat) -> CGRect? {
         guard let image = imageView.image, image.size.width > 0, image.size.height > 0,
               let ink = SidebarGlyphInk.shared.box(of: image, glyph: inkKey) else { return nil }
         // A favicon and a cmux page's own icon (its favicon) take the tab's favicon size; a symbol, an emoji's glyph and
-        // the pack's other icons the glyphs' (#49583).
+        // the pack's other icons the glyphs'.
         let optics = drawsAtFaviconSize ? SidebarStyle.rowFaviconOptics : SidebarStyle.rowGlyphOptics
         return optics.frame(imageSize: image.size, ink: ink, leading: 0, centerY: bounds.midY,
                                                  flipped: isFlipped, scale: window?.backingScaleFactor ?? 2)

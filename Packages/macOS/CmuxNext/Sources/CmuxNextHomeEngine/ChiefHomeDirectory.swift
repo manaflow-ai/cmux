@@ -3,7 +3,7 @@ import CmuxNextCompat
 public import CmuxNextWakeups
 public import Foundation
 
-/// The Chief homes of this Mac by their agent tab host, `chief:<home id>` (#25262). A subagent tab
+/// The Chief homes of this Mac by their agent tab host, `chief:<home id>`. A subagent tab
 /// keeps the home it was made under (NIGHTLY's per-build home before it moved to the shared one, a
 /// tagged build's home), so a tab may name a home other than the app's. The homes are the
 /// directories of the Chief root (``ChiefHome/chiefRoot(environment:userHome:)``, and its
@@ -38,7 +38,7 @@ public actor ChiefHomeDirectory {
     /// It may read the disk: it runs on the files lane.
     private let environment: @Sendable (ChiefHome) -> AcpmuxEnvironment?
     /// The pane host of a Chief home's own acpmux. `startsDaemons` is false while a brain host
-    /// holds that home: its Chief host owns the daemon, which a tab only attaches to (cx-ebm.54), so
+    /// holds that home: its Chief host owns the daemon, which a tab only attaches to, so
     /// this app never starts another live build's acpmux. A home no brain holds (NIGHTLY's old
     /// per-build home, a tagged build that quit) has no owner: its daemon starts again for the tab,
     /// as NIGHTLY's own acpmux does after its move to the app's. The app's makes an ``AcpmuxHost``
@@ -107,7 +107,7 @@ public actor ChiefHomeDirectory {
     }
 
     /// Whether the acpmux of Chief home `host` (`chief:<home id>`) keeps session `session` on disk: a
-    /// Chief subagent of this Mac, which a link may open a workspace on (#28877). A miss reads the
+    /// Chief subagent of this Mac, which a link may open a workspace on. A miss reads the
     /// Chief root again, as ``router(for:fallback:)`` does.
     public func keeps(session: String, host: String) async -> Bool {
         guard let sessions = await ownAcpmux(of: host)?.sessionsHome else { return false }
@@ -146,7 +146,7 @@ public actor ChiefHomeDirectory {
     }
 
     /// Whether a live brain host owns the acpmux that runs `home`'s sessions, so a tab only attaches
-    /// to it (cx-ebm.54): `home`'s own host, or for a named Chief also its home's (`owner`) host while
+    /// to it: `home`'s own host, or for a named Chief also its home's (`owner`) host while
     /// that one runs on `<owner>/acpmux`, not on the app's acpmux (its launch mark,
     /// ``ChiefAppAcpmuxMove/readMark(_:)``, names another). It reads the disk.
     ///

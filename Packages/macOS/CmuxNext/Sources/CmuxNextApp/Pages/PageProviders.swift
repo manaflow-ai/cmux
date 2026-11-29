@@ -173,7 +173,7 @@ final class DaemonPageRelay: PageProvider {
 
     /// A page stream `cmux.<ns>.<event>` is the daemon subscribe event `<ns>-<event>`
     /// (`cmux.history.changed` -> `history-changed`), as the daemon sent it, on the page's relay
-    /// connection (page-events-v1, cx-hnmbt.9). The daemon decides which events a page hears; a
+    /// connection (page-events-v1). The daemon decides which events a page hears; a
     /// stream it does not name is `unknown_op` (the page then reads without live updates).
     func subscribe(_ stream: String, filter: CmuxNextSettings.JSONValue, context: PageCallContext,
                    onEvent: @escaping @MainActor (CmuxNextSettings.JSONValue) -> Void) async throws -> PageSubscription {

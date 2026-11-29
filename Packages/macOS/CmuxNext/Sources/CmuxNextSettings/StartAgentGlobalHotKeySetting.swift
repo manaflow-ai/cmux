@@ -1,6 +1,6 @@
 /// `app.startAgentGlobalHotKey`: whether Start Agent from Any App
 /// (⌃⌥⌘Space by default, its own row in Keyboard Shortcuts) is a
-/// system-wide hot key. Off when unset or invalid (cx-hkat), like
+/// system-wide hot key. Off when unset or invalid, like
 /// `app.globalHotKey`: a system-wide key is taken from every other app only
 /// when the user asks for it.
 nonisolated extension CmuxConfigSnapshot {

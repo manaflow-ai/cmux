@@ -2,7 +2,7 @@ import CmuxNextAgentPane
 import CmuxNextBrowser
 import Foundation
 
-/// The floating chat's Include focused tab (cx-b9qi): what the user is looking at in cmux, the
+/// The floating chat's Include focused tab: what the user is looking at in cmux, the
 /// focused tab of the active main window (the floating panel never becomes one). A terminal gives
 /// its selection, else the text it shows; a page its title, URL and selection, as New Agent Chat
 /// seeds from a tab (``AgentTabSeed``). Nil from an agent tab, an empty pane or no window.

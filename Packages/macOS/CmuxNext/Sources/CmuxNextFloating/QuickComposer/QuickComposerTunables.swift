@@ -1,6 +1,6 @@
 public import CmuxNextDesign
 
-/// Start Agent's floating chat (cx-b9qi), off until it is styled into the app.
+/// Start Agent's floating chat, off until it is styled into the app.
 public nonisolated struct QuickComposerTunables {
     public nonisolated init() {}
 

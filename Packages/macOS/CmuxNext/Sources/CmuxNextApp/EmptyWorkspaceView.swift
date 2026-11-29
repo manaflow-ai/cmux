@@ -3,7 +3,7 @@ import CmuxNextDesign
 
 /// The empty state of a workspace with no pane: a blank page, no wordmark or title. On this Mac a new
 /// one opens its composer instead (`EmptyWorkspaceRepair.check`, `opensFirstTab`). A failed first
-/// tab says why and that Return tries again (cx-tzlqb).
+/// tab says why and that Return tries again.
 /// With no pane there is no tab strip, so its top row is titlebar space: a
 /// press there moves the window (Leo, 2026-11-03: "i also can't drag from
 /// this top area at all").

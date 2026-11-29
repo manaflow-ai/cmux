@@ -152,7 +152,7 @@ public final class PanePaintHold {
         gated.whenFirstPainted { [weak self] in self?.end(token) }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
         // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
-        // passes over (ending holds mid-burst showed each one and started a new hold on it, cmux#44329).
+        // passes over (ending holds mid-burst showed each one and started a new hold on it).
         let first = firstLimit(in: host)
         deadline.schedule(after: first) { @MainActor [weak self] in
             self?.firstLimitPassed(token, rest: Self.limit - first)

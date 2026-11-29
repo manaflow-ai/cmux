@@ -37,7 +37,7 @@ final class SurfaceInvariantMonitor {
         occlusionObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
         ) { [weak self] note in
-            // Tab switch timeline (cx-asb1): when a page child window's occlusion state lands.
+            // Tab switch timeline: when a page child window's occlusion state lands.
             let window = note.object as? NSWindow
             MainActor.assumeIsolated { // main-proof: observer on queue: .main
                 guard let window else { return }

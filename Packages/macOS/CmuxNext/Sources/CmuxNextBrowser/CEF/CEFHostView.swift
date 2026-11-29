@@ -149,7 +149,7 @@ final class CEFHostView: NSView {
         }
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
@@ -564,7 +564,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
         let frames = tab?.devToolsController.frames(in: bounds)
             ?? CEFDevToolsLayout.Frames(page: bounds, devTools: .zero, line: .zero, grab: .zero)
         let devToolsHost = tab?.devToolsController.views?.host
-        // A fit (cx-qby5j) shows the page in its presented rect inside the frame view.
+        // A fit shows the page in its presented rect inside the frame view.
         let emulation = tab?.deviceEmulation
         // The frame stays under the host view (the pane host is re-added at the bottom on a tab switch).
         if let frame = subviews.first(where: { $0 is BrowserFitFrameView }), subviews.first !== frame {
@@ -710,7 +710,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     }
 
     /// A plain page shown here: no docked DevTools taking room, side panel or device fit, which place the page
-    /// themselves. Views kept hidden after an unreported DevTools open take no room (#32253): the page still holds.
+    /// themselves. Views kept hidden after an unreported DevTools open take no room: the page still holds.
     var pageCanHold: Bool {
         guard let tab else { return false }
         return tab.host.hostView.superview === self && !tab.devToolsController.reservesRoom

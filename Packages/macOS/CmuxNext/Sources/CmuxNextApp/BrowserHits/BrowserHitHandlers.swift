@@ -104,7 +104,7 @@ enum BrowserHitHandlers {
     }
 
     /// Open Link in New Space, once the space is mirrored: the window enters it only for the workspace claimed in this
-    /// turn (#31658); a link that opens as a plain tab, or nowhere, leaves the window as it is and the empty space goes (#31740).
+    /// turn; a link that opens as a plain tab, or nowhere, leaves the window as it is and the empty space goes.
     static func openInNewSpace(_ url: URL, opener page: (any BrowserTab)?, room: ProfileID, state: WindowState, _ services: AppServices) {
         let claimed = Set(services.windows.claims.pending.keys)
         if let page {

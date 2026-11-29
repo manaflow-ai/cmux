@@ -11,7 +11,7 @@ import CmuxNextSidebar
 enum NewWorkspacePlacements {
     /// `workspaces.newPlacement` for a new workspace of window `windowID` (nil: the window reconcile gives it, the most
     /// recent open one), with the workspace that window shows now: none under a top page such as Home, which parks the
-    /// last one and keeps `workspaceID` (#32731). Read it before the claim selects the new workspace.
+    /// last one and keeps `workspaceID`. Read it before the claim selects the new workspace.
     static func rule(for windowID: String?, in windows: WindowManager) -> NewWorkspaceDefaultSlot {
         let placement = windows.services.settings?.snapshot.newWorkspacePlacement ?? CmuxConfigSnapshot.newWorkspacePlacementDefault
         let window = windowID ?? windows.registry.value.mostRecentOpen()

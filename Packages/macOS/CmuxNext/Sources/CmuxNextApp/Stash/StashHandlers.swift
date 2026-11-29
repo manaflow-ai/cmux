@@ -24,7 +24,7 @@ import CmuxNextStash
 ///   A workspace's remote-terminal tabs let go of their surfaces here (`RemoteTerminalService.stashed`)
 ///   but, unlike a close (`WorkspaceClose.willClose`), keep their terminals kept on the other
 ///   machine: Restore reopens each tab on the same terminal from the stash's record. Deleting the
-///   stash does not release those terminals yet (#24192).
+///   stash does not release those terminals yet.
 @MainActor
 enum StashHandlers {
     /// The tabs a tab row's Save and Close takes, seen from its tab.

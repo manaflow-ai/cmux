@@ -126,7 +126,7 @@ extension DaemonService {
     }
 
     /// The page origins the daemon's loopback listener admits: every first-party page of the app
-    /// (`cmux-page://cmux.home-channels`, `cmux-page://cmux.history`, ...; cx-hnmbt.2, cx-hnmbt.10),
+    /// (`cmux-page://cmux.home-channels`, `cmux-page://cmux.history`, ...),
     /// so each can open its own daemon WebSocket and gets its page id from its Origin. No other
     /// origin.
     nonisolated static var pageOrigins: [String] { FirstPartyPages.origins }
@@ -159,7 +159,7 @@ extension DaemonService {
                                                            resolvesShellIntegration: resolvesShellIntegration, sessionEvents: true,
                                                            clientHello: ClientHelloIdentity(installKey: installKey))
         // A stopped or wedged owner keeps its socket open: only the heartbeat
-        // shows it not connected (cx-jniyz.4).
+        // shows it not connected.
         configuration.localHeartbeat = true
         // The reconnect starts the daemon itself (`server ensure`): it never waits for an event only, since a
         // start that failed for a full disk gets none when the space comes back (restore fuzz h2).

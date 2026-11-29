@@ -2,7 +2,7 @@
 /// `WindowManager.claims`): reconcile places each in its window (opening the
 /// window when it is not registered yet) and selects it there. A window with a
 /// claim waits for that workspace: a selection repair keeps the new or empty
-/// room it entered for it (#31502).
+/// room it entered for it.
 public struct WorkspaceClaims: Sendable {
     /// Workspace id -> the window that asked for it. A create claims at the
     /// press, before its window's create lane runs it.
@@ -10,7 +10,7 @@ public struct WorkspaceClaims: Sendable {
     /// Pending claims not to show on arrival.
     public var quiet: Set<String> = []
     /// Pending claims from runs without view-change permission (an agent's or the
-    /// CLI's create): they never open a Cloud machine nobody opened here (#28609);
+    /// CLI's create): they never open a Cloud machine nobody opened here;
     /// reconcile drops them for its workspaces.
     public var background: Set<String> = []
 

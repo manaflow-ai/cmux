@@ -13,7 +13,7 @@ public import Foundation
 /// `StreamLocalBindUnlink`/stale-socket races, no `AllowStreamLocalForwarding`
 /// requirement on the server, and the link resumes reliable sequence
 /// numbers across short drops instead of resetting every attachment.
-/// The link is the only layer that redials (cmuxterm-hq#7766): it stays up
+/// The link is the only layer that redials: it stays up
 /// under its own budget while the app holds it, so no attempt cap is passed.
 ///
 /// Every ssh gets ``enforcedOptions``: no prompts (the app has no TTY, so a

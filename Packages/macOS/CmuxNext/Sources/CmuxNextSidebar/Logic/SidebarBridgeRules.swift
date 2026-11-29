@@ -61,7 +61,7 @@ public nonisolated struct SidebarBridgeRules: Sendable {
         /// On the machine the intent named, the window's machine, or the app's default.
         case onMachine, onWindow, onDefault
         /// A Cloud machine's section (a double-click under a Cloud workspace's row, its header's "+"): a new workspace on
-        /// this Mac whose chat composer has Cloud picked, never a terminal workspace on that machine (cmux#46021). The
+        /// this Mac whose chat composer has Cloud picked, never a terminal workspace on that machine. The
         /// composer's first send starts the chat in Cloud, as New Cloud Chat does.
         case cloudChat
     }

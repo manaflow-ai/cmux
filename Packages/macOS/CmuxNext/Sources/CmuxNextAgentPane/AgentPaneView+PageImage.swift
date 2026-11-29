@@ -15,7 +15,7 @@ extension AgentPaneView {
                                          keepsClearAreas: snapshotKeepsClearAreas)
     }
 
-    /// A small picture of the page for a hover card (#51768), at most `maxPixelWidth` pixels wide: the page's
+    /// A small picture of the page for a hover card, at most `maxPixelWidth` pixels wide: the page's
     /// clear-area-keeping picture (``PageWebView/picture(maxPixelWidth:)``, a PNG in Chromium) laid over the chat's own
     /// ground, the color the pane shows under its page. ``pageImage()`` is a JPEG in Chromium: the chat page is clear
     /// over that ground, so its picture came out flat white (capture of 2026-11-23); nil when there is none.

@@ -36,13 +36,13 @@ public nonisolated enum HomeStrings {
     static var chiefMergeBlocked: String {
         String(localized: "home.chief.mergeBlocked", defaultValue: "Quit older cmux DEV builds to merge Chief history", table: "Home", bundle: .localizedModule)
     }
-    /// The Chief's notice while agents are off in this build session (cx-tgf4h).
+    /// The Chief's notice while agents are off in this build session.
     public static var chiefAgentsDisabled: String {
         String(localized: "home.chief.agentsDisabled",
                defaultValue: "Agents are disabled in this build session. The Chief does not answer.",
                table: "Home", bundle: .localizedModule)
     }
-    /// The Chief conversation's system notice while the compactor cannot build summaries (cx-oqnw3).
+    /// The Chief conversation's system notice while the compactor cannot build summaries.
     static var chiefMemoryPaused: String {
         String(localized: "home.chief.memoryPaused", defaultValue: "Chief memory summaries are paused. The Chief still answers.",
                table: "Home", bundle: .localizedModule)

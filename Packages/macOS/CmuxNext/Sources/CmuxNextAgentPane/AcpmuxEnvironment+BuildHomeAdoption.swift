@@ -3,7 +3,7 @@ import Foundation
 import os
 
 /// cmux NEXT's one-time adoption of the homes it used before per-build
-/// isolation (cx-is1kf.9): its old acpmux home `tags/cmux-next` and the
+/// isolation: its old acpmux home `tags/cmux-next` and the
 /// shared Chief home. The logic is the bundled CLI's
 /// (`cmux __adopt-build-homes`, cmux-tui `build_adopt.rs`), the same code
 /// `cmux acp` and `cmux chief` run, so the app and the CLI adopt alike.

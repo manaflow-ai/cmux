@@ -3,7 +3,7 @@ import CmuxNextDesign
 import CmuxNextIcons
 import os
 
-// The marks of the space switcher (cx-5k3r): each space's icon or emoji,
+// The marks of the space switcher: each space's icon or emoji,
 // colored dots, the compact dots, and the "+".
 extension ProfileBarView {
     /// The mark's opacity: the current space full, others clearly dimmer.

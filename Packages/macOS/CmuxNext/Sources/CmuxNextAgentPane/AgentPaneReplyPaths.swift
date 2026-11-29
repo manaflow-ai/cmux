@@ -106,7 +106,7 @@ nonisolated struct AgentPaneReplyPaths {
     /// ``base``, `file://` URLs decoded, `..` and `.` removed. Nil for text that is not a path.
     func expanded(_ text: String) -> String? { Self.expand(text, home: home, base: base, onThisMac: true) }
 
-    /// The absolute path a Cloud chat's reply names on its machine (cx-k21v): a relative path from
+    /// The absolute path a Cloud chat's reply names on its machine: a relative path from
     /// the chat's folder there (`cwd`), `file://` URLs decoded, `..` and `.` removed, by spelling
     /// alone. This Mac's disk is never asked, and `~/` (that machine's home is not known here) is
     /// not a path. Nil for text that is not one.

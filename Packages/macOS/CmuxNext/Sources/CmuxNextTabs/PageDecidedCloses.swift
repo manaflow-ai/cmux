@@ -74,7 +74,7 @@ public final class PageDecidedCloses<Pane: AnyObject, Prepared> {
         self.clock = clock
     }
 
-    // The isolated deinit of a generic main-actor class crashes the Release optimizer (#23050); the
+    // The isolated deinit of a generic main-actor class crashes the Release optimizer; the
     // gestures' timers cancel in their own deinit.
     nonisolated deinit {}
 

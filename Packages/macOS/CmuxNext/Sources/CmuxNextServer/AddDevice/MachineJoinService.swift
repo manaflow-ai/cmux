@@ -84,11 +84,11 @@ public nonisolated struct MachineJoinService: Sendable {
     }
 
     /// No checks: ``doctor``'s default, a named function rather than an async closure literal as a
-    /// default argument (crash ratchet, cx-bsue).
+    /// default argument (crash ratchet).
     @Sendable public static func noSteps(_ id: String) async -> [HostStepResult] { [] }
 
     /// Changes nothing: ``revoke``, ``rotate`` and ``remove``'s default (a named function, not an async closure
-    /// literal as a default argument; crash ratchet, cx-bsue).
+    /// literal as a default argument; crash ratchet).
     @Sendable public static func refuse(_ id: String) async -> Bool { false }
 
     /// The HostStep lines of a doctor run's stdout (the final `{"report":…}` line and anything else

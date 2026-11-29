@@ -173,7 +173,7 @@ public final class TabModel: Identifiable {
     /// The terminal a remote-terminal tab references (on another session).
     public internal(set) var remote: RemoteTerminalRef?
     /// What a `.conversation` tab shows (`TabSnapshot.conversation`). Stored and observed: a
-    /// chat picked in an open tab changes only this, and the control snapshot must hear it (cx-sy3w1).
+    /// chat picked in an open tab changes only this, and the control snapshot must hear it.
     public internal(set) var conversation: ConversationTabRef? { didSet { refreshUnread() } }
     /// The app an app tab shows (`TabSnapshot.app`), observed like ``conversation``.
     public internal(set) var app: AppTabRef?

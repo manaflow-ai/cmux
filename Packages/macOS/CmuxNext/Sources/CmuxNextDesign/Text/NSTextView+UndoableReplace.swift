@@ -5,7 +5,7 @@ public extension NSTextView {
     ///
     /// AppKit's `string` setter swaps the text without telling the undo manager, so a typing
     /// action recorded before it keeps a range into text that is gone, and the next Undo raises
-    /// `NSRangeException` in `-[NSTextStorage _undoRedoAttributedSubstringFromRange:]` (#24912).
+    /// `NSRangeException` in `-[NSTextStorage _undoRedoAttributedSubstringFromRange:]`.
     /// This goes through the text system instead (`shouldChangeText`, `replaceCharacters`,
     /// `didChangeText`), with typing coalescing broken on both sides, so the replacement is its
     /// own undo step and the typing before it still undoes. The delegate's `textDidChange(_:)`

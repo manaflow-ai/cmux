@@ -28,7 +28,7 @@ public struct AgentActivityRequests {
     /// - Returns: The reply object.
     public func reply(to method: String, params: [String: Any]) async -> [String: Any] {
         // One tuple return after the do/catch: Swift 6.3 and 6.4 at -O drop the first element of
-        // a tuple returned from both an awaiting `do` and its `catch` (swiftlang/swift#92698, cx-21wc5).
+        // a tuple returned from both an awaiting `do` and its `catch` (swiftlang/swift#92698).
         let body: [String: Any]
         do {
             let value: Any

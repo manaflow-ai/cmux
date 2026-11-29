@@ -32,7 +32,7 @@ public final class ThemeScope {
 
     /// Art is inherited independently of color themes, so every window
     /// follows the app's one selection even with room or terminal themes.
-    /// A room shows the background its shown workspace pinned (cx-t2x.5),
+    /// A room shows the background its shown workspace pinned,
     /// so a top page (`show(nil)`) is back on the app's.
     public var backdropSelection: BackdropSelection? {
         if hidesBackdrops { return nil }
@@ -103,7 +103,7 @@ public final class ThemeScope {
         }
     }
 
-    /// Gives this scope its own background over its ancestors' (a workspace's own pick, cx-t2x.5):
+    /// Gives this scope its own background over its ancestors' (a workspace's own pick):
     /// `.none` is plain glass even under art, `.inherit` follows the ancestors again.
     public func pinBackdrop(_ pin: BackdropPin) {
         ThemeRepaint.batch {
@@ -123,7 +123,7 @@ public final class ThemeScope {
         }
     }
 
-    /// Gives this scope its own glass tint over art (a workspace's Opacity, cx-t2x.5), 0...1; at
+    /// Gives this scope its own glass tint over art (a workspace's Opacity), 0...1; at
     /// 1 the window is opaque and hides the art. nil follows the work's own tint.
     public func pinBackdropTint(_ tint: Double?) {
         ThemeRepaint.batch {
@@ -240,7 +240,7 @@ public final class ThemeScope {
     private let responders = NSHashTable<AnyObject>.weakObjects()
 
     // cx-qxxu: released with its terminal, which Cmd-T's New Tab page can withdraw while its
-    // action runs; a main-actor deinit's hop traps there (cx-t7hu).
+    // action runs; a main-actor deinit's hop traps there.
     nonisolated deinit {}
 
     /// A root scope on `store` (``app`` for the app's store; tests root a tree on their own store).

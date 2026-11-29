@@ -4,7 +4,7 @@ import CmuxNextCompat
 public import CmuxNextSettings
 public import CmuxNextSidebar
 
-/// What the sidebar's Now Playing card (cx-ouoxo) shows and controls: the
+/// What the sidebar's Now Playing card shows and controls: the
 /// playing cmux browser tab today (`BrowserTabsNowPlaying`); system Now
 /// Playing would be another source. Reading `nowPlaying` while observing
 /// tracks it.

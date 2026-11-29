@@ -32,7 +32,7 @@ final class TerminalLinkWatch {
     private var stopped = false
 
     // cx-qxxu: released with its terminal, which Cmd-T's New Tab page can withdraw while its
-    // action runs; a main-actor deinit's hop traps there (cx-t7hu).
+    // action runs; a main-actor deinit's hop traps there.
     nonisolated deinit {}
 
     init(store: DaemonStore, surface: SurfaceID, io: DaemonTerminalIO, session: TerminalSession) {

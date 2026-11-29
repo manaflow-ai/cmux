@@ -12,10 +12,10 @@ enum SidebarNavigation {
     /// tile or top row when the top region shows it in `room` (the list then
     /// leaves its row out), else its row.
     /// `creationRow` is the row of the Cloud creation the window shows
-    /// (cx-lu8f): selected in place of the workspace under it. `home` is the
+    ///: selected in place of the workspace under it. `home` is the
     /// docked Home's workspace (`HomeService.dockedHomeID(in:)`, its own per window): the Home item
-    /// stands for it (cx-ebm.59.5), and the Channels entry while `channels`
-    /// (its dock shows Channels, cx-frn2y).
+    /// stands for it, and the Channels entry while `channels`
+    /// (its dock shows Channels).
     static func selectedItem(page: TopPageRoute?, workspace: String?, creationRow: String? = nil, layout: SidebarLayoutDocument,
                              room: String? = nil, refs: WorkspaceLayoutRefs? = nil, home: String? = nil, channels: Bool = false) -> SidebarItem? {
         let topItem = { (route: TopPageRoute) in
@@ -79,7 +79,7 @@ enum SidebarNavigation {
         }
     }
 
-    /// A Cloud creation's row (cx-lu8f) is no workspace: selecting it shows
+    /// A Cloud creation's row is no workspace: selecting it shows
     /// the creation's progress in the window. False for any other row.
     static func showCreation(row: String, in state: WindowState, _ services: AppServices) -> Bool {
         guard let creation = services.cloud.creations.creation(row: row) else { return false }

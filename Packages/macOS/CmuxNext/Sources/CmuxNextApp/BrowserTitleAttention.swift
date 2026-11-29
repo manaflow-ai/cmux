@@ -2,7 +2,7 @@ import CmuxNextDaemon
 import CmuxNextDesign
 
 /// The tab strip's attention dot for a background browser tab whose title
-/// changes (cx-d0d.57), as Firefox marks one: a page that shows news in its
+/// changes, as Firefox marks one: a page that shows news in its
 /// title ("(3) Inbox") gets the unread dot until the tab is viewed. Only a
 /// change from a title already shown at the same URL counts, so a page's
 /// first title (a tab opened in the background) marks nothing. Plain state,

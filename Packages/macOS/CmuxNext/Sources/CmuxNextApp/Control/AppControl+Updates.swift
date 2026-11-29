@@ -21,7 +21,7 @@ extension AppControl {
         service?.router.register([
             .mainActor("updates.status") { _ in .value(Self.json(updater.status, log: updater.log.recent)) },
             // `updates.highlights {last?}`: the staged update's top changes (the
-            // UpdateHighlights contract, cx-ncc.45.5), null while nothing is
+            // UpdateHighlights contract), null while nothing is
             // staged; `last: true` reads the update this launch completed.
             .mainActor("updates.highlights") { call in
                 let last = call.params["last"]?.boolValue == true
@@ -77,11 +77,11 @@ extension AppControl {
             // sidebar. "show-popover" (default) opens the staged-update highlights
             // popover (the React surface); "state" reads which update pages the
             // sidebar holds and the web views under it; "dismiss-updated" runs
-            // the Updated card's x (cx-asynu). "sidebar-width" {width} sets the
+            // the Updated card's x. "sidebar-width" {width} sets the
             // active window's sidebar width (narrow-sidebar shots; answers the
             // previous width, to restore it); "open-changes"
             // runs the staged card's "See all changes" (its intent) and
-            // "open-whats-new" the Updated card's "See What's New" (cx-7rone), "hover-updated" rests on it.
+            // "open-whats-new" the Updated card's "See What's New", "hover-updated" rests on it.
             .mainActor("debug.update_surfaces") { [weak services = appServices] call in
                 guard let services, let sidebar = services.windows.active?.sidebar.container.sidebarView else {
                     throw ControlError.invalidParams("debug.update_surfaces: no active window")

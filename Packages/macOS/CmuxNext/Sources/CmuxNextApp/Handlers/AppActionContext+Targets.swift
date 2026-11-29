@@ -176,7 +176,7 @@ extension AppActionContext {
         return actingTabs(invocation, pane, StripTabID(tab.id)).compactMap { pane.tab($0) }.filter { $0.id == tab.id || TabPromotion.refusal(tab: $0, services: services) == nil }
     }
 
-    /// The tab `id` names, on the invocation's machine when it names one (forks keep tab ids, cmuxterm-hq#5338); callers refuse.
+    /// The tab `id` names, on the invocation's machine when it names one (forks keep tab ids); callers refuse.
     func targetTab(_ id: String, _ invocation: ActionInvocation) -> (TabModel, PaneModel)? {
         if let machine = invocation.targetMachineID { return services.locateTab(id, onMachine: machine) }
         return services.locateTab(id)

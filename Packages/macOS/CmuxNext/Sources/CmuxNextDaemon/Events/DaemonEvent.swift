@@ -35,9 +35,9 @@ public enum DaemonEvent: Sendable, Hashable {
     /// the client transaction id of the command that caused it, when any.
     case treeChanged(transaction: ClientTransactionID?)
     /// One workspace's whole selection (`tree-selection-deltas-v1`): a selection change that rode with a
-    /// tree delta, applied without a snapshot (#32408).
+    /// tree delta, applied without a snapshot.
     case selectionChanged(SelectionDelta)
-    /// One workspace's entity after its title, color or icon changed (`tree-selection-deltas-v1`, #32408).
+    /// One workspace's entity after its title, color or icon changed (`tree-selection-deltas-v1`).
     case workspacePresentationChanged(WorkspacePresentationDelta)
     /// Personal state (`profiles-v1`) changed: the store refetches `list-personal` alone, never the
     /// tree (a sidebar group's fold writes `personal_groups`; plans/cmux-next/state-ownership-DESIGN.md).
@@ -121,14 +121,14 @@ extension DaemonEvent {
         // Agent state and presence are not in the tree snapshot (only `list-agents` at connect
         // and these events carry them). A blocked hook also posts a notification, whose tree
         // change resyncs; dropping its `agent-changed` behind that snapshot left the row on
-        // "working" (cx-ag5.6.8). Each event carries the whole state of one surface.
+        // "working". Each event carries the whole state of one surface.
         case .agentChanged, .agentPresenceChanged: true
         // A notification's text is in its event alone; the snapshot has only the tab's unread
         // marker. The daemon follows each notification with `tree-changed`, so a second one often
         // lands while that resync's snapshot is in flight, under its barrier.
         case .notification: true
         // The app supervisor's events (apps-v1): scene batches, changes and provider calls.
-        // And browser pairings (cx-hnmbt.2): a dropped request would never show its Approve dialog.
+        // And browser pairings: a dropped request would never show its Approve dialog.
         // Inventory leases have their own revision/lifecycle; a tree resync
         // cannot replace a targeted invalidation or acknowledge an ended lease.
         case .unknown(let name, _):

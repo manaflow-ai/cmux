@@ -1,6 +1,6 @@
 public import AppKit
 
-// The group editor's App side (cx-rcby): its action rows and what runs them.
+// The group editor's App side: its action rows and what runs them.
 extension SidebarContainerView {
     /// The group whose editor is open, if any.
     public var editingGroup: GroupID? { sidebarView.list.groupEditor.shownGroup }

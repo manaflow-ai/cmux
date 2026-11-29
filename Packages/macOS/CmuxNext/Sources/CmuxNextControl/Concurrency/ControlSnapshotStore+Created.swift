@@ -12,7 +12,7 @@ extension ControlSnapshotStore {
     /// (plans/cmux-next/cli.md Remaining 13). Bounded by ``createdLimit`` and
     /// by half of what is left before `replyBy`, the request's own deadline:
     /// the reply keeps the other half to go out on a loaded machine, where a
-    /// fixed margin was not enough (cx-6ynqg). An object that never shows is
+    /// fixed margin was not enough. An object that never shows is
     /// left out of `created` instead of turning `ran` into a timeout.
     func showing(_ created: [ControlCreatedObject], after settled: ControlSnapshot,
                  replyBy: ContinuousClock.Instant) async -> ControlSnapshot {

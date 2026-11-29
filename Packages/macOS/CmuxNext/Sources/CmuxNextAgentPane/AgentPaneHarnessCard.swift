@@ -1,6 +1,6 @@
 import Foundation
 
-/// The agent CLI card's requests (cx-1mbnu): `harness.update` runs the CLI's own update on this
+/// The agent CLI card's requests: `harness.update` runs the CLI's own update on this
 /// Mac's acpmux (`_acpmux/harness/update`) and waits for it; `harness.restart` restarts this
 /// chat's agent on the installed version (`_acpmux/sessions/restart_harness`, after its turn).
 /// The page names only a harness id; acpmux builds the command and refuses one needing sudo.

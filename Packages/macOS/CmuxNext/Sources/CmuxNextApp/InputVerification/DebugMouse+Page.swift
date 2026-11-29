@@ -11,7 +11,7 @@ extension DebugMouse {
     /// never key in a no-activate run, so AppKit would make it key and drop a posted click
     /// instead of passing it through; the press and release go to the view under the point, as
     /// AppKit hands them on when the window is key. Chromium's view forwards them to the renderer
-    /// and waits for its answer, so a hung page's hang timer starts (cx-d0d.36). `delivered`
+    /// and waits for its answer, so a hung page's hang timer starts. `delivered`
     /// counts the events a view got. No system event and no other app.
     static func clickPage(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
         let windowID = params["window"]?.stringValue

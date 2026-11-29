@@ -1,7 +1,7 @@
 public import Foundation
 import WebKit
 
-/// What an agent chat works on (#16620): its session's cwd and the URLs its
+/// What an agent chat works on: its session's cwd and the URLs its
 /// transcript mentions, dev servers first, then pull requests, newest first.
 /// A terminal or browser tab opened from the chat starts from it.
 public nonisolated struct AgentPaneContext: Sendable, Equatable {

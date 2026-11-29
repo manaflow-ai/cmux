@@ -102,7 +102,7 @@ extension CEFTab {
                 machine.apply(.urlChanged(failing))
                 committedURL = failing
                 // Chromium's interstitial commits with no OnLoadStart: it ends
-                // the New Tab page's hole, as a committed page does (cx-2nfi).
+                // the New Tab page's hole, as a committed page does.
                 // The interstitial has not committed yet, so the page area
                 // keeps the theme base until `.loadingState` ends the load:
                 // handing it back here would show white until the error page
@@ -185,7 +185,7 @@ extension CEFTab {
         return ChromiumNetError(code: code, text: text).loadError(failingURL: URL(string: url), engineShowsPage: chromiumPage)
     }
 
-    /// Net errors whose Chromium error page is empty (seen live, cx-zjcq):
+    /// Net errors whose Chromium error page is empty (seen live):
     /// cmux's error page shows for them, not a blank tab.
     static let chromiumDrawsEmptyPage: Set<Int> = [
         -338, // ERR_INVALID_AUTH_CREDENTIALS
@@ -206,7 +206,7 @@ extension CEFTab {
     }
 
     /// Through this tab's own request context first (its cookies and profile, Chromium's
-    /// cache; cx-d0d.8), kept in the shared loader's cache, else the app's cookieless fetch.
+    /// cache), kept in the shared loader's cache, else the app's cookieless fetch.
     public func fetchFavicon(_ url: URL) async -> NSImage? {
         let loader = BrowserFaviconLoader.shared
         if let cached = loader.cachedFavicon(at: url, profile: profileID) { return cached }

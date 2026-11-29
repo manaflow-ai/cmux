@@ -1,7 +1,7 @@
 public import Foundation
 
 extension CEFEngine {
-    /// Clear Browsing Data (cx-d0d.23) in `profile`'s Chromium store:
+    /// Clear Browsing Data in `profile`'s Chromium store:
     /// cookies created since `since` (nil: all time) and the HTTP cache,
     /// which Chromium clears whole for any range. One of `liveTabs` (the
     /// profile's open tabs) clears the HTTP cache of a profile in use; a

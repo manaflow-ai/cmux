@@ -1,7 +1,7 @@
 public import AppKit
 
 /// The chrome label: static text whose color blends on a theme change (I5, cx-8w027.3,
-/// cx-8w027.12, cx-8w027.26).
+/// cx-8w027.12).
 ///
 /// It is its own view, not an `NSTextField`, so it depends on no AppKit internals. It has the
 /// label API of an `NSTextField` (text, font, color, alignment, line break, line count,

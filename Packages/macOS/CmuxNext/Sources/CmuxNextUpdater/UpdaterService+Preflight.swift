@@ -2,7 +2,7 @@ import CmuxUpdater
 import Foundation
 
 /// The checks before the install click hands the app to Sparkle's installer
-/// (cx-ncc.45.7): a failure stays in this app as the update error with
+///: a failure stays in this app as the update error with
 /// Download Manually, instead of a quit that never comes back.
 extension UpdaterService {
     /// The first failed check for the staged update, or nil.

@@ -115,7 +115,7 @@ public protocol SidebarRowGlyphPlayer: AnyObject {
 
 
 /// What the built-in hover card shows, handed to the user's card as `ctx.card` so it can reorder,
-/// hide or restyle the same fields without fetching anything (cx-swovq.1).
+/// hide or restyle the same fields without fetching anything.
 public nonisolated struct SidebarCardFacts: Hashable, Sendable {
     public struct Fact: Hashable, Sendable {
         /// `needsInput`, `notification`, `unread`, `agent`, `task`, `lastReply`, `presence`, `command`, `folder`, `branch`,

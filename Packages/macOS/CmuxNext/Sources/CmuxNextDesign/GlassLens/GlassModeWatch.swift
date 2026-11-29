@@ -24,7 +24,7 @@ public final class GlassModeWatch {
         }
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // The settings task is Sendable and cancels from any thread: a release off main cleans up too.
     // `lowPower` and `display` stop themselves when released with this watch.
     nonisolated deinit {

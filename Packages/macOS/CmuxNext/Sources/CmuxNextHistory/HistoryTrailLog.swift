@@ -1,7 +1,7 @@
 public import Foundation
 import os
 
-/// The failure log of the location trail (cx-hnmbt.14): one line per settled focus the trail
+/// The failure log of the location trail: one line per settled focus the trail
 /// skips or records, per step the app reports to the daemon (`history.trail.record`), and per
 /// daemon reply or refusal. Subsystem `com.cmuxterm.app.next`, category `trail`; read it with
 /// `log stream --level debug --predicate 'category == "trail"'`. Titles and paths stay private.

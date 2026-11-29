@@ -23,7 +23,7 @@ extension WindowRootView {
     }
 
     /// How much of the toolbar band shows: the sidebar's on-screen share of
-    /// its width (cx-uxdr), or the corner hover's open share over a hidden
+    /// its width, or the corner hover's open share over a hidden
     /// sidebar, whichever is larger. Both are animated widths: each frame
     /// lays this view out, so the band and the strip after it move in step,
     /// a change mid-animation retargets from what is on screen, and Reduce

@@ -6,11 +6,11 @@ import CmuxNextIcons
 import CmuxNextPages
 
 extension InternalPageID {
-    /// The Files tree beside a chat (cx-p4rt).
+    /// The Files tree beside a chat.
     nonisolated static let files = InternalPageID(rawValue: "files")
 }
 
-/// Owns the Files tabs (cx-p4rt): `cmux-page://cmux.files/` pages, one per tab, each showing one
+/// Owns the Files tabs: `cmux-page://cmux.files/` pages, one per tab, each showing one
 /// folder as a tree (``FileTreePageProvider``). The chat header's Files quick action opens one beside
 /// the chat on the chat's folder (``openBeside(folder:chat:target:link:)``, AgentChatSplitToggles); it
 /// is off by default until the page is styled, so a person adds it from the header's right-click menu.

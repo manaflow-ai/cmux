@@ -2,7 +2,7 @@ public import CmuxNextDesign
 public import CmuxNextSettings
 import Foundation
 
-/// The picker of Move Sessions from Another cmux Build… (cx-yxmkh) as data:
+/// The picker of Move Sessions from Another cmux Build… as data:
 /// each build's name, then one check box per session, and the sessions each
 /// build's checked boxes name. Moving a terminal opens a new shell here and
 /// ends the terminal in its build (its program and scrollback), so a terminal

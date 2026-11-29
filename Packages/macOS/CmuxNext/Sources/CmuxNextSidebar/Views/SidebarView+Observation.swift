@@ -88,7 +88,7 @@ extension SidebarViewComponents {
         /// state has them, and the switcher no longer follows every layout, so a change marks the bands (`bandsDirty`).
         var switcherTokens: [CGFloat]
         /// What places the window top's line with no view moving or resizing: its variant (Debug Settings
-        /// `chrome.topRowLine`), the titlebar style, the tab bars' edge and what the card's reach reads (#38054). Every window has a sidebar, so it lays
+        /// `chrome.topRowLine`), the titlebar style, the tab bars' edge and what the card's reach reads. Every window has a sidebar, so it lays
         /// its window out again on a change, with or without a top-row tab strip; moves reach the strips through
         /// `TabStripView.updateWindowControlsAvoidance`.
         var topRow: [String]
@@ -141,7 +141,7 @@ extension SidebarViewComponents {
                            Metrics.trafficLightInset, Metrics.space1, Metrics.space2, Metrics.space3]
             switcherTokens = [Metrics.roomDotSlot, Metrics.roomDotDiameter, Metrics.smallIconSize,
                               DesignSettings.shared.overrides[.spaceButtonSpacing] ?? 0]
-            // The line also follows the card's reach (#38054): the gutter, the pane padding, floating panes and the strip's tokens.
+            // The line also follows the card's reach: the gutter, the pane padding, floating panes and the strip's tokens.
             topRow = [TopRowLineLook.tunable.value.rawValue, "\(DesignSettings.shared.titlebar)", "\(DesignSettings.shared.tabBarPosition)",
                       "\(Metrics.mainPaneGutter)", "\(Metrics.panePadding)", "\(Metrics.floatingPanes)", "\(Metrics.tabStripHeight)",
                       "\(Metrics.tabHeight)"]

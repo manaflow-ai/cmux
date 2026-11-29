@@ -1,7 +1,7 @@
 import CmuxNextBrowser
 import Observation
 
-/// Every browser tab's media, for the toolbar's media hub (cx-6qwm.2):
+/// Every browser tab's media, for the toolbar's media hub:
 /// the tabs whose page script reports media (`BrowserTabState.media`) with
 /// an element to control (not `isSoundOnly`), playing first. Reading `sessions` while observing tracks those tabs'
 /// states and, through `tabsVersion`, tabs created or closed later.

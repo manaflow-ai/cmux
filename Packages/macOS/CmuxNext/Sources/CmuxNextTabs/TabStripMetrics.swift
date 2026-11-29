@@ -213,7 +213,7 @@ public struct TabStripMetrics: Equatable, Sendable {
         switch overflow {
         case .shrink:
             // Unset, the inactive minimum is `crowdedMinimumWidth` at this density's parts, not the tunable's
-            // compact/comfortable pair: Default (level 0.5, #37274) draws Comfortable's 16 pt favicon, where the
+            // compact/comfortable pair: Default (level 0.5) draws Comfortable's 16 pt favicon, where the
             // pair's 73 left 23 of `crowdedTitleRoom`'s 24. A larger inactive minimum (a user's) raises the active
             // one, never the other way round.
             let inactiveMinimum = MetricTunables.tabMinInactiveWidth.explicitValue ?? activeFloor + Self.crowdedTitleRoom

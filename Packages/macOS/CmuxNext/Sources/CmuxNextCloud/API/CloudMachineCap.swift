@@ -46,7 +46,7 @@ public nonisolated struct CloudMachineCap: Equatable, Sendable {
     public static let runHereCode = "run_on_this_mac"
 
     /// The team holds as many machines as it may keep, paused ones included (`cloud.quota.vm_limit`): pausing frees
-    /// nothing, so the card offers Upgrade and Run on This Mac, never Pause (cmux#56154).
+    /// nothing, so the card offers Upgrade and Run on This Mac, never Pause.
     public struct MachineLimit: Equatable, Sendable, Codable {
         /// The team's limit, when the refusal names it.
         public var limit: Int?
@@ -60,7 +60,7 @@ public nonisolated struct CloudMachineCap: Equatable, Sendable {
     }
 
     /// The team made as many machines as it may in an hour (`cloud.rate_limited` with `window_ms`): the card says when
-    /// the next create fits and offers Run on This Mac; neither Pause nor Upgrade frees it (cmux#56154).
+    /// the next create fits and offers Run on This Mac; neither Pause nor Upgrade frees it.
     public struct CreateRate: Equatable, Sendable, Codable {
         /// The creates an hour the team may make, when the refusal names it.
         public var limit: Int?
@@ -110,7 +110,7 @@ public nonisolated struct CloudMachineCap: Equatable, Sendable {
     /// The card for a refusal the app read itself (its plan gate, the classic link's 402): `user`'s own live machines,
     /// newest activity first, only when pausing one frees what refused the create (`pauseFrees`), else no pause.
     /// The classic link's machine allowance counts paused machines too, so there only its vCPU and memory pool refusal,
-    /// which counts running machines alone, offers Pause (cmux#32710). Never a teammate's machine.
+    /// which counts running machines alone, offers Pause. Never a teammate's machine.
     public static func plan(freePlan: Bool, pauseFrees: Bool, machines: [CloudMachine], user: String?) -> CloudMachineCap {
         struct Request: Encodable { var freePlan: Bool, pauseFrees: Bool, machines: [CloudMachine], user: String? }
         let request = Request(freePlan: freePlan, pauseFrees: pauseFrees, machines: machines, user: user)

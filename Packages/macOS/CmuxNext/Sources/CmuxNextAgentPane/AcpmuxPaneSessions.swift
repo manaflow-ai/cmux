@@ -60,7 +60,7 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
     public func folder(of session: String) -> String? { state.withLock { $0.folders[session] } }
 
     /// The agent acpmux reports `session` runs (its summary's `harness`, else its `family`), from
-    /// ``observeFolder(_:replyTo:)``: what the tab records so its brand mark shows (cx-w4bbw).
+    /// ``observeFolder(_:replyTo:)``: what the tab records so its brand mark shows.
     public func harness(of session: String) -> String? { state.withLock { $0.harnesses[session] } }
 
     /// Calls `observer` (off the main thread) with each session and harness a daemon reply names.

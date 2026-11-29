@@ -72,7 +72,7 @@ final class TopHomePageView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Not an isolated deinit: its hop traps when released inside a task-local scope.
     // Each handle here is Sendable and stops from any thread: a release off main cleans up too.
     nonisolated deinit {
         let observations = [rowsObservation, selectionObservation, chiefObservation, accountObservation, requestsObservation]
@@ -200,7 +200,7 @@ final class TopHomePageView: NSView {
                     // The page opened it, not the person, so a Chief that arrives later replaces it.
                     followedChief = first.rawValue
                 }
-                // The cache's conversation of a Chief home made again (cx-ebm.55).
+                // The cache's conversation of a Chief home made again.
                 if shownIsGone(store), let chief = Self.chief(home) { replaceGone(with: ConversationID(chief), store: store) }
             }
         }
@@ -321,7 +321,7 @@ final class TopHomePageView: NSView {
 
     /// The shown conversation is one the owner's own inbox does not have:
     /// the cache's conversation of a Chief home made again at the same path
-    /// (cx-ebm.55). Decided only on the owner's inbox, never the cache's copy.
+    ///. Decided only on the owner's inbox, never the cache's copy.
     private func shownIsGone(_ store: HomeStore) -> Bool {
         guard let shown else { return false }
         return store.isInboxCurrent && store.isCacheOnly(shown)
@@ -512,7 +512,7 @@ final class TopHomePageView: NSView {
         requests.refresh()
     }
 
-    /// The New Chief button, as classic cmux's Chief list (ChiefHomeView.newConversation, #21063): another Chief
+    /// The New Chief button, as classic cmux's Chief list (ChiefHomeView.newConversation): another Chief
     /// at once, under the next free name ("Chief 2"), its conversation shown with the message box
     /// focused so the person can ask it something; a refusal says why. New Chief… (the sheet) names
     /// one first.

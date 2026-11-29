@@ -158,9 +158,9 @@ final class HomeService {
     var cloudChiefsRead = false
     @ObservationIgnored var homeListPrimed = false
     @ObservationIgnored var launchListObservation: Task<Void, Never>?
-    /// This Mac's old Messages-list pins, moved into those owners once (cx-frn2y).
+    /// This Mac's old Messages-list pins, moved into those owners once.
     @ObservationIgnored private(set) lazy var pinMigration = HomePinMigration(account: { [weak self] in self?.pinAccount ?? "local" })
-    /// The docked Home's shown view: the sidebar marks its Home or Channels entry by it (cx-frn2y).
+    /// The docked Home's shown view: the sidebar marks its Home or Channels entry by it.
     var dockMode: HomeDockMode = .messages
     var dockShowsChannels: Bool { dockMode == .channels }
     /// The shared Home core over the local owner (home-mac.md): the native transcript of every conversation tab

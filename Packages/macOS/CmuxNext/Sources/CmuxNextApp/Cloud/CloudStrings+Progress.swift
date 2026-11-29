@@ -1,7 +1,7 @@
 import CmuxNextCloud
 import Foundation
 
-/// The New Cloud Workspace progress text (cx-lu8f). Keys live in
+/// The New Cloud Workspace progress text. Keys live in
 /// Resources/Cloud.xcstrings with every app locale.
 extension CloudStrings {
     nonisolated private static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {

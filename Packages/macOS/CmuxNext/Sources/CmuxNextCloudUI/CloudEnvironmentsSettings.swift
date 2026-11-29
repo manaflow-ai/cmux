@@ -7,7 +7,7 @@ public import Observation
 /// Cloud path only. Save is a plain mutation; Build and Delete are money and destructive ops, so the
 /// person confirms natively first. The list is read on open and on Refresh; nothing polls.
 ///
-/// Settings > Cloud > Default Image (`cloud.defaultImage`, cmux#51731) rebuilds by itself: the image's
+/// Settings > Cloud > Default Image (`cloud.defaultImage`) rebuilds by itself: the image's
 /// snapshot goes stale when the base image it was built on is rebaked (its build digest, the design's
 /// section 3), as it is when the agents a Cloud machine carries change. A read that finds the Default
 /// Image stale builds it again with no confirmation (picking it as the Default Image is the person's

@@ -196,7 +196,7 @@ extension ScreenContentView {
         let laysOutNow = window != nil && bounds.width >= 1 && bounds.height >= 1
         // A person's live resize of the window: a pane out of this screen's viewport (a column scrolled past its edge)
         // keeps its size and only moves, out of sight, and lays out once at the resize's end (`windowLiveResizeEnded`) or
-        // in the first presentation that brings any of it into view. Only the visible panes lay out in each tick (#50672).
+        // in the first presentation that brings any of it into view. Only the visible panes lay out in each tick.
         let defersOffscreen = laysOutNow && windowResizeListeners != nil
         let viewport = bounds
         if zoomDim.motion.acts { MotionTrace.begin("layout.place") } // a probe's time of this loop, in the pass that shows an act

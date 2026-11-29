@@ -118,7 +118,7 @@ final class HistoryService {
 
     /// A daemon closed item's title and detail line. A page tab (a diff,
     /// Settings) is named by its page and has no address to show: its
-    /// `url` is the `about:blank` placeholder (cx-h7y9).
+    /// `url` is the `about:blank` placeholder.
     static func daemonClosedText(_ item: CmuxNextDaemon.ClosedItem, pages: InternalPageTabStore) -> (title: String, detail: String?) {
         let tab = DaemonClosedItem.shownTab(item)
         let page = tab?.page.map { pages.provider(InternalPageID(rawValue: $0))?.title ?? $0 }

@@ -54,7 +54,7 @@ extension SidebarBridge {
     /// the move): personal order in the home session when it serves
     /// personal state, else reorder commands to the owning daemon. The rows
     /// show there at once, as after a drag, until the store holds the move:
-    /// a new workspace is never drawn at its daemon slot first (cx-f6i7).
+    /// a new workspace is never drawn at its daemon slot first.
     // perf-hot: 1-row-map workspace-placement (one new workspace at its slot: its own row is mapped, never every row)
     func place(_ ids: [SidebarWorkspaceID], at position: DropPosition, in sections: [SidebarRowSection]) {
         // On the sidebar document a group is its item (`itm_g_<id>`): the document takes the move, as it takes a
