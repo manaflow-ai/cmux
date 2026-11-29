@@ -459,7 +459,7 @@ jobs:
             base="$(git rev-parse HEAD^1)"
           elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [[ ! "$BEFORE" =~ ^0+$ ]]; then
             if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=1 origin "$BEFORE" >/dev/null 2>&1 || true
+              git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE" >/dev/null 2>&1 || true
             fi
             if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
               base="$BEFORE"
@@ -650,7 +650,7 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base="$(git rev-parse HEAD^1)"
           elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] \
-            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            && git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE"; then
             base="$BEFORE"
             # The checkout holds HEAD and its parent only, so a push of more than one commit leaves
             # the previous tip in a separate shallow history and `git merge-base` (the SwiftPM
@@ -659,7 +659,7 @@ jobs:
             # whose tip is not reached within 400 commits keeps no base, as an unreadable tip does.
             for _ in 1 2 3 4 5 6 7 8; do
               git merge-base "$BEFORE" HEAD >/dev/null 2>&1 && break
-              git fetch --no-tags --filter=blob:none --deepen=50 origin "$GITHUB_SHA" || break
+              git fetch --no-recurse-submodules --no-tags --filter=blob:none --deepen=50 origin "$GITHUB_SHA" || break
             done
             if ! git merge-base "$BEFORE" HEAD >/dev/null 2>&1; then
               echo "::warning::the previous tip $BEFORE shares no history with HEAD within reach"
@@ -1105,18 +1105,18 @@ jobs:
         timeout-minutes: 1
         run: python3 scripts/cmux-next/check-home-rules-ops.py --self-test && python3 scripts/cmux-next/check-home-rules-ops.py
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
         if: ${{ !cancelled() }}
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
 
       - name: Setup Node
         if: ${{ !cancelled() }}
         timeout-minutes: 2
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
 
       # No install: the generator reads only the catalogs and the settings schema.
       - name: Every page's strings generate with no missing translation
@@ -1212,7 +1212,7 @@ jobs:
         timeout-minutes: 2
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
 
       - name: strace
         timeout-minutes: 3
@@ -1306,7 +1306,7 @@ jobs:
           if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
           changed="$(git diff --name-only "$BASE_SHA" HEAD)"
           pattern='(^|/)Cargo\.(toml|lock)$|^scripts/cmux-next/remote-browser-host\.pin\.json$|^cmux-tui/build-support/notices/|^scripts/cmux-next/generate-third-party-notices\.sh$|^scripts/cmux-next/notices/|^Packages/macOS/CmuxNext/Package\.resolved$'
           if grep -qE "$pattern" <<<"$changed"; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
@@ -1747,6 +1747,9 @@ jobs:
             /scripts/cmux-next/notices/vt-link-graph.json
             /cmux-tui/build-support/notices/ghostty/ghostty_vendored.py
             /cmux-tui/crates/ghostty-vt-sys/build.rs
+            /scripts/ci/cargo_lock_members.py
+            Cargo.toml
+            Cargo.lock
 
       - name: Does this change touch a workflow or the lint
         id: touched
@@ -1808,6 +1811,20 @@ jobs:
           else
             echo "vt_link_graph=false" >> "$GITHUB_OUTPUT"
           fi
+          # Cargo.lock against its workspace crates' versions, on a pull request whose diff touches a Cargo.toml, a
+          # Cargo.lock or the check. Every cargo --locked job over cmux-tui is skipped on a pull request into
+          # feat-cmux-next (scripts/ci/affected-jobs.json pull_request_skip), so #67155 bumped cmux-rd-host to 0.2.11
+          # with cmux-tui/Cargo.lock still at 0.2.10 and every cmux-tui tree build after it failed --locked (run
+          # 46266411209, 2026-11-29). A push skips it here: its own cargo --locked builds judge it.
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            echo "cargo_lock=false" >> "$GITHUB_OUTPUT"
+          elif ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD); then
+            echo "cargo_lock=all" >> "$GITHUB_OUTPUT"
+          elif grep -qE '(^|/)Cargo\.(toml|lock)$|^scripts/ci/cargo_lock_members\.py$' <<<"$changed"; then
+            echo "cargo_lock=changed" >> "$GITHUB_OUTPUT"
+          else
+            echo "cargo_lock=false" >> "$GITHUB_OUTPUT"
+          fi
           if git diff --name-only HEAD^1 HEAD | grep -E '^(\.github/|scripts/ci/install-actionlint\.sh$|scripts/ci/workflow_start_lint\.py$)' >/dev/null; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
@@ -1819,6 +1836,20 @@ jobs:
         if: steps.touched.outputs.vt_link_graph == 'true'
         timeout-minutes: 2
         run: python3 -I scripts/cmux-next/notices/check_ghostty_vt_notices.py --check-link-graph scripts/cmux-next/notices/vt-link-graph.json
+
+      - name: Each Cargo.lock names its workspace crates at their Cargo.toml versions (a change to a manifest or lock)
+        if: steps.touched.outputs.cargo_lock == 'changed' || steps.touched.outputs.cargo_lock == 'all'
+        timeout-minutes: 2
+        env:
+          SCOPE: ${{ steps.touched.outputs.cargo_lock }}
+        run: |
+          # The whole repository when the diff cannot be read or changes the check; else the locks over the diff.
+          if [[ "$SCOPE" == all ]] || ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD) \
+              || grep -qx 'scripts/ci/cargo_lock_members.py' <<<"$changed"; then
+            python3 -I scripts/ci/cargo_lock_members.py
+          else
+            python3 -I scripts/ci/cargo_lock_members.py - <<<"$changed"
+          fi
 
       - name: Install actionlint
         if: steps.touched.outputs.run == 'true'
@@ -1896,7 +1927,7 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base=(--base HEAD^1)
           elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] \
-            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            && git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE"; then
             base=(--base "$BEFORE")
           else
             # No previous tip to compare with: the plain cap check.
@@ -1957,7 +1988,7 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base_ref=HEAD^1
           elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] \
-            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            && git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE"; then
             base_ref="$BEFORE"
           fi
           args=()
@@ -2001,7 +2032,7 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base_ref="$(git rev-parse HEAD^1)"
           elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] \
-            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            && git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE"; then
             base_ref="$BEFORE"
           fi
           if [[ -z "$base_ref" ]]; then
