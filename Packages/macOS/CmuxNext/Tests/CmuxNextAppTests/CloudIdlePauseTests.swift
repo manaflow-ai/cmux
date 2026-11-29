@@ -25,7 +25,7 @@ struct CloudIdlePauseTests {
         session.machine.status = .paused
         session.machine.pauseReason = reason
         // A list omission removes a machine only once its own record says it is gone (not_found).
-        services.cloud.recordReader = { _ in throw CloudAppOpFailure(code: "cmux.cloud.not_found", message: "no such machine in this team") }
+        services.cloud.confirm.recordReader = { _ in throw CloudAppOpFailure(code: "cmux.cloud.not_found", message: "no such machine in this team") }
         return (services, AppActionContext(services: services), session)
     }
 

@@ -25,7 +25,7 @@ extension CloudHandlers {
                 show(try await firstWorkspace(on: session, context), context)
             }
         }
-        bindConfirmingEffect("cloudOpenDesktop", registry, context, reason: reason) { invocation, session in
+        CloudMachineConfirm.bindEffect("cloudOpenDesktop", registry, context, reason: reason) { invocation, session in
             registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
                 runTracked("open Cloud desktop", context) {
                     // A paused machine resumes through the same user-owned attach
@@ -38,7 +38,7 @@ extension CloudHandlers {
                 return nil
             }
         }
-        bindConfirmingEffect("cloudSetupDesktop", registry, context, reason: reason) { invocation, session in
+        CloudMachineConfirm.bindEffect("cloudSetupDesktop", registry, context, reason: reason) { invocation, session in
             registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
                 runTracked("set up Cloud desktop", context) {
                     try await attached(session, invocation, waitsForLink: true)
@@ -455,9 +455,8 @@ extension CloudHandlers {
             }
             // No names and no SSH machine by that id is a Cloud machine's call (an own machine needs names) that
             // the app does not hold yet: the bind confirms it by its own record and runs again
-            // (``confirmingRun``), never the own-machine route's "unknown machine" for a running machine.
-            context.services.cloud.machineMiss = target.id
-            throw ActionFailure.notFound(CloudStrings.unknownMachine(target.id))
+            // (``CloudMachineConfirm/run(_:_:_:gone:body:_:)``), never the own-machine route's "unknown machine" for a running machine.
+            throw context.services.cloud.confirm.missed(target.id, .notFound(CloudStrings.unknownMachine(target.id)))
         }
         // A Cloud machine's names are the ones its machine config declares.
         guard names == nil else { throw ActionFailure(message: CloudStrings.secretNamesOnCloudMachine) }
