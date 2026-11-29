@@ -165,6 +165,17 @@ class RustWorkspacesTests(unittest.TestCase):
         result = self.script("check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_a_workspace_listed_as_run_and_skip_fails_the_check(self) -> None:
+        path = ".github/rust-workspaces.toml"
+        original = (self.repo / path).read_text()
+        self.write(path, original + '\n[[workspace]]\nroot = "solo"\nskip = "separate benchmark gate"\n')
+        result = self.script("check")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("solo is listed more than once", result.stdout)
+        self.write(path, original)
+        result = self.script("check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_a_new_workspace_without_an_entry_fails_the_check(self) -> None:
         self.change("tools/new/Cargo.toml", '[package]\nname = "new"\n')
         result = self.script("check")
@@ -190,6 +201,19 @@ class RustWorkspacesTests(unittest.TestCase):
         result = self.script("check")
         self.assertEqual(result.returncode, 1)
         self.assertIn("solo needs exactly one of", result.stdout)
+
+    def test_a_key_a_merge_left_twice_fails_check_and_plan_naming_file_and_line(self) -> None:
+        # cmux#58656: a merge left `url.workspace = true` twice in one Cargo.toml; cargo said
+        # "duplicate key" and these steps died in a traceback. Every bad manifest gets one line.
+        self.write("ws/crates/a/Cargo.toml", '[package]\nname = "a"\n\n[dependencies]\nurl.workspace = true\n'
+                   'serde.workspace = true\nurl.workspace = true\n')
+        self.change("ws/crates/c/Cargo.toml", '[package]\nname = "c"\nname = "c"\n')
+        for args in (("check",), ("plan", "--base", self.base)):
+            result = self.script(*args)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn("::error file=ws/crates/a/Cargo.toml,line=7,title=Cargo.toml does not parse::", result.stdout)
+            self.assertIn("::error file=ws/crates/c/Cargo.toml,line=3,", result.stdout)
 
     # plan
 
@@ -477,6 +501,35 @@ class RustWorkspacesTests(unittest.TestCase):
         result = self.script("run", "ws")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.calls(), [])
+
+
+class ShortTmpdirTests(unittest.TestCase):
+    """/tmp on a shared pool VM vanished for a moment under a neighbour's cleanup: mkdtemp raised
+    FileNotFoundError and the run crashed with a Traceback (the 11-26/27 false reds)."""
+
+    def load(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("rust_workspaces_under_test", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_a_scratch_directory_that_cannot_be_made_at_first_is_retried(self) -> None:
+        from unittest import mock
+        module = self.load()
+        real, calls = tempfile.mkdtemp, []
+
+        def flaky(*args, **kwargs):
+            calls.append(kwargs.get("dir"))
+            if len(calls) <= 2:
+                raise FileNotFoundError(2, "No such file or directory", "/tmp/rw.x")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(module.tempfile, "mkdtemp", flaky), mock.patch.object(module.time, "sleep"):
+            with module.short_tmpdir() as path:
+                self.assertTrue(Path(path).is_dir())
+                self.assertEqual(calls[:2], ["/tmp", "/dev/shm"])
+        self.assertFalse(Path(path).exists())
 
 
 if __name__ == "__main__":

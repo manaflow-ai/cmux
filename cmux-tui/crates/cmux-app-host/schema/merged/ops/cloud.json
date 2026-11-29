@@ -1,6 +1,25 @@
 {
   "family": "cloud",
   "ops": {
+    "cloud.allotment.get": {
+      "source": "cloud",
+      "owner": "cloud:CloudDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "fd6ef0a7e2628c8e"
+    },
+    "cloud.allotment.set": {
+      "source": "cloud",
+      "owner": "cloud:CloudDO",
+      "class": "mutation",
+      "risk": "money",
+      "digest": "4f036d40b60b6a45"
+    },
+    "cloud.artifacts.read": {
+      "source": "local",
+      "class": "read",
+      "digest": "b9af125af6a2590d"
+    },
     "cloud.auth.status": {
       "source": "app",
       "owner": "app:cmux/cloud",
@@ -27,7 +46,7 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "edab1ff0270d3657"
+      "digest": "21a5669f216913d0"
     },
     "cloud.environment.build": {
       "source": "cloud",
@@ -132,7 +151,7 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "destructive",
-      "digest": "b2916cf80742a092"
+      "digest": "3ec0448d0094afd7"
     },
     "cloud.machine.chat_access": {
       "source": "local",
@@ -168,7 +187,7 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "0e5c01ef5e37ba4e"
+      "digest": "289e43f6beabd8bb"
     },
     "cloud.machine.delete": {
       "source": "cloud",
@@ -194,14 +213,14 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "a19a5ae152ae04a8"
+      "digest": "165b5fc0f7bc5def"
     },
     "cloud.machine.idle_policy.set": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "a5933f0275dd5518"
+      "digest": "d41671bd832b1a59"
     },
     "cloud.machine.io": {
       "source": "local",
@@ -213,7 +232,7 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "01883795c2a2e822"
+      "digest": "4cb782b073e05b7f"
     },
     "cloud.machine.link_token": {
       "source": "cloud",
@@ -227,14 +246,14 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "f7590ffcbcfa78ae"
+      "digest": "36f42721e1686db9"
     },
     "cloud.machine.pause": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "66d0f11463009d18"
+      "digest": "37f26a84fb8700a3"
     },
     "cloud.machine.pause_all": {
       "source": "app",
@@ -248,14 +267,19 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "01ded3e3dd22e5bc"
+      "digest": "41932dd6b1544209"
     },
     "cloud.machine.resize": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "ede6fe44ffcb2a4a"
+      "digest": "04f2ce85d635a072"
+    },
+    "cloud.machine.setup_desktop": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "e8130d729b74d5ac"
     },
     "cloud.machine.share_chat": {
       "source": "local",
@@ -267,14 +291,14 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "47ae1376e33493cc"
+      "digest": "0dddbd39c67fc971"
     },
     "cloud.machine.upgrade": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "execute",
-      "digest": "476a6f7bda285f57"
+      "digest": "24660e8141a7d45a"
     },
     "cloud.machine.watch": {
       "source": "app",
@@ -317,10 +341,25 @@
       "class": "read",
       "digest": "3d8680b859d23639"
     },
+    "cloud.owner.github_clone_token": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "48c3cf7f287ca4e2"
+    },
+    "cloud.owner.github_complete": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "48c3cf7f287ca4e2"
+    },
     "cloud.owner.github_connect": {
       "source": "local",
       "class": "mutation",
       "digest": "48c3cf7f287ca4e2"
+    },
+    "cloud.owner.github_list": {
+      "source": "local",
+      "class": "read",
+      "digest": "3d8680b859d23639"
     },
     "cloud.owner.github_repos": {
       "source": "local",
@@ -352,6 +391,21 @@
       "class": "read",
       "digest": "3d8680b859d23639"
     },
+    "cloud.owner.op": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "873bd350087e96c1"
+    },
+    "cloud.owner.slack": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "48c3cf7f287ca4e2"
+    },
+    "cloud.owner.slack_awake": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "48c3cf7f287ca4e2"
+    },
     "cloud.owner.turn_checkpoint": {
       "source": "local",
       "class": "mutation",
@@ -372,7 +426,7 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "803c028818fee28d"
+      "digest": "288c304741b24f78"
     },
     "cloud.port.close": {
       "source": "app",
@@ -386,7 +440,7 @@
       "owner": "app:cmux/cloud",
       "class": "mutation",
       "risk": "mutate-own",
-      "digest": "5c87af31e3f9543f"
+      "digest": "68cbc6bebc57a65f"
     },
     "cloud.port.list": {
       "source": "app",
@@ -482,7 +536,7 @@
       "owner": "cloud:CloudDO",
       "class": "mutation",
       "risk": "money",
-      "digest": "1c035496909af896"
+      "digest": "c496dde32540e8d7"
     },
     "cloud.surge.create": {
       "source": "cloud",
@@ -503,7 +557,12 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "34636fdecb9b6e88"
+      "digest": "06cef7c508952184"
+    },
+    "cloud.vm.agent_key_create": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "2e5265af3111daba"
     },
     "cloud.vm.attention.emit": {
       "source": "cloud",
@@ -600,7 +659,7 @@
       "owner": "cloud:CloudDO",
       "class": "read",
       "risk": "read",
-      "digest": "77d0b1bee6b66976"
+      "digest": "def6a116a16a607b"
     },
     "cloud.vm.status.report": {
       "source": "cloud",

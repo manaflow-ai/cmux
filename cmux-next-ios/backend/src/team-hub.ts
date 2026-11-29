@@ -5,6 +5,7 @@ import type { Env } from "./env.ts"
 import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_HOLD_BYTES, MAILBOX_HOLD_LIMIT, MAILBOX_PAGE } from "./push.ts";
 import { userTeams } from "./stack.ts"
 import { locationHintOf, relayPlacement, relayRoomName } from "./placement.ts"
+import { RegionLearner } from "./region-pick.ts"
 import { FIRST_GRANT, MIB, MibBucket, newTicket, RELAY_CLOSE, ticketsMatch, userMibPerMinute, type BudgetAnswer, type MibBucketState } from "./relay-access.ts"
 
 /** Per-socket identity, set by the Worker after auth and device checks (never by the client). */
@@ -14,6 +15,7 @@ export interface Attachment {
   projectId: string
   deviceId: string
   kind: "mac" | "phone"
+  modelKind?: string | null
   name: string
   /**
    * The team (or personal space) the socket was opened for: the team its device is registered in. It picks
@@ -36,6 +38,8 @@ export interface Ingress {
   /** Cloudflare's geolocation of the client, rounded to 0.1 degree (about 11 km); relay placement only. */
   lat?: number | null
   lon?: number | null
+  /** The client's network's AS number (`req.cf.asn`): with `colo`, the hub's central region pick keys on it (region-pick.ts). */
+  asn?: number | null
   /** The client's own netcheck, round-trip ms per Durable Object region (`placement.ts` parseNetcheck). */
   rtt?: Partial<Record<string, number>>
 }
@@ -45,7 +49,7 @@ export const MAX_LINK_STAT_FRAME = 2048
 /** A socket's stats closer together than this are dropped silently (the phone sends one a minute). */
 export const LINK_STAT_MIN_GAP_MS = 5000
 const LINK_STAT_TRANSPORTS = new Set(["wireguard", "webrtc"])
-const LINK_STAT_PATHS = new Set(["direct", "turn", "turn-tls", "https-relay", "none"])
+const LINK_STAT_PATHS = new Set(["direct", "turn", "turn-tls", "hop", "https-relay", "none"])
 const LINK_STAT_REASONS = new Set(["first", "periodic", "path", "end"])
 const LINK_STAT_ENDS = new Set(["app", "keepalive", "transport", "other"])
 const LINK_STAT_NETS = new Set(["cellular", "other"])
@@ -70,6 +74,8 @@ const LINK_STAT_MARKS = new Set([
   "first_pong"
 ])
 const LINK_STAT_MAX_MS = 600_000
+/** `outboxUs` is in µs: the same 600 s (`cmux-mobile-link` `outbox_wait::MAX_US`). */
+const LINK_STAT_MAX_US = 600_000_000
 /** The most slow keys a `link_stat` carries (`cmux-mobile-link` `key_echo::MAX_SPIKES`). */
 const LINK_STAT_MAX_SPIKES = 6
 const LIB_VERSION = /^[0-9A-Za-z.+-]{1,32}$/
@@ -108,6 +114,16 @@ export function linkStatLine(f: Record<string, unknown>, kind: Attachment["kind"
     const max = num(r.max, LINK_STAT_MAX_MS)
     if (n && p50 !== undefined && p95 !== undefined && max !== undefined) Object.assign(line, { rttN: n, rttP50: p50, rttP95: p95, rttMax: max })
   }
+  if (typeof f.hop === "object" && f.hop !== null && !Array.isArray(f.hop)) {
+    const h = f.hop as Record<string, unknown>
+    const srttMs = num(h.srttMs, LINK_STAT_MAX_MS)
+    const lossPermille = num(h.lossPermille, 1_000)
+    const resent = num(h.resent, 100_000)
+    const repaired = num(h.repaired, 100_000)
+    if (srttMs !== undefined && lossPermille !== undefined && resent !== undefined && repaired !== undefined) {
+      Object.assign(line, { hopSrttMs: srttMs, hopLossPermille: lossPermille, hopResent: resent, hopRepaired: repaired })
+    }
+  }
   const switches = num(f.switches, 10_000)
   if (switches !== undefined) line.switches = switches
   const net = word(f.net, LINK_STAT_NETS)
@@ -124,16 +140,21 @@ export function linkStatLine(f: Record<string, unknown>, kind: Attachment["kind"
     const by = word(p.by, LINK_STAT_PORTMAP)
     if (by && typeof p.used === "boolean") Object.assign(line, { portmapBy: by, portmapUsed: p.used })
   }
-  // Keystroke round trips (PROTOCOL.md "Link stats", `echo`, `ack`, `spikes`): flattened as `rtt` is.
-  for (const [field, prefix] of [["echo", "echo"], ["ack", "ack"]] as const) {
+  // Keystroke round trips (PROTOCOL.md "Link stats", `echo`, `ack`, `spikes`) and the phone's outbox wait
+  // (`outboxUs`, µs): flattened as `rtt` is.
+  for (const [field, prefix, maxN, cap] of [
+    ["echo", "echo", 100_000, LINK_STAT_MAX_MS],
+    ["ack", "ack", 100_000, LINK_STAT_MAX_MS],
+    ["outboxUs", "outboxUs", 100_000_000, LINK_STAT_MAX_US]
+  ] as const) {
     const k = f[field]
     if (typeof k !== "object" || k === null || Array.isArray(k)) continue
     const r = k as Record<string, unknown>
-    const n = num(r.n, 100_000)
-    const p50 = num(r.p50, LINK_STAT_MAX_MS)
-    const p95 = num(r.p95, LINK_STAT_MAX_MS)
-    const p99 = num(r.p99, LINK_STAT_MAX_MS)
-    const max = num(r.max, LINK_STAT_MAX_MS)
+    const n = num(r.n, maxN)
+    const p50 = num(r.p50, cap)
+    const p95 = num(r.p95, cap)
+    const p99 = num(r.p99, cap)
+    const max = num(r.max, cap)
     if (n && p50 !== undefined && p95 !== undefined && p99 !== undefined && max !== undefined) {
       Object.assign(line, { [`${prefix}N`]: n, [`${prefix}P50`]: p50, [`${prefix}P95`]: p95, [`${prefix}P99`]: p99, [`${prefix}Max`]: max })
     }
@@ -218,6 +239,8 @@ export interface MacPresence {
    * Mac that slept keeps its socket half open, so it stays `online` while this grows.
    */
   quietMs?: number
+  /** The model kind from the device registration, for per-device glyphs. */
+  kind?: string | null
 }
 
 /**
@@ -244,6 +267,7 @@ export interface HubDevice {
   /** The build space of the registration ("" for stable): must be this hub's space. */
   space?: string
   kind: "mac" | "phone"
+  modelKind?: string | null
   name: string
   teamId: string
   userId: string
@@ -261,6 +285,7 @@ export interface SeedMac {
   teamId: string
   lastSeenAt: string | null
   machineId?: string | null
+  modelKind?: string | null
 }
 
 // `wg-relay` (0.17.0): a side joined the session's WebSocket relay and asks its peer to join too (PROTOCOL.md
@@ -359,6 +384,8 @@ export class TeamHub extends DurableObject<Env> {
   /** Sessions whose relay this instance prewarmed (`prewarmRelay`), in memory only. */
   private readonly prewarmed = new Set<string>()
   private ownerKey: string | null | undefined
+  /** The central relay region pick's learner (RFD 0142 O2); its tables are made on first use, only with `LINK_RELAY_CENTRAL_PICK=on`. */
+  private regionLearner: RegionLearner | undefined
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -382,6 +409,8 @@ export class TeamHub extends DurableObject<Env> {
     addColumn("macs", "team_id")
     addColumn("devices", "team_id")
     addColumn("macs", "machine_id")
+    addColumn("macs", "model_kind")
+    addColumn("devices", "model_kind")
     // The last application ping of a Mac's closed or replaced socket (connectivity alerts, `macLiveness`).
     addColumn("macs", "last_ping_at")
     // The Mac's last signaling connects, JSON ms (connectivity alerts: a host that restarted).
@@ -511,13 +540,14 @@ export class TeamHub extends DurableObject<Env> {
     const prevMac = this.macRow(d.deviceId)
     const oldTeam = prevTeam ?? prevMac?.team_id ?? null
     this.sql.exec(
-      `INSERT INTO devices (device_id, owner_key, kind, name, team_id) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(device_id) DO UPDATE SET owner_key = excluded.owner_key, kind = excluded.kind, name = excluded.name, team_id = excluded.team_id`,
+      `INSERT INTO devices (device_id, owner_key, kind, name, team_id, model_kind) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(device_id) DO UPDATE SET owner_key = excluded.owner_key, kind = excluded.kind, name = excluded.name, team_id = excluded.team_id, model_kind = COALESCE(excluded.model_kind, devices.model_kind)`,
       d.deviceId,
       d.ownerKey,
       d.kind,
       d.name,
-      d.teamId
+      d.teamId,
+      d.modelKind ?? null
     )
     const moved = oldTeam !== null && oldTeam !== d.teamId
     if (moved && d.kind === "mac") {
@@ -537,16 +567,17 @@ export class TeamHub extends DurableObject<Env> {
     }
     const machineId = d.machineId ?? null
     this.sql.exec(
-      `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id) VALUES (?, ?, ?, ?, ?, NULL, ?)
-       ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, owner_user_id = excluded.owner_user_id, owner_project_id = excluded.owner_project_id, team_id = excluded.team_id, machine_id = excluded.machine_id`,
+      `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id, model_kind) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+       ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, owner_user_id = excluded.owner_user_id, owner_project_id = excluded.owner_project_id, team_id = excluded.team_id, machine_id = excluded.machine_id, model_kind = COALESCE(excluded.model_kind, macs.model_kind)`,
       d.deviceId,
       d.name,
       d.userId,
       d.projectId,
       d.teamId,
-      machineId
+      machineId,
+      d.modelKind ?? null
     )
-    if (!prevMac || prevMac.name !== d.name || moved || prevMac.team_id !== d.teamId || (prevMac.machine_id ?? null) !== machineId)
+    if (!prevMac || prevMac.name !== d.name || moved || prevMac.team_id !== d.teamId || (prevMac.machine_id ?? null) !== machineId || (d.modelKind != null && prevMac.model_kind !== d.modelKind))
       this.broadcast(d.teamId, JSON.stringify({ type: "presence", mac: this.presenceOf(d.deviceId) }))
     // Older builds on the same Mac now listed as that computer's: their sockets' phones hear it.
     for (const id of d.claimed ?? []) {
@@ -568,8 +599,8 @@ export class TeamHub extends DurableObject<Env> {
     if (this.seeded()) return
     for (const m of macs)
       this.sql.exec(
-        `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id)
-         SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM forgotten WHERE device_id = ?) ON CONFLICT(device_id) DO NOTHING`,
+        `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id, model_kind)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM forgotten WHERE device_id = ?) ON CONFLICT(device_id) DO NOTHING`,
         m.deviceId,
         m.name,
         owner.userId,
@@ -577,6 +608,7 @@ export class TeamHub extends DurableObject<Env> {
         m.teamId,
         m.lastSeenAt ? Date.parse(m.lastSeenAt) : null,
         m.machineId ?? null,
+        m.modelKind ?? null,
         m.deviceId
       )
     this.sql.exec(`INSERT INTO meta (key, value) VALUES ('seeded', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
@@ -672,6 +704,7 @@ export class TeamHub extends DurableObject<Env> {
     this.sessions.clear()
     this.ownerKey = undefined
     await this.ctx.storage.deleteAll()
+    this.regionLearner?.reset()
     this.schema()
     this.sql.exec(`INSERT INTO meta (key, value) VALUES ('retired', '1')`)
     return { closed }
@@ -769,7 +802,19 @@ export class TeamHub extends DurableObject<Env> {
     const line = linkStatLine(f, att.kind, att.ingress, await this.hubColo())
     if (!line) return
     this.linkStats.set(ws, now)
+    const learner = this.centralPick()
+    if (learner && line.path === "https-relay" && typeof line.rttN === "number" && typeof line.rttP50 === "number") {
+      const region = learner.credit(att.deviceId, line.rttP50, line.rttN, now)
+      if (region) line.relayRegion = region
+    }
     console.log(JSON.stringify(line))
+  }
+
+  /** The central pick's learner when `LINK_RELAY_CENTRAL_PICK` is `on`, else undefined (off: nothing is stored). */
+  private centralPick(): RegionLearner | undefined {
+    if (this.env.LINK_RELAY_CENTRAL_PICK !== "on") return undefined
+    this.regionLearner ??= new RegionLearner(this.sql)
+    return this.regionLearner
   }
 
   /** The owner's Macs with presence; only one team's when `teamId` is given. */
@@ -914,28 +959,48 @@ export class TeamHub extends DurableObject<Env> {
 
   /**
    * Sends the Mac's next page of queued, unexpired items on `ws` (after `hello`, a post, and each `mailbox_ack`):
-   * ordered by phone, then `seq`, each once per socket, at most MAILBOX_PAGE waiting for their ack on it at a time.
+   * ordered by phone, then `seq`, each once per socket, at most MAILBOX_PAGE per frame and MAILBOX_PAGE per phone
+   * waiting for their ack on it at a time.
    * Answers the ids it sent.
    */
   private deliverMailbox(ws: WebSocket, mac: string): string[] {
+    // Frames of at most MAILBOX_PAGE (an older Mac's cap) until nothing more fits: a second phone's items go in
+    // the next frame instead of waiting for the next ack. Each pass sends at least one item or stops.
+    const sent: string[] = []
+    for (;;) {
+      const page = this.deliverMailboxPage(ws, mac)
+      if (!page.length) return sent
+      sent.push(...page)
+    }
+  }
+
+  private deliverMailboxPage(ws: WebSocket, mac: string): string[] {
     const now = Date.now()
     this.mailboxSweep(now)
     const conn = this.attach(ws).connectedAt ?? 0
-    const outstanding = this.sql
-      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM mailbox WHERE mac = ? AND state = 'queued' AND expires_at > ? AND sent_conn = ?`, mac, now, conn)
-      .toArray()[0]?.n ?? 0
-    const room = MAILBOX_PAGE - outstanding
-    if (room <= 0) return []
-    const items = this.sql
-      .exec<{ id: string; from_device: string; sealed: string; at: number; seq: number | null }>(
-        `SELECT id, from_device, sealed, at, seq FROM mailbox WHERE mac = ? AND state = 'queued' AND expires_at > ? AND (sent_conn IS NULL OR sent_conn != ?)
-         ORDER BY from_device, COALESCE(seq, 0), at LIMIT ?`,
-        mac,
-        now,
-        conn,
-        room
-      )
-      .toArray()
+    // Counted per phone: one phone's items held on the Mac (unacked) never take another phone's room.
+    const outstanding = new Map<string, number>()
+    for (const r of this.sql.exec<{ from_device: string; n: number }>(
+      `SELECT from_device, COUNT(*) AS n FROM mailbox WHERE mac = ? AND state = 'queued' AND expires_at > ? AND sent_conn = ? GROUP BY from_device`,
+      mac,
+      now,
+      conn
+    ))
+      outstanding.set(r.from_device, r.n)
+    const items: Array<{ id: string; from_device: string; sealed: string; at: number; seq: number | null }> = []
+    for (const r of this.sql.exec<{ id: string; from_device: string; sealed: string; at: number; seq: number | null }>(
+      `SELECT id, from_device, sealed, at, seq FROM mailbox WHERE mac = ? AND state = 'queued' AND expires_at > ? AND (sent_conn IS NULL OR sent_conn != ?)
+       ORDER BY from_device, COALESCE(seq, 0), at`,
+      mac,
+      now,
+      conn
+    )) {
+      const sent = outstanding.get(r.from_device) ?? 0
+      if (sent >= MAILBOX_PAGE) continue
+      outstanding.set(r.from_device, sent + 1)
+      items.push(r)
+      if (items.length >= MAILBOX_PAGE) break
+    }
     if (!items.length) return []
     try {
       ws.send(JSON.stringify({ type: "mailbox", items: items.map((r) => ({ id: r.id, from: r.from_device, sealed: r.sealed, at: r.at, ...(r.seq ? { seq: r.seq } : {}) })) }))
@@ -990,13 +1055,13 @@ export class TeamHub extends DurableObject<Env> {
       // Not seeded yet: let the Worker's slow path seed the owner's Macs from the database first.
       if (!this.seeded()) return new Response("not seeded", { status: 409 })
       const row = this.sql
-        .exec<{ owner_key: string; kind: string; name: string; team_id: string | null }>(`SELECT owner_key, kind, name, team_id FROM devices WHERE device_id = ?`, claim.deviceId)
+        .exec<{ owner_key: string; kind: string; name: string; team_id: string | null; model_kind: string | null }>(`SELECT owner_key, kind, name, team_id, model_kind FROM devices WHERE device_id = ?`, claim.deviceId)
         .toArray()[0]
       if (!row) return new Response("unknown device", { status: 409 })
       if (row.owner_key !== claim.ownerKey) return new Response("not owner", { status: 403 })
       // Registered in another team as far as this hub knows: the database decides (wrong_team or a newer row).
       if (row.team_id !== claim.teamId) return new Response("other team", { status: 409 })
-      att = { userId: claim.userId, projectId: claim.projectId, deviceId: claim.deviceId, kind: row.kind === "mac" ? "mac" : "phone", name: row.name, teamId: claim.teamId }
+      att = { userId: claim.userId, projectId: claim.projectId, deviceId: claim.deviceId, kind: row.kind === "mac" ? "mac" : "phone", modelKind: row.model_kind, name: row.name, teamId: claim.teamId }
     }
     if (!att) return new Response("missing identity", { status: 400 })
     const ingress = JSON.parse(req.headers.get("x-cmux-mobile-ingress") ?? "null") as Ingress | null
@@ -1004,13 +1069,14 @@ export class TeamHub extends DurableObject<Env> {
     if (!claim) {
       // The slow path checked the database: remember the device for next time.
       this.sql.exec(
-        `INSERT INTO devices (device_id, owner_key, kind, name, team_id) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(device_id) DO UPDATE SET owner_key = excluded.owner_key, kind = excluded.kind, name = excluded.name, team_id = excluded.team_id`,
+        `INSERT INTO devices (device_id, owner_key, kind, name, team_id, model_kind) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET owner_key = excluded.owner_key, kind = excluded.kind, name = excluded.name, team_id = excluded.team_id, model_kind = COALESCE(excluded.model_kind, devices.model_kind)`,
         att.deviceId,
         ownerKey,
         att.kind,
         att.name,
-        att.teamId
+        att.teamId,
+        att.modelKind ?? null
       )
     }
     // One live socket per device: a reconnect replaces the old socket without an offline blip.
@@ -1029,14 +1095,15 @@ export class TeamHub extends DurableObject<Env> {
     if (att.kind === "mac") await this.armReap(Date.now() + GONE_MS)
     if (att.kind === "mac") {
       this.sql.exec(
-        `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, owner_user_id = excluded.owner_user_id, owner_project_id = excluded.owner_project_id, team_id = excluded.team_id, last_seen_at = excluded.last_seen_at`,
+        `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, model_kind) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, owner_user_id = excluded.owner_user_id, owner_project_id = excluded.owner_project_id, team_id = excluded.team_id, last_seen_at = excluded.last_seen_at, model_kind = COALESCE(excluded.model_kind, macs.model_kind)`,
         att.deviceId,
         att.name,
         att.userId,
         att.projectId,
         att.teamId,
-        Date.now()
+        Date.now(),
+        att.modelKind ?? null
       )
       const connects = [...this.connectsOf(att.deviceId), Date.now()].slice(-8)
       this.sql.exec(`UPDATE macs SET connects = ? WHERE device_id = ?`, JSON.stringify(connects), att.deviceId)
@@ -1247,8 +1314,21 @@ export class TeamHub extends DurableObject<Env> {
     if (!owner) return
     if (this.prewarmed.size >= PREWARMED_MAX) this.prewarmed.clear()
     this.prewarmed.add(id)
-    const placed = relayPlacement(from.ingress, this.attach(target)?.ingress, locationHintOf(from.ingress))
-    const room = this.env.LINK_RELAY.get(this.env.LINK_RELAY.idFromName(relayRoomName(owner, this.boundSpace(), id)), placed.hint ? { locationHint: placed.hint } : undefined)
+    const to = this.attach(target)
+    const placed = relayPlacement(from.ingress, to?.ingress, locationHintOf(from.ingress))
+    let hint = placed.hint
+    // RFD 0142 O2: with the switch on, the user's own measured relay round trips for this network pair move the
+    // relay off the estimate when another region ran clearly faster (region-pick.ts; nothing learned: unchanged).
+    const learner = this.centralPick()
+    const phone = from.kind === "phone" ? from : to?.kind === "phone" ? to : undefined
+    const mac = from.kind === "mac" ? from : to?.kind === "mac" ? to : undefined
+    if (learner && phone && mac) {
+      const picked = learner.place(phone.deviceId, phone.ingress, mac.ingress, from.ingress, to?.ingress, placed.hint)
+      if (picked.region !== placed.hint)
+        console.log(JSON.stringify({ event: "relay_central_pick", by: picked.by, region: picked.region ?? null, estimate: placed.hint ?? null, ms: picked.ms ?? null }))
+      hint = picked.region
+    }
+    const room = this.env.LINK_RELAY.get(this.env.LINK_RELAY.idFromName(relayRoomName(owner, this.boundSpace(), id)), hint ? { locationHint: hint } : undefined)
     this.ctx.waitUntil(
       room.fetch("https://link-relay/prewarm", { method: "POST" }).then(
         (r) => r.body?.cancel(),
@@ -1337,8 +1417,8 @@ export class TeamHub extends DurableObject<Env> {
 
   private macRow(deviceId: string) {
     return this.sql
-      .exec<{ name: string; owner_user_id: string; owner_project_id: string | null; team_id: string | null; last_seen_at: number | null; machine_id: string | null }>(
-        `SELECT name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id FROM macs WHERE device_id = ?`,
+      .exec<{ name: string; owner_user_id: string; owner_project_id: string | null; team_id: string | null; last_seen_at: number | null; machine_id: string | null; model_kind: string | null }>(
+        `SELECT name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id, model_kind FROM macs WHERE device_id = ?`,
         deviceId
       )
       .toArray()[0]
@@ -1364,6 +1444,7 @@ export class TeamHub extends DurableObject<Env> {
       lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
       ownerUserId: r.owner_user_id,
       machineId: r.machine_id ?? null,
+      kind: r.model_kind ?? null,
       ...(quietMs !== undefined ? { quietMs } : {})
     }
   }
@@ -1378,7 +1459,7 @@ export class TeamHub extends DurableObject<Env> {
     return heard > 0 ? Math.max(0, now - heard) : undefined
   }
 
-  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, quietMs}`. */
+  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs}`. */
   private presenceOf(deviceId: string) {
     const p = this.presence(deviceId)!
     return {
@@ -1387,6 +1468,7 @@ export class TeamHub extends DurableObject<Env> {
       online: p.online,
       lastSeenAt: p.lastSeenAt,
       ...(p.machineId ? { machineId: p.machineId } : {}),
+      ...(p.kind ? { kind: p.kind } : {}),
       ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {})
     }
   }

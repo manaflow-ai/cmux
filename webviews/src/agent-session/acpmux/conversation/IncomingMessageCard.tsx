@@ -30,7 +30,8 @@
 // commit SHA reads as quiet monospace, and a message from another machine names that machine's
 // files, which draw with its name and a lock (chips/messageScope.ts).
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useT, type StringKey } from "../i18n";
+import { usePaneLanguage, useT, type StringKey } from "../i18n";
+import { intl } from "../../../ui/intl";
 import type { PromptImage } from "../model";
 import { messagePreview, unsigned, type IncomingMessage, type IncomingRelation } from "./incomingMessage";
 import { dedupeReferences } from "./messageRefs";
@@ -223,6 +224,7 @@ export function SenderChip({
   withMark?: boolean;
 }) {
   const t = useT();
+  const language = usePaneLanguage();
   // A Chief's message names the Chief and draws its avatar (chiefFace.ts); its turn session is no
   // chat of the list, so no listed chat with its name stands in for it, and it is no chat to open.
   // A program acpmux saw send it (incomingMessage.ts `senderProgram`) is no chat either: a fleet
@@ -245,7 +247,9 @@ export function SenderChip({
   const notice = laneNotice(message);
   const inboxNames =
     notice?.kind === "inbox"
-      ? [...new Set((notice.threads ?? []).map(({ sender }) => sender).filter(Boolean))].join(", ")
+      ? intl
+          .ListFormat(language, { type: "conjunction" })
+          .format([...new Set((notice.threads ?? []).map(({ sender }) => sender).filter(Boolean))])
       : "";
   // A sender the page's list cannot name (a lane on a machine this pane does not list, a name two
   // chats share) is asked of acpmux, as a `HOST/NAME` in a reply is (sessionRefs.ts): its chip is
@@ -342,7 +346,7 @@ export function SenderChip({
       {/* A sender acpmux could not verify (Leo, 2026-11-05: "why is it sending it as if it were
           me?"): the one subtle marker, never words in or beside its name. The message row draws
           its own (AgentMessageRow.tsx `unverified`). */}
-      {withMark && message.unverified && <UnverifiedMark program={message.program} claimed={message.name} />}
+      {withMark && message.unverified && <UnverifiedMark program={message.program} />}
       {/* The other machine the sender's chat runs on, on the line itself, not only in the name's
           tooltip (Leo, 2026-10-27, on a lane's message: "Is this, like, from another machine? But
           even if they're from another machine, what's going on here?"). This Mac's chats name none. */}
@@ -421,7 +425,11 @@ export function IncomingMessageLine({
   onReply,
   actions,
   githubRepository,
+  provenance,
 }: {
+  /// Where the message was sent from (SentFromLine.tsx), first under the opened message: the line
+  /// stays one row of the shared row metric (rowMetric.ts) while it is shut.
+  provenance?: ReactNode;
   /// The row's id, which keeps the line open across remounts.
   id: string;
   message: IncomingMessage;
@@ -623,6 +631,7 @@ export function IncomingMessageLine({
   // Under the words: the prompt as the agent got it, behind Details, and the reply.
   const below = (
     <>
+      {provenance}
       {raw !== undefined && (
         <div className="cv-received__details">
           <button
@@ -718,7 +727,6 @@ export function IncomingMessageLine({
         nameSlot={<SenderChip message={message} onOpen={onOpen} />}
         unverified={message.unverified === true}
         program={message.program}
-        claimed={message.name}
         preview={preview || t("message.noText")}
         label={t("message.collapsedLabel", { from, preview: preview || t("message.noText") })}
         open={open}
