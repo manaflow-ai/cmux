@@ -235,7 +235,8 @@ class GeneratedFoldTest(unittest.TestCase):
         own = {"generated-files-base-red", "generated-files-linux"}
         shared = [job for job in self.generated["needs"] if job not in own]
         self.assertEqual(self.daemon["needs"], shared)
-        self.assertEqual(self.swift["needs"], shared)
+        # swift-test also waits on its fleet step's waiter (2026-11-29-swift-test-fleet.md), which skips it on a verdict.
+        self.assertEqual([job for job in self.swift["needs"] if job != "swift-test-fleet"], shared)
 
     def test_every_routed_run_builds_once_for_its_generated_files(self):
         """Evaluates path_route's generated_host and the four jobs' conditions over events, routes,
