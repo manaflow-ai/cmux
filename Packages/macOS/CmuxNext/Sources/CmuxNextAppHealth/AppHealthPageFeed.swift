@@ -184,20 +184,13 @@ final class AppHealthPageFeed: PageHealthFeed {
     }
 
     /// App health's `probePage`, its first step for a visible page that reads silent or ignoring input: the
-    /// page is asked to answer (``PageWebView/probe(within:)``). An answer proves its thread runs, so it
-    /// counts as the beat that came late (a page Chromium throttled, its frames a second apart), and
-    /// nothing is reloaded; only a page that does not answer reaches `reloadPage`. Leo, 2026-11-29: "every
-    /// now and then the entire chat re-renders ... we can't be having these weird intermittent refreshes".
+    /// page is asked to answer (``PageWebView/probe(within:)``) and this reports whether it did. The Rust
+    /// model decides: an answer is the beat that came late (a page Chromium throttled) and nothing
+    /// reloads; only a page that does not answer reaches `reloadPage`. Leo, 2026-11-29: "every now and
+    /// then the entire chat re-renders ... we can't be having these weird intermittent refreshes".
     private func probe(_ action: AppHealth.Action) async -> Bool {
         guard let page = Self.page(forPart: action.id) else { return false }
-        let answered = await page.probe()
-        Self.logger.notice("health: probePage \(action.id, privacy: .public) answered=\(answered, privacy: .public)")
-        let key = ObjectIdentifier(page)
-        guard answered, shown[key] != nil else { return false }
-        let handled = lastHandled[key] ?? 0
-        health.beat(action.id, rest: false)
-        if inputSinceBeat.remove(key) != nil { health.input(action.id, sent: handled, handled: handled) }
-        return true
+        return await page.probe()
     }
 
     static func inject(_ id: String, fault: String) async -> Bool {

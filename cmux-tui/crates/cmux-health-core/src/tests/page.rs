@@ -355,9 +355,8 @@ fn a_throttled_page_that_answers_its_probe_is_not_reloaded() {
     assert!(asking.detail.ends_with("Checking whether it still answers."), "{}", asking.detail);
     assert_eq!(h.next_tick_ms(), Some(11_000 + crate::policy::PAGE_PROBE_MS));
 
-    // The host's answer (AppHealthPageFeed.probe): the page's beat, and the input it handled.
-    h.beat(ID, 11_800);
-    h.input(ID, 1, 1, 11_800);
+    // The host only reports that the page answered; the model counts it as the page's beat and
+    // its input as handled.
     h.repair_result(ID, RepairAction::ProbePage, Some(probe[0].token), true, 11_800);
     assert_eq!(part(&h, ID), None, "healthy: nothing to show");
     let mut later = Vec::new();

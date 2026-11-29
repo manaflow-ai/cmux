@@ -665,15 +665,24 @@ impl Health {
         let Some(part) = self.part(slot) else { return };
         let stale = token.is_some_and(|token| token != part.repair.sent);
         if action == RepairAction::ProbePage {
-            // An answered probe already beat (the host reports the answer as the page's beat). An
-            // unanswered one makes the ladder's first step due now.
+            // An answered probe is the page's beat, and the input it was sent is handled: the page
+            // is not stuck, so nothing reloads. An unanswered one makes the ladder's first step due
+            // now. A probe is a question, not a repair: no receipt either way.
             let r = &mut part.repair;
             let waiting = r.probe_until.is_some_and(|until| until > now);
-            if stale || ok || r.attempt != 0 || r.action != action || !waiting {
+            if stale || r.attempt != 0 || r.action != action || !waiting {
                 return;
             }
-            // A probe is a question, not a repair: no receipt either way.
-            r.probe_until = Some(now);
+            if ok {
+                r.probe_until = None;
+                let s = &mut part.signals;
+                s.last_beat = Some(now);
+                (s.resting, s.crashed, s.disconnected) = (false, false, false);
+                s.handled = s.handled.max(s.sent);
+                s.input_since = None;
+            } else {
+                r.probe_until = Some(now);
+            }
             self.refresh(slot, now, None);
             return;
         }
