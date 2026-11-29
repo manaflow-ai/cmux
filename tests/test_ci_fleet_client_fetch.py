@@ -114,5 +114,22 @@ class NoCopies(unittest.TestCase):
         self.assertEqual(bad, [], "fetch the fleet client with scripts/ci/fleet_client_fetch.py, not curl or a copy")
 
 
+class SparseCheckoutsCarryTheFetch(unittest.TestCase):
+    """The fleet-client action runs scripts/ci/fleet_client_fetch.py from outside its own folder (#66719), so a
+    checkout that takes only .github/actions/fleet-client fails with "can't open file" (cloud-mvp-nightly-readback run
+    46235035812, and every fleet driver checked out that way). A sparse checkout that takes the action takes the
+    fetch too."""
+
+    def test_every_sparse_fleet_client_checkout_lists_the_fetch(self):
+        bad = []
+        for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            text = wf.read_text()
+            for m in re.finditer(r"sparse-checkout: *(?:\|[^\n]*\n((?:[ \t]{8,}\S[^\n]*\n)+)|([^\n]+)\n)", text):
+                body = m.group(1) or m.group(2)
+                if ".github/actions/fleet-client" in body and "scripts/ci/fleet_client_fetch.py" not in body:
+                    bad.append(f"{wf.relative_to(ROOT)}:{text[: m.start()].count(chr(10)) + 1}")
+        self.assertEqual(bad, [], "add scripts/ci/fleet_client_fetch.py to these sparse checkouts of the fleet-client action")
+
+
 if __name__ == "__main__":
     unittest.main()
