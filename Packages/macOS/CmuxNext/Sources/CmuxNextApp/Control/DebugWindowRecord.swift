@@ -108,10 +108,6 @@ final class DebugWindowRecord {
         /// shift score and alpha changes.
         private var movedRects: [[WindowViewMove]] = []
         private var alphas: [Double] = []
-        /// Launch recordings: Chromium's images of the window's pages painted over each frame (``PagePictures``), and per
-        /// frame how many pages showed and were painted (fewer painted: launch_shift.py's blind frames).
-        private let pages: PagePictures?
-        private var pagesShown: [Int] = [], pagesPainted: [Int] = []
         private var viewLayouts: [Int] = []
         private var windowLayouts: [Int] = []
         private var geometry: WindowViewGeometry?
@@ -183,8 +179,6 @@ final class DebugWindowRecord {
             }
             let url = dir.appendingPathComponent(String(format: "frame-%05d.jpg", index))
             let brightness = brightness
-            let painting = pages?.frame(of: window, now: now), size = window.frame.size
-            if let painting { pagesShown.append(painting.shown); pagesPainted.append(painting.painted) }
             encoder.async {
                 // Off the main thread, beside the encode: this is a frame of a
                 // recording other scenarios read for motion proof, so the
@@ -240,7 +234,7 @@ final class DebugWindowRecord {
             let brightness = brightness
             let launch: [String: any Sendable] = sinceLaunch ? ["window": windowFrames, "moved": moved, "movedViews": movedViews,
                                                                 "viewLayouts": viewLayouts, "windowLayouts": windowLayouts,
-                                                                "alpha": alphas, "endedBy": endedBy, "pagesShown": pagesShown, "pagesPainted": pagesPainted,
+                                                                "alpha": alphas, "endedBy": endedBy,
                                                                 // The launch marks so far: launch_shift.py's tti.
                                                                 "launchMarks": DebugTimings.launchMarkTimes()] : [:]
             let movedRects = sinceLaunch ? self.movedRects : []

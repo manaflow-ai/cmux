@@ -45,33 +45,19 @@ struct AppWindowImage {
     /// - Returns: The layers, how many pages there are, and how many gave no image.
     static func pageLayers(in window: NSWindow, services: AppServices, skip: Bool = false) async -> (layers: [WindowImageLayer], pages: Int, failed: Int) {
         var layers: [WindowImageLayer] = [], pages = 0, failed = 0
-        for source in skip ? [] : pageSources(in: window, services: services) {
-            let image = await source.image()
+        for (page, rect) in skip ? [] : DebugWindowSnapshot.chromiumPages(in: window, services: services) {
+            let image = page.pendingPrompts.contains { $0.kind.isBeforeUnload } ? nil : try? await page.snapshot()
             pages += 1; if image == nil { failed += 1 }
-            layers += WindowImageLayer.chromiumPage(image, source.rect, holes: source.holes, clip: source.clip, devTools: await source.devTools())
+            let holes = page.pageWindowHoles.map { page.contentView.convert($0, to: nil) }
+            layers += WindowImageLayer.chromiumPage(image, rect, holes: holes, clip: page.pageWindowClip, devTools: await page.dockedDevToolsPicture())
+        }
+        // React pages on the Chromium engine (the agent page, Settings) draw the same way.
+        for (page, rect) in skip ? [] : PageRegistry.shownChromiumPages(in: window) {
+            let image = await page.chromiumImage()
+            pages += 1; if image == nil { failed += 1 }
+            layers += WindowImageLayer.chromiumPage(image, rect, holes: page.chromiumWindowHoles, clip: page.chromiumWindowClip, devTools: await page.chromiumDevTools()) // a chat leaves its pane's tabs uncovered
         }
         return (layers, pages, failed)
-    }
-
-    /// The Chromium pages `window` shows (``pageLayers(in:services:skip:)``, the launch recorder's ``PagePictures``):
-    /// its panes' browser tabs (the page's area beside a docked DevTools, which has its own layer), then React pages on
-    /// the Chromium engine (the agent page, Settings; a chat leaves its pane's tabs uncovered). A browser page asking
-    /// Leave site is not asked for an image: its renderer waits in the dialog.
-    static func pageSources(in window: NSWindow, services: AppServices) -> [ChromiumPageSource] {
-        let panes = services.windows.controllers.first { $0.window === window }?.content?.panes.values.map { $0 } ?? []
-        return panes.compactMap { pane -> (CEFTab, NSRect)? in
-            guard case .browser(let entry)? = pane.currentContent, let page = entry.tab as? CEFTab, page.contentView.window === window,
-                  !page.contentView.isHiddenOrHasHiddenAncestor else { return nil }
-            let rect = page.devToolsDiagnosticFrames.map { window.convertFromScreen($0.page) } ?? page.contentView.convert(page.contentView.bounds, to: nil)
-            return rect.width > 0 && rect.height > 0 ? (page, rect) : nil
-        }.map { page, rect in
-            ChromiumPageSource(id: ObjectIdentifier(page), rect: rect, holes: page.pageWindowHoles.map { page.contentView.convert($0, to: nil) },
-                               clip: page.pageWindowClip, image: { page.pendingPrompts.contains { $0.kind.isBeforeUnload } ? nil : try? await page.snapshot() },
-                               devTools: { await page.dockedDevToolsPicture() })
-        } + PageRegistry.shownChromiumPages(in: window).map { page, rect in
-            ChromiumPageSource(id: ObjectIdentifier(page), rect: rect, holes: page.chromiumWindowHoles, clip: page.chromiumWindowClip,
-                               image: { await page.chromiumImage() }, devTools: { await page.chromiumDevTools() })
-        }
     }
 
     /// The window for an agent or a script, with every browser page and chat masked
