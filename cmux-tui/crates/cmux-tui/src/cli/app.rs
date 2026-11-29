@@ -972,10 +972,37 @@ pub(super) fn run_cli_action(global: &GlobalArgs, name: &str, args: &[String]) -
         }
         Err(_) => return None,
     };
+    let terminal = {
+        use std::io::IsTerminal as _;
+        std::io::stderr().is_terminal()
+    };
+    if let Some(notice) = person_wait_notice(name, &command, terminal) {
+        eprintln!("{notice}");
+    }
     match call(global, &mut stream, command) {
         Ran::Done(code) => Some(code),
         Ran::NoSuchCliAction { .. } => None,
     }
+}
+
+/// The line a terminal sees while a run waits for the person's answer in the
+/// app (`apps install` shows the App Store's consent card and commits only on
+/// its click): without it the command sat silent for up to 200 s and read as a
+/// hang (ask-b6bc62ad66). `None` off a terminal (a caller that pipes stderr,
+/// like `cmux setup install`, says it itself) or for a run that does not wait
+/// for a person.
+pub(super) fn person_wait_notice(
+    name: &str,
+    command: &AppCommand,
+    terminal: bool,
+) -> Option<String> {
+    let AppCommand::Call { timeout: Some(timeout), .. } = command else { return None };
+    (terminal && PERSON_ACTIONS.contains(&name) && *timeout == PERSON_RUN_TIMEOUT).then(|| {
+        format!(
+            "Waiting for you in cmux: confirm or decline `{name}` on its card there (up to {} s).",
+            PERSON_RUN_TIMEOUT.as_secs() - 10
+        )
+    })
 }
 
 enum Ran {
