@@ -904,6 +904,9 @@ export type AcpmuxRow = {
   /// with `end_turn`) and runs next: accepted, drawn inside that turn (turnStart.ts
   /// ``continuesTurn``), with no mark of its own.
   continues?: boolean;
+  /// A hidden prompt row that opens the turn acpmux carried the person's unread steer into: the row
+  /// id of that steer, which keeps its place in the turn before (direct.ts `openCarriedTurn`).
+  carries?: string;
   /// The summary of a turn a prompt sent now ended, not Stop or Esc (direct.ts): the turn goes on
   /// under that prompt, so it draws no "You stopped after" (conversation/turns.ts).
   continued?: boolean;
@@ -1751,6 +1754,11 @@ export type AcpmuxSnapshot = {
       effort?: string;
       modelSource?: StartSource;
       effortSource?: StartSource;
+      /** The person's own level (Settings row, else saved pick) that `model` does not offer, so the
+       * chat starts on `effort` instead: shown on the chip, never dropped quietly (Leo 2026-11-28:
+       * "Never silently change the model when reasoning effort is unsupported; show the
+       * incompatibility and keep the human's choice."). */
+      effortUnfit?: { effort: string; model: string };
       /** New Tab's own start model when it differs from `model`: the same chain without the saved
        * default a pick in a chat rewrites (Leo 2026-11-27: "it should purely just be new tab").
        * Empty when nothing below that pick names a model. */
