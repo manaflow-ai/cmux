@@ -41,9 +41,18 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on this branch. Only shrinks.
 REMAINING: dict[str, int] = {
+    # probe: the Blacksmith probe asks for the label overflow uses (CI_CLOUD_OVERFLOW_SAVED, LINUX_RUNNER); a
+    # literal is a single-size pin (tests/test_ci_no_single_size_pins.py) and main's matrix form is its own change.
+    "ci-cloud-overflow-probe.yml": 1,
+    # The aarch64 build: the arm64 pool has one Blacksmith label, and a literal is a single-size pin
+    # (tests/test_ci_no_single_size_pins.py, scripts/ci/check_runs_on_pools.py).
+    "cmux-browser-host-release.yml": 1,
     # swift-canary and fast-tier: Mac pickers whose skip arm names cmux-linux; fast-tier-fleet-mac: the
     # CI_FAST_TIER_FLEET_MAC_ON_LINUX switch.
     "cmux-next.yml": 3,
+    # A pull_request_target control-plane job that needs a VM destroyed after one job: main's literal Blacksmith
+    # label fails tests/test_ci_same_repo_linux_owned_first.py here, and cmux-linux is persistent.
+    "language-boundaries.yml": 1,
     # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
     "nightly.yml": 4,
     # mac-fallback: CI_SWIFT_MAC_FALLBACK_STEP puts it on cmux-linux, else the macOS 15 pool.
