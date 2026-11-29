@@ -257,9 +257,7 @@ extension CloudHandlers {
         }
         // Not only for Cloud: an own machine needs no sign-in (deliverSecrets checks it for a Cloud machine).
         // An id no Cloud machine has is an own machine (an acpmux peer) named without `--names`: say that, as before.
-        bind("cloudDeliverSecrets", registry, context, reason: { nil }, gone: { _ in CloudStrings.secretNamesRequired }) { invocation in
-            try deliverSecrets(invocation, context)
-        }
+        bind("cloudDeliverSecrets", registry, context, reason: { nil }, gone: { _ in CloudStrings.secretNamesRequired }) { invocation in try deliverSecrets(invocation, context) }
         bind("palette.cloud.status", registry, context, reason: reason) { invocation in
             let session = try machine(invocation, context); guard session.machine.allows(.stats) else { throw operationUnavailable }
             answer("machine status", invocation, context) {
@@ -450,12 +448,9 @@ extension CloudHandlers {
         // An own machine (an SSH machine or an acpmux peer) over ssh, with the names the person gives
         // (CloudHandlers+OwnMachineSecrets).
         if let target = invocation.target, target.kind == .machine, !isCloudMachine(target.id, context) {
-            if names != nil || sshMachine(target.id, context) != nil {
-                return try deliverSecretsToOwnMachine(target.id, names: names, repo: repo, context)
-            }
-            // No names and no SSH machine by that id is a Cloud machine's call (an own machine needs names) that
-            // the app does not hold yet: the bind confirms it by its own record and runs again
-            // (``CloudMachineConfirm/run(_:_:_:gone:body:_:)``), never the own-machine route's "unknown machine" for a running machine.
+            if names != nil || sshMachine(target.id, context) != nil { return try deliverSecretsToOwnMachine(target.id, names: names, repo: repo, context) }
+            // No names and no SSH machine by that id is a Cloud machine the app does not hold yet: the bind confirms it by its own
+            // record and runs again (``CloudMachineConfirm/run(_:_:_:gone:body:_:)``), never the own-machine route's "unknown machine".
             throw context.services.cloud.confirm.missed(target.id, .notFound(CloudStrings.unknownMachine(target.id)))
         }
         // A Cloud machine's names are the ones its machine config declares.

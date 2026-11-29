@@ -109,6 +109,16 @@ extension CloudMachineSession: CloudMachineHolder {}
         return nil
     }
 
+    /// ``session(_:listed:)`` for a move or a bring back: nil when the platform says the machine is gone, and `unread`'s
+    /// error when its record could not be read, so that refusal says why and keeps its Retry instead of calling it deleted.
+    func session(_ machineID: String, unread: (String) -> any Error) async throws -> CloudMachineSession? {
+        switch await lookup(machineID) {
+        case .held(let session): return session
+        case .gone: return nil
+        case .unread(let reason): throw unread(reason)
+        }
+    }
+
     /// What ``lookup(_:listed:)`` found: the session, or why there is none (the platform says the machine is gone, or its
     /// record could not be read), so a refusal never calls an unread machine deleted.
     enum Lookup {
