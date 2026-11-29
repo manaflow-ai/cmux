@@ -235,9 +235,12 @@ def check_surface(root: Path, base: str | None, surface: Surface) -> list[str]:
     scanned = surface.scan(root)
     if not registry_path.is_file():
         return [f"{surface.registry}: missing"] if scanned or surface.registry == REGISTRY else []
-    formats = tomllib.loads(registry_path.read_text(encoding="utf-8")).get("format", [])
+    registry = tomllib.loads(registry_path.read_text(encoding="utf-8"))
+    formats = registry.get("format", [])
     base_text = show(root, base, surface.registry) if base else None
-    base_formats = {(f["file"], f["const"]): f for f in tomllib.loads(base_text).get("format", [])} if base_text else None
+    base_registry = tomllib.loads(base_text) if base_text else None
+    base_formats = {(f["file"], f["const"]): f for f in base_registry.get("format", [])} if base_registry else None
+    errors += check_unreviewed_ratchet(surface.registry, registry, base_registry)
 
     seen: set[tuple[str, str]] = set()
     for entry in formats:
@@ -271,6 +274,8 @@ def check_surface(root: Path, base: str | None, surface: Surface) -> list[str]:
                 errors.append(f"{label}: {key[1]} changed from {before} to {current} while the format is unreviewed. "
                               f"Say what an update does with the old data: policy `migrate` with fixtures of the old "
                               f"and new shapes and a test that loads them, or `rebuild` with a why")
+            if entry.get("downgrade") is not None:
+                errors += check_downgrade(entry, label, key[1], before, current, old, False)
         elif policy == "migrate":
             errors += check_migrate(root, base, surface, entry, label, current, old)
             errors += check_downgrade(entry, label, key[1], before, current, old, base_formats is not None)
@@ -286,6 +291,26 @@ def check_surface(root: Path, base: str | None, surface: Surface) -> list[str]:
         errors.append(f"{surface.prefix}{rel}: {name} looks like a stored format's version and is not in "
                       f"{surface.registry}. Register it as `migrate` (fixtures + {surface.test_hint}) or `rebuild` "
                       f"(a why)")
+    return errors
+
+
+def check_unreviewed_ratchet(registry_name: str, registry: dict, base_registry: dict | None) -> list[str]:
+    """`unreviewed_max` is a baseline that only goes down: no more unreviewed entries than it, never raised, and
+    lowered to the count in the change that reviews one (ask-a2bdf9afb5)."""
+    count = sum(1 for f in registry.get("format", []) if f.get("policy") == "unreviewed")
+    limit = registry.get("unreviewed_max")
+    if not isinstance(limit, int) or isinstance(limit, bool):
+        return [f"{registry_name}: set `unreviewed_max = {count}` (the unreviewed count; it only goes down)"]
+    errors = []
+    base_limit = base_registry.get("unreviewed_max") if base_registry else None
+    if isinstance(base_limit, int) and limit > base_limit:
+        errors.append(f"{registry_name}: unreviewed_max went up from {base_limit} to {limit}; it only goes down. "
+                      f"Review the format instead (`migrate` or `rebuild`)")
+    if count > limit:
+        errors.append(f"{registry_name}: {count} formats are unreviewed, more than unreviewed_max = {limit}")
+    elif count < limit:
+        errors.append(f"{registry_name}: {count} formats are unreviewed now; lower unreviewed_max from {limit} to "
+                      f"{count} so the list cannot grow back")
     return errors
 
 

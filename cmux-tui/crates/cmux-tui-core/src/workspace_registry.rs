@@ -1579,7 +1579,8 @@ impl WorkspaceRegistry {
         let projection_revision = if unchanged {
             current
         } else {
-            let previous_bytes = stored_now.and_then(|(_, bytes, _, _)| usize::try_from(bytes).ok());
+            let previous_bytes =
+                stored_now.and_then(|(_, bytes, _, _)| usize::try_from(bytes).ok());
             note_projection_size(frontend, scope, subject_key, previous_bytes, payload.len());
             let projection_revision = current
                 .checked_add(1)
