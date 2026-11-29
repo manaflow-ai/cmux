@@ -59,7 +59,11 @@ final class RemoteHoverToolbar: NSView {
 
     override init(frame: NSRect) {
         // Built from stored properties only (no computed one reads self before super.init).
-        let upstream = [dividers[2]] + RemoteUpstreamKind.allCases.compactMap { upstreamButtons[$0] }
+        let buttons = upstreamButtons
+        var upstream: [NSView] = [dividers[2]]
+        for kind in RemoteUpstreamKind.allCases {
+            if let button = buttons[kind] { upstream.append(button) }
+        }
         row = RemoteChrome.row(
             [icon, hostLabel, badge, dividers[0], toggle, takeOverButton, dividers[1], displayButton, qualityButton]
                 + upstream + [moreButton, stopButton],
