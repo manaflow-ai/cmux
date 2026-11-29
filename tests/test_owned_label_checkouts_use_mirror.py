@@ -66,6 +66,13 @@ def main() -> int:
                 m = re.search(r"steps\.([A-Za-z0-9_-]+)\.outputs\.served != 'true'", gate)
                 if not m or m.group(1) not in ids or not (boot < ids[m.group(1)] < k):
                     failures.append(f"{where}: step {k} ({steps[k].get('name', 'checkout')}) is not gated on an earlier mirror-checkout step")
+                    continue
+                # The mirror serves what the fallback would have checked out: same commit, path and sparse list.
+                got, want = steps[ids[m.group(1)]].get("with") or {}, steps[k].get("with") or {}
+                norm = lambda v: [x.strip().strip("/") for x in str(v or "").splitlines() if x.strip()]
+                if (str(got.get("ref", "")) != str(want.get("ref", "")) or norm(got.get("path") or ".") != norm(want.get("path") or ".")
+                        or norm(got.get("sparse")) != norm(want.get("sparse-checkout"))):
+                    failures.append(f"{where}: step {k}'s mirror step serves other ref, path or sparse paths than the checkout")
             if not any(s.get("name") == "Drop the mirror-borrowing git store" and "always()" in str(s.get("if", ""))
                        for s in steps) and any(not (steps[k].get("with") or {}).get("sparse-checkout") for k in checkouts):
                 failures.append(f"{where}: no always() step drops the mirror-borrowing .git")
