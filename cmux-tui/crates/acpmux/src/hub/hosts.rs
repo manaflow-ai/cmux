@@ -860,7 +860,9 @@ impl Hub {
             let cfg = self.config.read().await;
             let profile = cfg.profile(&meta.harness);
             let all = profile.is_some_and(|p| {
-                crate::agent_tools::lists_all_tools(&meta.harness, p, &env, &meta.cwd)
+                crate::session_manifest::all_tools(meta.manifest.as_ref(), &meta.cwd, || {
+                    crate::agent_tools::lists_all_tools(&meta.harness, p, &env, &meta.cwd)
+                })
             });
             (all, profile.map(|p| p.kind))
         };
@@ -1763,6 +1765,7 @@ impl Hub {
             env,
             cwd: meta.cwd.clone(),
             codex_bridge,
+            codex_prompt_suggestions: codex_bridge && self.codex_suggests(session),
             translator,
             socket: crate::agent_host::socket_path(&hosts, &session.id),
             hosts_dir: hosts,

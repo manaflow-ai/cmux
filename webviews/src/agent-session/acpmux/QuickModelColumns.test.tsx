@@ -1029,13 +1029,13 @@ test("the account card opens above the lists, never over them, and keeps the che
   expect(popup().querySelector(".acpmux-cols-card")).toBeNull();
 });
 
-test("the menu grows by the open card's height, so the lists keep theirs, and goes back as it closes (#63167)", async () => {
+test("the open card never grows the menu: it takes its room from the lists (#63167)", async () => {
   fakeLayout = (window) => {
     installFakeLayout(window);
     Object.defineProperty(window.HTMLElement.prototype, "scrollHeight", {
       configurable: true,
       get(this: HTMLElement) {
-        return this.classList.contains("acpmux-cols-card") ? 120 : 0;
+        return this.classList.contains("acpmux-cols-card-body") ? 120 : 0;
       },
     });
   };
@@ -1044,14 +1044,58 @@ test("the menu grows by the open card's height, so the lists keep theirs, and go
   const fixed = Number(frame.dataset.fitHeight);
   expect(fixed).toBeGreaterThan(0);
   expect(frame.style.height).toContain(`${fixed}px`);
+  const closed = frame.style.height;
   await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  expect(frame.style.height).toContain(`${fixed + 120}px`);
-  // Never past the room the popup has.
-  expect(frame.style.height).toContain("var(--available-height");
+  expect(popup().querySelector(".acpmux-cols-card")).not.toBeNull();
+  expect(frame.style.height).toBe(closed);
+  expect(frame.style.maxHeight).toBe(closed);
+  expect(frame.style.height).not.toContain(`${fixed + 120}px`);
   expect(Number(frame.dataset.fitHeight)).toBe(fixed);
   await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  expect(frame.style.height).toContain(`${fixed}px`);
-  expect(frame.style.height).not.toContain(`${fixed + 120}px`);
+  expect(frame.style.height).toBe(closed);
+});
+
+test("the menu keeps its height as the open card's content grows (#63167)", async () => {
+  let body = 120;
+  const observers: (() => void)[] = [];
+  fakeLayout = (window) => {
+    installFakeLayout(window);
+    Object.defineProperty(window.HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains("acpmux-cols-card-body") ? body : 0;
+      },
+    });
+    (globalThis as Record<string, unknown>).ResizeObserver = class {
+      private readonly run: () => void;
+      constructor(callback: () => void) {
+        this.run = callback;
+      }
+      observe(node: Element) {
+        if (node.classList.contains("acpmux-cols-card-body")) observers.push(this.run);
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+  };
+  const saved = (globalThis as Record<string, unknown>).ResizeObserver;
+  try {
+    await openMenu();
+    const frame = popup().querySelector<HTMLElement>(".acpmux-cols-frame")!;
+    const fixed = Number(frame.dataset.fitHeight);
+    const closed = frame.style.height;
+    expect(closed).toContain(`${fixed}px`);
+    await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+    expect(frame.style.height).toBe(closed);
+    expect(observers.length).toBeGreaterThan(0);
+    // The accounts load and the card's content grows: the menu stays put, the lists give the room.
+    body = 200;
+    await act(async () => observers.forEach((run) => run()));
+    expect(frame.style.height).toBe(closed);
+  } finally {
+    if (saved === undefined) delete (globalThis as Record<string, unknown>).ResizeObserver;
+    else (globalThis as Record<string, unknown>).ResizeObserver = saved;
+  }
 });
 
 test("the account card's style keeps it in the flow, scrolling as one block over lists that keep two rows (#63167)", async () => {
@@ -1085,7 +1129,6 @@ const cardWho = () => {
   const card = popup().querySelector<HTMLElement>(".acpmux-cols-card")!;
   return {
     name: card.querySelector(".acpmux-cols-card-name")?.textContent,
-    title: card.querySelector(".acpmux-cols-card-name")?.getAttribute("title"),
     detail: card.querySelector(".acpmux-cols-card-head .acpmux-cols-detail")?.textContent,
     rows: [...card.querySelectorAll(".acpmux-cols-card-list [role=button] .acpmux-cols-name")].map(
       (node) => node.textContent,
@@ -1102,7 +1145,6 @@ test("a chat on SR2 names the SR2 sign-in acpmux reports, not CLI login, and its
   await openCard();
   const who = cardWho();
   expect(who.name).toBe("SR2 token");
-  expect(who.title).toBe("SR2 token (sr2 claude)");
   expect(who.detail).toBe("Claude Code (sr2 internal)");
   expect(who.rows).not.toContain("CLI login");
 });
@@ -1140,7 +1182,6 @@ test("a bound route still names the account; the default row stays the harness l
   await openMenu(undefined, "medium", undefined, { signIn: "API key (ANTHROPIC_API_KEY, from route Max)" });
   await openCard();
   expect(cardWho().name).toBe("Max");
-  expect(cardWho().title).toBeNull();
   expect(cardWho().rows[0]).toBe("CLI login");
 });
 

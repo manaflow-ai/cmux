@@ -36,6 +36,7 @@ import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";
 import { startRailDrag } from "./railReorder";
 import { CHAT_COLUMN } from "./modelPickerLayout";
+import { declareMove } from "../../layout/motionContract";
 import { startPopupResize, type PopupResizeAxes } from "../../ui/popupResizeDrag";
 import {
   effortColumnWidth,
@@ -444,16 +445,41 @@ function Columns({
   }, []);
   const modelsList = useRef<HTMLDivElement | null>(null);
   // The account card opens in the flow above the lists (cmux#63167: drawn over them, it hid the
-  // checked model). The menu grows by the card's height, away from the chip, as far as it has room
-  // (heightOf), so the lists keep theirs; past the room the card scrolls and the lists keep a floor
-  // (quickModelColumns.css). Its height is its content's, whatever room it was given.
+  // checked model). The menu keeps its height: the card takes its room from the lists, which keep a
+  // floor of two rows, and past that the card scrolls (quickModelColumns.css). Growing the menu by
+  // the card made the picker jump taller each time the avatar was clicked.
+  // Read from the card's content (its body), which keeps its height while the card scrolls, plus the
+  // rule under the card, so the checked model is scrolled back into view as the card grows; the
+  // observer goes with the body as the card closes.
   const [cardHeight, setCardHeight] = useState(0);
+  const cardWatch = useRef<ResizeObserver | null>(null);
+  const cardBodyRef = useCallback((body: HTMLDivElement | null) => {
+    cardWatch.current?.disconnect();
+    cardWatch.current = null;
+    if (!body) {
+      setCardHeight(0);
+      return;
+    }
+    const measure = () => {
+      const rule = body.parentElement?.nextElementSibling?.getBoundingClientRect().height ?? 0;
+      setCardHeight(body.scrollHeight + rule);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    cardWatch.current = new ResizeObserver(measure);
+    cardWatch.current.observe(body);
+  }, []);
+  // The card opening, growing as its accounts load, or closing moves the rail and the models down
+  // inside the menu (or back up). An expand on the menu, so the motion judge and the gallery's shift
+  // score relate those moves to it (cmux#63232 moved the card into the flow).
+  const cardShown = useRef({ open: profileOpen, height: cardHeight });
   useLayoutEffect(() => {
-    const card = profileOpen ? popupRef.current?.querySelector<HTMLElement>(".acpmux-cols-card") : null;
-    // The card and the rule under it.
-    const next = card ? card.scrollHeight + (card.nextElementSibling?.getBoundingClientRect().height ?? 0) : 0;
-    if (next !== cardHeight) setCardHeight(next);
-  });
+    const was = cardShown.current;
+    cardShown.current = { open: profileOpen, height: cardHeight };
+    const menu = popupRef.current;
+    if ((was.open === profileOpen && was.height === cardHeight) || !menu) return;
+    declareMove({ event: "expand", scope: "targets", targets: [menu], by: "account card" }, { ms: 500 });
+  }, [profileOpen, cardHeight]);
   // With the card open, the highlighted model (else the checked one) is scrolled back into the list's
   // view if the shorter list hid it, within the list alone: nothing around the menu scrolls.
   useLayoutEffect(() => {
@@ -574,10 +600,9 @@ function Columns({
     (popup: HTMLElement | null | undefined) => {
       const frame = popup?.querySelector<HTMLElement>(":scope > .acpmux-cols-frame");
       if (!frame || dragging.current) return;
-      // The open account card's height on top of the menu's own (cmux#63167), never past the room.
-      const card = profileOpen ? cardHeight : 0;
+      // The open account card never grows the menu: it takes its room from the lists (cmux#63167).
       if (ownHeight) {
-        const size = `min(${ownHeight + card}px, var(--available-height, ${ownHeight + card}px))`;
+        const size = `min(${ownHeight}px, var(--available-height, ${ownHeight}px))`;
         delete frame.dataset.fitHeight;
         frame.style.minHeight = "";
         frame.style.height = size;
@@ -587,8 +612,7 @@ function Columns({
       // The default: the tallest effort column whole, from the search row to Fast (fitMenuHeight),
       // never past the room; before it is measured, the stylesheet's cap.
       if (natural?.height) {
-        const tall = natural.height + card;
-        const size = `min(${tall}px, var(--available-height, ${tall}px))`;
+        const size = `min(${natural.height}px, var(--available-height, ${natural.height}px))`;
         // The measured default, also readable where the style's min() is not (a test, an inspector).
         frame.dataset.fitHeight = String(natural.height);
         frame.style.minHeight = "";
@@ -600,7 +624,7 @@ function Columns({
       frame.style.height = "";
       frame.style.maxHeight = "";
     },
-    [ownHeight, natural, profileOpen, cardHeight],
+    [ownHeight, natural],
   );
   useLayoutEffect(() => heightOf(popupRef.current), [heightOf, popupNode]);
 
@@ -1403,87 +1427,88 @@ function Columns({
 
   const card = profileOpen && (
     <InlineCard className="acpmux-cols-card" label={`${ownerName} · ${t("picker.account")}`}>
-      <div className="acpmux-cols-card-head">
-        <Avatar face={face} size={32} {...(badge ? { badge } : {})} />
-        <span className="acpmux-cols-card-who">
-          {/* tooltip-allow: a reported sign-in names where it came from ("SR2 token (sr2 claude)") */}
-          <span className="acpmux-cols-card-name" title={signIn ? menu.signIn : undefined}>
-            {faceName}
+      <div ref={cardBodyRef} className="acpmux-cols-card-body">
+        <div className="acpmux-cols-card-head">
+          <Avatar face={face} size={32} {...(badge ? { badge } : {})} />
+          <span className="acpmux-cols-card-who">
+            <span className="acpmux-cols-card-name">{faceName}</span>
+            <span className="acpmux-cols-detail">{faceDetail}</span>
           </span>
-          <span className="acpmux-cols-detail">{faceDetail}</span>
-        </span>
-      </div>
-      {canSignIn && (
-        <div className="acpmux-cols-card-cta">
-          <button
-            type="button"
-            className="acpmux-cols-signin"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => {
-              close();
-              if (owner?.logIn) owner.logIn();
-              else auth?.onLogin?.();
-            }}
-          >
-            {owner?.logInLabel ?? t("picker.signInTo", { harness: ownerName })}
-          </button>
         </div>
-      )}
-      {(others.length > 0 || accountsLoading || accounts.switchFailed) && (
-        <>
-          <hr className="acpmux-cols-sep" />
-          <div className="acpmux-cols-card-list">
-            <div className="acpmux-cols-caption">{t("picker.otherAccounts", { harness: ownerName })}</div>
-            {onChatTab && accounts.switchFailed && (
-              <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                {t("picker.accountSwitchFailed")}
-              </div>
-            )}
-            {accountsLoading && (
-              <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                {accounts.failed ? t("picker.accountFailed") : "…"}
-              </div>
-            )}
-            {others.map((other) => (
-              <DrivenRow
-                tabbable
-                key={other.key}
-                kind="button"
-                aria-disabled={other.disabled ? true : undefined}
-                className="acpmux-cols-row"
-                title={other.detail ? `${other.name} · ${other.detail}` : other.name}
-                onPick={() => {
-                  if (!other.disabled) other.pick();
-                }}
-              >
-                <Avatar face={other.face} size={20} />
-                <span className="acpmux-cols-name">{other.name}</span>
-                {other.detail && <span className="acpmux-cols-detail">{other.detail}</span>}
-              </DrivenRow>
-            ))}
+        {canSignIn && (
+          <div className="acpmux-cols-card-cta">
+            <button
+              type="button"
+              className="acpmux-cols-signin"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                close();
+                if (owner?.logIn) owner.logIn();
+                else auth?.onLogin?.();
+              }}
+            >
+              {owner?.logInLabel ?? t("picker.signInTo", { harness: ownerName })}
+            </button>
           </div>
-        </>
-      )}
-      {(canAdd || (signedOut && onChatTab && auth?.onRefresh)) && (
-        <>
-          <hr className="acpmux-cols-sep" />
-          <div className="acpmux-cols-card-list">
-            {canAdd && (
-              <DrivenRow tabbable kind="button" className="acpmux-cols-row acpmux-cols-add" onPick={openAdd}>
-                <span className="acpmux-cols-addicon">
-                  <PlusIcon />
-                </span>
-                <span className="acpmux-cols-name">{t(signedOut ? "picker.useApiKey" : "picker.addAccountMore")}</span>
-              </DrivenRow>
-            )}
-            {signedOut && onChatTab && auth?.onRefresh && (
-              <DrivenRow tabbable kind="button" className="acpmux-cols-row" onPick={() => auth.onRefresh?.()}>
-                <span className="acpmux-cols-name">{t("harnesses.checkAgain")}</span>
-              </DrivenRow>
-            )}
-          </div>
-        </>
-      )}
+        )}
+        {(others.length > 0 || accountsLoading || accounts.switchFailed) && (
+          <>
+            <hr className="acpmux-cols-sep" />
+            <div className="acpmux-cols-card-list">
+              <div className="acpmux-cols-caption">{t("picker.otherAccounts", { harness: ownerName })}</div>
+              {onChatTab && accounts.switchFailed && (
+                <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                  {t("picker.accountSwitchFailed")}
+                </div>
+              )}
+              {accountsLoading && (
+                <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                  {accounts.failed ? t("picker.accountFailed") : "…"}
+                </div>
+              )}
+              {others.map((other) => (
+                <DrivenRow
+                  tabbable
+                  key={other.key}
+                  kind="button"
+                  aria-disabled={other.disabled ? true : undefined}
+                  className="acpmux-cols-row"
+                  title={other.detail ? `${other.name} · ${other.detail}` : other.name}
+                  onPick={() => {
+                    if (!other.disabled) other.pick();
+                  }}
+                >
+                  <Avatar face={other.face} size={20} />
+                  <span className="acpmux-cols-name">{other.name}</span>
+                  {other.detail && <span className="acpmux-cols-detail">{other.detail}</span>}
+                </DrivenRow>
+              ))}
+            </div>
+          </>
+        )}
+        {(canAdd || (signedOut && onChatTab && auth?.onRefresh)) && (
+          <>
+            <hr className="acpmux-cols-sep" />
+            <div className="acpmux-cols-card-list">
+              {canAdd && (
+                <DrivenRow tabbable kind="button" className="acpmux-cols-row acpmux-cols-add" onPick={openAdd}>
+                  <span className="acpmux-cols-addicon">
+                    <PlusIcon />
+                  </span>
+                  <span className="acpmux-cols-name">
+                    {t(signedOut ? "picker.useApiKey" : "picker.addAccountMore")}
+                  </span>
+                </DrivenRow>
+              )}
+              {signedOut && onChatTab && auth?.onRefresh && (
+                <DrivenRow tabbable kind="button" className="acpmux-cols-row" onPick={() => auth.onRefresh?.()}>
+                  <span className="acpmux-cols-name">{t("harnesses.checkAgain")}</span>
+                </DrivenRow>
+              )}
+            </div>
+          </>
+        )}
+      </div>
     </InlineCard>
   );
 
