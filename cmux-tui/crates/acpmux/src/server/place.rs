@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 #[path = "place_hub_health.rs"]
 mod hub_health;
 
-/// `{"work": "agent"|"build", "offInteractive": bool, "outdatedOk": bool, "skip": [host]}` →
+/// `{"work": "agent"|"build", "harness": id, "offInteractive": bool, "outdatedOk": bool,
+/// "skip": [host]}` →
 /// `placement::place_demoting`'s verdict. With `offInteractive` (a command-line `new` on a machine a
 /// person works at, `cli/place.rs`), the machines the registry marks interactive
 /// (`placement::interactive`), this one included, are not candidates. With `outdatedOk` (a
@@ -28,7 +29,8 @@ mod hub_health;
 /// `outdated: true` with the `refresh` command that updates it.
 /// `skip`: the machines whose remote chain already refused this one start (`cli/place.rs`
 /// `try_next`), out for the rest of it only. A peer whose chain refused a start lately goes
-/// after the others (`refusing`).
+/// after the others (`refusing`). `harness` (else this daemon's default harness): a machine whose
+/// sign-in for it is broken (`placement::sign_in`) is not a candidate.
 pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let work = match params.get("work").and_then(Value::as_str) {
         Some("build") => Work::Build,
@@ -44,7 +46,10 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let (candidates, mut down, outdated) = candidates_with(hub, outdated_ok).await;
     let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());
     let registry = crate::placement::load_registry();
-    let mut candidates = skipped(candidates, params.get("skip"), &mut down);
+    let candidates = skipped(candidates, params.get("skip"), &mut down);
+    let harness = placed_harness(hub, params).await;
+    let mut candidates =
+        signed_out(candidates, harness.as_deref(), crate::store::now_ms(), &mut down);
     if off_interactive {
         candidates = off_interactive_hosts(candidates, registry.as_ref());
         down.retain(|(name, _)| !crate::placement::interactive(registry.as_ref(), name));
@@ -67,6 +72,43 @@ fn skipped(
     let (kept, out) =
         leave_out(candidates, |name| skip.contains(&crate::placement::canonical(name)));
     down.extend(out.into_iter().map(|n| (n, "its remote chain refused this start".to_owned())));
+    kept
+}
+
+/// The harness a placement is for: the request's `harness`, else the one its `model`
+/// (`HARNESS/MODEL`) names, else its `preset`'s, else this daemon's default harness.
+pub(super) async fn placed_harness(hub: &Hub, params: &Value) -> Option<String> {
+    let given = |k: &str| params.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+    if let Some(h) = given("harness") {
+        return Some(h.to_owned());
+    }
+    if let Some(m) = given("model") {
+        return Some(m.split_once('/').map_or(m, |(h, _)| h).to_owned());
+    }
+    let cfg = hub.config.read().await;
+    if let Some(p) = given("preset") {
+        return cfg.presets.get(p).map(|p| p.harness.clone());
+    }
+    cfg.default_harness.clone()
+}
+
+/// `candidates` without the ones whose sign-in for `harness` is broken (`placement::sign_in`),
+/// each in `down` with why. A peer's reading is aged by how long ago its link took it.
+fn signed_out(
+    candidates: Vec<Candidate>,
+    harness: Option<&str>,
+    now: u64,
+    down: &mut Vec<(String, String)>,
+) -> Vec<Candidate> {
+    let Some(harness) = harness else { return candidates };
+    let mut kept = Vec::with_capacity(candidates.len());
+    for c in candidates {
+        let since = c.health_at.map_or(0, |at| now.saturating_sub(at));
+        match crate::placement::sign_in::broken(&c.health, harness, since) {
+            Some(why) => down.push((c.name, why)),
+            None => kept.push(c),
+        }
+    }
     kept
 }
 
@@ -114,18 +156,22 @@ async fn this_machine(hub: &Hub) -> Candidate {
 }
 
 /// `dispatch --host auto`'s pick (and the host a dispatch on a busy machine suggests): this
-/// machine and every connected peer `dispatch_hosts` keeps, weighed for `work`.
-pub(super) async fn pick(hub: &Hub, work: Work) -> Value {
+/// machine and every connected peer `dispatch_hosts` keeps, weighed for `work`, without the
+/// ones whose sign-in for `harness` is broken (`signed_out`).
+pub(super) async fn pick(hub: &Hub, work: Work, harness: Option<&str>) -> Value {
     let registry = crate::placement::load_registry();
     hub_health::refresh(hub).await;
     let (candidates, _) = candidates(hub).await;
     // A brief goes to its host's daemon over a direct link (`requests.rs` `dispatch_brief`):
     // a machine only the hub reaches takes none yet.
     let candidates: Vec<Candidate> = candidates.into_iter().filter(|c| !c.via_hub).collect();
+    let mut down = Vec::new();
+    let candidates = signed_out(candidates, harness, crate::store::now_ms(), &mut down);
     let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());
     // The shadow judges only the hosts the pick weighs, not the ones `dispatch_hosts` leaves out.
     let (weighed, _) = dispatch_hosts(candidates.clone(), registry.as_ref(), work);
     let verdict = dispatch_place(candidates, &demoted, registry.as_ref(), work);
+    let verdict = crate::placement::with_down(verdict, &down);
     crate::shadow_admission::with_shadow("pick", verdict, &weighed)
 }
 

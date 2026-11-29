@@ -120,6 +120,12 @@ pub(crate) async fn host_health_with(
     if let Some(problems) = super::machine_health::problems().await {
         v.set("problems", problems);
     }
+    // The harnesses whose sign-in is broken here (`placement::sign_in`): placement skips this
+    // machine for a new lane of one of them.
+    let sign_in = hub.sign_in_census();
+    if sign_in.as_object().is_some_and(|o| !o.is_empty()) {
+        v.set("signIn", sign_in);
+    }
     if !origin.web_class() {
         v.set("host", json!(crate::hub::host_label()));
     }
