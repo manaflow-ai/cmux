@@ -725,6 +725,10 @@ fn serve_session(
     // apply or send one anyway: it never holds control (clipboard.rs).
     if crate::clipboard::offered(setup.clipboard && !view_only, display) {
         host_caps.push(cmux_rd_core::service::caps::CLIPBOARD_TEXT);
+        // Images and files ride the same control-only rule (clipboard.rs).
+        if crate::clipboard::media_offered(true) {
+            host_caps.push(cmux_rd_core::service::caps::CLIPBOARD_MEDIA);
+        }
     }
     let negotiated = match negotiate(&service, &caps, &[SERVICE_DESKTOP], &host_caps) {
         Ok(n) => n,

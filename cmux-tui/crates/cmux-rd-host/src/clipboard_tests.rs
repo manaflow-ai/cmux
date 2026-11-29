@@ -45,7 +45,7 @@ impl Pasteboard for Shared {
 }
 
 fn part(seq: u64, text: &str) -> ClipboardPart {
-    ClipboardPart { seq, text: text.into(), offset: None, total: None }
+    ClipboardPart { seq, text: text.into(), offset: None, total: None, kind: None }
 }
 
 fn sent_text(c: Option<Control>) -> Option<String> {
