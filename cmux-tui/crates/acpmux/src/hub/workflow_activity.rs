@@ -251,7 +251,7 @@ impl Hub {
                             // (`cmux_tools_answer.rs`).
                             let owner_env = self
                                 .resolve(&run.owner_session_id)
-                                .map(|owner| owner.meta().session_env.clone())
+                                .map(|owner| owner.read_meta(|m| m.session_env.clone()))
                                 .unwrap_or_default();
                             let env = child_session_env(&owner_env, allowed.as_deref());
                             self.new_session_with_id(
@@ -433,7 +433,7 @@ impl Hub {
                                 admission_open=false;
                                 if value.is_err() {continue;}
                                 admitted=true; drop(gate.take());
-                                waiting = session.status() == SessionStatus::Waiting || crate::claude_stdio::usage_limit_reached(session.meta().usage_limits.as_ref(), (super::now_ms() / 1000) as i64);
+                                waiting = session.status() == SessionStatus::Waiting || crate::claude_stdio::usage_limit_reached(session.read_meta(|m| m.usage_limits.clone()).as_ref(), (super::now_ms() / 1000) as i64);
                                 if automatic && recovery.waiting.is_some() {
                                     let admission_gate = self.workflow_runs.gate(&run.id).lock_owned().await;
                                     self.workflow_runs.store().authorize(&run.id,generation,&run.owner_session_id).map_err(workflow_error)?;
@@ -450,7 +450,7 @@ impl Hub {
                             event = events.recv() => {
                                 match event {
                                     Ok(event) if event.session_id == session.id => {
-                                        waiting = session.status() == SessionStatus::Waiting || crate::claude_stdio::usage_limit_reached(session.meta().usage_limits.as_ref(), (super::now_ms() / 1000) as i64);
+                                        waiting = session.status() == SessionStatus::Waiting || crate::claude_stdio::usage_limit_reached(session.read_meta(|m| m.usage_limits.clone()).as_ref(), (super::now_ms() / 1000) as i64);
                                         if admitted && !waiting && !nudge_reconciled && let Some(nudge) = &state.nudge {nudge_reconciled=self.workflow_nudge(run,generation,nudge).await?;}
                                         deadline.as_mut().reset(tokio::time::Instant::now()+stall);
                                     }
@@ -459,7 +459,7 @@ impl Hub {
                                 }
                             }
                             _ = &mut deadline, if admitted && !waiting => {
-                                if session.status() == SessionStatus::Waiting || crate::claude_stdio::usage_limit_reached(session.meta().usage_limits.as_ref(), (super::now_ms() / 1000) as i64) {
+                                if session.status() == SessionStatus::Waiting || crate::claude_stdio::usage_limit_reached(session.read_meta(|m| m.usage_limits.clone()).as_ref(), (super::now_ms() / 1000) as i64) {
                                     waiting = true;
                                     continue;
                                 }
@@ -489,7 +489,7 @@ impl Hub {
                                         deadline.as_mut().reset(tokio::time::Instant::now()+stall);
                                     }
                                     RecoveryAction::Restart {..} => {
-                                        let alternate = options.get("fallbackHarness").and_then(Value::as_str).filter(|h| *h != session.meta().harness)
+                                        let alternate = options.get("fallbackHarness").and_then(Value::as_str).filter(|h| *h != session.read_meta(|m| m.harness.clone()))
                                             .is_some() || options.get("fallbackRoute").and_then(Value::as_str)
                                                 .is_some_and(|r| options.get("route").and_then(Value::as_str) != Some(r));
                                         if !alternate {return Err(RpcError::internal("workflow stalled after nudge; no different permitted fallback harness or route configured"));}
@@ -545,7 +545,9 @@ impl Hub {
                                     let alternate = options
                                         .get("fallbackHarness")
                                         .and_then(Value::as_str)
-                                        .is_some_and(|h| h != session.meta().harness)
+                                        .is_some_and(|h| {
+                                            h != session.read_meta(|m| m.harness.clone())
+                                        })
                                         || options
                                             .get("fallbackRoute")
                                             .and_then(Value::as_str)
@@ -732,7 +734,7 @@ impl Hub {
         let session = self.resolve(&intent.session_id)?;
         if session.status() == SessionStatus::Waiting
             || crate::claude_stdio::usage_limit_reached(
-                session.meta().usage_limits.as_ref(),
+                session.read_meta(|m| m.usage_limits.clone()).as_ref(),
                 (super::now_ms() / 1000) as i64,
             )
         {
