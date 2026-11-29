@@ -137,6 +137,17 @@
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "attachments": {
+          "description": "Files to send with the message, as absolute paths on this Mac (a screenshot, a log): an image reaches the subagent as an image it sees, any other file by its path. Never paste a file's path into message to send it.",
+          "items": {
+            "minLength": 2,
+            "pattern": "^/",
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        },
         "id": {
           "minLength": 1,
           "type": "string"

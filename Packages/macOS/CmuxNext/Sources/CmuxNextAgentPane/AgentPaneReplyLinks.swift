@@ -398,7 +398,7 @@ extension AgentPaneModel {
             }
         }
         // Only the wire is remote so far (the handshake has not marked the chat): nothing here.
-        guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
+        guard !chatIsElsewhere else { return Self.replyFailure(.pathElsewhere) }
         let paths = replyPaths()
         // A raster image may also come from the extra image roots (read-only displays); any other file
         // the loader draws (an SVG, rebuilt without script or links; a PDF's first page) only from the
@@ -414,13 +414,13 @@ extension AgentPaneModel {
                 return Self.replyFailure(.pathInvalid)
             }
             let image = await replyLinks.readLocalImage(canonical)
-            guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
+            guard !chatIsElsewhere else { return Self.replyFailure(.pathElsewhere) }
             return Self.replyImage(image)
         case .root:
             // The read runs off the main actor, right after the check above; a chat that turned
             // remote while it ran gets none of its bytes (cx-k21v).
             let image = await replyLinks.readLocalImage(resolved.path)
-            guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
+            guard !chatIsElsewhere else { return Self.replyFailure(.pathElsewhere) }
             return Self.replyImage(image)
         case .denied: return Self.replyFailure(.pathDenied)
         case .outside: return Self.replyFailure(.pathOutsideRoots)

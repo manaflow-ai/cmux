@@ -58,7 +58,10 @@ impl crate::mux::Mux {
             meta.insert("provenance", provenance);
         }
         let text = render(std::slice::from_ref(message));
-        self.acp_prompt(session, id, text, meta)
+        // Files the sender uploaded to this chat (`cmux agents chat send --attach`): references the
+        // chat's acpmux resolves, an image to an image block the agent sees.
+        let attachments = message.field("attachments").as_array().cloned().unwrap_or_default();
+        self.acp_prompt_with_scope(session, id, text, attachments, meta, false)
     }
 
     /// Hands `text` to the acpmux session `session` as one prompt whose id
@@ -71,7 +74,7 @@ impl crate::mux::Mux {
         text: String,
         meta: Value,
     ) -> Handover {
-        self.acp_prompt_with_scope(session, prompt_id, text, meta, false)
+        self.acp_prompt_with_scope(session, prompt_id, text, Vec::new(), meta, false)
     }
 
     /// Hands a diff-comments review only to a session owned by this daemon.
@@ -84,7 +87,7 @@ impl crate::mux::Mux {
         text: String,
         meta: Value,
     ) -> Handover {
-        self.acp_prompt_with_scope(session, prompt_id, text, meta, true)
+        self.acp_prompt_with_scope(session, prompt_id, text, Vec::new(), meta, true)
     }
 
     fn acp_prompt_with_scope(
@@ -92,6 +95,7 @@ impl crate::mux::Mux {
         session: &str,
         prompt_id: &str,
         text: String,
+        attachments: Vec<Value>,
         meta: Value,
         require_local: bool,
     ) -> Handover {
@@ -117,9 +121,11 @@ impl crate::mux::Mux {
             link.close();
             return Handover::Unreachable;
         }
+        let mut prompt = vec![json!({"type": "text", "text": text})];
+        prompt.extend(attachments);
         let params = json!({
             "sessionId": session,
-            "prompt": [{"type": "text", "text": text}],
+            "prompt": prompt,
             "_meta": {"acpmux": meta},
         });
         // The turn's own answer comes when it ends; the link closes first.

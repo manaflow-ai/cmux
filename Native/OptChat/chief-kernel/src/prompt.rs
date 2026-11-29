@@ -661,7 +661,8 @@ macro_rules! home_rule {
   codex` on its defaults; a model or effort the user names wins). Never
   `workspace create` first: it adds a terminal. One agent per issue: look
   in `cmux --json workspace list` first and send to the chat already on it
-  (`cmux agents chat send`) instead of a second one. Its prompt holds the
+  (`cmux agents chat send`; a screenshot or file goes with `--attach FILE`,
+  never as a path in the text) instead of a second one. Its prompt holds the
   user's words for the task and the standing rules for agents the skill
   lists (do the work itself, with no other chats or workspaces; make a
   complete fix, not only an investigation; work on its own without asking

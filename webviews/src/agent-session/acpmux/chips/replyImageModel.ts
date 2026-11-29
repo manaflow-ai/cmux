@@ -56,3 +56,32 @@ export const loadEnded = (src: string) => {
   // another instance already retrying, and must hear that retry end too.
   waiting.get(src)?.forEach((wake) => wake());
 };
+
+/// Why a reply image is not shown, as the card's note says it (#44852: a bare "Image unavailable"
+/// left the reader guessing): the host's place for the path, else its load's error code.
+export type Why = "missing" | "denied" | "elsewhere" | "tooLarge" | "unreadable" | "unknown";
+export function unavailableReason(place: string | undefined, code: string | undefined): Why {
+  if (place === "missing") return "missing";
+  switch (code) {
+    case "link.path_invalid":
+      return "missing";
+    case "link.path_denied":
+      return "denied";
+    case "link.path_elsewhere":
+      return "elsewhere";
+    case "link.image_too_large":
+      return "tooLarge";
+    case "link.image_failed":
+      return "unreadable";
+    default:
+      return "unknown";
+  }
+}
+export const NOTE_KEY = {
+  missing: "image.unavailable.missing",
+  denied: "image.unavailable.denied",
+  elsewhere: "image.unavailable.elsewhere",
+  tooLarge: "image.unavailable.tooLarge",
+  unreadable: "image.unavailable.unreadable",
+  unknown: "image.unavailable",
+} as const;

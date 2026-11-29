@@ -13,6 +13,24 @@ export function callChipHost(method: string, params: Record<string, unknown>): P
     .catch(() => undefined);
 }
 
+/// Sends `method` to the host and keeps why it refused: `{value}` when it answered, `{code}` (the
+/// host's error code, `native.not_connected` without a host) when it did not. A reply image says
+/// why it is not shown (#44852) instead of a bare "Image unavailable".
+export function callChipHostResult(
+  method: string,
+  params: Record<string, unknown>,
+): Promise<{ value?: unknown; code?: string }> {
+  return Promise.resolve()
+    .then(() => call(method, params))
+    .then(
+      (value) => ({ value }),
+      (error: unknown) => {
+        const code = (error as { code?: unknown } | undefined)?.code;
+        return { code: typeof code === "string" ? code : "unknown" };
+      },
+    );
+}
+
 /// A path-backed image's preview, subject to the host's image size and access policy.
 export async function readLinkedImage(path: string): Promise<string | undefined> {
   const reply = (await callChipHost("image.load", { src: path })) as { src?: unknown } | undefined;

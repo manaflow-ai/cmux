@@ -3742,6 +3742,18 @@
           },
           "description": "Ancestor message ids, oldest first."
         },
+        "attachments": {
+          "required": false,
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "JsonValue"
+            },
+            "max_items": 64
+          },
+          "description": "The upload references the message carries (agent.message.send attachments); absent when it carries none."
+        },
         "deliveries": {
           "required": true,
           "type": {
@@ -17852,6 +17864,18 @@
               "min_length": 1,
               "max_length": 128
             }
+          },
+          "attachments": {
+            "required": false,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "ref",
+                "name": "JsonValue"
+              },
+              "max_items": 64
+            },
+            "description": "Files for acpmux recipients (acp:<session id> only; a terminal recipient is refused with validation.invalid, reason attachments_need_acp_recipient): ACP image or resource_link blocks, each naming an upload the sender made to the receiving chat in _meta.acpmux.upload.uploadId, at most 4096 bytes of JSON each, never inline bytes (reason attachment_not_a_reference). The delivery puts them after the text, and the chat's acpmux resolves each to the image the agent sees or the file's path."
           },
           "expected_revision": {
             "required": false,

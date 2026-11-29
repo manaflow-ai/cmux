@@ -99,7 +99,7 @@ struct AgentPaneRemoteChatPathTests {
         #expect(Set(places.keys) == (rig.model.remoteChat ? [shot.path] : []), "\(label) link.inspect: \(inspect)")
         #expect(value["policy"] != nil, "\(label) link.inspect: \(inspect)")
         // No remote image loader here: a remote chat's image is refused, never read on this Mac.
-        let refused = [AgentPaneReplyError.pathOutsideRoots.rawValue, AgentPaneReplyError.imageRefused.rawValue]
+        let refused = [AgentPaneReplyError.pathElsewhere.rawValue, AgentPaneReplyError.imageRefused.rawValue]
         for path in [shot.path, sshConfig.path, rig.outside.appendingPathComponent("gone.png").path] {
             let reply = await ask(rig.model, "image.load", ["src": path])
             #expect(errorCode(reply).map(refused.contains) == true, "\(label) image.load \(path): \(reply)")
@@ -311,7 +311,8 @@ struct AgentPaneRemoteChatPathTests {
                 return .success(picture)
             }
             let reply = await Self.ask(rig.model, "image.load", ["src": shot.path])
-            #expect(Self.errorCode(reply) == AgentPaneReplyError.pathOutsideRoots.rawValue, "\(wireOnly): \(reply)")
+            // The card says why (#44852): the chat is on another machine, not a file outside it.
+            #expect(Self.errorCode(reply) == AgentPaneReplyError.pathElsewhere.rawValue, "\(wireOnly): \(reply)")
             #expect((reply["value"] as? [String: Any])?["src"] == nil, "\(wireOnly): \(reply)")
             if let connection = opened.connection { rig.model.transport.close(connection: connection) }
         }

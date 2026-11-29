@@ -23,7 +23,7 @@ import { knownImageSize, rememberImageSize } from "../conversation/imageEntries"
 import { useUnsettledHeight } from "../conversation/unsettledHeights";
 import { useViewportReach } from "../useNearViewport";
 import { ImageViewerContext } from "../conversation/imageViewerContext";
-import { callChipHost } from "./host";
+import { callChipHost, callChipHostResult } from "./host";
 
 import { ElsewhereChip } from "./LinkChips";
 import { useMessageScope } from "./messageScope";
@@ -43,9 +43,16 @@ import {
   clicked,
   waiting,
   loadEnded,
+  unavailableReason,
+  NOTE_KEY,
 } from "./replyImageModel";
 
-type State = { kind: "idle" } | { kind: "loading" } | { kind: "shown"; src: string } | { kind: "failed" };
+/// `code`: why the host did not load it (its error code), when it said.
+type State =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "shown"; src: string }
+  | { kind: "failed"; code?: string };
 
 /// `auto`: load without a click. `clickFree`: that load is one the host may refuse (the image is
 /// not one it calls click-free after all); the page tells it so (`auto: true`), so a refusal spends
@@ -58,7 +65,7 @@ function useImageLoad(src: string, auto: boolean, clickFree = false) {
   const load = (byClick: boolean) => {
     setState({ kind: "loading" });
     const asked = !byClick && clickFree;
-    void callChipHost("image.load", asked ? { src, auto: true } : { src }).then((reply) => {
+    void callChipHostResult("image.load", asked ? { src, auto: true } : { src }).then(({ value: reply, code }) => {
       const data = (reply as { src?: unknown } | undefined)?.src;
       if (typeof data === "string" && data.startsWith("data:image/")) {
         declined.delete(src);
@@ -71,7 +78,7 @@ function useImageLoad(src: string, auto: boolean, clickFree = false) {
         setState({ kind: "idle" });
       } else {
         started.delete(src);
-        setState({ kind: "failed" });
+        setState({ kind: "failed", code });
       }
       loadEnded(src);
     });
@@ -270,14 +277,20 @@ function LocalImage({
     ) : (
       <>{fallback}</>
     );
-  const canOpen = outside ? policy.outsideRoots !== "text" : place !== "missing";
+  const why = unavailableReason(place, state.kind === "failed" ? state.code : undefined);
+  const canOpen = outside ? policy.outsideRoots !== "text" : why !== "missing" && why !== "elsewhere";
+  const note = t(NOTE_KEY[why]);
   const card = (
-    <span className={`cv-image-file${outside ? " is-outside" : ""}`} data-path={path}>
+    <span
+      className={`cv-image-file${outside ? " is-outside" : ""}`}
+      data-path={path}
+      data-why={outside ? undefined : why}
+    >
       <ImageIcon size={16} className="cv-chip__icon" />
       {alt && <span className="cv-image-file__alt">{alt}</span>}
       <span className="cv-image-file__name">{pathName(path)}</span>
       {outside && <Lock size={12} className="cv-chip__lock" />}
-      {!outside && <span className="cv-image-file__note">{t("image.unavailable")}</span>}
+      {!outside && <span className="cv-image-file__note">{note}</span>}
       {canOpen && (
         <button
           type="button"
@@ -320,7 +333,7 @@ function RemoteImage({
       <ImageIcon size={16} className="cv-chip__icon" />
       <span className="cv-image-placeholder__host">{host}</span>
       {state.kind === "failed" ? (
-        <span className="cv-image-placeholder__note">{t("image.unavailable")}</span>
+        <span className="cv-image-placeholder__note">{t(NOTE_KEY[unavailableReason(undefined, state.code)])}</span>
       ) : (
         <button type="button" className="cv-image-placeholder__load" disabled={state.kind === "loading"} onClick={load}>
           {t("image.load")}

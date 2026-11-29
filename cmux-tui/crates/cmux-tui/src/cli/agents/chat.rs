@@ -51,8 +51,8 @@ pub(in crate::cli) enum ChatCommand {
     Send {
         target: String,
         text: String,
-        /// `--attach` files: an agent message carries text only, so a send with any is refused
-        /// (`chat.attach_send_unsupported`) and names `chat new --attach`.
+        /// `--attach` files, uploaded to the chat and carried by the message as references
+        /// (`acp::upload_references`), so its agent sees an image as an image.
         attach: Vec<String>,
     },
     Read {
@@ -72,7 +72,7 @@ pub(in crate::cli) enum ChatCommand {
     },
 }
 
-/// `chat send <chat> [--] <text>`, `chat read <chat> [--after N]
+/// `chat send <chat> [--attach <file>]... [--] <text>`, `chat read <chat> [--after N]
 /// [--limit N]`, `chat new ...`, `chat state <chat>`, `chat interrupt
 /// <chat>` and `chat continue <chat> [[--] <text>]` (the words after `chat`).
 pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
@@ -187,11 +187,8 @@ pub(in crate::cli) fn run(
     origin: &str,
 ) -> Result<Value, CallFailure> {
     match command {
-        ChatCommand::Send { attach, .. } if !attach.is_empty() => {
-            Err(super::chat_control::attach_send_unsupported())
-        }
-        ChatCommand::Send { target, text, .. } => {
-            send(global, target, text, idempotency_key, origin)
+        ChatCommand::Send { target, text, attach } => {
+            send(global, target, text, attach, idempotency_key, origin)
         }
         ChatCommand::Read { target, after, limit } => read(global, target, *after, *limit),
         ChatCommand::New(chat) => super::chat_control::new(global, chat, origin),
@@ -554,13 +551,29 @@ fn send(
     global: &GlobalArgs,
     target: &str,
     text: &str,
+    attach: &[String],
     idempotency_key: Option<&str>,
     origin: &str,
 ) -> Result<Value, CallFailure> {
+    // Checked first: a file that is missing or unreadable sends nothing.
+    let files = super::chat_control::checked_attachments(attach)?;
     let found = scoped_chat(global, target)?;
     refuse_own_chat(&found.id, target)?;
     let socket = found.socket().map(Path::to_path_buf);
     let chat = found.id;
+    // The files go to the chat first, as uploads its acpmux holds; the message then carries only
+    // their references, under the daemon's policy like any text (#44852).
+    let attachments = if files.is_empty() {
+        Vec::new()
+    } else {
+        acp::upload_references(&chat, &files, socket.as_deref()).map_err(|error| {
+            not_run(
+                "attach.upload_failed",
+                format!("cannot send the files to chat {chat}: {error}; nothing was sent"),
+                json!({"chat": chat}),
+            )
+        })?
+    };
     let key = match idempotency_key {
         Some(key) => key.to_owned(),
         None => wire::random_idempotency_key()
@@ -577,6 +590,7 @@ fn send(
         reply_to: None,
         idempotency_key: Some(key.clone()),
         target_resolved: true,
+        attachments,
     };
     let sent =
         agent_message::send_and_deliver(global, &plan, text.to_owned()).map_err(|failure| {
@@ -612,6 +626,9 @@ fn send(
         "message_id": sent.message["id"],
         "state": delivery.map_or(Value::Null, |delivery| delivery["state"].clone()),
     });
+    if !attach.is_empty() {
+        result.set("attachments", json!(attach.len()));
+    }
     if let Some(reason) =
         delivery.and_then(|delivery| delivery.get("reason")).filter(|r| !r.is_null())
     {
@@ -1223,6 +1240,42 @@ pub(in crate::cli) mod acp {
             acpmux::deliver::deliver_attached(client, session, text, id, false, None, paths, &say)
                 .await
         })
+    }
+
+    /// Uploads each of `paths` to chat `session` (the files of a `chat send --attach`), always by
+    /// reference, and answers the blocks that name them (`acpmux::prompt_uploads`): a message to
+    /// a running chat goes through the cmux daemon, which stores and hands over a few hundred bytes
+    /// per file, never their bytes. The chat's acpmux resolves an image to an image block its agent
+    /// sees, any other file to its path. The owner token is left out: the daemon keeps the blocks
+    /// in its message list, and a refused prompt's uploads age out with the rest.
+    pub(in crate::cli) fn upload_references(
+        session: &str,
+        paths: &[std::path::PathBuf],
+        socket: Option<&Path>,
+    ) -> Result<Vec<Value>, String> {
+        block_on(async {
+            let client = client(socket).await?;
+            let say = |line: &str| eprintln!("{line}");
+            let mut blocks = Vec::with_capacity(paths.len());
+            for path in paths {
+                let file = std::fs::File::open(path)
+                    .map_err(|error| anyhow::anyhow!("cannot attach {}: {error}", path.display()))?;
+                let size = file.metadata()?.len();
+                let named =
+                    acpmux::attach::reference_for(&client, session, path, file, size, &say).await?;
+                blocks.extend(named.into_iter().map(without_owner));
+            }
+            Ok(blocks)
+        })
+    }
+
+    fn without_owner(mut block: Value) -> Value {
+        if let Some(upload) =
+            block.pointer_mut("/_meta/acpmux/upload").and_then(Value::as_object_mut)
+        {
+            upload.remove("owned");
+        }
+        block
     }
 
     /// Ends the session and deletes its record (`_acpmux/kill` with purge).
