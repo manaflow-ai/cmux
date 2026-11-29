@@ -109,6 +109,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `*.atlassian.net` | connects | the Jira integration: your company's Jira site, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `*.r2.cloudflarestorage.com` | connects | a large chat attachment you upload or open in cmux Cloud: the file's bytes go to cmux's storage bucket through a presigned URL the cmux API made | the attachment file's bytes | when you upload or open a large chat attachment in cmux Cloud | don't attach large files in Cloud chats |
 | `accounts.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
+| `aiplatform.googleapis.com` | connects | Google Vertex AI, when you give an agent (Gemini, Antigravity) a Google Cloud Vertex key | your prompts, the files and output the agent sends, and your Google Cloud key | when an agent uses your Vertex key | remove the Google Cloud key |
 | `api-staging.chatmux.dev` | connects | cmux's chat relay API on staging, only when chosen | your chatmux session's messages and your account token | only when you choose staging | release builds use production unless you choose staging |
 | `api.*.wdev.cmux.dev` | connects | the API of a cmux developer's preview stack, only when the iPhone app's backend override names one | the iPhone app's API requests and account token | only when the iPhone app's backend override names one | clear the backend override |
 | `api.anthropic.com` | connects | the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude | your prompts, the files and output the agent sends, and your Anthropic key | when an agent uses your Anthropic key or sign-in | remove the Anthropic key or sign-in |
@@ -163,6 +164,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `commons.wikimedia.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `compute.googleapis.com` | connects | only `cmux vm pool` (the CI runner pool tool, run by cmux's own CI with its own Google Cloud credential): lists, resumes and suspends the pool's instances by name; never run by the app | the CI pool's own requests with cmux CI's credential | only `cmux vm pool`, run by cmux's own CI | the app never runs it |
 | `docs.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
+| `downloads.claude.ai` | connects | the Claude Code installer's script and native build: claude.ai/install.sh redirects here, and `acpmux harness install claude` follows it | a plain download request, no account data | when you install Claude Code from the first-run Install button or `acpmux harness install claude` | don't install Claude Code |
 | `drive.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `drive.usercontent.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `files-next.cmux.com` | connects | downloads for the nightly NEXT channel: appcast, release notes and the in-app browser's Chromium runtime | your version and update channel; download requests | nightly NEXT update checks and the browser runtime download | `updates.checkAutomatically` off |
@@ -186,7 +188,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `models.dev` | connects | the public model list the daemon's live model catalog reads (new models in the model picker) | a plain download request, no account data | when the daemon refreshes its catalog | no setting yet |
 | `monitoring.googleapis.com` | connects | only `cmux vm pool` (the CI runner pool tool, run by cmux's own CI with its own Google Cloud credential): reads the pool instances' CPU use; never run by the app | the CI pool's own requests with cmux CI's credential | only `cmux vm pool`, run by cmux's own CI | the app never runs it |
 | `o4507547940749312.ingest.us.sentry.io` | connects | crash and error reports, scrubbed (below), only when telemetry is on | crash and error reports, scrubbed | only after you turn telemetry on | `app.sendAnonymousTelemetry` off (the default) |
-| `objects.githubusercontent.com` | connects | the pinned cmux-rd release download on a joined Linux machine (GitHub redirects release assets here) | a download request for the pinned cmux-rd release (no account data) | once per pinned cmux-rd version, on an x86_64 Linux machine joined to your hub | no setting yet; it never runs on a machine that is not joined |
+| `objects.githubusercontent.com` | connects | the same release and log files, on GitHub's older download host; also the pinned cmux-rd release download on a joined Linux machine | a download request for the file asked for (no account data) | when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub | no setting yet; the cmux-rd download never runs on a machine that is not joined |
 | `openaccess-api.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `openaccess-cdn.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `opencode.ai` | connects | OpenCode's config schema and installer, when you install OpenCode | a download request for the schema and installer | when you install OpenCode | don't install OpenCode |
@@ -197,7 +199,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `pypi.org` | connects | checks for a newer cmux CLI when installed with pip | a version lookup for the cmux CLI | when a pip-installed cmux CLI checks for a newer version | no setting yet |
 | `raw.githubusercontent.com` | connects | release media reels and raw files linked in agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
 | `registry.npmjs.org` | connects | checks for a newer cmux CLI when installed with npm; npm packages agents install | version lookups; package downloads agents ask for | when an npm-installed cmux CLI checks for a newer version, or an agent installs a package | no setting yet |
-| `release-assets.githubusercontent.com` | connects | the pinned cmux-rd release download on a joined Linux machine (GitHub redirects release assets here) | a download request for the pinned cmux-rd release (no account data) | once per pinned cmux-rd version, on an x86_64 Linux machine joined to your hub | no setting yet; it never runs on a machine that is not joined |
+| `release-assets.githubusercontent.com` | connects | a release file github.com redirects to: an agent's installer, a fork's release, or the pinned cmux-rd download on a joined Linux machine | a download request for the file asked for (no account data); GitHub learns the file asked for | when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub | no setting yet; the cmux-rd download never runs on a machine that is not joined |
 | `share-dev.cmux.dev` | connects | shared workspace links in development builds | the shared workspace link's contents | development builds only, or when you choose that stack | release builds never connect unless you choose it |
 | `share-staging.cmux.dev` | connects | shared workspace links on staging, only when chosen | the shared workspace link's contents | only when you choose staging | release builds use production unless you choose staging |
 | `share.cmux.dev` | connects | shared workspace links (production) | the shared workspace link's contents | when you share a workspace or open a shared link | don't share or open shared links |
@@ -225,6 +227,46 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 
 | Host | Kind | What for |
 |---|---|---|
+| `ai.azure.com` | opens | a page to get an API key, opened from Settings |
+| `app.baseten.co` | opens | a page to get an API key, opened from Settings |
+| `app.fireworks.ai` | opens | a page to get an API key, opened from Settings |
+| `bailian.console.aliyun.com` | opens | a page to get an API key, opened from Settings |
+| `build.nvidia.com` | opens | a page to get an API key, opened from Settings |
+| `cloud.cerebras.ai` | opens | a page to get an API key, opened from Settings |
+| `dev.meta.ai` | opens | a page to get an API key, opened from Settings |
+| `modelstudio.console.alibabacloud.com` | opens | a page to get an API key, opened from Settings |
+| `morphllm.com` | opens | a page to get an API key, opened from Settings |
+| `platform.kimi.ai` | opens | a page to get an API key, opened from Settings |
+| `platform.minimax.io` | opens | a page to get an API key, opened from Settings |
+| `platform.minimaxi.com` | opens | a page to get an API key, opened from Settings |
+| `platform.moonshot.cn` | opens | a page to get an API key, opened from Settings |
+| `z.ai` | opens | a page to get an API key, opened from Settings |
+| `ai.google.dev` | opens | a provider's setup docs, opened from Settings > Models |
+| `api-docs.deepseek.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `code.claude.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.api.nvidia.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.aws.amazon.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.baseten.co` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.cloud.google.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.fireworks.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.mistral.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.modelstudio.console.alibabacloud.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.ollama.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.together.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.x.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `docs.z.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `geminicli.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `inference-docs.cerebras.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `learn.chatgpt.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `learn.microsoft.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `platform.moonshot.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `www.morphllm.com` | opens | a provider's setup docs, opened from Settings > Models |
+| `grok.com` | opens | xAI's SuperGrok plans and sign-in pages, opened when you connect SuperGrok |
+| `www.grok.com` | opens | xAI's SuperGrok sign-in page, opened when you connect SuperGrok |
+| `kimi.com` | opens | Kimi's sign-in page, opened when you connect a Kimi subscription |
+| `www.kimi.com` | opens | Kimi's sign-in and API key pages, opened when you connect Kimi |
+| `kimi.ai` | opens | Kimi's sign-in page, opened when you connect a Kimi subscription |
+| `www.kimi.ai` | opens | Kimi's sign-in and API key pages, opened when you connect Kimi |
 | `lmstudio.ai` | opens | a provider's download page, opened from Settings |
 | `console.mistral.ai` | opens | a page to get an API key, opened from Settings |
 | `console.x.ai` | opens | a page to get an API key, opened from Settings |
@@ -308,6 +350,10 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 
 | Host | Kind | What for |
 |---|---|---|
+| `openai.azure.com` | identifier | an Azure endpoint suffix, to read the resource name from an Azure endpoint you enter; never fetched by itself |
+| `cognitiveservices.azure.com` | identifier | an Azure endpoint suffix, as `openai.azure.com` |
+| `services.ai.azure.com` | identifier | an Azure endpoint suffix, as `openai.azure.com` |
+| `api.llama.com` | identifier | the Meta Llama API's host name, compared to tell which provider an endpoint you enter belongs to; never fetched by itself |
 | `x.ai` | identifier | an xAI tool method name, not a host |
 | `customize.io` | identifier | the error code `cmux customize` prints when a file read or write fails, not a host |
 | `community.io` | identifier | the error code `cmux community` prints when a staging folder cannot be made, not a host |
@@ -337,7 +383,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `manaflow.ai` | identifier | an email domain of the cmux team: an account under it gets the team's verbose connectivity diagnostics, and the iPhone app reports its major connectivity incidents to the cmux mobile service for the team's Slack; nothing is sent to the domain itself |
 | `manaflow.com` | identifier | an email domain of the cmux team, as `manaflow.ai` |
 | `amazonaws.com` | identifier | a shared hosting domain, so sites under it are told apart |
-| `s3.amazonaws.com` | identifier | a shared hosting domain, so sites under it are told apart |
 | `www.apple.com` | identifier | an XML or SVG namespace, never fetched |
 | `appspot.com` | identifier | a shared hosting domain, so sites under it are told apart |
 | `ssh.dev.azure.com` | identifier | a git host name, so it is not shown as one of your computers |
@@ -370,7 +415,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `go.jp` | identifier | a public suffix, so sites under it are told apart |
 | `ne.jp` | identifier | a public suffix, so sites under it are told apart |
 | `or.jp` | identifier | a public suffix, so sites under it are told apart |
-| `or.kr` | identifier | a public suffix, so sites under it are told apart |
 | `azurewebsites.net` | identifier | a shared hosting domain, so sites under it are told apart |
 | `cloudfront.net` | identifier | a shared hosting domain, so sites under it are told apart |
 | `govt.nz` | identifier | a public suffix, so sites under it are told apart |
@@ -422,6 +466,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 
 | Host | Kind | What for |
 |---|---|---|
+| `api.business.githubcopilot.com` | example | a sample GitHub Copilot Business API URL in the Copilot URL check's own test |
+| `notgithubcopilot.com` | example | a look-alike host the Copilot URL check's own test makes sure is refused |
 | `api.datadoghq.com` | example | a sample secret's host in the env-secrets playground |
 | `hooks.stripe.com` | example | a sample secret's host in the env-secrets playground |
 | `http-intake.logs.datadoghq.com` | example | a sample secret's host in the env-secrets playground |
@@ -441,6 +487,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 
 | Host | Kind | What for |
 |---|---|---|
+| `tool.sh` | not-a-host | a script file name in a file-sync conformance test tree |
+| `try.sh` | not-a-host | the Try a pull request script's file name, which cmux Dev looks for on a Mac |
 | `command.io` | not-a-host | an error code for a custom command's file error |
 | `acpmux.io` | not-a-host | an error code for a failed write to the local acpmux socket in the SSH benchmark |
 | `cmux.app` | not-a-host | the app bundle name `cmux app try` builds and copies |

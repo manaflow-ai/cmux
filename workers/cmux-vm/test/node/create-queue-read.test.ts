@@ -7,6 +7,7 @@ import { hashApiKey } from "../../src/auth/credentials.ts";
 import type { ServiceKey } from "../../src/auth/service-keys.ts";
 import { CREATE_QUEUE_READ_PATH, handleCreateQueueRead } from "../../src/handlers/create-queue-read.ts";
 import { TenantId } from "../../src/lib/ids.ts";
+import type { AddressCensus } from "../../src/upstream/address-census.ts";
 
 const SETTINGS: CreateAdmissionSettings = { cap: 2, queueWaitMs: 60_000, leaseMs: 300_000 };
 
@@ -56,7 +57,7 @@ describe("GET /v1/internal/create-queue", () => {
 
   const deps = async (read: () => Promise<unknown> = async () => new CreateAdmissionQueue(memoryLedgerStorage()).snapshot(), settings: CreateAdmissionSettings | null = SETTINGS) => ({
     serviceKeys: [await keyFor("cloud-platform-production", PLATFORM, null), await keyFor("team-key", TEAM, new Set([TenantId.make("team-1")]))],
-    settings, read, now: () => 42,
+    settings, read, addresses: async (): Promise<AddressCensus | null> => null, now: () => 42,
   });
 
   it("answers a platform-wide service key with the counts, cap and background cap", async () => {
@@ -73,7 +74,25 @@ describe("GET /v1/internal/create-queue", () => {
 
   it("says the queue is off when PROVIDER_CREATE_CONCURRENCY turns it off", async () => {
     const response = await handleCreateQueueRead(request(PLATFORM), await deps(undefined, null));
-    expect(await response.json()).toEqual({ enabled: false, generated_at_ms: 42 });
+    expect(await response.json()).toEqual({ enabled: false, generated_at_ms: 42, addresses: null });
+  });
+
+  it("carries the last address census as counts and network ids, never a slug or range", async () => {
+    const census: AddressCensus = {
+      at: "2026-11-29T03:00:00Z",
+      account: { total: 10, running: 6, starting: 1, paused: 1, pausing: 0, stopped: 2, holding: 8 },
+      owners: { internal: 5, customer: 3, internalPaused: 1, customerPaused: 0, listed: 10, complete: true },
+      networks: [{ id: "net_1", slug: "lane-pool", cidr: "10.8.0.0/22", capacity: 1000, held: 820, ratio: 0.82 }],
+      networksComplete: true,
+      alerts: [{ id: "net_1", slug: "lane-pool", cidr: "10.8.0.0/22", capacity: 1000, held: 820, ratio: 0.82 }],
+    };
+    const response = await handleCreateQueueRead(request(PLATFORM), { ...(await deps()), addresses: async () => census });
+    const body = await response.json();
+    expect(body).toMatchObject({ enabled: true, addresses: {
+      at: census.at, account: census.account, owners: census.owners, networks_complete: true, alerts: 1,
+      networks: [{ id: "net_1", capacity: 1000, held: 820, ratio: 0.82 }],
+    } });
+    expect(JSON.stringify(body)).not.toMatch(/lane-pool|10\.8\./u);
   });
 
   it("is a 503 when the queue object does not answer in shape", async () => {

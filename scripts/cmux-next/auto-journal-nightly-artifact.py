@@ -124,7 +124,7 @@ def app_receipt(app: Path, build: str, source: str, repo: Path, required: str) -
     binaries = {}
     # Split NIGHTLY builds may launch the host/holder companions. Bind those too,
     # rather than describing the thin client's bytes as the running engine.
-    for name in ("cmux-tui", "acpmux", "cmux-tui-host", "cmux-holder", "cmux-cloud"):
+    for name in ("cmux-tui", "acpmux", "cmux-tui-host", "cmux-holder", "cmux-cloud", "cmux-cloud-plugin"):
         candidate = binary.parent / name
         if candidate.exists():
             candidate.resolve(strict=True).relative_to(app.resolve())
