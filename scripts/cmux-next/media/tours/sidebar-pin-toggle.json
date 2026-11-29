@@ -94,8 +94,8 @@
    "rpc": {
     "method": "debug.mouse",
     "params": {
-     "x": 24,
-     "y": 123,
+     "x": 20,
+     "y": 99,
      "action": "move"
     }
    },
@@ -106,8 +106,8 @@
    "rpc": {
     "method": "debug.mouse",
     "params": {
-     "x": 24,
-     "y": 123,
+     "x": 20,
+     "y": 99,
      "action": "click"
     }
    },
