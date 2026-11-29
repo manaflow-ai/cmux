@@ -206,10 +206,10 @@ final class NotificationCenterService {
         tasks.append(Task { [dockBadge] in await dockBadge.follow(DockBadge.activationPolicies()) })
     }
 
-    /// Follows `notifications.*` in every loaded snapshot.
+    /// Follows `notifications.*` as applied: each loaded snapshot and a Settings preview (a Volume drag, #66101).
     func follow(_ settings: SettingsController) {
         tasks.append(Task { [weak self] in
-            for await prefs in ObservationStream({ settings.snapshot.notifications }) {
+            for await prefs in ObservationStream({ settings.applied.notifications }) {
                 guard let self else { return }
                 if self.preferences != prefs { self.preferences = prefs }
                 self.updateDockBadge(self.currentUnreadCount())
