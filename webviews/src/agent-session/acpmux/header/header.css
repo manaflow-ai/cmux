@@ -20,6 +20,14 @@
    (gallery agent-pane.header-tools/density-*); test/chat-header-more-spacing.test.ts keeps it so. */
 .acpmux-header-tool{flex:none;display:inline-flex;align-items:center;justify-content:center;width:var(--acpmux-header-tool-size,var(--grid-pill,24px));height:var(--acpmux-header-tool-size,var(--grid-pill,24px));padding:0;border:0;border-radius:var(--ds-radius-md,6px);background:none;color:inherit;font:inherit;transition:background-color var(--acpmux-motion-hover,80ms) var(--acpmux-motion-ease,ease-out)}
 .acpmux-header-tool:disabled{color:var(--agent-muted)}
+/* A narrowing pane's fold (headerOverflow.ts useHeaderFold): the next tool to fold shrinks by the overflow the row has
+   left, its glyph scaling and fading with it, and once its square is gone it eats its gap too, so the row loses exactly
+   the overflow on every divider step and "..." stays on the pane's edge (Leo, 2026-11-29: "its browser icon then
+   terminal icon should gradually just shrink out of view, leaving only the session info, then leaving only hte
+   ellipsis"). With every quick action folded the panel toggle (Session Info) folds the same way, then waits in "...". */
+.acpmux-header-tool[data-header-shrink]{overflow:hidden;min-width:0;width:max(0px,calc(var(--acpmux-fold-base,var(--acpmux-header-tool-size,var(--grid-pill,24px))) - var(--acpmux-fold-shrink,0px)));margin-inline-start:min(0px,calc(var(--acpmux-fold-base,var(--acpmux-header-tool-size,var(--grid-pill,24px))) - var(--acpmux-fold-shrink,0px)));pointer-events:none}
+.acpmux-header-tool[data-header-shrink]>*{flex:none;opacity:var(--acpmux-fold-left,1);transform:scale(var(--acpmux-fold-left,1))}
+.acpmux-header-tools[data-header-fold-panel] .acpmux-header-panel-toggle{display:none}
 /* The chat menu's trigger is the app's horizontal ellipsis (the pack's action.more, SF Symbol ellipsis), as the
    transcript's and the queue's more buttons are (Leo 2026-11-04: "i guess we ought to just make this a horizontal
    ellipsis?"). Its dots span the glyph box like the other glyphs, so it takes the same square as every tool; the 16px

@@ -16,7 +16,9 @@
 // the chat can open one) and Turn off queueing (queueing.ts) are in the row's right-click menu. Steer
 // is the user's override: it steers the
 // prompt into the running turn and stops only its current step, so the agent reads it at once and
-// the turn runs on; to an agent that cannot steer it runs next. It never cancels a turn. Only a
+// the turn runs on. An agent that cannot steer (Antigravity, Gemini) cannot read it mid-turn, so
+// Steer stops the running turn and runs the prompt next (`_acpmux/queue_edit` `steer`): a deliberate Steer
+// reaches the model now, never only after the turn (Lucas, 2026-11-28). Only a
 // click steers, never a key: a held or repeated key once sent row after row (claude-sr2,
 // 2026-10-20). The row's right-click menu has Steer, Edit message, Open in side chat, Turn off
 // queueing, the moves and Delete.
@@ -809,15 +811,17 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     onSideChat &&
     ((entry: QueuedEntry) =>
       entry.images?.length || entry.held ? undefined : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
-  // A prompt sent now stays in place: to an agent that cannot steer acpmux marks it next
-  // (`queue_order`), so its row reads Steering until it runs; to an agent that steers it leaves
-  // once acpmux takes it (`dequeued`). Hiding it as leaving showed nothing until it ran (live run
-  // 2026-10-14).
+  // A prompt sent now stays in place until acpmux takes it: to an agent that steers it leaves once
+  // the running turn reads it (`dequeued`); to one that cannot, the turn stops and it runs next
+  // (`steer`, which acpmux decides on the agent's own `steering`). Hiding it as leaving showed
+  // nothing until it ran (live run 2026-10-14). An acpmux older than `steer` refuses the op: the row
+  // then sends `send_now`, as it did before, unless the refusal may have come after the edit applied.
   const sendNow =
     onChange &&
     ((entry: QueuedEntry) => {
       if (entry.next || sentNow.has(entry.id)) return;
-      void onChange(entry.id, { op: "send_now" })
+      void onChange(entry.id, { op: "steer" })
+        .catch((error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })))
         .then((ok) => {
           if (!ok) return;
           setSentNow((current) => new Set(current).add(entry.id));
