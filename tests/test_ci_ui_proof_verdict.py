@@ -714,7 +714,17 @@ class LookFailedTest(unittest.TestCase):
         step = next(s for s in wf["jobs"]["publish"]["steps"] if s.get("name") == "Post the proof record")
         # 2026-11-28, cmux#62400: the pool's token alone (pull_requests: read) was refused, and nothing said so.
         posters = re.findall(r"\$\{\{.*?\}\}", step["env"]["POST_TOKENS"])
-        self.assertEqual(posters[0], "${{ steps.cmux-bot-token.outputs.token }}")
+        # The first poster is a cmux-bot App token minted with issues: write (the record is an issue comment), by
+        # step id rather than one pinned name: cmux#65745 moved it to its own step and this test kept the old id.
+        first = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.token \}\}", posters[0])
+        self.assertIsNotNone(first, posters[0])
+        steps = wf["jobs"]["publish"]["steps"]
+        minted = next((s for s in steps if s.get("id") == first.group(1)), None)
+        self.assertIsNotNone(minted, f"no step {first.group(1)} in the publish job")
+        self.assertIn("create-github-app-token", minted["uses"])
+        self.assertEqual(minted["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+        self.assertEqual(minted["with"].get("permission-issues"), "write")
+        self.assertLess(steps.index(minted), steps.index(step))
         self.assertGreater(len(posters), 1)
         self.assertNotIn("github.token", step["env"]["POST_TOKENS"])  # github-actions[bot]: the gate does not trust it
         self.assertIn("ui_proof_verdict.py post-record", step["run"])
