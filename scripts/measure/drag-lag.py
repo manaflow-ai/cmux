@@ -4,14 +4,14 @@
 from finder down to cmux it causes a bunch of lag when i have multiple panes open").
 
 Run through scripts/measure/drag-lag.sh (it builds the arms and compiles the drag helper). By hand:
-  drag-lag.py --app "cmux DEV <tag>.app" --helper DRAG_SWEEP --scripts CMUX_REPO/scripts/cmux-next [--layouts n1,n4,n8,mixed,c1,c4,c8]
+  drag-lag.py --app "cmux DEV <tag>.app" --helper DRAG_SWEEP --scripts CMUX_REPO/scripts/cmux-next [--layouts n1,n4,n6,n8,mixed,c1,c4,c6,c8]
                     [--runs 5] [--sweep-s 3] [--out DIR] [--video] [--hover-control]
 Launches the app (isolated env, own socket, test window frame), builds each layout, then per run: clears debug.hangs,
 starts debug.frames/main_cpu, runs drag-sweep (zigzag over the whole window, ends over its own window: no drop),
 reads them back. One `sample` per layout spans all runs. Kills only the app it launched.
 
 Attachment drops into the chat composer (Leo 2026-11-29: "i wonder if similar things happen with drag and drop
-attachments. i feel like they do."): layouts c1, c4 and c8 are n1/n4/n8 with an agent chat opened in the focused
+attachments. i feel like they do."): layouts c1, c4, c6 and c8 are n1/n4/n6/n8 with an agent chat opened in the focused
 pane, and their drag dwells over that chat's composer (the bottom band of its pane, read from debug.layers) instead
 of sweeping the whole window, so every move is a dragover the composer page answers. Each run also reads the chat
 page's process CPU (debug.agent_pane pid: WebContent, or the Chromium renderer) across the sweep, since a page's
@@ -23,7 +23,7 @@ p = argparse.ArgumentParser()
 p.add_argument("--app", required=True)
 p.add_argument("--scripts", required=True, help="cmux repo scripts/cmux-next (bench_launch, state_wait, anim-perf)")
 p.add_argument("--helper", required=True, help="drag-lag-sweep.swift, compiled")
-p.add_argument("--layouts", default="n1,n4,n8,mixed,c1,c4,c8")
+p.add_argument("--layouts", default="n1,n4,n6,n8,mixed,c1,c4,c6,c8")
 p.add_argument("--runs", type=int, default=5)
 p.add_argument("--sweep-s", type=float, default=3.0)
 p.add_argument("--file", default="")
@@ -169,9 +169,12 @@ def open_chat():
     print(f"  chat pane {pane} engine {engine} page pid {pid} rect {CHAT['rect']} {got.get('error') or ''}", flush=True)
 
 
+CHAT_LAYOUTS = ("c1", "c4", "c6", "c8")
+
+
 def build(layout):
     action("workspace.newAtBottom", settle=1.5)
-    if layout in ("c1", "c4", "c8"):
+    if layout in CHAT_LAYOUTS:
         build_grid("n" + layout[1:])
         open_chat()
         return
@@ -181,9 +184,13 @@ def build(layout):
 def build_grid(layout):
     if layout == "n1":
         return
-    if layout in ("n4", "n8"):
+    if layout in ("n4", "n6", "n8"):
         for v in ("splitRight", "splitDown", "focusLeft", "splitDown"):
             action(v)
+        if layout == "n6":  # the 2x2 grid, then splits down to 6 panes (a Finder drag at 1 vs 6 panes)
+            n = 0
+            while len(shown_panes()) < 6 and n < 6:
+                action("splitDown"); n += 1
         if layout == "n8":
             for _ in range(4):
                 action("splitRight"); action("focusRight")
@@ -214,7 +221,7 @@ def composer_path():
 
 
 def sweep_path():
-    if LAYOUT[0] in ("c1", "c4", "c8"):
+    if LAYOUT[0] in CHAT_LAYOUTS:
         return composer_path()
     x, y, w, h = WINDOW
     rows = 5
