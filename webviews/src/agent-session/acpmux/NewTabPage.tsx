@@ -332,6 +332,7 @@ export function NewTabPage({
       allowImages: snapshot.summary?.promptCapabilities?.image !== false,
       pasteTarget: (target) => (kind === "agent" && fieldElement()?.contains(target) ? { uploads: false } : undefined),
       dropZone: () => fieldElement()?.closest(".acpmux-newtab") ?? null,
+      dropTarget: () => fieldElement()?.closest(".acpmux-newtab-box") ?? null,
     });
   const holdForAttachments = useSendWhenAttached(unsettled);
   const command = useNewTabCommand(

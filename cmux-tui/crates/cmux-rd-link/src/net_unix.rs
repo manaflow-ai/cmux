@@ -19,6 +19,11 @@ pub(super) fn raw_stream(stream: &TcpStream) -> Raw {
     stream.as_raw_fd()
 }
 
+/// Whether a nonblocking connect has finished its handshake: the peer has an address.
+pub(super) fn stream_connected(stream: &TcpStream) -> io::Result<bool> {
+    Ok(stream.peer_addr().is_ok())
+}
+
 /// A non-blocking pipe used as a wake-up: a byte means "look at the queue".
 pub(super) struct Wake {
     read: RawFd,

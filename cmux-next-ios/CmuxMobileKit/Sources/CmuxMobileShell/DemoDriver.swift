@@ -26,7 +26,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-offline", "retry-workspaces-updating", "retry-home-updating", "retry-chat-updating", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "resume-chat", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-offline-cover", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat"]).union(feedClosedTabsNames)
+    nonisolated static let names: Set<String> = Set(["drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-offline", "retry-workspaces-updating", "retry-home-updating", "retry-chat-updating", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-fit", "ws-terminal-reattach", "ws-terminal-offline-cover", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -217,6 +217,18 @@ struct DemoDriver {
             shell.tab = .home
             shell.homePath.append(ChiefRoute())
         case "ws-terminal": await workspaceTerminal()
+        case "ws-terminal-fit":
+            if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-reset-fit") {
+                UserDefaults.standard.removeObject(forKey: TerminalFitToPhoneMemory.keyPrefix + "zsh")
+                UserDefaults.standard.set(false, forKey: CmuxMobilePreferences.Key.terminalFitToPhone)
+            }
+            // Feed a simulated Mac through the production session choice and title
+            // action, including its rebuild and persisted per-program preference.
+            shell.terminalTabs.sessionProvider = { _, _ in MockTerminalSession(instantIntro: true) }
+            shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
+            shell.tab = .workspaces
+            await pause(1.0)
+            if let ws = shell.store.workspace(id: "ws-cmux") { shell.workspacesPath = [ws] }
         case "ws-terminal-idle":
             // The zsh tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after.
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
@@ -352,6 +364,7 @@ struct DemoDriver {
         case "onboarding": break  // driven by CmuxMobileOnboarding's script until the shell appears
         case "live": await live()
         case "live-terminal": await liveTerminal()
+        case "live-screens": await liveScreens()
         case "live-attach": await liveAttach()
         case "approve": await approve()
         case "workspace-new": await workspaceNew()
@@ -399,18 +412,6 @@ struct DemoDriver {
                 var summary = summary
                 summary.status = .idle
                 return MockAgentSession(summary: summary, richFirstTurn: false, history: true)
-            }
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
-        case "resume-chat":
-            // The chat's link drops when the app goes to the background and comes back 12 s after it
-            // returns, past the old 10 s notice bound (ResumeNoConnectionChromeUITests): the chat
-            // shows its kept rows and takes a send, and says nothing about the link.
-            AgentSessionDirectory.shared.makeSource = { summary in
-                var summary = summary
-                summary.status = .idle
-                return DroppingOnBackgroundSource(inner: MockAgentSession(summary: summary, richFirstTurn: false, history: true),
-                                                  backAfter: .seconds(12))
             }
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
@@ -924,6 +925,45 @@ struct DemoDriver {
         step("live-terminal shown")
     }
 
+    /// Live end to end (real Mac), the pair-e2e rig's screens leg (ask-02dd2cc9ee: "im also getting this in
+    /// several screens despite my mac being connected"): with the link up, Home, Workspaces, the Mac's
+    /// terminal, Chief and Chief's settings in turn. Each `demo step: live-screens <name> <presence>` line is
+    /// the rig's cue to screenshot; `presence` is the one Mac state every screen reads (``MacPresence``).
+    private func liveScreens() async {
+        step("live-screens start")
+        guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-screens no link") }
+        let macID = { shell.store.workspaces.first?.macID ?? shell.store.activeTeam?.macs.first?.id }
+        func shown(_ name: String) async {
+            await pause(3)
+            step("live-screens \(name) \(shell.store.macPresence(macID()))")
+            await pause(2.5)  // the rig's screenshot
+        }
+        shell.tab = .home
+        await shown("home")
+        shell.tab = .workspaces
+        await shown("workspaces")
+        if await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
+           let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
+           let tab = ws.tabs.first(where: { $0.kind == .terminal }) {
+            shell.store.requestOpen(tabID: tab.id, in: ws.id)
+            shell.workspacesPath = [ws]
+            await pause(2)
+            WorkspaceDemoDirector.shared.post(.activate(tab.id))
+            if let model = shell.terminalTabs.model(forTabID: tab.id) { await until(30) { model.connectionState.isAttached } }
+            await shown("terminal")
+            shell.workspacesPath = []
+        } else {
+            step("live-screens no terminal")
+        }
+        shell.tab = .home
+        await pause(1)
+        shell.homePath.append(ChiefRoute())
+        await shown("chief")
+        ChiefDemoHook.shared.openSettings()
+        await shown("chief-settings")
+        step("live-screens end")
+    }
+
     /// Live end to end (real Mac), the pair-e2e rig's attachment leg: a big video picked into the
     /// first terminal's composer (`-CmuxMobileAttachE2EFile PATH`) uploads to the Mac with progress on
     /// its tile; the rig screenshots at each `demo step: live-attach ...` line. Then the tile is removed
@@ -979,8 +1019,87 @@ struct DemoDriver {
         step("live-attach cancelled-and-sent readback=\(marker) attachments=\(model.attachments.count) uploading=\(model.isUploading) composerFree=\(free) text=\(model.composerText.isEmpty ? "sent" : "NOT sent") in \(ms) ms")
         await pause(3)
         step("live-attach after-cancel \(model.demoUploadState())")
+        guard await liveAttachImage(model) else { return }
         await pause(3)
         step("live-attach shown")
+    }
+
+    /// Uses the existing paired Mac, its terminal and the production image encoder/upload queue.
+    /// The rig independently reads the received files and dimensions on the Mac at each step.
+    private func liveAttachImage(_ model: TerminalModel) async -> Bool {
+        guard let root = UserDefaults.standard.string(forKey: "CmuxMobileAttachE2ERoot") else {
+            step("live-attach no image-root"); return false
+        }
+        let firstDirectory = root + "/picked"
+        let sendDirectory = root + "/sent"
+        model.composerText = "cd " + ComposerSubmit.shellQuoted(firstDirectory)
+        model.send()
+        guard await until(30, { model.attachmentSender?.uploadDestination?.cwd == firstDirectory }),
+              let original = model.demoPickAttachmentImage() else {
+            step("live-attach no image-pick"); return false
+        }
+        guard await until(60, {
+            guard let tile = model.attachments.first else { return false }
+            return model.demoAttachmentProgress(tile)?.stage == .done
+        }), let tile = model.attachments.first,
+              let progress = model.demoAttachmentProgress(tile),
+              let path = progress.macPath,
+              path.hasPrefix(firstDirectory + "/"),
+              tile.data == original,
+              progress.totalBytes > 0, progress.totalBytes < UInt64(original.count),
+              !model.isUploading else {
+            step("live-attach no image-pretransfer"); return false
+        }
+        // Send has not been pressed. Both the file and the original must already exist.
+        step("live-attach image-ready original=\(original.count) payload=\(progress.totalBytes) confirmed=\(progress.confirmedBytes) sent=\(progress.sentBytes) path=\(path)")
+
+        // Change the real shell's directory while the image stays in the composer. This is
+        // direct terminal input, not a fake destination closure; the live tree must observe it.
+        var inputFailed = false
+        let sent = model.session.sendPasteAndSubmit("cd " + ComposerSubmit.shellQuoted(sendDirectory),
+                                                    notSent: { inputFailed = true },
+                                                    maybeSent: { inputFailed = true })
+        guard sent, await until(30, { model.attachmentSender?.uploadDestination?.cwd == sendDirectory }),
+              !inputFailed, model.attachments.first?.data == original else {
+            step("live-attach no image-destination-change"); return false
+        }
+        let nonce = String(UUID().uuidString.prefix(8))
+        let marker = "image-" + nonce
+        // A shell function accepts the actual path inserted by the composer. Only an existing
+        // file in the new folder yields the marker; splitting its literal avoids echo matches.
+        let check = "cmux_attachment_check() { [ \"$#\" -eq 1 ] && [ -f \"$1\" ] && "
+            + "case \"$1\" in " + ComposerSubmit.shellQuoted(sendDirectory) + "/*) printf '%s%s\\n' 'image-' '"
+            + nonce + "';; esac; }; printf '%s%s\\n' 'defined-' '" + nonce + "'"
+        let defined = model.session.sendPasteAndSubmit(check,
+                                                       notSent: { inputFailed = true },
+                                                       maybeSent: { inputFailed = true })
+        guard defined, await until(15, {
+            model.rowsForSaving()?.split(separator: "\n").contains {
+                $0.trimmingCharacters(in: .whitespaces) == "defined-" + nonce
+            } == true
+        }), !inputFailed else { step("live-attach no image-check-command"); return false }
+        // A command prefix in the terminal, then the composer's normal attachment-path insertion.
+        model.sendText("cmux_attachment_check ")
+        model.composerText = ""
+        model.sendWithoutReturn()
+        guard await until(60, { model.attachments.isEmpty && !model.isUploading }), !inputFailed else {
+            step("live-attach no image-send"); return false
+        }
+        model.session.send(Data([13]))
+        guard await until(15, {
+            model.rowsForSaving()?.split(separator: "\n").contains {
+                $0.trimmingCharacters(in: .whitespaces) == marker
+            } == true
+        }) else { step("live-attach no image-readback"); return false }
+        step("live-attach image-sent readback=\(marker) original=\(original.count) destination=\(sendDirectory)")
+        // Leave the temporary image folders before the rig removes its received files.
+        let rigDirectory = (root as NSString).deletingLastPathComponent
+        model.composerText = "cd " + ComposerSubmit.shellQuoted(rigDirectory)
+        model.send()
+        guard await until(30, { model.attachmentSender?.uploadDestination?.cwd == rigDirectory }) else {
+            step("live-attach no image-cleanup-cwd"); return false
+        }
+        return true
     }
 
     /// Live end to end (real Mac): Mac online and connected, the daemon's
@@ -1582,70 +1701,6 @@ final class CatchingUpSource: AgentSessionSource {
     }
 
     func send(_ intent: AgentClientIntent) { inner.send(intent) }
-}
-
-/// A chat whose link drops while the app is in the background and comes back `backAfter` once it
-/// returns, as a real link after a long background (`-cmux-mobile-demo resume-chat`). It says what
-/// the real source says (disconnected, catching up) and holds what is sent meanwhile.
-@MainActor
-final class DroppingOnBackgroundSource: AgentSessionSource {
-    let inner: MockAgentSession
-    let backAfter: Duration
-    private var down = false
-    private var held: [AgentClientIntent] = []
-    private var continuation: AsyncStream<AgentSessionEvent>.Continuation?
-    private var observers: [NSObjectProtocol] = []
-
-    init(inner: MockAgentSession, backAfter: Duration) {
-        self.inner = inner
-        self.backAfter = backAfter
-    }
-
-    var summary: AgentSessionSummary { inner.summary }
-    var loadsHistory: Bool { true }
-
-    func events() -> AsyncStream<AgentSessionEvent> {
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
-        self.continuation = continuation
-        let inner = inner
-        Task { @MainActor in
-            for await event in inner.events() { continuation.yield(event) }
-            continuation.finish()
-        }
-        let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.drop() }
-        })
-        observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.comeBackLater() }
-        })
-        return stream
-    }
-
-    private func drop() {
-        down = true
-        continuation?.yield(.status(.disconnected))
-        continuation?.yield(.historyLoading(true))
-    }
-
-    private func comeBackLater() {
-        let wait = backAfter
-        Task { @MainActor [weak self] in
-            // Demo only: stands in for a link that takes this long to come back.
-            try? await Task.sleep(for: wait)
-            guard let self, self.down else { return }
-            self.down = false
-            self.continuation?.yield(.status(.idle))
-            self.continuation?.yield(.historyLoading(false))
-            let held = self.held
-            self.held = []
-            for intent in held { self.inner.send(intent) }
-        }
-    }
-
-    func send(_ intent: AgentClientIntent) {
-        if down { held.append(intent) } else { inner.send(intent) }
-    }
 }
 /// A demo chat whose last turn failed on a rate limit, after the mock's history: the error card
 /// with Retry and Retry with another model (the mock offers three models).
