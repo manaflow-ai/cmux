@@ -824,8 +824,8 @@ impl Inner {
         {
             static SAVES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let n = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if n == 0 || n == 50 || n == 300 {
-                tracing::warn!("LOCALT meta-save #{n} overlay={} id={} bt={}", order.metas.len(), meta.id, std::backtrace::Backtrace::force_capture());
+            if n == 0 || n == 50 || n == 300 || n == 520 {
+                tracing::warn!("LOCALT meta-save #{n} overlay={} id={} bt={}", order.metas.len(), meta.id, std::backtrace::Backtrace::force_capture().to_string().lines().filter(|l| l.contains("acpmux::")).map(|l| l.trim()).collect::<Vec<_>>().join(" | "));
             }
         }
         let (names, hashes) = shape(&fields, &hashes, order.images.get(&meta.id));
