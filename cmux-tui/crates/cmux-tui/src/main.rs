@@ -1899,8 +1899,7 @@ pub fn main() -> std::process::ExitCode {
     }
     // Before any mode can serve `identify` or `ping`, or run acpmux.
     cmux_tui_core::server::install_build_stamp(build_stamp());
-    // The connection layer's half of the mux, before any mode builds one (RFD 0174 step 5b).
-    cmux_tui_core::server::install_hooks();
+    cmux_tui_core::server::hooks::install_hooks(); // before any mode builds a mux
     cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
     acpmux::hub::install_build(acpmux_build_id::build());
     // acpmux is headless; its interactive commands open the terminal UI this binary links.

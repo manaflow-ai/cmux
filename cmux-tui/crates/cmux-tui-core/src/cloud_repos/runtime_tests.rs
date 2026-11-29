@@ -465,7 +465,8 @@ fn cloud_repo_runtime_uses_actual_bound_custom_daemon_socket() {
         &fixture.session,
         path.clone(),
         fixture.mux.clone(),
-    );
+    )
+    .expect("serve the test session socket");
     let runtime = Runtime::new(&fixture.mux, fixture.root.join("home"));
     assert_eq!(runtime.seed_socket, path);
     drop(pending);

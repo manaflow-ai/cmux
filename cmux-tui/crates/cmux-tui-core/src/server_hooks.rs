@@ -113,7 +113,7 @@ pub(crate) struct ServerHooks {
     /// Binds `session`'s socket at `path` and serves `mux` on it, restoring; the returned guard
     /// stops it when dropped (`server::bind_session_socket`, `serve_restoring`, `attach`).
     #[cfg(test)]
-    pub(crate) serve_session_socket_for_test: fn(&str, PathBuf, Arc<Mux>) -> Box<dyn std::any::Any>,
+    pub(crate) serve_session_socket_for_test: fn(&str, PathBuf, Arc<Mux>) -> anyhow::Result<Box<dyn std::any::Any>>,
 }
 
 static HOOKS: OnceLock<ServerHooks> = OnceLock::new();
