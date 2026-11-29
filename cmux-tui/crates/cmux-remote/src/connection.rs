@@ -26,6 +26,7 @@ mod backoff;
 mod error;
 mod handshake;
 mod heartbeat;
+mod token_bucket;
 
 use backoff::jittered_delay;
 pub use error::ConnectionError;
@@ -34,6 +35,7 @@ use error::{failure_with_cause, reconnectable_session_error, retryable_connectio
 use handshake::{Established, establish_physical_links};
 pub(crate) use handshake::{LinkRejected, send_link_ready, send_link_rejection};
 use heartbeat::run_heartbeat;
+pub(crate) use token_bucket::TokenBucket;
 
 /// Whether `group`'s selected path is `path` (both known).
 async fn on_path(group: &Arc<dyn LinkGroup>, path: Option<&str>) -> bool {
@@ -207,49 +209,6 @@ impl ReconnectPolicy {
     }
 }
 
-/// The redial budget's state. Tokio's clock, so a paused test clock drives it.
-#[derive(Debug)]
-pub(crate) struct TokenBucket {
-    budget: RedialBudget,
-    tokens: u32,
-    refilled_at: tokio::time::Instant,
-}
-
-impl TokenBucket {
-    pub(crate) fn new(budget: RedialBudget, now: tokio::time::Instant) -> Self {
-        Self { budget, tokens: budget.capacity, refilled_at: now }
-    }
-
-    fn refill(&mut self, now: tokio::time::Instant) {
-        if self.tokens >= self.budget.capacity {
-            self.refilled_at = now;
-            return;
-        }
-        let interval = self.budget.refill_interval.as_nanos().max(1);
-        let earned = now.saturating_duration_since(self.refilled_at).as_nanos() / interval;
-        if earned == 0 {
-            return;
-        }
-        let earned = u32::try_from(earned).unwrap_or(u32::MAX);
-        self.tokens = self.tokens.saturating_add(earned).min(self.budget.capacity);
-        self.refilled_at = if self.tokens >= self.budget.capacity {
-            now
-        } else {
-            self.refilled_at + self.budget.refill_interval * earned
-        };
-    }
-
-    /// Spend a token, or say when the next one arrives.
-    pub(crate) fn take(&mut self, now: tokio::time::Instant) -> Result<(), tokio::time::Instant> {
-        self.refill(now);
-        if self.tokens == 0 {
-            return Err(self.refilled_at + self.budget.refill_interval);
-        }
-        self.tokens -= 1;
-        Ok(())
-    }
-}
-
 /// Supplies a fresh transport group after the current route fails. The
 /// authentication/session layer stays above this interface, so cycling from a
 /// direct socket to Iroh or a relay cannot change daemon authority.
@@ -311,6 +270,12 @@ pub trait SleepGate: Send + Sync {
     /// Whether the machine is asleep now. A read that fails answers false:
     /// the link probes as it would without a gate.
     async fn asleep(&self) -> bool;
+    /// Whether the link reads the gate before every heartbeat and redial,
+    /// not only once idle for [`Self::look`]. A machine paused within one
+    /// look of the last send otherwise gets a probe before the first read.
+    fn read_while_busy(&self) -> bool {
+        false
+    }
 }
 
 /// Told how each attempt to reattach an established session's carrier (a
@@ -617,22 +582,6 @@ impl ClientConnection {
         let look = self.sleep_gate()?.look();
         let since = self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         (since.elapsed() >= look).then_some(look)
-    }
-
-    /// Whether the link must send nothing now: it is idle and its gate says
-    /// the machine is asleep. Reads the gate (only when idle) and records the
-    /// answer as the quiet hold.
-    async fn hold_quiet(&self) -> bool {
-        let Some(gate) = self.sleep_gate() else { return false };
-        if self.idle_look().is_none() {
-            self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
-            return false;
-        }
-        let asleep = gate.asleep().await;
-        // An action while the read ran wins: its byte is the wake.
-        let asleep = asleep && self.idle_look().is_some();
-        self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, asleep) != asleep);
-        asleep
     }
 
     /// Returns once the link may send: at once unless it holds quiet, else
@@ -1251,6 +1200,7 @@ impl ClientConnection {
         }
         let next = prepared.commit()?;
         let generation = next.generation();
+        let duplicate_window = next.duplicate_window_left();
         let previous = std::mem::replace(&mut *active_group, group.clone());
         *active_session = next;
         self.mark_received();
@@ -1283,7 +1233,14 @@ impl ClientConnection {
         // dropped JoinHandle detaches a task that still owns both old carriers
         // and closes them instead of leaking the displaced group.
         let close_previous_group = !Arc::ptr_eq(&previous, &group);
+        // RFD 0164 A5 (`CMUX_REMOTE_DUPLICATE_MS`): the new session sends its interactive
+        // frames on the old carrier too and reads both, so the old session only stops
+        // reading now and closes when the window ends. Off, this is `None`.
+        let duplicate_window = duplicate_window.filter(|_| current.retire_reader());
         let retirement = tokio::spawn(async move {
+            if let Some(window) = duplicate_window {
+                tokio::time::sleep(window).await;
+            }
             let _ = tokio::time::timeout(TERMINAL_SHUTDOWN_TIMEOUT, async {
                 if close_previous_group {
                     let _ = tokio::join!(current.close(), previous.close());
@@ -1293,7 +1250,9 @@ impl ClientConnection {
             })
             .await;
         });
-        let _ = retirement.await;
+        if duplicate_window.is_none() {
+            let _ = retirement.await;
+        }
         Ok(())
     }
 
