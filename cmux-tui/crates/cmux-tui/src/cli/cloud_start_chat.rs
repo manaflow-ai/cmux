@@ -3351,7 +3351,9 @@ pub(super) fn exec(runner: &mut dyn Runner, machine: &str, script: &str) -> Resu
                 }
             }
         }
-        Err(error) if machine_unknown(&error) => unknown_machine_again(runner, machine, &args, error)?,
+        Err(error) if machine_unknown(&error) => {
+            unknown_machine_again(runner, machine, &args, error)?
+        }
         other => other?,
     };
     Ok(at(&result, "stdout").as_str().unwrap_or_default().to_owned())
@@ -3395,7 +3397,9 @@ fn unknown_machine_again(
             let message = at(&error, "message").as_str().unwrap_or_default();
             error.set(
                 "message",
-                json!(format!("{message} (the app had not loaded its Cloud machines, so the machine may run)")),
+                json!(format!(
+                    "{message} (the app had not loaded its Cloud machines, so the machine may run)"
+                )),
             );
             error.set("list_unread", json!(true));
             return Err(error);

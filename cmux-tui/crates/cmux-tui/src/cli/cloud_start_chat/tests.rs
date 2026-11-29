@@ -4446,7 +4446,8 @@ fn an_exec_refused_for_an_unknown_machine_is_checked_against_the_loaded_list() {
     };
     let unloaded = || ok(json!({"loaded": false, "account": {"signed_in": true}, "machines": []}));
     let with = |ids: &[&str]| {
-        let rows: Vec<Value> = ids.iter().map(|id| json!({"machine_id": id, "title": id})).collect();
+        let rows: Vec<Value> =
+            ids.iter().map(|id| json!({"machine_id": id, "title": id})).collect();
         ok(json!({"loaded": true, "account": {"signed_in": true}, "machines": rows}))
     };
 
