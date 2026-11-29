@@ -216,6 +216,40 @@ def web_pane_leg(simctl, udid, bundle_id, ios_app, phone_env, phone_log, phone_s
     return True
 
 
+def terminal_leg(simctl, sims, udid, bundle_id, tag, sock, phone_env, phone_log, phone_shot, out, note):
+    """The ios-e2e gate's six terminal steps (scripts/e2e/ios-e2e-run.sh) on the paired phone, against the
+    rig Mac's real shell: echo round trip, burst + scrollback, alt screen, Ctrl-C, background/foreground
+    replay, input after it. Each step asserts both sides: the phone's screen (OCR) and the Mac app's own
+    terminal text (debug.surfaces). The phone opens the Mac's terminal by the DEBUG `live-terminal` demo,
+    on a relay-only link (-cmuxMobile.dev.relayOnly YES, the Developer toggle: the gate's relay policy)."""
+    since = time.monotonic()
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-terminal",
+                             "-cmuxMobile.dev.relayOnly", "YES"], env=phone_env, check=True, capture_output=True)
+    hit = phone_log.wait_at(re.compile(r"demo step: live-terminal (shown|no \w+)"), 240, since=since)
+    if not hit or hit[1].group(1) != "shown":
+        why = hit[1].group(0) if hit else "no `live-terminal shown` line in 240 s"
+        note(f"- terminal: FAIL before the steps: {why}; {phone_shot('terminal-fail')}")
+        return False
+    evidence = os.path.join(out, "terminal-e2e")
+    log_path = os.path.join(out, "terminal-e2e.log")
+    try:
+        with open(log_path, "w") as log:
+            done = subprocess.run([os.path.join(ROOT, "scripts/e2e/ios-e2e-run.sh"), "--tag", tag, "--sim-udid", udid,
+                                   "--sim-set", sims, "--bundle-id", bundle_id, "--socket", sock,
+                                   "--evidence-dir", evidence],
+                                  stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=1500)
+    except subprocess.TimeoutExpired:
+        note(f"- terminal: FAIL, the driver ran past 1500 s; terminal-e2e.log; {phone_shot('terminal-timeout')}")
+        return False
+    lines = [line.strip() for line in open(log_path, errors="replace") if line.strip()]
+    verdict = next((line for line in reversed(lines) if line.startswith(("E2E PASS", "E2E FAIL"))), None)
+    steps = [line for line in lines if line.startswith("== step ")]
+    note(f"- terminal: {'PASSED' if done.returncode == 0 else 'FAIL'} ({verdict or 'no verdict line'}, exit "
+         f"{done.returncode}; {len(steps)} steps started; terminal-e2e.log, terminal-e2e/)")
+    return done.returncode == 0
+
+
 def attach_leg(simctl,udid, bundle_id, phone_env, phone_log, phone_shot, work, note):
     """A picked 8 GiB video in the paired Mac's first terminal composer (DEBUG demo `live-attach`)
     shows progress on its tile while it uploads to the real Mac's hostd, then is removed mid-send
@@ -506,6 +540,9 @@ def main():
     ap.add_argument("--screens", action="store_true")
     # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
     ap.add_argument("--web-pane", action="store_true")
+    # The terminal leg (cmux-next-ios-sim.sh pair-e2e's terminal word, or the commit's Pair-E2E-Terminal: 1
+    # trailer; the iOS E2E gate): only that leg after pairing.
+    ap.add_argument("--terminal", action="store_true")
     a = ap.parse_args()
     drops = [int(x) for x in a.reconnect_drops.split(",") if x.strip()]
     proof_path = os.environ.get("CMUX_IOS_CLOUD_PROOF_FILE")
@@ -661,6 +698,10 @@ def main():
     # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
     # word allowlist are reviewed-only, so a trailer runs it with neither changed).
     a.screens = a.screens or commit_trailer("Pair-E2E-Screens") == "1"
+    a.terminal = a.terminal or commit_trailer("Pair-E2E-Terminal") == "1"
+    # One leg-only run: the terminal leg leaves the web pane leg to its own runs.
+    a.web_pane = a.web_pane and not a.terminal
+    only = a.web_pane or a.terminal
     screens_ok = not a.screens
     keychain = RigKeychain(a.mac_app)
     try:
@@ -792,6 +833,16 @@ def main():
                 # Only the web pane leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True
                 theme_ok = web_pane_leg(simctl, a.udid, a.bundle_id, a.ios_app, phone_env, phone_log, phone_shot, note)
+            elif paired and a.terminal:
+                # Only the terminal leg (the iOS E2E gate): the theme, upload, attach and restart legs are the
+                # ordinary runs'.
+                uploaded, attach_ok, restart_ok = True, True, True
+                try:
+                    theme_ok = terminal_leg(simctl, a.sims, a.udid, a.bundle_id, tag, sock, phone_env, phone_log,
+                                            phone_shot, a.out, note)
+                except Exception as error:  # noqa: BLE001
+                    theme_ok = False
+                    note(f"- terminal: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             elif paired and connect_runs:
                 # A measurement run (the commit's Connect-Timeline-Runs trailer): only the connect
                 # leg; the theme, upload and restart legs are left to the ordinary pair-e2e runs.
@@ -807,7 +858,7 @@ def main():
                     note(f"- theme-file repaint: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if paired and a.screens:
                 screens_ok = screens_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, note)
-            if paired and probe and not connect_runs and not a.web_pane:
+            if paired and probe and not connect_runs and not only:
                 # The phone lists this Mac by the rig's device name (CMUX_NEXT_MOBILE_DEVICE_NAME), not the
                 # page's MacName: the probe waits for a link to that name (since 2026-10-29 it never matched).
                 uploaded, line = upload_leg(simctl, a.udid, a.bundle_id, phone_env, upload_root, RIG_MAC_NAME,
@@ -816,13 +867,13 @@ def main():
                 note(f"- upload: {line}")
             # Connect-timeline runs measure only connection recovery. Keep the expensive 8 GiB
             # attachment leg out of those runs; ordinary pair-e2e runs still exercise it.
-            attach_ok = attach_ok if a.web_pane else run_attachment_leg(
+            attach_ok = attach_ok if only else run_attachment_leg(
                 paired,
                 attach,
                 connect_runs,
                 lambda: attach_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, a.work, note),
             )
-            if drops and paired and not connect_runs and not a.web_pane:
+            if drops and paired and not connect_runs and not only:
                 try:
                     reconnect_ok = reconnect_after_drop(app, drops, simctl, a.udid, a.out, status, phone_log,
                                                         phone_shot, note)
@@ -836,7 +887,7 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     live_ok = False
                     note(f"- open-live: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if discovery and paired and not connect_runs and not a.web_pane:  # last: it quits and restarts the Mac
+            if discovery and paired and not connect_runs and not only:  # last: it quits and restarts the Mac
                 app, restart_ok = discovery_restart(app, exe, env, a.out, support, status, phone_log, streams,
                                                     phone_shot, note)
         note(f"- scanner sheet: {scanner(a.udid, phone_shot)}")

@@ -1,12 +1,13 @@
 name: iOS E2E
 
-# End-to-end Mac-to-iPhone gate: one macOS runner builds and runs the tagged
-# Mac app and iOS simulator app, while a Blacksmith Linux runner serves a fresh
-# per-run backend: the iroh-v2 and presence Durable Object Workers, Postgres,
-# and an Iroh relay. The apps sign in with Stack, pair and fetch relay
-# credentials through iroh-v2, then the terminal data path is forced through
-# the per-run relay. Topology, ACLs, secrets, and the promotion plan live in
-# docs/ci/ios-e2e.md.
+# End-to-end Mac-to-iPhone gate: one macOS runner builds the tagged DEBUG cmux
+# NEXT Mac app and the NEXT phone app (cmux-next-ios), pairs them over the real
+# Cloud path with the phone held to the relay (cmux-next-ios-sim.sh pair-e2e
+# terminal), then drives the paired terminal through scripts/e2e/ios-e2e-run.sh.
+# A backend_only dispatch still brings up and health-checks the per-run
+# backend (iroh-v2 and presence Workers, Postgres, an Iroh relay) on a
+# Blacksmith Linux runner; the NEXT apps do not use it. Topology, ACLs,
+# secrets, and the promotion plan live in docs/ci/ios-e2e.md.
 #
 # No workflow-level path filter on purpose: the route job decides skips so the
 # ios-e2e-status aggregate always reports a deterministic conclusion.
@@ -195,12 +196,13 @@ jobs:
   backend:
     # A fresh backend for this run (scripts/e2e/backend-up.sh): iroh-v2 and
     # presence in local workerd, Postgres, and iroh-relay, published on the
-    # tailnet by Tailscale Serve. Nothing is compiled, so bring-up is process
-    # start, and it overlaps the macOS job's app builds. It holds until the
-    # macOS job touches its done-file; the macOS job therefore does not
-    # `needs:` it and waits on its health endpoints instead.
+    # tailnet by Tailscale Serve. It runs on a backend_only dispatch only: the
+    # Mac job now pairs the cmux NEXT apps, which read none of its settings
+    # (see mac-ios-e2e), so a run with clients would bring it up for nothing
+    # and leave it holding to its bound. Its hold step and done-file stay for a
+    # client that uses it again.
     needs: route
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_e2e == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_e2e == 'true' && needs.route.outputs.run_clients != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 150
     environment: ios-e2e
@@ -396,31 +398,27 @@ jobs:
         run: ./scripts/e2e/backend-up.sh down
 
   mac-ios-e2e:
-    # The Mac and simulator share one runner. That removes the runner-to-runner
-    # network shortcut while relay-only policy keeps terminal traffic on the
-    # same Iroh path the gate is meant to exercise.
-    # Deliberately not `needs: backend`: the backend holds until this job
-    # releases it, so waiting for its completion would deadlock.
+    # The real NEXT phone app (cmux-next-ios) and the tagged DEBUG cmux NEXT Mac app on one runner,
+    # paired as cmux-next-ios-sim.sh pair-e2e pairs them (scripts/ci/cmux_next_pair_e2e.py: the
+    # phone focuses the Mac's machine id and the Mac's dev auto-approve pairs it, over the real Cloud
+    # path, relay only), then the terminal leg runs scripts/e2e/ios-e2e-run.sh's six steps against
+    # the paired terminal (`pair-e2e terminal`). The classic simulator app this job built before
+    # (ios/scripts/reload.sh) is retired and exposes no workspace row ids, so every run failed at the
+    # driver's preflight (runs 46240366514, 46233454182, 46228528401, 46207539702).
+    # The NEXT apps read none of the per-run backend's settings (CMUX_IROH_V2_BASE_URL,
+    # CMUX_PRESENCE_BASE_URL, CMUX_IROH_V2_FORCE_RELAY, cmux.iroh.* defaults; the rig strips every
+    # CMUX* variable), so this job no longer joins the tailnet or waits on the backend; the phone's
+    # -cmuxMobile.dev.relayOnly YES keeps the terminal data path on the relay.
     needs: route
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_clients == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # Blacksmith only: the tailnet join needs an ephemeral host. MACOS_RUNNER_IOS and
-    # MACOS_RUNNER_PR now name self-hosted Macs that already run Tailscale, where
-    # require-fresh-tailnet-host.sh fails by design. Same selector as
-    # main's (#52293): a Blacksmith RUNNER_POOLS member, else the 6vcpu label.
+    # An ephemeral Blacksmith macOS 26 VM, as before (same selector as main's, #52293): the rig
+    # makes its own keychain and simulator set, so it wants a host no other job is using.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || contains(fromJSON('["blacksmith-6vcpu-macos-26","blacksmith-12vcpu-macos-26"]'), fromJSON(vars.RUNNER_POOLS || '{}').macos_26) && fromJSON(vars.RUNNER_POOLS || '{}').macos_26 || 'blacksmith-6vcpu-macos-26' }}
-    timeout-minutes: 120
+    timeout-minutes: 150
     environment: ios-e2e
     permissions:
       contents: read
-      id-token: write
     env:
-      CMUX_E2E_TAG: ${{ needs.route.outputs.backend_tag }}
-      CMUX_IROH_V2_FORCE_RELAY: "1"
-      # Read by scripts/mobile-dev-launch.sh, which forwards them to the
-      # simulator app: a fresh install must not stop on the What's New sheet,
-      # and the driver expects the paired terminal already open.
-      CMUX_UITEST_SUPPRESS_WHATS_NEW: "1"
-      CMUX_MOBILE_SOAK_OPEN_SELECTED_WORKSPACE: "1"
       CMUX_SKIP_ZIG_BUILD: "1"
       SWIFT_BACKTRACE: interactive=no,timeout=0s,symbolicate=off,color=no
     steps:
@@ -433,11 +431,37 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      # The webviews build runs on node and the pinned bun (build-web-bundles.sh refuses an older
+      # bun: run 46190737696), as cmux-next-pair-e2e-vm.yml.
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+
+      - name: Setup Node
+        timeout-minutes: 5
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.22.1"
+
+      - name: Set up Bun for the cmux-next web bundles
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          no-cache: true
+          bun-version: "1.4.4"
+
+      - name: Ensure iOS simulator runtime
+        run: xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
+
+      # The classic Ghostty Zig (CMUX_ZIG, PATH) and ghostty-next's own as CMUX_VT_ZIG; axe drives
+      # the phone in the terminal leg.
       - name: Install build prerequisites
         run: |
           set -euo pipefail
           ./scripts/install-zig-ci.sh
+          GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
           ./scripts/download-prebuilt-ghosttykit.sh || ./scripts/ensure-ghosttykit.sh
+          ./scripts/install-rust-ci.sh
           brew_bin="$(brew --prefix)/bin"
           export PATH="$brew_bin:$PATH"
           echo "$brew_bin" >> "$GITHUB_PATH"
@@ -448,19 +472,29 @@ jobs:
             exit 1
           }
 
-      - name: Ensure iOS simulator runtime
-        run: xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
+      - name: Build in-tree acpmux
+        run: |
+          set -euo pipefail
+          if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
+          acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
+          scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
+          echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
 
-      # reload.sh builds the cmux-next web bundles, and build-web-bundles.sh
-      # refuses a bun older than webviews/package.json's devEngines pin. The
-      # Blacksmith macOS image's bun is not that version, so "Build and launch
-      # Mac app" failed with "the cmux-next web bundles need bun 1.4.4 or
-      # newer" (run 46190737696). Pin it here as ci-macos.yml's Mac jobs do.
-      - name: Set up Bun for the cmux-next web bundles
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          no-cache: true
-          bun-version: "1.4.4"
+      # reload.sh bundles the cmux-tui client published for this tree; a tree no artifacts run
+      # published builds it here instead of waiting for one (run 46180311876 waited and failed).
+      - name: The cmux-tui client for this tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready ('; then
+            echo "published client for this tree: reload.sh fetches it"
+          else
+            if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
+            client="$(scripts/cmux-next/build-cmux-tui-client.sh --print-path)"
+            echo "CMUX_TUI_CLIENT_LOCAL=$client" >> "$GITHUB_ENV"
+            echo "built the client for this tree: $client"
+          fi
 
       - name: Materialize CI auth profile
         env:
@@ -472,178 +506,62 @@ jobs:
             echo "::error::[infra-preflight] CI Stack credentials are missing"
             exit 1
           fi
-          mkdir -p "$HOME/.secrets"
+          # In the pair step's own HOME (below), where the rig reads ~/.secrets/cmuxterm-dev.env.
+          mkdir -p "$RUNNER_TEMP/pair-home/.secrets"
+          chmod 700 "$RUNNER_TEMP/pair-home" "$RUNNER_TEMP/pair-home/.secrets"
           (
             umask 077
             # The agent profile reads CMUX_UITEST_*; the secret names retain
             # their existing CI account naming for compatibility.
             printf 'CMUX_UITEST_STACK_EMAIL=%s\n' "$CMUX_DOGFOOD_STACK_EMAIL"
             printf 'CMUX_UITEST_STACK_PASSWORD=%s\n' "$CMUX_DOGFOOD_STACK_PASSWORD"
-          ) > "$HOME/.secrets/cmuxterm-dev.env"
-          chmod 600 "$HOME/.secrets/cmuxterm-dev.env"
+          ) > "$RUNNER_TEMP/pair-home/.secrets/cmuxterm-dev.env"
+          chmod 600 "$RUNNER_TEMP/pair-home/.secrets/cmuxterm-dev.env"
 
-      # A runner that already runs Tailscale (a self-hosted fleet host) would
-      # have its own node re-registered and then logged out by the join below.
-      - name: Refuse a runner that already runs Tailscale
-        run: ./scripts/e2e/require-fresh-tailnet-host.sh
-
-      - name: Join tailnet
-        uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
-        with:
-          oauth-client-id: ${{ vars.TS_E2E_OIDC_CLIENT_ID }}
-          audience: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
-          tags: tag:ci
-          # The macOS install dominated this step (44 s); reuse it across runs.
-          use-cache: "true"
-
-      - name: Point the apps at this run's backend
+      - name: Pair the NEXT phone and run the terminal E2E
+        id: pair
+        timeout-minutes: 110
         run: |
           set -euo pipefail
-          # iroh-v2 and presence come from this run's backend and are baked
-          # into both apps by the reload scripts. web/ is not on the path under
-          # test: its side paths (device registry, push, What's New, the Mac
-          # compatibility policy, the legacy broker) use shared staging.
-          ./scripts/e2e/backend-env.sh env >> "$GITHUB_ENV"
+          if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
+          # The rig makes its own keychain the user default for the run and refuses the account's
+          # HOME; run it under a HOME of this run's own, with Rust where the earlier steps put it.
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export HOME="$RUNNER_TEMP/pair-home"
+          bash scripts/ci/cmux-next-ios-sim.sh pair-e2e terminal
+
+      # The summary and the terminal leg's own evidence only: the rig's other screens show the
+      # account's Settings > Devices list, which names other Macs signed in to it.
+      - name: Summarize
+        if: always()
+        run: |
+          set -euo pipefail
+          file=artifacts/ios-sim/SUMMARY.md
+          secretish='sk-(ant-)?[A-Za-z0-9_-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|bearer[[:space:]]+[A-Za-z0-9._~+/=-]+|refresh[_-]?token"?[[:space:]]*[:=]|password"?[[:space:]]*[:=]|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}'
+          mkdir -p "$RUNNER_TEMP/e2e-evidence"
+          if [ -d artifacts/ios-sim/terminal-e2e ]; then cp -R artifacts/ios-sim/terminal-e2e "$RUNNER_TEMP/e2e-evidence/"; fi
+          if [ -f artifacts/ios-sim/terminal-e2e.log ]; then cp artifacts/ios-sim/terminal-e2e.log "$RUNNER_TEMP/e2e-evidence/"; fi
+          # Any text evidence holding a secret- or address-shaped value stays off the artifact.
+          while IFS= read -r -d '' f; do
+            if grep -Iq . "$f" && grep -Eiq "$secretish" "$f"; then echo "dropped $(basename "$f") (secret- or address-shaped value)"; rm -f "$f"; fi
+          done < <(find "$RUNNER_TEMP/e2e-evidence" -type f -print0)
           {
-            echo "CMUX_DEV_BACKEND_MODE=local"
-            echo "CMUX_DEV_API_BASE_URL=https://cmux-staging.vercel.app"
-            echo "CMUX_IROH_BROKER_BASE_URL=https://cmux-staging.vercel.app"
-          } >> "$GITHUB_ENV"
-
-      - name: Configure Mac relay-only policy
-        run: |
-          set -euo pipefail
-          source scripts/lib/mobile-attach.sh
-          mac_bundle_id="$(cmux_attach_mac_bundle_id "$CMUX_E2E_TAG")"
-          defaults write "$mac_bundle_id" cmux.iroh.debug.transport-mode -string relayOnly
-          defaults write "$mac_bundle_id" cmux.iroh.v2.force-relay -bool true
-          # reload.sh bakes no presence origin; the Mac reads this default.
-          defaults write "$mac_bundle_id" presenceServiceURL -string "$CMUX_PRESENCE_BASE_URL"
-
-      - name: Boot fresh named simulator
-        run: |
-          set -euo pipefail
-          # The fleet's pinned iOS runtime when the host has it, else the
-          # newest (scripts/ci/ios_sim_runtime.py --prefer-pin), then the
-          # newest iPhone it supports. "iPhone" productFamily also lists iPod
-          # touch, and the last device type overall may have no runtime on the image.
-          runtimes_json="$(xcrun simctl list runtimes -j)"
-          runtime_id="$(printf '%s' "$runtimes_json" | python3 -I scripts/ci/ios_sim_runtime.py --prefer-pin --runtime-only)"
-          read -r runtime devtype < <(printf '%s' "$runtimes_json" | RUNTIME_ID="$runtime_id" python3 -c '
-          import json, os, sys
-          runtime = next(r for r in json.load(sys.stdin)["runtimes"] if r["identifier"] == os.environ["RUNTIME_ID"])
-          phones = [d for d in runtime.get("supportedDeviceTypes", [])
-                    if d.get("productFamily") == "iPhone" and d["name"].startswith("iPhone")]
-          if not phones:
-              sys.exit("runtime " + runtime["identifier"] + " supports no iPhone")
-          def generation(device):
-              digits = "".join(c if c.isdigit() else " " for c in device["name"]).split()
-              return (int(digits[0]) if digits else 0, "Pro" in device["name"], "Max" not in device["name"])
-          print(runtime["identifier"], max(phones, key=generation)["identifier"])')
-          udid="$(xcrun simctl create "cmux-e2e-${GITHUB_RUN_ID}" "$devtype" "$runtime")"
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          echo "CMUX_E2E_SIM_UDID=$udid" >> "$GITHUB_ENV"
-          echo "simulator: $udid ($devtype, $runtime)"
-
-      # The app bundles the cmux-tui built from its own tree, which only
-      # cmux-tui-artifacts.yml publishes, and only once per coalesced window on a
-      # busy feat-cmux-next: run 46180311876 waited for tree c380fa48 of
-      # deea1f8e, which no run would publish, and failed. When HEAD's tree is not
-      # published, bundle the newest published tree within 24 h whose
-      # daemon-capabilities.json is HEAD's, as nightly.yml and reload-build.yml
-      # do (older-tree-for-tip.sh; Leo, 2026-11-26: "cant we just accept the
-      # nightly using an older tui version"). No such tree: reload.sh waits for
-      # HEAD's own, as before.
-      - name: Pick the cmux-tui tree to bundle
-        run: |
-          set -euo pipefail
-          older_rc=0
-          older="$(bash scripts/cmux-next/older-tree-for-tip.sh)" || older_rc=$?
-          case "$older_rc" in
-            0)
-              key="$(sed -n 's/^key=//p' <<<"$older")"
-              [[ "$key" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=cmux-tui tree::older-tree-for-tip.sh printed no key"; exit 1; }
-              echo "::warning title=cmux-tui tree fallback::HEAD's cmux-tui tree is not published; bundling tree $key ($(sed -n 's/^tree_from=//p' <<<"$older")), as the nightly does"
-              echo "CMUX_TUI_TREE_KEY=$key" >> "$GITHUB_ENV"
-              ;;
-            3) echo "HEAD's own cmux-tui tree is published" ;;
-            *) echo "::warning title=cmux-tui tree::no published tree within 24 h with HEAD's daemon-capabilities.json (exit $older_rc); waiting for HEAD's own" ;;
-          esac
-
-      - name: Build and launch Mac app
-        run: |
-          set -euo pipefail
-          ./scripts/reload.sh \
-            --tag "$CMUX_E2E_TAG" \
-            --launch \
-            --auth-profile agent \
-            --credentials-file "$HOME/.secrets/cmuxterm-dev.env" \
-            --swift-frontend-workaround
-
-      - name: Build iOS simulator app
-        run: |
-          set -euo pipefail
-          ./ios/scripts/reload.sh \
-            --tag "$CMUX_E2E_TAG" \
-            --simulator-id "$CMUX_E2E_SIM_UDID" \
-            --simulator-only \
-            --no-launch \
-            --swift-frontend-workaround
-
-      - name: Configure and verify simulator relay-only policy
-        run: |
-          set -euo pipefail
-          source scripts/lib/mobile-attach.sh
-          mac_bundle_id="$(cmux_attach_mac_bundle_id "$CMUX_E2E_TAG")"
-          ios_bundle_id="dev.cmux.ios.$(cmux_attach__slug "$CMUX_E2E_TAG")"
-          xcrun simctl spawn "$CMUX_E2E_SIM_UDID" defaults write \
-            "$ios_bundle_id" cmux.iroh.debug.transport-mode -string relayOnly
-          xcrun simctl spawn "$CMUX_E2E_SIM_UDID" defaults write \
-            "$ios_bundle_id" cmux.iroh.v2.config.CMUX_IROH_V2_FORCE_RELAY -string 1
-          [ "$(defaults read "$mac_bundle_id" cmux.iroh.debug.transport-mode)" = "relayOnly" ]
-          [ "$(defaults read "$mac_bundle_id" cmux.iroh.v2.force-relay)" = "1" ]
-          [ "$(xcrun simctl spawn "$CMUX_E2E_SIM_UDID" defaults read "$ios_bundle_id" cmux.iroh.debug.transport-mode)" = "relayOnly" ]
-          [ "$(xcrun simctl spawn "$CMUX_E2E_SIM_UDID" defaults read "$ios_bundle_id" cmux.iroh.v2.config.CMUX_IROH_V2_FORCE_RELAY)" = "1" ]
-          echo "relay policy: Mac and iOS simulator forced to relayOnly" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Wait for the per-run backend
-        # Normally already up: it started while the apps were compiling.
-        timeout-minutes: 11
-        run: |
-          set -euo pipefail
-          ./scripts/e2e/backend-env.sh hosts 300
-          ./scripts/e2e/backend-env.sh wait 300
-
-      - name: Sign in and pair simulator
-        run: |
-          set -euo pipefail
-          ./scripts/mobile-dev-launch.sh \
-            --tag "$CMUX_E2E_TAG" \
-            --simulator-id "$CMUX_E2E_SIM_UDID" \
-            --ensure-mac \
-            --detach \
-            --auth-profile agent \
-            --credentials-file "$HOME/.secrets/cmuxterm-dev.env"
-
-      - name: Verify relay policy after launch
-        run: |
-          set -euo pipefail
-          source scripts/lib/mobile-attach.sh
-          mac_bundle_id="$(cmux_attach_mac_bundle_id "$CMUX_E2E_TAG")"
-          ios_bundle_id="dev.cmux.ios.$(cmux_attach__slug "$CMUX_E2E_TAG")"
-          [ "$(defaults read "$mac_bundle_id" cmux.iroh.v2.force-relay)" = "1" ]
-          [ "$(xcrun simctl spawn "$CMUX_E2E_SIM_UDID" defaults read "$ios_bundle_id" cmux.iroh.v2.config.CMUX_IROH_V2_FORCE_RELAY)" = "1" ]
-
-      - name: Run iOS E2E
-        env:
-          CMUX_E2E_EVIDENCE_DIR: ${{ runner.temp }}/e2e-evidence
-        run: |
-          set -euo pipefail
-          ./scripts/e2e/ios-e2e-run.sh \
-            --tag "$CMUX_E2E_TAG" \
-            --sim-udid "$CMUX_E2E_SIM_UDID" \
-            --evidence-dir "$CMUX_E2E_EVIDENCE_DIR"
+            echo '## iOS E2E (cmux NEXT phone, pair-e2e terminal)'
+            echo
+            echo "- step outcome: ${{ steps.pair.outcome }}"
+            if [ -s "$file" ]; then
+              if grep -Eiq "$secretish" "$file"; then
+                echo '- SUMMARY.md holds a secret- or address-shaped value; it is not shown or uploaded.'
+                rm -f "$file"
+              else
+                cp "$file" "$RUNNER_TEMP/e2e-evidence/SUMMARY.md"
+                echo
+                cat "$file"
+              fi
+            else
+              echo '- no SUMMARY.md (the step stopped before it wrote one)'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload E2E evidence
         if: always()
@@ -654,37 +572,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
 
-      - name: Stop tagged Mac app
-        if: always()
-        run: |
-          set -euo pipefail
-          pkill -f "DerivedData/cmux-${CMUX_E2E_TAG}/.*/cmux DEV" 2>/dev/null || true
-
-      - name: Delete simulator
-        if: always()
-        run: |
-          set -euo pipefail
-          [ -n "${CMUX_E2E_SIM_UDID:-}" ] || exit 0
-          xcrun simctl shutdown "$CMUX_E2E_SIM_UDID" 2>/dev/null || true
-          xcrun simctl delete "$CMUX_E2E_SIM_UDID" || true
-
-      - name: Release the backend
-        # Always, pass or fail: this touch ends the backend job's hold. It rides
-        # Tailscale SSH as `runner`, the only SSH the ACL grants into
-        # tag:e2e-backend. Best-effort: a missed signal only costs the backend
-        # its own bounded wait. The /etc/hosts line goes too.
-        if: always()
-        run: |
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-            "runner@${CMUX_E2E_BACKEND_TAILNET_HOSTNAME}" "touch '${CMUX_E2E_BACKEND_DONE_FILE}'" \
-            || echo "::warning::[infra-preflight] could not release ${CMUX_E2E_BACKEND_TAILNET_HOSTNAME}; its hold expires at its own bound"
-          ./scripts/e2e/backend-env.sh unhosts
-
       - name: Remove CI auth profile
         if: always()
         run: |
-          rm -f "$HOME/.secrets/cmuxterm-dev.env"
-          rmdir "$HOME/.secrets" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/pair-home/.secrets/cmuxterm-dev.env"
+          rmdir "$RUNNER_TEMP/pair-home/.secrets" 2>/dev/null || true
 
   ios-e2e-status:
     # The one conclusion branch protection will eventually require: green when
@@ -739,7 +631,8 @@ jobs:
           # (cancelled, abandoned, skipped though the route said run) is no verdict, never a pass and never this change's red,
           # and any failure wins. A job the route did not ask for may skip ("job?="); with no route verdict nothing is asked for.
           backend=backend mac=mac-ios-e2e
-          if [ "$RUN_E2E" != "true" ]; then backend+="?"; mac+="?"; elif [ "$RUN_CLIENTS" != "true" ]; then mac+="?"; fi
+          # The backend runs only on a backend_only dispatch (the NEXT apps never use it), so it may skip when the Mac job runs.
+          if [ "$RUN_E2E" != "true" ]; then backend+="?"; mac+="?"; elif [ "$RUN_CLIENTS" != "true" ]; then mac+="?"; else backend+="?"; fi
           verdict=0
           needs_verdict "iOS E2E" "route=$ROUTE_RESULT" "$backend=$BACKEND_RESULT" "$mac=$MAC_IOS_RESULT" || verdict=$?
           case "$verdict" in

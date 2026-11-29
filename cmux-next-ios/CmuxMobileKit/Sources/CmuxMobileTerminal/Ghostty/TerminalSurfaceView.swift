@@ -105,6 +105,8 @@ final class TerminalSurfaceView: UIView {
         isOpaque = true
         isAccessibilityElement = true
         accessibilityLabel = "Terminal"
+        // The terminal E2E driver (scripts/e2e/ios-e2e-run.sh) finds the surface by this id.
+        accessibilityIdentifier = "terminal.surface"
         accessibilityTraits = .allowsDirectInteraction
     }
 

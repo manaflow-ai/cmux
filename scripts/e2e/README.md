@@ -1,10 +1,14 @@
 # scripts/e2e - iOS E2E drivers
 
 Driver contract for [.github/workflows/ios-e2e.yml](../../.github/workflows/ios-e2e.yml).
-The workflow owns runner selection, tailnet join, the per-run backend, both
-app builds, relay-only configuration, simulator lifecycle, evidence upload,
-and cleanup. `ios-e2e-run.sh` owns the six terminal steps after the apps are
-signed in, paired, and connected.
+The workflow runs `scripts/ci/cmux-next-ios-sim.sh pair-e2e terminal`: the
+rig (`scripts/ci/cmux_next_pair_e2e.py`) builds the tagged DEBUG cmux NEXT Mac
+app and the NEXT phone app (cmux-next-ios), signs both in, pairs them, opens
+the paired terminal relay only (`-cmuxMobile.dev.relayOnly YES`), and owns the
+simulator set, evidence and cleanup. Its terminal leg then runs
+`ios-e2e-run.sh`, which owns the six terminal steps. The per-run backend below
+runs on a `backend_only` dispatch only; the NEXT apps read none of its
+settings.
 
 ## backend-up.sh and backend-env.sh
 
@@ -30,6 +34,8 @@ simulator explicitly through flags.
 | `--tag <tag>` | Shared Mac/iOS dev tag; pairing is tag-scoped. |
 | `--sim-udid <udid>` | Exact booted simulator owned by this run. The driver passes this UDID to every simctl call. |
 | `--evidence-dir <dir>` | Directory for screenshots, streamed-grid text dumps, and device logs. The workflow uploads it verbatim (`if: always()`). |
+| `--sim-set <dir>` | Optional simulator device set (`simctl --set`) the UDID lives in; the pair-e2e rig makes its own. |
+| `--socket <path>` | Optional control socket of the cmux NEXT Mac app. With it, the driver reads the Mac's terminal text through `debug.surfaces {"text":true}` and checks liveness with `debug.focus`; without it, the classic `cmux-debug-cli` path. |
 | `--bundle-id <id>` | Optional installed bundle override. Without it, the driver discovers the isolated `dev.cmux.*` bundle on the simulator. |
 | `--step-timeout <seconds>` | Optional bounded wait per terminal step; default 45 seconds. |
 
@@ -38,15 +44,17 @@ simulator explicitly through flags.
 | `CMUX_E2E_TAG` | Same shared tag as the Mac host. Pairing is tag-scoped, so a tag mismatch cannot pair. |
 | `CMUX_E2E_SIM_UDID` | The freshly created, booted simulator this run owns. Pass it to every simctl and AXe call; never resolve by name. |
 | `CMUX_E2E_EVIDENCE_DIR` | Directory for screenshots, streamed-grid text dumps, device logs, and step timings. The workflow uploads it verbatim, including on failure. |
-| `CMUX_IROH_V2_BASE_URL`, `CMUX_PRESENCE_BASE_URL` | This run's backend origins from `backend-env.sh env`, baked into both app builds. |
 | `CMUX_DOGFOOD_STACK_EMAIL` / `CMUX_DOGFOOD_STACK_PASSWORD` | Same account used by the Mac and simulator. The workflow stores it as `CMUX_UITEST_*` in a mode `0600` file for the `agent` profile. |
 | `CMUX_E2E_BACKGROUND_SECONDS` | Optional background interval for the replay step. Set to `120` or more to enforce the two-second app-side scene-active-to-terminal-frame budget and write `background.json`; the file also retains the end-to-end resume-to-Mac-input timing. |
 | `CMUX_E2E_VIDEO` | Optional simulator video output path. The driver records the whole run and stops the recorder during cleanup. |
 
-The workflow sets `CMUX_IROH_V2_FORCE_RELAY=1` for the Mac build and writes the
-relay-only defaults for both installed app bundles before
-`mobile-dev-launch.sh` starts the simulator. The driver assumes that policy is
-already configured; it does not switch transport modes during a step.
+The rig launches the phone with `-cmuxMobile.dev.relayOnly YES` before the
+driver starts. The driver assumes that policy is already configured; it does
+not switch transport modes during a step.
+
+On the NEXT phone the driver finds the workspace list by `workspace.row.<id>`,
+the terminal by `terminal.surface`, the keyboard by `terminal.keyboardToggle`,
+and waits for `terminal.typingTarget` to read `terminal` before it types.
 
 On failure exit nonzero and print `E2E FAIL step=<id>` as the last stderr line,
 where `<id>` is a step id below or `sign-in`, `pair`, `connect` for setup.

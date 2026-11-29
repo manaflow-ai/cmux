@@ -1,11 +1,21 @@
 # iOS E2E gate
 
 [.github/workflows/ios-e2e.yml](../../.github/workflows/ios-e2e.yml) builds the
-Mac app and iOS simulator app on one macOS runner while a Blacksmith Linux
-runner serves a fresh per-run backend. The apps sign into the CI Stack account,
-pair, are forced to Iroh relay-only transport through the per-run relay, and
-run the six-step streamed-terminal driver in
+tagged DEBUG cmux NEXT Mac app and the NEXT phone app (cmux-next-ios) on one
+macOS runner (`scripts/ci/cmux-next-ios-sim.sh pair-e2e terminal`). Both sign
+into the CI Stack account, pair over the real Cloud path, the phone opens the
+paired terminal relay only (`-cmuxMobile.dev.relayOnly YES`), and the rig runs
+the six-step streamed-terminal driver in
 [scripts/e2e/README.md](../../scripts/e2e/README.md).
+
+The per-run backend below runs on a `backend_only` dispatch only. The classic
+simulator app the Mac job used to build (`ios/scripts/reload.sh`) is retired:
+it exposed no workspace row ids, so every run failed at the driver's preflight.
+The NEXT apps read none of the backend's settings (`CMUX_IROH_V2_BASE_URL`,
+`CMUX_PRESENCE_BASE_URL`, `CMUX_IROH_V2_FORCE_RELAY`, the `cmux.iroh.*`
+defaults), so a client run no longer brings it up, joins the tailnet, or
+waits on it. The topology below is the backend's, kept for a client that uses
+it again.
 
 ## Topology
 
@@ -32,14 +42,12 @@ networking cannot turn this into a direct-path test.
 | Job | Runner | Timeout | Does |
 | --- | --- | --- | --- |
 | `route` | Linux | 5m | Chooses `run_e2e`, `run_clients` (false for a `backend_only` dispatch) and the app tag. |
-| `backend` | Linux (`LINUX_RUNNER`) | 150m | Starts the per-run backend ([Per-run backend](#per-run-backend)), then holds until the macOS job releases it. |
-| `mac-ios-e2e` | macOS (Blacksmith: the `RUNNER_POOLS` `macos_26` member when it is a Blacksmith label, else `blacksmith-6vcpu-macos-26`) | 120m | Builds both apps with the backend's origins baked in, waits for the backend, boots an isolated simulator, signs in, pairs, verifies relay-only defaults, runs the six steps, uploads evidence, and releases the backend. |
+| `backend` | Linux (`LINUX_RUNNER`) | 150m | On a `backend_only` dispatch only: starts the per-run backend ([Per-run backend](#per-run-backend)) and health-checks it. |
+| `mac-ios-e2e` | macOS (Blacksmith: the `RUNNER_POOLS` `macos_26` member when it is a Blacksmith label, else `blacksmith-6vcpu-macos-26`) | 150m | `cmux-next-ios-sim.sh pair-e2e terminal`: builds the NEXT Mac and phone apps, pairs them in the rig's own simulator set, runs the six steps relay only, uploads the summary and the terminal leg's evidence. |
 | `ios-e2e-status` | Linux | 5m | Always-run aggregate that reports the routed conclusion. |
 
-`backend` and `mac-ios-e2e` start together after `route`. The macOS job does
-not `needs: backend`, because the backend must stay alive for it; it polls the
-backend's health endpoints right before sign-in, by which time the app builds
-have hidden the backend's start-up. Pull requests into `feat-cmux-next` run
+`backend` runs only when `run_clients` is false; `mac-ios-e2e` only when it
+is true. Pull requests into `feat-cmux-next` run
 the workflow (Leo, 2026-11-14: "ios e2e yes on feat next"), and
 `workflow_dispatch` still runs it on any allowed branch. On a pull request,
 `route` skips the Mac job when the diff only touches prose and images
