@@ -180,7 +180,7 @@ final class CEFInTreeHosting {
     /// Requests the fork refused (`debug.cef` `tracker.in_tree_refused`).
     private(set) var refusals = 0
     private let schedule: CEFLayerHosting.Scheduler
-    private let resizeFences: CEFResizeFences
+    private let resizeFences: CEFResizeFences, joinsFences: Bool
     /// The page goes back to layer hosting after a second refusal.
     var fallBack: (() -> Void)?
     /// Whether this host's pages may go in the tree; a host that sets it false keeps layer hosting. Every host is
@@ -191,9 +191,9 @@ final class CEFInTreeHosting {
     var onAttached: (() -> Void)?
 
     init(schedule: @escaping CEFLayerHosting.Scheduler = { CEFLayerHosting.atEndOfTurn($0) },
-         resizeFences: CEFResizeFences? = nil) {
+         resizeFences: CEFResizeFences? = nil, joinsFences: Bool = CEFLayerHosting.resizeFenceAllowed) {
         self.schedule = schedule
-        self.resizeFences = resizeFences ?? CEFRuntime.shared.resizeFences
+        (self.resizeFences, self.joinsFences) = (resizeFences ?? CEFRuntime.shared.resizeFences, joinsFences)
     }
 
     /// Whether the page is in the tree now.
@@ -324,10 +324,10 @@ final class CEFInTreeHosting {
     /// is a resize of the window itself.
     private var windowSizeAtLastResize: CGSize?
 
-    /// The host view took a new size in this turn: the page's compositor resized in that layout, and the page joins the
-    /// window's resize fence for this turn with the wait ``fenceTimeoutMs(windowResized:fullScreenTransition:refreshMs:)``
-    /// gives, so the render server shows the window's commit with the page's first frame at the new size. The main thread
-    /// waits for nothing; a miss shows the last frame, pinned top-left and clipped by the container.
+    /// The host view took a new size in this turn: the page's compositor resized in that layout. Off by default (no resize
+    /// waits on a page, ``CEFInTreeNeverWaitsTests``): in the measured arm (``CEFLayerHosting/resizeFenceAllowed``) the page
+    /// joins the window's resize fence with the wait ``fenceTimeoutMs(windowResized:fullScreenTransition:refreshMs:)``
+    /// gives, and the next step's drawing waits on the main thread for the window commit that fence holds.
     ///
     /// Chrome's rule (`NativeWidgetNSWindowBridge::ShouldWaitInPreCommit`): its window's commit waits for a compositor
     /// frame only while the window's content size differs from its last frame's, and never in a full screen transition
@@ -339,7 +339,7 @@ final class CEFInTreeHosting {
     func pageViewResized() { // perf-hot: 0.05ms cef-geometry (each in-tree page, each motion frame)
         // The page's drawing layer follows its view exactly in the fork (cef#48 one window, `cmux_in_tree_display`).
         guard page != nil, let browser else { return }
-        guard let fence = calls?.resizeFence, let view, let window = view.window,
+        guard joinsFences, let fence = calls?.resizeFence, let view, let window = view.window,
               let layer = view.layer else { return }
         let windowSize = window.frame.size
         let windowResized = windowSizeAtLastResize.map { $0 != windowSize } ?? false

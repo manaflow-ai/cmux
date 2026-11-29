@@ -9,6 +9,9 @@ import Testing
 /// itself takes a new size, never for a resize inside the window (a divider drag, a pane spring) and never during a full
 /// screen transition. The user's recordings (defects.md 5, 6, 8): every divider drag frame held the window for each page's
 /// frame, so the window updated at about 28 of 60 frames a second, and the full screen transitions froze.
+///
+/// The fence is a measured arm now (`CMUX_CEF_RESIZE_FENCE=1`): by default no resize waits on a page
+/// (``CEFInTreeNeverWaitsTests``). These tests turn it on.
 @MainActor
 @Suite(.serialized, .closesItsWindows) struct CEFInTreeResizeFenceTests {
     final class Fork {
@@ -63,7 +66,7 @@ import Testing
     /// of halving the window's rate (the user's heavy page with a wait longer than a frame: about 28 of 60 frames a second).
     @Test func aResizeInsideTheWindowWaitsAtMostHalfAFrame() throws {
         withInTreeOn {
-            let (hosting, _, window) = makeInTree { CEFInTreeHosting(schedule: $0, resizeFences: $1) }
+            let (hosting, _, window) = makeInTree { CEFInTreeHosting(schedule: $0, resizeFences: $1, joinsFences: true) }
             defer { window.close() }
             // A divider drag frame: the page's view takes a new size, the window keeps its own.
             hosting.pageViewResized()
@@ -76,7 +79,7 @@ import Testing
 
     @Test func aResizeOfTheWindowItselfHoldsItsCommitForThePagesFrame() {
         withInTreeOn {
-            let (hosting, _, window) = makeInTree { CEFInTreeHosting(schedule: $0, resizeFences: $1) }
+            let (hosting, _, window) = makeInTree { CEFInTreeHosting(schedule: $0, resizeFences: $1, joinsFences: true) }
             defer { window.close() }
             hosting.pageViewResized()  // the first resize only learns the window's size (an in-window wait)
             window.setContentSize(NSSize(width: 520, height: 360))
