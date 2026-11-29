@@ -1181,7 +1181,7 @@ const personPrompt = (row: AcpmuxRow) =>
 /// 2026-11-06). Until then its buttons still send, whatever came between.
 ///
 /// One decision asked again settles as one (Leo, 2026-11-29, on a card he had answered by typing:
-/// "why the fuck is this showing up still"): a typed answer that quotes another asking of it, or
+/// why is this card still showing): a typed answer that quotes another asking of it, or
 /// none, still picks its answer (`pickedAnswer`); a person's prompt anywhere after it that names its
 /// decision id answers it; and a later asking of the same decision (`decisionKey`) takes it over,
 /// with the answer that later asking got. Each card's `spoke` records whether the person said

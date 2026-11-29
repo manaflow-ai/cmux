@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // An answered ask card leaves (turns.ts `settleNextSteps`). Leo, 2026-11-29, on a "Needs your
-// input" card he had answered by typing: "why the fuck is this showing up still".
+// input" card he had answered by typing: why is this card still showing.
 //
 // His chat: the coordinator asked decision d-7ba2b722d3 at the end of one turn; another agent's
 // message opened a second turn, which asked it again in other words ("Still waiting on you: ...");
@@ -35,8 +35,8 @@ const inbound = (id: string, text: string) =>
 const APPROVE = "Approve the dedicated route and client grant · d-7ba2b722d3";
 const KEEP = "Keep dispatch disabled · d-7ba2b722d3";
 const FIRST_Q =
-  "Next one is d-7ba2b722d3. Should fs-agent-lane-24 get its own grant to start the cloud click canary workflow?";
-const AGAIN_Q = "Still waiting on you: should fs-agent-lane-24 get its own grant to start the cloud click canary?";
+  "Next one is d-7ba2b722d3. Should lane-b get its own grant to start the cloud click canary workflow?";
+const AGAIN_Q = "Still waiting on you: should lane-b get its own grant to start the cloud click canary?";
 const asking = (question: string) => `Status.\n\n**[irreversible]** ${question} Only that workflow.\n- ${APPROVE}\n- ${KEEP}`;
 const cards = (rows: readonly AcpmuxRow[]) => rows.filter((shown) => shown.kind === NEXT_STEP);
 const live = (card: AcpmuxRow | undefined) =>
@@ -55,7 +55,7 @@ function askedTwice(): AcpmuxRow[] {
   ];
 }
 /// His typed answer: the first asking quoted, then the answer's words.
-const typed = (id: string) => prompt(id, `> Claude Code (sr2 internal): ${FIRST_Q}\n\n${APPROVE}`);
+const typed = (id: string) => prompt(id, `> Claude Code: ${FIRST_Q}\n\n${APPROVE}`);
 
 describe("an ask card the person answered", () => {
   test("reads the decision id its answers carry", () => {
