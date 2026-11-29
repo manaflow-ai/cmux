@@ -350,6 +350,31 @@ class GraphGenerator(unittest.TestCase):
                 self.assertEqual(generator.literal_reads(Path(directory)), ["plans/cmux-next/actions.md"])
 
 
+class CefShimInputs(unittest.TestCase):
+    """cef_shim: what only scripts/cmux-next/build-cef-shim.sh compiles (CEF_SHIM_INPUTS). #66874 merged a shim that
+    did not compile with the fleet's app compile green; the nightly was the first thing to compile it."""
+
+    def test_a_shim_compile_input_asks_for_the_mac_release_compile(self):
+        for changed in ([f"{PACKAGE}/CEFShim/src/shim_history_actor.mm"], [f"{PACKAGE}/CEFShim/src/download_state.h"],
+                        [f"{PACKAGE}/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h"],
+                        ["scripts/cmux-next/build-cef-shim.sh"], ["scripts/cmux-next/cef-manifest.json"]):
+            for labels in (set(), {"full-ci"}):
+                with self.subTest(changed=changed, labels=labels):
+                    values = outputs(route(ROOT, "pull_request", changed, labels))
+                    self.assertEqual((values["cef_shim"], values["mac_release"], values["native"], values["macos"]),
+                                     ("true", "true", "true", "true"))
+
+    def test_nothing_else_sets_it(self):
+        for changed in ([f"{PACKAGE}/CEFShim/tests/download_state_test.cpp"], [f"{PACKAGE}/Package.swift"],
+                        [f"{PACKAGE}/Sources/CmuxNextBrowser/CEF/CEFShimABI.swift"], ["scripts/cmux-next/ensure-cef.sh"],
+                        ["webviews/src/main.tsx"]):
+            with self.subTest(changed=changed):
+                self.assertEqual(outputs(route(ROOT, "pull_request", changed, set()))["cef_shim"], "false")
+        # The push run is as it was: its Release compile path does not read this.
+        self.assertEqual(outputs(route(ROOT, "push", [f"{PACKAGE}/CEFShim/src/shim_history_actor.mm"], set()))["cef_shim"],
+                         "false")
+
+
 class MacReleaseInputs(unittest.TestCase):
     """mac_release: what the Mac Release compile (the package through xcodebuild) sees and the fleet SwiftPM compile check does not."""
 
