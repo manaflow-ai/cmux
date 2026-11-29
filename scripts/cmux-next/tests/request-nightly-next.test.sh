@@ -985,12 +985,22 @@ echo '[{"status":"completed","conclusion":"success","event":"push"}]' > "$TMP/gh
 RUN_ID=129 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && backfilled && ! dispatched "$pending" \
   || fail "a tip whose only run succeeded without a tree must be backfilled:" "$out" "$(cat "$TMP/gh.log")"
-# A green backfill dispatch that published nothing is not re-dispatched every tick.
-for run in '{"status":"completed","conclusion":"failure","event":"push"}' '{"status":"in_progress","conclusion":null,"event":"push"}' \
+# A cancelled push run (base-coalesce's held window or the queued-run supersede)
+# built nothing too: it counts as no run (2026-11-29: the feed sat on one commit
+# from 03:23 to past 05:00Z behind a tip whose only run was cancelled).
+echo '[{"status":"completed","conclusion":"cancelled","event":"push"}]' > "$TMP/gh-runs-json"
+RUN_ID=131 request --tree-ready "$pending"
+[[ "$status" == 0 ]] && backfilled && ! dispatched "$pending" \
+  || fail "a tip whose only run is a cancelled push must be backfilled:" "$out" "$(cat "$TMP/gh.log")"
+# A green backfill dispatch that published nothing is not re-dispatched every tick,
+# and neither is a cancelled one; a skipped backfill says why.
+for run in '{"status":"completed","conclusion":"cancelled","event":"workflow_dispatch"}' \
+           '{"status":"completed","conclusion":"failure","event":"push"}' '{"status":"in_progress","conclusion":null,"event":"push"}' \
            '{"status":"completed","conclusion":"success","event":"workflow_dispatch"}'; do
   echo "[$run]" > "$TMP/gh-runs-json"
   RUN_ID=130 request --tree-ready "$pending"
-  [[ "$status" == 0 ]] && ! backfilled || fail "a tip run $run must still count (no backfill):" "$out" "$(cat "$TMP/gh.log")"
+  [[ "$status" == 0 ]] && ! backfilled && grep -q "backfill: not dispatching for the tip" <<<"$out" \
+    || fail "a tip run $run must still count (no backfill, with a reason):" "$out" "$(cat "$TMP/gh.log")"
 done
 rm -f "$TMP/gh-runs-json"
 echo 1 > "$TMP/gh-runs"

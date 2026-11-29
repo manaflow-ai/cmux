@@ -51,6 +51,8 @@ final class CEFHostView: NSView {
     let fileDrag = CEFFileDragRelay()
     /// Layer hosting (fork API 26) of the page window over this view (`CEFLayerHosting`).
     let layerHosting = CEFLayerHosting()
+    /// At most one geometry post a display frame while the page is detached for a drag (``postGeometryChange()``).
+    private(set) lazy var postCoalescer = CEFGeometryPostCoalescer(view: self)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -58,6 +60,8 @@ final class CEFHostView: NSView {
         updateBackground()
         fileDrag.view = self
         layerHosting.view = self
+        // An owed post goes before the page window attaches again: the landing places it at the final geometry.
+        layerHosting.willAttach = { [weak self] in self?.postCoalescer.flush() }
         #if DEBUG || CMUX_BENCH_HOOKS
         Self.registerMotionSampler()
         #endif
@@ -289,6 +293,7 @@ final class CEFHostView: NSView {
         // keeps the pane views' notices for its end (`FrameNoticeHold`): a move they did not post reaches the fork
         // here, once (the window's page update in the same frame then finds the fork's read current).
         enclosingFrameNoticeReaders?.add(self) { [weak self] in self?.pagesNeedUpdate(force: false) }
+        postCoalescer.flush()
         if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
         windowObserver = nil
         cardClipArea?.chromeClipReaders.remove(self)
@@ -329,6 +334,15 @@ final class CEFHostView: NSView {
     func pagesNeedUpdate(force: Bool, geometryOnly: Bool = false) { // perf-hot: 0.05ms cef-geometry (every page, every motion frame)
         // A page parked away comes back when its view does (`CEFLayerHosting.isParkedAway`): its geometry no fork reads.
         if layerHosting.isParkedAway { layerHosting.placementChanged() }
+        // A page the fork last read hidden that is still hidden has nothing new, whatever moved: a hidden workspace's
+        // pages stay in the window (`WindowRootView.withdraw`) and hear every motion frame of the shown one. Without
+        // this each built its whole key per frame, so a 9-pane divider drag cost O(pages of every workspace)
+        // (instant-splits: s9-browser-w30 divider_drag 1520 ms against 820 ms at w1). Shown again, the key it last
+        // read (hidden) differs and it works out its geometry in full.
+        if !force, readPlacement?.hidden == true, readGeometry?.hidden == true, isHiddenOrHasHiddenAncestor {
+            Self.trackerStats.geometrySkips += 1
+            return
+        }
         let key = PlacementKey(of: self)
         if geometryOnly, !force, readGeometry != nil, key == readPlacement {
             Self.trackerStats.geometrySkips += 1
@@ -361,6 +375,7 @@ final class CEFHostView: NSView {
         var windowOcclusion: [CGRect]
 
         init(of view: CEFHostView) {
+            CEFHostView.trackerStats.placementKeys += 1
             let window = view.window
             let inWindow = view.convert(view.bounds, to: nil)
             self.inWindow = inWindow
@@ -377,25 +392,9 @@ final class CEFHostView: NSView {
     }
 
     /// The ``PlacementKey`` of the geometry the fork last read (or was told); nil when unknown.
-    private var readPlacement: PlacementKey?
+    var readPlacement: PlacementKey?
 
-    /// Tells the tracker about moves AppKit does not report (layer
-    /// transforms, manual frame animation in an ancestor).
-    func postGeometryChange() { // perf-hot: 0.2ms cef-geometry (each post makes the fork re-place one page window)
-        // A drag's first move of this page detaches its window before the fork re-places it (``pageWillMoveInMotion()``).
-        // Only a post that comes with a move of the view in its window: a post for an occlusion or clip change moves nothing.
-        (superview as? CEFTabContentView)?.pageWillMoveInMotion(postedBy: self)
-        // Before the fork's update: a view now wholly outside its window detaches its page, so the fork never orders
-        // a page window in 100,000 points off the window (a window share of it then gets no frame).
-        layerHosting.placementChanged()
-        invalidateOcclusionMemo()
-        // Something the key does not see may have changed (an own occlusion, a direct post): the next frame builds in full.
-        readPlacement = nil
-        Self.trackerStats.geometryPosts += 1
-        NotificationCenter.default.post(name: CEFHostView.geometryDidChange, object: self)
-    }
-
-    private func invalidateOcclusionMemo() {
+    func invalidateOcclusionMemo() {
         occlusionMemo = nil
     }
 

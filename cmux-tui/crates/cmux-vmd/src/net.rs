@@ -300,6 +300,10 @@ table inet {TABLE} {{
     iifname "vmdh*" ct state established,related accept
     iifname "vmdh*" drop
   }}
+  chain output {{
+    type filter hook output priority 0; policy accept;
+    oifname @quarantined drop
+  }}
   chain postrouting {{
     type nat hook postrouting priority 100; policy accept;{pool}
     ip saddr 10.201.0.0/16 oifname != "vmdh*" masquerade
@@ -366,6 +370,20 @@ fn shape_rule(slot: &Slot, limits: &Limits) -> Option<String> {
             slot.counter("bw")
         )
     })
+}
+
+/// Let guests open TCP connections to the host on `port` (the credential proxy), from their own
+/// veth only: the input chain otherwise drops every new connection a guest makes to the host.
+pub async fn allow_guest_port(port: u16) -> Result<()> {
+    nft(&guest_port_rule(port), None).await
+}
+
+fn guest_port_rule(port: u16) -> String {
+    // `index 1`: after the input chain's first rule, the quarantine drop, so a quarantined
+    // machine cannot reach the proxy either.
+    format!(
+        "insert rule inet {TABLE} input index 1 iifname \"vmdh*\" tcp dport {port} ct state new accept\n"
+    )
 }
 
 /// Point `slot`'s veth at a chain holding `egress`'s rules (replacing any earlier policy), with
@@ -571,6 +589,15 @@ pub async fn teardown(slot: &Slot) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn guest_port_rule_opens_one_port_from_guest_veths_only() {
+        let r = guest_port_rule(7071);
+        assert_eq!(
+            r,
+            "insert rule inet cmux_vmd input index 1 iifname \"vmdh*\" tcp dport 7071 ct state new accept\n"
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -677,6 +704,9 @@ mod tests {
         let at = |needle: &str| t.find(needle).unwrap_or_else(|| panic!("{needle} missing:\n{t}"));
         assert!(at("iifname @quarantined drop") < at("ct state established,related accept"));
         assert!(at("iifname vmap @shape") < at("ct state established,related accept"));
+        // The host's own connections into a quarantined machine (the front door) too.
+        let output = &t[at("chain output")..];
+        assert!(output.contains("oifname @quarantined drop"), "{t}");
     }
 
     #[test]

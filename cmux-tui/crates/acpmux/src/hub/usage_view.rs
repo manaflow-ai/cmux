@@ -190,6 +190,10 @@ pub(crate) struct UsageCache {
     /// Each chat's launch env, kept [`LAUNCH_ENV_TTL_MS`] ([`Hub::usage_launch_env`]); a whole
     /// pass drops the chats it no longer reads.
     launch_envs: StdMutex<HashMap<String, (LaunchKey, u64, LaunchEnv)>>,
+    /// The evicted chats of the last day a pass reads, by id: each one's source, built once
+    /// from its stored metadata while its row is the same (`updatedAt`), none when a pass does
+    /// not read it ([`Hub::reads_usage`]).
+    evicted: StdMutex<HashMap<String, EvictedSource>>,
     /// How many launch envs were built (a test counts the passes that built none).
     #[cfg(test)]
     launch_envs_built: std::sync::atomic::AtomicU64,
@@ -218,6 +222,7 @@ impl Default for UsageCache {
             seeded: AtomicBool::new(false),
             models: StdMutex::new(None),
             launch_envs: StdMutex::new(HashMap::new()),
+            evicted: StdMutex::new(HashMap::new()),
             #[cfg(test)]
             launch_envs_built: Default::default(),
             #[cfg(test)]
@@ -239,6 +244,14 @@ impl UsageCache {
     fn stats(&self) -> std::sync::MutexGuard<'_, UsageStatsCache> {
         self.stats.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// An evicted chat as a pass reads it: what it was built from, its source, and the window its
+/// harness reported ([`Hub::usage_stats_of`]'s).
+struct EvictedSource {
+    updated_at: u64,
+    source: Option<Source>,
+    size: Option<u64>,
 }
 
 /// How often a whole pass removes the saved trackers of chats no pass reads.
@@ -604,64 +617,128 @@ impl Hub {
             if !Self::reads_usage(&m, now, &no_model) {
                 continue;
             }
-            let argv = m.spawn_argv.clone().filter(|_| m.watching.is_none());
-            // A chat whose agent never ran and never named its session has no transcript to
-            // look for: zeros, read as a no-model chat's.
-            let no_session = m.agent_session_id.as_deref().is_none_or(str::is_empty);
-            if no_model.contains(&m.harness) || (no_session && Self::never_ran(&m)) {
-                let source = Source {
-                    family: NO_MODEL_FAMILY.to_owned(),
-                    agent_session_id: m.agent_session_id.clone().unwrap_or_default(),
-                    cwd: m.cwd.clone(),
-                    created_at: m.created_at,
-                    argv,
-                    env: Default::default(),
-                    unprompted: false,
-                };
-                sources.push((m.id.clone(), source));
-                continue;
-            }
-            let family = transcript_family(m.family.as_deref().unwrap_or_default())
-                .unwrap_or_default()
-                .to_owned();
-            let sid = m.agent_session_id.clone().unwrap_or_default();
-            // Where its agent writes: the env its spawn builds ([`Hub::launch_env`]), else (a
-            // spawn that would refuse now) its profile's, preset's and chat's own.
-            let (claude_stdio, mut env) = match self.usage_launch_env(&m, now).await {
-                Some(launch) => launch,
-                None => {
-                    let (claude_stdio, mut env) = self.harness_env(&m).await;
-                    for (k, v) in self.config.read().await.defaults_for(&m.harness).env {
-                        env.entry(k).or_insert(v);
-                    }
-                    (claude_stdio, crate::route_account::spawn_env(&m, env))
+            sources.push((m.id.clone(), self.usage_source(&m, now, &no_model).await));
+        }
+        sources
+    }
+
+    /// The sources of the evicted chats of the last day a whole pass reads: each one built from
+    /// its stored metadata once while its row is the same, and only theirs kept. Before this a
+    /// chat that left memory (`evict.rs`, ten minutes idle) was read by no pass: one that left
+    /// before any pass read it (a stopped chat after a daemon restart) listed no `usageStats` for
+    /// good, and one that left with stats lost them at the next pass, which brought it back into
+    /// memory to tell its row.
+    async fn evicted_usage_sources(&self, now: u64) -> Vec<(String, Source)> {
+        let rows = self.evicted_rows_since(now.saturating_sub(DAY_MS));
+        let mut kept = std::mem::take(
+            &mut *self.usage_stats.evicted.lock().unwrap_or_else(|e| e.into_inner()),
+        );
+        let no_model =
+            if rows.is_empty() { HashSet::new() } else { self.no_model_harnesses().await };
+        let mut next = HashMap::with_capacity(rows.len());
+        let mut sources = Vec::new();
+        for row in rows {
+            let id = row.id();
+            let entry = match kept.remove(id) {
+                Some(entry) if entry.updated_at == row.updated_at() => entry,
+                _ => {
+                    let meta = match self.store.load_startup(id) {
+                        Ok(Some(m)) if m.id == id && Self::reads_usage(&m, now, &no_model) => {
+                            Some(m)
+                        }
+                        _ => None,
+                    };
+                    let source = match &meta {
+                        Some(m) => Some(self.usage_source(m, now, &no_model).await),
+                        None => None,
+                    };
+                    let size = meta.as_ref().and_then(Self::reported_window);
+                    EvictedSource { updated_at: row.updated_at(), source, size }
                 }
             };
-            if family == "codex" {
-                per_chat_codex_home(&mut env, &m.id);
+            if let Some(source) = &entry.source {
+                sources.push((id.to_owned(), source.clone()));
             }
-            // Only an argv this daemon started it with says how it runs: a watched chat runs in
-            // another app, and one never started here (adopted, revived) ran with unknown flags.
-            let mut source = Source {
-                family,
-                agent_session_id: sid,
+            next.insert(id.to_owned(), entry);
+        }
+        *self.usage_stats.evicted.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        sources
+    }
+
+    /// The context window `m`'s harness reported, when it did.
+    fn reported_window(m: &SessionMeta) -> Option<u64> {
+        let size = m.usage.as_ref().and_then(|u| u.get("size")).and_then(Value::as_u64);
+        size.filter(|s| *s > 0)
+    }
+
+    /// Evicted chat `id`'s stats as its row lists them: the last pass's, with the window its
+    /// harness reported; no harness process runs, so none of its subagents does.
+    pub(super) fn evicted_usage_stats(&self, id: &str) -> Option<UsageStats> {
+        let mut stats = self.usage_stats.stats().get(id).cloned()?;
+        let evicted = self.usage_stats.evicted.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(size) = evicted.get(id).and_then(|e| e.size) {
+            stats.context_window = Some(size);
+        }
+        stats.subagents_live = Some(0);
+        Some(stats)
+    }
+
+    /// The source a pass reads `m`'s chat by, which it reads ([`Self::reads_usage`]).
+    async fn usage_source(&self, m: &SessionMeta, now: u64, no_model: &HashSet<String>) -> Source {
+        let argv = m.spawn_argv.clone().filter(|_| m.watching.is_none());
+        // A chat whose agent never ran and never named its session has no transcript to
+        // look for: zeros, read as a no-model chat's.
+        let no_session = m.agent_session_id.as_deref().is_none_or(str::is_empty);
+        if no_model.contains(&m.harness) || (no_session && Self::never_ran(m)) {
+            return Source {
+                family: NO_MODEL_FAMILY.to_owned(),
+                agent_session_id: m.agent_session_id.clone().unwrap_or_default(),
                 cwd: m.cwd.clone(),
                 created_at: m.created_at,
                 argv,
-                env,
-                unprompted: Self::unprompted(&m) || Self::never_ran(&m),
+                env: Default::default(),
+                unprompted: false,
             };
-            // The window acpmux started it with when the person set none and the settings name
-            // one (`harness_limits::lift_claude`).
-            if claude_stdio
-                && let Some((key, value)) = crate::harness_limits::claude_autocompact_window()
-                && crate::usage_stats::claude_autocompact_unset(&source)
-            {
-                source.env.insert(key.into(), value);
-            }
-            sources.push((m.id.clone(), source));
         }
-        sources
+        let family = transcript_family(m.family.as_deref().unwrap_or_default())
+            .unwrap_or_default()
+            .to_owned();
+        let sid = m.agent_session_id.clone().unwrap_or_default();
+        // Where its agent writes: the env its spawn builds ([`Hub::launch_env`]), else (a
+        // spawn that would refuse now) its profile's, preset's and chat's own.
+        let (claude_stdio, mut env) = match self.usage_launch_env(m, now).await {
+            Some(launch) => launch,
+            None => {
+                let (claude_stdio, mut env) = self.harness_env(m).await;
+                for (k, v) in self.config.read().await.defaults_for(&m.harness).env {
+                    env.entry(k).or_insert(v);
+                }
+                (claude_stdio, crate::route_account::spawn_env(m, env))
+            }
+        };
+        if family == "codex" {
+            per_chat_codex_home(&mut env, &m.id);
+        }
+        // Only an argv this daemon started it with says how it runs: a watched chat runs in
+        // another app, and one never started here (adopted, revived) ran with unknown flags.
+        let mut source = Source {
+            family,
+            agent_session_id: sid,
+            cwd: m.cwd.clone(),
+            created_at: m.created_at,
+            argv,
+            env,
+            unprompted: Self::unprompted(m) || Self::never_ran(m),
+        };
+        // The window acpmux started it with when the person set none and the settings name
+        // one (`harness_limits::lift_claude`).
+        if claude_stdio
+            && let Some((key, value)) = crate::harness_limits::claude_autocompact_window()
+            && crate::usage_stats::claude_autocompact_unset(&source)
+        {
+            source.env.insert(key.into(), value);
+        }
+        source
     }
 
     /// `m`'s launch env for a pass: the one kept for it, else [`Hub::launch_env`] built and kept
@@ -723,7 +800,10 @@ impl Hub {
     /// `usage_stats` record, which watchers hear as `_acpmux/session_changed`.
     async fn read_usage(&self, sessions: Vec<Arc<Session>>, whole: bool) {
         let now = crate::store::now_ms();
-        let sources = self.usage_sources(&sessions, now).await;
+        let mut sources = self.usage_sources(&sessions, now).await;
+        if whole {
+            sources.extend(self.evicted_usage_sources(now).await);
+        }
         if whole {
             let listed: HashSet<&str> = sources.iter().map(|(id, _)| id.as_str()).collect();
             self.usage_stats
@@ -827,12 +907,23 @@ impl Hub {
         let Ok((changed, announce)) = pass.await else { return };
         // Only the chats whose stats changed or went: their rows, not every closed row. Each is
         // found in the session map (one lookup a chat): a chat pruned for age is there and tells
-        // its own row; only a purged one, in no map, makes every closed row stale.
+        // its own row. An evicted one gets its row again with its stats (`evict.rs`), and stays
+        // out of memory: a lookup that brought it back cost a read of its metadata and a session
+        // each pass. Only an evicted or purged one makes every closed row stale, once.
+        let mut stale = false;
         for id in &changed {
-            match self.session_by_id(id) {
+            let live = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
+            match live {
                 Some(session) => self.events.row_changed(&session),
-                None => self.events.all_rows_stale(),
+                None => {
+                    let stats = self.evicted_usage_stats(id);
+                    self.set_evicted_usage(id, stats.as_ref());
+                    stale = true;
+                }
             }
+        }
+        if stale {
+            self.events.all_rows_stale();
         }
         for (id, stats) in announce {
             if let Some(session) = own.iter().find(|s| s.id == id) {

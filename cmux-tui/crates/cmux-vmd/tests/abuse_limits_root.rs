@@ -149,6 +149,11 @@ fn last_peer(log: &Log, seen_before: usize) -> IpAddr {
     }
 }
 
+/// Whether the host (this namespace) can open a connection to `addr` inside the slot.
+fn front_door(addr: &SocketAddr) -> bool {
+    TcpStream::connect_timeout(addr, Duration::from_millis(700)).is_ok()
+}
+
 fn seen(log: &Log) -> usize {
     log.lock().unwrap_or_else(|p| p.into_inner()).len()
 }
@@ -236,6 +241,19 @@ async fn abuse_limits_hold_on_real_nftables() {
     ));
 
     // --- Quarantine: an established flow stops, new ones fail; release restores. ---
+    // The front door: the host connects to a listener on the machine's address (host output,
+    // not forward), as ingress does.
+    let front: SocketAddr = format!("{}:8080", slot.ns_ip()).parse().unwrap();
+    let ns3 = ns.clone();
+    std::thread::spawn(move || {
+        enter(&format!("/run/netns/{ns3}"));
+        let l = TcpListener::bind(front).unwrap();
+        for s in l.incoming() {
+            drop(s);
+        }
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(front_door(&front), "the host reaches the machine before quarantine");
     std::thread::sleep(Duration::from_secs(3));
     let before = seen(&log);
     let (tx, rx) = std::sync::mpsc::channel::<()>();
@@ -264,10 +282,15 @@ async fn abuse_limits_hold_on_real_nftables() {
         "nothing passes an established flow"
     );
     assert_eq!(burst_connects(&ns, 3), 0, "no new connection while quarantined");
+    assert!(!front_door(&front), "the host cannot reach a quarantined machine (front door)");
     net::release(&slot).await.unwrap();
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(burst_connects(&ns, 3), 3, "release restores egress");
-    report.push("quarantine: established flow cut, 0/3 new; release: 3/3".into());
+    assert!(front_door(&front), "release restores the front door");
+    report.push(
+        "quarantine: established flow cut, 0/3 new, host->machine refused; release: 3/3, host->machine ok"
+            .into(),
+    );
 
     // --- Allow-list: only the listed CIDRs. ---
     net::apply_egress(&slot, &Egress::Allow { cidrs: vec!["198.51.100.2/32".into()] })
