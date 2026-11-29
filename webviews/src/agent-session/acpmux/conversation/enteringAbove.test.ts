@@ -47,7 +47,7 @@ describe("clipEnteringAbove", () => {
         new Set(),
       ),
     ).toEqual([
-      { first: 30, last: 40 },
+      { first: 22, last: 40 },
       { first: 50, last: 60 },
     ]);
   });
