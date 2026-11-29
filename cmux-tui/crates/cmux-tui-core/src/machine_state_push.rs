@@ -413,10 +413,16 @@ impl Shared {
             Frame::Ignore => true,
             Frame::State { forward, record } => {
                 let ok = host.forward(&forward);
+                // A frame whose record equals the one the app already holds tells it nothing: the app decodes,
+                // overlays and applies each record on its main thread, so an unchanged one is not sent again
+                // (Leo's NIGHTLY, 176 machines, 2026-11-29: 24 ms of each second of main-thread time).
+                let same = entry.last.as_ref() == Some(&record) && entry.live;
                 entry.last = Some(record.clone());
                 let changed = entry.live != ok;
                 entry.live = ok;
-                c.emit(machine, "record", Some(&record));
+                if !same || changed {
+                    c.emit(machine, "record", Some(&record));
+                }
                 if changed {
                     c.emit(machine, if ok { "live" } else { "lost" }, None);
                 }

@@ -243,7 +243,8 @@ pub(super) fn append_archive(dir: &Path, lines: &[Value]) -> std::io::Result<()>
     if out.is_empty() {
         return Ok(());
     }
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    let mut file =
+        crate::home_fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&path)?;
     file.write_all(out.as_bytes())
 }
 
@@ -281,8 +282,11 @@ pub(super) fn archived_thread(dir: &Path, thread: &str) -> Vec<Value> {
 
 /// Records that `thread` was read from the journal, whole, and is in the archive from now on.
 pub(super) fn mark_scanned(dir: &Path, thread: &str) -> std::io::Result<()> {
-    let mut file =
-        std::fs::OpenOptions::new().create(true).append(true).open(dir.join(ARCHIVE_FILE))?;
+    let mut file = crate::home_fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(dir.join(ARCHIVE_FILE))?;
     writeln!(file, "{}", json!({"scanned": thread}))
 }
 
