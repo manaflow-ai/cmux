@@ -41,7 +41,7 @@ describe("KRL notices expire with the certificates they name", () => {
   })
 
   it("a head past the size limit with expired notices heals on its next install.register", () => {
-    const full = head(notices(7_000, NOW - 2 * KRL_NOTICE_TTL_MS))
+    const full = head(notices(11_000, NOW - 2 * KRL_NOTICE_TTL_MS))
     expect(utf8Length(JSON.stringify(full))).toBeGreaterThan(STATE_MAX_BYTES)
     const r = userDomain.reduce(full, "install.register", { public_jwk: { kty: "EC", crv: "P-256", x: "n".repeat(43), y: "z".repeat(43) }, kind: "mac", name: "cmux", device_name: "probe runner", platform: "macos" }, ctx(session, 1))
     expect(r.ok, JSON.stringify(r).slice(0, 300)).toBe(true)
@@ -67,7 +67,7 @@ describe("KRL notices expire with the certificates they name", () => {
     const retry: KrlRetry = { at: null, attempts: 0 }
     await deliverKrlNotices(env as never, s, retry, NOW, (install, _at, teams) => done.push([install, teams]))
     // Only the live notice was sent, to both its teams; the team that refused is asked again after the backoff.
-    expect(asked.sort()).toEqual([`${GONE}:${id("inst", 1_000)}`, `${TEAM}:${id("inst", 1_000)}`])
+    expect(asked.sort()).toEqual([`${TEAM}:${id("inst", 1_000)}`, `${GONE}:${id("inst", 1_000)}`].sort())
     expect(done).toEqual([
       [id("inst", 0), [TEAM, GONE]],
       [id("inst", 1_000), [TEAM]]
