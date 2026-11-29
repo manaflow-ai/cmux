@@ -1,5 +1,10 @@
 set -u
 cd cmux-tui
+if ! command -v zig >/dev/null; then
+  zd="$RUNNER_TEMP/zig-0.17.0"; mkdir -p "$zd"
+  curl -fsSL https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz | tar -xJ -C "$zd" --strip-components=1 || { pip install --user -q ziglang==0.17.0 && printf '#!/bin/sh\nexec python3 -m ziglang "$@"\n' > "$zd/zig" && chmod +x "$zd/zig"; }
+  export PATH="$zd:$PATH"
+fi
 echo "== tools"; rustc -V; cargo -V; which zig cargo-zigbuild; zig version 2>&1; rustup target list --installed 2>&1 | head
 grep -n "zig" ../.github/workflows/cmux-tui-build-package.yml | grep -i -E "version|setup-zig" | head -5
 t=x86_64-unknown-linux-musl
