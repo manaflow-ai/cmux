@@ -275,6 +275,45 @@ describe("background creates (spares) behind people's creates", () => {
     await Promise.all(waiting);
   });
 
+  it("production 07:45Z: with PROVIDER_START_SLOTS a person's start does not wait behind 3 creates, nor hold a create slot", async () => {
+    const lane: CreateAdmissionSettings = { ...SETTINGS, startSlots: 1 };
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, lane);
+    // Off (today): the start waits for a create's slot.
+    let shared: CreateAdmission | null = null;
+    void queue.admit("start_off", SETTINGS, false, undefined, true).then((answer) => { shared = answer; });
+    await settle();
+    expect(shared).toBeNull();
+    // On: the start takes its own slot at once.
+    expect(await queue.admit("start_1", lane, false, undefined, true)).toMatchObject({ admitted: true, waitedMs: 0 });
+    // Its lane holds startSlots: the next start waits for it, not for a create.
+    let second: CreateAdmission | null = null;
+    void queue.admit("start_2", lane, false, undefined, true).then((answer) => { second = answer; });
+    await settle();
+    expect(second).toBeNull();
+    await queue.release("start_1");
+    await settle();
+    expect(second).toMatchObject({ admitted: true });
+    // A create slot coming back goes to a create, the start lane's slot never counts against the cap.
+    await queue.release("start_2");
+    await queue.release("a");
+    await settle();
+    expect(shared).toMatchObject({ admitted: true });
+    let create: CreateAdmission | null = null;
+    void queue.admit("create", lane).then((answer) => { create = answer; });
+    expect(await queue.admit("start_3", lane, false, undefined, true)).toMatchObject({ admitted: true });
+    await queue.release("start_off");
+    await settle();
+    expect(create).toMatchObject({ admitted: true });
+  });
+
+  it("parses PROVIDER_START_SLOTS: unset, 0 or a typo is off", () => {
+    expect(parseCreateAdmission(undefined, undefined)?.startSlots).toBeUndefined();
+    expect(parseCreateAdmission(undefined, undefined, "0")?.startSlots).toBeUndefined();
+    expect(parseCreateAdmission(undefined, undefined, "two")?.startSlots).toBeUndefined();
+    expect(parseCreateAdmission(undefined, undefined, "2")?.startSlots).toBe(2);
+  });
+
   it("estimates a start's wait from the starts ahead only, so a queue of creates never gets a restore refused", async () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
     for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
@@ -291,6 +330,33 @@ describe("background creates (spares) behind people's creates", () => {
     await queue.release("a");
     await settle();
     expect(start).toMatchObject({ admitted: true });
+  });
+
+  it("staging 07:07Z: creates held 45 s each, so the estimate refused a restore at once; it now waits for the next slot", async () => {
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    // Creates the provider holds for their whole 45 s budget: the learned hold climbs past the 25 s wait.
+    for (let round = 0; round < 8; round++) {
+      await queue.admit(`held_${round}`, SETTINGS);
+      await vi.advanceTimersByTimeAsync(PROVIDER_CREATE_BUDGET_MS);
+      await queue.release(`held_${round}`);
+    }
+    expect(queue.state.meanHoldMs).toBeGreaterThan(DEFAULT_CREATE_QUEUE_WAIT_MS);
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
+    // A create is still refused at once on that estimate.
+    expect(await queue.admit("create", SETTINGS)).toMatchObject({ admitted: false, reason: "queue_full", waitedMs: 0 });
+    let start: CreateAdmission | null = null;
+    void queue.admit("start", SETTINGS, false, undefined, true).then((answer) => { start = answer; });
+    await settle();
+    expect(start).toBeNull();
+    await vi.advanceTimersByTimeAsync(8_000);
+    await queue.release("a");
+    await settle();
+    expect(start).toMatchObject({ admitted: true, waitedMs: 8_000 });
+    // No slot within its budget: it gives up as wait_expired, not later.
+    let late: CreateAdmission | null = null;
+    void queue.admit("late_start", SETTINGS, false, undefined, true).then((answer) => { late = answer; });
+    await vi.advanceTimersByTimeAsync(DEFAULT_CREATE_QUEUE_WAIT_MS);
+    expect(late).toMatchObject({ admitted: false, reason: "wait_expired" });
   });
 
   it("estimates a person's wait from the people ahead only, so spares queued ahead never get it refused", async () => {
@@ -402,8 +468,8 @@ describe("a create that names its deadline (cmux-platform#2217)", () => {
   it("refuses at once when its deadline is past or too close to finish a create, even with a slot free", async () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
     const client = localCreateAdmission(queue, SETTINGS);
-    expect(await client.admit("late", false, undefined, Date.now() - 1)).toMatchObject({ admitted: false, reason: "queue_full", waitedMs: 0 });
-    expect(await client.admit("close", false, undefined, Date.now() + CREATE_DEADLINE_MARGIN_MS - 1)).toMatchObject({ admitted: false, reason: "queue_full" });
+    expect(await client.admit("late", false, undefined, Date.now() - 1)).toMatchObject({ admitted: false, reason: "past_deadline", waitedMs: 0 });
+    expect(await client.admit("close", false, undefined, Date.now() + CREATE_DEADLINE_MARGIN_MS - 1)).toMatchObject({ admitted: false, reason: "past_deadline" });
     expect(queue.state.inFlight).toBe(0);
   });
 
@@ -501,12 +567,29 @@ describe("reserved provider operations under sustained fleet pressure", () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
     await queue.admit("bulk-a", SETTINGS, false, "bulk");
     await queue.admit("bulk-b", SETTINGS, false, "bulk");
-    const waiting = queue.admit("bulk-c", SETTINGS, false, "bulk");
+    await queue.admit("bulk-c", SETTINGS, false, "bulk"); // nobody else waits: the third slot is not left idle
+    const waiting = queue.admit("bulk-d", SETTINGS, false, "bulk");
+    const chat = queue.admit("chat", SETTINGS, false, "new-account");
     await vi.advanceTimersByTimeAsync(0);
-    expect(queue.state).toMatchObject({ inFlight: 2, queued: 1 });
-    expect(await queue.admit("chat", SETTINGS, false, "new-account")).toMatchObject({ admitted: true, waitedMs: 0 });
+    expect(queue.state).toMatchObject({ inFlight: 3, queued: 2 });
     await queue.release("bulk-a");
+    // bulk-d is older, but bulk holds its share while another account waits: the freed slot goes to chat.
+    expect(await chat).toMatchObject({ admitted: true });
+    await queue.release("bulk-b");
     expect(await waiting).toMatchObject({ admitted: true });
+  });
+
+  it("does not leave a slot idle while one tenant's creates queue (staging 2026-11-29 09:12Z: inFlight 2, queued 11-15)", async () => {
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    for (const id of ["a", "b", "c"]) await queue.admit(id, SETTINGS, false, "bench");
+    const waiting = [1, 2, 3].map((n) => queue.admit(`w${n}`, SETTINGS, false, "bench"));
+    await vi.advanceTimersByTimeAsync(0);
+    await queue.release("a");
+    expect(queue.state).toMatchObject({ inFlight: 3, queued: 2 });
+    await queue.release("b");
+    await queue.release("c");
+    expect(queue.state).toMatchObject({ inFlight: 3, queued: 0 });
+    expect(await Promise.all(waiting)).toEqual(expect.arrayContaining([expect.objectContaining({ admitted: true })]));
   });
 
   it("preserves background classification and tenant through renewal and restart", async () => {
