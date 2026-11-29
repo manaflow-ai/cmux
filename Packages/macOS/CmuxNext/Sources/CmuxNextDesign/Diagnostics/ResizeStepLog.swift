@@ -15,7 +15,11 @@ import os
 /// - the step's phases (`set_frame`, `tick`, `root_super_layout`, `pane_layout`, `pane_content.<view>`, ...);
 /// - `input_age` / `input_wait`: how long the newest and the oldest pointer event the step shows waited for it;
 /// - `step_precommit` (just before Core Animation's commit observer) and `step_commit` (just after it, with the step's
-///   line count and the time its own lines took, `log_us`); `step_cut` when the next step began first;
+///   line count and the time its own lines took, `log_us`); `step_cut` when the next step began first. Both are
+///   beforeWaiting observers: from macOS 26 the step's transaction has committed earlier, at the next run's entry,
+///   before that run's timers and sources;
+/// - `step_ca_precommit` and `step_ca_commit`: the step's own transaction's pre-commit and post-commit phases, where it
+///   really commits (``ResizeCommitMarks``);
 /// - `gesture` at a gesture's first step, with the in-tree pages mode it runs in (`in_tree=on|off|...`, `source=`);
 /// - `turn`: every main run-loop turn's busy time while a gesture is on (a step in the last 250 ms), `stepped=1` for the
 ///   turn of a step: the other turns are the work between steps (Chromium's tasks, timers);
@@ -59,6 +63,9 @@ enum ResizeStepLog {
         let begun = DispatchTime.now().uptimeNanoseconds
         let newGesture = begun &- lastStepAt >= gestureNanos
         step = Step(kind: kind, id: steps, start: begun)
+        // Where the step's transaction really commits (`step_ca_precommit`, `step_ca_commit`): before the run's timers
+        // and sources, which the beforeWaiting marks below come after.
+        if isStreaming { ResizeCommitMarks.arm(kind: kind.rawValue, step: steps, start: begun) }
         if newGesture {
             // The mode this gesture runs in, from the app itself (a harness checks it rather than infer it).
             let pages = InTreePages.shared
