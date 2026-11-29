@@ -515,13 +515,14 @@ PARTS = [
     # cmuxterm-hq's NOW): blank rows, missing rows and viewport jumps while scrolled back, on a local daemon and over
     # a loopback sshd, in the byte client's own mirror and in the daemon's render viewport. Counts, target 0. Its
     # rows keep their own names (terminal.scroll.*), not webui.*.
-    {"name": "terminal-scroll", "where": "linux", "kind": "webui", "needs": "terminal-scroll", "row_prefix": ""},
+    {"name": "terminal-scroll", "where": "linux", "kind": "webui", "needs": "terminal-scroll", "row_prefix": "",
+     "feeds_goal": "terminal-scroll-integrity"},
     # The daemon's restart to a non-empty chat attach (scripts/measure/daemon-restart-linux.sh, goal restart-to-chat's
     # daemon half in cmuxterm-hq's NOW, row restart_chat_attach_daemon_ms, target 178 ms): god_daemon.rs's small and god
     # homes, up to three runs in 15 minutes after the build (the job's 40-minute cap holds setup, a cold build of about
     # 15 minutes and this), each home's median restartChatAttachMs (daemon_restart.<shape>_home.chat_attach_ms). No god
     # home reading gives no metric, so the small home never stands in for the worst of both.
-    {"name": "daemon-restart", "where": "linux", "kind": "webui", "needs": "daemon-restart"},
+    {"name": "daemon-restart", "where": "linux", "kind": "webui", "needs": "daemon-restart", "feeds_goal": "restart-to-chat"},
     # Coordinator load (scripts/measure/coord-sim-linux.sh, crate cmux-tui/crates/coord-sim): 3 synthetic coordinator
     # chats shaped like the heaviest real ones (histograms only) streamed at 10x into a release acpmux at once, with
     # readers attached: event delivery p50/p95/p99, lost and duplicated events, attach and first paint under load, a
@@ -530,13 +531,13 @@ PARTS = [
     # sessions-2000-attached; 2,000 needs more than this runner and cap): attach through one controller, the fleet
     # listing, fan-out p50/p95/max, controller CPU and RSS per session and their slope over N. Its rows are
     # webui.coord_sim.*.
-    {"name": "coord-sim", "where": "linux", "kind": "webui", "needs": "coord-sim"},
+    {"name": "coord-sim", "where": "linux", "kind": "webui", "needs": "coord-sim", "feeds_goal": "sessions-2000-attached"},
     # Full-text chat search (cmux-tui/crates/acpmux/tests/chats_search_bench.rs, goal chat-history-search in
     # cmuxterm-hq's NOW): phrases typed a key at a time into the Cmd-K chats page's window
     # (`_acpmux/chats_window {query, content: true}`) on a
     # 2,000-chat fixture sized like real stores; the p95 per keystroke (chat_search.keystroke) and, report-only, the
     # scan through `_acpmux/chats_search` (chat_search.scan_keystroke). The release build runs first under its own cap.
-    {"name": "chat-search", "where": "linux", "kind": "webui", "needs": "chat-search"},
+    {"name": "chat-search", "where": "linux", "kind": "webui", "needs": "chat-search", "feeds_goal": "chat-history-search"},
 ]
 PART_BY_NAME = {p["name"]: p for p in PARTS}
 # Which part measures a row (bisect re-measures only the parts of the regressed rows).
