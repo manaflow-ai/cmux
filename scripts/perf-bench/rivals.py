@@ -212,6 +212,40 @@ def growth_by_process(series: dict, settle_cut: float) -> list[dict]:
     return sorted(out, key=lambda row: -row["added_mb"])
 
 
+SOAK_LOG_PATTERN = re.compile(r"spare|extension|warm|background|renderer|window|wake|hibernat|restart", re.I)
+
+
+def soak_log_lines(text: str, limit: int = 300) -> list[str]:
+    """The lines of `log show` output that say why Chromium made a window or a renderer, at most `limit`."""
+    return [line[:300] for line in text.splitlines() if SOAK_LOG_PATTERN.search(line)][:limit]
+
+
+def soak_log(pid: int, seconds: float) -> list[str]:
+    """The app process's own log notices of the last `seconds` (macOS `log show`), filtered by `soak_log_lines`."""
+    try:
+        out = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--last", f"{int(seconds) + 1}s",
+                              "--predicate", f"processID == {int(pid)}"],
+                             capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        return [f"(log show failed: {error})"]
+    return soak_log_lines(out)
+
+
+def soak_log_window(pid: int, start: float, end: float, limit: int = 400) -> list[str]:
+    """Every info and debug line of the app process and of cmux's own subsystem from `start` to `end` (epoch
+    seconds), unfiltered: the notices of `soak_log` never said what opens at a late renderer's birth (RFD 0062 r5:
+    nothing at notice level near it), so the seconds before a birth are read whole."""
+    stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    try:
+        out = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--info", "--debug",
+                              "--start", stamp(start), "--end", stamp(end), "--predicate",
+                              f'processID == {int(pid)} OR subsystem BEGINSWITH "com.cmuxterm"'],
+                             capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        return [f"(log show failed: {error})"]
+    return [line[:300] for line in out.splitlines() if line.strip()][:limit]
+
+
 def renderer_pages(pages: list[dict], commands: dict, helpers: list | None = None) -> dict[int, str]:
     """{pid: page} for the cmux renderers that host `pages` (`renderers.list`, Release too, or `debug.cef_pages` on
     bench and DEV builds: origin, path, hidden, renderer_clients, owner), matched by `renderers.list`'s helper
@@ -235,6 +269,13 @@ def renderer_pages(pages: list[dict], commands: dict, helpers: list | None = Non
         for client in page.get("renderer_clients") or []:
             if int(client) in by_client:
                 names.setdefault(by_client[int(client)], set()).add(role)
+    # An extension's renderer hosts no page the app lists (the built-in uBlock Origin's background page): name it, so
+    # a pageless renderer born mid-soak reads as an extension or as Chromium's spare (RFD 0062).
+    extensions = {int(h["pid"]) for h in helpers or [] if isinstance(h, dict) and h.get("extension")
+                  and isinstance(h.get("pid"), (int, float))}
+    extensions |= {pid for pid, cmd in commands.items() if "--extension-process" in (cmd or "")}
+    for pid in extensions:
+        names.setdefault(pid, set()).add("(extension)")
     return {pid: " + ".join(sorted(roles)) for pid, roles in names.items()}
 
 
@@ -608,10 +649,15 @@ class Run:
                 pages = listed.get("pages")
                 named = renderer_pages(pages, app.instance.pids(), listed.get("helpers")) if isinstance(pages, list) else {}
                 failed = None if isinstance(pages, list) else f"(no reply: {str(listed.get('first_error') or listed.get('error'))[:60]})"
+                spare = None
                 for pid in unnamed:  # a renderer with no page yet (a spare, or one still loading) is asked again, 3 times
                     series[pid]["asked"] += 1
                     if named.get(pid) or series[pid]["asked"] >= 3:
-                        series[pid]["page"] = named.get(pid) or failed or "(no page)"
+                        if not named.get(pid) and not failed and spare is None:
+                            # The app's spare web window (CEFSpareWindow) when the bench build answers debug.cef.
+                            spare = str(rpc(app.socket, "debug.cef").get("spare_window") or "")
+                        series[pid]["page"] = named.get(pid) or failed or \
+                            (f"(no page; spare window {spare})" if spare else "(no page)")
             groups.append(by_group(memory["kinds"], window["kinds"]))
             if last_round:
                 last_window, detail_memory = window, memory
@@ -631,6 +677,19 @@ class Run:
                     pressure = False
         if not points:
             return
+        born_late = [pid for pid, entry in series.items()
+                     if entry["kind"] == "renderer" and entry["points"] and entry["points"][0][0] > points[0][0]]
+        mains = [pid for pid, entry in series.items() if entry["kind"] == "main"]
+        if born_late and mains and sys.platform == "darwin":
+            # Why a renderer was born mid-soak: the app's own notices from the soak (spare windows, warmup,
+            # extensions), read once at the end so the soak's samples carry no extra work (RFD 0062).
+            self.record(app.name, round_no, f"{prefix}-born-log", len(born_late), born=born_late,
+                        lines=soak_log(mains[0], time.monotonic() - began + 30))
+            # The 25 s before the first late birth, whole (sample times are seconds after `began`, monotonic).
+            first = min(series[pid]["points"][0][0] for pid in born_late)
+            birth = time.time() - (time.monotonic() - began - first)
+            self.record(app.name, round_no, f"{prefix}-born-window", first, born=born_late,
+                        lines=soak_log_window(mains[0], birth - 25, birth + 2))
         settled = [p for p in points if p[0] >= a.settle_cut]
         self.record(app.name, round_no, f"{prefix}-memory-start", points[0][1])
         self.record(app.name, round_no, f"{prefix}-memory-end", points[-1][1], kinds=(last_memory or {}).get("kinds"))
