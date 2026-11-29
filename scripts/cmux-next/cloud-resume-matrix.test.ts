@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { ProviderAdapter } from "./resume-slo-provider.ts";
 import { cliExecResult, cloudMachinePausingFrame } from "./cloud-journey.ts";
 import * as matrix from "./cloud-resume-matrix.ts";
-import { armOrder, armUnavailable, awaitPaused, lostPromptFacts, RELAY_REGISTERED, infraCause, largestPhase, productSuspect, cellDeadline, parseAgents, CLIENT_SESSION_MAX_S, CLIENT_SESSION_MIN_S, directSessionPlan, parseServerTiming, parseWakeFacts, percentile, resumeCells, resumeMarkdown, runProviderArm, syncRunning, type ResumeSample } from "./cloud-resume-matrix.ts";
+import { armOrder, clientArm, armUnavailable, awaitPaused, lostPromptFacts, RELAY_REGISTERED, infraCause, largestPhase, productSuspect, cellDeadline, parseAgents, CLIENT_SESSION_MAX_S, CLIENT_SESSION_MIN_S, directSessionPlan, parseServerTiming, parseWakeFacts, percentile, resumeCells, resumeMarkdown, runProviderArm, syncRunning, type ResumeSample } from "./cloud-resume-matrix.ts";
 
 describe("parseWakeFacts", () => {
   test("takes the gap spanning the event and the first relay line after it, guest clock corrected", () => {
@@ -389,4 +389,22 @@ test("a held dial parks on the pausing frame as the app does, and redials at the
   expect(close).toBeGreaterThan(pause);
   expect(wake).toBeGreaterThan(redial);
   expect(redial).toBeGreaterThan(close);
+});
+
+test("clientArm keeps a held client's samples apart from the app's parked ones", () => {
+  const base = { pause_s: 3600, arm: "platform" } as ResumeSample;
+  expect(clientArm({ ...base, client: "park" }).arm).toBe("platform");
+  expect(clientArm(base).arm).toBe("platform");
+  expect(clientArm({ ...base, client: "held" }).arm).toBe("platform (held)");
+  expect(clientArm({ ...base, client: "held+gate" }).arm).toBe("platform (held+gate)");
+});
+
+test("the long plan runs held shards without and with the pausing gate, and the shard step passes both", () => {
+  const wf = readFileSync(new URL("../../.github/workflows/cloud-resume-matrix.yml", import.meta.url), "utf8");
+  expect(wf).toContain('park=0)');
+  expect(wf).toContain('park=0, gate=1)');
+  expect(wf).toContain("CMUX_RESUME_MATRIX_PARK: ${{ matrix.park == 0 && '0' || '1' }}");
+  expect(wf).toContain("CMUX_CARRIER_PAUSING_GATE: ${{ matrix.gate == 1 && '1' || '0' }}");
+  const journey = readFileSync(new URL("./cloud-journey.ts", import.meta.url), "utf8");
+  expect(journey).toContain('process.env.CMUX_RESUME_MATRIX_PARK === "0" ? undefined');
 });

@@ -90,6 +90,9 @@ export type ResumeSample = {
   /** From the pause call to the platform's `cloud.machine.pausing` frame, ms, on which the harness parked its dial as
    * the app does (CloudService.swift onPausing: session.suspend()); null when listened for and none came. */
   pausing_frame_ms?: number | null;
+  /** The client the hold ran under: `park` (the app's: parked on the pausing frame), `held` (a dial kept open through
+   * the pause, as cmux-tui's carrier does), `held+gate` (the same with CMUX_CARRIER_PAUSING_GATE=1, cmux#67586). */
+  client?: string;
   answered_ms: number | null;
   running_ms: number | null;
   registered_ms: number | null;
@@ -166,6 +169,8 @@ export type ResumeDeps = {
    * arm parks (the dial is held through the pause regardless).
    */
   pausingFrame?: (onFrame: () => void) => () => void;
+  /** The label for a held dial that no pausing frame parks (`held`, `held+gate`): the sample's `client`. */
+  heldClient?: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -503,6 +508,7 @@ export async function runResumeMatrix(deps: ResumeDeps, pauses: number[], n: num
             // The app parks its link on the platform's pausing frame (CloudService.swift onPausing); so does the harness.
             let parked = false;
             let closeFrame: (() => void) | null = null;
+            if (!reattach) s.client = deps.pausingFrame ? "park" : deps.heldClient ?? "held";
             if (!reattach && deps.pausingFrame) {
               s.pausing_frame_ms = null;
               closeFrame = deps.pausingFrame(() => {
@@ -716,6 +722,11 @@ export function percentile(xs: number[], p: number): number | null {
   return s[Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))];
 }
 
+/** A sample whose client held its dial through the pause reads as its own arm, so the table keeps it apart. */
+export function clientArm(s: ResumeSample): ResumeSample {
+  return s.client && s.client !== "park" ? { ...s, arm: `${s.arm} (${s.client})` as AnyArm } : s;
+}
+
 export type ResumeCell = { pause_s: number; arm: AnyArm; point: ResumePoint; n: number; failed: number; p50: number | null; p95: number | null };
 
 /** The arms present in `samples`, in table order: the fixed arms, then each provider arm by name. */
@@ -811,7 +822,8 @@ if (import.meta.main && process.argv[2] === "aggregate") {
   const md = mdAt >= 0 ? args[mdAt + 1] : undefined;
   const files = args.filter((a, k) => a !== "--md" && k !== mdAt + 1);
   const runs = files.map((f) => JSON.parse(readFileSync(f, "utf8")));
-  const samples: ResumeSample[] = runs.flatMap((j) => (Array.isArray(j) ? j : j.samples ?? []));
+  // A held client (no park on the pausing frame) is its own row: `platform (held)`, `platform (held+gate)`.
+  const samples: ResumeSample[] = runs.flatMap((j) => (Array.isArray(j) ? j : j.samples ?? [])).map(clientArm);
   const stops: ResumeStop[] = runs.flatMap((j) => (Array.isArray(j) ? [] : (j.stops ?? []).map((x: ResumeStop) => ({ ...x, machine: j.machine }))));
   const table = resumeMarkdown(samples, stops, runs.flatMap((j) => (typeof j?.provider === "string" ? [j.provider] : [])));
   if (md) writeFileSync(md, table);
