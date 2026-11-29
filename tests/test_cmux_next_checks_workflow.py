@@ -1820,7 +1820,8 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                                   "the step after checkout must drop stale submodule checkouts")
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
         # now and never land on a mini.
-        self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile", "fast-tier", "fast-tier-fleet-mac", "generated-files",
+        self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "daemon-test-fleet", "dev-landing-compile",
+                                           "dev-release-fleet", "fast-tier", "fast-tier-fleet-mac", "generated-files",
                                            "release-compile", "swift-canary", "swift-test", "swift-test-fleet"])
 
 
