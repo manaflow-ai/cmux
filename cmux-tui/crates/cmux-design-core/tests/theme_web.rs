@@ -395,7 +395,7 @@ fn the_page_payload_carries_the_terminal_palette() {
     assert_eq!(sent.len(), 16, "only ANSI 0...15 (WebTheme.swift 105, prefix(16))");
     assert_eq!(sent["5"], json!("#ff60ff"));
     assert_eq!(sent["15"], json!("#ffffff"));
-    let light = WebTokens { is_dark: false, ..t.clone() };
+    let light = WebTokens { is_dark: false, ..t };
     assert_eq!(payload(&light, &resolved(), &settings())["terminal"]["type"], json!("light"));
     assert_eq!(payload(&light, &resolved(), &settings())["colorScheme"], json!("light"));
 }
