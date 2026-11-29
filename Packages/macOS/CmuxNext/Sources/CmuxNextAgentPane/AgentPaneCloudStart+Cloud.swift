@@ -186,14 +186,8 @@ extension CloudSetup {
         let ready = await readyClaudeMachines(for: start)
         // Keep the approved launch choice while the planner reconnects the pinned machine.
         if start.usesMachineLogin { return (.claudeMachineLogin, Set(ready)) }
-        var choice = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: !ready.isEmpty).choice
-        // This Mac's connections came back unread (the read's deadline passed on a loaded Mac, or acpmux was still
-        // starting): read once more before the start goes on with no connection. A Cloud machine gives an agent no
-        // model route of its own (cmux-platform#1489), so a start on `.fallback` ended at its route check with
-        // "aren't routed through the Cloud service" while a connection of this Mac served it (cmux#66059).
-        if choice == .fallback {
-            choice = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: !ready.isEmpty).choice
-        }
+        // The read waits out a loaded Mac's acpmux (`AcpmuxHost.readyCloudCredentialConnections`, cmux#66059).
+        let choice = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: !ready.isEmpty).choice
         return (choice, Set(ready))
     }
 }
