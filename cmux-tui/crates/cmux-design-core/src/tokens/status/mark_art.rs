@@ -29,7 +29,7 @@ pub enum Blend {
 
 /// One drawing step, in the order the Swift draws.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "draw", rename_all = "camelCase")]
+#[serde(tag = "draw", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Draw {
     /// Fills `path` (a `glyph` path carries its transform in `transform`).
     Fill {

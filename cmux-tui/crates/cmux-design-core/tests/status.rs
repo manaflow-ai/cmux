@@ -910,7 +910,10 @@ fn size_and_thickness_clamp_golden() {
     for key in ["size", "thickness"] {
         let row = schema_row(&format!("appearance.statusIndicator.{key}"));
         let (lo, hi) = if key == "size" { SIZE_RANGE } else { THICKNESS_RANGE };
-        assert_eq!(row["range"], json!([lo, hi]), "{key}");
+        // schemas/settings/source/status-indicator.json lines 245-247 and 261-263: the range is
+        // `{"min", "max", "step", "unit"}`, not a pair.
+        let range = (row["range"]["min"].as_f64(), row["range"]["max"].as_f64());
+        assert_eq!(range, (Some(lo), Some(hi)), "{key}");
     }
     let reply = ok("status.appearance", json!({"root": root}));
     assert_eq!(reply["diagnostics"].as_array().unwrap().len(), 3);
@@ -1081,14 +1084,16 @@ fn spinner_sizes_golden() {
     assert_eq!(spinner::braille_origin(20, 1.0, 2.0, 10.0, 14.0), (4.0, 1.0));
     assert_eq!(spinner::normalize(&[0, 0], spinner::MaskKind::Native), None);
     assert_eq!(spinner::normalize(&[255, 10], spinner::MaskKind::Braille), Some(vec![255, 10]));
-    assert_eq!(spinner::normalize(&[100, 50], spinner::MaskKind::Native), Some(vec![255, 128]));
+    // NativeSpinnerImage.swift lines 61-62: 50 * (255 / 100) is 127.49999999999999 in Double, so
+    // `.rounded()` gives 127.
+    assert_eq!(spinner::normalize(&[100, 50], spinner::MaskKind::Native), Some(vec![255, 127]));
     let reply = ok(
         "status.spinner_frame",
         json!({"side": 10, "scale": 2, "cell": {"width": 50, "height": 80}, "mask": [100, 50], "maskKind": "native"}),
     );
     assert_eq!(reply["pixels"], json!(20));
     assert_eq!(reply["fontSize"], json!(25.0));
-    assert_eq!(reply["mask"], json!([255, 128]));
+    assert_eq!(reply["mask"], json!([255, 127]));
 }
 
 // MARK: Mark art (StatusMark+Drawing.swift)
