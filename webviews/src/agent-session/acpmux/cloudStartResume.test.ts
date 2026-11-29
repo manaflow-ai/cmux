@@ -84,3 +84,10 @@ test("an ordinary progress push still moves a resumed start", () => {
   const resumed = resumedCloudStart(undefined, readCloudStartResume({ ...host, progress: undefined })!)!;
   expect(cloudStartPushed(resumed, { key: host.key, step: "folder" })).toMatchObject({ step: "folder", resumed: true });
 });
+
+test("a page built again keeps counting from the host's start time, not from 0s (cmux#66059)", () => {
+  const resume = readCloudStartResume({ ...host, startedAtMs: 40_000 })!;
+  expect(resume.startedAt).toBe(40_000);
+  expect(resumedCloudStart(undefined, resume, 50_000)?.startedAt).toBe(40_000);
+  expect(readCloudStartResume({ ...host, startedAtMs: "soon" })?.startedAt).toBeUndefined();
+});
