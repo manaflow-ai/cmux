@@ -1417,8 +1417,10 @@ export const SYFT_PROGRESS_EVERY_S = 60;
 export function sbomScanCommand(out: string, skip: readonly string[]): string {
   const floorGml = Number.parseInt(SYFT_GOMEMLIMIT, 10);
   const floorMax = Number.parseInt(SYFT_MEMORY_MAX, 10);
+  // The sampler's sleep is its own child: on TERM it kills that too, so no orphan sleep holds the step's stdout open.
   const progress = [
-    `while sleep ${SYFT_PROGRESS_EVERY_S}; do`,
+    "z=; trap 'kill $z 2>/dev/null; exit 0' TERM;",
+    `while :; do sleep ${SYFT_PROGRESS_EVERY_S} & z=$!; wait $z;`,
     "p=$(pgrep -o -x syft 2>/dev/null);",
     'rss=$(awk \'/^VmRSS:/ {print int($2/1024)}\' "/proc/$p/status" 2>/dev/null);',
     'rd=$(awk \'/^read_bytes:/ {print int($2/1048576)}\' "/proc/$p/io" 2>/dev/null);',
