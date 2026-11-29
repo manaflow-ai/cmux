@@ -264,17 +264,15 @@ fn an_attach_reads_again_only_a_record_no_fresh_answer_gave() {
 #[test]
 fn a_start_refused_as_restarting_pauses_growing_before_each_try_then_stops() {
     let restarting = StartFailure::Refused { reason: Some(DAEMON_RESTARTING.to_owned()) };
-    let pauses: Vec<u64> =
-        (0..).map_while(|attempt| restart_pause_ms(&restarting, attempt)).collect();
+    let pauses = restart_pauses_ms(&restarting);
     assert_eq!(pauses, RESTART_PAUSES_MS);
     assert!(pauses.windows(2).all(|pair| pair[0] < pair[1]), "each pause is longer than the last");
     assert!(pauses[0] > 0, "the first try again is not sent at once");
     assert!(pauses.iter().sum::<u64>() < DEADLINES.relink_ms, "bounded inside the relink wait");
     let other = StartFailure::Refused { reason: Some("permission.denied".to_owned()) };
-    assert_eq!(restart_pause_ms(&other, 0), None, "a refusal with a cause is not waited out");
-    assert_eq!(
-        restart_pause_ms(&StartFailure::ConnectionClosed, 0),
-        None,
+    assert!(restart_pauses_ms(&other).is_empty(), "a refusal with a cause is not waited out");
+    assert!(
+        restart_pauses_ms(&StartFailure::ConnectionClosed).is_empty(),
         "an EOF keeps its relink"
     );
 }
