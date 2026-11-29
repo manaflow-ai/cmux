@@ -362,6 +362,17 @@ pub(super) fn detail_code(detail: &str) -> Option<String> {
     if let Some(code) = digits_after("(close ") {
         return Some(code);
     }
+    // ssh exits 255 for any failure of its own; when `cmux wg dial` (its
+    // ProxyCommand) said which tunnel hop failed (`provider::socks::
+    // hub_reply_reason`, in ssh's stderr), that hop is the code instead.
+    for (marker, word) in [
+        ("no wireguard handshake with the vm", "wg_no_handshake"),
+        ("tcp connect timed out after the wireguard handshake", "wg_connect_timeout"),
+    ] {
+        if lower.contains(marker) {
+            return Some(word.into());
+        }
+    }
     // How an ssh run exited when its link ended (`the ssh link ended (ssh
     // exit 255)`): 255 is ssh's own failure, any other the remote command's.
     if let Some(code) = digits_after("(ssh exit ") {

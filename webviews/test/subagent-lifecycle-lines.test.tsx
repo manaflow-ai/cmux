@@ -5,7 +5,7 @@ import { SubagentFold, SUBAGENTS } from "../src/agent-session/acpmux/subagents/s
 import { withSubagentLines, type DoneLineCache } from "../src/agent-session/acpmux/subagents/runningTray";
 import { SUBAGENT_DONE, SUBAGENT_STARTED } from "../src/agent-session/acpmux/subagents/subagentRows";
 import { SubagentStartedLine } from "../src/agent-session/acpmux/subagents/SubagentStartedLine";
-import { SubagentHarnessContext } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
+import { SubagentHarnessContext, SubagentNavContext } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
 import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
 import { layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { TRANSCRIPT_LINE_ROW } from "../src/agent-session/acpmux/transcriptGrid";
@@ -84,10 +84,14 @@ for (const harness of ["claude-opus-5-5", "codex"])
     for (const view of [closed, opened]) {
       expect(view.filter((entry) => entry.kind === SUBAGENT_STARTED)).toHaveLength(1);
     }
-    // Closed, the done lines fold: the start line in sight says they finished (Leo, 2026-11-25:
-    // "dot on left weird"). Opened, the done lines say it, and the start line still says it started.
-    expect(closed.find((entry) => entry.kind === SUBAGENT_STARTED)!.startedEndedLine).toBe(true);
-    expect(opened.find((entry) => entry.kind === SUBAGENT_STARTED)!.startedEndedLine).toBeUndefined();
+    // Once every one ended the start line says they finished (Leo, 2026-11-25: "dot on left weird"),
+    // open or closed alike: opening the fold never turns it back into "started working" or moves its
+    // faces (Lucas, 2026-11-28). It draws as the same row in both.
+    const closedLine = closed.find((entry) => entry.kind === SUBAGENT_STARTED)!;
+    const openedLine = opened.find((entry) => entry.kind === SUBAGENT_STARTED)!;
+    expect(closedLine.startedEndedLine).toBe(true);
+    expect(openedLine.startedEndedLine).toBe(true);
+    expect(openedLine.version).toBe(closedLine.version);
     // A finished subagent's end is the turn's work, like a tool call's end: it folds with the turn and
     // opens with it (steeredHarnessEvents.test.tsx).
     expect(closed.filter((entry) => entry.kind === SUBAGENT_DONE)).toHaveLength(0);
@@ -176,6 +180,34 @@ test("a start line beside a closed fold whose subagents all ended says they fini
   expect(html).toContain("Dummy task one");
   expect(html).toContain("finished");
   expect(html).not.toContain("started working");
+});
+
+// Lucas, 2026-11-28: a click on a face of "5 subagents finished" should not take you anywhere. While
+// they work each face opens its subagent; once they all finished the faces only name them.
+test("a finished crowd's faces open nothing, a working crowd's faces open their subagent", () => {
+  const agents = ["a", "b", "c", "d", "e"].map((id, index) => ({
+    id: `chat/toolu_${id}`,
+    parent: null,
+    name: `Agent ${id}`,
+    task: `Task ${id}`,
+    state: "completed" as const,
+    startedAt: index,
+    endedAt: 9_000,
+  }));
+  const crowd = row(`${SUBAGENT_STARTED}:crowd`, SUBAGENT_STARTED, { subagents: agents, startedNamed: 5 });
+  const draw = (fields: Partial<AcpmuxRow>) =>
+    renderToStaticMarkup(
+      <SubagentNavContext.Provider value={() => {}}>
+        <SubagentStartedLine row={{ ...crowd, ...fields }} />
+      </SubagentNavContext.Provider>,
+    );
+  const finished = draw({ startedEndedLine: true });
+  expect(finished).toContain("data-ended");
+  expect(finished.match(/<span class="cv-subagent-started__face"/g)).toHaveLength(5);
+  expect(finished).not.toContain('<button type="button" class="cv-subagent-started__face"');
+  const working = draw({});
+  expect(working).not.toContain("data-ended");
+  expect(working.match(/<button type="button" class="cv-subagent-started__face"/g)).toHaveLength(5);
 });
 
 test("late kind and prompt metadata update a cached start label", () => {

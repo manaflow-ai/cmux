@@ -3226,6 +3226,33 @@ class IOSRouting(unittest.TestCase):
         route, _ = ios_route(requested="owned", runners=None)
         self.assertEqual(json.loads(route.runs_on), [MINI, IOS_SIM])
 
+    def test_owned_without_a_fallback_queues_on_held_off_carriers(self):
+        # feat-cmux-next run 46207146302: every glaeda-std-xcode-27.2 carrier was held off by its mini's gate
+        # (GitHub lists that as offline), so the cmux-next lane, which has no fallback route, went red.
+        def carrier(status, *labels):
+            return {"status": status, "busy": False, "labels": [{"name": name} for name in labels]}
+
+        held = [carrier("offline", MINI, IOS_SIM), carrier("offline", LIGHT, IOS_SIM)]
+        route = ios_pool.resolve("test-ios", "owned", "", ios_owned="", owned="1",
+                                 owned_slots=json.dumps({IOS_SIM: 2}), pr_xcode_app=PR_XCODE, order="",
+                                 max_queued="", measure=lambda: None, now=NOW, list_runners=lambda: held,
+                                 held_waits=True)
+        self.assertEqual(json.loads(route.runs_on), [MINI, IOS_SIM])
+        route = ios_pool.resolve("test-ios", "owned", "", ios_owned="", owned="1",
+                                 owned_slots=json.dumps({IOS_SIM: 2}), pr_xcode_app=PR_XCODE, order="",
+                                 max_queued="", measure=lambda: None, now=NOW, list_runners=lambda: held[1:],
+                                 held_waits=True)
+        self.assertEqual(json.loads(route.runs_on), [LIGHT, IOS_SIM])
+        # A caller with a fallback still refuses, and no registered carrier refuses everyone.
+        with self.assertRaisesRegex(ValueError, f"{MINI} 0 of 1 registered"):
+            ios_route(requested="owned", runners=held)
+        for runners in ([], [carrier("online", MINI)]):
+            with self.assertRaisesRegex(ValueError, "0 of 0 registered"):
+                ios_pool.resolve("test-ios", "owned", "", ios_owned="", owned="1",
+                                 owned_slots=json.dumps({IOS_SIM: 2}), pr_xcode_app=PR_XCODE, order="",
+                                 max_queued="", measure=lambda: None, now=NOW, list_runners=lambda: runners,
+                                 held_waits=True)
+
     def test_owned_refuses_when_the_listing_answers_with_no_runners(self):
         # An empty listing is the API's answer, not a failed read: zero carriers registered.
         with self.assertRaisesRegex(ValueError, f"{MINI} 0 of 0 registered, {LIGHT} 0 of 0 registered"):
