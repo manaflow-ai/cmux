@@ -55,7 +55,7 @@ const INTERVAL: Duration = Duration::from_secs(15);
 /// again this soon, so it goes within about 20 s of the machine going idle,
 /// not up to a minute after. The busy look is local (acpmux and the session
 /// host's admin channel) and runs only while an update waits.
-pub(super) const BUSY_RETRY: Duration = Duration::from_secs(15);
+pub(crate) const BUSY_RETRY: Duration = Duration::from_secs(15);
 /// At most this much is added to each wait, a fresh draw each time
 /// ([`next_look`]), so machines that started together (spares restored from
 /// one snapshot, a fleet that restarted into one update) do not look in step.
@@ -2291,26 +2291,5 @@ pub fn verb(args: &[String]) -> u8 {
 }
 
 #[cfg(test)]
-mod lock_tests {
-    use super::*;
-    use crate::updater::gate::tests::{end, forked_keeper};
-
-    /// The updater's lock is free once a commit or rollback lets go, also while a child the
-    /// service forked meanwhile still has the descriptor: else the next check fails with
-    /// "another update check runs".
-    #[test]
-    fn a_dropped_updater_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path());
-        let lock = Lock::take(&paths, false).expect("a free updater lock");
-        assert!(Lock::take(&paths, false).is_none(), "the lock is held");
-        let child = forked_keeper();
-        drop(lock);
-        let again = Lock::take(&paths, false);
-        end(child);
-        assert!(
-            again.is_some(),
-            "a dropped updater lock stayed held through a forked child's copy"
-        );
-    }
-}
+#[path = "role_lock_tests.rs"]
+mod lock_tests;
