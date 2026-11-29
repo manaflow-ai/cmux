@@ -457,6 +457,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_adhoc_seal_tools.py
 
+      - name: Validate the Cloud MVP readback gives its copy its own keychain
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_mvp_readback_keychain.py
+
       - name: Validate motion frames dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_motion_frames_dispatch.py
@@ -492,6 +496,10 @@ jobs:
       - name: Validate rust-workspaces ends a hung test binary red
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_test_stall.py
+
+      - name: Validate the layout reducer test reuses a warm target dir
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_layout_reducer_warm_target.py
 
       - name: Validate the cmux machine channel lane
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -601,6 +609,7 @@ jobs:
         run: |
           command -v qemu-img >/dev/null || timeout 120 sudo -n apt-get -o DPkg::Lock::Timeout=100 install -y -qq qemu-utils >/dev/null 2>&1 || true
           python3 tests/test_ci_vm_image_qcow2.py
+          python3 tests/test_ci_r2_ephemeral_token.py
 
       - name: Validate macOS jobs select a pinned Xcode
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -876,8 +885,17 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         # Every command runs, and the step fails at the end if any failed, so
         # one red (test_digest.py on a bad highlight) never hides the rest.
+        # On a pull request, check --base also refuses a New or Improved
+        # highlight nothing can picture (no clip spec, no gallery line).
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           failed=()
+          check="python3 scripts/cmux-next/media/whats-new-clips.py check"
+          if [ -n "$BASE_SHA" ]; then
+            git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            check="$check --base $BASE_SHA"
+          fi
           for command in \
             "python3 scripts/whats-new/test_digest.py" \
             "python3 scripts/whats-new/test_validate.py" \
@@ -886,7 +904,7 @@ jobs:
             "python3 tests/test_release_notes_pr_media.py" \
             "python3 tests/test_release_notes_clips.py" \
             "python3 tests/test_whats_new_clips.py" \
-            "python3 scripts/cmux-next/media/whats-new-clips.py check"; do
+            "$check"; do
             echo "::group::$command"
             $command || failed+=("$command")
             echo "::endgroup::"
@@ -1111,6 +1129,10 @@ jobs:
       - name: Check that a direct feat-cmux-next push compiles inside a taken coalesce window
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_base_coalesce_direct_push.py
+
+      - name: Check that each cargo-groups.sh caller leads with the cmux-tui critical path
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cargo_groups_lead_is_critical_path.py
 
       - name: Check that a cmux-rd-host change runs its macOS clippy and tests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1852,6 +1874,10 @@ jobs:
       - name: Validate registered web coalesce
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_web_coalesce.py
+
+      - name: Validate registered cmux next fast tier seed coalesce
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cmux_next_fast_tier_seed_coalesce.py
 
       - name: Validate registered webviews test history
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2933,6 +2959,7 @@ jobs:
           python3 tests/test_nightly_promotion_admission.py
           python3 tests/test_nightly_next_promotion_queue.py
           python3 tests/test_ci_nightly_push_throttle.py
+          python3 tests/test_ci_tui_build_first_attempt_cap.py
           python3 tests/test_ci_nightly_off_blacksmith.py
           python3 tests/test_ci_nightly_no_hosted_mac.py
           python3 tests/test_ci_runs_on_fallback.py
