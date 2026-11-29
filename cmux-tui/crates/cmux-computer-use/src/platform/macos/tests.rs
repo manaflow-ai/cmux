@@ -2631,7 +2631,7 @@ fn the_scope_default_is_one_constant_and_the_switch_overrides_it() {
     assert!(!activation::gate_with(false, "27.0.1", &[]));
     assert!(activation::gate_with(false, "27.0.1", &["1"]));
     assert!(!activation::gate_with(false, "27.0.1", &["1", "0"]));
-    assert!(!activation::gate_with(false, "26.5", &["1"]), "unverified macOS stays off");
+    assert!(!activation::gate_with(false, "26.4", &["1"]), "unverified macOS stays off");
 }
 
 /// A button's digit: its title (or description) is exactly one digit.
@@ -3511,11 +3511,11 @@ fn our_posts_are_marked_for_the_takeover_watch() {
     assert!(marked > 0 && marked <= clock.now_ms());
 }
 
-/// The panel sits so the arrow's tip is on the event's point: global (100, 50)
-/// on a 900-point-high primary screen is AppKit (99, 900 - 50 - 23).
+/// The panel sits so the kite's tip is on the event's point: global (100, 50)
+/// on a 900-point-high primary screen is AppKit (97.5, 900 - 50 - 21.5).
 #[test]
 fn the_cursor_panel_puts_the_tip_on_the_point() {
-    assert_eq!(overlay::tip_origin_for_tests(Point { x: 100.0, y: 50.0 }, 900.0), (99.0, 827.0));
+    assert_eq!(overlay::tip_origin_for_tests(Point { x: 100.0, y: 50.0 }, 900.0), (97.5, 828.5));
 }
 
 /// Off AppKit's main thread (a test thread) the worker runs without a
@@ -3526,4 +3526,106 @@ fn no_app_no_cursor_and_the_work_still_runs() {
     // No app was started by this test thread, so nothing draws.
     let sink = crate::platform::cursor_overlay();
     sink.show(crate::cursor::CursorEvent::Hide { session: "s".into() });
+}
+
+/// TextEdit's Format item reads "Make Rich Text" before validation and "Make
+/// Plain Text" once the window is key (the cu-suite textedit-plain-text
+/// trials): a retitle to a title that names no app is pressed, on the chord
+/// path and the click path, with the default deny list; a retitle onto a
+/// denied app's name, or an unreadable title, stays refused.
+#[test]
+fn a_menu_item_retitled_to_a_plain_title_is_pressed_a_denied_one_is_not() {
+    let guard = PolicyGuard(crate::policy::PolicyConfig::default());
+    assert!(guard.denies_any());
+    // Format menu, depth 1: not a launch list.
+    let check = |title: &str| {
+        let ctx = roles::MenuItemContext {
+            title,
+            top_index: Some(4),
+            depth: 1,
+            siblings: &[],
+            launch: None,
+        };
+        roles::menu_item_check(&guard, &ctx, &resolve)
+    };
+    let m0 = roles::ShortcutMatch {
+        title: "Make Rich Text".into(),
+        enabled: false,
+        blocked: false,
+        checked: true,
+        unknown: false,
+        unplaced: false,
+    };
+    // Chord path.
+    let m = roles::retitled_match(&m0, Some("Make Plain Text"), check);
+    assert!(!m.blocked && m.title == "Make Plain Text" && !m.unplaced && !m.unknown);
+    let same = roles::retitled_match(&m0, Some("Make Rich Text"), |_| unreachable!());
+    assert_eq!(same, m0);
+    let denied = roles::retitled_match(&m0, Some("Keychain Access"), check);
+    assert!(denied.blocked && !denied.unplaced && denied.title == "Keychain Access");
+    let unreadable = roles::retitled_match(&m0, None, |_| unreachable!());
+    assert!(unreadable.blocked && unreadable.unplaced);
+    // A retitle never unblocks.
+    let was_blocked = roles::ShortcutMatch { blocked: true, ..m0.clone() };
+    assert!(roles::retitled_match(&was_blocked, Some("Make Plain Text"), check).blocked);
+    // Names still loading keep their own refusal.
+    let loading = roles::retitled_match(&m0, Some("Ghost"), |_| roles::ItemCheck::Unknown);
+    assert!(loading.blocked && loading.unknown);
+    // The chord rule presses the retitled, enabled item.
+    let enabled = roles::ShortcutMatch { enabled: true, ..m };
+    assert!(!roles::needs_menu_validation(&[enabled]));
+
+    // Click path.
+    assert_eq!(
+        roles::same_or_allowed(Some("Make Rich Text"), Some("Make Plain Text"), check),
+        Ok(())
+    );
+    assert_eq!(roles::same_or_allowed(Some("Save"), Some("Save"), |_| unreachable!()), Ok(()));
+    assert_eq!(
+        roles::same_or_allowed(Some("Make Rich Text"), Some("Keychain Access"), check),
+        Err(roles::REFUSE_RETITLED_BLOCKED)
+    );
+    assert_eq!(
+        roles::same_or_allowed(Some("A"), Some("B"), |_| roles::ItemCheck::Unplaced),
+        Err(crate::menus::UNREADABLE_ITEM_REFUSAL)
+    );
+    assert_eq!(
+        roles::same_or_allowed(Some("A"), Some("B"), |_| roles::ItemCheck::Unknown),
+        Err(crate::menus::APP_NAMES_LOADING)
+    );
+    assert!(roles::same_or_allowed(Some("Save"), None, |_| unreachable!()).is_err());
+    assert!(roles::same_or_allowed(None, Some("Save"), |_| unreachable!()).is_err());
+}
+
+/// #65900: the agent cursor is cmux Computer Use's logo without its tile: the
+/// blue kite on a clear background, its tip on the event's point.
+#[test]
+fn the_cursor_is_the_logo_kite_with_no_background() {
+    let (pixels, side) = overlay::kite_pixels_for_tests().expect("the kite draws");
+    let at = |x: f64, y: f64| {
+        // Panel points (y down) to the bitmap's pixel (rows top-down, 2 px a point).
+        let (px, py) = ((x * 2.0) as usize, (y * 2.0) as usize);
+        let i = (py * side + px) * 4;
+        [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    };
+    // No tile: the corners and the space outside the kite stay clear.
+    for (x, y) in [(0.2, 0.2), (23.8, 0.2), (0.2, 23.8), (23.8, 23.8), (20.0, 4.0), (4.0, 20.0)] {
+        assert_eq!(at(x, y)[3], 0, "({x}, {y}) is clear: {:?}", at(x, y));
+    }
+    // The tip lands on the event's point: the apex is on the panel's tip.
+    let apex = overlay::kite_point_for_tests((38.4, 45.9));
+    assert_eq!(apex, (2.5, 2.5));
+    assert_eq!(overlay::tip_origin_for_tests(Point { x: 100.0, y: 50.0 }, 900.0), (97.5, 828.5));
+    // Just inside the tip: the logo's sky blue, opaque.
+    let [r, g, b, a] = at(3.6, 3.6);
+    assert_eq!(a, 255, "{:?}", at(3.6, 3.6));
+    assert!(b > 230 && g > 150 && r < 140, "sky blue near the tip: {r} {g} {b}");
+    // The body: cmux blue to deep blue, opaque.
+    let mid = overlay::kite_point_for_tests((100.0, 110.0));
+    let [r, g, b, a] = at(mid.0, mid.1);
+    assert_eq!(a, 255);
+    assert!(b > 230 && (90..170).contains(&g) && r < 80, "blue body: {r} {g} {b}");
+    if let Some(path) = std::env::var_os("CMUX_CU_KITE_DUMP") {
+        std::fs::write(path, &pixels).unwrap();
+    }
 }

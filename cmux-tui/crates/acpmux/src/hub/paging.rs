@@ -685,6 +685,17 @@ impl Hub {
         filter: &EventFilter,
     ) -> Result<EventPage> {
         let before = before.unwrap_or(u64::MAX);
+        // A subagent's page starts where its records start, once a read proved where
+        // (`subagent_starts.rs`): a subagent that began late in a long chat no longer reads
+        // the chat before it.
+        let start = self.subagent_start(id, filter);
+        let after = match start.as_ref().and_then(|s| s.seq) {
+            Some(first) => after.max(first.saturating_sub(1)),
+            None => after,
+        };
+        // Whether this read covers the log from its start: its first match is the subagent's.
+        let proves = start.as_ref().is_some_and(|s| s.seq.is_none()) && after == 0;
+        let mut first_match: Option<u64> = None;
         let bounded = max_bytes.is_some();
         let over = filter.stub_over(bounded);
         // An ask in the log reads as acpmux shows it now (`Hub::display_logged`).
@@ -713,6 +724,7 @@ impl Hub {
                 if !filter.matches(&rec) {
                     return true;
                 }
+                first_match.get_or_insert(rec.seq);
                 let mut rec = rec;
                 self.display_logged(session.as_deref(), &mut rec);
                 let (rec, rec_bytes) = filter.shape(rec, None, over);
@@ -724,6 +736,9 @@ impl Hub {
                 page.events.push(rec);
                 true
             })?;
+            if proves && let (Some(start), Some(first)) = (start, first_match) {
+                self.page_replies.starts.put(id, &start.subagent, &start.kinds, start.stamp, first);
+            }
             return Ok(page);
         }
         // Newest first; a slot a later (older) record made moot is empty.
@@ -743,16 +758,28 @@ impl Hub {
         // for one (`turn_opener.rs`), 4 s for a 1 GB chat. The superseded fold below touches tool
         // calls only, so it changes nothing on such a page.
         let indexed = filter.reads_indexed_kinds();
+        // A subagent's page passes the chat's other lines on a byte search, unparsed, as its
+        // forward page does; a line that starts a prompt is still read for the superseded fold.
+        let needle = filter.line_needle();
+        let may_match = |line: &[u8], dir: &[u8], kind: &[u8]| {
+            needle.as_deref().is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
+                || (omit && crate::store::starts_prompt(dir, kind))
+        };
         let back = |skip: &dyn Fn(&[u8], &[u8]) -> bool,
                     visit: &mut dyn FnMut(EventRecord) -> bool| {
             if indexed {
                 self.store.scan_back_indexed(id, after, before, skip, visit)
+            } else if needle.is_some() {
+                self.store.scan_back_matching(id, after, before, skip, &may_match, visit)
             } else {
                 self.store.scan_back(id, after, before, skip, visit)
             }
         };
         back(&skip, &mut |rec| {
             let matches = filter.matches(&rec);
+            if matches {
+                first_match = Some(rec.seq);
+            }
             let mut rec = rec;
             if matches {
                 self.display_logged(session.as_deref(), &mut rec);
@@ -792,16 +819,56 @@ impl Hub {
             true
         })?;
         page.events = found.into_iter().rev().flatten().map(|(rec, _)| rec).collect();
+        // Read back to the log's start with nothing left: the oldest match is the subagent's first.
+        if proves
+            && !page.has_more
+            && let (Some(start), Some(first)) = (start, first_match)
+        {
+            self.page_replies.starts.put(id, &start.subagent, &start.kinds, start.stamp, first);
+        }
         Ok(page)
     }
+
+    /// For a page of one subagent's records: the key its start is kept under,
+    /// the log's stamp, and the kept start under that stamp, if any.
+    fn subagent_start(&self, id: &str, filter: &EventFilter) -> Option<SubagentStart> {
+        let subagent = filter.subagent.clone()?;
+        let stamp = self.store.log_stamp(id).ok()?;
+        let kinds = serde_json::to_string(&filter.kinds).ok()?;
+        let seq = self.page_replies.starts.get(id, &subagent, &kinds, stamp);
+        Some(SubagentStart { subagent, kinds, stamp, seq })
+    }
+}
+
+/// A subagent page's start, as `Hub::subagent_start` reads it.
+struct SubagentStart {
+    subagent: String,
+    kinds: String,
+    stamp: u64,
+    /// The kept first seq; None when no read proved it yet under this stamp.
+    seq: Option<u64>,
 }
 
 /// How much of a prompt's text an entry of the prompt index keeps: the rail's hover card title
 /// clamps to three lines, so a pasted log never travels whole.
 pub const PROMPT_INDEX_TEXT_CHARS: usize = 240;
 
+/// How much of a turn's reply an entry of the prompt index keeps (`msg.reply`): the rail's hover
+/// card shows a few blocks of the reply's start (webviews `replyPreview`), so the first agent
+/// message travels cut, never whole (RFD 0199 §1).
+pub const PROMPT_INDEX_REPLY_CHARS: usize = 600;
+
+/// The most log bytes one prompt index page reads back for its prompts' replies. The prompts come
+/// from the log's copies of them (`store/kind_index.rs`), but the replies are the agent's
+/// `agent_message_chunk` records, which no copy holds: their read walks the log itself, so it is
+/// bounded by bytes, never by the chat's length. A prompt past it carries no `reply`, and the rail
+/// reads that turn's preview when its card opens (RFD 0199 §1, step 3b).
+pub const PROMPT_INDEX_REPLY_SCAN_BYTES: usize = 4 << 20;
+
 /// A prompt's record as the prompt index carries it: its id, whether it was a steer or went on
-/// with a turn, and the start of its text. Nothing else (images, pastes, `_meta`).
+/// with a turn, the start of its text, and `others` when the person did not type it
+/// (`prompt_provenance::persons_prompt_record`): the scroll rail ticks only the person's prompts.
+/// Nothing else (images, pastes, `_meta`).
 pub fn prompt_index_msg(msg: &Value) -> Value {
     let mut out = serde_json::Map::new();
     for key in ["promptId", "steer", "turnId", "continues"] {
@@ -812,6 +879,9 @@ pub fn prompt_index_msg(msg: &Value) -> Value {
     if let Some(text) = msg.get("text").and_then(Value::as_str) {
         let cut: String = text.chars().take(PROMPT_INDEX_TEXT_CHARS).collect();
         out.insert("text".to_owned(), Value::String(cut));
+    }
+    if !crate::prompt_provenance::persons_prompt_record(msg) {
+        out.insert("others".to_owned(), Value::Bool(true));
     }
     Value::Object(out)
 }
@@ -892,9 +962,126 @@ impl Hub {
             true
         })?;
         page.events.reverse();
+        self.attach_prompt_replies(id, before, &mut page.events)?;
+        // A reply makes its prompt's entry longer: the page keeps its newest prompts within
+        // `max_bytes` (always one), and the older ones go on the next page, read from the first
+        // prompt this one holds.
+        if let Some(max) = max_bytes {
+            let mut total: usize = page.events.iter().map(record_bytes).sum();
+            let mut cut = 0;
+            while total > max && page.events.len() - cut > 1 {
+                total -= record_bytes(&page.events[cut]);
+                cut += 1;
+            }
+            if cut > 0 {
+                page.events.drain(..cut);
+                page.has_more = true;
+            }
+        }
         Ok(page)
     }
+
+    /// Sets `msg.reply` on each prompt of `prompts` (oldest first, all before `before`): the start
+    /// of the first agent message that follows it, before a tool call, another message or the
+    /// next prompt ([`PROMPT_INDEX_REPLY_CHARS`]). One read of the log back from `before` to the
+    /// oldest prompt, at most [`PROMPT_INDEX_REPLY_SCAN_BYTES`] of it, parsing only the prompts,
+    /// the agent's own message chunks and its tool calls; the newest prompts are reached first.
+    fn attach_prompt_replies(
+        &self,
+        id: &str,
+        before: u64,
+        prompts: &mut [EventRecord],
+    ) -> Result<()> {
+        let Some(oldest) = prompts.first().map(|rec| rec.seq) else { return Ok(()) };
+        let wanted = |dir: &[u8], kind: &[u8]| match dir {
+            b"mux" => kind == b"user_message",
+            b"in" => kind == b"agent_message_chunk" || kind == b"tool_call",
+            _ => false,
+        };
+        let read = std::cell::Cell::new(0usize);
+        let spent = || read.get() > PROMPT_INDEX_REPLY_SCAN_BYTES;
+        // Every line passes `skip`, so `may_match` sees its bytes: past the budget a line is let
+        // through to `visit`, which ends the read.
+        let may = |line: &[u8], dir: &[u8], kind: &[u8]| {
+            read.set(read.get() + line.len() + 1);
+            spent() || wanted(dir, kind)
+        };
+        let mut replies = std::collections::HashMap::<u64, String>::new();
+        // The message being read back: its id and the chunks seen so far, newest first, trimmed to
+        // those that can still hold its first `PROMPT_INDEX_REPLY_CHARS` characters.
+        let mut open: Option<String> = None;
+        let mut chunks = std::collections::VecDeque::<String>::new();
+        let mut held = 0usize;
+        self.store.scan_back_matching(
+            id,
+            oldest.saturating_sub(1),
+            before,
+            &|_, _| false,
+            &may,
+            &mut |rec| {
+                if spent() {
+                    return false;
+                }
+                if !wanted(rec.dir.as_bytes(), rec.kind.as_bytes()) {
+                    return true;
+                }
+                if rec.kind == "user_message" {
+                    if !chunks.is_empty() {
+                        let text: String = chunks.iter().rev().map(String::as_str).collect();
+                        let cut: String =
+                            text.trim_start().chars().take(PROMPT_INDEX_REPLY_CHARS).collect();
+                        if !cut.trim().is_empty() {
+                            replies.insert(rec.seq, cut);
+                        }
+                    }
+                    chunks.clear();
+                    held = 0;
+                    open = None;
+                    return true;
+                }
+                let Some(params) = rec.msg.get("params") else { return true };
+                if crate::subagents::is_subagents(params) {
+                    return true;
+                }
+                if rec.kind == "tool_call" {
+                    // A tool call ends the message before it: the next chunk back starts another.
+                    open = None;
+                    return true;
+                }
+                let Some(text) = params.pointer("/update/content/text").and_then(Value::as_str)
+                else {
+                    return true;
+                };
+                let message =
+                    params.pointer("/update/messageId").and_then(Value::as_str).unwrap_or("");
+                if open.as_deref() != Some(message) {
+                    // An earlier message: the turn's first reply is the earliest one.
+                    chunks.clear();
+                    held = 0;
+                    open = Some(message.to_owned());
+                }
+                held += text.chars().count();
+                chunks.push_back(text.to_owned());
+                while chunks.len() > 1
+                    && held - chunks.front().map_or(0, |c| c.chars().count())
+                        >= PROMPT_INDEX_REPLY_CHARS
+                {
+                    held -= chunks.pop_front().map_or(0, |c| c.chars().count());
+                }
+                true
+            },
+        )?;
+        for rec in prompts.iter_mut() {
+            if let (Some(reply), Some(msg)) = (replies.remove(&rec.seq), rec.msg.as_object_mut()) {
+                msg.insert("reply".to_owned(), Value::String(reply));
+            }
+        }
+        Ok(())
+    }
 }
+
+#[path = "subagent_starts.rs"]
+pub(crate) mod subagent_starts;
 
 #[cfg(test)]
 #[path = "paging_tests.rs"]
