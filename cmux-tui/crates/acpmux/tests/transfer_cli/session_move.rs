@@ -29,6 +29,15 @@ args = sys.argv[1:]
 PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
 UNPACK = 'tar -xzf "$b" -C "$d"'
 POSIX = "exec /bin/sh -c '"
+# The host's master (`peer_ssh_channel.rs`): a login (`-f -N`) leaves its socket at `-S` and
+# exits; a forward over it (`-O forward`) is refused, so a stream falls back to `-W` (as on a
+# master that refuses forwards).
+if '-f' in args and '-N' in args:
+    if '-S' in args:
+        open(args[args.index('-S') + 1], 'a').close()
+    sys.exit(0)
+if '-O' in args and args[args.index('-O') + 1] == 'forward':
+    sys.exit(255)
 if '-W' in args and link:
     import queue, socket as net, threading, time
     port, delay = link[0], link[1] / 1000
