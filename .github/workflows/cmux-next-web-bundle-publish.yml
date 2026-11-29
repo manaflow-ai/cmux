@@ -165,6 +165,7 @@ jobs:
           sparse-checkout: |
             /*
             !/*/
+            /.github/actions/cache-restore/
             /webviews/
             /scripts/
             /schemas/
