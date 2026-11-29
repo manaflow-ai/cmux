@@ -485,6 +485,30 @@ export class ChatClient {
   private reattaching = false;
   /** Each re-attach's tries: when each failed (and why) and when one took, epoch ms, for a fault's timeline. */
   reattachLog: { at: number; text: string }[] = [];
+  /**
+   * The open-and-start's own split, ms each, in order: dial (the client's carrier connect), identify, workspace, tab,
+   * start (`agent-session-start`), attach. The journey's "start agent" step reports it, so M3's number names its cost.
+   */
+  phases: Array<[string, number]> = [];
+  private async phase<T>(name: string, run: () => Promise<T>): Promise<T> {
+    const at = Date.now();
+    try {
+      return await run();
+    } finally {
+      this.phases.push([name, Date.now() - at]);
+    }
+  }
+  /** `phases` as one detail clause: `dial 1602, identify 40, ... ms`, or "" before any. */
+  /**
+   * The guest's own split of `start`, as its `agent-session-start` answer gave it (`timings_ms`,
+   * cmux-tui-core agent_session_start.rs StartTimings::wire): its numeric steps, in the answer's order.
+   */
+  startSplit: Array<[string, number]> = [];
+  phaseLine(): string {
+    if (!this.phases.length) return "";
+    const split = this.startSplit.length ? `; guest start: ${this.startSplit.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms` : "";
+    return `phases: ${this.phases.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms${split}`;
+  }
   readonly dial: DialLike;
   private ready: Promise<void>;
   private readyNow!: () => void;
@@ -514,19 +538,21 @@ export class ChatClient {
     const session = reply?.ok === true ? String(reply?.data?.session ?? "") : "";
     if (!session) return reply;
     this.session = session;
-    await this.attach(undefined);
+    await this.phase("attach", () => this.attach(undefined));
     return reply;
   }
 
   /** Dial and make the chat tab for `harness`, as the app does for a new Cloud chat, before any start. */
   async openTab(harness: string): Promise<void> {
-    this.dial.start();
-    await Promise.race([this.ready, sleep(90_000).then(() => { throw new Error("the client's dial never connected"); })]);
-    const id = answerOf(await this.dial.request({ cmd: "identify" }));
+    await this.phase("dial", async () => {
+      this.dial.start();
+      await Promise.race([this.ready, sleep(90_000).then(() => { throw new Error("the client's dial never connected"); })]);
+    });
+    const id = answerOf(await this.phase("identify", () => this.dial.request({ cmd: "identify" })));
     const registry = String(id.registry_id ?? "");
     if (!registry) throw new Error(`identify names no registry_id: ${JSON.stringify(id).slice(0, 200)}`);
-    const ws = answerOf(await this.dial.request({ cmd: "create-workspace", name: `chaos ${this.ctx.tag}` }));
-    const tab = answerOf(await this.dial.request({ cmd: "new-conversation-tab", workspace: ws.workspace, agent_session: { host: `registry:${registry}`, harness } }));
+    const ws = answerOf(await this.phase("workspace", () => this.dial.request({ cmd: "create-workspace", name: `chaos ${this.ctx.tag}` })));
+    const tab = answerOf(await this.phase("tab", () => this.dial.request({ cmd: "new-conversation-tab", workspace: ws.workspace, agent_session: { host: `registry:${registry}`, harness } })));
     if (typeof tab.surface !== "number") throw new Error(`new-conversation-tab gave no surface: ${JSON.stringify(tab).slice(0, 200)}`);
     this.surface = tab.surface;
     this.tab = typeof tab.tab_resource_id === "string" ? tab.tab_resource_id : "";
@@ -540,7 +566,12 @@ export class ChatClient {
   async start(harness: string): Promise<any> {
     if (this.surface === null) throw new Error("start before openTab");
     const credentials = this.ctx.credentials ? { credentials: this.ctx.credentials } : {};
-    return this.dial.request({ cmd: "agent-session-start", surface: this.surface, harness, vm_kind: "owner", ...credentials }, 120_000);
+    const reply = await this.phase("start", () => this.dial.request({ cmd: "agent-session-start", surface: this.surface, harness, vm_kind: "owner", ...credentials }, 120_000));
+    const timings = reply?.data?.timings_ms;
+    if (timings && typeof timings === "object") {
+      this.startSplit = Object.entries(timings).filter((e): e is [string, number] => typeof e[1] === "number");
+    }
+    return reply;
   }
 
   /**
@@ -951,6 +982,24 @@ export async function turnShown(read: () => Promise<TurnState>, budgetMs: number
   }
 }
 
+/**
+ * A guest command that is safe to run twice (it only writes files of its own), retried while the exec route refuses it
+ * (vm_unavailable, a 502/503/504 from the API) and within `budgetMs`. Run 46116359583: the platform answered the
+ * counting-files write for "session host restart" with 502 vm_unavailable (the provider's exec failed; its message says
+ * "retry") on a running machine whose carrier was fine, and the leg failed at 0 ms; the next leg's write went through.
+ * Any other answer, a good one or a command's own failure, comes back at once.
+ */
+export const EXEC_REFUSED = /\bvm_unavailable\b|\bvm_busy\b|\b50[234] [A-Za-z]/;
+export async function idempotentExec(exec: ChaosExec, command: string, timeoutMs: number, budgetMs: number, pauseMs = 2_000): Promise<{ code: number; stdout: string; stderr: string; tries: number }> {
+  let tries = 0;
+  for (const until = Date.now() + budgetMs; ;) {
+    tries++;
+    const r = await exec(command, timeoutMs).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+    if (r.code === 0 || !EXEC_REFUSED.test(`${r.stdout}${r.stderr}`) || Date.now() + pauseMs >= until) return { ...r, tries };
+    await sleep(pauseMs);
+  }
+}
+
 export async function turnOutcome(ctx: ChaosContext, marker: string, session = ctx.session): Promise<{ ok: boolean; text: string; interrupted?: boolean }> {
   const until = Date.now() + TURN_DEADLINE_MS;
   let last = { started: 0, running: false, status: "", detail: "" };
@@ -1241,10 +1290,10 @@ export async function runChaos(ctx: ChaosContext): Promise<ChaosResult[]> {
         out.push(failed(f.name, `the counting files have no folder: the chat's folder could not be read (${facts.text})`));
         continue;
       }
-      const wrote = await ctx.exec(`${ctx.guest}${countingFilesCommand(facts.cwd, tag)}`, 60_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+      const wrote = await idempotentExec(ctx.exec, `${ctx.guest}${countingFilesCommand(facts.cwd, tag)}`, 60_000, 60_000);
       const dir = /@@dir (\S+)/.exec(wrote.stdout)?.[1];
       if (!dir) {
-        out.push(failed(f.name, `the counting files could not be written in ${facts.cwd}: ${(wrote.stdout + wrote.stderr).trim().slice(-200)}`));
+        out.push(failed(f.name, `the counting files could not be written in ${facts.cwd} (${wrote.tries} ${wrote.tries === 1 ? "try" : "tries"}): ${(wrote.stdout + wrote.stderr).trim().slice(-200)}`));
         continue;
       }
       const seq = new SeqTerminal(chat.dial, SEQ_LINES, `/tmp/cmux-chaos-seq-${tag}.txt`);
@@ -1479,8 +1528,10 @@ export function judgeLoss(input: { n: number; journal: SeqEvent[]; client: SeqEv
   if (!client.length) return { ok: false, text: "the client received no events for the turn" };
   if (reached === 0) return { ok: false, text: "the turn produced no counting steps" };
   const injection = input.injection;
+  let missedArm = "";
   if (injection && (!injection.running || injection.step < Math.ceil(input.n / 3) || injection.step >= input.n)) {
-    problems.push(`the fault was not armed during counting output (step ${injection.step} of ${input.n}, running=${injection.running})`);
+    // A fault that missed the turn is the probe's miss, not lost output: it is named apart so a red reads for what it is.
+    missedArm = `probe miss: the fault was not armed during counting output (step ${injection.step} of ${input.n}, running=${injection.running})`;
   }
   // The machine's journal.
   const bySeq = new Map<number, SeqEvent>();
@@ -1547,10 +1598,11 @@ export function judgeLoss(input: { n: number; journal: SeqEvent[]; client: SeqEv
   };
   steps(journal, "the journal");
   steps(client, "the client");
-  if (problems.length) return { ok: false, text: `lost or doubled output: ${problems.join("; ")}` };
+  const miss = missedArm ? `${missedArm}; ` : "";
+  if (problems.length) return { ok: false, text: `${miss}lost or doubled output: ${problems.join("; ")}` };
   const back = input.reconnects?.length ? `, ${input.reconnects.length} reconnect(s) each resumed at the next seq` : "";
   const covered = input.interrupted ? `steps 1..${n} of ${input.n} (the turn was cut short)` : `all ${n} steps`;
-  return { ok: true, text: `no lost output: seq ${client[0].seq}..${cLast} contiguous, ${covered} once on both sides${back}` };
+  return { ok: !missedArm, text: `${miss}no lost output: seq ${client[0].seq}..${cLast} contiguous, ${covered} once on both sides${back}` };
 }
 
 /** One `terminal.output_read` answer: the offset asked for and what came back. */
