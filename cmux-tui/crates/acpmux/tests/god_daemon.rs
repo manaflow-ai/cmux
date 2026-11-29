@@ -68,6 +68,8 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     // The chat size sweep's sizes (`chat_size_sweep`).
     "ACPMUX_CHAT_SIZES",
     "ACPMUX_CHAT_SIM_BIN",
+    // `1`: read glibc in-use vs kept bytes at each sweep phase (`malloc_at`).
+    "ACPMUX_CHAT_SIZE_MALLOC",
     // The fleet's output directory, not a credential: keep the bounded daemon-log artifacts.
     "FAST_CHECKS_OUT",
     "ACPMUX_GOD_DHAT",
