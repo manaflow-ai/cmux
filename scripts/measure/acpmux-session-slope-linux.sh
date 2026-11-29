@@ -93,8 +93,18 @@ for n in "${nlist[@]}"; do
       sudo -n perf record -F 499 -g -p "$pid" -o "$run/perf.data" >/dev/null 2>&1 &
       perf_pid=$!
     fi
-    # Sample until the daemon exits; keep the last readable per-thread table.
+    # Sample until the daemon exits; keep the last readable per-thread table. Halfway through, list the
+    # daemon's inotify watches (fdinfo inode -> path under this run's folders): which folders its notify thread
+    # is woken for.
+    tick=0
     while kill -0 "$pid" 2>/dev/null; do
+      tick=$((tick + 1))
+      if [[ "$tick" == "$((seconds / 2))" ]]; then
+        grep -h '^inotify' /proc/"$pid"/fdinfo/* 2>/dev/null | sed -E 's/.* ino:([0-9a-f]+) .* mask:([0-9a-f]+).*/\1 \2/' >"$run/inotify.raw" || true
+        while read -r ino mask; do
+          printf '%s\t%s\n' "$mask" "$(find "$work" /tmp -xdev -inum "$((16#$ino))" -print -quit 2>/dev/null)"
+        done <"$run/inotify.raw" >"$run/inotify.tsv" 2>/dev/null || true
+      fi
       t="$(cpu_of "$pid")"; [[ -n "$t" ]] && last_ticks="$t" && end_ts="$(date +%s.%N)"
       { for s in /proc/"$pid"/task/*/stat; do
           tid="${s%/stat}"; tid="${tid##*/}"
@@ -134,6 +144,13 @@ row = {"n": int(n), "daemon_cpu_s": round(cpu, 2), "wall_s": round(wall, 1), "me
        "threads_top": {k: round(v, 2) for k, v in threads.most_common(8)}}
 try: row["nthreads"] = int(open(os.path.join(run, "nthreads")).read())
 except Exception: pass
+try:
+    watches = [l.rstrip("\n").split("\t", 1) for l in open(os.path.join(run, "inotify.tsv"))]
+    parents = collections.Counter(os.path.dirname(p) or "?" for _, p in watches)
+    row["inotify_watches"] = len(watches)
+    row["inotify_top"] = dict(parents.most_common(6))
+    row["inotify_sample"] = [p for _, p in watches[:8]]
+except OSError: pass
 print("SLOPE", json.dumps(row), flush=True)
 json.dump(row, open(os.path.join(run, "slope.json"), "w"))
 PY
