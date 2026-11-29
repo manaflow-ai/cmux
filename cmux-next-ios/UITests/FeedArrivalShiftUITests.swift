@@ -145,10 +145,8 @@ final class FeedArrivalShiftUITests: XCTestCase {
             // it. At the list's middle the hold landed on body text: where the reader moved under the
             // finger the hold failed, the lift was a tap on the body, and the row opened (base 41e1c138,
             // mutant 7ca1839f: the Feed left the screen and the reading with it).
-            guard let avatar = Self.restingPoint(app, list) else {
-                return XCTFail("\(which.rawValue) [\(load)]: setup: no event row's avatar on screen to rest the finger on")
-            }
-            avatar.press(forDuration: 8)
+            // DIAGNOSTIC (red branch feed15-r11-mutant-diag only): the old press, at the list's middle.
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 8)
         case .restAfterFling:
             // Slow flings, each left to come to rest: the probe adds a row when the deceleration slows
             // under half a point a frame, so the pill's count rises while the list looks at rest.
@@ -213,6 +211,15 @@ final class FeedArrivalShiftUITests: XCTestCase {
         // harness failing, never the reader moving (a setup failure, named as one, with what shows instead).
         guard list.exists, app.navigationBars["Feed"].exists else {
             let bars = app.navigationBars.allElementsBoundByIndex.map { $0.identifier.isEmpty ? $0.label : $0.identifier }
+            // DIAGNOSTIC: what shows instead of the Feed.
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "feed15-left-feed-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "feed15-left-feed-shot"
+            shot.lifetime = .keepAlways
+            add(shot)
             return XCTFail("\(which.rawValue) [\(load)]: setup: the case left the Feed, so nothing was measured (navigation bars \(bars), "
                 + "\(app.menus.count) menus, \(app.alerts.count) alerts, Feed list shown: \(list.exists))")
         }
