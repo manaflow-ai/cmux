@@ -34,10 +34,14 @@ area sdk 'cmux-tui/spec/|cmux-tui/bindings/codegen/|cmux-tui/crates/cmux-api-com
 # The action exports (regenerated on a Mac: regenerate-action-exports.sh) read
 # CmuxNextActions, the tests that write them, and for links.json the URL schemes
 # of CmuxNextCloud's CloudConfiguration. CmuxNextActions reads the Rust catalog
-# through the pinned CCmuxAppFFI, so a re-pin is an input too: the pseudo path
+# through the pinned CCmuxAppFFI, so a re-pin is an input too: the pin file
+# app-ffi-pin.json (in a diff only when the pin moved), and the pseudo path
 # Package.swift#CCmuxAppFFI, which base-autofix-ffi-pin.sh adds when the pin
-# moved (the rest of Package.swift is not an input).
-area actions 'Packages/macOS/CmuxNext/Package\.swift#CCmuxAppFFI|Packages/macOS/CmuxNext/Sources/CmuxNextActions/|Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Config/|Packages/macOS/CmuxNext/Tests/CmuxNextActionsTests/|Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LinkExportTests\.swift|plans/cmux-next/(action-surfaces\.json|action-catalog\.json|actions\.md|links\.json)|scripts/cmux-next/regenerate-action-exports\.sh'
+# moved (the rest of Package.swift is not an input). The pull request job lists
+# only its diff: without the pin file here, the bot re-pin cmux#59703 read
+# actions=false (run 45908783930, 2026-11-26), never made its exports and failed
+# its own exports judge, so no re-pin that changes the action catalog could land.
+area actions 'Packages/macOS/CmuxNext/Package\.swift#CCmuxAppFFI|Packages/macOS/CmuxNext/app-ffi-pin\.json|Packages/macOS/CmuxNext/Sources/CmuxNextActions/|Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Config/|Packages/macOS/CmuxNext/Tests/CmuxNextActionsTests/|Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LinkExportTests\.swift|plans/cmux-next/(action-surfaces\.json|action-catalog\.json|actions\.md|links\.json)|scripts/cmux-next/regenerate-action-exports\.sh'
 # The settings exports (regenerated on Linux: regenerate-settings-exports-linux.sh, or a Mac) read
 # CmuxNextSettings and the two export tests. Their source stamp is derived
 # (defaults_guard.py source-stamp), never committed.
@@ -61,6 +65,10 @@ area locks '(.*/)?Cargo\.(toml|lock)$'
 # acpmux crate, plus schemars in the lockfile (cmux-tui-spec.yml acpmux-protocol-ir); the surface check is
 # cmux-api-compat's.
 area acpmuxir 'cmux-tui/crates/(acpmux|cmux-api-compat)/|cmux-tui/Cargo\.lock$'
+# The phone's app-level API contract (base-autofix.sh --phone-api): built from the SDK schema and the acpmux IR, so
+# every input of the sdk and acpmuxir repairs, which regenerate them in the same run, plus hostd's allow lists and
+# the lowering in cmux-mobile-host and cmux-mobile-api, and their workspace's lock.
+area phoneapi 'cmux-tui/spec/|cmux-tui/bindings/codegen/|cmux-tui/crates/(acpmux|cmux-api-compat)/|cmux-tui/(Cargo\.(toml|lock)|rust-toolchain\.toml)$|cmux-next-ios/rust/(Cargo\.(toml|lock)$|rust-toolchain\.toml$|crates/cmux-mobile-(host|api)/)'
 # cargo clippy --fix: the cmux-tui Rust a pull request changes, and on the base what changed since the
 # last successful run (base-autofix-repair.sh, with the crates it can affect: cargo_affected.py).
 area clippy 'cmux-tui/.*\.rs$'

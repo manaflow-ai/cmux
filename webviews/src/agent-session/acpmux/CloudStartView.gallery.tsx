@@ -154,6 +154,22 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
         },
       },
     },
+    "failed-chat-not-shown": {
+      note: "The start opened but its Cloud chat never drew here in a minute: the card names it, keeps the prompt, and offers Retry (reattach, no second start) and Not now.",
+      props: {
+        start: {
+          ...begun,
+          step: "opening",
+          agent: "Claude Code",
+          ...known,
+          opened: true,
+          state: "failed",
+          code: "cloud_chat_not_shown",
+          message: "The Cloud chat started but didn't open in this tab. Retry to open it again.",
+          retryable: false,
+        },
+      },
+    },
     "signed-out": {
       note: "The first Cloud send is kept in the composer while the inline sign-in action opens the browser callback.",
       props: {
@@ -455,6 +471,53 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
           clone: { state: "done", ...timing },
           setup: { state: "failed", status: "failed", logTail: "npm ERR! missing script: build", ...timing },
         },
+      },
+    },
+    "recovery-setup-selected": {
+      note: "A failed setup keeps its target and offers Edit cloud environment before Retry.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          environment: "env_selected",
+          retryable: true,
+          message: "Environment setup failed.",
+          setup: { state: "failed", status: "failed", hasScript: true, logTail: "setup exited with status 1" },
+        },
+        onOpenEnvironment: () => undefined,
+        onRetry: () => undefined,
+      },
+    },
+    "recovery-setup-resolved": {
+      note: "A failed setup keeps its target and offers Edit cloud environment before Retry.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          environment: "env_selected",
+          environmentId: "env_resolved",
+          retryable: true,
+          message: "Environment setup failed.",
+          setup: { state: "failed", status: "failed", hasScript: true, logTail: "setup exited with status 1" },
+        },
+        onOpenEnvironment: () => undefined,
+        onRetry: () => undefined,
+      },
+    },
+    "recovery-setup-status-only": {
+      note: "A failed setup keeps its target and offers Edit cloud environment before Retry.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          environment: "env_selected",
+          environmentId: "env_resolved",
+          retryable: true,
+          message: "Environment setup failed.",
+          setup: { state: "pending", status: "failed", hasScript: true, logTail: "setup exited with status 1" },
+        },
+        onOpenEnvironment: () => undefined,
+        onRetry: () => undefined,
       },
     },
     "checklist-setup-skipped": {

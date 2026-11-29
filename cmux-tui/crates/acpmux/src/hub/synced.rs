@@ -114,6 +114,8 @@ pub struct Synced {
     /// Each peer daemon's vector as of the last exchange with it: a later local edit is pushed
     /// to it from there (`Hub::synced_tell_peers`).
     peers: StdMutex<HashMap<String, Vv>>,
+    /// Bytes this replica wrote to its file, for tests that count writes.
+    saved_bytes: std::sync::atomic::AtomicU64,
 }
 
 impl Synced {
@@ -133,6 +135,7 @@ impl Synced {
             map: StdMutex::new(map),
             path,
             save: StdMutex::new(()),
+            saved_bytes: std::sync::atomic::AtomicU64::new(0),
             pending: StdMutex::new(pending),
             peers: StdMutex::new(HashMap::new()),
         }
@@ -198,6 +201,33 @@ impl Synced {
         self.peers.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_owned(), vv);
     }
 
+    /// Status reads only peer vectors, never stored chat keys, then sorts the peers by name.
+    /// Read peer vectors before the local vector so a concurrent local edit can only make a
+    /// peer look behind; it cannot make an unacknowledged edit look delivered.
+    pub fn peer_status(
+        &self,
+        connected: impl Fn(&str) -> bool,
+    ) -> Vec<crate::protocol::here::HereSyncPeer> {
+        let peers = self.peers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let ours = self.vv();
+        let mut result: Vec<_> = peers
+            .into_iter()
+            .map(|(peer, theirs)| {
+                let unacknowledged_edits = ours.iter().fold(0u64, |total, (actor, seq)| {
+                    total.saturating_add(seq.saturating_sub(theirs.get(actor)))
+                });
+                crate::protocol::here::HereSyncPeer {
+                    connected: connected(&peer),
+                    peer,
+                    acknowledged: ours == theirs,
+                    unacknowledged_edits,
+                }
+            })
+            .collect();
+        result.sort_by(|a, b| a.peer.cmp(&b.peer));
+        result
+    }
+
     pub fn known_peers(&self) -> Vec<String> {
         self.peers.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
     }
@@ -241,8 +271,9 @@ impl Synced {
     /// Merge a delta; returns the changed keys with their winning values (None: deleted), whether
     /// a gap is left to pull, and the vector after.
     pub fn push(&self, delta: &Delta<String, Value>) -> (Vec<(String, Option<Value>)>, bool, Vv) {
-        let (changed, gap, vv) = {
+        let (changed, gap, vv, moved) = {
             let mut map = self.lock();
+            let before = map.vv().clone();
             let applied = map.apply(delta, wall_ms());
             let changed = applied
                 .changed
@@ -252,9 +283,13 @@ impl Synced {
                     (k, v)
                 })
                 .collect::<Vec<_>>();
-            (changed, applied.gap, map.vv().clone())
+            let moved = map.vv() != &before;
+            (changed, applied.gap, map.vv().clone(), moved)
         };
-        if !changed.is_empty() || !gap {
+        // Saved only when the replica moved. A push with nothing new (every peer's exchange on
+        // each reconnect) used to rewrite the whole file, synced: on one busy lane VM a 5.7 MB
+        // file at about once a second, 4.85 GB in 15 min.
+        if !changed.is_empty() || moved {
             self.persist();
         }
         (changed, gap, vv)
@@ -276,7 +311,9 @@ impl Synced {
         let Ok(bytes) = serde_json::to_vec(&snapshot) else { return };
         if let Err(e) = write_whole(path, &bytes) {
             tracing::warn!(error = %e, path = %path.display(), "synced state not saved");
+            return;
         }
+        self.saved_bytes.fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -346,6 +383,13 @@ impl Hub {
             .with_data(serde_json::json!({"reason": "sync.too_large"})));
         }
         let (changed, gap, vv) = self.synced_merge(&delta).await;
+        // A winner a client (or a peer) pushed here goes on to the other peer daemons too: before,
+        // only an edit made here (`synced_record`) was told, so a phone's offline edit pushed to
+        // this daemon reached the daemon holding the chat only at the next reconnect. An entry
+        // sent back to where it came from changes nothing there, so the relay ends.
+        if !changed.is_empty() {
+            self.synced_tell_peers();
+        }
         Ok(SyncPushDone { changed, gap, vv: serde_json::to_value(vv).unwrap_or_default() })
     }
 
@@ -410,7 +454,8 @@ impl Hub {
             std::mem::replace(&mut meta.pinned, pinned)
         };
         if was != pinned {
-            self.events.row_changed(session);
+            // Told now: a peer following this list hears the pin at once (`row_changed_told`).
+            self.events.row_changed_told(session);
             self.save_meta_answered(session)?;
         }
         self.synced_record(pin_key(&session.id), Value::Bool(pinned));

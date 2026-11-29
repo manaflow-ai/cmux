@@ -11,7 +11,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { promptIndexOf } from "./support/promptIndex";
 import { teardownDom } from "./support/domTeardown";
 import { railFrame, withRail } from "./support/railFrame";
@@ -58,6 +57,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 700 px view, a pane 1040 px wide, and a bottom stack `stack` px tall laid over
 // the view's foot.
@@ -90,6 +90,12 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
+/// The rail places its list in the next frame's callback, never in the commit (#54847): a frame a person
+/// sees has run it. This runs that frame after a render's ticks are drawn (railFrame).
+const placed = () =>
+  act(async () => {
+    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+  });
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
 afterAll(async () => {
@@ -222,8 +228,8 @@ test("a chat with more prompts than the rail holds keeps its latest tick at the 
   const earlier = prompts.slice(0, 68).map((entry) => ({ ...entry }));
   const root = createRoot(document.getElementById("root")!);
   const dock = document.getElementById("dock")!;
-  const render = (props: { earlier?: AcpmuxRow[]; promptCount?: number }) =>
-    withRail(
+  const render = async (props: { earlier?: AcpmuxRow[]; promptCount?: number }) => {
+    await withRail(
       act(async () =>
         root.render(
           <VirtualTranscript
@@ -238,6 +244,8 @@ test("a chat with more prompts than the rail holds keeps its latest tick at the 
         ),
       ),
     );
+    await placed();
+  };
   try {
     await render({ promptCount: 80 });
     // Twelve held and sixty-eight pending: already the rail's final box, with no empty rows.
@@ -297,6 +305,7 @@ for (const count of [45, 80])
         ),
       );
       await railFrame();
+      await placed();
       frames.push(frame());
     };
     try {

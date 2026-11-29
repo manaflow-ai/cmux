@@ -24,6 +24,7 @@ fn key(prompt_suggestions: Option<bool>) -> PoolKey {
         settings_file: PathBuf::from("/home/.config/cmux/cmux-next.json"),
         model: None,
         effort: None,
+        binding: None,
     }
 }
 
@@ -86,6 +87,7 @@ fn a_change_to_cmux_tools_leaves_a_pooled_key_unmatched() {
             secrets: false,
             offers: false,
             subsessions: false,
+            forum: false,
             displays: None,
             hosted: false,
             hosted_cloud: false,
@@ -139,6 +141,7 @@ fn an_http_cmux_entry_leaves_a_pooled_codex_key_unmatched() {
             secrets: false,
             offers: false,
             subsessions: false,
+            forum: false,
             displays: None,
             hosted: false,
             hosted_cloud: false,

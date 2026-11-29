@@ -23,7 +23,7 @@ import { intakeFiles, type IntakeError } from "./intakeFiles";
 import { pastesPlaced } from "./composerCopy";
 import { attachSources } from "./attachmentSources";
 import { ChipRetries } from "./uploadRetry";
-import { type DropOverlayState, HIDDEN_DROP, landDropOverlay, stepDropOverlay } from "./dropOverlayState";
+import { type DropOverlayState, HIDDEN_DROP, landDropOverlay, shownForDrop, stepDropOverlay } from "./dropOverlayState";
 import { isVideoName, useVideoInfo } from "./videoAttachments";
 import { draftShapeOf, localDraftShape, type LocalDraftShape } from "./draftMediaShape";
 import { videoShapeOf } from "./videoShape";
@@ -73,6 +73,11 @@ export type AttachmentIntakeOptions = {
   /// The chat column a file drag lifts the drop overlay over (composer/dropOverlayState.ts): over
   /// it a drop attaches; elsewhere in the pane the overlay only arms. Unset: the whole page.
   dropZone?(): Element | null;
+  /// The box a drop lands in (the composer's card), which the drop overlay rings. While it is not
+  /// shown (dropOverlayState.ts `shownForDrop`: a chat view parked under New Tab, a hidden page)
+  /// this composer draws no ring and takes no drop: only the box that takes the drop lights up.
+  /// Unset: the composer is always shown.
+  dropTarget?(): Element | null;
   /// True while the field takes nothing (the classic New Tab page while a Cloud start from it is out,
   /// NewTabScreen `cloudStarting`): a paste or a file drop stages no attachment then.
   locked?(): boolean;
@@ -500,7 +505,21 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         scope: batch.scope,
       };
     });
+    /// Image `index`'s own picture on its tile while the tile still loads (instantPreview).
+    const showOwnPicture = (index: number) => {
+      const id = shown[index]!.id;
+      void instantPreview(files[index]!).then((preview) => {
+        if (!preview) return;
+        setPending((chips) =>
+          chips.some((chip) => chip.id === id && !chip.failed && !chip.preview)
+            ? chips.map((chip) => (chip.id === id ? { ...chip, preview, sizing: false } : chip))
+            : chips,
+        );
+      });
+    };
     // Each tile's shape and picture fill in as they come; only the shape, and only within the frame.
+    // A path-first gesture's (`lookup`) goes by its path with no picture to make; one the host has
+    // no path for (a clipboard screenshot) reads its bytes and gets its picture then (needsBytes below).
     files.forEach((file, index) => {
       const { id, image, video, sizing } = shown[index]!;
       if (lookup || (!image && !video)) return;
@@ -527,14 +546,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
           });
       }
       // An image's own picture, on its tile while it still loads.
-      void instantPreview(file).then((preview) => {
-        if (!preview) return;
-        setPending((chips) =>
-          chips.some((chip) => chip.id === id && !chip.failed && !chip.preview)
-            ? chips.map((chip) => (chip.id === id ? { ...chip, preview, sizing: false } : chip))
-            : chips,
-        );
-      });
+      showOwnPicture(index);
     });
     // This read's own source for each chip: a chip cancelled and brought back (undo, `revive`) or
     // read again (asked again) under the same id has a new one, and only the read that owns the id's
@@ -740,6 +752,11 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
           needsBytes: (indices) => {
             const ids = new Set(indices.filter(owns).map((index) => shown[index]!.id));
             setPending((chips) => chips.map((chip) => (ids.has(chip.id) ? { ...chip, resolvingPath: false } : chip)));
+            // No path: the bytes become its preview, so its own picture shows meanwhile, as an
+            // upload's does (Leo, 2026-11-07: "can't we make this all "appear" a lot faster").
+            if (lookup)
+              for (const index of indices)
+                if (owns(index) && shown[index]!.image && !shown[index]!.video) showOwnPicture(index);
           },
           failed,
           uploading: (index) => {
@@ -830,16 +847,19 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         sources.current.set(chip.id, { make, name, failure, stop });
         making.current.set(chip.id, stop);
         batches.current.add(batch);
-        flushSync(() =>
+        // Its node goes in at the caret in the same commit that first draws its tile: placed after
+        // that commit, the inline view's strip drew the tile for one frame before its node was in
+        // the text (composer-paste-instant.test.tsx, a recording the host makes).
+        flushSync(() => {
           setPending((chips) =>
             again !== undefined && chips.some((shown) => shown.id === again)
               ? chips.map((shown) =>
                   shown.id === again ? { ...chip, ...(shown.retrying ? { retrying: shown.retrying } : {}) } : shown,
                 )
               : [...chips, chip],
-          ),
-        );
-        if (again === undefined) live.current.options.place?.([chip]);
+          );
+          if (again === undefined) live.current.options.place?.([chip]);
+        });
         void make()
           .catch(() => undefined)
           .then((made) => {
@@ -1083,16 +1103,22 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       if (files.length) attachOnce(files, owned.uploads, "paste");
       if (other?.text !== undefined) pasteTextInto(event, other.text);
     };
+    // This composer's box is not on screen (a parked chat view): another composer takes the drag.
+    const unseen = () => {
+      const { dropTarget } = live.current.options;
+      return dropTarget !== undefined && !shownForDrop(dropTarget());
+    };
     const removeFileDropLifecycle = installFileDropLifecycle(
       (files) => {
         if (live.current.options.locked?.()) return showDrop(HIDDEN_DROP);
+        if (unseen()) return showDrop(HIDDEN_DROP);
         if (refused()) return showDrop(HIDDEN_DROP);
         showDrop(landDropOverlay(dropRef.current, files));
         attachOnce(files, true, "drop");
       },
       (active, event) => {
         const { allowImages, dropZone, locked } = live.current.options;
-        const closed = locked?.() === true || live.current.options.refusal?.() !== undefined;
+        const closed = locked?.() === true || unseen() || live.current.options.refusal?.() !== undefined;
         setDropping(active && !closed);
         if (closed) return showDrop(HIDDEN_DROP);
         showDrop(stepDropOverlay(dropRef.current, active, event, allowImages, dropZone?.()));

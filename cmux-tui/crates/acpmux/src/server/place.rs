@@ -19,13 +19,16 @@ use serde_json::{Value, json};
 #[path = "place_hub_health.rs"]
 mod hub_health;
 
-/// `{"work": "agent"|"build", "offInteractive": bool, "outdatedOk": bool}` →
-/// `placement::place`'s verdict. With `offInteractive` (a command-line `new` on a machine a
+/// `{"work": "agent"|"build", "offInteractive": bool, "outdatedOk": bool, "skip": [host]}` →
+/// `placement::place_demoting`'s verdict. With `offInteractive` (a command-line `new` on a machine a
 /// person works at, `cli/place.rs`), the machines the registry marks interactive
 /// (`placement::interactive`), this one included, are not candidates. With `outdatedOk` (a
 /// `session move`, which reaches the peer's own daemon over ssh), a peer whose only fault is a
 /// stale build (`placement::only_outdated`) stays a candidate, its host row marked
 /// `outdated: true` with the `refresh` command that updates it.
+/// `skip`: the machines whose remote chain already refused this one start (`cli/place.rs`
+/// `try_next`), out for the rest of it only. A peer whose chain refused a start lately goes
+/// after the others (`refusing`).
 pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let work = match params.get("work").and_then(Value::as_str) {
         Some("build") => Work::Build,
@@ -38,15 +41,33 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     if params.get("hubHealth").and_then(Value::as_bool) != Some(false) {
         hub_health::refresh(hub).await;
     }
-    let (mut candidates, mut down, outdated) = candidates_with(hub, outdated_ok).await;
+    let (candidates, mut down, outdated) = candidates_with(hub, outdated_ok).await;
+    let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());
     let registry = crate::placement::load_registry();
+    let mut candidates = skipped(candidates, params.get("skip"), &mut down);
     if off_interactive {
         candidates = off_interactive_hosts(candidates, registry.as_ref());
         down.retain(|(name, _)| !crate::placement::interactive(registry.as_ref(), name));
     }
-    let verdict = crate::placement::place(&candidates, registry.as_ref(), work);
+    let verdict = crate::placement::place_demoting(&candidates, &demoted, registry.as_ref(), work);
     let verdict = with_outdated(crate::placement::with_down(verdict, &down), &outdated);
     crate::shadow_admission::with_shadow("place", verdict, &candidates)
+}
+
+/// `candidates` without the ones `skip` names (`place`), each in `down` with why.
+fn skipped(
+    candidates: Vec<Candidate>,
+    skip: Option<&Value>,
+    down: &mut Vec<(String, String)>,
+) -> Vec<Candidate> {
+    let skip: Vec<String> = skip
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(crate::placement::canonical).collect())
+        .unwrap_or_default();
+    let (kept, out) =
+        leave_out(candidates, |name| skip.contains(&crate::placement::canonical(name)));
+    down.extend(out.into_iter().map(|n| (n, "its remote chain refused this start".to_owned())));
+    kept
 }
 
 /// `verdict` with each host `outdated` names marked `outdated: true` and its `refresh` command.
@@ -88,6 +109,7 @@ async fn this_machine(hub: &Hub) -> Candidate {
         health: super::peer_status::host_health(hub, Origin::Peer).await,
         health_at: Some(crate::store::now_ms()),
         via_hub: false,
+        unreachable: None,
     }
 }
 
@@ -100,17 +122,23 @@ pub(super) async fn pick(hub: &Hub, work: Work) -> Value {
     // A brief goes to its host's daemon over a direct link (`requests.rs` `dispatch_brief`):
     // a machine only the hub reaches takes none yet.
     let candidates: Vec<Candidate> = candidates.into_iter().filter(|c| !c.via_hub).collect();
+    let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());
     // The shadow judges only the hosts the pick weighs, not the ones `dispatch_hosts` leaves out.
     let (weighed, _) = dispatch_hosts(candidates.clone(), registry.as_ref(), work);
-    let verdict = dispatch_place(candidates, registry.as_ref(), work);
+    let verdict = dispatch_place(candidates, &demoted, registry.as_ref(), work);
     crate::shadow_admission::with_shadow("pick", verdict, &weighed)
 }
 
-/// `placement::place` over the hosts `dispatch_hosts` keeps. With no pick, `why` also names
-/// the hosts it left out and why, which the verdict's `hosts` no longer lists.
-fn dispatch_place(candidates: Vec<Candidate>, registry: Option<&Value>, work: Work) -> Value {
+/// `placement::place_demoting` over the hosts `dispatch_hosts` keeps. With no pick, `why` also
+/// names the hosts it left out and why, which the verdict's `hosts` no longer lists.
+fn dispatch_place(
+    candidates: Vec<Candidate>,
+    demoted: &[(String, String)],
+    registry: Option<&Value>,
+    work: Work,
+) -> Value {
     let (kept, left_out) = dispatch_hosts(candidates, registry, work);
-    let mut v = crate::placement::place(&kept, registry, work);
+    let mut v = crate::placement::place_demoting(&kept, demoted, registry, work);
     if v.get("pick").is_some_and(Value::is_null) && !left_out.is_empty() {
         let why = v.get("why").and_then(Value::as_str).unwrap_or_default();
         let why = format!(
@@ -162,6 +190,23 @@ async fn candidates_with(
     (candidates, down, outdated)
 }
 
+/// The `peers` whose own remote chain refused a start while that record is fresh at `now_ms`
+/// (`start_refusals.rs`), each with the refusal and its time: the pick puts them after every
+/// other host but still weighs them (`placement::place_demoting`).
+fn refusing(
+    peers: &[Candidate],
+    refusals: &crate::start_refusals::StartRefusals,
+    now_ms: u64,
+) -> Vec<(String, String)> {
+    peers
+        .iter()
+        .filter_map(|peer| {
+            let r = refusals.fresh(&peer.name, now_ms)?;
+            Some((peer.name.clone(), crate::start_refusals::line(&r, now_ms)))
+        })
+        .collect()
+}
+
 /// Peer rows split into candidates and the names of the others with why
 /// (`placement::peer_down`): a peer is one only while its link is up.
 #[cfg(test)]
@@ -179,16 +224,20 @@ fn split_peers_with(
     let mut down = Vec::new();
     let mut peers = Vec::new();
     let mut outdated = Vec::new();
+    // Read once for every row: the transfers to a peer that failed lately (`placement/reach.rs`).
+    let failures = crate::placement::reach::Failures::load();
+    let now = crate::store::now_ms();
+    let peer = |row: &Value| Candidate::peer_at(row, now, &failures);
     for row in rows {
         if outdated_ok && crate::placement::only_outdated(&row) {
-            if let Some(c) = Candidate::peer(&row) {
+            if let Some(c) = peer(&row) {
                 outdated.push(c.name.clone());
                 peers.push(c);
             }
             continue;
         }
         match crate::placement::peer_down(&row) {
-            None => peers.extend(Candidate::peer(&row)),
+            None => peers.extend(peer(&row)),
             Some(why) => {
                 if let Some(name) = row.get("name").and_then(Value::as_str) {
                     down.push((name.to_owned(), why));
@@ -227,6 +276,55 @@ pub(super) async fn subsession_host(
     placed_here(&verdict).map(Some)
 }
 
+/// What a `start_session` asks that decides where it may run (`subsession_off_here`).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct SubsessionAsk {
+    /// A `host` was named (`local`, this machine, `auto`, another): kept as today.
+    pub host: bool,
+    /// The caller is an agent session, not the person (the app).
+    pub agent: bool,
+    /// A `cwd` or `worktree: true`: the work is this machine's checkout.
+    pub here_files: bool,
+    /// An explicit `fork: true` or a named `parent`: the family lives on this daemon.
+    pub fork: bool,
+}
+
+/// Off switch for `subsession_off_here`: `ACPMUX_SUBSESSION_PLACE=0`.
+pub(super) fn subsession_place_off() -> bool {
+    std::env::var("ACPMUX_SUBSESSION_PLACE").is_ok_and(|v| v.trim() == "0")
+}
+
+/// Whether an agent's sub-session start goes to a fleet host instead of this daemon: this
+/// machine is one a person works at (`placement::interactive`, registry-driven: no registry,
+/// no change) and the ask names nothing that binds it here (`SubsessionAsk`). `new` already
+/// does this for a command-line start (`cli/place.rs` `new_target`); agents' helpers did not,
+/// so every coordinator's helpers ran on the person's Mac.
+pub(super) fn subsession_off_here(
+    registry: Option<&Value>,
+    here: &str,
+    ask: SubsessionAsk,
+    off: bool,
+) -> bool {
+    !off && ask.agent
+        && !ask.host
+        && !ask.here_files
+        && !ask.fork
+        && crate::placement::interactive(registry, here)
+}
+
+/// The fleet host `pick` places `work` on, off this machine; `None` when it places it here or
+/// finds none (the start then stays here, as before).
+pub(super) async fn fleet_host(hub: &Hub, work: Work) -> Option<String> {
+    fleet_pick(&pick(hub, work).await)
+}
+
+fn fleet_pick(v: &Value) -> Option<String> {
+    if v.get("local").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    v.get("pick").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
 /// The placed line of a verdict on this machine alone, or why it has no room.
 fn placed_here(verdict: &Value) -> Result<String, RpcError> {
     if let Some(placed) = crate::placement::placed(verdict) {
@@ -261,6 +359,7 @@ fn named_refusal(registry: &Value, host: &str, work: Work) -> Option<String> {
         health: Value::Null,
         health_at: None,
         via_hub: false,
+        unreachable: None,
     }];
     let v = crate::placement::place(&only, Some(registry), work);
     if let Some(r) = v.pointer("/hosts/0/refused").and_then(Value::as_str) {
@@ -315,6 +414,13 @@ pub(super) fn with_fork(mut reply: Value, params: &Value, enabled: bool) -> Valu
     if let (Some(place), Some(obj)) =
         (crate::fork_place::decide(enabled, parent.as_ref(), key), reply.as_object_mut())
     {
+        if let crate::fork_place::ForkPlace::Fork { machine, client_key } = &place {
+            crate::fork_spec::log(
+                &crate::fork_spec::ForkSpec::preset(crate::fork_spec::Preset::CloudPlace),
+                machine,
+                client_key,
+            );
+        }
         obj.insert("fork".into(), crate::fork_place::to_json(&place));
     }
     reply

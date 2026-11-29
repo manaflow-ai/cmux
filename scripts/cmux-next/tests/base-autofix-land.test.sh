@@ -33,6 +33,7 @@ set -euo pipefail
 repo="$1"
 echo "${TOKEN-unset}" >> "$FAKE_TOKENS"
 [[ "${CMUX_BASE_AUTOFIX_AGAIN:-}" == 1 ]] && echo again >> "$FAKE_AGAIN"
+if [[ "${CMUX_BASE_AUTOFIX_AGAIN:-}" == 1 && -n "${FAKE_SLOW:-}" ]]; then sleep "$FAKE_SLOW"; fi
 if [[ -n "${FAKE_DAEMON_FIX:-}" ]]; then
   if [[ "${FAKE_OTHER_REPAIR:-}" == yes ]]; then
     mkdir -p "$repo/cmux-tui/bindings/rust/src/generated"
@@ -150,6 +151,31 @@ run FAKE_MOVE=always CMUX_BASE_AUTOFIX_ROUNDS=3 > "$tmp/out" 2>&1 \
 [[ "$(remote_show "$graph")" == "graph old" ]] || fail "a graph made for an older manifest landed: $(remote_show "$graph")"
 grep -q "::warning.*next run" "$tmp/out" || fail "the run does not say the next run repairs it: $(cat "$tmp/out")"
 
+# 4b. Too little of the job's time is left for a round on the moved tip: no round starts, the graph
+#     made for an older manifest stays off the branch, and the run passes with a warning (the move
+#     started a run that repairs it). Before, the round ran into the job's 65-minute cancel and the
+#     run went red (45994733335, 2026-11-27).
+setup
+first_repair
+lane_commit "lane edits the manifest" "$manifest" "manifest v2"
+run CMUX_BASE_AUTOFIX_AGAIN_DEADLINE="$(( $(date +%s) + 60 ))" > "$tmp/out" 2>&1 \
+  || fail "a round with no time left failed the run: $(cat "$tmp/out")"
+[[ ! -s "$tmp/again" ]] || fail "a round started with too little time left"
+[[ "$(remote_show "$graph")" == "graph old" ]] || fail "a graph made for an older manifest landed: $(remote_show "$graph")"
+grep -q "::warning.*time left" "$tmp/out" || fail "the run does not say it left the round to the next run: $(cat "$tmp/out")"
+
+# 4c. The round's repair is still running at the deadline: it is stopped, nothing lands for the
+#     tip, and the run passes with a warning.
+setup
+first_repair
+lane_commit "lane edits the manifest" "$manifest" "manifest v2"
+started="$(date +%s)"
+run FAKE_SLOW=60 CMUX_BASE_AUTOFIX_AGAIN_MIN_S=1 CMUX_BASE_AUTOFIX_AGAIN_DEADLINE="$(( started + 3 ))" > "$tmp/out" 2>&1 \
+  || fail "a round cut off at the deadline failed the run: $(cat "$tmp/out")"
+(( $(date +%s) - started < 40 )) || fail "the round ran past its deadline"
+[[ "$(remote_show "$graph")" == "graph old" ]] || fail "a cut-off round landed a graph: $(remote_show "$graph")"
+grep -q "::warning.*still running at this job's deadline" "$tmp/out" || fail "the run does not say the round was cut off: $(cat "$tmp/out")"
+
 # 5. Someone else already put the tip's own graph on the branch: the push holds this run's copy
 #    (a newer commit wrote it), the repair on the tip changes nothing, and the run passes.
 setup
@@ -161,11 +187,15 @@ run > "$tmp/out" 2>&1 || fail "a graph the tip already holds failed the run: $(c
 
 # 6. The Mac settings exports held by a settings move are never made here (they need a Mac): the
 #    graph lands from the repair on the tip, the exports stay as the tip has them, and the run
-#    fails so the next run's Mac job makes them.
+#    passes with a warning, writing them to CMUX_BASE_AUTOFIX_LEFT: the workflow then uploads no
+#    own-exports marker, so the next run's "since" covers them and its Mac job makes them. Failing for
+#    them made every run of 2026-11-28 red (46176330727), though nothing was refused.
 setup
 first_repair settings
 lane_commit "lane edits a setting and the manifest" "$setting" "setting v2" "$manifest" "manifest v2"
-if run > "$tmp/out" 2>&1; then fail "a run that held the settings exports passed: $(cat "$tmp/out")"; fi
+run CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 || fail "a run that left the settings exports to the next run failed: $(cat "$tmp/out")"
+grep -qxF "$schema" "$tmp/left" || fail "the left list does not name the held settings export: $(cat "$tmp/left")"
+grep -q '::warning' "$tmp/out" || fail "a run that left files to the next run did not warn: $(cat "$tmp/out")"
 [[ "$(remote_show "$graph")" == "graph for manifest v2" ]] || fail "the graph was not made again on the tip: $(remote_show "$graph")"
 [[ "$(remote_show "$schema")" == "schema old" ]] || fail "settings exports whose inputs moved landed: $(remote_show "$schema")"
 grep -q "$schema" "$tmp/out" || fail "the run does not name the held settings export: $(cat "$tmp/out")"
@@ -175,7 +205,9 @@ setup
 first_repair settings
 (cd "$tmp/bot" && git checkout -q HEAD^ -- "$graph" && git commit -q --amend --no-edit)
 lane_commit "lane edits a setting" "$setting" "setting v2"
-if run > "$tmp/out" 2>&1; then fail "a run that held the settings exports passed: $(cat "$tmp/out")"; fi
+rm -f "$tmp/left"
+run CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 || fail "a run that left only the settings exports failed: $(cat "$tmp/out")"
+grep -qxF "$schema" "$tmp/left" || fail "the left list does not name the held settings export: $(cat "$tmp/left" 2>/dev/null)"
 [[ ! -s "$tmp/again" ]] || fail "the repair was made again although only the Mac exports waited"
 
 # 7b. A push that never got through (the branch moved under every attempt) is no hold: nothing of
@@ -205,13 +237,15 @@ rm -f "$tmp/remote.git/hooks/pre-receive"
 [[ "$(remote_show "$schema")" == "schema old" ]] || fail "the settings exports landed: $(remote_show "$schema")"
 
 # 7c. A held Chief inspector page comes only from the webviews formatting job's patch, which a round
-#     on the tip does not apply: it waits for the next run and the run fails.
+#     on the tip does not apply: it waits for the next run (left), and the run passes.
 setup
 inspector=Native/OptChat/optchat-chief/inspector/index.html
 (cd "$tmp/bot" && mkdir -p "$(dirname "$inspector")" && echo "page new" > "$inspector" && git add -A \
   && git commit -q -m "chore(next): base autofix at ${base:0:12}")
 lane_commit "lane rebuilds the page" "$inspector" "page lane"
-if run > "$tmp/out" 2>&1; then fail "a held inspector page passed the run: $(cat "$tmp/out")"; fi
+rm -f "$tmp/left"
+run CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 || fail "a held inspector page failed the run: $(cat "$tmp/out")"
+grep -qxF "$inspector" "$tmp/left" || fail "the left list does not name the held page: $(cat "$tmp/left" 2>/dev/null)"
 [[ "$(remote_show "$inspector")" == "page lane" ]] || fail "the lane's page was overwritten"
 grep -q "$inspector" "$tmp/out" || fail "the run does not name the held page: $(cat "$tmp/out")"
 
@@ -349,6 +383,30 @@ if run > "$tmp/out" 2>&1; then fail "a refused proposal push ended green: $(cat 
 [[ "$(remote_show "$graph")" == "graph for manifest v1" ]] || fail "the graph beside a refused proposal did not land: $(cat "$tmp/out")"
 [[ "$(remote_show "$setting")" == "setting v1" ]] || fail "a refused Swift rewrite was pushed onto the branch"
 grep -qF "$setting" "$tmp/out" || fail "the failed run does not name the rewrite it left out: $(cat "$tmp/out")"
+# GitHub refuses a push to base-autofix-sources that brings new commits touching workflow files with it
+# (run 46206767346: "Unable to determine if workflow can be created or updated due to timeout"). The
+# proposal is pushed as the base (no new commit) and then its one commit, so it still lands.
+setup
+cat > "$tmp/remote.git/hooks/pre-receive" <<'HOOK'
+#!/usr/bin/env bash
+while read -r old new ref; do
+  [[ "$ref" == refs/heads/base-autofix-sources && "$new" != 0000000000000000000000000000000000000000 ]] || continue
+  for c in $(git rev-list "$new" --not --all); do
+    git diff-tree --no-commit-id --name-only -r "$c" | grep -q '^\.github/workflows/' \
+      && { echo "Unable to determine if workflow can be created or updated due to timeout" >&2; exit 1; }
+  done
+  [[ "$(git rev-list --count "$new" --not --all)" -le 1 ]] || { echo "too many new commits for $ref" >&2; exit 1; }
+done
+exit 0
+HOOK
+chmod +x "$tmp/remote.git/hooks/pre-receive"
+(cd "$tmp/bot" && echo "setting rewritten" > "$setting" \
+  && git commit -q -am "chore(next): base autofix at ${base:0:12}" -m "- namespace rewrite in $setting")
+run > "$tmp/out" 2>&1 || fail "a proposal on the base was refused: $(cat "$tmp/out")"
+[[ "$(git -C "$tmp/remote.git" show "base-autofix-sources:$setting")" == "setting rewritten" ]] \
+  || fail "the Swift rewrite did not reach base-autofix-sources: $(cat "$tmp/out")"
+[[ "$(git -C "$tmp/remote.git" rev-parse base-autofix-sources^)" == "$(remote_tip)" ]] \
+  || fail "the proposal is not one commit on the base"
 # The uniffi bindings (scripts/ios-ffi-bindings.sh) are generator output, no rewrite: they land on the branch.
 setup
 ffi=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift

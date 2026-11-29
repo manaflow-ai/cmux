@@ -16,7 +16,11 @@
 //!   Each stream starts with [`WINDOW_BYTES`] of credit, so a slow reader stalls only its stream
 //!   and the bytes held for it stay bounded.
 //! - FIN: the sender is done writing (a half close, as TCP's). RESET: the stream ends now.
-//! - PING / PONG (stream 0): the dialer's keepalive.
+//! - PING / PONG (stream 0): the dialer's keepalive. A PONG whose payload is [`PAUSING_NOTE`],
+//!   sent unasked by the serving machine just before its VM pauses (`_acpmux/watchdog_hold`,
+//!   [`announce_pausing`]), tells the dialer to send nothing more on the circuit and not to reopen
+//!   it if it ends, until a real dial needs it: every packet resumes a paused Freestyle VM. Any
+//!   other record from the far side clears it. An older dialer reads it as a PONG and ignores it.
 //!
 //! Liveness is by event. The circuit is dropped when the relay or the far machine closes it, when
 //! a record does not parse, when the dialer's keepalive hears nothing for two periods, and when
@@ -55,6 +59,14 @@ const RESET: u8 = 6;
 const PING: u8 = 7;
 const PONG: u8 = 8;
 const HEADER: usize = 5;
+
+#[path = "hub_carrier_quiet.rs"]
+mod quiet;
+use quiet::serving;
+pub(crate) use quiet::{
+    IDLE_KEEPALIVE, KeepaliveTick, PAUSING_NOTE, PAUSING_SEND_BOUND, announce_pausing,
+    keepalive_tick,
+};
 
 /// Each stream's credit: bytes a sender may have in flight before the receiver wrote them on.
 pub(crate) const WINDOW_BYTES: u32 = 256 * 1024;
@@ -154,6 +166,9 @@ pub(crate) struct Mux {
     /// A held circuit (`hub_carrier_hold.rs`): it never idles out, so the next dial to the
     /// machine is a stream on it however long nobody dialed.
     held: AtomicBool,
+    /// The dialer's: the far machine said it is pausing ([`PAUSING_NOTE`]) and nothing came from
+    /// it since. No keepalive goes out, and a close does not reopen the circuit.
+    far_pausing: AtomicBool,
 }
 
 /// The most early bytes a stream open carries behind its OPEN ([`Mux::open`]): well inside a
@@ -191,6 +206,7 @@ impl Mux {
             open: Mutex::new(Some(crate::gauges::Held::on(&crate::gauges::links().hub_kept_open))),
             reopen: AtomicBool::new(role == Role::Dialer),
             held: AtomicBool::new(false),
+            far_pausing: AtomicBool::new(false),
         })
     }
 
@@ -210,8 +226,15 @@ impl Mux {
 
     /// Whether the circuit ended under its dialer, not by the dialer's choice: the carrier opens
     /// it again rather than leave the next dial a whole new handshake.
+    /// Not while the far machine is paused ([`Self::far_pausing`]): the reopen would wake it,
+    /// and the next real dial opens a circuit anyway.
     pub(crate) fn wants_reopen(&self) -> bool {
-        self.is_closed() && self.reopen.load(Ordering::SeqCst)
+        self.is_closed() && self.reopen.load(Ordering::SeqCst) && !self.far_pausing()
+    }
+
+    /// Whether the far machine said it is pausing and nothing came from it since.
+    pub(crate) fn far_pausing(&self) -> bool {
+        self.far_pausing.load(Ordering::SeqCst)
     }
 
     /// Hold the circuit: no idle close and no idle give-up on reopen (`hub_carrier_hold.rs`).
@@ -331,6 +354,16 @@ impl Mux {
                 continue;
             }
             let Some((kind, id, payload)) = parse(&record) else { break };
+            if self.role == Role::Dialer {
+                let pausing = kind == PONG && id == 0 && payload.as_ref() == PAUSING_NOTE;
+                if self.far_pausing.swap(pausing, Ordering::SeqCst) != pausing {
+                    tracing::info!(
+                        pausing,
+                        "hub carrier: the far machine of a kept circuit {}",
+                        if pausing { "is pausing: no keepalive to it" } else { "is back" }
+                    );
+                }
+            }
             match kind {
                 PING => {
                     if self.send(PONG, 0, &[]).await.is_err() {
@@ -480,6 +513,25 @@ impl Mux {
                 refuse(ServiceRefusal::new("service.unknown", "no such service")).await
             }
             Ok(CircuitService::TransferSource) => match incoming.transfer(from).await {
+                Ok((local, serving)) => {
+                    tokio::join!(serving, self.carry_admitted(id, local, events, credit));
+                }
+                Err(refusal) => refuse(refusal).await,
+            },
+            // This machine's iroh address, one record, then the stream ends.
+            Ok(CircuitService::IrohAddr) => match incoming.carrier.iroh_addr_record() {
+                Some(record) => {
+                    let (mut ours, theirs) = tokio::io::duplex(record.len().max(1));
+                    use tokio::io::AsyncWriteExt;
+                    let _ = ours.write_all(&record).await;
+                    drop(ours);
+                    self.carry_admitted(id, theirs, events, credit).await
+                }
+                None => {
+                    refuse(ServiceRefusal::new("service.off", "iroh is off on this machine")).await
+                }
+            },
+            Ok(CircuitService::Consent) => match incoming.consent(from).await {
                 Ok((local, serving)) => {
                     tokio::join!(serving, self.carry_admitted(id, local, events, credit));
                 }
@@ -696,8 +748,10 @@ impl Mux {
     }
 
     /// The dialer's keepalive and idle close, until the circuit closes or `owner` (the carrier)
-    /// is gone.
+    /// is gone. A circuit carrying a stream is pinged every `every`; an idle one only every
+    /// [`IDLE_KEEPALIVE`] ([`keepalive_tick`]), so a paused far machine is not woken twice a minute.
     async fn keep(self: Arc<Self>, owner: Weak<()>, every: Duration, idle: Duration) {
+        let mut pinged = Instant::now();
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(every) => {}
@@ -707,6 +761,17 @@ impl Mux {
                 return;
             }
             let quiet = self.quiet_for() >= idle;
+            // A paused far machine hears nothing from here: no ping, and its silence is no death.
+            let tick = if self.far_pausing() {
+                KeepaliveTick::Wait
+            } else {
+                keepalive_tick(
+                    self.streams() > 0 || self.quiet_since().elapsed() < every * 2,
+                    self.heard().elapsed(),
+                    pinged.elapsed(),
+                    every,
+                )
+            };
             // Every close says why at info: a kept circuit that ends early costs the next dial a
             // whole new handshake (0.6 s against 0.07 s), and the reason was debug-only.
             let why = if owner.upgrade().is_none() {
@@ -715,7 +780,7 @@ impl Mux {
             } else if quiet {
                 self.reopen.store(false, Ordering::SeqCst);
                 Some(format!("no stream for {} s", idle.as_secs()))
-            } else if self.heard().elapsed() >= every * 2 {
+            } else if tick == KeepaliveTick::Dead {
                 Some(format!("nothing heard for {} s", self.heard().elapsed().as_secs()))
             } else {
                 None
@@ -725,12 +790,20 @@ impl Mux {
                 self.close().await;
                 return;
             }
+            if tick != KeepaliveTick::Ping {
+                continue;
+            }
+            pinged = Instant::now();
             if let Err(e) = self.send(PING, 0, &[]).await {
                 tracing::info!("hub carrier: closing a kept circuit: its keepalive failed: {e}");
                 self.close().await;
                 return;
             }
         }
+    }
+
+    fn quiet_since(&self) -> Instant {
+        *self.quiet_since.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -765,6 +838,7 @@ pub(crate) async fn serve(
 ) {
     let mux = Mux::new(link, Role::Server, stats);
     debug_assert!(mux.role == Role::Server);
+    serving(&mux);
     mux.read(Some((incoming, from))).await;
 }
 
@@ -784,6 +858,19 @@ pub(crate) struct Kept {
     pub(crate) reopen_wait: Duration,
     /// The slot is held (`hub_carrier_hold.rs`): every circuit opened on it is held.
     pub(crate) held: bool,
+    /// A kept circuit from before this daemon's restart that did not open again at start
+    /// (`hub_carrier_kept_saved.rs`), as the instant its last stream ended: the reopen pass
+    /// keeps trying it on `path`, backing off as for a circuit that ended under it, until it
+    /// would have idled out. Before, one failed try at start lost it for good, and the next call
+    /// to that machine paid a whole new circuit (2026-11-27: 17 of 84 after one restart).
+    pub(crate) saved_since: Option<Instant>,
+}
+
+impl Kept {
+    /// A saved circuit still to open: no circuit in the slot, and one waiting from before.
+    pub(crate) fn saved_waiting(&self) -> bool {
+        self.live.is_none() && self.saved_since.is_some() && self.path.is_some()
+    }
 }
 
 /// The longest wait between two tries to open a kept circuit again that ended under its dialer.
@@ -807,6 +894,19 @@ impl KeptCircuits {
             .clone()
     }
 
+    /// Whether a kept circuit to `daemon` on `lane` is open now, so a stream on it costs the
+    /// relay no new circuit. A slot mid-open (locked) counts as not open; no slot is made.
+    pub(crate) fn has_live(&self, daemon: &str, lane: Lane) -> bool {
+        let slot = {
+            let by_machine = self.by_machine.lock().unwrap_or_else(|e| e.into_inner());
+            match by_machine.get(&(daemon.to_owned(), lane)) {
+                Some(slot) => slot.clone(),
+                None => return false,
+            }
+        };
+        slot.try_lock().is_ok_and(|kept| kept.live.as_ref().is_some_and(|mux| !mux.is_closed()))
+    }
+
     /// Drop every kept circuit (a rekey: the far machines pinned the old key).
     pub(crate) fn clear(&self) {
         let all = std::mem::take(&mut *self.by_machine.lock().unwrap_or_else(|e| e.into_inner()));
@@ -822,14 +922,54 @@ impl KeptCircuits {
         }
     }
 
+    /// Machines with a slot, live circuit or not.
+    #[cfg(test)]
+    pub(crate) fn slots(&self) -> usize {
+        self.by_machine.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Drop every slot that holds nothing a dial would read: no circuit, or one closed for good
+    /// (idled out, its carrier gone: never opened again), no hold, and no refusal or reopen wait
+    /// still running. A slot a dial holds now (locked, or its `Arc` taken) stays.
+    ///
+    /// Without it a slot stayed for every machine ever dialed, its closed circuit and that
+    /// circuit's link with it: on a daemon that brokers for short-lived VMs, every VM ever made
+    /// is one (2026-11-27: a control host's daemon at 2.5 GB, VMs recreated all day). A dropped slot is
+    /// made again, empty, by the next dial, as the first dial made it, so nothing but memory
+    /// changes. Returns how many went.
+    pub(crate) fn prune(&self) -> usize {
+        let now = Instant::now();
+        let mut by_machine = self.by_machine.lock().unwrap_or_else(|e| e.into_inner());
+        let before = by_machine.len();
+        by_machine.retain(|_, slot| {
+            // `by_machine`'s own reference is the one; any other is a dial or a pass using it.
+            if Arc::strong_count(slot) > 1 {
+                return true;
+            }
+            let Ok(mut kept) = slot.try_lock() else { return true };
+            if kept.live.as_ref().is_some_and(|mux| mux.is_closed() && !mux.wants_reopen()) {
+                kept.live = None;
+            }
+            let waiting = |until: Option<Instant>| until.is_some_and(|at| now < at);
+            kept.live.is_some()
+                || kept.held
+                || kept.saved_waiting()
+                || waiting(kept.no_mux_until)
+                || waiting(kept.no_acpmux_until)
+                || waiting(kept.reopen_at)
+        });
+        before - by_machine.len()
+    }
+
     /// Every machine's slot whose kept circuit ended under it and wants opening again.
     pub(crate) fn to_reopen(&self) -> Vec<(String, Lane, Arc<tokio::sync::Mutex<Kept>>)> {
         let by_machine = self.by_machine.lock().unwrap_or_else(|e| e.into_inner());
         by_machine
             .iter()
             .filter(|(_, slot)| {
-                slot.try_lock()
-                    .is_ok_and(|kept| kept.live.as_ref().is_some_and(|mux| mux.wants_reopen()))
+                slot.try_lock().is_ok_and(|kept| {
+                    kept.live.as_ref().is_some_and(|mux| mux.wants_reopen()) || kept.saved_waiting()
+                })
             })
             .map(|((daemon, lane), slot)| (daemon.clone(), *lane, slot.clone()))
             .collect()
@@ -860,6 +1000,11 @@ impl KeptCircuits {
             .iter()
             .filter_map(|((daemon, lane), slot)| {
                 let kept = slot.try_lock().ok()?;
+                // One from before still opening is written down again, so a second restart
+                // meanwhile does not lose it either.
+                if kept.saved_waiting() {
+                    return Some((daemon.clone(), *lane, kept.path?, kept.saved_since?.elapsed()));
+                }
                 let mux = kept.live.as_ref().filter(|mux| !mux.is_closed())?;
                 Some((daemon.clone(), *lane, kept.path?, mux.quiet_for()))
             })
@@ -1038,3 +1183,11 @@ mod live {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hub_carrier_idle_keepalive_tests.rs"]
+mod idle_keepalive_tests;
+
+#[cfg(test)]
+#[path = "hub_carrier_far_pausing_tests.rs"]
+mod far_pausing_tests;

@@ -35,7 +35,7 @@ fn the_default_lists_only_live_named_lanes_and_counts_the_rest() {
     let out = compact(&rows);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "NAME       STATE    TURNS  AGE", "{out}");
-    assert_eq!(lines[1], "ao-cli-ls  running  3      5s", "{out}");
+    assert_eq!(lines[1], "ao-cli-ls  working  3      5s", "{out}");
     assert_eq!(
         lines[2],
         "6 more hidden (1 closed, 2 reviewers, 1 sub-sessions, 2 unnamed): acpmux ls --all"
@@ -47,7 +47,7 @@ fn the_default_lists_only_live_named_lanes_and_counts_the_rest() {
 fn all_lists_the_hidden_rows_and_a_filter_hides_none() {
     let rows = vec![lane("a"), with(lane("old"), json!({"status": "closed", "state": "closed"}))];
     let all = render(&rows, Some(&[]), View { all: true, wide: false }, false, NOW);
-    let old_row = |out: &str| out.lines().any(|l| l.starts_with("old ") && l.contains(" closed "));
+    let old_row = |out: &str| out.lines().any(|l| l.starts_with("old ") && l.contains(" done "));
     assert!(old_row(&all), "{all}");
     assert!(!all.contains("hidden"), "{all}");
     let filtered = render(&rows, Some(&[]), View::default(), true, NOW);
@@ -72,46 +72,50 @@ fn stuck_says_why_in_a_few_words() {
     let cases = [
         (json!({"pendingPermissions": 1}), "waiting", "permission"),
         (json!({"pendingPermissions": 2}), "waiting", "2 permissions"),
-        (json!({"state": "stuck", "stuckReason": "capacity"}), "stuck", "capacity"),
-        (json!({"state": "stuck", "stuckReason": "harness_unavailable"}), "stuck", "harness down"),
-        (json!({"state": "idle", "lane": {"state": "failed"}}), "idle", "failed turn"),
+        (json!({"state": "stuck", "stuckReason": "capacity"}), "working", "capacity"),
+        (
+            json!({"state": "stuck", "stuckReason": "harness_unavailable"}),
+            "working",
+            "harness down",
+        ),
+        (json!({"state": "idle", "lane": {"state": "failed"}}), "working", "failed turn"),
         // Paused: acpmux continues it by itself, and says when (`hub/pause_state.rs`).
         (
             json!({"state": "idle", "lane": {"state": "failed"},
                    "lastTurn": {"status": "failed", "errorText": "API Error: Repeated 529 Overloaded errors"},
                    "retry": {"attempt": 2, "of": 4, "reason": "capacity", "nextAt": 1_795_560_060_000_u64,
                              "promptId": "p", "turnId": "t"}}),
-            "idle",
+            "working",
             "paused: capacity, resumes 22:41Z",
         ),
         (
             json!({"rateLimitedUntil": 1_795_560_060_000_u64}),
-            "running",
+            "working",
             "paused: rate limit, resumes 22:41Z",
         ),
         // Stranded: failed, and nothing will continue it.
         (
             json!({"state": "idle", "status": "idle", "lane": {"state": "failed"},
                    "lastTurn": {"status": "failed", "errorText": "No space left on device (os error 28)"}}),
-            "idle",
+            "errored",
             "stranded: disk",
         ),
         (
             json!({"harnessSandboxFailed": NOW - 60_000, "harnessSandboxFailing": true}),
-            "running",
+            "errored",
             "harness sandbox",
         ),
         // A stalled turn or a question still shows while it fails.
         (
             json!({"harnessSandboxFailing": true,
                    "lane": {"state": "working", "stalledSince": NOW - 12 * 60_000}}),
-            "running",
+            "errored",
             "stalled 12m",
         ),
-        (json!({"harnessSandboxFailing": true, "lane": {"state": "input"}}), "running", "question"),
+        (json!({"harnessSandboxFailing": true, "lane": {"state": "input"}}), "errored", "question"),
         (
             json!({"lane": {"state": "working", "stalledSince": NOW - 12 * 60_000}}),
-            "running",
+            "working",
             "stalled 12m",
         ),
     ];
@@ -197,12 +201,12 @@ fn a_relay_row_from_the_kept_listing_shows_its_state_not_peer_down() {
     let out = compact(&[kept("running"), kept("ready")]);
     assert!(!out.contains("peer down") && !out.contains("unknown"), "{out}");
     let line = |n: &str| out.lines().find(|l| l.starts_with(n)).unwrap().to_owned();
-    assert!(line("gcp-agent-lane-2/running").contains(" running"), "{out}");
-    assert!(line("gcp-agent-lane-2/ready").contains(" ready"), "{out}");
+    assert!(line("gcp-agent-lane-2/running").contains(" working"), "{out}");
+    assert!(line("gcp-agent-lane-2/ready").contains(" waiting"), "{out}");
 }
 
 #[test]
-fn an_unreachable_peer_reads_unknown_and_is_never_dropped() {
+fn an_unreachable_peer_reads_one_of_four_and_is_never_dropped() {
     let stale = with(
         lane("far"),
         json!({"peer": "cmux16", "peerState": "offline", "stale": true, "state": "running"}),
@@ -214,17 +218,22 @@ fn an_unreachable_peer_reads_unknown_and_is_never_dropped() {
     ];
     let out = render(&[stale], Some(&peers), View::default(), false, NOW);
     let row = out.lines().nth(1).unwrap();
-    assert!(row.contains("unknown") && row.ends_with("peer offline"), "{out}");
+    // Leo: "they're waiting or they're working or they're done or they're errored".
+    assert!(row.contains(" waiting ") && row.ends_with("cmux16 answering"), "{out}");
+    assert!(!out.contains("unknown") && !out.contains("reconnecting"), "{out}");
     assert!(
-        out.contains("UNKNOWN cmux16: peer offline for 3m; its sessions are last known, not live"),
+        out.contains(
+            "DOWN cmux16: not answering for 3m; its sessions are last known: waiting 15m, then \
+             unfinished ones errored"
+        ),
         "{out}"
     );
     // A down peer with no rows at all still gets its line.
-    assert!(out.contains("UNKNOWN air-blue: peer reconnecting;"), "{out}");
+    assert!(out.contains("DOWN air-blue: not answering;"), "{out}");
     assert!(!out.contains("huge-blue"), "{out}");
     // Peer states that could not be read are said, not taken as none down.
     let unread = render(&[lane("a")], None, View::default(), false, NOW);
-    assert!(unread.contains("UNKNOWN peers: their link states could not be read"), "{unread}");
+    assert!(unread.contains("PEERS UNREAD: their link states could not be read"), "{unread}");
 }
 
 #[test]
@@ -291,7 +300,7 @@ fn a_filter_that_matches_nothing_still_names_the_down_peers() {
     let peers = [json!({"name": "air-blue", "state": "offline"})];
     let out = render(&[], Some(&peers), View::default(), true, NOW);
     assert!(out.starts_with("no sessions match these filters\n"), "{out}");
-    assert!(out.contains("UNKNOWN air-blue: peer offline;"), "{out}");
+    assert!(out.contains("DOWN air-blue: not answering;"), "{out}");
 }
 
 #[test]
@@ -395,20 +404,20 @@ fn a_down_peer_the_fleet_registry_pauses_reads_paused_not_unknown() {
     let rows = [down("gcp-codex-lane-12"), down("gcp-agent-lane-2")];
     let out = render_paused(&rows, Some(&peers), View::default(), false, NOW, &pauses);
     let line = |p: &str| out.lines().find(|l| l.starts_with(&format!("{p}/l"))).unwrap().to_owned();
-    assert!(line("gcp-codex-lane-12").contains(" paused "), "{out}");
-    assert!(line("gcp-codex-lane-12").ends_with("host idle-stopped"), "{out}");
-    // A peer the registry means to be up keeps UNKNOWN.
-    assert!(line("gcp-agent-lane-2").contains(" unknown "), "{out}");
-    assert!(line("gcp-agent-lane-2").ends_with("peer reconnecting"), "{out}");
+    assert!(line("gcp-codex-lane-12").contains(" waiting "), "{out}");
+    assert!(line("gcp-codex-lane-12").ends_with("gcp-codex-lane-12 idle-stopped"), "{out}");
+    // A peer the registry means to be up waits on it, never unknown.
+    assert!(line("gcp-agent-lane-2").contains(" waiting "), "{out}");
+    assert!(line("gcp-agent-lane-2").ends_with("gcp-agent-lane-2 answering"), "{out}");
     assert!(
         out.contains(
-            "PAUSED gcp-codex-lane-12: idle-stopped in the fleet registry, peer reconnecting for 1m; \
-             its sessions are last known, not live"
+            "PAUSED gcp-codex-lane-12: idle-stopped in the fleet registry for 1m; \
+             its sessions are last known and wait on it"
         ),
         "{out}"
     );
-    assert!(out.contains("UNKNOWN gcp-agent-lane-2: peer offline;"), "{out}");
-    // Without the registry (render), every down peer is UNKNOWN as before.
+    assert!(out.contains("DOWN gcp-agent-lane-2: not answering;"), "{out}");
+    // Without the registry (render), every down peer is DOWN.
     assert!(!render(&rows, Some(&peers), View::default(), false, NOW).contains("PAUSED"));
 }
 
@@ -451,4 +460,17 @@ fn an_alias_is_the_name_ls_shows() {
         "{}",
         first(tagged("Mochi"))
     );
+}
+
+#[test]
+fn archived_chats_leave_the_default_list_and_are_counted() {
+    let rows = vec![
+        lane("live"),
+        with(lane("shelved"), json!({"tags": {"archived": "true", "archivedBy": "lifecycle"}})),
+    ];
+    let out = compact(&rows);
+    assert!(!out.lines().any(|l| l.starts_with("shelved")), "{out}");
+    assert!(out.contains("1 more hidden (1 archived)"), "{out}");
+    let all = render(&rows, Some(&[]), View { all: true, wide: false }, false, NOW);
+    assert!(all.lines().any(|l| l.starts_with("shelved")), "{all}");
 }

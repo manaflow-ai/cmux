@@ -20,6 +20,15 @@
 //! end does (`stalled_turn.rs`): the agent gets the cancel, the turn ends
 //! failed with the 401 (`sign_in_refused_error`), and `finish_turn` gives it
 //! the sign-in's kind and recovery text (`claude_auth.rs`, `recovery.rs`).
+//!
+//! Not on a joined machine's route (the team's model plane through the hub,
+//! `joined_model_plane.rs`): there the agent holds no sign-in of its own, only the machine
+//! credential's placeholder the egress proxy fills, re-read on every request. A 401 there is the
+//! route's (a credential read that failed for a moment, the hub's own check), and Claude Code's
+//! whole backoff runs: each retry goes out with the credential read again. A turn that still
+//! fails is the route's refusal (`turn_errors::route_refused_text`, kind `route.refused`), which
+//! auto-resume waits out and continues (the `route_refused` detector), never `auth.signed_out`
+//! (lane VMs 2026-11-29 02:08Z: four lanes stranded on two 401s while 25 kept working).
 
 use super::*;
 use cmux_json::JsonSet as _;
@@ -122,6 +131,29 @@ fn http_status(info: &Value) -> Option<u64> {
     }
 }
 
+/// How long a model the harness cannot reach retries before the chat says so (`showAfterMs` on
+/// `turn_retrying`): the shared connection bound (schemas/notice-timing `connectionQuietMs`), so a
+/// retry that goes through within a few seconds draws nothing at all (Leo, 2026-11-26, flagged the
+/// line "Can't reach ... · retrying (1 of 14) · retrying now · 502 ser..." as very bad).
+pub(super) const UNAVAILABLE_QUIET_MS: u64 = 10_000;
+
+/// What the chat's live line says of a retry (`line` on `turn_retrying`): `busy`, a rate limit or a
+/// full model (429, 529, "overloaded"), which is a wait and says so at once; `unavailable`, every
+/// other failure, which says "Model API unavailable, retrying…" once it has lasted
+/// [`UNAVAILABLE_QUIET_MS`]. A failure of the connection itself (`cause`, `outage.rs`) is never busy.
+/// Rust decides; the webview only words it (`conversation/thinkingModel.ts`).
+pub(super) fn retry_line(retry: &Value) -> &'static str {
+    if retry.get("cause").is_some() {
+        return "unavailable";
+    }
+    let words = retry["error"].as_str().unwrap_or("").replace(['_', '-'], " ").to_lowercase();
+    let busy = matches!(retry["errorStatus"].as_u64(), Some(429 | 529))
+        || ["rate limit", "ratelimit", "overloaded", "too many requests", "capacity"]
+            .iter()
+            .any(|w| words.contains(w));
+    if busy { "busy" } else { "unavailable" }
+}
+
 /// The retry at which a model request refused for its sign-in ends the turn (module docs).
 const SIGN_IN_REFUSED_END_ATTEMPT: u64 = 2;
 
@@ -138,6 +170,11 @@ impl Hub {
     pub(super) fn end_sign_in_refused(&self, session: &Arc<Session>, retry: &Value) {
         let attempt = retry["attempt"].as_u64().unwrap_or(0);
         if !sign_in_refused(retry) || attempt < SIGN_IN_REFUSED_END_ATTEMPT {
+            return;
+        }
+        // The route's refusal, not the person's: the agent's retries run (module docs).
+        if crate::claude_auth::joined_route(&session.id) {
+            tracing::warn!(session = %session.id, attempt, "route_refused: the hub refused this machine's credential; the agent retries with it read again");
             return;
         }
         // Read first, after the tap counted this retry's line (`heard_now`) and before the turn
@@ -214,6 +251,8 @@ impl Hub {
     /// `session`'s harness retries its turn's model request (module docs): logs `turn_retrying`
     /// and marks the turn silent, so its model's next sign logs `turn_heard`.
     pub(super) fn turn_retrying(&self, session: &Session, mut retry: Value) {
+        // Counted on a traced prompt's first_token span (`send_trace.rs`), turn or not.
+        crate::send_trace::retried(&session.id, &retry);
         let Some(turn) = session.turn() else { return };
         // Held while it logs, as `watch_silent_turn` does, so a sign the tap counts meanwhile
         // finds the retry to end.
@@ -226,154 +265,24 @@ impl Hub {
         ) {
             retry.set("retryAt", json!(at));
         }
+        // What the live line says and when (`retry_line`): one calm line, never per-retry words.
+        let line = retry_line(&retry);
+        retry.set("line", json!(line));
+        retry.set("showAfterMs", json!(if line == "busy" { 0 } else { UNAVAILABLE_QUIET_MS }));
         self.append(session, "mux", "turn_retrying", retry);
         *silent = Some(turn.turn_id);
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::hub::{Control, NewRequest, TurnInfo};
-
-    #[test]
-    fn only_a_claude_retry_of_a_refused_sign_in_ends_its_turn() {
-        let claude = |status: u64, error: &str| {
-            claude_retry(&json!({"attempt": 3, "max_retries": 10,
-            "error_status": status, "error": error}))
-        };
-        assert!(sign_in_refused(&claude(401, "authentication_failed")));
-        assert!(sign_in_refused(&claude(403, "authentication_failed")));
-        assert!(!sign_in_refused(&claude(503, "server_error")));
-        assert!(!sign_in_refused(&claude(429, "rate_limit")));
-        let codex = codex_retry(&json!({"message": "Reconnecting... 3/5",
-            "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 401}}}));
-        assert!(!sign_in_refused(&codex), "Codex's own retries are its to end");
-    }
-
-    /// A session of a test hub whose turn `turn-1` runs, and a refused retry at `attempt`.
-    async fn running_turn() -> (Arc<Hub>, Arc<Session>) {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-        let mut cfg: crate::config::Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"}))
-        .unwrap();
-        cfg.store.mode = crate::config::StoreMode::Memory;
-        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-        let hub = Hub::new(cfg, store);
-        let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
-        let session = hub.new_session(req).await.unwrap();
-        *session.turn.lock().unwrap() =
-            Some(TurnInfo::prompted("person", "hi", "turn-1", "p-1", Control::Local));
-        (hub, session)
-    }
-
-    fn refused(attempt: u64) -> Value {
-        claude_retry(&json!({"attempt": attempt, "max_retries": 10, "error_status": 401,
-            "error": "authentication_failed"}))
-    }
-
-    /// The first refused retry may be a sign-in being refreshed: it ends nothing. The second
-    /// ends the turn.
-    #[tokio::test]
-    async fn a_refused_sign_in_ends_its_turn_at_the_second_retry() {
-        let (hub, session) = running_turn().await;
-        hub.end_sign_in_refused(&session, &refused(1));
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert!(session.steer_end.borrow().is_none(), "the first refused retry ends nothing");
-        hub.end_sign_in_refused(&session, &refused(2));
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        let ended = session.steer_end.borrow().clone();
-        let (_, answer) = ended.expect("the second refused retry ends the turn");
-        assert_eq!(answer.pointer("/_meta/acpmux/signInRefused/attempt"), Some(&json!(2)));
-    }
-
-    /// The end at the third retry, then the fourth: one end, the third's (review F2).
-    #[tokio::test]
-    async fn a_refused_sign_in_schedules_one_end_per_turn() {
-        let (hub, session) = running_turn().await;
-        hub.end_sign_in_refused(&session, &refused(3));
-        hub.end_sign_in_refused(&session, &refused(4));
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        let ended = session.steer_end.borrow().clone();
-        let (turn, answer) = ended.expect("the turn ends");
-        assert_eq!(turn, "turn-1");
-        assert_eq!(answer.pointer("/_meta/acpmux/signInRefused/attempt"), Some(&json!(3)));
-    }
-
-    /// A new agent for the turn (a failover keeps the turn id) before the end runs: the end is
-    /// not carried out on it (review F1).
-    #[tokio::test]
-    async fn a_refused_sign_in_end_spares_the_turns_next_agent() {
-        let (hub, session) = running_turn().await;
-        hub.end_sign_in_refused(&session, &refused(3));
-        hub.hold_stalled_count(&session);
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert!(session.steer_end.borrow().is_none(), "the next agent's turn is not ended");
-        // That agent's own refused retries still end the turn.
-        hub.end_sign_in_refused(&session, &refused(3));
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        let end = session.steer_end.borrow().clone();
-        assert_eq!(
-            end.map(|(turn, _)| turn).as_deref(),
-            Some("turn-1"),
-            "the next agent's refusal ends it"
-        );
-    }
-
-    #[test]
-    fn a_refused_sign_in_fails_typed_as_signed_out() {
-        let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"signInRefused":
-            {"attempt": 3, "errorStatus": 401, "error": "authentication_failed"}}}});
-        let mut e = Hub::sign_in_refused_error(&answer).unwrap();
-        crate::recovery::annotate(&mut e, None);
-        assert_eq!(
-            e.data.as_ref().unwrap()["errorKind"],
-            crate::recovery::kind::AUTH_SIGNED_OUT,
-            "{e:?}"
-        );
-        assert!(Hub::sign_in_refused_error(&json!({"stopReason": "cancelled"})).is_none());
-    }
-
-    #[test]
-    fn claude_line_keeps_what_a_client_shows() {
-        let line = json!({"type": "system", "subtype": "api_retry", "attempt": 7, "max_retries": 10,
-            "retry_delay_ms": 75000, "error_status": 503, "error": "server_error"});
-        assert_eq!(
-            claude_retry(&line),
-            json!({"source": "claude", "attempt": 7, "maxRetries": 10, "retryDelayMs": 75000,
-                "errorStatus": 503, "error": "server_error"})
-        );
-        let bare = json!({"attempt": 1, "max_retries": 10, "error": "unknown"});
-        assert_eq!(
-            claude_retry(&bare),
-            json!({"source": "claude", "attempt": 1, "maxRetries": 10})
-        );
-    }
-
-    #[test]
-    fn codex_error_reads_its_count_and_status() {
-        let err = json!({"message": "Reconnecting... 2/5", "willRetry": true,
-            "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 502}},
-            "additionalDetails": "stream disconnected before completion"});
-        assert_eq!(
-            codex_retry(&err),
-            json!({"source": "codex", "attempt": 2, "maxRetries": 5, "errorStatus": 502,
-                "error": "stream disconnected before completion"})
-        );
-        let plain = json!({"message": "stream error: connection reset", "willRetry": true});
-        assert_eq!(
-            codex_retry(&plain),
-            json!({"source": "codex", "error": "stream error: connection reset"})
-        );
-        let bare = json!({"message": "Reconnecting... 1", "willRetry": true});
-        assert_eq!(codex_retry(&bare), json!({"source": "codex", "attempt": 1}));
-    }
-
-    #[test]
-    fn attempt_is_the_last_count() {
-        assert_eq!(attempt_of("Reconnecting... 2/5"), Some((2, 5)));
-        assert_eq!(attempt_of("retrying (3/10)…"), Some((3, 10)));
-        assert_eq!(attempt_of("see /v1/responses"), None);
-        assert_eq!(attempt_of("6/5"), None);
-    }
+/// Whether `message`, a turn's failure of `session_id`, is a joined machine's route refusing its
+/// credential: a sign-in failure in the agent's words from an agent whose only sign-in is the
+/// machine credential's placeholder (`claude_auth::joined_route`), and not an outage.
+pub(super) fn route_refusal(session_id: &str, message: &str) -> bool {
+    crate::claude_auth::joined_route(session_id)
+        && crate::claude_auth::is_sign_in_failure(message)
+        && !crate::turn_errors::says_unreachable(message)
 }
+
+#[cfg(test)]
+#[path = "turn_retry_tests.rs"]
+mod tests;

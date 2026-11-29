@@ -12,11 +12,15 @@ fn words(text: &str) -> Vec<String> {
 fn parses_each_verb() {
     assert_eq!(
         parse(&words("plan ssh:box --out p.json")).unwrap(),
-        Command::Plan { source: "ssh:box".into(), out: Some("p.json".into()) }
+        Command::Plan { source: "ssh:box".into(), out: Some("p.json".into()), preview: false }
     );
     assert_eq!(
         parse(&words("plan gitpod ./app")).unwrap(),
-        Command::Plan { source: "gitpod:./app".into(), out: None }
+        Command::Plan { source: "gitpod:./app".into(), out: None, preview: false }
+    );
+    assert_eq!(
+        parse(&words("plan laptop --out p.json --preview")).unwrap(),
+        Command::Plan { source: "laptop".into(), out: Some("p.json".into()), preview: true }
     );
     assert_eq!(
         parse(&words("apply plan.json --only a --only b --headless --backend dev")).unwrap(),
@@ -62,27 +66,6 @@ fn a_kept_journey_gives_machine_checkout_and_time_to_first_reply() {
     assert_eq!(created.first_chat_ms, Some(10_000));
     let failed = json!({"steps": [{"step": "clone repo", "status": "fail", "ms": 1, "detail": "needs GitHub"}]});
     assert_eq!(headless_created(&failed).unwrap_err(), "clone repo: needs GitHub");
-}
-
-#[test]
-fn new_file_diffs_apply_with_git() {
-    assert!(new_file_diff("a.txt", "x\ny").ends_with("+y\n\\ No newline at end of file\n"));
-    let dir = tempfile::tempdir().unwrap();
-    let patch = format!(
-        "{}{}",
-        new_file_diff("a.txt", "one\ntwo\n"),
-        new_file_diff("d/b.txt", "no newline")
-    );
-    std::fs::write(dir.path().join("p.patch"), patch).unwrap();
-    let ok = cmux_process::Command::new("git")
-        .args(["apply", "p.patch"])
-        .current_dir(dir.path())
-        .status()
-        .unwrap()
-        .success();
-    assert!(ok);
-    assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one\ntwo\n");
-    assert_eq!(std::fs::read_to_string(dir.path().join("d/b.txt")).unwrap(), "no newline");
 }
 
 struct Fake {
@@ -138,7 +121,9 @@ fn the_app_route_runs_the_cloud_verbs() {
     assert!(writes.iter().all(|c| c.iter().all(|w| w.len() < 4096 && w != "--contents")));
     assert!(writes.iter().all(|c| c.iter().any(|w| w == "--contents-file")));
     let joined = cloud.runner.calls.last().unwrap();
-    assert!(joined.iter().any(|w| w.starts_with("cat ") && w.contains("> '/home/cmux/f'")));
+    // Quoted as `cloud_start_chat::shell_quote` quotes it (a plain path goes bare).
+    let to = format!("> {}", shell_quote("/home/cmux/f"));
+    assert!(joined.iter().any(|w| w.starts_with("cat ") && w.contains(&to)));
 }
 
 #[test]
@@ -151,4 +136,72 @@ fn the_headless_journey_keeps_only_when_asked() {
     assert_eq!(person.iter().filter(|w| *w == "--keep").count(), 1, "{person:?}");
     assert!(person.windows(2).any(|w| w[0] == "--model-stub" && w[1] == "s"));
     assert!(person.windows(2).any(|w| w[0] == "--machine-config" && w[1] == "/tmp/o/machine.toml"));
+}
+
+/// The JSON the app's Move this Mac to AutoCloud card reads from this CLI: `plan --preview
+/// --json`'s answer, an apply's `--json` event line and its answer. The app's Swift test
+/// (`MoveToAutoCloudImportTests.theCLIsJSONDecodes`) decodes this same file, so a field renamed
+/// here fails there. `CMUX_UPDATE_MIGRATE_GOLDEN=1` rewrites it.
+#[test]
+fn the_move_card_json_matches_its_golden() {
+    use cmux_migrate::ledger::Stage;
+    use cmux_migrate::plan::Unsupported;
+    use cmux_migrate::{Carry, CarryKind, Project, Source, SourceKind};
+
+    let mut plan = Plan::new(Source {
+        kind: SourceKind::Laptop,
+        label: "this Mac".into(),
+        id: "laptop:mac".into(),
+    });
+    for name in ["old", "app", "web"] {
+        plan.projects.push(Project {
+            key: format!("~/code/{name}"),
+            name: name.into(),
+            checked: true,
+            ..Project::default()
+        });
+    }
+    plan.carry.push(Carry {
+        kind: CarryKind::Shell,
+        path: "~/.zshrc".into(),
+        bytes: 0,
+        agent: None,
+        checked: true,
+    });
+    plan.warnings.push("web has uncommitted changes: they come along as a patch".into());
+    plan.unsupported.push(Unsupported { what: "Docker volumes".into(), why: "not copied".into() });
+    let mut before = Ledger::new();
+    before.entry_mut("laptop:mac", "~/code/old").stage = Stage::Done;
+    let mut after = before.clone();
+    after.entry_mut("laptop:mac", "~/code/app").stage = Stage::Done;
+    after.entry_mut("laptop:mac", "~/code/web").stage = Stage::Done;
+    let event = event_json(
+        &Event::Done {
+            step: "create-machine".into(),
+            project: "~/code/app".into(),
+            detail: "machine m1 (/home/cmux/work/app)".into(),
+        },
+        Some(preview::progress(1, 4)),
+    );
+    let failed = event_json(
+        &Event::Failed {
+            step: "create-machine".into(),
+            project: "~/code/app".into(),
+            error: "not signed in".into(),
+        },
+        Some(preview::progress(1, 4)),
+    );
+    let golden = json!({
+        "preview": preview_answer(&Preview::of(&plan, &before)),
+        "apply_event": event,
+        "apply_answer": finish_answer(&[event.clone()], 0, Some(9000), Some(Applied::of(&plan, &before, &after))),
+        "apply_failed": finish_answer(&[failed], 1, None, Some(Applied::of(&plan, &before, &before))),
+    });
+    let text = format!("{}\n", serde_json::to_string_pretty(&golden).unwrap());
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/migrate_move_card.json");
+    if std::env::var("CMUX_UPDATE_MIGRATE_GOLDEN").is_ok_and(|v| v == "1") {
+        std::fs::write(&path, &text).unwrap();
+    }
+    let kept = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(kept, text, "{} is stale: rerun with CMUX_UPDATE_MIGRATE_GOLDEN=1", path.display());
 }

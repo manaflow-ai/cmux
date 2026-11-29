@@ -34,6 +34,14 @@ pub(crate) const HEADER: &str = "x-cmux-inference-authorization";
 /// Codex's provider id for the hub's gateway route.
 pub(crate) const CODEX_PROVIDER: &str = "cmux_hub";
 
+/// Whether a launch `env` reaches its model through the hub with this machine's credential: a
+/// value carries [`CREDENTIAL_NAME`]'s placeholder, which only the egress proxy fills. Such an
+/// agent's refused sign-in is the route's, never the person's (`turn_retry.rs`).
+pub(crate) fn routes(env: &BTreeMap<String, String>) -> bool {
+    let held = placeholder(CREDENTIAL_NAME);
+    env.values().any(|v| v.contains(&held))
+}
+
 /// The hub this machine joined, as the model plane uses it: an `https://` origin with a DNS host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Join {
@@ -101,6 +109,18 @@ pub(crate) fn no_sign_in() -> String {
 recorded. To use your team's model route, run `mkdir -p {dir} && echo team > {file}` (what `cr \
 use team claude` records on a cmux Cloud machine), or sign in to Claude here."
     )
+}
+
+/// The launch error of a remote-origin Claude launch (a peer's `acpmux new --machine`, a remote
+/// device) on a joined machine with no sign-in of its own. The hub's route needs this daemon's
+/// loopback egress proxy, which a remote chain's sandbox never reaches, so a team choice does
+/// not help it: the fixes are a launch that starts here or a sign-in here.
+pub(crate) fn remote_no_sign_in() -> String {
+    "This machine is joined to your team, but a Claude session started from another machine \
+cannot use your team's model route here (its sandbox reaches no local proxy) and this machine \
+has no Claude sign-in of its own. Start the session on this machine (`acpmux new` run here, not \
+`--machine` from a peer), or sign in to Claude here."
+        .to_owned()
 }
 
 /// The launch error of a launch that chose the team's route (`CMUX_<AGENT>_AUTH=team` or the
