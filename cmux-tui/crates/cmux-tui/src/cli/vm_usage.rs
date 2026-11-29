@@ -10,7 +10,7 @@
 //! Leo, 2026-11-29: "and users should be able to see their usage as well. and have ergonomic cli
 //! commands."
 
-use cmux_cloud_wire::{CloudMachine, CloudMachineStatus, CloudUsageCurrent, WireNumber};
+use cmux_cloud_wire::{CloudMachineSize, CloudMachineStatus, CloudUsageCurrent, WireNumber};
 use serde_json::{Value, json};
 
 use super::OutputMode;
@@ -67,6 +67,15 @@ fn finite(number: &WireNumber) -> f64 {
     if number.0.is_finite() { number.0.max(0.0) } else { 0.0 }
 }
 
+/// The two fields of a `cloud.machine.list` row the count reads. Reading only these keeps a row
+/// whose other fields this build does not know in the count instead of dropping it.
+#[derive(serde::Deserialize)]
+struct MachineRow {
+    status: CloudMachineStatus,
+    #[serde(default)]
+    size: Option<CloudMachineSize>,
+}
+
 fn is_awake(status: &CloudMachineStatus) -> bool {
     matches!(
         status,
@@ -76,13 +85,23 @@ fn is_awake(status: &CloudMachineStatus) -> bool {
     )
 }
 
-/// The machines of `machines` that are awake, with their sizes.
-pub(super) fn count_awake(machines: &[CloudMachine], complete: bool) -> Awake {
+/// The awake machines among `rows` (`cloud.machine.list` rows, raw), with their sizes. A row
+/// that cannot be read marks the count incomplete rather than vanishing from it.
+pub(super) fn count_awake(rows: &[Value], complete: bool) -> Awake {
     let mut awake = Awake { complete, ..Awake::default() };
-    for machine in machines.iter().filter(|machine| is_awake(&machine.status)) {
+    for row in rows {
+        let Ok(machine) = serde_json::from_value::<MachineRow>(row.clone()) else {
+            awake.complete = false;
+            continue;
+        };
+        if !is_awake(&machine.status) {
+            continue;
+        }
         awake.machines += 1;
-        awake.vcpus += machine.size.cpu.unwrap_or(0).max(0);
-        awake.memory_gib += machine.size.memory_mb.unwrap_or(0).max(0) as f64 / 1024.0;
+        let size = machine.size.as_ref();
+        awake.vcpus += size.and_then(|size| size.cpu).unwrap_or(0).max(0);
+        awake.memory_gib +=
+            size.and_then(|size| size.memory_mb).unwrap_or(0).max(0) as f64 / 1024.0;
     }
     awake
 }
@@ -238,7 +257,7 @@ fn read_op(global: &super::GlobalArgs, op: &str, args: Value) -> Result<Value, i
 
 /// Every page of `cloud.machine.list` (at most [`MAX_PAGES`]); `None` when the first read fails.
 fn read_awake(global: &super::GlobalArgs) -> Option<Awake> {
-    let mut machines: Vec<CloudMachine> = Vec::new();
+    let mut machines: Vec<Value> = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_PAGES {
         let args = cursor.as_ref().map_or_else(|| json!({}), |cursor| json!({"cursor": cursor}));
@@ -247,7 +266,7 @@ fn read_awake(global: &super::GlobalArgs) -> Option<Awake> {
             return (!machines.is_empty()).then(|| count_awake(&machines, false));
         };
         if let Some(rows) = page["machines"].as_array() {
-            machines.extend(rows.iter().filter_map(|row| serde_json::from_value(row.clone()).ok()));
+            machines.extend(rows.iter().cloned());
         }
         cursor = page["next_cursor"].as_str().map(str::to_owned);
         if cursor.is_none() {

@@ -16,16 +16,22 @@ fn usage_answer() -> Value {
     })
 }
 
-fn machine(status: &str, cpu: i64, memory_mb: i64) -> CloudMachine {
-    serde_json::from_value(json!({
+fn machine(status: &str, cpu: i64, memory_mb: i64) -> Value {
+    json!({
         "id": "m1", "team": "t1", "creator": "u1", "name": null,
         "size": {"cpu": cpu, "memory_mb": memory_mb},
         "status": status,
         "image": {"id": "img", "daemon_version": null},
         "host": null, "classic": false, "created_at": 0, "last_active_at": null,
-        "idle_policy": {"idle_seconds": 600}, "error": null, "revision": 1
-    }))
-    .expect("machine fixture")
+        "idle_policy": {"idle_seconds": 600}, "error": null, "revision": "r1"
+    })
+}
+
+#[test]
+fn machine_fixture_is_a_real_wire_row() {
+    let row: cmux_cloud_wire::CloudMachine =
+        serde_json::from_value(machine("running", 4, 8192)).expect("fixture matches the wire");
+    assert_eq!(row.size.cpu, Some(4));
 }
 
 #[test]
@@ -60,6 +66,13 @@ fn awake_counts_running_and_starting_machines_only() {
     ];
     let awake = count_awake(&machines, true);
     assert_eq!(awake, Awake { machines: 2, vcpus: 6, memory_gib: 12.0, complete: true });
+}
+
+#[test]
+fn an_unreadable_row_marks_the_count_partial_not_zero() {
+    let rows = [machine("running", 4, 8192), json!({"status": 7}), json!({"status": "running"})];
+    let awake = count_awake(&rows, true);
+    assert_eq!(awake, Awake { machines: 2, vcpus: 4, memory_gib: 8.0, complete: false });
 }
 
 #[test]
