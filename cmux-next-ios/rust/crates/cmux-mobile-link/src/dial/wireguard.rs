@@ -1878,6 +1878,12 @@ impl HybridUnderlay {
         if self.options.force_relay || self.relay_shared.sticky() {
             return;
         }
+        if self.options.warm_relay && !self.another_fallback() {
+            // The relay is the only way left if the direct path dies: it
+            // stays warm (RFD 0229 Next 4).
+            self.relay_elsewhere_since = None;
+            return;
+        }
         let now = Instant::now();
         let elsewhere = self.confirmed && self.direct.is_some_and(|route| route.carrier != Carrier::Relay);
         if !elsewhere {
@@ -1888,6 +1894,12 @@ impl HybridUnderlay {
         if now.duration_since(since) > self.options.relay_leave_after.unwrap_or(RELAY_LEAVE_AFTER) {
             self.drop_relay("another route carries what this side sends", true);
         }
+    }
+
+    /// A live TURN allocation or hop leg could carry the session if the
+    /// direct path died, so the relay need not stay warm for it.
+    fn another_fallback(&self) -> bool {
+        self.turn.as_ref().is_some_and(|turn| !turn.is_dead()) || self.hop.is_some()
     }
 
     /// Through the relay, when this side has joined it.

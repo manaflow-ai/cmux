@@ -238,3 +238,43 @@ test("the wide :has() ban catches each replaced form", () => {
   ).toEqual([]);
   expect(wideHas(".nt-composer:has(.acpmux-composer-strip) .nt-box { color: red }")).toEqual([]);
 });
+
+// Size containers over the transcript (Leo, 2026-11-29, ask c-1105ee4cc6: "we don't fucking adjust fast like
+// Claude Code does when the, you know, the pane is resized"). WebKit re-resolves a size container's whole
+// subtree whenever its width changes, so `.acpmux-scroll{container-type:inline-size}` restyled every mounted
+// row on each step of a pane drag: 23 ms a step at 2000 turns, 2 ms without (bench/pane-resize-drag.bench.ts
+// with DRAG_BENCH_PROBE, the detector; its `containers` line lists every size container on the page). A
+// block that needs its own width (cv-fit, MessageGroupHead, TurnWaterfall) declares a container on itself.
+const TRANSCRIPT_ANCESTORS = ["acpmux-stage", "acpmux-scroll", "acpmux-thread", "acpmux-main", "acpmux-shell"];
+
+function sizeContainersOver(css: string): string[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const out: string[] = [];
+  for (const match of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const [, prelude, body] = match;
+    if (!/(^|[;\s])container(-type)?\s*:\s*(?!normal)[^;]*(inline-size|size)/.test(body)) continue;
+    for (const selector of splitTop(prelude.trim(), (ch) => ch === ",")) {
+      const last = compounds(selector.trim()).parts.at(-1) ?? "";
+      const classes = [...ownPart(last).matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
+      if (classes.some((c) => TRANSCRIPT_ANCESTORS.includes(c))) out.push(selector.trim());
+    }
+  }
+  return out;
+}
+
+test("no transcript ancestor is a size container", () => {
+  const found = cssFiles(path.join(src, "agent-session")).flatMap((file) =>
+    sizeContainersOver(fs.readFileSync(file, "utf8")).map((s) => `${path.relative(src, file)} ${s}`),
+  );
+  expect(found).toEqual([]);
+});
+
+test("the size-container detector catches each form", () => {
+  expect(sizeContainersOver(".acpmux-scroll{color:red;container-type:inline-size}")).toEqual([".acpmux-scroll"]);
+  expect(sizeContainersOver(".acpmux-main > .acpmux-stage{container:stage/inline-size}")).toEqual([
+    ".acpmux-main > .acpmux-stage",
+  ]);
+  expect(sizeContainersOver(".acpmux-stage[data-x]{container-type:size}")).toEqual([".acpmux-stage[data-x]"]);
+  expect(sizeContainersOver(".acpmux-scroll{container-type:normal}")).toEqual([]);
+  expect(sizeContainersOver(".acpmux-scroll .cv-fit{container-type:inline-size}")).toEqual([]);
+});
