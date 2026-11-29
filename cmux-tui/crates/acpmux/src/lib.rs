@@ -132,7 +132,7 @@ pub mod folder_instructions;
 pub mod fork_place;
 pub mod fork_risky;
 pub mod fork_spec;
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod fork_tests;
 pub mod forum;
 pub mod forum_mcp;
@@ -249,7 +249,7 @@ pub mod log_keep;
 pub mod log_sink;
 pub mod login_env;
 pub mod lossy_lines;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod lost_home_race_tests;
 pub mod mac_lock;
 /// Calls this machine runs for the person's other machines, over the hub carrier
