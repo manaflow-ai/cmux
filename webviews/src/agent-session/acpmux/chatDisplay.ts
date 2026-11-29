@@ -211,6 +211,10 @@ export const AUTO_CLOUD_KEY = "cloud.autoCloud";
 /// default) or an environment id (chatCloudEnvironment.ts). The host sends it with the chat's keys
 /// (Swift AgentPaneDisplaySetting.followedAppPaths). Not part of ChatDisplay.
 export const DEFAULT_IMAGE_KEY = "cloud.defaultImage";
+/// Settings > Cloud > AutoCloud's Share of This Mac: how much of this Mac (1-99%, 50 unset)
+/// AutoCloud's chats and work may use; the daemon's placement reads it. Session Info's slider
+/// (hybrid/LocalShareSlider.tsx) writes it as a pick (PICKED_KEYS); `cmux config set` writes the same key.
+export const LOCAL_SHARE_KEY = "autocloud.localShare";
 /// A Cloud environment's id, as the cmux platform makes them.
 const CLOUD_ENVIRONMENT_ID = /^d?env_[0-9a-f]{24}$/;
 /// cmux-next.json only: the command rules and presets the running tray names background commands
@@ -257,7 +261,7 @@ export type ModelPickerStyle = "list" | "menu";
 export const OWN_HARNESS_UPDATES_KEY = "agentPane.display.ownHarnessUpdatesOnly";
 /// The viewer's picks the page makes and the host keeps (`pane.setDisplay`): the modules that own
 /// them read them with `pickedDisplayValue` and follow `subscribeChatDisplay`.
-const PICKED_KEYS = [MODEL_CHIP_ICON_KEY, QUEUEING_KEY, MODEL_PICKER_ORDER_KEY] as const;
+const PICKED_KEYS = [MODEL_CHIP_ICON_KEY, QUEUEING_KEY, MODEL_PICKER_ORDER_KEY, LOCAL_SHARE_KEY] as const;
 
 /// A font pack's families (a community typography theme from the app store; Swift
 /// AgentPaneDisplaySetting sends them with the chat's keys): a CSS family or comma stack without
@@ -1026,6 +1030,19 @@ const autoCloudSnapshot = () => autoCloudOn;
 /// Whether `cloud.autoCloud` is on in cmux-next.json (AUTO_CLOUD_KEY): the Where menu's Auto chevron
 /// and its Cloud leg (autoCloud.ts) show only with it and the plan.
 export const useAutoCloudKey = (): boolean => useSyncExternalStore(subscribe, autoCloudSnapshot, autoCloudSnapshot);
+export const LOCAL_SHARE_MIN = 1;
+export const LOCAL_SHARE_MAX = 99;
+export const LOCAL_SHARE_DEFAULT = 50;
+/// AutoCloud's share of this Mac (LOCAL_SHARE_KEY) as the slider draws it: a whole percent 1-99, 50
+/// while the file has none or before the host's first `display` value.
+export function localShareOf(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return LOCAL_SHARE_DEFAULT;
+  return Math.min(LOCAL_SHARE_MAX, Math.max(LOCAL_SHARE_MIN, Math.round(value)));
+}
+const localShareSnapshot = () => localShareOf(pickedDisplayValue(LOCAL_SHARE_KEY));
+export const useLocalShare = (): number => useSyncExternalStore(subscribe, localShareSnapshot, localShareSnapshot);
+/// The slider moved: shows at once, and writes the host once the drag rests (changeChatDisplay).
+export const setLocalShare = (percent: number): void => changeChatDisplay(LOCAL_SHARE_KEY, localShareOf(percent));
 /// Settings > Cloud > Default Image (DEFAULT_IMAGE_KEY): "auto" or the environment id a new Cloud
 /// chat starts from when it picks none (chatCloudEnvironment.ts).
 export const defaultCloudImage = (): string => defaultImage;

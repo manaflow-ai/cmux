@@ -1,3 +1,4 @@
+import { type LocalShareControl } from "../hybrid/LocalShareSlider";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { createPortal, flushSync } from "react-dom";
@@ -201,6 +202,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   onSaveEnvironment,
   onReconnectMcp,
   remoteControl,
+  localShare,
   cloud,
   onCompact,
   onViewPrompt,
@@ -275,6 +277,8 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   onSaveEnvironment?: () => Promise<unknown>;
   onReconnectMcp?: (server: string) => Promise<unknown>;
   remoteControl?: { on: boolean; set: (on: boolean) => void };
+  /// AutoCloud's share of this Mac (hybrid/LocalShareSlider.tsx), drawn where Remote Control's row was.
+  localShare?: LocalShareControl;
   /// Environment's cloud controls (hybrid/HybridMounts.tsx), in Remote Control's place.
   cloud?: SessionInfoCloudControl;
   onCompact?: () => void;
@@ -723,6 +727,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
           onOpenArtifacts={rowCount > 0 ? () => setGallery(true) : undefined}
           onReconnectMcp={onReconnectMcp}
           remoteControl={scope ? undefined : remoteControl}
+        localShare={scope ? undefined : localShare}
           cloud={scope ? undefined : cloud}
           onCompact={scope ? undefined : onCompact}
           onViewPrompt={scope ? undefined : onViewPrompt}
@@ -822,6 +827,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
         onSaveEnvironment={scope ? undefined : onSaveEnvironment}
         onReconnectMcp={onReconnectMcp}
         remoteControl={scope ? undefined : remoteControl}
+        localShare={scope ? undefined : localShare}
         cloud={scope ? undefined : cloud}
         // Compact ends the chat's context, not a subagent's.
         onCompact={scope ? undefined : onCompact}

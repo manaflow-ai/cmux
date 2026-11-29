@@ -18,12 +18,19 @@ public nonisolated struct AgentPaneDisplaySetting: Sendable, Hashable {
     /// Show Feature Tips (``UpdatesSettings/showFeatureTipsPath``; webviews featureTips.tsx),
     /// AutoCloud (``CloudNewWorkspaceSetting/autoCloudPath``; webviews autoCloud.ts), a Settings > Machines switch, off by default,
     /// the key style and keyboard layout the page's lists answer to (``KeyboardStyleSettings``; webviews ui/keyStyle.ts),
-    /// and Settings > Cloud's Default Image (``CloudNewWorkspaceSetting/defaultImagePath``; webviews chatCloudEnvironment.ts),
-    /// the environment a new Cloud chat starts from.
+    /// Settings > Cloud's Default Image (``CloudNewWorkspaceSetting/defaultImagePath``; webviews chatCloudEnvironment.ts),
+    /// the environment a new Cloud chat starts from, and AutoCloud's share of this Mac
+    /// (``CloudNewWorkspaceSetting/localSharePath``; webviews autocloud/LocalShareSlider.tsx), which Session Info's
+    /// slider also writes (``pageWritablePaths``).
     public static let followedAppPaths: [[String]] = [
         SidebarSectionsSetting.minimalPath, UpdatesSettings.showFeatureTipsPath, CloudNewWorkspaceSetting.autoCloudPath,
         KeyboardStyleSettings.keyStylePath, KeyboardStyleSettings.shortcutLayoutPath, CloudNewWorkspaceSetting.defaultImagePath,
+        CloudNewWorkspaceSetting.localSharePath,
     ]
+    /// The followed app keys the page may write besides its look keys: Session Info's AutoCloud share slider
+    /// (Leo, 2026-11-29: the Remote Control row "can be replaed by a good-looking slider for the % of your computer you
+    /// want autocloud to take off"). The same key Settings and `cmux config set autocloud.localShare N` write.
+    static let pageWritablePaths: Set<[String]> = [CloudNewWorkspaceSetting.localSharePath]
     /// The transcript look keys and the reply streaming style, which a theme file may set (cmux-config's
     /// theme_file `LOOK_KEYS`): read from the effective root, not the user's own file
     /// (docs/cmux-next/transcript-customization.md).
@@ -108,8 +115,9 @@ public nonisolated struct AgentPaneDisplaySetting: Sendable, Hashable {
     /// - Parameter key: A dotted key such as `agentPane.display.font.size`.
     /// - Returns: The path to write, or nil when the page may not write `key`.
     public static func writablePath(_ key: String) -> [String]? {
-        guard AgentPaneDisplaySettingsSchema.keys.contains(key) else { return nil }
-        return key.split(separator: ".").map(String.init)
+        let path = key.split(separator: ".").map(String.init)
+        guard AgentPaneDisplaySettingsSchema.keys.contains(key) || pageWritablePaths.contains(path) else { return nil }
+        return path
     }
 }
 

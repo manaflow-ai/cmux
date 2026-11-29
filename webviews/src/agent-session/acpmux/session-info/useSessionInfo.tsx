@@ -1,3 +1,4 @@
+import { type LocalShareControl } from "../hybrid/LocalShareSlider";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatDisplay } from "../chatDisplay";
 import { PanelToggle } from "../header/PanelToggle";
@@ -101,6 +102,7 @@ export function useSessionInfo({
   wide = false,
   onReconnectMcp,
   remoteControl,
+  localShare,
   cloud,
   onCompact,
   onViewPrompt,
@@ -187,6 +189,8 @@ export function useSessionInfo({
   onReconnectMcp?: (server: string) => Promise<unknown>;
   /// Environment's Remote Control switch (App.tsx, remoteControl.ts): absent, no row.
   remoteControl?: { on: boolean; set: (on: boolean) => void };
+  /// AutoCloud's share of this Mac (hybrid/LocalShareSlider.tsx), drawn where Remote Control's row was.
+  localShare?: LocalShareControl;
   /// Environment's cloud controls (hybrid/HybridMounts.tsx), in Remote Control's place.
   cloud?: SessionInfoCloudControl;
   /// Sends the chat's agent its `/compact` (Context's and Usage's Compact); unset where it cannot reach.
@@ -472,6 +476,7 @@ export function useSessionInfo({
         onSaveEnvironment={stableOnSaveEnvironment}
         onReconnectMcp={stableOnReconnectMcp}
         remoteControl={remoteControl}
+        localShare={localShare}
         cloud={cloud}
         onCompact={stableOnCompact}
         onViewPrompt={stableOnViewPrompt}
