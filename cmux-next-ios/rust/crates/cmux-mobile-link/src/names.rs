@@ -172,7 +172,7 @@ pub const ALL: &[Capability] = &[
     ),
     host(
         TRY_PR,
-        "(2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`try.sh`); listed only when the Mac has `try.sh`.",
+        "(2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script.",
     ),
     host(
         SITE_DATA_HANDOFF,
