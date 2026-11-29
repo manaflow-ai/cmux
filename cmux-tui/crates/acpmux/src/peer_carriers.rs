@@ -893,7 +893,7 @@ impl Peer {
             // A client asked mid-connect (the network was down): one new attempt, same tokens, now.
             if restart && !self.stop.load(Ordering::SeqCst) {
                 tracing::info!(peer = %self.name, "a client asked while the connect was pending; connecting again");
-                self.with_silence(crate::peer_link::SilenceBudget::dial_struggled);
+                self.with_silence(|b| b.dial_struggled(crate::peer_link::frames_heard()));
                 restarted = true;
                 ssh_tokens = Some(((token, peer_token), kept));
                 continue;
@@ -967,7 +967,8 @@ impl Peer {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let hello = serde_json::json!({"protocolVersion": 1, "clientCapabilities": {},
             "clientInfo": {"name": super::CLIENT_NAME, "version": crate::hub::VERSION},
-            "_meta": {"acpmux": {"observer": true}}});
+            "_meta": {"acpmux": {"observer": true,
+                crate::caller_stats::PEER_MACHINE_FIELD: crate::pairing::machine_name()}}});
         let line =
             crate::rpc::Message::request(id, crate::rpc::method::INITIALIZE, hello).to_line();
         (id, line.trim_end_matches('\n').to_owned())
