@@ -412,7 +412,7 @@ jobs:
           fi
           if (( ${#packages[@]} )); then
             venv="$RUNNER_TEMP/python-checks-venv"
-            bash "$GITHUB_WORKSPACE/.fast-checks-venv-tool/scripts/ci/venv-with-packages.sh" "$venv" "${packages[@]}"
+            bash "$GITHUB_WORKSPACE/.fast-checks-venv-tool/scripts/ci/venv-with-packages.sh" "$venv" ${packages[@]+"${packages[@]}"}
             echo "$venv/bin" >> "$GITHUB_PATH"
             export PATH="$venv/bin:$PATH"
           fi
