@@ -68,6 +68,7 @@ public struct TerminalConnectingView: View {
     private var skeleton: some View {
         GeometryReader { proxy in
             VStack(alignment: .leading, spacing: 10) {
+                // visible-only: a fixed seven-bar skeleton, not a data list.
                 ForEach(Self.lines.indices, id: \.self) { index in
                     let fraction = Self.lines[index]
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
