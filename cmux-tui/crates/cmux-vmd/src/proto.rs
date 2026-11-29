@@ -59,6 +59,9 @@ pub enum GuestResponse {
     Pong {
         /// Guest uptime in milliseconds, from /proc/uptime.
         uptime_ms: u64,
+        /// Memory and root disk now; absent from an agent older than the field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        health: Option<GuestHealth>,
     },
     Exec {
         exit_code: i32,
@@ -66,6 +69,16 @@ pub enum GuestResponse {
         stdout: String,
         /// base64
         stderr: String,
+        /// The signal that ended the process, when one did (then `exit_code` is -1).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
+        /// The guest kernel's OOM killer fired while the command ran (`oom_kill` in
+        /// /proc/vmstat moved).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        oom_killed: bool,
+        /// The root disk was full (under 16 MiB or 0.5% free) when the command ended.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        disk_full: bool,
     },
     File {
         /// base64
@@ -80,6 +93,20 @@ pub enum GuestResponse {
     Error {
         message: String,
     },
+}
+
+/// A guest's memory and root disk, as its agent read them for one ping.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuestHealth {
+    /// `MemTotal` and `MemAvailable` from /proc/meminfo.
+    pub mem_total_kib: u64,
+    pub mem_available_kib: u64,
+    /// statvfs of `/`: size and space free to unprivileged writers.
+    pub root_total_kib: u64,
+    pub root_free_kib: u64,
+    /// `oom_kill` from /proc/vmstat: OOM kills since boot.
+    #[serde(default)]
+    pub oom_kills: u64,
 }
 
 /// How far a [`GuestRequest::SetClock`] to `host_ns` moves a guest clock that reads `guest_ns`
@@ -154,6 +181,31 @@ mod tests {
         assert_eq!(clock_step_ns(11 * hour, 10 * hour), -3_600_000_000_000);
         assert_eq!(clock_step_ns(0, u64::MAX), i64::MAX);
         assert_eq!(clock_step_ns(u64::MAX, 0), i64::MIN);
+    }
+
+    /// An agent older than the health fields still parses, and a new reply with none of them
+    /// set says no more than the old one did.
+    #[test]
+    fn health_fields_are_optional_on_the_wire() {
+        let old: GuestResponse =
+            serde_json::from_str(r#"{"result":"pong","uptime_ms":5}"#).unwrap();
+        assert_eq!(old, GuestResponse::Pong { uptime_ms: 5, health: None });
+        let old: GuestResponse =
+            serde_json::from_str(r#"{"result":"exec","exit_code":0,"stdout":"","stderr":""}"#)
+                .unwrap();
+        let new = GuestResponse::Exec {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+            signal: None,
+            oom_killed: false,
+            disk_full: false,
+        };
+        assert_eq!(old, new);
+        assert_eq!(
+            serde_json::to_string(&new).unwrap(),
+            r#"{"result":"exec","exit_code":0,"stdout":"","stderr":""}"#
+        );
     }
 
     #[test]
