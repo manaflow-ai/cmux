@@ -93,10 +93,6 @@ impl RouteRequest {
             || self.resolves_working
             || self.until_closed
             || self.keeps_duration;
-        if answers {
-            ToastRoute::Show
-        } else {
-            ToastRoute::LogQuiet
-        }
+        if answers { ToastRoute::Show } else { ToastRoute::LogQuiet }
     }
 }
