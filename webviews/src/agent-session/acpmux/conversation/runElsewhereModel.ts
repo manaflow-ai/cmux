@@ -59,7 +59,7 @@ export interface RunOutput {
 /** The daemon calls a run makes; App.tsx binds them to the pane's client and chat. */
 export interface RunElsewhereClient {
   plan(command: string): Promise<RunPlan>;
-  /** Whether to offer `command` at once (`_acpmux/run_elsewhere/plan` with `peek`, which reads no
+  /** Whether to offer `command` at once (`_acpmux/run_elsewhere/plan` with `offerOnly`, which reads no
    * tree). Absent: every command waits {@link RUN_ELSEWHERE_AFTER_MS}. */
   offerNow?(command: string): Promise<boolean>;
   start(command: string, machine: string, digest: string, sendSecrets: string[]): Promise<{ id: string }>;

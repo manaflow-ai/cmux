@@ -504,6 +504,17 @@ def bundle_commit(app: Path, short: str) -> str | None:
     return None
 
 
+PUBLIC_REPO_URL = "https://github.com/manaflow-ai/cmux.git"
+
+
+def fetch_remotes(repo: Path) -> list[str]:
+    """Where a bounded fetch of feat-cmux-next is tried, in order: REPO's origin when it has one, then the public
+    repository (CMUX_PUBLIC_REPO_URL overrides it), each once."""
+    remotes = ["origin"] if git(repo, "remote", "get-url", "origin", check=False) else []
+    public = os.environ.get("CMUX_PUBLIC_REPO_URL") or PUBLIC_REPO_URL
+    return remotes + ([public] if public not in remotes else [])
+
+
 def resolve_app_commit(app: Path, repo: Path = ROOT, may_fetch: bool = True) -> dict:
     """APP's commit: {commit, resolved, via[, why]}. A nightly stamps CMUXCommit with the short sha (nightly.yml).
 
@@ -528,11 +539,16 @@ def resolve_app_commit(app: Path, repo: Path = ROOT, may_fetch: bool = True) -> 
         return {"commit": recorded, "resolved": True, "via": "bundle"}
     # A short sha cannot be fetched by itself: the branch the nightly was cut from can. A nightly is at most a
     # day of merges behind it (LIVE_FROM_MAX), so a shallow checkout deepens by that much, not --unshallow.
+    # A fleet step's source has no origin remote at all (step cf62c1fe, 2026-11-29: "'origin' does not appear to
+    # be a git repository"), so the public repository is the second place to fetch the branch from.
     shallow = git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true"
-    fetched = may_fetch and git_fetch(repo, *([f"--depth={LIVE_FROM_MAX}"] if shallow else []), "origin", "feat-cmux-next")
-    full = resolve()
-    if SHA.fullmatch(full):
-        return {"commit": full, "resolved": True, "via": "fetch"}
+    fetched = False
+    for remote in fetch_remotes(repo) if may_fetch else ():
+        if git_fetch(repo, *([f"--depth={LIVE_FROM_MAX}"] if shallow else []), remote, "feat-cmux-next"):
+            fetched = True
+            full = resolve()
+            if SHA.fullmatch(full):
+                return {"commit": full, "resolved": True, "via": "fetch"}
     where = "a shallow checkout" if shallow else "this checkout"
     tried = ("the fetch of feat-cmux-next brought no such commit" if fetched else
              f"feat-cmux-next could not be fetched within {FETCH_SECONDS} s" if may_fetch else "no fetch was asked")

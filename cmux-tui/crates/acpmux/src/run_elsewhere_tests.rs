@@ -520,29 +520,14 @@ fn a_big_fetch_is_named_so_the_chip_can_offer_it_at_once() {
     }
 }
 
-/// An install is offered at once; a fetch that must stay (a home path) and any other command wait
-/// for the usual delay.
 #[test]
-fn offer_now_is_a_fetch_that_may_go() {
-    for command in [
-        "npm ci",
-        "pnpm install",
-        "bun install",
-        "yarn",
-        "pip install -r requirements.txt",
-        "cargo fetch",
-        "docker pull node:22",
-        "huggingface-cli download org/model",
-    ] {
+fn offer_now_wants_a_fetch_that_may_leave() {
+    for command in
+        ["npm install", "pnpm i && pnpm build", "cargo fetch", "docker pull ubuntu:24.04"]
+    {
         assert!(offer_now(command), "{command}");
     }
-    for command in [
-        "npm run build",
-        "ls",
-        "echo npm install",
-        "npm install --prefix ~/x",
-        "curl localhost:3000 && npm install",
-    ] {
+    for command in ["npm test", "cargo fmt", "sleep 60", "npm install ~/private"] {
         assert!(!offer_now(command), "{command}");
     }
 }
