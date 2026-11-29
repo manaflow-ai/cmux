@@ -67,19 +67,84 @@ pub trait Dialer: Send + Sync + fmt::Debug {
 
 /// Resolve a URL host (an IP literal, a bracketed IPv6 literal, or a name) to
 /// socket addresses without touching the network for literals.
+///
+/// A name whose lookup fails, or answers no addresses, gets the addresses its
+/// last good lookup in this process answered ([`LastGood`]), when it had one.
+/// A cmux Cloud machine's resolver is down for minutes around a resume:
+/// systemd-resolved restarts and flushes on every clock step, so the relay's
+/// name failed to resolve on every attempt, and the daemon stayed off the relay
+/// for 605 s (90 attempts) while dials parked against it (link connect probe
+/// 2026-11-29T03:55Z, RFD 0223 row 2). The relay's addresses had not changed.
+/// A stale address costs only a failed connect, which is what the failed
+/// lookup already cost; TLS still checks the name.
 pub async fn resolve_dial_target(host: &str, port: u16) -> Result<Vec<SocketAddr>, LinkError> {
     let bare = host.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(host);
     if let Ok(address) = bare.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(address, port)]);
     }
-    let addresses = tokio::net::lookup_host((bare, port))
-        .await
-        .map_err(|error| LinkError::Transport(format!("resolve {bare}: {error}")))?
-        .collect::<Vec<_>>();
-    if addresses.is_empty() {
-        return Err(LinkError::Transport(format!("{bare} resolved to no addresses")));
+    let lookup = tokio::net::lookup_host((bare, port)).await.map(Iterator::collect);
+    LastGood::process().settle(bare, port, lookup)
+}
+
+/// The most names [`LastGood`] keeps; past it, the table starts over.
+const LAST_GOOD_MAX_NAMES: usize = 256;
+
+/// The last addresses each name resolved to in this process, for a lookup
+/// that fails ([`resolve_dial_target`]).
+#[derive(Debug, Default)]
+pub(crate) struct LastGood {
+    names: std::sync::Mutex<std::collections::HashMap<(String, u16), LastGoodEntry>>,
+}
+
+#[derive(Debug)]
+struct LastGoodEntry {
+    addresses: Vec<SocketAddr>,
+    /// A fallback for this name was logged since its last good lookup.
+    told: bool,
+}
+
+impl LastGood {
+    fn process() -> &'static LastGood {
+        static TABLE: std::sync::OnceLock<LastGood> = std::sync::OnceLock::new();
+        TABLE.get_or_init(LastGood::default)
     }
-    Ok(addresses)
+
+    /// The addresses to dial for `name:port`, given its lookup's answer.
+    pub(crate) fn settle(
+        &self,
+        name: &str,
+        port: u16,
+        lookup: io::Result<Vec<SocketAddr>>,
+    ) -> Result<Vec<SocketAddr>, LinkError> {
+        let failure = match lookup {
+            Ok(addresses) if !addresses.is_empty() => {
+                let mut names = self.names.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if names.len() >= LAST_GOOD_MAX_NAMES
+                    && !names.contains_key(&(name.to_owned(), port))
+                {
+                    names.clear();
+                }
+                names.insert(
+                    (name.to_owned(), port),
+                    LastGoodEntry { addresses: addresses.clone(), told: false },
+                );
+                return Ok(addresses);
+            }
+            Ok(_) => format!("{name} resolved to no addresses"),
+            Err(error) => format!("resolve {name}: {error}"),
+        };
+        let mut names = self.names.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(entry) = names.get_mut(&(name.to_owned(), port)) else {
+            return Err(LinkError::Transport(failure));
+        };
+        if !entry.told {
+            entry.told = true;
+            eprintln!(
+                "cmux-remote: {failure}; dialing its last good addresses until it resolves again"
+            );
+        }
+        Ok(entry.addresses.clone())
+    }
 }
 
 /// How long one resolved address may take to accept a TCP connect before the
@@ -315,6 +380,15 @@ impl Dialer for SocksDialer {
             .await
             {
                 Ok(Ok(())) => return Ok(Box::new(stream)),
+                Ok(Err(socks::SocksError::Reply(code))) => {
+                    last_error = Some(match socks::hub_reply_reason(code) {
+                        Some(reason) => format!(
+                            "{}: {reason} (CONNECT to {address})",
+                            socks::SocksError::Reply(code)
+                        ),
+                        None => socks::SocksError::Reply(code).to_string(),
+                    });
+                }
                 Ok(Err(error)) => last_error = Some(error.to_string()),
                 Err(_) => {
                     last_error = Some(format!(
@@ -379,3 +453,7 @@ impl Dialer for WireGuardDialer {
         Ok(Box::new(stream))
     }
 }
+
+#[cfg(test)]
+#[path = "dial_tests.rs"]
+mod tests;

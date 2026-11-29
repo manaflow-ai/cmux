@@ -103,5 +103,49 @@ class DirectPushDetection(unittest.TestCase):
             self.assertIn("needs.pure-checks-coalesce.outputs.run != 'false'", jobs[name]["if"], name)
 
 
+ARTIFACTS = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
+CAPS = "plans/cmux-next/daemon-capabilities.json"
+
+
+def push_changes(expr: str, commits: list[dict]) -> bool:
+    """Evaluate the run_now expression the way GitHub does for this one shape:
+    contains(toJSON(github.event.commits.*.FIELD), 'PATH') || ..."""
+    import json
+    import re
+    terms = re.findall(r"contains\(toJSON\(github\.event\.commits\.\*\.(\w+)\), '([^']+)'\)", expr)
+    assert terms, expr
+    return any(path in json.dumps([c.get(field, []) for c in commits]) for field, path in terms)
+
+
+class CapabilitiesPushBuildsNow(unittest.TestCase):
+    """CAPABILITIES_BUILD_NOW (cmux-tui-artifacts.yml): on 2026-11-29 the 02:06Z push 32256f06c changed
+    daemon-capabilities.json just after the 02:00Z window was taken; nightly-next takes no older tree across such a
+    change, and sat at dddad3eb about 3 h while the 03:00Z window's darwin build queued behind the 02:00Z one."""
+
+    def setUp(self) -> None:
+        self.jobs = yaml.safe_load(ARTIFACTS.read_text())["jobs"]
+        self.run_now = self.jobs["coalesce"]["with"]["run_now"]
+
+    def test_run_now_takes_the_direct_path(self) -> None:
+        self.assertIn("inputs.run_now ||", coalesce_job()["env"]["DIRECT"])
+        inputs = yaml.safe_load(COALESCE.read_text())[True]["workflow_call"]["inputs"]
+        self.assertIs(inputs["run_now"]["default"], False)
+        got = decide(direct="1", claimed="true")
+        self.assertEqual((got["run"], got["save"]), ("true", "true"))
+
+    def test_only_a_capabilities_change_runs_now(self) -> None:
+        self.assertTrue(push_changes(self.run_now, [{"modified": [CAPS, "a.rs"]}]))
+        self.assertTrue(push_changes(self.run_now, [{"modified": ["a.rs"]}, {"added": [CAPS]}]))
+        self.assertFalse(push_changes(self.run_now, [{"modified": ["plans/cmux-next/other.json"]}]))
+        self.assertFalse(push_changes(self.run_now, []))
+
+    def test_it_keeps_its_own_preflight_and_build_groups(self) -> None:
+        cap = self.run_now.removeprefix("${{ ").removesuffix(" }}").strip()
+        pre = self.jobs["tree-preflight"]["concurrency"]["group"]
+        self.assertIn(f"!{cap} && 'cmux-tui-feat-push-preflight'", pre)
+        build = self.jobs["build"]["concurrency"]["group"]
+        self.assertIn(f"!{cap}) && 'feat-push'", build)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -47,6 +47,56 @@ use crate::subagents::SubagentTree;
 /// The checkpoint's format and the folds' meaning. Another one is not read.
 const VERSION: u32 = 5;
 
+/// The most a chat's turn-end checkpoint writes on average, bytes a second. A checkpoint is the
+/// whole fold state written whole (`write_atomic`), tens of MB for a long chat, and a turn-end
+/// save ran every minute whatever its size: cosmic-gray, 2026-11-28, `~/.acpmux/sessions/*/
+/// adoption-checkpoint.json` of 25 MB, 14 MB and 1.5 MB were each rewritten every minute, which
+/// with the app's other whole-file writes was ~108 GB a day on Leo's SSD. The gap between a
+/// chat's saves is now at least its last checkpoint's size over this (25 MB: about 6.5 min, 4 GB
+/// a day at most for that chat); a small checkpoint keeps the one-minute gap.
+const WRITE_BUDGET_BYTES_PER_SEC: u64 = 64 * 1024;
+/// The longest gap the budget asks for: a restart then reads at most an hour of records.
+const WRITE_GAP_MAX: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Bytes of each chat's last checkpoint this daemon saved.
+static SAVED_BYTES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn note_saved_bytes(id: &str, bytes: u64) {
+    SAVED_BYTES.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), bytes);
+}
+
+/// The least gap between two turn-end saves of a chat whose last checkpoint was `bytes`: `floor`
+/// or what keeps its writes under [`WRITE_BUDGET_BYTES_PER_SEC`], at most [`WRITE_GAP_MAX`].
+pub(super) fn gap_for_bytes(bytes: u64, floor: std::time::Duration) -> std::time::Duration {
+    let budgeted = std::time::Duration::from_secs(bytes / WRITE_BUDGET_BYTES_PER_SEC);
+    floor.max(budgeted.min(WRITE_GAP_MAX))
+}
+
+/// [`gap_for_bytes`] for chat `id`'s last saved checkpoint (`floor` when this daemon saved none).
+pub(super) fn write_gap(id: &str, floor: std::time::Duration) -> std::time::Duration {
+    let bytes = SAVED_BYTES.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(0);
+    gap_for_bytes(bytes, floor)
+}
+
+#[cfg(test)]
+mod write_budget_tests {
+    use super::gap_for_bytes;
+    use std::time::Duration;
+
+    #[test]
+    fn small_checkpoints_keep_the_floor_and_big_ones_wait_longer() {
+        let floor = Duration::from_secs(60);
+        assert_eq!(gap_for_bytes(0, floor), floor);
+        assert_eq!(gap_for_bytes(1_500_000, floor), floor);
+        // 25 MB at 64 KiB/s is 381 s, 14 MB is 210 s.
+        assert_eq!(gap_for_bytes(25_146_959, floor), Duration::from_secs(383));
+        assert_eq!(gap_for_bytes(13_788_595, floor), Duration::from_secs(210));
+        // A 4 GB checkpoint is held to the hour.
+        assert_eq!(gap_for_bytes(4_000_000_000, floor), Duration::from_secs(3600));
+    }
+}
+
 /// The incarnation of no host: the folds it gives are those of any incarnation not started yet.
 pub(super) const UNSTARTED: &str = "\u{0}unstarted";
 
@@ -71,6 +121,13 @@ pub(super) struct Checkpoint {
     /// The folds through `seq` of an incarnation whose `host_started` comes after it.
     #[serde(default)]
     pub(super) unstarted: Option<Folds>,
+    /// `unstarted` was the same as `folds` when saved, and is left out: a checkpoint saved by a
+    /// daemon with no host running (`UNSTARTED`) held the same folds twice. A reader puts it
+    /// back ([`Hub::adoption_checkpoint`]).
+    /// A build before it reads no `unstarted`, which is a whole read for another incarnation,
+    /// never a wrong one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unstarted_same: bool,
     /// The chat's process table (`processes.rs`) through `seq` or an earlier record; one an
     /// incarnation does not change. None in a checkpoint saved before it was kept: the next
     /// adoption reads the table from the log's copies, then keeps it.
@@ -145,8 +202,22 @@ impl Checkpoint {
             inputs,
             folds,
             unstarted,
+            unstarted_same: false,
             processes: None,
         }
+    }
+
+    /// Takes `unstarted` out when it is the same as `folds` (marking `unstarted_same`), for the
+    /// write; gives it back so the caller restores it. An unstarted checkpoint's are the same by
+    /// construction (`journal.rs` `fold_open_work` clones them): it was written twice. A host's
+    /// are not compared, which would serialize them twice more on every save.
+    fn leave_out_same_unstarted(&mut self) -> Option<Folds> {
+        let same = self.unstarted.is_some() && self.incarnation == UNSTARTED;
+        if !same {
+            return None;
+        }
+        self.unstarted_same = true;
+        self.unstarted.take()
     }
 }
 
@@ -173,6 +244,11 @@ impl Hub {
     ) -> Option<Checkpoint> {
         let bytes = self.store.adoption_checkpoint(&session.id)?;
         let mut point: Checkpoint = serde_json::from_slice(&bytes).ok()?;
+        drop(bytes);
+        if point.unstarted_same {
+            point.unstarted = Some(point.folds.clone());
+            point.unstarted_same = false;
+        }
         if point.incarnation != incarnation {
             // Another host's: its folds before any start of this one are this one's.
             let unstarted = point.unstarted.clone()?;
@@ -188,7 +264,7 @@ impl Hub {
             || point.inputs != *inputs
             || point.boot != acpmux_core::boot::system_boot_id()
             || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
-            || session.meta().fork_seq.is_some()
+            || session.read_meta(|m| m.fork_seq).is_some()
         {
             return None;
         }
@@ -224,7 +300,9 @@ impl Hub {
         incarnation: &str,
     ) {
         static PRIMING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-        if session.meta().fork_seq.is_some() || tokio::runtime::Handle::try_current().is_err() {
+        if session.read_meta(|m| m.fork_seq).is_some()
+            || tokio::runtime::Handle::try_current().is_err()
+        {
             return;
         }
         let (hub, session, incarnation) = (self.clone(), session.clone(), incarnation.to_owned());
@@ -265,7 +343,7 @@ impl Hub {
         mut point: Checkpoint,
     ) -> Option<SavedProcesses> {
         let save = |point: &mut Checkpoint| {
-            if session.meta().fork_seq.is_some()
+            if session.read_meta(|m| m.fork_seq).is_some()
                 || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
             {
                 return;
@@ -278,9 +356,19 @@ impl Hub {
             if self.store.log_stamp(&session.id).ok() != Some(point.stamp) {
                 return;
             }
-            let Ok(bytes) = serde_json::to_vec(&*point) else { return };
-            if let Err(error) = self.store.save_adoption_checkpoint(&session.id, &bytes) {
-                tracing::debug!(session = %session.id, "adoption checkpoint not saved: {error:#}");
+            let left_out = point.leave_out_same_unstarted();
+            let written = serde_json::to_vec(&*point);
+            if left_out.is_some() {
+                point.unstarted = left_out;
+            }
+            point.unstarted_same = false;
+            let Ok(bytes) = written else { return };
+            let len = bytes.len() as u64;
+            match self.store.save_adoption_checkpoint(&session.id, bytes) {
+                Ok(()) => note_saved_bytes(&session.id, len),
+                Err(error) => {
+                    tracing::debug!(session = %session.id, "adoption checkpoint not saved: {error:#}");
+                }
             }
         };
         save(&mut point);

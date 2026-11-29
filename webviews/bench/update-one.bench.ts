@@ -12,10 +12,11 @@
 // TaskDuration, which other processes on a busy runner do not add to) from the call until two frames
 // after it have rendered, less the median of as many no-op rounds (the same two frames, no change):
 // the main-thread work of one update, which a 120 Hz display needs under 8.3 ms at any size. Also counted per change: the
-// components that rendered (`acpmuxPerf.renders`: the pane root, the transcript and its rows, the
-// home lists and their rows), long tasks.
+// components that rendered (`acpmuxPerf.renders`: the pane root, the composer, the transcript and its
+// rows), long tasks.
 //   kinds    status (done -> working -> input -> done), unread, title, cost (usageStats.costUsd24h)
-//   surfaces home   a new chat's home: the composer and the Waiting on you inbox (HomeLists.tsx);
+//   surfaces home   a new chat: the plain new chat and its composer (EmptyState.tsx; it lists no
+//                   other chat since 2026-11-23, so the change is one this chat draws nothing of);
 //            chat   a long chat open (`loadSeed(TURNS, {light: true})`) beside the list: the change
 //                   is another chat's, which this chat draws nothing of.
 // Not here: the sidebar session list is native (Swift: SidebarRowFeed patches one row per frame);
@@ -34,6 +35,7 @@ import { SourceMapConsumer, type RawSourceMap } from "source-map-js";
 import { warmViteServer } from "../test/support/warmDevServer";
 import { requireProductionReact, installReactWatch } from "./support/benchPage";
 import { perfRow, TARGET_MS } from "./perfRow";
+import { UPDATE_ONE_READY, type UpdateOneSurface } from "./updateOneSurfaces";
 
 const argv = process.argv.slice(2);
 const flag = (name: string) => {
@@ -55,7 +57,7 @@ if (SIZES.some((size) => !Number.isInteger(size) || size < 0) || !(CHANGES > 0) 
 }
 const webviews = path.resolve(import.meta.dir, "..");
 
-type Surface = "home" | "chat";
+type Surface = UpdateOneSurface;
 type Kind = (typeof KINDS)[number];
 type Sample = { ms: number[]; idleMs: number[]; renders: Record<string, number>; longMs: number; changes: number };
 
@@ -232,12 +234,17 @@ async function openPage(page: Page, port: number, size: number, surface: Surface
       TURNS,
     )) as Record<string, any>;
     if (seeded.error) throw new Error(`loadSeed: ${seeded.error}`);
-    await page.locator(".acpmux-scroll").first().waitFor({ timeout: 60_000 });
   } else {
-    // A new chat: its home shows the composer and the inbox of every other chat's waiting asks.
+    // A new chat: the plain new chat over the composer, which lists no other chat.
     await page.evaluate(() => (window as any).cmuxAcpmuxActions["chat.new"]({ harness: "claude" }));
-    await page.locator(".acpmux-home-inbox").first().waitFor({ timeout: 60_000 });
   }
+  // What the pane draws once the surface is up (updateOneSurfaces.ts, held to the product by
+  // test/bench-update-one-surfaces.test.ts).
+  // The plain new chat is an empty box until a tour offer fills it: attached is all there is to wait for.
+  await page.waitForSelector(UPDATE_ONE_READY[surface], {
+    state: surface === "home" ? "attached" : "visible",
+    timeout: 60_000,
+  });
   // Let the open settle: list reads, read-ahead and fonts.
   await page.waitForTimeout(1500); // fixed-wait: the page's idle read-ahead (600 ms) and list pages land first.
 }
