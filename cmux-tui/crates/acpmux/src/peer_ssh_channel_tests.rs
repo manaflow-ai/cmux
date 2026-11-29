@@ -144,7 +144,11 @@ async fn n_streams_to_one_host_before_hold_one_ssh_each() {
     let fake = Fake::new();
     let peer = fake.peer("sc-before", fake.mux(false));
     let (carriers, mut streams) = open_all(&peer).await;
-    echoes(&mut streams[0]).await;
+    // Every stream answers first: a spawned `-W` logs its line just before its `cat`, so the count
+    // below reads all of them, not those that got that far by the time the last spawn returned.
+    for stream in &mut streams {
+        echoes(stream).await;
+    }
     // Before: every stream is a live `ssh -W` process.
     assert_eq!(carriers.iter().filter(|c| c.is_process()).count(), STREAMS);
     assert_eq!(fake.lines("tunnel"), STREAMS);
