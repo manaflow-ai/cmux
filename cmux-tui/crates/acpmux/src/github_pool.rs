@@ -28,6 +28,14 @@
 //! - Every read is kept in a per-pool ledger ([`Budget::ledger`]): who spent how much of each pool
 //!   in the last hour. A `pool` or `floor` refusal names the biggest spender of that pool.
 //! - Reads from every caller together start at most `PACE_PER_MINUTE` a minute.
+//! - Writes the daemon runs for a local caller with the caller's own token
+//!   (`server/github_write.rs`, `acpmux gh-write`) are metered against GitHub's secondary limits
+//!   on content-creating requests ([`Budget::admit_write`]): at most `WRITES_PER_MINUTE` a minute
+//!   and `WRITES_PER_HOUR` an hour from this machine. A plain write leaves
+//!   `MERGE_WRITE_RESERVE_MINUTE` / `MERGE_WRITE_RESERVE_HOUR` of them for merges
+//!   ([`write_class_of`]: `gh pr merge` and `PUT .../pulls/N/merge` are merge-critical), so a
+//!   loop of comments cannot hold a landing behind it. Writes are kept in the same ledger, as the
+//!   `write` row, and never count toward a caller's read cap.
 //! - A refusal is `-32044` and names who is over (the caller or the pool), the reading, and when
 //!   to ask again, spread over `RETRY_SPREAD` by caller so refused lanes do not all come back in
 //!   the same second.
@@ -47,6 +55,13 @@ pub const FLOOR_SHARE: f64 = 0.15;
 pub const FLOOR_MIN_SHARE: f64 = 0.02;
 pub const READING_TTL_MS: u64 = 60_000;
 pub const RETRY_SPREAD_MS: u64 = 120_000;
+/// GitHub's secondary limit on content-creating requests: about 80 a minute and 500 an hour
+/// (docs.github.com, "Rate limits for the REST API", secondary rate limits).
+pub const WRITES_PER_MINUTE: usize = 80;
+pub const WRITES_PER_HOUR: usize = 500;
+/// What a plain write leaves of those for merges.
+pub const MERGE_WRITE_RESERVE_MINUTE: usize = 10;
+pub const MERGE_WRITE_RESERVE_HOUR: usize = 50;
 const HOUR_MS: u64 = 3_600_000;
 const MINUTE_MS: u64 = 60_000;
 /// How many callers' windows are kept; past that the least recently seen goes.
@@ -61,16 +76,19 @@ pub enum Pool {
     Graphql,
     /// The REST counter GitHub's Actions endpoints answer from (runs, jobs, logs).
     Actions,
+    /// GitHub's secondary limit on content-creating requests (writes, [`Budget::admit_write`]).
+    Write,
 }
 
 impl Pool {
-    pub const ALL: [Pool; 3] = [Pool::Core, Pool::Graphql, Pool::Actions];
+    pub const ALL: [Pool; 4] = [Pool::Core, Pool::Graphql, Pool::Actions, Pool::Write];
 
     pub fn name(self) -> &'static str {
         match self {
             Pool::Core => "core",
             Pool::Graphql => "graphql",
             Pool::Actions => "actions",
+            Pool::Write => "write",
         }
     }
 }
@@ -150,6 +168,35 @@ pub fn class_of<S: AsRef<str>>(args: &[S]) -> Class {
     }
 }
 
+/// The class of a write `gh ARGS`: `gh pr merge` and `gh api -X PUT .../pulls/N/merge` are
+/// merge-critical (they may spend the merge reserve); every other write is a plain one.
+pub fn write_class_of<S: AsRef<str>>(args: &[S]) -> Class {
+    let words: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+    match words.as_slice() {
+        ["pr", "merge", ..] => Class::MergeCritical,
+        ["api", rest @ ..] => {
+            let put = rest
+                .windows(2)
+                .any(|w| matches!(w[0], "-X" | "--method") && w[1].eq_ignore_ascii_case("PUT"))
+                || rest.iter().any(|w| {
+                    w.strip_prefix("--method=")
+                        .or_else(|| w.strip_prefix("-X="))
+                        .is_some_and(|m| m.eq_ignore_ascii_case("PUT"))
+                });
+            let path = api_path(rest);
+            let segs: Vec<&str> = path.trim_start_matches('/').split(['/', '?']).collect();
+            let merge = segs.windows(3).any(|w| {
+                w[0] == "pulls"
+                    && !w[1].is_empty()
+                    && w[1].bytes().all(|b| b.is_ascii_digit())
+                    && w[2] == "merge"
+            });
+            if put && merge { Class::MergeCritical } else { Class::Reader }
+        }
+        _ => Class::Reader,
+    }
+}
+
 /// One pool as `gh api rate_limit` (or an Actions answer's headers) last said it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reading {
@@ -215,6 +262,8 @@ pub struct Budget {
     callers: HashMap<String, VecDeque<(u64, Pool)>>,
     minute: VecDeque<u64>,
     readings: HashMap<Pool, Reading>,
+    /// Every write let in the last hour: when, by whom.
+    writes: VecDeque<(u64, String)>,
 }
 
 impl Budget {
@@ -252,6 +301,23 @@ impl Budget {
         Pool::ALL
             .iter()
             .map(|&pool| {
+                if pool == Pool::Write {
+                    let mut by: HashMap<&str, usize> = HashMap::new();
+                    for (t, c) in &self.writes {
+                        if now_ms.saturating_sub(*t) < HOUR_MS {
+                            *by.entry(c.as_str()).or_default() += 1;
+                        }
+                    }
+                    let mut consumers: Vec<(String, usize)> =
+                        by.into_iter().map(|(c, n)| (c.to_owned(), n)).collect();
+                    consumers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                    return PoolLedger {
+                        pool,
+                        limit: Some(WRITES_PER_HOUR as u64),
+                        spent: consumers.iter().map(|(_, n)| n).sum(),
+                        consumers,
+                    };
+                }
                 let mut consumers: Vec<(String, usize)> = self
                     .callers
                     .iter()
@@ -355,6 +421,64 @@ impl Budget {
         }
         Ok(())
     }
+
+    /// Whether `caller` may start a write of `class` now. GitHub's secondary limits are the
+    /// machine's, not the caller's: a plain write stops `MERGE_WRITE_RESERVE_*` short of them, a
+    /// merge (`Class::MergeCritical`) runs to the limit. A write let in is counted in the ledger's
+    /// `write` row.
+    pub fn admit_write(&mut self, caller: &str, class: Class, now_ms: u64) -> Result<(), RpcError> {
+        while self.writes.front().is_some_and(|(t, _)| now_ms.saturating_sub(*t) >= HOUR_MS) {
+            self.writes.pop_front();
+        }
+        let (minute_cap, hour_cap) = match class {
+            Class::MergeCritical => (WRITES_PER_MINUTE, WRITES_PER_HOUR),
+            Class::Reader => (
+                WRITES_PER_MINUTE - MERGE_WRITE_RESERVE_MINUTE,
+                WRITES_PER_HOUR - MERGE_WRITE_RESERVE_HOUR,
+            ),
+        };
+        let in_minute: Vec<u64> = self
+            .writes
+            .iter()
+            .map(|(t, _)| *t)
+            .filter(|t| now_ms.saturating_sub(*t) < MINUTE_MS)
+            .collect();
+        if in_minute.len() >= minute_cap {
+            // The write that frees a slot is the one `minute_cap` back from the newest.
+            let next = in_minute[in_minute.len() - minute_cap] + MINUTE_MS;
+            return Err(write_refusal("write_pace", caller, class, next, now_ms));
+        }
+        if self.writes.len() >= hour_cap {
+            let next = self.writes[self.writes.len() - hour_cap].0 + HOUR_MS;
+            let top = self.pool_ledger(Pool::Write, now_ms);
+            return Err(write_refusal("write_hour", caller, class, next, now_ms).with_top(&top));
+        }
+        self.writes.push_back((now_ms, caller.to_owned()));
+        Ok(())
+    }
+}
+
+/// `-32044` for a write: `over` is `write_pace` (the minute's) or `write_hour`.
+fn write_refusal(over: &str, caller: &str, class: Class, until_ms: u64, now_ms: u64) -> RpcError {
+    let retry_ms = until_ms.saturating_sub(now_ms) + spread(caller) / 4;
+    let kept = if class == Class::Reader { ", less the share kept for merges" } else { "" };
+    let message = match over {
+        "write_pace" => format!(
+            "this machine started {WRITES_PER_MINUTE} GitHub writes this minute{kept} (GitHub's secondary limit); ask again in {}s",
+            retry_ms / 1000
+        ),
+        _ => format!(
+            "this machine started {WRITES_PER_HOUR} GitHub writes this hour{kept} (GitHub's secondary limit); ask again in {}s",
+            retry_ms / 1000
+        ),
+    };
+    RpcError::new(-32044, message).with_data(json!({
+        "reason": format!("github.budget.{over}"),
+        "caller": caller,
+        "pool": Pool::Write.name(),
+        "retryAfterMs": retry_ms,
+        "retryable": true,
+    }))
 }
 
 /// A caller's share of `RETRY_SPREAD_MS`, the same every time for one caller.
@@ -434,6 +558,15 @@ static READER: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default
 /// This Mac's per-pool ledger now ([`Budget::ledger`]).
 pub fn ledger() -> Vec<PoolLedger> {
     BUDGET.lock().unwrap_or_else(|e| e.into_inner()).ledger(crate::store::now_ms())
+}
+
+/// The gate for one write of `class` by `caller` ([`Budget::admit_write`]).
+pub fn admit_write(caller: &str, class: Class) -> Result<(), RpcError> {
+    BUDGET.lock().unwrap_or_else(|e| e.into_inner()).admit_write(
+        caller,
+        class,
+        crate::store::now_ms(),
+    )
 }
 
 /// The Mac's gate for one read of `class` by `caller` (`peer/session`) from `pool` that runs with
@@ -610,6 +743,71 @@ mod tests {
         assert_eq!(core.to_json()["consumers"][0], json!({"caller": "lane/b", "calls": 1}));
         // An hour on, it is empty again.
         assert!(b.ledger(NOW + HOUR_MS).iter().all(|r| r.spent == 0));
+    }
+
+    #[test]
+    fn writes_are_held_to_githubs_secondary_limits_with_a_merge_reserve() {
+        let mut b = Budget::default();
+        let plain_minute = WRITES_PER_MINUTE - MERGE_WRITE_RESERVE_MINUTE;
+        for _ in 0..plain_minute {
+            b.admit_write("lane/a", Class::Reader, NOW).unwrap();
+        }
+        let e = b.admit_write("lane/b", Class::Reader, NOW).unwrap_err();
+        assert_eq!(e.code, -32044);
+        assert_eq!(e.data.as_ref().unwrap()["reason"], "github.budget.write_pace");
+        // A merge still runs, up to the full minute.
+        for _ in 0..MERGE_WRITE_RESERVE_MINUTE {
+            b.admit_write("lane/land", Class::MergeCritical, NOW).unwrap();
+        }
+        let e = b.admit_write("lane/land", Class::MergeCritical, NOW).unwrap_err();
+        assert_eq!(e.data.as_ref().unwrap()["reason"], "github.budget.write_pace");
+        let retry = e.data.as_ref().unwrap()["retryAfterMs"].as_u64().unwrap();
+        assert!(retry >= MINUTE_MS && retry < MINUTE_MS + RETRY_SPREAD_MS);
+        // A minute on, the minute's slots are back.
+        b.admit_write("lane/b", Class::Reader, NOW + MINUTE_MS).unwrap();
+
+        // The hour: spread writes so the minute never binds.
+        let mut b = Budget::default();
+        let plain_hour = WRITES_PER_HOUR - MERGE_WRITE_RESERVE_HOUR;
+        for i in 0..plain_hour as u64 {
+            b.admit_write("lane/loop", Class::Reader, NOW + i * 1000).unwrap();
+        }
+        let t = NOW + plain_hour as u64 * 1000;
+        let e = b.admit_write("lane/other", Class::Reader, t).unwrap_err();
+        let data = e.data.as_ref().unwrap();
+        assert_eq!(data["reason"], "github.budget.write_hour");
+        assert_eq!(data["topSpender"]["caller"], "lane/loop");
+        b.admit_write("lane/land", Class::MergeCritical, t).unwrap();
+        // Writes never count toward a caller's reads.
+        b.set_pool_reading(Pool::Core, reading(4000));
+        assert!(b.callers.get("lane/loop").is_none());
+        let rows = b.ledger(t);
+        let write = rows.iter().find(|r| r.pool == Pool::Write).unwrap();
+        assert_eq!(write.spent, plain_hour + 1);
+        assert_eq!(write.limit, Some(WRITES_PER_HOUR as u64));
+        assert_eq!(write.top(), Some(("lane/loop", plain_hour)));
+        assert_eq!(write.to_json()["pool"], "write");
+        // An hour after the first, it frees again.
+        b.admit_write("lane/other", Class::Reader, NOW + HOUR_MS).unwrap();
+    }
+
+    #[test]
+    fn merges_are_the_merge_critical_writes() {
+        let cases: &[(&[&str], Class)] = &[
+            (&["pr", "merge", "12", "--squash"], Class::MergeCritical),
+            (&["api", "-X", "PUT", "repos/o/r/pulls/12/merge"], Class::MergeCritical),
+            (
+                &["api", "--method=put", "/repos/o/r/pulls/12/merge", "-f", "merge_method=squash"],
+                Class::MergeCritical,
+            ),
+            (&["api", "repos/o/r/pulls/12/merge"], Class::Reader),
+            (&["api", "-X", "POST", "repos/o/r/issues/12/comments", "-f", "body=x"], Class::Reader),
+            (&["pr", "comment", "12", "--body", "x"], Class::Reader),
+            (&["pr", "create", "--title", "t"], Class::Reader),
+        ];
+        for (args, want) in cases {
+            assert_eq!(write_class_of(args), *want, "{args:?}");
+        }
     }
 
     #[test]

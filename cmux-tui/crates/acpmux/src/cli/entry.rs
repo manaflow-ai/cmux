@@ -96,6 +96,13 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
         crate::qos::enter(crate::qos::Role::BackgroundTaskRunner);
         return crate::bg_run::main();
     }
+    // Every background task of this build, on one thread (`bg_supervisor.rs`): no CLI.
+    #[cfg(unix)]
+    if args.first().is_some_and(|a| a == crate::bg_supervisor::SUPERVISE_ARG) {
+        crate::oom_rank::raise_agent();
+        crate::qos::enter(crate::qos::Role::BackgroundTaskRunner);
+        return crate::bg_supervisor::main(&args);
+    }
     // A listener keeper across a service-manager restart (`daemon/listener_keeper.rs`).
     #[cfg(unix)]
     if args.first().is_some_and(|a| a == crate::daemon::listener_keeper::HOLD_ARG) {
@@ -242,6 +249,9 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
     if daemon {
         crate::daemon_priority::raise();
         builder.on_thread_start(crate::daemon_priority::thread_start);
+        // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
+        // which carry the same name (`daemon/runtime_stall.rs`).
+        builder.on_thread_park(crate::daemon::runtime_stall::mark_worker);
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
@@ -402,6 +412,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::Gh { args }) => crate::cli::gh_shim::run(args).await,
         Some(Command::PrWait(args)) => crate::cli::pr_wait::run(args, json_out).await,
         Some(Command::GhRead(args)) => crate::cli::gh_read::run(args, json_out).await,
+        Some(Command::GhWrite(args)) => crate::cli::gh_write::run(args, json_out).await,
         Some(Command::Ci(ci)) => crate::cli::ci_wait::run(ci, json_out).await,
         Some(Command::RunAsk { file }) => crate::run_ask::run_cli(file).await,
         // Before anything that reads or writes the home: this runs as root.
