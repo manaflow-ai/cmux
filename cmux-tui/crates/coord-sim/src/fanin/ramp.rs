@@ -835,6 +835,11 @@ fn ramp_in<'s>(
         let _ = c.join();
     }
     let gauges = fleet::status_json(&ctrl_rec);
+    // Each host's own gauges (prompt legs past the link live there), beside the controller's.
+    for (i, d) in fleet_guard.0.iter().take(h).enumerate() {
+        let hs = fleet::status_json(&d.rec);
+        let _ = std::fs::write(dir.join(format!("h{i:02}-status.json")), format!("{hs:#}\n"));
+    }
     let hosts_last =
         samp.hosts_last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let ctrl_samples =
