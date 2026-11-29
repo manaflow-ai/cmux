@@ -109,12 +109,40 @@ public nonisolated enum CmuxToastDismissReason: String, Equatable, Sendable {
     case action
 }
 
-/// Which toasts a window shows: at most `limit`, oldest first. Pure.
+/// Which toasts a window shows: at most `limit`, oldest first. Rust keeps the rules (`toast.stackPush`,
+/// `toast.stackRemove`); this holds the state between calls.
 public nonisolated struct CmuxToastStack: Equatable, Sendable {
     public static let limit = 3
-    public private(set) var serials: [Int] = []
-    private var ids: [Int: String] = [:]
-    private var undo: Set<Int> = []
+    /// The window's toasts, oldest first.
+    public var serials: [Int] { state.serials }
+    /// The newest toast whose action is an undo.
+    public private(set) var newestUndo: Int?
+    private var state = State()
+
+    /// The stack as Rust keeps it (`ToastStack`): serials, serial-to-id pairs, the undo toasts.
+    private nonisolated struct State: Codable, Equatable, Sendable {
+        var serials: [Int] = []
+        var ids: [Pair] = []
+        var undo: [Int] = []
+    }
+
+    /// A `[serial, id]` pair.
+    private nonisolated struct Pair: Codable, Equatable, Sendable {
+        let serial: Int
+        let id: String
+
+        init(from decoder: any Decoder) throws {
+            var container = try decoder.unkeyedContainer()
+            serial = try container.decode(Int.self)
+            id = try container.decode(String.self)
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.unkeyedContainer()
+            try container.encode(serial)
+            try container.encode(id)
+        }
+    }
 
     public init() {}
 
@@ -122,26 +150,25 @@ public nonisolated struct CmuxToastStack: Equatable, Sendable {
     /// the oldest over the limit). With `keepsSlot` it takes the slot of the toast with its id (a working
     /// toast's result, ``CmuxToastTone/working``) instead of resting newest.
     public mutating func push(serial: Int, id: String, undo isUndo: Bool, keepsSlot: Bool = false) -> [Int] {
-        let slot = keepsSlot ? serials.firstIndex { ids[$0] == id } : nil
-        var removed = serials.filter { ids[$0] == id }
-        for old in removed { remove(old) }
-        serials.insert(serial, at: slot ?? serials.endIndex)
-        ids[serial] = id
-        if isUndo { undo.insert(serial) }
-        while serials.count > Self.limit {
-            let oldest = serials[0]
-            remove(oldest)
-            removed.append(oldest)
+        struct Request: Encodable {
+            let stack: State, serial: Int, id: String, undo: Bool, keepsSlot: Bool
         }
-        return removed
+        struct Reply: Decodable {
+            let stack: State, removed: [Int], newestUndo: Int?
+        }
+        let reply = DesignCore.value(
+            "toast.stackPush", Request(stack: state, serial: serial, id: id, undo: isUndo, keepsSlot: keepsSlot),
+            else: Reply(stack: state, removed: [], newestUndo: newestUndo))
+        state = reply.stack
+        newestUndo = reply.newestUndo
+        return reply.removed
     }
 
     public mutating func remove(_ serial: Int) {
-        serials.removeAll { $0 == serial }
-        ids[serial] = nil
-        undo.remove(serial)
+        struct Request: Encodable { let stack: State, serial: Int }
+        struct Reply: Decodable { let stack: State, newestUndo: Int? }
+        let reply = DesignCore.value("toast.stackRemove", Request(stack: state, serial: serial), else: Reply(stack: state, newestUndo: newestUndo))
+        state = reply.stack
+        newestUndo = reply.newestUndo
     }
-
-    /// The newest toast whose action is an undo.
-    public var newestUndo: Int? { serials.last { undo.contains($0) } }
 }
