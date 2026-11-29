@@ -368,6 +368,68 @@ def woke_by(resumed_wall, limit=6):
     return rows[:limit]
 
 
+
+def pkt_summary(frame, ifname):
+    """One line per packet: proto src>dst len. Ethernet or raw IP (tun), IPv4 or IPv6; ARP named."""
+    off = 0
+    if len(frame) >= 14 and not ifname.startswith(("tun", "wg", "tailscale")):
+        et = struct.unpack("!H", frame[12:14])[0]
+        if et == 0x0806:
+            return "arp %s" % ifname
+        off = 14
+    b = frame[off:]
+    if not b:
+        return "? %s" % ifname
+    v = b[0] >> 4
+    if v == 4 and len(b) >= 20:
+        ihl = (b[0] & 15) * 4
+        pr, src, dst = b[9], socket.inet_ntop(socket.AF_INET, b[12:16]), socket.inet_ntop(socket.AF_INET, b[16:20])
+        l4 = b[ihl:]
+    elif v == 6 and len(b) >= 40:
+        pr, src, dst = b[6], "[%s]" % socket.inet_ntop(socket.AF_INET6, b[8:24]), "[%s]" % socket.inet_ntop(socket.AF_INET6, b[24:40])
+        l4 = b[40:]
+    else:
+        return "? %s" % ifname
+    name = {6: "tcp", 17: "udp", 1: "icmp", 58: "icmp6"}.get(pr, "ip%d" % pr)
+    if pr in (6, 17) and len(l4) >= 4:
+        sp, dp = struct.unpack("!HH", l4[:4])
+        flags = ""
+        if pr == 6 and len(l4) >= 14:
+            f = l4[13]
+            flags = " " + "".join(c for c, bit in (("S", 2), ("F", 1), ("R", 4), ("P", 8)) if f & bit)
+        return "%s %s:%d>%s:%d len %d%s %s" % (name, src, sp, dst, dp, len(b), flags.rstrip(), ifname)
+    return "%s %s>%s len %d %s" % (name, src, dst, len(b), ifname)
+
+
+def sniff(directory):
+    """Root, beside the probe: every packet in and out (AF_PACKET), and on a tick gap (the guest ran again) the
+    first packets after the resume in the kernel's order, to sniff.log. A Freestyle VM wakes on any inbound packet
+    (cmux-platform docs/vm-mesh/DESIGN.md Q13): an inbound packet ahead of any outbound one after the resume is
+    what woke a machine that reads paused; one after the guest's own send is only a reply."""
+    log = open(os.path.join(directory, "sniff.log"), "a", buffering=1)
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.ntohs(0x0003))
+    s.settimeout(0.05)
+    lw = now_ms()
+    pending = None  # (resumed_wall, gap_ms, packets)
+    while True:
+        try:
+            frame, addr = s.recvfrom(256)
+        except socket.timeout:
+            frame, addr = None, None
+        w = now_ms()
+        if w - lw > 1000 and pending is None:
+            pending = (w, w - lw, [])
+        lw = w
+        if frame is not None and addr[0] != "lo":
+            direction = "out" if addr[2] == socket.PACKET_OUTGOING else "in"
+            if pending is not None:
+                pending[2].append([w - pending[0], direction, pkt_summary(frame, addr[0])])
+        if pending is not None and (len(pending[2]) >= 40 or w - pending[0] > 3000):
+            log.write(json.dumps({"resumed_wall": pending[0], "gap_ms": pending[1], "pkts": pending[2]}) + "\n")
+            pending = None
+            lw = now_ms()
+
+
 def run(directory):
     with open(os.path.join(directory, "config.json")) as f:
         cfg = json.load(f)
@@ -418,4 +480,7 @@ def run(directory):
 if __name__ == "__main__":
     if sys.argv[1] == "setup":
         sys.exit(setup(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])))
+    if sys.argv[1] == "sniff":
+        sniff(sys.argv[2])
+        sys.exit(0)
     run(sys.argv[2])

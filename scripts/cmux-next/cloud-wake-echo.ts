@@ -191,6 +191,15 @@ export function pauseHeld(gapsLog: string, armedAt: number | null, minGapMs: num
     } catch { /* a torn line */ }
   }
   if (gaps.some((g) => g.wall_gap >= minGapMs)) return "";
+  // The sniffer's lines (sniff.log, root, beside the probe): the first packets after each resume, kernel order.
+  const sniffs: { resumed_wall: number; pkts: [number, string, string][] }[] = [];
+  for (const line of gapsLog.split("\n")) {
+    if (!line.trim().startsWith("{")) continue;
+    try {
+      const g = JSON.parse(line.trim());
+      if (typeof g.resumed_wall === "number" && Array.isArray(g.pkts)) sniffs.push(g);
+    } catch { /* a torn line */ }
+  }
   const top = gaps.reduce<(typeof gaps)[number] | null>((a, g) => (a && a.wall_gap >= g.wall_gap ? a : g), null);
   const longest = top ? Math.round(top.wall_gap) : 0;
   // Where the longest gap sat against the start, runner clock: late to stop (ends after wake_at) or woke early (before).
@@ -201,8 +210,14 @@ export function pauseHeld(gapsLog: string, armedAt: number | null, minGapMs: num
   const woke = top?.woke_by?.length
     ? `; data in at the resume: ${top.woke_by.slice(0, 3).map((w) => `${w.peer ?? "?"} ${w.proc ?? ""} ${signed(w.rcv_after_resume_ms ?? 0)} ms`.replace(/\s+/g, " ")).join(", ")}`
     : "";
+  const sn = top ? sniffs.find((x) => Math.abs(x.resumed_wall - top.resumed_wall) < 1_500) : undefined;
+  const firstOut = sn ? sn.pkts.findIndex((p) => p[1] === "out") : -1;
+  const before = sn ? sn.pkts.slice(0, firstOut < 0 ? sn.pkts.length : firstOut).filter((p) => p[1] === "in") : [];
+  const sniffed = sn
+    ? `; packets after the resume: ${before.length ? `in before any out: ${before.slice(0, 3).map((p) => p[2]).join(" | ")}` : "none in before the guest's first send"}; first: ${sn.pkts.slice(0, 4).map((p) => `${p[1]} ${p[2]}`).join(" | ") || "none in 3 s"}`
+    : "";
   return gaps.length
-    ? `the pause did not hold: since the arm the guest's longest tick gap was ${longest} ms (${gaps.length} gaps)${where}, under the hold's ${minGapMs} ms${woke}`
+    ? `the pause did not hold: since the arm the guest's longest tick gap was ${longest} ms (${gaps.length} gaps)${where}, under the hold's ${minGapMs} ms${woke}${sniffed}`
     : `the pause did not hold: the guest ticked through the hold with no gap over 1 s since the arm`;
 }
 
@@ -461,7 +476,7 @@ export async function setupProbe(d: Pick<WakeEchoDeps, "exec" | "guest" | "netHo
   return s;
 }
 
-const ENSURE_PROBE = `if ! [ -s ${WAKE_DIR}/pid ] || ! kill -0 "$(cat ${WAKE_DIR}/pid)" 2>/dev/null; then nohup setsid python3 ${WAKE_DIR}/probe.py run ${WAKE_DIR} >> ${WAKE_DIR}/probe.log 2>&1 < /dev/null & echo $! > ${WAKE_DIR}/pid; echo @@started; sleep 1; fi; echo "@@probe $(cat ${WAKE_DIR}/pid)"`;
+const ENSURE_PROBE = `if ! [ -s ${WAKE_DIR}/pid ] || ! kill -0 "$(cat ${WAKE_DIR}/pid)" 2>/dev/null; then nohup setsid python3 ${WAKE_DIR}/probe.py run ${WAKE_DIR} >> ${WAKE_DIR}/probe.log 2>&1 < /dev/null & echo $! > ${WAKE_DIR}/pid; echo @@started; sleep 1; fi; echo "@@probe $(cat ${WAKE_DIR}/pid)"; if ! [ -s ${WAKE_DIR}/sniff.pid ] || ! sudo -n kill -0 "$(cat ${WAKE_DIR}/sniff.pid)" 2>/dev/null; then sudo -n sh -c 'nohup setsid python3 ${WAKE_DIR}/probe.py sniff ${WAKE_DIR} >> ${WAKE_DIR}/sniff.err 2>&1 < /dev/null & echo $! > ${WAKE_DIR}/sniff.pid' 2>/dev/null || echo "@@nosniff"; fi`;
 
 const STEADY = new Set(["running", "paused"]);
 
@@ -584,7 +599,7 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
         // no held gap since the arm means the guest never stopped, and waiting out the 150 s finds nothing more.
         if (r && !heldChecked && c.first_exec_ms !== null && runnerNow() - wakeAt > c.first_exec_ms + 15_000) {
           heldChecked = true;
-          const gl = await d.exec(`${d.guest}tail -n 50 ${WAKE_DIR}/gaps.log 2>/dev/null; echo "@@gaps"`, 20_000).catch(() => null);
+          const gl = await d.exec(`${d.guest}tail -n 50 ${WAKE_DIR}/gaps.log 2>/dev/null; tail -n 12 ${WAKE_DIR}/sniff.log 2>/dev/null; echo "@@gaps"`, 20_000).catch(() => null);
           const again = await d.exec(`cat ${WAKE_DIR}/result.${i}.json 2>/dev/null; echo`, 20_000).catch(() => null);
           if (again && again.stdout.includes("{")) { out = again.stdout; c.read_ms = Math.round(runnerNow() - wakeAt); break; }
           const held = gl && gl.stdout.includes("@@gaps") ? pauseHeld(gl.stdout, armedAt, minGap, c.offset_pre_ms === null ? undefined : { offset: c.offset_pre_ms, wakeAt }) : "";
