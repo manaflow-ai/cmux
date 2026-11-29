@@ -264,7 +264,15 @@ export async function runComposerLoad(
   await options.typing?.stop();
   const result = await page.evaluate(() => {
     const debug = (window as any).cmuxAcpmuxDebug;
-    return { typing: debug.typingStats(), renders: debug.renders(), watch: (window as any).__finishTypingWatch() };
+    return {
+      typing: debug.typingStats(),
+      renders: debug.renders(),
+      watch: (window as any).__finishTypingWatch(),
+      // Finished animations a fill still holds in effect: each is resolved again on every style pass, so a
+      // count that grows with the chat (a `both` entrance on every row: 114 in one WebKit L1 run) slows
+      // every streamed frame.
+      held: document.getAnimations().filter((a) => a.playState === "finished").length,
+    };
   });
   if (options.probe)
     console.log(
@@ -383,6 +391,7 @@ export async function runComposerLoad(
     to_presented_p95: presented.length ? stage(presented, 0.95) : undefined,
     to_listener_p95: result.typing.to_listener.p95_ms,
     to_work_p95: result.typing.to_work.p95_ms,
+    held_animations: result.held,
     frames_over_16_ms: result.watch.frames.filter((ms: number) => ms > 16).length,
     longest_observed_task_ms: result.watch.longest_observed_task_ms,
     long_task_supported: result.watch.long_task_supported,
