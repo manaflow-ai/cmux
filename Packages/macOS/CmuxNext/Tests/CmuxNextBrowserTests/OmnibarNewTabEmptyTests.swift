@@ -11,7 +11,7 @@ import Testing
 /// Rust New Tab rule, so the rule's call had no answer and read as "not the New Tab page".
 @MainActor
 struct OmnibarNewTabEmptyTests {
-    static let internalNewTabAddresses = [
+    nonisolated static let internalNewTabAddresses = [
         "chrome://newtab/", "chrome://newtab", "CHROME://NEWTAB/", "about:blank",
         "cmux://remote-view?host=vm-1&target=virtual&mode=control&via=cloud-rd",
     ]
