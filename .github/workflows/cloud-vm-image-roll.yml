@@ -160,6 +160,7 @@ jobs:
       contents: read
     outputs:
       roll: ${{ steps.plan.outputs.roll }}
+      outcome: ${{ steps.plan.outputs.outcome }}
       pin: ${{ steps.plan.outputs.pin }}
       dry_run: ${{ steps.plan.outputs.dry_run }}
       plan: ${{ steps.plan.outputs.plan }}
@@ -254,10 +255,23 @@ jobs:
             echo "pin=$(jq -r .pin "$RUNNER_TEMP/plan.json")"
             echo "dry_run=$(jq -r .dryRun "$RUNNER_TEMP/plan.json")"
             echo "plan=$(jq -c . "$RUNNER_TEMP/plan.json")"
+            echo "outcome=$(jq -r .outcome "$RUNNER_TEMP/plan.json")"
           } >> "$GITHUB_OUTPUT"
+          # A plan that rolls nothing still ends green (a no-op is legitimate), so say so where people and tools look:
+          # the summary's first line and an annotation; "stuck" (a pin or commit list failed) warns, a routine no-op notes.
+          outcome="$(jq -r .outcome "$RUNNER_TEMP/plan.json")"
+          reason="$(jq -r .reason "$RUNNER_TEMP/plan.json" | tr '\n' ' ')"
+          case "$outcome" in
+            stuck) echo "::warning title=Cloud VM image roll: NOT ROLLED (stuck)::$reason" ;;
+            not-rolled) echo "::notice title=Cloud VM image roll: not rolled::$reason" ;;
+          esac
           {
             echo "### Cloud VM image roll: plan"
             echo
+            case "$outcome" in
+              stuck) echo "**NOT ROLLED (stuck):** $reason"; echo ;;
+              not-rolled) echo "**NOT ROLLED:** $reason"; echo ;;
+            esac
             echo "$(jq -r '"Roll: \(.roll) (\(.reason)). Dry run: \(.dryRun)."' "$RUNNER_TEMP/plan.json")"
             echo
             jq -r '.fixes[] | "- `\(.sha[0:12])` \(.mergedAt) \(.subject)"' "$RUNNER_TEMP/plan.json"
