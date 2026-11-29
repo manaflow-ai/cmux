@@ -103,6 +103,12 @@ export const CloudMachine = Schema.Struct({
   /** When the machine last started running (a start or a bind); null unless it is running. Clients show rate x time running as "about $X so far". */
   running_since: Schema.optionalKey(Schema.NullOr(Millis)),
   /**
+   * Which compute backend serves the machine: a short opaque label cmux sets (for example "own-host"), fixed for
+   * the machine's life. For display and diagnostics only (the journey, support); clients never branch on it. Absent
+   * or null when the server does not say.
+   */
+  provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /**
    * The machine serves link service `desktop` (its agent display as cmux.rd/1): a Native machine whose daemon
    * advertises CLOUD_DESKTOP_CAPABILITY in its bind or status report. Clients offer Open Desktop's `rd` viewer on
    * it; the link_token mint stays the authority (the creator only). Absent from an older server: no desktop.
