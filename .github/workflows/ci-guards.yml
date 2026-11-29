@@ -400,6 +400,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 -m unittest tests/test_lint_feature_flags_scope.py tests/test_lint_feature_flags_review_date.py tests/test_cloud_upgrade_rollout_retirement.py
 
+      - name: Validate the Cloud journey step stats
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_journey_step_stats.py
+
       - name: Validate feature flag review lead-time report
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_feature_flag_review_lead_time.py
