@@ -1,9 +1,10 @@
+import CmuxNextCompat
 import Darwin
 public import Foundation
 
 /// The agent-home folders (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE): a workspace without a folder (the
 /// default Home workspace) gives its new agent chats `<base>/<workspace-id>`, where `base` is
-/// `~/Library/Application Support/cmux/agent-home`. It is the chat cwd and the workspace's only
+/// `~/Library/Application Support/cmux-next/agent-home`. It is the chat cwd and the workspace's only
 /// root, made with mode 0700 on first use and marked as made by cmux (``marker``), so acpmux trusts
 /// it by construction. There is never a fallback to the home folder: a base
 /// that is not canonical, a workspace id that is not safe, or a symlink anywhere in the path gives
@@ -22,11 +23,32 @@ public nonisolated struct AgentHome: Sendable, Equatable {
         self.base = base
     }
 
-    /// `~/Library/Application Support/cmux/agent-home`; nil when the system names no
-    /// Application Support folder.
+    /// `~/Library/Application Support/cmux-next/agent-home`, a DEV build's own folder in a DEV build
+    /// (``BuildStatePaths/agentHome``).
     public static var standard: AgentHome? {
-        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
-        return AgentHome(base: support.appendingPathComponent("cmux/agent-home", isDirectory: true).path)
+        AgentHome(base: anchored(BuildStatePaths.current.agentHome.path))
+    }
+
+    /// The folders a base is built under that the account itself names (HOME, a state root), not
+    /// cmux: one of them may be spelled through a symlink (a walk's `HOME=/tmp/...` is
+    /// `/private/tmp/...` on disk; a home folder on a linked volume), and the base keeps that
+    /// spelling, so ``ensure(_:)`` found a symlink in every path and gave no folder: every new chat
+    /// in a folderless workspace was refused with `transport.path_invalid` (feature-flows
+    /// agent-chat and customize-composer, 2026-11-29). Only that prefix is resolved; a symlink
+    /// at or under the cmux-made folders still gives no folder.
+    static var anchors: [String] {
+        [NextSupport.currentStateRoot?.path, NSHomeDirectory()].compactMap { $0 }
+    }
+
+    /// `base` with its leading anchor (``anchors``) in canonical form, else as given.
+    static func anchored(_ base: String, anchors: [String] = AgentHome.anchors) -> String {
+        for anchor in anchors {
+            let root = (anchor as NSString).standardizingPath
+            guard root.hasPrefix("/"), root != "/", base == root || base.hasPrefix(root + "/"),
+                  let canonical = AcpmuxPathPolicy.canonical(root) else { continue }
+            return canonical + base.dropFirst(root.count)
+        }
+        return base
     }
 
     /// A workspace id that names a folder: 1 to 128 characters of `[A-Za-z0-9_-]` (the app's
