@@ -18,6 +18,12 @@ keyed PARKED_PREFIX + "PR-HEAD-ID.ID" (one cheap list here, no artifact or comme
    controller answers with the step it has, done or archived, and posts the record), and drops the key.
 
 A dispatched run that finds a step queued again (a step another head superseded) parks it again.
+
+A request parked on a spent pool (cmux-next-ios-verify-auto.yml's request job, step id 0) is dispatched at the
+reset, not up to a tick later: the pass reads each token's core pool (GET /rate_limit is free) and sends on the first
+with calls left; with every pool spent and the soonest reset within REQUEUE_RESET_WAIT_S, this one job waits for it
+(one waiter for every parked head, where each request job slept on cmux-linux before), then sends on that pool.
+Request parks are not held to MAX_DISPATCH: the sleepers they replace all dispatched at the reset.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 PARKED_PREFIX = "ios-verify-parked-"
 KEY = re.compile(r"^ios-verify-parked-(\d+)-([0-9a-f]{40})-([0-9a-f.]+)$")
@@ -38,6 +45,8 @@ LIVE = {"queued", "claimed", "leased", "preparing", "running", "artifact_pending
 MAX_AGE_S = 12 * 3600
 MAX_DISPATCH = 10
 WORKFLOW = "cmux-next-ios-verify-auto.yml"
+# A pool with fewer core calls left than this is read as spent: one pass sends about 4 per parked head.
+POOL_MIN_LEFT = 50
 REQUEUE_QUEUE_TIMEOUT = "120"
 
 
@@ -94,17 +103,62 @@ def decide(entry: dict, repo: str, now: dt.datetime, gh=run, ci=run) -> tuple[st
     return "dispatch", f"#{pr} at {sha[:12]}: steps {', '.join(ids) or 'none'} ended"
 
 
+def is_request_park(key: str) -> bool:
+    got = parse(key)
+    return bool(got) and got[2] == ["0"]
+
+
+def pool(token: str) -> tuple[int, int] | None:
+    """(core remaining, reset epoch) for one token, or None when unread."""
+    try:
+        p = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core | [.remaining, .reset] | @tsv"],
+                           capture_output=True, text=True, timeout=60, env={**os.environ, "GH_TOKEN": token})
+        left, _, reset = p.stdout.strip().partition("\t")
+        return (int(left), int(reset)) if p.returncode == 0 else None
+    except (ValueError, subprocess.TimeoutExpired, OSError):
+        return None
+
+
+def choose(tokens: list[str], wait_s: int, read=pool, now=time.time, sleep=time.sleep) -> tuple[str | None, str]:
+    """The token to send on, and why. Every pool spent: wait for the soonest reset when it is within wait_s."""
+    read_pools = [(t, got) for t in tokens if t and (got := read(t)) is not None]
+    for t, (left, _) in read_pools:
+        if left >= POOL_MIN_LEFT:
+            return t, f"{left} calls left"
+    if not read_pools:
+        # Unread pools never stop a pass: send on the first token, as before.
+        return (tokens[0] if tokens else None), "no pool read"
+    t, (_, reset) = min(read_pools, key=lambda x: x[1][1])
+    gap = reset - now() + 5
+    if gap > wait_s:
+        return None, f"every pool spent; the soonest resets in {gap:.0f} s, past the {wait_s} s wait: the next pass"
+    sleep(max(gap, 0))
+    return t, f"every pool spent; waited {max(gap, 0):.0f} s for the soonest reset"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=os.environ.get("REPO", ""))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    # GH_TOKEN (github.token, empty while its floor holds it) first, then POOL_TOKENS (the cmux-bot App and the CI pool),
+    # the request job's own pools. A workflow that passes only GH_TOKEN and no wait gets the pass as before.
+    tokens = [t for t in [os.environ.get("GH_TOKEN", "")] + os.environ.get("POOL_TOKENS", "").split() if t]
+    try:
+        wait_s = int(os.environ.get("REQUEUE_RESET_WAIT_S") or 0)
+    except ValueError:
+        wait_s = 0
+    token, why = choose(tokens, wait_s)
+    print(f"ios verify requeue: {why}")
+    if token is None:
+        return 0
+    os.environ["GH_TOKEN"] = token
     now = dt.datetime.now(dt.timezone.utc)
-    sent = 0
+    sent = requests = 0
     for entry in parked(a.repo):
         verdict, why = decide(entry, a.repo, now)
         key = entry["key"]
-        if verdict == "dispatch" and sent >= MAX_DISPATCH:
+        if verdict == "dispatch" and sent >= MAX_DISPATCH and not is_request_park(key):
             verdict, why = "wait", f"{MAX_DISPATCH} dispatched this pass"
         print(f"{verdict}: {key}: {why}")
         if a.dry_run or verdict == "wait":
@@ -116,11 +170,12 @@ def main(argv: list[str] | None = None) -> int:
             if p.returncode != 0:
                 print(f"  dispatch refused: {p.stderr.strip()[-300:]}; kept for the next pass")
                 continue
-            sent += 1
+            sent += 0 if is_request_park(key) else 1
+            requests += is_request_park(key)
         d = run("gh", "api", "-X", "DELETE", f"repos/{a.repo}/actions/caches?key={key}")
         if d.returncode != 0:
             print(f"  key not dropped: {d.stderr.strip()[-200:]}")
-    print(f"ios verify requeue: {sent} dispatched")
+    print(f"ios verify requeue: {sent + requests} dispatched ({requests} parked requests)")
     return 0
 
 

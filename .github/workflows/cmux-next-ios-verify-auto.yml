@@ -126,7 +126,7 @@ jobs:
           # ends green instead of sleeping on cmux-linux. 39 of 100 request runs in the 2026-11-29 23-03Z spent-pool
           # hours slept 10-23 min each (run 46216264009: 02:32-02:55Z), about 2,175 runner-min. Leo, 2026-11-29:
           # "whatever we need to cut, we cut. whatever we can reuse, we reuse." cmux-next-ios-verify-requeue.yml
-          # dispatches a parked head every 20 min, and cmux/ios-fast reads pending until its verify posts. Repo variable
+          # waits once for the soonest reset and dispatches every parked head then, and cmux/ios-fast reads pending. Repo variable
           # CI_IOS_VERIFY_REQUEST_PARK=0 sleeps as before.
           IOS_VERIFY_PARK_AFTER_S: ${{ format('{0}', vars.CI_IOS_VERIFY_REQUEST_PARK) == '0' && '999999' || '120' }}
         run: |

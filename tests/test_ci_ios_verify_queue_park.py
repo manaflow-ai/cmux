@@ -134,5 +134,45 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(rq.WORKFLOW, WORKFLOW.name)
 
 
+class PoolChoiceTest(unittest.TestCase):
+    """A parked request goes out at the reset: one requeue waits for it, not each request job on cmux-linux."""
+
+    def read(self, pools):
+        return lambda t: pools.get(t)
+
+    def test_first_pool_with_calls_left(self) -> None:
+        got = rq.choose(["job", "app"], 0, self.read({"job": (3, 900), "app": (4000, 900)}), now=lambda: 0,
+                        sleep=lambda s: self.fail("slept"))
+        self.assertEqual(got[0], "app")
+
+    def test_every_pool_spent_waits_for_the_soonest_reset_within_the_bound(self) -> None:
+        slept = []
+        got = rq.choose(["job", "app", "pool"], 1500, self.read({"job": (0, 2000), "app": (0, 1000), "pool": (1, 3000)}),
+                        now=lambda: 0, sleep=slept.append)
+        self.assertEqual((got[0], slept), ("app", [1005]))
+
+    def test_a_reset_past_the_bound_is_the_next_pass(self) -> None:
+        got = rq.choose(["job"], 1500, self.read({"job": (0, 3000)}), now=lambda: 0, sleep=lambda s: self.fail("slept"))
+        self.assertIsNone(got[0])
+
+    def test_unread_pools_send_as_before(self) -> None:
+        self.assertEqual(rq.choose(["job"], 0, self.read({}), now=lambda: 0, sleep=lambda s: None)[0], "job")
+
+    def test_a_request_park_is_not_held_to_the_pass_bound(self) -> None:
+        self.assertTrue(rq.is_request_park(f"ios-verify-parked-65000-{SHA}-0"))
+        self.assertFalse(rq.is_request_park(f"ios-verify-parked-65000-{SHA}-abc123def"))
+
+    def test_the_requeue_waits_inside_its_timeout_and_reaches_every_pool(self) -> None:
+        job = yaml.safe_load(REQUEUE.read_text())["jobs"]["requeue"]
+        step = job["steps"][-1]
+        wait = int(step["env"]["REQUEUE_RESET_WAIT_S"])
+        # It covers a whole tick (20 min) and its lag, and ends well before the job's timeout.
+        self.assertGreaterEqual(wait, 20 * 60)
+        self.assertLess(wait + 300, int(job["timeout-minutes"]) * 60)
+        self.assertIn("CI_POOL_TOKEN_1", step["env"]["POOL_TOKENS"])
+        self.assertIn("dispatch-token", step["env"]["POOL_TOKENS"])
+        self.assertIn("held", step["env"]["GH_TOKEN"])
+
+
 if __name__ == "__main__":
     unittest.main()
