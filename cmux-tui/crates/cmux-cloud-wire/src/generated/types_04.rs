@@ -732,6 +732,24 @@ pub struct TeamPolicyVersion {
 }
 
 wire_enum! {
+    TeamProviderKeyProvider {
+        E2b = "e2b",
+        Daytona = "daytona",
+        Freestyle = "freestyle",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyState {
+    pub provider: TeamProviderKeyProvider,
+    pub set: bool,
+    pub generation: i64,
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<UserId>,
+    pub hint: Option<String>,
+}
+
+wire_enum! {
     TeamRole {
         Owner = "owner",
         Admin = "admin",
@@ -878,22 +896,4 @@ wire_enum! {
         Store = "store",
         Task = "task",
     }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputEvent {
-    pub r#type: LitEvent,
-    pub source: TriggerInputEventSource,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connection: Option<String>,
-    pub event: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filter: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputMessage {
-    pub r#type: LitMessage,
-    pub conversation: String,
-    pub rule: String,
 }
