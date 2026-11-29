@@ -108,7 +108,8 @@
           "inputs": [
             "cmux-tui/bindings/", "cmux-tui/spec/", "ghostty", "ghostty-next", "scripts/install-zig-ci.sh",
             ".github/actions/ghostty-zig-packages/", ".github/actions/zig-global-cache/",
-            "scripts/ghostty-zig-version.sh", "scripts/ci/init-submodule.sh"
+            "scripts/ghostty-zig-version.sh", "scripts/ci/init-submodule.sh",
+            ".github/actions/cargo-build-r2/"
           ]
         }
       }
