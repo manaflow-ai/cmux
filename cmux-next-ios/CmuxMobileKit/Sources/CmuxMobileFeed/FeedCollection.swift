@@ -1222,18 +1222,19 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // to where the keyboard then covered the field. The keyboard's frame says whether the field
         // needs a move at all (keyboardWillChangeFrame), and the list makes it with the keyboard. Once
         // the row's update ends, the field is shown again: that end puts back the offset the update
-        // began with, a keyboard already up (another row's reply) posts no frame, and a hardware
-        // keyboard none at all. The row keeps its top, as for Show more: kept from the row below it, a
-        // row whose top is under the bar grew upward and the text being read jumped up by the field.
+        // began with, and a keyboard already up (another row's reply) posts no frame. The row keeps its
+        // top, as for Show more: kept from the row below it, a row whose top is under the bar grew
+        // upward and the text being read jumped up by the field.
         mutateState(id, keepsTop: true) { $0.replying = opening } then: { [weak self] in
             guard let self else { return }
             // The keyboard's first frame has come by now, if one comes.
             if self.replyToReveal == id { self.replyToReveal = nil }
             guard opening else { return }
-            self.withKeyboardAnimation { self.revealReply(id) }
+            self.withKeyboardAnimation { self.revealReply(id, "opened") }
         }
         replyToReveal = opening ? id : nil
         guard opening else { return }
+        replyKeyboardDocked = nil
         cell(id)?.focusComposer()
     }
 
@@ -1256,12 +1257,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
     }
 
-    /// A new line grew the reply field: the row is laid out again and the field stays above the keyboard,
-    /// moved in the same pass as the row grows (no frame shows the new line under the keyboard) and once
-    /// more when the table's update has ended, should that end put back the offset it began with.
+    /// A new line grew the reply field: the field stays above the keyboard. The list moves first, to where
+    /// the grown field needs it (the row's top does not move, and its new layout is stored), and the row
+    /// grows in the same pass: the table's update then begins at that offset, so its end, which puts back
+    /// the offset it began with, undoes nothing, and no frame shows the new line under the keyboard. The
+    /// reveal at the update's end only finishes a move the list's old end cut short.
     private func growReply(_ id: String) {
-        refreshRows([id], animated: false) { [weak self] in self?.revealReply(id) }
-        revealReply(id)
+        revealReply(id, "new line")
+        refreshRows([id], animated: false) { [weak self] in self?.revealReply(id, "update end") }
     }
 
     // MARK: Keyboard
@@ -1275,6 +1278,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// The row whose Reply was just tapped: its field shows above the keyboard once the keyboard's frame is
     /// known. Only until that row's update ends, and only while its reply is still open.
     private var replyToReveal: String?
+    /// Whether the keyboard's last frame since Reply was tapped covers the list: nil until one comes. A
+    /// field moves for no docked keyboard only once a frame has said so (a hardware keyboard), never
+    /// before the keyboard's first frame.
+    private var replyKeyboardDocked: Bool?
 
     func setBottomRoom(_ room: CGFloat) {
         guard abs(room - bottomRoom) > 0.25 else { return }
@@ -1291,15 +1298,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         keyboardCurve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? UIView.AnimationCurve.easeInOut.rawValue
         guard let list = collectionView, list.window != nil else { return }
         let up = keyboardTop(list) != nil
+        replyKeyboardDocked = up
         // The field that has the keyboard; the one whose Reply just asked for it only for this first
         // frame (it may not be first responder yet), never for a later keyboard of another field, nor
-        // once its reply closed (cancelled, sent).
+        // once its reply closed (cancelled, sent). With no docked keyboard (a hardware keyboard, a
+        // floating one) the field that has the keyboard still shows, above the list's bottom.
+        let focused = visibleCells.first(where: \.replyFocused)?.layout?.key.item.id
         let pending = replyToReveal.flatMap { states[$0]?.replying == true ? $0 : nil }
-        let reply = up ? visibleCells.first(where: \.replyFocused)?.layout?.key.item.id ?? pending : nil
+        let reply = up ? focused ?? pending : focused
         replyToReveal = nil
         withKeyboardAnimation {
             self.applyBottomInset()
-            if let reply { self.revealReply(reply) } else if !up { self.backToEnd(list) }
+            if let reply { self.revealReply(reply, "keyboard") } else if !up { self.backToEnd(list) }
         }
     }
 
@@ -1332,14 +1342,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     /// Moves the list as little as it can so row `id`'s reply field shows `FeedReplyReveal.gap` above the
-    /// keyboard: not at all when it already does. With no docked keyboard (a hardware keyboard, a floating
-    /// one), a field that has the keyboard shows above the list's bars and its New Task room; a field that
-    /// does not have it yet waits for the keyboard's frame. Runs in the caller's animation.
-    private func revealReply(_ id: String) {
+    /// keyboard: not at all when it already does. With no docked keyboard, once the keyboard's frame has
+    /// said so (a hardware keyboard, a floating one), a field that has the keyboard shows above the list's
+    /// bars and its New Task room; before that frame nothing moves. Runs in the caller's animation. `why`:
+    /// what asked for the move, in the DEBUG trace.
+    private func revealReply(_ id: String, _ why: StaticString) {
         guard let list = collectionView, let indexPath = dataSource?.indexPath(for: id),
               let item = items[id], let composer = layouts.cached(key(for: item))?.composer else { return }
         let top = keyboardTop(list)
-        guard top != nil || cell(id)?.replyFocused == true else { return }
+        guard top != nil || (replyKeyboardDocked == false && cell(id)?.replyFocused == true) else { return }
         let row = list.rectForRow(at: indexPath)
         let field = composer.offsetBy(dx: row.minX, dy: row.minY)
         let inset = list.adjustedContentInset
@@ -1351,7 +1362,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             minOffset: minOffset, maxOffset: list.contentSize.height + inset.bottom - list.bounds.height
         )
         guard abs(y - list.contentOffset.y) > 0.25 else { return }
-        trace("reply \(id) field \(Int(field.minY - list.contentOffset.y))-\(Int(field.maxY - list.contentOffset.y)) keyboard \(top.map { "\(Int($0 - list.contentOffset.y))" } ?? "none") offset \(Int(list.contentOffset.y))->\(Int(y))")
+        trace("reply \(id) (\(why)) field \(Int(field.minY - list.contentOffset.y))-\(Int(field.maxY - list.contentOffset.y)) keyboard \(top.map { "\(Int($0 - list.contentOffset.y))" } ?? "none") offset \(Int(list.contentOffset.y))->\(Int(y))")
         list.contentOffset.y = y
     }
 
