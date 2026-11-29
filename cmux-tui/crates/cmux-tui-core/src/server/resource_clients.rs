@@ -58,7 +58,7 @@ fn resolve_resource_client(
     let raw = selectors.client.as_deref().ok_or_else(|| {
         ResourceError::selector_invalid("client", "", "missing required client selector")
     })?;
-    let records = mux.control_clients.resource_records();
+    let records = mux.control_clients().resource_records();
     let selected = match Selector::parse(raw)? {
         Selector::Current => records
             .iter()
@@ -161,7 +161,7 @@ fn resource_client_snapshots(
     session_id: &SessionPublicId,
 ) -> Result<Vec<Value>, ResourceError> {
     let mut clients = mux
-        .control_clients
+        .control_clients()
         .resource_records()
         .iter()
         .map(|record| resource_client_snapshot(mux, requesting_client, session_id, record))
@@ -196,7 +196,7 @@ pub(super) fn resource_client_get(
 ) -> Result<Value, ResourceError> {
     let (target, session_id) = resolve_resource_client(mux, requesting_client, &request.selectors)?;
     let record = mux
-        .control_clients
+        .control_clients()
         .resource_records()
         .into_iter()
         .find(|record| record.client == target)
@@ -213,10 +213,10 @@ pub(super) fn resource_client_metadata_update(
     conversation_tabs_wire::set_resource_capabilities(mux, requesting_client, target, request)?;
     let name = request.fields.get("name").map(|value| value.as_str().map(str::to_string));
     let kind = request.fields.get("kind").map(|value| value.as_str().map(str::to_string));
-    let (name, kind) = mux.control_clients.set_resource_info(target, name, kind)?;
+    let (name, kind) = mux.control_clients().set_resource_info(target, name, kind)?;
     mux.emit(MuxEvent::ClientChanged { client: target, name, kind });
     let record = mux
-        .control_clients
+        .control_clients()
         .resource_records()
         .into_iter()
         .find(|record| record.client == target)
@@ -303,7 +303,7 @@ pub(super) fn resource_client_sizing_set(
     })?;
     let _ = changed;
     let record = mux
-        .control_clients
+        .control_clients()
         .resource_records()
         .into_iter()
         .find(|record| record.client == target)
@@ -323,7 +323,7 @@ pub(super) fn resource_client_sizing_release(
 ) -> Result<Value, ResourceError> {
     let (target, session_id) = resolve_resource_client(mux, requesting_client, &request.selectors)?;
     let (_, surface) = resource_terminal_surface(mux, &request.selectors)?;
-    let attached = mux.control_clients.clear_size(target, surface.id);
+    let attached = mux.control_clients().clear_size(target, surface.id);
     let had_report = mux.client_surface_size(surface.id, target).is_some();
     if had_report {
         mux.remove_surface_size_client(surface.id, target);
@@ -331,12 +331,12 @@ pub(super) fn resource_client_sizing_release(
     if attached.as_ref().is_some_and(|(changed, _, _)| *changed) || had_report {
         let (name, kind) = attached
             .map(|(_, name, kind)| (name, kind))
-            .or_else(|| mux.control_clients.client_info(target))
+            .or_else(|| mux.control_clients().client_info(target))
             .unwrap_or((None, None));
         mux.emit(MuxEvent::ClientChanged { client: target, name, kind });
     }
     let record = mux
-        .control_clients
+        .control_clients()
         .resource_records()
         .into_iter()
         .find(|record| record.client == target)
@@ -447,7 +447,7 @@ fn resize_resource_view(
 ) -> Result<(bool, &'static str), ResourceError> {
     let _lifecycle = mux.lock_client_sizing_lifecycle();
     match mux
-        .control_clients
+        .control_clients()
         .view_lease_status(client, surface, lease)
         .map_err(|_| invalid_resource_view_lease(operation))?
     {
@@ -458,7 +458,7 @@ fn resize_resource_view(
         ViewLeaseStatus::Current { .. } => {}
     }
     match mux
-        .control_clients
+        .control_clients()
         .prepare_view_resize(client, surface, lease, size)
         .map_err(|_| invalid_resource_view_lease(operation))?
     {
@@ -474,7 +474,7 @@ fn resize_resource_view(
             ) {
                 Ok(resize) => resize,
                 Err(error) => {
-                    mux.control_clients.restore_view_size(
+                    mux.control_clients().restore_view_size(
                         client,
                         surface,
                         lease,
@@ -507,7 +507,7 @@ fn release_resource_view(
 ) -> Result<&'static str, ResourceError> {
     let _lifecycle = mux.lock_client_sizing_lifecycle();
     match mux
-        .control_clients
+        .control_clients()
         .view_lease_status(client, surface, lease)
         .map_err(|_| invalid_resource_view_lease(operation))?
     {
@@ -518,7 +518,7 @@ fn release_resource_view(
         ViewLeaseStatus::Current { .. } => {}
     }
     match mux
-        .control_clients
+        .control_clients()
         .release_view_size(client, surface, lease)
         .map_err(|_| invalid_resource_view_lease(operation))?
     {

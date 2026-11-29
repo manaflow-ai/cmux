@@ -31,7 +31,7 @@ pub(super) fn handle_command_with_cancellation(
     // `terminal-public-ids-v1` (W5-P): only a client that declared it gets the
     // public ids; a released SDK rejects the unknown fields.
     let public_ids = cmd.names_a_terminal_view()
-        && mux.control_clients.supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
+        && mux.control_clients().supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
     let pruned = cmd.prunes_its_own_reply();
     let mut result = dispatch_command(mux, client, cmd, writer, cancellation);
     if public_ids && let Ok(reply) = &mut result {

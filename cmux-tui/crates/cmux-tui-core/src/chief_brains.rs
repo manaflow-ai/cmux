@@ -799,7 +799,7 @@ impl Supervisor {
             slot.handled();
         }
         if slot.kept() != before {
-            mux.control_clients.notify_client_presence();
+            mux.clients.notify_client_presence();
         }
     }
 

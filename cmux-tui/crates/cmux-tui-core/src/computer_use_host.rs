@@ -776,7 +776,7 @@ impl crate::mux::Mux {
         paths: Paths,
         launcher: Arc<dyn Launcher>,
     ) {
-        let host = &self.control_clients.computer_use;
+        let host = &self.computer_use;
         let (policy, source, problem) = current_policy(self);
         host.set_owner_problem(problem);
         let machine = hostname();
@@ -802,7 +802,7 @@ impl crate::mux::Mux {
     /// policy the app pushed (`computer-use-config`) stays until the owner
     /// file or the settings change again.
     pub(crate) fn computer_use_policy_changed(self: &Arc<Self>) {
-        let host = &self.control_clients.computer_use;
+        let host = &self.computer_use;
         if !host.configured() {
             return;
         }

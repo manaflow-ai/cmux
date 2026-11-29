@@ -28,7 +28,7 @@ impl Frontend {
         let mux = Mux::new_for_test("frontend-shell", crate::SurfaceOptions::default());
         let outbound = Arc::new(BoundedOutbound::default());
         let writer = MessageWriter::new(QueuedSink { outbound, control: None });
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         let frontend = Self { mux, client, writer };
         if echo {
             frontend.run(json!({"cmd": "set-client-info", "capabilities": [CAPABILITY]}));
