@@ -50,6 +50,12 @@ impl Hub {
         let ending = EndUnderWay { hub: self, session, turn_id };
         // Named in this turn's `turn_result`, so a restart before it starts still runs it.
         let carried_next = next.filter(|_| !detached);
+        // A question steered into this turn that its agent reads only in the turn taking its
+        // place is answered there: its reply goes at that turn's end (`question_replies.rs`).
+        // Moved now, before anything here waits, so the carried turn cannot end first.
+        if let Some(n) = carried_next {
+            self.question_replies_carried(session, turn_id, &n.carried.prompt_ids, &n.next.turn_id);
+        }
         // The turn a Stop was stopping has ended (`cancel.rs`): it no longer reads `stopping`,
         // unless its agent runs on in the turn that takes its place (`carried_turn.rs`).
         let was_stopping = take_if_turn(&session.stopping, turn_id);
@@ -218,6 +224,27 @@ impl Hub {
         // On a Cloud machine, the card's third way in: cmux's gateway, when the image says the
         // machine's team has an account for Claude there (`agent_login::Machine::gateway_access`).
         // Asked only for a sign-in failure it explains.
+        // A joined machine's route refused its credential (`turn_retry.rs` module docs): typed as
+        // the route's, continued once the route answers, never a sign-in to fix.
+        let route_refused = match &mut result {
+            Err(e) if super::super::turn_retry::route_refusal(&session.id, &e.message) => {
+                tracing::warn!(session = %session.id, "route_refused: the hub refused this machine's credential; the turn continues once the route answers");
+                e.message = crate::turn_errors::route_refused_text();
+                crate::recovery::object_data(e);
+                if let Some(Value::Object(data)) = &mut e.data {
+                    data.insert("errorKind".into(), json!(crate::recovery::kind::ROUTE_REFUSED));
+                    data.insert(
+                        "recovery".into(),
+                        json!(
+                            "acpmux continues the turn when the team's model route answers \
+                               again. `acpmux machine status` checks this machine's join."
+                        ),
+                    );
+                }
+                true
+            }
+            _ => false,
+        };
         let gateway = match &result {
             Err(e) if cloud_host && crate::claude_auth::would_explain(&session.id, &e.message) => {
                 let machine = crate::agent_login::Machine {
@@ -248,6 +275,7 @@ impl Hub {
             _ => false,
         };
         if let Err(e) = &mut result
+            && !route_refused
             && let Some(text) =
                 crate::claude_auth::explain(&session.id, &e.message, cloud_host, gateway)
         {
@@ -262,10 +290,17 @@ impl Hub {
                 && crate::claude_auth::spawned(&session.id)
                     .is_some_and(|s| !crate::claude_auth::find(&s.env).signed_in())
                 && self.use_gateway_now(session).await;
+            let lost = !route_arrived
+                && cloud_host
+                && session.read_meta(|m| m.owner_credential)
+                && session.credential.lock().unwrap_or_else(|e| e.into_inner()).is_none();
             e.message = if route_arrived {
                 tracing::info!(session = %session.id, "Claude started before this machine's model route resolved: the agent restarts on it");
                 self.restart_agent_after_turn(session);
                 crate::claude_auth::route_arrived_text(&e.message)
+            } else if lost {
+                tracing::warn!(session = %session.id, "the chat's launch credential was lost to a daemon restart");
+                crate::claude_auth::lost_credential_text(&e.message)
             } else if fell_back {
                 tracing::info!(session = %session.id, "Claude has no credential: the chat uses cmux's gateway");
                 crate::claude_auth::gateway_fallback_text(&e.message)

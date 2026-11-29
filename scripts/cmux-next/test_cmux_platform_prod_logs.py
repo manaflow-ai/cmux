@@ -189,6 +189,32 @@ class GuardTests(unittest.TestCase):
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM), "hunter2", "token=abc"):
             self.assertNotIn(leak, text)
 
+    def test_window_ranks_durable_object_cpu_by_rpc_method(self):
+        # Staging CloudDO answered "Durable Object is overloaded" in drill windows (2026-11-28): the window sums
+        # cpuTimeMs and wallTimeMs per shape and ranks the shapes in the header, so one read names the hot path.
+        def rpc(method, cpu, wall):
+            e = event("not json", status=200)
+            del e["$workers"]["event"]["request"], e["$workers"]["event"]["response"]
+            e["$workers"].update({"entrypoint": "CloudDO", "cpuTimeMs": cpu, "wallTimeMs": wall,
+                                  "event": {"rpcMethod": method}})
+            return e
+        evs = [rpc("machineGet", 3, 40), rpc("machineGet", 5, 60), rpc("advance", 120, 900),
+               rpc("team_abcdef12", 999, 1), rpc("has space", 999, 1)]
+        path = event_file({"service": PROD, "id": "window", "needles": "CloudDO"})
+        try:
+            code, _, _, upload = run_main(["--from", "2026-11-11T13:20:00Z", "--from-event", path],
+                                          response={"result": {"events": {"events": evs}}})
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, header, rows = upload.call_args.args
+        ranked = [(r.get("rpc"), r["n"], r["cpu_ms"]) for r in header["cpu_by_shape"]]
+        self.assertEqual(ranked, [(None, 2, 1998), ("advance", 1, 120), ("machineGet", 2, 8)])
+        self.assertEqual({r.get("entry") for r in header["cpu_by_shape"]}, {"CloudDO"})
+        get = next(r for r in rows if r.get("rpc") == "machineGet")
+        self.assertEqual((get["n"], get["cpu_ms"], get["wall_ms"], get["cpu_max_ms"]), (2, 8, 100, 5))
+        self.assertNotIn("team_abcdef12", json.dumps([header, rows]))
+
     def test_cmux_vm_store_failure_keeps_its_sqlstate(self):
         # 2026-11-28 21:02Z: production "cmux-vm store query failed" rows read with no code; TOKEN dropped 53300.
         def store_line(code):
@@ -319,6 +345,54 @@ class GuardTests(unittest.TestCase):
         text = json.dumps(rows) + out
         for leak in (VM, logs.base.tag(VM), "hunter2"):
             self.assertNotIn(leak, text)
+
+    def test_cmux_vm_window_keeps_the_address_census_and_drops_network_ids_and_slugs(self):
+        # workers/cmux-vm address-census.ts censusLogLines (cmux#66133): unlisted, run 46220753998 kept 0 rows.
+        census = event({"event": "cmux_vm_address_census", "environment": "production", "at": "2026-11-29T03:05:00Z",
+                        "account": {"total": 400, "running": 9, "starting": 0, "paused": 245, "pausing": 0,
+                                    "stopped": 146, "holding": 254},
+                        "owners": {"internal": 203, "customer": 51, "internalPaused": 200, "customerPaused": 45,
+                                   "listed": 400, "complete": True},
+                        "networks": [{"id": "vpc_hunter2", "slug": "acme-secret-team", "cidr": "10.0.0.0/20",
+                                      "capacity": 4094, "held": 30, "ratio": 0.00733},
+                                     {"id": "vpc_bot", "slug": "slack-bot", "cidr": "10.166.100.0/24",
+                                      "capacity": 254, "held": 254, "ratio": 1},
+                                     {"id": "vpc_x", "slug": "x", "cidr": "8.8.8.0/24 hunter2", "capacity": 254,
+                                      "held": 1, "ratio": 0.004}],
+                        "networksComplete": True, "alerts": 1})
+        alert = event({"event": "cmux_vm_address_alert", "environment": "production", "network": "vpc_bot",
+                       "slug": "slack-bot", "cidr": "10.166.100.0/24", "held": 254, "capacity": 254, "ratio": 1,
+                       "threshold": 0.8, "internal": 203, "customer": 51, "internal_paused": 200,
+                       "customer_paused": 45})
+        path = event_file({"service": VM_PROD, "id": "window", "needles": "cmux_vm_address"})
+        try:
+            code, out, _, upload = run_main(["--from", "2026-11-29T03:00:00Z", "--from-event", path],
+                                            response={"result": {"events": {"events": [census, alert]}}})
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, _, rows = upload.call_args.args
+        kept = {r["log"]["event"]: r["log"] for r in rows}
+        self.assertEqual(kept["cmux_vm_address_census"], {
+            "event": "cmux_vm_address_census", "environment": "production",
+            "account": {"total": 400, "running": 9, "starting": 0, "paused": 245, "pausing": 0, "stopped": 146,
+                        "holding": 254},
+            "owners": {"internal": 203, "customer": 51, "internalPaused": 200, "customerPaused": 45, "listed": 400,
+                       "complete": True},
+            "networks": [{"held": 254, "capacity": 254, "cidr": "10.166.100.0/24", "ratio": 1.0},
+                         {"held": 30, "capacity": 4094, "cidr": "10.0.0.0/20", "ratio": 0.007},
+                         {"held": 1, "capacity": 254, "ratio": 0.004}],
+            "networksComplete": True, "alerts": 1})
+        self.assertEqual(kept["cmux_vm_address_alert"], {
+            "event": "cmux_vm_address_alert", "environment": "production", "held": 254, "capacity": 254,
+            "internal": 203, "customer": 51, "internal_paused": 200, "customer_paused": 45,
+            "cidr": "10.166.100.0/24", "ratio": 1.0, "threshold": 0.8})
+        text = json.dumps(rows) + out
+        for leak in ("vpc_", "hunter2", "acme-secret-team", "slack-bot", "8.8.8.0"):
+            self.assertNotIn(leak, text)
+
+    def test_the_address_census_is_a_window_needle(self):
+        self.assertEqual(logs.window_needle(["cmux_vm_address_census"]), "cmux_vm_address_census")
 
     def test_team_read_keeps_the_snapshot_reapers_census_and_drops_its_ids(self):
         # cmux-platform Sweep.ts reapSnapshots: `{"event": ...}` lines, dropped as unlisted before (run 46141895410).
@@ -1163,7 +1237,9 @@ class TeamOfTests(unittest.TestCase):
         self.assertNotIn(VM, public)
         self.assertNotIn(TEAM, json.dumps([header, rows]))
 
-    def test_none_or_several_teams_refuse_before_a_team_query(self):
+    def test_none_or_several_teams_publish_the_machine_read(self):
+        """Run 46216484085 (2026-11-29): a 1-minute team_of read named 0 teams, exited 1 and showed on NOW as a base
+        red of feat-cmux-next; the machine's own lines, already fetched, are the read instead."""
         cases = {
             "none": [event({"msg": LISTED, "machine": VM})],
             "several": [event({"msg": LISTED, "machine": VM, "team": TEAM}),
@@ -1175,11 +1251,14 @@ class TeamOfTests(unittest.TestCase):
             with self.subTest(case=name):
                 code, out, query, up = run_main(self.args("team_of:" + VM),
                                                 response={"result": {"events": {"events": events}}})
-                self.assertIsInstance(code, SystemExit)
-                self.assertIn("not one", str(code))
-                self.assertNotIn(VM, str(code))
+                self.assertEqual(code, 0)
+                self.assertNotIn(VM, out)
                 self.assertEqual(query.call_count, 1)
-                up.assert_not_called()
+                header = up.call_args.args[1]
+                self.assertEqual(header["id_kind"], "vm")
+                self.assertEqual(header["id"], logs.base.tag(VM))
+                self.assertEqual(header["team_of"], logs.base.tag(VM))
+                self.assertNotEqual(header["team_of_teams"], 1)
 
     def test_refuses_on_cmux_vm_and_bad_forms(self):
         for ident, service in (("team_of:" + VM, VM_STAGING), ("team_of:" + TEAM, STAGING), ("team_of:", STAGING)):
