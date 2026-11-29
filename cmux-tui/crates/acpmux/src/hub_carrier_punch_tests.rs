@@ -651,9 +651,19 @@ async fn punch_pair_side() {
             tokio::sync::mpsc::unbounded_channel::<(TcpStream, &'static str)>();
         {
             let (punches, ends_tx) = (punches.clone(), ends_tx.clone());
+            // Open from now until the punch is over: the side may wait up to a run's spacing for
+            // its start, and a listener bounded from now (5 s, as before) was gone by then.
+            let epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs_f64();
+            let until = tokio::time::Instant::now()
+                + Duration::from_secs_f64((start - epoch).max(0.0))
+                + PUNCH_WINDOW
+                + Duration::from_secs(4);
             tokio::spawn(async move {
                 while let Ok(Ok((mut tcp, _))) =
-                    tokio::time::timeout(Duration::from_secs(5), listener.accept()).await
+                    tokio::time::timeout_at(until, listener.accept()).await
                 {
                     let Some(n) = nonce else {
                         let _ = ends_tx.send((tcp, "accepted"));
