@@ -42,6 +42,7 @@
 //! so an idle session wakes nothing (tails written since their last sync
 //! wake it once more, for that sync).
 
+mod gzip;
 mod memory_budget;
 mod parked_trim;
 mod recovery;

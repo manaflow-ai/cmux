@@ -30,9 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
-use flate2::Compression;
 use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
 
 use super::{OutputWindow, PersistencePolicy, TerminalLog};
 use crate::resource::TerminalPublicId;
@@ -276,9 +274,7 @@ fn append_frame(
     bytes: &[u8],
 ) -> anyhow::Result<()> {
     fs::create_dir_all(terminal_directory)?;
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(bytes)?;
-    let compressed = encoder.finish()?;
+    let compressed = super::gzip::member(bytes)?;
     let mut verified = segments.verified.lock().unwrap_or_else(PoisonError::into_inner);
     // Append to the newest file while it is small. A file this daemon did
     // not leave at its current length (an earlier run, a crash) is checked

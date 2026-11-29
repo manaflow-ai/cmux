@@ -26,9 +26,6 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
-
 use crate::resource::TerminalPublicId;
 
 /// Lines a parked snapshot keeps from 1 to 7 days.
@@ -276,9 +273,7 @@ fn trim(directory: &Path, terminal_id: &TerminalPublicId, lines: usize) -> anyho
         .as_object_mut()
         .ok_or_else(|| anyhow::anyhow!("the snapshot header is not an object"))?
         .insert("kept_lines".to_owned(), serde_json::json!(lines));
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&bytes)?;
-    let compressed = encoder.finish()?;
+    let compressed = super::gzip::member(&bytes)?;
     let staged = file.with_extension(format!("{}.tmp", super::snapshot::SUFFIX));
     {
         let mut out = fs::File::create(&staged)?;

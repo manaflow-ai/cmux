@@ -22,9 +22,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use flate2::Compression;
 use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
 
 use crate::resource::TerminalPublicId;
 use crate::workspace_registry::terminal_respawn_store::TerminalReplay;
@@ -64,9 +62,7 @@ pub(super) fn append(
 ) -> anyhow::Result<()> {
     fs::create_dir_all(directory)?;
     let target = path(directory, terminal_id);
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(bytes)?;
-    let compressed = encoder.finish()?;
+    let compressed = super::gzip::member(bytes)?;
     let mut frame = Vec::with_capacity(FRAME_HEADER_BYTES + compressed.len());
     frame.extend_from_slice(&start.to_le_bytes());
     frame.extend_from_slice(&u32::try_from(compressed.len())?.to_le_bytes());
