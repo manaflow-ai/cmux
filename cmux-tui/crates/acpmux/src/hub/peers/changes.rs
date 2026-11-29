@@ -289,14 +289,14 @@ fn fold_session_changes(notices: Vec<Notice>) -> Vec<(Notice, Vec<(String, u64)>
             continue;
         };
         let mut earlier = Vec::new();
-        if let Some(at) = open.remove(&k) {
-            if folds {
-                let (before, mut kinds) = out[at].take().expect("an open slot is kept");
-                if let crate::peer::PeerNotice::SessionChanged { kind, seq, .. } = before.2 {
-                    kinds.push((kind, seq));
-                }
-                earlier = kinds;
+        if let Some(at) = open.remove(&k)
+            && folds
+            && let Some((before, mut kinds)) = out.get_mut(at).and_then(Option::take)
+        {
+            if let crate::peer::PeerNotice::SessionChanged { kind, seq, .. } = before.2 {
+                kinds.push((kind, seq));
             }
+            earlier = kinds;
         }
         if folds {
             open.insert(k, out.len());
