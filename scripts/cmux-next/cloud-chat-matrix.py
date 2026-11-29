@@ -628,8 +628,14 @@ class Matrix:
         self.cli = args.cli or str(Path(args.app) / "Contents/Resources/bin/cmux")
         self.env = dict(os.environ)
         # The token goes to `cloud secret set` on stdin only; no CLI call inherits it.
-        self.claude_token = claude_login_cache.token_from(self.env) if args.cache_claude_login else ""
+        # The first login of the pool whose account still has quota (claude_login_cache.pick), once per run.
+        self.claude_token, self.claude_rotation = claude_login_cache.pick(self.env) if args.cache_claude_login else ("", [])
+        # Every slot spent: the first login still, as before the pool, so its cells fail with the limit words.
+        self.claude_token = self.claude_token or (claude_login_cache.token_from(self.env) if args.cache_claude_login else "")
+        if args.cache_claude_login:
+            print("claude login: " + ("; ".join(self.claude_rotation) or "no candidate"), flush=True)
         self.env.pop(claude_login_cache.TOKEN_ENV, None)
+        self.env.pop(claude_login_cache.POOL_ENV, None)
         self.cached_logins: list[str] = []
         # The Claude connections this run added (claude_login_cache.connect), removed with the logins.
         self.added_connections: list[dict] = []

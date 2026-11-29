@@ -180,18 +180,15 @@ class ShippedAcpmuxCarriesItsFeaturesTests(unittest.TestCase):
 
     def test_grouped_and_inline_builds_resolve_shipping_feature_arguments(self):
         # Execute the workflow's actual command construction, without running Cargo.
-        # The combined thin-LTO command must qualify features by package; the separate
-        # fat-LTO group can use the standalone package's unqualified features.
+        # acpmux-standalone builds in group 1 beside cmux-tui (thin and fat), so its
+        # features are package-qualified in that one command.
         lines = self.WORKFLOW.read_text().splitlines()
         assignments = [line.strip() for line in lines
-                       if line.strip().startswith('acpmux_features=')
-                       or (line.strip().startswith(('acpmux_group=(', 'lead+='))
-                           and '-p acpmux-standalone' in line)]
-        self.assertEqual(len(assignments), 3, "expected feature resolution and both build commands")
+                       if line.strip().startswith('lead+=') and '-p acpmux-standalone' in line]
+        self.assertEqual(len(assignments), 1, "expected the one combined build command")
         script = '\n'.join([
             'set -euo pipefail', 't=$1', 'lead=""',
-            'zb() { echo cargo zigbuild; }', *assignments,
-            'printf "%s\\n" "${acpmux_group[1]}" "$lead"',
+            *assignments, 'printf "%s\\n" "$lead"',
         ])
         for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
                        "x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"]:
@@ -199,13 +196,12 @@ class ShippedAcpmuxCarriesItsFeaturesTests(unittest.TestCase):
                 commands = subprocess.check_output(
                     ['bash', '-c', script, 'shipping-features', target],
                     cwd=ROOT / 'cmux-tui', text=True, timeout=10).splitlines()
-                self.assertEqual(len(commands), 2)
+                self.assertEqual(len(commands), 1)
                 required = ['hub-carrier']
                 if target.endswith('apple-darwin'):
                     required.insert(0, 'tailnet')
-                for command, prefix in zip(commands, ['', 'acpmux-standalone/']):
-                    args = shlex.split(command)
-                    self.assertIn('--features=' + ','.join(prefix + name for name in required), args)
+                args = shlex.split(commands[0])
+                self.assertIn('--features=' + ','.join('acpmux-standalone/' + n for n in required), args)
 
     def test_the_apps_acpmux_carries_the_hub_carrier(self):
         """The app's acpmux is the cmux binary (bin/acpmux aliases bin/cmux), which took acpmux with no features:
