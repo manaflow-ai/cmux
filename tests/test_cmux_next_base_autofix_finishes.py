@@ -601,6 +601,7 @@ if "/artifacts?" in path:
 elif "/workflows/cmux-next-base-autofix.yml/runs?" in path:
     if fail in ("runs", "all"):
         sys.exit(1)
+    # Any completed run (#66777): the own-exports marker, not the run's conclusion, is the proof.
     assert "status=completed" in path and "event=push" in path, path
     for i, sha, _ in data["runs"]:
         print(i, sha)
@@ -630,9 +631,8 @@ else:
         out, calls = self.since(runs[:-1] + [(70, "f" * 40, True)])
         self.assertEqual((out, len(calls)), ("f" * 40 + "\n", 2), calls)
 
-    def test_since_ignores_a_marker_of_a_run_not_in_the_completed_listing(self):
-        # A marker whose run is not in the completed push listing (still running, another branch or event) is not
-        # the start; #66777 counts any completed run whose autofix job uploaded the marker.
+    def test_since_ignores_a_marker_of_a_run_that_did_not_succeed(self):
+        # A run that failed after (or despite) uploading a marker is not in the success listing.
         self.assertEqual(self.since([(9, "c" * 40, False), (7, "a" * 40, True)], markers=[11, 10, 7])[0],
                          "a" * 40 + "\n")
 
