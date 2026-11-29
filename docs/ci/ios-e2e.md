@@ -33,7 +33,7 @@ networking cannot turn this into a direct-path test.
 | --- | --- | --- | --- |
 | `route` | Linux | 5m | Chooses `run_e2e`, `run_clients` (false for a `backend_only` dispatch) and the app tag. |
 | `backend` | Linux (`LINUX_RUNNER`) | 150m | Starts the per-run backend ([Per-run backend](#per-run-backend)), then holds until the macOS job releases it. |
-| `mac-ios-e2e` | macOS (Blacksmith: the `RUNNER_POOLS` `macos_26` member when it is a Blacksmith label, else `blacksmith-6vcpu-macos-26`) | 120m | Builds both apps with the backend's origins baked in, waits for the backend, boots an isolated simulator, signs in, pairs, verifies relay-only defaults, runs the six steps, uploads evidence, and releases the backend. |
+| `mac-ios-e2e` | macOS (Blacksmith: the `RUNNER_POOLS` `macos_26` member when it is a Blacksmith label, else `blacksmith-6vcpu-macos-26`) | 120m | Waits for the backend, then runs the cmux NEXT pair-e2e rig's terminal leg (`scripts/ci/cmux-next-ios-sim.sh pair-e2e terminal`): it builds the tagged DEBUG Mac app and the cmux-next-ios phone app, pairs them by the Mac's dev auto-approve, and runs the six terminal steps from the phone (echo round trip, burst, alternate screen, Ctrl-C, replay after a relaunch, input after it), each checked on the phone's screen rows and on the Mac. Uploads the summary and the leg's screens, and releases the backend. Since #42780 removed the iroh phone listener the legacy `ios/` app and `scripts/e2e/ios-e2e-run.sh` no longer pair, so the job no longer drives them; the backend's iroh-v2 and presence origins are read only by that legacy app. |
 | `ios-e2e-status` | Linux | 5m | Always-run aggregate that reports the routed conclusion. |
 
 `backend` and `mac-ios-e2e` start together after `route`. The macOS job does
