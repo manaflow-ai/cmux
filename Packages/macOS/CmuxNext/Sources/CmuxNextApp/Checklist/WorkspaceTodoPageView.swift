@@ -40,6 +40,7 @@ struct WorkspaceTodoPageView: View {
     }
 
     private var rowActions: WorkspaceTodoRowActions {
+<<<<<<< HEAD
         WorkspaceTodoRowActions(
             toggle: { [model] in model.toggle($0) },
             setState: { [model] in model.setState($0, $1) },
@@ -48,5 +49,19 @@ struct WorkspaceTodoPageView: View {
             cancelEdit: { [model] in model.editing = nil },
             attachImages: { [model] in model.attachImages($0) },
             remove: { [model] in model.remove($0) })
+=======
+        let model = model
+        return WorkspaceTodoRowActions(
+            toggle: { model.toggle($0) },
+            setState: { model.setState($0, $1) },
+            startEditing: { model.editing = $0 },
+            commitEdit: { item, text in
+                model.editing = nil
+                model.edit(item, text: text)
+            },
+            cancelEdit: { model.editing = nil },
+            attachImages: { model.attachImages($0) },
+            remove: { model.remove($0) })
+>>>>>>> origin/feat-cmux-next
     }
 }

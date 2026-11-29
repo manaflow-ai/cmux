@@ -170,7 +170,7 @@ pub(crate) fn set_visibility(
     params: AttachVisibilityParams,
 ) -> anyhow::Result<Value> {
     let viewers =
-        mux.control_clients.snapshot_viewers.set_visible(client, params.surface, params.visible);
+        mux.control_clients().snapshot_viewers.set_visible(client, params.surface, params.visible);
     Ok(json!({"viewers": viewers}))
 }
 
@@ -284,7 +284,7 @@ pub(crate) fn handle_request(
     {
         anyhow::bail!("unsupported_version");
     }
-    let gates = mux.control_clients.snapshot_viewers.gates(client, params.surface);
+    let gates = mux.control_clients().snapshot_viewers.gates(client, params.surface);
     if gates.is_empty() {
         anyhow::bail!("not_attached");
     }
@@ -478,6 +478,8 @@ struct SnapshotWorker {
     tail: Option<PendingTail>,
     /// Output held while the viewer is hidden (`set-attach-visibility`), sent as one `output` event.
     hidden_batch: Vec<u8>,
+    /// `attach-frames-v1`: plain output goes out as OUTPUT frames, not `output` lines.
+    frames: bool,
 }
 
 /// A hidden viewer's batch goes out at once past this many bytes (a hidden `yes` stays bounded).
@@ -503,15 +505,26 @@ impl SnapshotWorker {
         self.send_output(&bytes, None)
     }
 
-    /// Send one `output` event at the viewer's position.
+    /// Send one `output` event at the viewer's position (the offset after its last byte). An
+    /// `attach-frames-v1` viewer gets plain output as OUTPUT frames, whose offset is that of
+    /// the first byte; output with a colors sidecar stays one JSON line.
     fn send_output(&self, output: &[u8], colors: Option<&Value>) -> bool {
-        match self.writer.send_snapshot_output_backpressured(
-            self.surface_id,
-            output,
-            (self.generation, self.offset),
-            colors,
-            &self.outbound_stream,
-        ) {
+        let sent = if self.frames && colors.is_none() {
+            self.writer.send_output_frames_backpressured(
+                output,
+                self.offset.saturating_sub(output.len() as u64),
+                &self.outbound_stream,
+            )
+        } else {
+            self.writer.send_snapshot_output_backpressured(
+                self.surface_id,
+                output,
+                (self.generation, self.offset),
+                colors,
+                &self.outbound_stream,
+            )
+        };
+        match sent {
             Ok(()) => true,
             Err(error) => {
                 handle_attach_send_error(&self.lifecycle, &error);
@@ -731,7 +744,7 @@ impl SnapshotWorker {
             &self.lifecycle,
             &self.outbound_stream,
         );
-        self.mux.control_clients.snapshot_viewers.unregister(
+        self.mux.control_clients().snapshot_viewers.unregister(
             self.client,
             self.surface_id,
             self.outbound_stream.id,
@@ -829,7 +842,7 @@ fn attach(
         rollback_failed_attach(mux, client, surface_id, outbound_stream.id, size_rollback);
         return Err(error.into());
     }
-    mux.control_clients.snapshot_viewers.register(
+    mux.control_clients().snapshot_viewers.register(
         client,
         surface_id,
         outbound_stream.id,
@@ -849,6 +862,7 @@ fn attach(
         offset,
         tail,
         hidden_batch: Vec::new(),
+        frames: mux.control_clients().supports_capability(client, super::ATTACH_FRAMES_CAPABILITY),
     };
     let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
     let spawned =
@@ -856,7 +870,7 @@ fn attach(
             if worker_committed.recv().is_ok() {
                 worker.run();
             } else {
-                worker.mux.control_clients.snapshot_viewers.unregister(
+                worker.mux.control_clients().snapshot_viewers.unregister(
                     worker.client,
                     worker.surface_id,
                     worker.outbound_stream.id,
@@ -865,7 +879,7 @@ fn attach(
         });
     if let Err(error) = spawned {
         lifecycle.cancel();
-        mux.control_clients.snapshot_viewers.unregister(client, surface_id, outbound_stream.id);
+        mux.control_clients().snapshot_viewers.unregister(client, surface_id, outbound_stream.id);
         rollback_failed_attach(mux, client, surface_id, outbound_stream.id, size_rollback);
         return Err(error.into());
     }
