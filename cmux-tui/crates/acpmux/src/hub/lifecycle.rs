@@ -1102,17 +1102,7 @@ impl Hub {
         }
         let current = self.opencode_ask_now(session, profile).await;
         let profile = current.as_ref().unwrap_or(profile);
-        // A harness that runs a `cmux-tui` verb the installed cmux-tui lacks (acpmux updated
-        // without it) is not spawned: the start fails at once naming the verb and the fix
-        // (`peer_verbs.rs`), read once per binary, logged once.
-        let argv = profile.argv.clone();
-        if let Ok(Err(e)) =
-            tokio::task::spawn_blocking(move || crate::peer_verbs::check_argv(&argv)).await
-        {
-            return Err(RpcError::new(crate::peer_verbs::PEER_NEEDS_UPDATE, e.message())
-                .with_data(json!({"peer": e.peer, "verb": e.verb, "path": e.path})));
-        }
-        self.record_spawn_inputs(session, profile).await;
+        self.record_spawn_inputs_if_peer_serves(session, profile).await?;
         // What the agent runs is this argv, not the creation's (`FullAccessView::of_session`). On
         // disk before the agent starts: a daemon that dies while it starts leaves a host the next
         // one judges by this argv (review 44 of #23322). Not left to the folder check's save, which

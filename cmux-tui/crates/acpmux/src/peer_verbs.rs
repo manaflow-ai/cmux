@@ -156,6 +156,12 @@ pub fn called_verb(argv: &[String]) -> Option<(PathBuf, Verb)> {
 }
 
 /// A start whose argv runs a `cmux-tui` verb the installed one lacks: why it is not started.
+/// Whether `cli` serves [`REPO_MCP_LAZY`]; shaped for `Option::filter` on the found binary. A
+/// cmux-tui without it counts as none, so project MCP servers start at once (logged once).
+pub fn serves_mcp_lazy(cli: &impl AsRef<Path>) -> bool {
+    served(cli.as_ref(), REPO_MCP_LAZY)
+}
+
 pub fn check_argv(argv: &[String]) -> Result<(), PeerNeedsUpdate> {
     check_argv_by(argv, &probe)
 }
