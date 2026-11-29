@@ -7296,9 +7296,20 @@ jobs:
       - *x1
       - *x2
       - *one-zig-kept
-      - *pb1
+      # Restore only: the guest reads nightly-next-one's Zig and helper caches and saves none, so this job adds no
+      # cache save beyond the ones nightly-next-one already makes (tests/test_ci_no_run_scoped_cache_keys.py).
+      - name: Cache Zig packages
+        if: inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with: *zig-cache
       - *one-helper-key
-      - *pb2
+      - name: Cache the Ghostty CLI helper
+        id: helper-cache
+        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/Library/Caches/cmux/ghostty-cli-helper
+          key: ${{ steps.helper-cache-key.outputs.key }}
       - *one-helper-build
       - *x4
       - *pb3
@@ -7330,7 +7341,7 @@ jobs:
       - *one-release-build
       - *x34
       - *x35
-      - *x36
+      # No "Save the OptChat Chief cache" here: nightly-next-one saves it when it compiles; the guest only reads it.
       - *x37
       - *pb5
       - *x38

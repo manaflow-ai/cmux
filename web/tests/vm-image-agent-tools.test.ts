@@ -23,7 +23,6 @@ import {
   cuaRefuseScript,
   agentToolsFiles,
   agentToolsLinkCommand,
-  namedCheck,
   agentToolsProfileScript,
   browserRoleBakePhases,
   CUA_UNIT,
@@ -64,6 +63,7 @@ import {
   desktopStarterScript,
   NO_NEW_PRIVS_ENV,
   WORK_USER_CMUX_JSON_TEXT,
+  namedCheck,
 } from "../scripts/cmux-vm-image/agent-tools";
 import { bakeOptionsFromArgv, daemonUnit, desktopRecord, refusedFirstUsePackages } from "../scripts/cmux-vm-image/bake";
 import { CURRENT_BIN, type InputsLock, type LockedProgram, readInputsLock, rolesManifest, storeEntry } from "../scripts/cmux-vm-image/lock";
@@ -1090,6 +1090,21 @@ describe("browserStallDiagnosticsCommand", () => {
 });
 
 describe("image tools (bc, browser on PATH)", () => {
+  test("the agents layer does not run cmux: this lock's cmux-tui arrives in the app layer (roll 46228478948)", async () => {
+    const m = await import("../scripts/cmux-vm-image/agent-tools");
+    const link = m.agentToolsLinkCommand("/opt/x/chrome");
+    expect(link).not.toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
+    expect(link).not.toContain(`test -x ${m.AGENT_TOOLS_BIN}/cmux &&`);
+    expect(link).not.toContain(`test -x ${m.AGENT_TOOLS_BIN}/cmux;`);
+    const check = m.agentToolsCmuxCheckCommand();
+    expect(check).toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
+    expect(check).toContain("agent-tools-cmux: check failed: cmux --version");
+    await bashSyntax(check);
+    const bake = readFileSync(new URL("../scripts/cmux-vm-image/bake.ts", import.meta.url), "utf8");
+    const app = bake.slice(bake.indexOf("await wireCmuxTui(ctx);\n  if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);"));
+    expect(app.length).toBeLessThan(bake.length);
+  });
+
   test("the profile exports the baked browser and the bake links and runs it headless", async () => {
     const m = await import("../scripts/cmux-vm-image/agent-tools");
     expect(m.agentToolsProfileScript("/opt/x/chrome")).toContain("export CHROME_BIN=/opt/x/chrome");
@@ -1139,7 +1154,7 @@ describe("a failing agent-tools-link check names itself (rolls 46227523819, 4622
     expect(r.stdout.trim()).toBe("after");
     expect(r.stderr).toBe("");
     const link = agentToolsLinkCommand("/opt/x/chrome");
-    for (const label of ["browser link and headless run", "cmux and cmux-cua executable", "display and cua units not running at bake", "cmux --version"])
+    for (const label of ["browser link and headless run", "cmux-cua executable", "display and cua units not running at bake"])
       expect(link).toContain(`agent-tools-link: check failed: ${label}`);
     await bashSyntax(link);
   });

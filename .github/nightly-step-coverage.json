@@ -593,6 +593,8 @@
         "Build nightly app (Release)": {"nightly_only": "xcodebuild Release of the cmux scheme with the CMUX_NEXT_REQUIRE_* helpers and both architectures on a Mac; PR CI covers parts of it in cmux-next.yml release-compile (CmuxNextApp Release) and cmux-scheme-compile (cmux scheme, Debug)"}
       },
       "nightly-next-prebuild": {
+        "Cache Zig packages": {"plumbing": true, "note": "restore only: the guest reads nightly-next-one's cache and saves none"},
+        "Cache the Ghostty CLI helper": {"plumbing": true, "note": "restore only: the guest reads nightly-next-one's cache and saves none"},
         "Clear stale git locks (self-hosted reused workspace)": {"plumbing": true},
         "Checkout build ref (compile guest)": {"plumbing": true},
         "Skip when nightly-next-one compiles this run itself": {"plumbing": true},
@@ -635,7 +637,6 @@
         "Build nightly app (Release)": {"nightly_only": "xcodebuild Release of the cmux scheme with the CMUX_NEXT_REQUIRE_* helpers and both architectures on a Mac; PR CI covers parts of it in cmux-next.yml release-compile (CmuxNextApp Release) and cmux-scheme-compile (cmux scheme, Debug)"},
         "Bundle the OptChat Chief and the iPhone host": {"pr": "ci-guards.yml:workflow-guard-tests:Validate nightly helper builds beside the Release build", "note": "joins the background Chief, iPhone host and Screen Sharing helper builds and runs bundle-optchat-chief.sh, bundle-mobile-host.sh and bundle-screen-sharing-helper.sh on the Release app; tests/test_nightly_helpers_beside_release_build.py runs the join on fixtures"},
         "Read whether the OptChat Chief was rebuilt": {"plumbing": true, "note": "reads the build script's reused/built result so only a rebuilt Chief entry is saved; scripts/cmux-next/tests/optchat-chief-input-cache.test.sh checks the result"},
-        "Save the OptChat Chief cache": {"plumbing": true, "note": "publishes a rebuilt Chief artifact as a new generation of the exact source and environment key"},
         "Mark the kept Release DerivedData built (dedicated nightly-next builder)": {"plumbing": true},
         "Finish the third-party notices": {"plumbing": true, "note": "joins the background notices run (continue-on-error: a failed one packs no hand-off and the next step generates them); tests/test_nightly_background_steps.py runs both outcomes on fixtures"},
         "Generate third-party notices (cmux-next)": {"table": "rust-notices", "note": "the same generation runs on a landing head (cmux#59540's IJG license stopped this step); cmux-next-guards.yml:rust-notices-tree runs it with full-ci and on the feat-cmux-next push"},
