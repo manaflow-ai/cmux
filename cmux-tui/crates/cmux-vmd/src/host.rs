@@ -104,6 +104,13 @@ pub struct Config {
     /// Only a caller that drives the guest through this API should opt in: work the guest starts
     /// on its own (a background build, a model stream it holds) does not count as activity.
     pub idle_pause_seconds: u64,
+    /// Per-machine abuse limits and egress pool (`net::Limits`); the default limits nothing.
+    pub limits: net::Limits,
+    /// Quarantine a machine whose dropped tcp/25 attempts in one abuse sweep reach this; 0 is off.
+    pub quarantine_smtp: u64,
+    /// Quarantine a machine whose new connections dropped over the rate limit in one abuse
+    /// sweep reach this (a port scan or a flood); 0 is off.
+    pub quarantine_rate: u64,
     /// File contents and exec output cross the vsock as raw bytes after the frame instead of
     /// base64 inside JSON ([`crate::proto`], "Raw bodies"). A guest from before raw bodies still
     /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
@@ -127,6 +134,9 @@ impl Default for Config {
             pause_to_disk: false,
             evict_paused: true,
             idle_pause_seconds: 0,
+            limits: net::Limits::default(),
+            quarantine_smtp: 0,
+            quarantine_rate: 0,
             raw_guest_io: false,
         }
     }
@@ -280,6 +290,9 @@ struct State {
 pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
 
 /// How often the idle-pause sweep looks.
+mod abuse;
+pub use abuse::{ABUSE_SWEEP, QUARANTINE_LABEL};
+
 const IDLE_SWEEP: Duration = Duration::from_secs(1);
 /// How often each console.log is cut back under [`console::MAX`]; a serial console writes far
 /// less than that cap in this time.
@@ -447,7 +460,7 @@ impl Host {
         for d in ["images", "machines", "snapshots"] {
             tokio::fs::create_dir_all(cfg.root.join(d)).await?;
         }
-        net::init_host(cfg.ipv6).await?;
+        net::init_host(cfg.ipv6, &cfg.limits).await?;
         let host = Arc::new(Self {
             cfg,
             state: Mutex::new(State::default()),
@@ -483,6 +496,7 @@ impl Host {
                 host.pause_idle(Instant::now()).await;
             }
         });
+        abuse::spawn_sweep(&host);
         let weak = Arc::downgrade(&host);
         host.scope.spawn_until_cancelled("console-cap", async move {
             let mut tick = tokio::time::interval(CONSOLE_SWEEP);
@@ -553,6 +567,9 @@ impl Host {
             match (meta, found) {
                 (Some(meta), Some(Found::Running)) => {
                     net::apply_egress(&Slot { n: meta.slot }, &meta.egress).await?;
+                    if meta.labels.contains_key(QUARANTINE_LABEL) {
+                        net::quarantine(&Slot { n: meta.slot }).await?;
+                    }
                     let mut st = self.lock_state();
                     st.slots.insert(meta.slot);
                     st.machines.insert(meta.id.clone(), meta);
@@ -565,6 +582,9 @@ impl Host {
                         net::apply_egress(&slot, &meta.egress).await?;
                     } else {
                         net::setup(&slot, &meta.egress).await?;
+                    }
+                    if meta.labels.contains_key(QUARANTINE_LABEL) {
+                        net::quarantine(&slot).await?;
                     }
                     let mut st = self.lock_state();
                     st.slots.insert(meta.slot);
