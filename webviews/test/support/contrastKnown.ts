@@ -68,7 +68,7 @@ export function knownFor(line: ContrastLine): Known | undefined {
 export type GoldenKnown = Known & { looks?: string[] };
 const CLAUDE_LIGHT_INK = ["claude", "studio", "theme-claude-desktop", "theme-customize-leo-daylight-leo-daylight"];
 /** Theme files with no chat stylesheet: tool rows and "Worked for" draw the stock 58% of their text. */
-const STOCK_ACTIVITY_INK = ["theme-moss", "appearance"];
+const STOCK_ACTIVITY_INK = ["theme-moss", "appearance", "theme-sumi"];
 /**
  * Looks whose whole palette reads under the minimum (found 2026-11-23, after they landed): held look-wide
  * (element "*"), so every other look still fails on the same element. Each is the look's own fix to make.
