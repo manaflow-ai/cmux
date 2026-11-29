@@ -6698,6 +6698,9 @@ GUARD_WORKFLOWS = {
                          "push-attribution", "same-tree-status-daemon", "same-tree-status-scheme"), _PUBLISH),
         "pure-checks-coalesce": "the window gate (base-coalesce.yml): decides whether a push runs the pure checks, "
                                 "reads no tree",
+        # #67588 (CI_POSTMERGE_BATCH): the feat-cmux-next push's batch window, the same base-coalesce.yml gate.
+        "postmerge-batch": "the window gate (base-coalesce.yml): decides whether a push runs the heavy jobs, "
+                           "reads no tree",
         "generated-files-base-red": "decides whether generated-files skips while the base is red (base_red_skip.py); "
                                     "it checks nothing itself",
     },
