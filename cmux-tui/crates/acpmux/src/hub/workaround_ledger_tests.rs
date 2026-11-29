@@ -110,7 +110,7 @@ fn read_keeps_the_window() {
     assert_eq!(read(&path, 0).len(), 2);
 }
 
-fn chain(procs: &[(u32, u32, &str)]) -> impl Fn(u32) -> Option<ProcArgs> + Copy + '_ {
+fn chain<'a>(procs: &'a [(u32, u32, &'a str)]) -> impl Fn(u32) -> Option<ProcArgs> + Copy + 'a {
     move |pid| {
         procs.iter().find(|p| p.0 == pid).map(|p| ProcArgs {
             pid: p.0,

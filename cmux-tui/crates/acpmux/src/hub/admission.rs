@@ -545,6 +545,9 @@ impl Hub {
             });
             let made = Arc::new(Making::for_lane(lane.as_ref().map(|l| l.id.clone())));
             admitting.push(made.clone());
+            let max =
+                registry.as_deref().zip(machine.as_deref()).and_then(|(r, m)| max_lanes(r, m));
+            let over = verdict.over.as_ref().map(|o| (o.live, o.max));
             (
                 verdict,
                 fillers,
@@ -555,13 +558,8 @@ impl Hub {
                     placed: None,
                     freed: None,
                     live,
-                    max: verdict.over.as_ref().or(verdict.last_slot.as_ref()).map(|o| o.max).or(
-                        registry
-                            .as_deref()
-                            .zip(machine.as_deref())
-                            .and_then(|(r, m)| max_lanes(r, m)),
-                    ),
-                    over: verdict.over.as_ref().map(|o| (o.live, o.max)),
+                    max,
+                    over,
                 },
                 lane,
             )

@@ -138,7 +138,8 @@ pub fn launcher_in(lookup: impl Fn(u32) -> Option<ProcArgs> + Copy, pid: u32) ->
         let Some(p) = lookup(at) else { break };
         let first = p.argv.first().map(String::as_str).unwrap_or_default();
         let first = first.split_once(": ").map_or(first, |(head, _)| head);
-        let name = base(first).trim_start_matches('-');
+        // `sshd-session: cmux@notty` may come as one argv word or split at its spaces.
+        let name = base(first).trim_start_matches('-').trim_end_matches(':');
         if SSH_LOGINS.contains(&name) {
             ssh = true;
             break;

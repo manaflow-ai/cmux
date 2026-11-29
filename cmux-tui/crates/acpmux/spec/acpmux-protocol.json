@@ -3605,6 +3605,7 @@
         "autoPlace": true,
         "beforePromptId": true,
         "build": true,
+        "bypassWhy": true,
         "callerKind": true,
         "callerProtocol": true,
         "callerSession": true,
@@ -3669,7 +3670,9 @@
         "requireFullAccess": true,
         "resend": true,
         "restricted": true,
+        "roles": true,
         "route": true,
+        "routed": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
         "senderToken": true,
@@ -4466,11 +4469,39 @@
     "CreatedBy": {
       "description": "Who created a session (`hub/created_by.rs`), the shape cmux-tui's\n`workspace.create {created_by}` takes.",
       "properties": {
+        "host": {
+          "description": "The host the create was launched from (`start_gate::host_label` there): this host, or\nthe peer that forwarded it (RFD 0220's workaround ledger).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "$ref": "#/types/CreatorKind"
         },
+        "lead": {
+          "description": "For an `agent`: the root of `session`'s tree (`Hub::lineage_of`), `session` itself for a\nroot: the lead a bypass is owned by (RFD 0220's NOW row).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "process": {
+          "description": "For a `script`: the program that launched it (`sender_program::find`), e.g.\n`next_autoland`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session": {
           "description": "The acpmux session whose agent created it; only for `agent`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "description": "`ssh`: a `script` launched from an ssh login (`ssh HOST acpmux new`), not routed by a\ndaemon (`hub/workaround_ledger.rs`).",
           "type": [
             "string",
             "null"
