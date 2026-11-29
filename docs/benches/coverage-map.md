@@ -433,3 +433,11 @@ docs (the ds&a fan-out brief). Each one's correctness test sits beside it.
 | `tools/bench_agent_memory_search.py` | `tools/agent-memory search` | 13k sources | p50 1.7 s → 6 ms (leo-workspace#13282) | yes | `tools/test_agent_memory.py` |
 | `tools/bench_agent_memory_fingerprint.py` | `agent-memory` staleness fingerprint | 13k sources | 3.6 s → 0.69 s (leo-workspace#13291) | yes (runs in a throttled child, off the query path) | `tools/test_agent_memory.py` |
 | `tools/bench_rfd_update.py` | `tools/rfd find` and `rfd update` | 336 and 3,360 docs | at 3,360 docs: query 1,505 → 430 ms (leo-workspace#13340); update p95 2,492 → 1,731 ms (leo-workspace#14288); query p50 639 ms, p95 895 ms on a loaded lane VM (load 13-32) | update: yes (1,731 ms p95, leo-workspace#14288); query: no (639 ms p50 against 300 ms, tracked in leo-workspace#13352) | `tools/test_rfd.py` |
+
+### Agent tooling benches (acpmux)
+
+The agent CLIs' own lookups in this tree: same budget, flat at 10x. Run by hand with `--ignored`.
+
+| bench | tool | scale | result | budget met | test |
+|---|---|---|---|---|---|
+| `cmux-tui/crates/acpmux/src/chats/text_held_tests.rs` (`agent_search_bench_10k_vs_100k_lines`) | `cmux agent search` (`_acpmux/chats_search`) | one chat of 10k and of 100k transcript lines | per query: the transcript read grew with the lines; the held text answers in the same time at 10k and 100k (asserted within 3x + 1 ms) | yes: flat at 10x | `held_answer_is_finds_over_the_turns_on_random_chats` (property test against `find` over the turns) |
