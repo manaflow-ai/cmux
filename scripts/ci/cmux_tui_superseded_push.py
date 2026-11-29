@@ -183,11 +183,14 @@ def branch_head(branch: str) -> str | None:
     return data.get("object", {}).get("sha", "")
 
 
+GONE = "no longer exists; keeping the run"
+
+
 def lane_verdict(ref: str, sha: str) -> tuple[bool, str]:
     branch = ref.removeprefix("refs/heads/")
     head = branch_head(branch)
     if head is None:
-        return False, f"{branch} no longer exists; keeping the run"
+        return False, f"{branch} {GONE}"
     if head == sha:
         return False, f"{sha[:12]} is still the head of {branch}"
     return True, f"{branch} moved to {head[:12]}; its newest push publishes that tree"
@@ -364,7 +367,9 @@ def verdict(event: str, ref: str, sha: str, key: str, run_id: str,
                 stale, reason = unreviewed
     else:
         stale, reason = pin_verdict(sha) if ref.startswith(PIN_PREFIX) else lane_verdict(ref, sha)
-        if not stale and ref.startswith(TRUNK_PREFIXES) and attempt == 1:
+        # A deleted integration branch keeps its run with no API call: no pull request can be based on a branch
+        # that is gone, and its lookups would only spend the shared budget.
+        if not stale and ref.startswith(TRUNK_PREFIXES) and attempt == 1 and not reason.endswith(GONE):
             unread = integration_verdict(ref, sha)
             if unread is not None:
                 stale, reason = unread
