@@ -4919,7 +4919,7 @@ python3 scripts/ci/ios_reliability_matrix.py --ios "$out/ios.log" --json "$out/m
 # fleet's pool already compiles and links the whole app (every production target the canary could name) in Debug at
 # every same-repository pull request head (scripts/ci/fleet_compile_result.py --phase app-debug, the record
 # cmux-next.yml's app-compile-fleet reads), so this step reads that one compile instead of compiling again on a Mac.
-# `alone`: it runs after the job's other steps, by when the fleet's compile (submitted at the push) has an answer.
+# `remote`: it waits on the fleet's compile (submitted at the push) beside the job's other steps, using no CPU here.
 # A fork's head is not compiled by the fleet; its Mac Release compile (cmux-next.yml release-compile) compiles it.
 # No pass (a fail, or no verdict in 25 min): the Mac fallback compiles it (Leo, 2026-11-25: "having our mac fleet be
 # able to like... exist as fallbacks if we fucked up logic for linux and whatnot is still fine").
@@ -4927,7 +4927,7 @@ python3 scripts/ci/ios_reliability_matrix.py --ios "$out/ios.log" --json "$out/m
 # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" and "we need to not only build, but use".
 job = "linux"
 timeout = 1800
-alone = true
+remote = true
 title = "Swift canary (build fleet)"
 about = "the build fleet's Debug compile of the app at the pull request's head, every target the change reaches (fleet_compile_result.py --phase app-debug)"
 inputs = ["Packages/macOS/CmuxNext/Sources/**.swift"]
@@ -4994,8 +4994,8 @@ esac
 job = "linux"
 land_gate = true
 timeout = 1800
-# `alone`, as the canary: a 30 min bound in a shared wave would set every wave's length (test_the_job_timeout_covers_setup_and_every_wave).
-alone = true
+# `remote`, as the canary: it waits on the fleet beside the other steps, outside their CPU slots and waves.
+remote = true
 title = "Swift test targets compile (build fleet)"
 about = "the build fleet's test-target compile (swift build --build-tests) of the macOS packages and CmuxNext test targets the change reaches (compile_test_plan.py, fleet_compile_result.py --phase test-compile), red only when the base compiles them"
 inputs = [
