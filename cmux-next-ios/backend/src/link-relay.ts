@@ -29,9 +29,9 @@ export const RELAY_BUCKETS = { frames: { rate: 1500, burst: 3000 }, bytes: { rat
  */
 const MAX_WAITING = 256
 /** A refusal holds at least this long (the hub's retry-after can be shorter on a fresh minute). */
-const MIN_HOLD_MS = 250
+export const MIN_HOLD_MS = 250
 /** A hub that failed is not asked again for this long, and nothing is relayed meanwhile (fail closed). */
-const HUB_ERROR_HOLD_MS = 1000
+export const HUB_ERROR_HOLD_MS = 1000
 
 /** A notice (`peer` offline, `error`) goes to one socket at most this often per kind. */
 export const RELAY_NOTICE_INTERVAL_MS = 5000

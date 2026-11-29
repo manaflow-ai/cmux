@@ -39,12 +39,14 @@ pub(super) async fn run(
     let to_meta = json!({"socket": socket});
     let watch = json!({"socket": socket});
     let running = (interrupt, after_turn);
+    // A folder `--cwd` names is whatever it is there, never the chat's own.
+    let there = cwd.map(|cwd| There { cwd, same_folder: false });
     let reach = (
         Some(Reach::Socket { path: std::path::absolute(crate::config::socket_path())? }),
         Some(Reach::Socket { path: socket.clone() }),
     );
     let moved =
-        move_chat(&src, &dst, &dst_init, &id, Some(watch), cwd, name, running, to_meta, reach)
+        move_chat(&src, &dst, &dst_init, &id, Some(watch), there, name, running, to_meta, reach)
             .await?;
     if json_out {
         print_json(&moved);
@@ -68,6 +70,10 @@ pub(super) struct Begun {
     pub(super) history_after: Option<u64>,
     /// When the source answered the begin: the freeze runs from `frozenMs` before it.
     pub(super) begun_at: std::time::Instant,
+    /// What each begin [`begin_move_live`] asked again after answered, in order
+    /// (`tool_in_flight`, `compacting`): the move receipt names them, so a turn that ended while
+    /// the move waited reads apart from one the move lost.
+    pub(super) waits: Vec<&'static str>,
 }
 
 /// A prefix of the chat staged on the target before the freeze (`hub/transfer_precopy.rs`).
@@ -158,11 +164,13 @@ pub(super) async fn begin_move_live(
     let mut staged = staged;
     let until = std::time::Instant::now() + wait;
     let mut said = false;
+    let mut waits = Vec::new();
     loop {
         let late = std::time::Instant::now() >= until;
         match begin_with(src, id, watch.clone(), (late, !late, false), staged, None).await {
             Err(e) if staged.is_some() && refused_as(&e, "transfer.diverged") => staged = None,
             Err(e) if !late && waits_for_turn(&e) => {
+                waits.push(wait_reason(&e));
                 if !said {
                     eprintln!(
                         "acpmux: {id}: its turn runs a tool call; the move takes the turn along once \
@@ -173,8 +181,17 @@ pub(super) async fn begin_move_live(
                 }
                 tokio::time::sleep(TOOL_POLL).await;
             }
-            other => return other,
+            other => return other.map(|begun| Begun { waits, ..begun }),
         }
+    }
+}
+
+/// Which wait [`waits_for_turn`] read in `e`, as the move receipt names it.
+fn wait_reason(e: &anyhow::Error) -> &'static str {
+    if format!("{e:#}").contains(&format!("transfer.{}", crate::hub::TOOL_IN_FLIGHT)) {
+        "tool_in_flight"
+    } else {
+        "compacting"
     }
 }
 
@@ -228,7 +245,16 @@ async fn begin_with(
     let staged = staged.filter(|_| begin.get("prefix").is_some());
     let stage_id = staged.map(|s| s.stage_id.clone());
     let history_after = staged.filter(|s| s.history_later).map(|s| s.after_seq);
-    Ok(Begun { begin, transfer_id, epoch, stage_id, as_harness: None, history_after, begun_at })
+    Ok(Begun {
+        begin,
+        transfer_id,
+        epoch,
+        stage_id,
+        as_harness: None,
+        history_after,
+        begun_at,
+        waits: Vec::new(),
+    })
 }
 
 /// Gives the chat back on the source: the move did not happen.
@@ -237,6 +263,16 @@ pub(super) async fn abort_move(src: &mut MoveEnd<'_>, id: &str, begun: &Begun) {
     if let Err(e) = src.request("_acpmux/transfer_abort", abort).await {
         eprintln!("acpmux: the move failed and the chat stays frozen here: {e}");
     }
+}
+
+/// The chat's folder on the target, as a move's finish names it, and whether the move made it
+/// the chat's own folder there (`session_move_plan::same_folder`): the same checkout with
+/// nothing left behind, or its files carried. Only then does the chat's namespace manifest
+/// (`session_manifest.rs`) hold there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct There {
+    pub cwd: String,
+    pub same_folder: bool,
 }
 
 /// Moves the chat `id` from `src` to `dst`, both clients of the daemons' local sockets, and
@@ -248,7 +284,7 @@ pub(super) async fn move_chat(
     dst_init: &Value,
     id: &str,
     watch: Option<Value>,
-    cwd: Option<String>,
+    cwd: Option<There>,
     name: Option<String>,
     running: (bool, bool),
     to_meta: Value,
@@ -467,7 +503,7 @@ pub(super) async fn finish_move(
     dst_init: &Value,
     id: &str,
     begun: &Begun,
-    cwd: Option<String>,
+    cwd: Option<There>,
     name: Option<String>,
     to_meta: Value,
 ) -> Result<Value> {
@@ -484,7 +520,7 @@ pub(super) async fn finish_journaled(
     dst_init: &Value,
     id: &str,
     begun: &Begun,
-    cwd: Option<String>,
+    cwd: Option<There>,
     name: Option<String>,
     (dir, to_meta): (&std::path::Path, Value),
 ) -> Result<Value> {
@@ -531,7 +567,7 @@ async fn finish_noted(
     dst_init: &Value,
     id: &str,
     begun: &Begun,
-    cwd: Option<String>,
+    cwd: Option<There>,
     name: Option<String>,
     to_meta: Value,
 ) -> Result<Value, Failed> {
@@ -723,7 +759,7 @@ async fn copy(
     begin: &Value,
     receive_id: &Value,
     epoch: u64,
-    cwd: Option<String>,
+    cwd: Option<There>,
     name: Option<String>,
 ) -> Result<Value> {
     let id = field(begin, "sessionId").as_str().unwrap_or_default();
@@ -738,8 +774,13 @@ async fn copy(
     paged?;
     let mut finish =
         json!({"receiveId": receive_id, "from": {"sessionId": begin["sessionId"]}, "epoch": epoch});
-    if let Some(cwd) = cwd {
+    if let Some(There { cwd, same_folder }) = cwd {
         finish.set("cwd", json!(cwd));
+        // The target rebinds the chat's namespace manifest only to its own folder
+        // (`hub/transfer_in.rs`); absent, as from an older client, it records one anew.
+        if same_folder {
+            finish.set("sameFolder", json!(true));
+        }
     }
     if let Some(name) = name {
         finish.set("name", json!(name));
