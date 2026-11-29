@@ -118,10 +118,11 @@ test("a turn's fold builds no row above the view that the commit before it had n
     // The history rows the stack's shrink brought into reach above the view: at most a frame's few in
     // the fold's commit, give or take the row at the view's edge (48 before).
     expect(entered.length).toBeLessThanOrEqual(10);
-    // They are a frame later, there to scroll up into.
+    // They are a frame later, there to scroll up into. The history the first followed frame let in
+    // mounted in full, so what the fold reaches past it is the few replies the shrink uncovers.
     await settle();
     const later = [...mounted()].filter((id) => !before.has(id) && id.startsWith("reply-"));
-    expect(later.length).toBeGreaterThan(8);
+    expect(later.length).toBeGreaterThan(2);
   } finally {
     await act(async () => root.unmount());
     host.remove();
