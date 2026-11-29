@@ -140,7 +140,7 @@ impl Capture {
             }
             Self::Set(set) => {
                 let set = tokio::time::timeout(within, set.wait_for(Option::is_some)).await;
-                set.ok().and_then(Result::ok).and_then(|s| *s)
+                set.ok().and_then(Result::ok).and_then(|s| (*s).flatten())
             }
         }
     }
