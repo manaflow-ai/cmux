@@ -72,6 +72,7 @@ OWN_REPOSITORY = {
     "scripts/cmux-next/cloud-journey-proof-record.sh": "fetches only into its own `git init` temp directory of the proof branch",
     "scripts/pr-media.py": "fetches only into its own `git init --bare` cache clone of the media branch",
     "scripts/cmux-next/base-autofix-changed.sh": "fetches into a scratch `git init --bare` repository it just made",
+    "scripts/cmux-next/media/whats-new-clips.py": "pr_media_git_files fetches only into its own `git init --bare` TemporaryDirectory (#67261)",
     "scripts/ci/cmux_next_base_merge_carry.py":
         "clean_merge_tree fetches into a scratch `git init --bare` TemporaryDirectory it just made (#44253)",
     "scripts/cmux-next/base_autofix_pushed_exports.py":
