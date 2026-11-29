@@ -189,6 +189,32 @@ class GuardTests(unittest.TestCase):
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM), "hunter2", "token=abc"):
             self.assertNotIn(leak, text)
 
+    def test_window_ranks_durable_object_cpu_by_rpc_method(self):
+        # Staging CloudDO answered "Durable Object is overloaded" in drill windows (2026-11-28): the window sums
+        # cpuTimeMs and wallTimeMs per shape and ranks the shapes in the header, so one read names the hot path.
+        def rpc(method, cpu, wall):
+            e = event("not json", status=200)
+            del e["$workers"]["event"]["request"], e["$workers"]["event"]["response"]
+            e["$workers"].update({"entrypoint": "CloudDO", "cpuTimeMs": cpu, "wallTimeMs": wall,
+                                  "event": {"rpcMethod": method}})
+            return e
+        evs = [rpc("machineGet", 3, 40), rpc("machineGet", 5, 60), rpc("advance", 120, 900),
+               rpc("team_abcdef12", 999, 1), rpc("has space", 999, 1)]
+        path = event_file({"service": PROD, "id": "window", "needles": "CloudDO"})
+        try:
+            code, _, _, upload = run_main(["--from", "2026-11-11T13:20:00Z", "--from-event", path],
+                                          response={"result": {"events": {"events": evs}}})
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, header, rows = upload.call_args.args
+        ranked = [(r.get("rpc"), r["n"], r["cpu_ms"]) for r in header["cpu_by_shape"]]
+        self.assertEqual(ranked, [(None, 2, 1998), ("advance", 1, 120), ("machineGet", 2, 8)])
+        self.assertEqual({r.get("entry") for r in header["cpu_by_shape"]}, {"CloudDO"})
+        get = next(r for r in rows if r.get("rpc") == "machineGet")
+        self.assertEqual((get["n"], get["cpu_ms"], get["wall_ms"], get["cpu_max_ms"]), (2, 8, 100, 5))
+        self.assertNotIn("team_abcdef12", json.dumps([header, rows]))
+
     def test_cmux_vm_store_failure_keeps_its_sqlstate(self):
         # 2026-11-28 21:02Z: production "cmux-vm store query failed" rows read with no code; TOKEN dropped 53300.
         def store_line(code):
