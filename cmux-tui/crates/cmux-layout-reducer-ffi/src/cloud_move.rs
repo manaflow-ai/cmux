@@ -657,6 +657,10 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let failure: wait::StartFailure = read(request)?;
             json!({ "dropped": wait::link_dropped(&failure) })
         }
+        b"cloud_move_restart_pauses" => {
+            let failure: wait::StartFailure = read(request)?;
+            json!({ "pausesMs": wait::restart_pauses_ms(&failure) })
+        }
         b"cloud_move_link_stale" => {
             let failure: wait::StartFailure = read(request)?;
             json!({ "stale": wait::link_stale(&failure) })
