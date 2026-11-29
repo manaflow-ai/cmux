@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { faceFor } from "./chipFace";
+import { modelFace, providerMark } from "./chipFace";
 import { ModelPicker } from "./ModelPicker";
 import type { ModelPickerProps } from "./modelPickerLayout";
 
@@ -44,7 +44,7 @@ test("a switch the chat already runs draws the picked model, not the harness nam
     harness: "claude-sr2-internal",
     model: "claude-sonnet-5-5",
     label: "Sonnet 5.5",
-    face: faceFor("claude-sonnet-5-5", "Sonnet 5.5", "claude"),
+    face: modelFace("claude-sonnet-5-5", "Sonnet 5.5", providerMark("claude")),
     switching: { harness: "claude-sr2-internal", name: "Claude Code SR2 internal" },
   });
   expect(html).toContain("Sonnet 5.5");
@@ -54,7 +54,7 @@ test("a switch the chat already runs draws the picked model, not the harness nam
 test("a harness still set up first draws its own name", () => {
   const html = chip({
     ...base,
-    face: faceFor("claude-opus-5-5", "Opus 5.5", "claude"),
+    face: modelFace("claude-opus-5-5", "Opus 5.5", providerMark("claude")),
     switching: { harness: "gemini", name: "Installing Gemini CLI…" },
   });
   expect(html).toContain("Installing Gemini CLI…");

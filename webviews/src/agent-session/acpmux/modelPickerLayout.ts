@@ -36,7 +36,7 @@ export type ModelPickerProps = {
   /// The chip's secondary text after the model: the chosen effort, when it is not the default.
   detail?: string;
   /// The chip's logo, name and effort as one value (chipFace.ts). When given, it is what the chip
-  /// draws (a switch to another harness still draws that harness); `label`, `detail` and
+  /// draws (a switch to a harness `harness` does not name yet still draws that harness); `label`, `detail` and
   /// `detailShort` then only feed the menu.
   face?: ChipFace;
   /// How much of the context window the chat has used ("42% of context used"), shown in the
