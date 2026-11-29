@@ -221,7 +221,7 @@ fn acpmux_forced_end(answer: &Value) -> bool {
 }
 
 /// Everything a turn needs, decided by the brain.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TurnStart {
     /// The reply's idempotency key: `turn:optchat:<first new message id>`.
     pub key: String,
@@ -257,11 +257,6 @@ pub struct TurnStart {
     /// (`engine::permission_mode`, cmux#37392; Manual runs under `ask`);
     /// None (a turn that carries another person's text): the session's own.
     pub permission_mode: Option<String>,
-    /// Shared endpoint health, so a refused primary start contributes to the
-    /// gateway-wide threshold rather than only this turn's retry loop.
-    pub gateway: Option<std::sync::Arc<crate::gateway::GatewayHealth>>,
-    /// A gateway outage may run this turn on the direct Messages API engine.
-    pub engine_override: Option<crate::brain::Engine>,
 }
 
 /// A turn's cost limit and the rates that price its tokens as they come.
@@ -520,7 +515,6 @@ pub fn is_transient_session_failure(error: &str) -> bool {
 fn new_session_with_retry(
     agents: &dyn AgentPort,
     spec: &SessionSpec,
-    gateway: Option<&crate::gateway::GatewayHealth>,
     interrupt: &Interrupt,
     deadline: Option<Instant>,
     keep_waiting: &mut dyn FnMut(Duration) -> bool,
@@ -541,10 +535,6 @@ fn new_session_with_retry(
         {
             return Err(error);
         }
-        let wait = gateway.map_or(wait, |gateway| {
-            gateway.record_refusal(&spec.name, &error);
-            gateway.retry_wait().max(wait)
-        });
         note(&error, wait);
         // A bounded wait that a stop request ends early (never a poll).
         if interrupt.wait(wait) {
@@ -699,7 +689,6 @@ pub fn run_with_drafts(
             let created = new_session_with_retry(
                 agents,
                 &spec,
-                start.gateway.as_deref(),
                 interrupt,
                 deadline,
                 &mut keep_waiting,
@@ -738,15 +727,6 @@ pub fn run_with_drafts(
             }
         }
     };
-    if spec.harness.starts_with("claude")
-        && start
-            .gateway
-            .as_ref()
-            .is_some_and(|gateway| matches!(gateway.route(), crate::gateway::GatewayRoute::Primary))
-        && let Some(gateway) = &start.gateway
-    {
-        gateway.mark_healthy();
-    }
     // A kept session's earlier turns are in the log already.
     let after = reused.map_or(0, |r| r.kept.after);
     let mut fold = TurnFold::after(after);
@@ -1407,17 +1387,25 @@ pub const CAPACITY_MAX_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 /// (503) and the API's overload (529), at their "retry after Ns", else
 /// [`CAPACITY_DEFAULT_WAIT`]. None for any other error.
 pub fn capacity_retry_after(error: &str) -> Option<Duration> {
-    // What the error says is read once for acpmux, the compactor and this turn
-    // (cmux_upstream_error; ask-616b73f6bc): "HTTP 529 ...; retry-after: 30" waits here as
-    // it does there. An overload without a retry-after stays the turn's error (the shared
-    // corpus, cmux-chief-corpus/1, pins "(turn failed: ...)" for it); the subrouter's
-    // exhausted pool waits even unnamed.
-    let wait = cmux_upstream_error::retry_after(error);
-    let exhausted = error.to_ascii_lowercase().contains("no non-exhausted");
-    if !exhausted && !(cmux_upstream_error::is_capacity(error) && wait.is_some()) {
+    let lower = error.to_ascii_lowercase();
+    // An overload without a retry-after stays the turn's error (the shared
+    // corpus, cmux-chief-corpus/1, pins "(turn failed: ...)" for it).
+    let capacity = lower.contains("no non-exhausted")
+        || ((lower.contains("overloaded")
+            || lower.contains("api error: 529")
+            || lower.contains("api error: 503"))
+            && lower.contains("retry after"));
+    if !capacity {
         return None;
     }
-    Some(wait.unwrap_or(CAPACITY_DEFAULT_WAIT))
+    let seconds = lower.find("retry after ").and_then(|at| {
+        let digits: String = lower[at + 12..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse::<u64>().ok()
+    });
+    Some(seconds.map_or(CAPACITY_DEFAULT_WAIT, Duration::from_secs))
 }
 
 /// Runs `outcome`'s turn again while its route refuses it for want of

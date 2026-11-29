@@ -182,10 +182,7 @@ extension WorkspaceTabsSource {
                 // The terminal stays reachable: the tab falls back to it, and says why.
                 guard let self else { return }
                 terminalChatLog.error("view only chat failed: \(String(describing: error), privacy: .public)")
-                // Not while the Mac's link is down or coming back: the failure is the link's, and the
-                // person's own chat face stays what they chose.
-                let linkUp = self.store.macConnection[macID].map { $0 == .connected } ?? true
-                if linkUp, self.chosenFaces[tabID] != .terminal { self.chosenFaces[tabID] = .terminal }
+                if self.chosenFaces[tabID] != .terminal { self.chosenFaces[tabID] = .terminal }
                 self.show(Self.message(error))
             }
         }
@@ -298,7 +295,6 @@ struct TerminalChatPage<Terminal: View>: View {
                     CmuxSpinner(label: Text("Opening chat…"))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.cmuxMobileBackground)
-                        .placeholderBound("tab.opening.chat", .milliseconds(2000))
                 }
             }
         }

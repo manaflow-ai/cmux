@@ -149,7 +149,6 @@ extension GitRepositoryActions {
 
 nonisolated enum GitRepositoryStrings {
     static var noFolder: String {
-        // retry-prompt-ok: refuses a git action (side effect) until the person focuses a repository terminal
         text("git.noFolder", "This tab has no folder on this machine. Focus a terminal in the repository, then try again.")
     }
 
@@ -176,6 +175,6 @@ nonisolated enum GitRepositoryStrings {
     }
 
     static func text(_ key: StaticString, _ english: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: english, table: "GitActions", bundle: .localizedModule)
+        String(localized: key, defaultValue: english, table: "GitActions", bundle: .module)
     }
 }

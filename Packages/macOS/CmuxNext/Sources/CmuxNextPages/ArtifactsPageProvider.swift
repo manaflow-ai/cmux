@@ -1,4 +1,3 @@
-import CmuxEgress
 import CmuxNextCompat
 public import CmuxNextSettings
 public import Foundation
@@ -187,7 +186,7 @@ public final class ArtifactsPageProvider: PageProvider {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
-        return CmuxEgress.session(site: "CmuxNextPages.ArtifactsPageProvider", configuration: configuration, delegate: RefuseRedirects(), delegateQueue: nil)
+        return URLSession(configuration: configuration, delegate: RefuseRedirects(), delegateQueue: nil)
     }
 
     /// `read`'s URL under `base`, whose own path (a deployment under a prefix) is kept. Each query
@@ -243,7 +242,7 @@ public final class ArtifactsPageProvider: PageProvider {
     public static var title: String { t("artifacts.tab.title", "Artifacts") }
 
     static var unreachable: String {
-        t("artifacts.unreachable", "Artifacts could not be reached. Check that you are signed in and online.")
+        t("artifacts.unreachable", "Artifacts could not be reached. Check that you are signed in and online, then try again.")
     }
 
     static var signedOut: String {
@@ -255,11 +254,11 @@ public final class ArtifactsPageProvider: PageProvider {
     }
 
     static var failed: String {
-        t("artifacts.failed", "Artifacts could not be loaded.")
+        t("artifacts.failed", "Artifacts could not be loaded. Try again.")
     }
 
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, bundle: .localizedModule)
+        String(localized: key, defaultValue: value, bundle: .module)
     }
 }
 

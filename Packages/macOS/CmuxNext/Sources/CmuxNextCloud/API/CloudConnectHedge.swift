@@ -1,4 +1,3 @@
-import CmuxEgress
 public import Foundation
 import CmuxNextCompat
 
@@ -47,7 +46,6 @@ public struct CloudConnectHedge: Sendable {
     /// Attempts of a hedged read in all.
     public var maxAttempts: Int
 
-    // short-gate: a hedge, not a give-up; each attempt keeps the read's own deadline.
     public init(stagger: Duration = .seconds(1), maxAttempts: Int = 3) {
         self.stagger = stagger
         self.maxAttempts = max(1, maxAttempts)
@@ -88,7 +86,7 @@ public struct CloudConnectHedge: Sendable {
         return try await send(replay: Self.replay(of: request), clock: ContinuousClock()) { attempt in
             guard attempt > 0 else { return try await session.data(for: request) }
             resends?.note()
-            let fresh = CmuxEgress.session(site: "CmuxNextCloud.CloudConnectHedge", configuration: session.configuration, delegate: HedgeRefusesRedirects(), delegateQueue: nil)
+            let fresh = URLSession(configuration: session.configuration, delegate: HedgeRefusesRedirects(), delegateQueue: nil)
             defer { fresh.finishTasksAndInvalidate() }
             return try await fresh.data(for: request)
         }
