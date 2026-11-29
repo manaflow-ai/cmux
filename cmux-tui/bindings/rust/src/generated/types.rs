@@ -73,6 +73,9 @@ pub struct AgentRecord {
     /// The terminal agent's last prompt (at most 200 characters), kept in daemon memory only: never journaled or persisted; null when none since the agent started or the daemon restarted.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub last_prompt: Optional<String>,
+    /// The same prompt whole (at most 4000 characters, whitespace folded), memory only; only in an answer to \`list-agents\` with \`terminal\`. cmux Computer Use's bridge checks an agent's \`person_asked\` words against it.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub last_prompt_text: Optional<String>,
     pub session: Nullable<String>,
     /// When the agent entered \`state\` (Unix ms). A report that keeps the state keeps it; after a daemon restart it is the last report's time. Absent from older senders: use \`updated_at_ms\`.
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]

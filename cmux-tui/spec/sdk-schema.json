@@ -6716,6 +6716,16 @@
      "nullable": true,
      "since": 12,
      "description": "The terminal agent's last prompt (at most 200 characters), kept in daemon memory only: never journaled or persisted; null when none since the agent started or the daemon restarted."
+    },
+    "last_prompt_text": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "since": 12,
+     "description": "The same prompt whole (at most 4000 characters, whitespace folded), memory only; only in an answer to `list-agents` with `terminal`. cmux Computer Use's bridge checks an agent's `person_asked` words against it."
     }
    },
    "additional_properties": false
@@ -14784,6 +14794,15 @@
       "type": {
        "kind": "ref",
        "name": "AgentState"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null
+     },
+     "terminal": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
       },
       "presence": "optional",
       "nullable": true,

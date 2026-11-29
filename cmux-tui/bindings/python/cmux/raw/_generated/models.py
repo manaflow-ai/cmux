@@ -393,6 +393,7 @@ class AgentRecord:
     agent: Union[str, None, MissingType] = field(default=MISSING)
     agent_session_id: Union[str, None, MissingType] = field(default=MISSING)
     last_prompt: Union[str, None, MissingType] = field(default=MISSING)
+    last_prompt_text: Union[str, None, MissingType] = field(default=MISSING)
     since_ms: Union[int, MissingType] = field(default=MISSING)
     status: Union[AgentState, None, MissingType] = field(default=MISSING)
 
@@ -4284,6 +4285,7 @@ class ListAgentsRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/list-agents/request'
     surface: Union[Id, None, MissingType] = field(default=MISSING)
     state: Union[AgentState, None, MissingType] = field(default=MISSING)
+    terminal: Union[str, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)

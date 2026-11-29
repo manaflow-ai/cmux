@@ -432,8 +432,8 @@ class GeneratedClientMixin:
     def journal_frontend_event(self, event: FrontendJournalEvent) -> JournalFrontendEventResult:
         return self._invoke_command('journal-frontend-event', JournalFrontendEventRequest(event=event))
 
-    def list_agents(self, surface: Union[Id, None, MissingType] = MISSING, *, state: Union[AgentState, None, MissingType] = MISSING) -> ListAgentsResult:
-        return self._invoke_command('list-agents', ListAgentsRequest(surface=surface, state=state))
+    def list_agents(self, surface: Union[Id, None, MissingType] = MISSING, *, state: Union[AgentState, None, MissingType] = MISSING, terminal: Union[str, None, MissingType] = MISSING) -> ListAgentsResult:
+        return self._invoke_command('list-agents', ListAgentsRequest(surface=surface, state=state, terminal=terminal))
 
     def list_bookmarks(self, browser_profile_id: str) -> ListBookmarksResult:
         return self._invoke_command('list-bookmarks', ListBookmarksRequest(browser_profile_id=browser_profile_id))

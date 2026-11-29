@@ -16267,8 +16267,9 @@ func (value *JournalFrontendEventResult) UnmarshalJSON(data []byte) error {
 
 // ListAgentsRequest is the exact list-agents wire payload.
 type ListAgentsRequest struct {
-	State   Presence[AgentState] `json:"-"`
-	Surface Presence[ID]         `json:"-"`
+	State    Presence[AgentState] `json:"-"`
+	Surface  Presence[ID]         `json:"-"`
+	Terminal Presence[string]     `json:"-"`
 }
 
 func (value ListAgentsRequest) MarshalJSON() ([]byte, error) {
@@ -16305,6 +16306,18 @@ func (value ListAgentsRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["surface"] = encodedField
 	}
+	if value.Terminal.IsAbsent() {
+		delete(object, "terminal")
+	} else if value.Terminal.IsNull() {
+		object["terminal"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Terminal.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListAgentsRequest.Terminal: %w", err)
+		}
+		object["terminal"] = encodedField
+	}
 	return json.Marshal(object)
 }
 
@@ -16313,8 +16326,9 @@ func (value *ListAgentsRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ListAgentsRequest: expected object")
 	}
 	var fields struct {
-		State   Presence[AgentState] `json:"state"`
-		Surface Presence[ID]         `json:"surface"`
+		State    Presence[AgentState] `json:"state"`
+		Surface  Presence[ID]         `json:"surface"`
+		Terminal Presence[string]     `json:"terminal"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ListAgentsRequest: %w", err)
@@ -16323,13 +16337,15 @@ func (value *ListAgentsRequest) UnmarshalJSON(data []byte) error {
 	var decoded wire
 	decoded.State = fields.State
 	decoded.Surface = fields.Surface
+	decoded.Terminal = fields.Terminal
 	*value = ListAgentsRequest(decoded)
 	return nil
 }
 
 type ListAgentsOptions struct {
-	State   Presence[AgentState] `json:"-"`
-	Surface Presence[ID]         `json:"-"`
+	State    Presence[AgentState] `json:"-"`
+	Surface  Presence[ID]         `json:"-"`
+	Terminal Presence[string]     `json:"-"`
 }
 
 func (value ListAgentsOptions) MarshalJSON() ([]byte, error) {
@@ -16366,6 +16382,18 @@ func (value ListAgentsOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["surface"] = encodedField
 	}
+	if value.Terminal.IsAbsent() {
+		delete(object, "terminal")
+	} else if value.Terminal.IsNull() {
+		object["terminal"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Terminal.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListAgentsOptions.Terminal: %w", err)
+		}
+		object["terminal"] = encodedField
+	}
 	return json.Marshal(object)
 }
 
@@ -16374,8 +16402,9 @@ func (value *ListAgentsOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ListAgentsOptions: expected object")
 	}
 	var fields struct {
-		State   Presence[AgentState] `json:"state"`
-		Surface Presence[ID]         `json:"surface"`
+		State    Presence[AgentState] `json:"state"`
+		Surface  Presence[ID]         `json:"surface"`
+		Terminal Presence[string]     `json:"terminal"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ListAgentsOptions: %w", err)
@@ -16384,6 +16413,7 @@ func (value *ListAgentsOptions) UnmarshalJSON(data []byte) error {
 	var decoded wire
 	decoded.State = fields.State
 	decoded.Surface = fields.Surface
+	decoded.Terminal = fields.Terminal
 	*value = ListAgentsOptions(decoded)
 	return nil
 }

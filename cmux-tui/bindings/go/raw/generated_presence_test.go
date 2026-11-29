@@ -245,6 +245,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "last_prompt", true, "\"value\"")
 	})
+	t.Run("AgentRecord.LastPromptText", func(t *testing.T) {
+		var missing AgentRecord
+		if err := json.Unmarshal([]byte("{\"session\":null,\"source\":\"plugin\",\"state\":\"working\",\"surface\":1,\"updated_at_ms\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.LastPromptText.IsAbsent() {
+			t.Fatal("LastPromptText did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "last_prompt_text", false, "")
+		var nullValue AgentRecord
+		if err := json.Unmarshal([]byte("{\"session\":null,\"source\":\"plugin\",\"state\":\"working\",\"surface\":1,\"updated_at_ms\":1,\"last_prompt_text\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.LastPromptText.IsNull() {
+			t.Fatal("LastPromptText did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "last_prompt_text", true, "null")
+		var presentValue AgentRecord
+		if err := json.Unmarshal([]byte("{\"session\":null,\"source\":\"plugin\",\"state\":\"working\",\"surface\":1,\"updated_at_ms\":1,\"last_prompt_text\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.LastPromptText.Get(); !ok {
+			t.Fatal("LastPromptText did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "last_prompt_text", true, "\"value\"")
+	})
 	t.Run("AgentRecord.Session", func(t *testing.T) {
 		var missing AgentRecord
 		if err := json.Unmarshal([]byte("{\"source\":\"plugin\",\"state\":\"working\",\"surface\":1,\"updated_at_ms\":1}"), &missing); err == nil {
@@ -25007,6 +25033,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "surface", true, "1")
 	})
+	t.Run("ListAgentsRequest.Terminal", func(t *testing.T) {
+		var missing ListAgentsRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Terminal.IsAbsent() {
+			t.Fatal("Terminal did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "terminal", false, "")
+		var nullValue ListAgentsRequest
+		if err := json.Unmarshal([]byte("{\"terminal\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Terminal.IsNull() {
+			t.Fatal("Terminal did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "terminal", true, "null")
+		var presentValue ListAgentsRequest
+		if err := json.Unmarshal([]byte("{\"terminal\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Terminal.Get(); !ok {
+			t.Fatal("Terminal did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "terminal", true, "\"value\"")
+	})
 	t.Run("ListAgentsOptions.State", func(t *testing.T) {
 		var missing ListAgentsOptions
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -25058,6 +25110,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Surface did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "surface", true, "1")
+	})
+	t.Run("ListAgentsOptions.Terminal", func(t *testing.T) {
+		var missing ListAgentsOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Terminal.IsAbsent() {
+			t.Fatal("Terminal did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "terminal", false, "")
+		var nullValue ListAgentsOptions
+		if err := json.Unmarshal([]byte("{\"terminal\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Terminal.IsNull() {
+			t.Fatal("Terminal did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "terminal", true, "null")
+		var presentValue ListAgentsOptions
+		if err := json.Unmarshal([]byte("{\"terminal\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Terminal.Get(); !ok {
+			t.Fatal("Terminal did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "terminal", true, "\"value\"")
 	})
 	t.Run("ListNotificationsRequest.Limit", func(t *testing.T) {
 		var missing ListNotificationsRequest
@@ -70383,8 +70461,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1979
-	generatedOptionalNullableFieldCount    = 1367
+	generatedFieldShapeCount               = 1982
+	generatedOptionalNullableFieldCount    = 1370
 	generatedRequiredNullableFieldCount    = 179
 	generatedOptionalNonnullableFieldCount = 433
 	generatedRequiredFieldCount            = 1675

@@ -195,6 +195,11 @@ Result<Json> Codec<AgentRecord>::encode(const AgentRecord& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("last_prompt", std::move(encoded).value());
     }
+    if (!value.last_prompt_text.is_absent()) {
+        auto encoded = encode_value(value.last_prompt_text);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("last_prompt_text", std::move(encoded).value());
+    }
     if (value.session) {
         auto encoded = encode_value(*value.session);
         if (!encoded) return std::move(encoded).error();
@@ -264,6 +269,16 @@ Result<AgentRecord> Codec<AgentRecord>::decode(const Json& value) {
             auto decoded = decode_value<std::string>(*field_last_prompt);
             if (!decoded) return std::move(decoded).error();
             result.last_prompt = Field<std::string>(std::move(decoded).value());
+        }
+    }
+    const Json* field_last_prompt_text = value.find("last_prompt_text");
+    if (field_last_prompt_text) {
+        if (field_last_prompt_text->is_null()) {
+            result.last_prompt_text = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_last_prompt_text);
+            if (!decoded) return std::move(decoded).error();
+            result.last_prompt_text = Field<std::string>(std::move(decoded).value());
         }
     }
     const Json* field_session = value.find("session");
@@ -29036,6 +29051,11 @@ Result<Json> Codec<ListAgentsRequest>::encode(const ListAgentsRequest& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("surface", std::move(encoded).value());
     }
+    if (!value.terminal.is_absent()) {
+        auto encoded = encode_value(value.terminal);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("terminal", std::move(encoded).value());
+    }
     return Json(std::move(object));
 }
 
@@ -29061,6 +29081,16 @@ Result<ListAgentsRequest> Codec<ListAgentsRequest>::decode(const Json& value) {
             auto decoded = decode_value<Id>(*field_surface);
             if (!decoded) return std::move(decoded).error();
             result.surface = Field<Id>(std::move(decoded).value());
+        }
+    }
+    const Json* field_terminal = value.find("terminal");
+    if (field_terminal) {
+        if (field_terminal->is_null()) {
+            result.terminal = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_terminal);
+            if (!decoded) return std::move(decoded).error();
+            result.terminal = Field<std::string>(std::move(decoded).value());
         }
     }
     return result;
