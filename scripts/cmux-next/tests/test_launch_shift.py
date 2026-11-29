@@ -234,8 +234,7 @@ class RecorderBlindTests(unittest.TestCase):
 
     def test_a_blind_last_frame_leaves_first_frame_is_final_unmeasured(self):
         rec = recording([PAGE] * 5 + [WHITE] * 25)
-        rec["pagesShown"] = [0] * 5 + [1] * 25
-        rec["pagesPainted"] = [0] * 30
+        rec["pagesMissing"] = [0] * 5 + [1] * 25
         w = ls.window(rec)
         self.assertTrue(w["recorder_blind"])
         self.assertEqual(w["blind_frames"], 25)
@@ -245,8 +244,7 @@ class RecorderBlindTests(unittest.TestCase):
 
     def test_painted_pages_are_seen_and_judged(self):
         rec = recording([PAGE] * 30)
-        rec["pagesShown"] = [1] * 30
-        rec["pagesPainted"] = [0, 0] + [1] * 28  # the first image came two frames in
+        rec["pagesMissing"] = [0, 1] + [0] * 28  # the first capture gave no image of the page
         w = ls.window(rec)
         self.assertFalse(w["recorder_blind"])
         self.assertEqual(w["blind_frames"], 1)
@@ -273,8 +271,7 @@ class RecorderBlindTests(unittest.TestCase):
     def test_the_launch_verdict_is_unmeasured_when_an_open_window_is_blind(self):
         with tempfile.TemporaryDirectory() as folder:
             blind_rec = recording([PAGE] * 5 + [WHITE] * 25)
-            blind_rec["pagesShown"] = [1] * 30
-            blind_rec["pagesPainted"] = [0] * 30
+            blind_rec["pagesMissing"] = [1] * 30
             for i, rec in enumerate((recording([PAGE] * 30), blind_rec), start=1):
                 os.makedirs(os.path.join(folder, f"window-{i}"))
                 with open(os.path.join(folder, f"window-{i}", "frames.json"), "w") as f:

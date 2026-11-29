@@ -25,14 +25,14 @@ into numbers per window and for the whole launch:
   last_change_ms      when the last geometry or pixel change came, ms after the window's first frame (0: none)
   first_vs_final      the share of cells that differ between the first and the last frame (0: the first frame was final)
   views               the views that moved most often (name -> frames), from `movedViews`
-  blind_frames        frames in which the window showed a Chromium page the recorder had no image of yet
-                      (`pagesShown` > `pagesPainted`, LaunchPagePictures): the window server's image leaves a Chromium
-                      page out, so those frames show its area as a plain fill. Pixel changes into or out of a blind
-                      frame are not counted as pixel_frames
-  recorder_blind      the recording cannot see a Chromium page the window settled on: the last frame is blind, or (a
-                      recording without `pagesShown`, before the recorder painted pages) a hosted page view
-                      (CEFHostedPageView, CEFHostView) appeared and its area is flat in the last frame. Its pixel
-                      verdicts are unmeasured: first_frame_is_final is None, never False or True
+  blind_frames        frames in which a shown Chromium page gave the recorder no image (`pagesMissing` > 0,
+                      RecordedPageLayers): the window server's image leaves a Chromium page out, so those frames show
+                      its area as the window server's fill. Pixel changes into or out of a blind frame are not
+                      counted as pixel_frames
+  recorder_blind      the recording cannot see a Chromium page the window settled on: its last frame is blind, or (a
+                      recording without `pagesMissing`, made before the recorder painted pages, #65978) a hosted
+                      page view (CEFHostedPageView, CEFHostView) appeared and its area is flat in the last frame.
+                      Its pixel verdicts are unmeasured: first_frame_is_final is None, never False or True
   ended_by            `time`, or `closed` when the window closed while recorded (a launch window replaced by another)
 
 The perceived numbers, the headline (Leo, 2026-11-24: "you know i favour percieved speed and percieved interactivity
@@ -111,13 +111,13 @@ def at(values, index, default=None):
 
 
 def blind(frames):
-    """Per frame, whether it showed a Chromium page it painted no image of (`pagesShown` > `pagesPainted`); None for
-    a recording without those counts (made before the recorder painted pages)."""
-    shown, painted = frames.get("pagesShown"), frames.get("pagesPainted")
+    """Per frame, whether a shown Chromium page gave the recorder no image (`pagesMissing` > 0); None for a recording
+    without the counts (made before the recorder painted pages)."""
+    missing = frames.get("pagesMissing")
     n = len(frames.get("times") or [])
-    if not (isinstance(shown, list) and isinstance(painted, list) and len(shown) == n and len(painted) == n):
+    if not (isinstance(missing, list) and len(missing) == n):
         return None
-    return [(s or 0) > (p or 0) for s, p in zip(shown, painted)]
+    return [(m or 0) > 0 for m in missing]
 
 
 def hosted_page_flat_at_end(frames, cells):
