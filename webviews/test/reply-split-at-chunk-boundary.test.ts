@@ -299,7 +299,9 @@ function oneReply(rows: readonly Row[], source: string): string | undefined {
 async function replayed(events: EventRecord[], stepwise: boolean): Promise<Row[]> {
   const { AcpmuxDirectClient } = await import("../src/agent-session/acpmux/direct");
   let snapshot: { rows: Row[] } = { rows: [] };
-  const client = AcpmuxDirectClient.replay("split", [...events] as never, (next) => {
+  // A replayed log's records name no chat: the replay is the one chat.
+  const records = events.map(({ sessionId: _chat, ...event }) => event);
+  const client = AcpmuxDirectClient.replay("split", records as never, (next) => {
     snapshot = next as never;
   });
   try {
