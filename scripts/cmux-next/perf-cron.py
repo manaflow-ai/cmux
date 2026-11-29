@@ -1795,14 +1795,16 @@ def last_tip_product_superseded(state):
 
 def goal_product_fixed(state, cur, newest, changed=None):
     """The goal parts (PARTS "goal" and "product") of the tip measurement in flight that have not run there yet, are
-    due (no stored rows, rows older than PART_STALE_HOURS at its start, or no goal row), and whose product code a
-    commit after it up to newest changed: the part would otherwise time the code from before the fix the goal waits
-    on. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
+    due (no stored rows, rows older than PART_STALE_HOURS at its start, no goal row, or rows stored at a commit
+    without the product change either), and whose product code a commit after it up to newest changed: the part would
+    otherwise time the code from before the fix the goal waits on. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
     (last_tip_product_superseded).
 
     2026-11-29: tip e21b12629599 (committed 2026-11-28 18:01Z) had 27 of 53 parts done when cmux#65109 (the typing
     caret-scroll fix, 2c0e0a14, 714 commits later) merged at 02:14Z; chat-anim, which NOW's typing-latency reads, was
-    still to do at 16:00Z, so its next row would have timed the code without the fix and the goal waited a tip more."""
+    still to do at 16:00Z, so its next row would have timed the code without the fix and the goal waited a tip more.
+    The 17:54Z tick after cmux#68209 kept e21b all the same: chat-anim's rows (870585ff, stored 2026-11-28 08:05Z) were
+    14 h old at e21b's start, under PART_STALE_HOURS, so the part read not due though they predate the fix too."""
     if not cur or cur.get("kind") != "tip" or not needs_mac(cur) or not newest or newest == cur.get("sha"):
         return []
     if last_tip_product_superseded(state):
@@ -1816,8 +1818,10 @@ def goal_product_fixed(state, cur, newest, changed=None):
             continue
         e = stored.get(name)
         at = parse_iso(e.get("at")) if isinstance(e, dict) else None
-        due = not at or not t or hours_between(at, t) > PART_STALE_HOURS or goal_rows_missing(state, name, e)
-        if due and (changed or harness_changed)(cur["sha"], newest, part["product"]):
+        diff = changed or harness_changed
+        due = (not at or not t or hours_between(at, t) > PART_STALE_HOURS or goal_rows_missing(state, name, e)
+               or not e.get("sha") or diff(e["sha"], newest, part["product"]))
+        if due and diff(cur["sha"], newest, part["product"]):
             out.append(name)
     return out
 

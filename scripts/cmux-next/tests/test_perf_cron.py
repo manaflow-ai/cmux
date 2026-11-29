@@ -5918,14 +5918,26 @@ class UnreadPartFirstTests(unittest.TestCase):
             self.assertFalse(cron.wants_newest(state, state["current"], self.NEW))
             cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
         self.assertNotIn("superseded", state["current"], "no product change: the tip's reading is as good")
-        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: a != "c" * 40):
             state = self.product_tip(stored_at=T0)
             self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [],
-                             "a fresh store is not due: a busy product path would hand over every tip's Mac")
+                             "a fresh store that has the change is not due: a busy path would hand over every tip's Mac")
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
             state = self.product_tip()
             cron.record_part(state["current"], "chat-anim", {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
             self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [], "it ran already")
             self.assertEqual(cron.goal_product_fixed(self.product_tip(), state["current"], self.OLD), [], "no newer tip")
+
+    def test_a_fresh_goal_store_from_before_the_product_fix_still_gives_way(self):
+        # 2026-11-29 17:54Z: after cmux#68209 the tick kept tip e21b12629599: chat-anim's rows (870585ff, stored
+        # 2026-11-28 08:05Z) were 14 h old at e21b's start, under PART_STALE_HOURS, yet predate cmux#65109 as well.
+        state = self.product_tip(stored_at=T0)
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+            self.assertTrue(cron.wants_newest(state, state["current"], self.NEW))
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), ["chat-anim"])
+            cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+        self.assertIn("superseded", state["current"])
+        self.assertEqual(state["current"]["parts"]["chat-anim"]["state"], "superseded")
 
     def test_an_unread_linux_part_gives_the_tip_in_flight_up_too(self):
         # 2026-11-24: web-ui-orchestrator (cmux#54205) merged after tip b76703549055, 13 of 45 parts in 229 h; as a
