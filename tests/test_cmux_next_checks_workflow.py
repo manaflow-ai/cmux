@@ -1915,8 +1915,12 @@ class SameTreeIsAnEvent(unittest.TestCase):
         self.assertIn("steps.tree.outcome == 'failure'", report["if"])
         self.assertIn("steps.tree-final.outcome == 'failure'", report["if"])
         # The routed tiers come from the step before the probes, never from a probe.
+        # at_land (#65929) is read from the event and its labels, never from a probe: pinned exactly here.
+        self.assertEqual(route["outputs"]["at_land"],
+                         "${{ vars.CI_CMUX_NEXT_AT_LAND == '1' && github.base_ref == 'feat-cmux-next' && "
+                         "github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ready-to-land') }}")
         for name, value in route["outputs"].items():
-            if not name.startswith("tree_") and name != "base_red_jobs":
+            if not name.startswith("tree_") and name not in ("base_red_jobs", "at_land"):
                 with self.subTest(output=name):
                     self.assertTrue(value.strip().startswith("${{ steps.route.outputs."), value)
 
