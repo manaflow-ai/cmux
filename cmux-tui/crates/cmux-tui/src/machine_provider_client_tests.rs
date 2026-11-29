@@ -1236,6 +1236,10 @@ const CONTROL_BOUND_MUTATIONS: &[(&str, &str)] = &[
         "invoke_action",
         "provider actions answer with a notice or URL, not a machine; replayed after a timeout",
     ),
+    (
+        "lane_vm_delete",
+        "stops the VM and drops its snapshots after answering; replayed after a timeout",
+    ),
 ];
 
 /// One request per `ProviderRequest` kind. `request_kind_index` names
@@ -1322,6 +1326,40 @@ fn every_provider_request() -> Vec<ProviderRequest> {
             mutation_id: id("mutation-1"),
         }),
         ProviderRequest::CloseMachine(CloseMachineParams { connection_id: id("connection-1") }),
+        ProviderRequest::LaneVmCreate(protocol::LaneVmCreateParams {
+            scope_id: id("personal"),
+            image: protocol::LaneVmImage {
+                kernel_digest: id("sha256:kernel"),
+                rootfs_digest: id("sha256:rootfs"),
+            },
+            vcpus: 2,
+            mem_mib: 1536,
+            free_page_reporting: true,
+            mutation_id: id("mutation-1"),
+        }),
+        ProviderRequest::LaneVmSuspend(protocol::LaneVmSuspendParams {
+            scope_id: id("personal"),
+            machine_id: id("machine-1"),
+            expected_version: 1,
+            reason: protocol::LaneVmSuspendReason::Idle,
+            mutation_id: id("mutation-1"),
+        }),
+        ProviderRequest::LaneVmResume(protocol::LaneVmResumeParams {
+            scope_id: id("personal"),
+            machine_id: id("machine-1"),
+            snapshot_id: id("snapshot-1"),
+            target_host: None,
+            expected_version: 1,
+            mutation_id: id("mutation-1"),
+        }),
+        ProviderRequest::LaneVmMove(protocol::LaneVmMoveParams {
+            scope_id: id("personal"),
+            machine_id: id("machine-1"),
+            target_host: id("host-b"),
+            expected_version: 1,
+            mutation_id: id("mutation-1"),
+        }),
+        ProviderRequest::LaneVmDelete(machine_mutation()),
     ];
     let kinds: std::collections::BTreeSet<usize> =
         requests.iter().map(request_kind_index).collect();
@@ -1329,7 +1367,7 @@ fn every_provider_request() -> Vec<ProviderRequest> {
     requests
 }
 
-const PROVIDER_REQUEST_KINDS: usize = 22;
+const PROVIDER_REQUEST_KINDS: usize = 27;
 
 fn request_kind_index(request: &ProviderRequest) -> usize {
     match request {
@@ -1355,6 +1393,11 @@ fn request_kind_index(request: &ProviderRequest) -> usize {
         ProviderRequest::PurgeWorkspace(_) => 19,
         ProviderRequest::InvokeAction(_) => 20,
         ProviderRequest::CloseMachine(_) => 21,
+        ProviderRequest::LaneVmCreate(_) => 22,
+        ProviderRequest::LaneVmSuspend(_) => 23,
+        ProviderRequest::LaneVmResume(_) => 24,
+        ProviderRequest::LaneVmMove(_) => 25,
+        ProviderRequest::LaneVmDelete(_) => 26,
     }
 }
 
