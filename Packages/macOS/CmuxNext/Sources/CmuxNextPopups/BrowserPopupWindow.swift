@@ -61,6 +61,20 @@ public final class BrowserPopupWindow: NSWindow {
     private var prompts: BrowserPromptPresenter?
     private var sizeObservation: Task<Void, Never>?
     private let separator = NSBox()
+    /// The toolbar row: the way back to a sign-in's start (hidden unless shown) and the omnibar.
+    private let row = NSStackView()
+    /// A sign-in window's way back to its start page once the page left it for another site (a provider's
+    /// login): a person who picked the wrong provider is never stuck there. Hidden until ``showsStartOver``.
+    public let startOverButton = NSButton()
+    /// Runs when ``startOverButton`` is pressed (the sign-in window loads its start page).
+    public var onStartOver: (() -> Void)?
+    /// Shows the way back to the sign-in's start page (the sign-in window sets it while its page is off its start site).
+    public var showsStartOver: Bool {
+        get { !startOverButton.isHidden }
+        set { startOverButton.isHidden = !newValue }
+    }
+    /// The way back's accessibility identifier (UI tests, probes).
+    public static let startOverIdentifier = "cmux.browserPopup.startOver"
     private var toolbarHeightConstraint: NSLayoutConstraint?
     private var fullscreenObservers: [MainActorObservation] = []
 
@@ -142,26 +156,44 @@ public final class BrowserPopupWindow: NSWindow {
         let root = ThemeChangeView()
         root.onThemeChange = { [weak self] in self?.applyColors() }
         locationBar.translatesAutoresizingMaskIntoConstraints = false
+        startOverButton.title = PopupStrings.backToSignIn
+        startOverButton.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
+        startOverButton.imagePosition = .imageLeading
+        startOverButton.bezelStyle = .accessoryBarAction
+        startOverButton.setAccessibilityIdentifier(Self.startOverIdentifier)
+        startOverButton.target = self
+        startOverButton.action = #selector(startOver(_:))
+        startOverButton.isHidden = true
+        startOverButton.setContentHuggingPriority(.required, for: .horizontal)
+        startOverButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        row.orientation = .horizontal
+        row.spacing = 0
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 0)
+        row.detachesHiddenViews = true
+        row.addArrangedSubview(startOverButton)
+        row.addArrangedSubview(locationBar)
+        row.translatesAutoresizingMaskIntoConstraints = false
         separator.boxType = .custom
         separator.borderWidth = 0
         separator.translatesAutoresizingMaskIntoConstraints = false
         let pageView = page.contentView
         pageView.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(locationBar)
+        root.addSubview(row)
         root.addSubview(separator)
         root.addSubview(pageView)
-        let height = locationBar.heightAnchor.constraint(equalToConstant: Self.locationRowHeight)
+        let height = row.heightAnchor.constraint(equalToConstant: Self.locationRowHeight)
         toolbarHeightConstraint = height
-        let top = locationBar.topAnchor.constraint(equalTo: root.topAnchor, constant: Self.titlebarHeight + Self.omnibarTopGap)
+        let top = row.topAnchor.constraint(equalTo: root.topAnchor, constant: Self.titlebarHeight + Self.omnibarTopGap)
         topInset = top
         NSLayoutConstraint.activate([
             // The content reaches the window top so the backdrop paints
             // behind the title bar; the toolbar starts under it.
             top,
-            locationBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            locationBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            row.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             height,
-            separator.topAnchor.constraint(equalTo: locationBar.bottomAnchor),
+            locationBar.heightAnchor.constraint(equalTo: row.heightAnchor),
+            separator.topAnchor.constraint(equalTo: row.bottomAnchor),
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             separator.heightAnchor.constraint(equalToConstant: Self.separatorHeight),
@@ -207,13 +239,15 @@ public final class BrowserPopupWindow: NSWindow {
 
     /// Shows or hides the title bar gap, the location bar and its separator.
     public func showToolbar(_ shown: Bool) {
-        locationBar.isHidden = !shown
+        row.isHidden = !shown
         separator.isHidden = !shown
         toolbarHeightConstraint?.constant = shown ? Self.locationRowHeight : 0
         topInset?.constant = shown ? Self.titlebarHeight + Self.omnibarTopGap : 0
     }
 
-    public var isToolbarShown: Bool { !locationBar.isHidden }
+    public var isToolbarShown: Bool { !row.isHidden }
+
+    @objc private func startOver(_ sender: Any?) { onStartOver?() }
 
     /// True while a prompt of the page is on screen in this window (`debug.popups`).
     public var showsPrompts: Bool { prompts?.isShowing ?? false }
@@ -245,6 +279,7 @@ public final class BrowserPopupWindow: NSWindow {
         prompts?.stop()
         prompts = nil
         omnibar.stop()
+        onStartOver = nil
         let closed = onClose
         onClose = nil
         super.close()
