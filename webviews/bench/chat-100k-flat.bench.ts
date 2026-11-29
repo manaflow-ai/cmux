@@ -83,9 +83,17 @@ const GROW_BATCH = Number(process.env.GROW_BATCH ?? 400);
 const REPEAT = Math.max(1, Number(process.env.REPEAT ?? 3));
 // STREAM_WARM: the unmeasured streaming rounds a launch runs before its REPEAT measured ones (default 1).
 const STREAM_WARM = Math.max(0, Number(process.env.STREAM_WARM ?? 1));
-// STREAM_PAIRS: the paired streaming windows behind each stream_cpu_ratio (default 5; 0 reads the ratio from the two
-// launches' own medians, as before). See the pairing below the launches.
-const STREAM_PAIRS = Math.max(0, Number(process.env.STREAM_PAIRS ?? 5));
+// STREAM_PAIRS: the paired streaming windows behind each stream_cpu_ratio (default 7; 0 reads the ratio from the two
+// launches' own medians, as before), after STREAM_PAIR_WARM unmeasured rounds on each side (default 2). See the
+// pairing below the launches.
+const STREAM_PAIRS = Math.max(0, Number(process.env.STREAM_PAIRS ?? 7));
+const STREAM_PAIR_WARM = Math.max(0, Number(process.env.STREAM_PAIR_WARM ?? 2));
+// The host's CPU, busy and total jiffies over every core (/proc/stat), so a window run beside other work says so.
+const hostJiffies = () => {
+  const cpu = fs.readFileSync("/proc/stat", "utf8").split("\n")[0]!.trim().split(/\s+/).slice(1).map(Number);
+  const total = cpu.reduce((a, b) => a + b, 0);
+  return { busy: total - cpu[3]! - (cpu[4] ?? 0), total };
+};
 const CASES = process.env.CASES ?? "all";
 const RESIZE = process.env.RESIZE !== "0";
 // Paint (x1 launches; PAINT=0 skips it): IDLE_S seconds of nothing with a turn open, one command in it still running
@@ -248,6 +256,8 @@ type Launch = {
   streamPct: number;
   /// Kept open (runLaunch's `keep`): one more streamed round of the shown chat, measured; and the launch's close.
   stream?: () => Promise<StreamWindow>;
+  /// Kept open: its renderers' CPU ticks so far.
+  ticks?: () => number;
   close?: () => Promise<void>;
   mb: number;
   heapMb: number;
@@ -1507,6 +1517,7 @@ try {
       if (keep) {
         kept = true;
         row.stream = () => streamRound();
+        row.ticks = () => cpuTicks(renderers(root));
         row.close = close;
         releases.push(close);
       }
@@ -1527,7 +1538,7 @@ try {
   const pairs: [string, Launch, Launch][] = [];
   // The streaming ratios come from paired windows, not from each launch's own median: the empty launch stays open
   // (`keep`) while the launch it is compared with runs, and once that one has its readings the two stream in turn,
-  // empty, big, empty, ... (STREAM_PAIRS big windows, each between two empty ones, after one unmeasured round on each),
+  // empty, big, empty, ... (STREAM_PAIRS big windows, each between two empty ones, after STREAM_PAIR_WARM unmeasured rounds on each),
   // and each big window's CPU per chunk is taken over the mean of the empty windows on either side of it. The ratio
   // row is the median of those STREAM_PAIRS ratios; their spread is a row of its own. Why: the same streaming work
   // (900 chunks, about 950 DOM batches, the renderers' CPU alone) read 27-73 % of a core in empty x20 from one
@@ -1537,24 +1548,55 @@ try {
   // clocks). Launches minutes apart sample different machines; windows seconds apart sample the same one, so the
   // drift cancels in the pair. The stream_cpu_ratio_launch row keeps the old reading beside it.
   const pairRatios = new Map<string, number[]>();
+  // One streamed round of `side` once `other` is quiet: the two launches are open at once, and the other one's own work
+  // (a big heap's collections after its round) on the worker's few cores would slow this one's renderer. Each window
+  // also reads the other launch's CPU and the host's, printed beside it.
+  const quiet = async (other: Launch) => {
+    for (let waited = 0; waited < 15; waited++) {
+      const from = other.ticks!();
+      // fixed-wait: a one-second sample of the other launch's renderers.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (((other.ticks!() - from) / TICK_HZ) * 100 < 5) return;
+    }
+  };
+  const pairedRound = async (side: Launch, other: Launch) => {
+    await quiet(other);
+    const otherFrom = other.ticks!();
+    const hostFrom = hostJiffies();
+    const began = performance.now();
+    const w = await side.stream!();
+    const elapsed = (performance.now() - began) / 1000;
+    const host = hostJiffies();
+    return {
+      ...w,
+      otherPct: ((other.ticks!() - otherFrom) / TICK_HZ / elapsed) * 100,
+      hostPct: ((host.busy - hostFrom.busy) / Math.max(1, host.total - hostFrom.total)) * 100,
+    };
+  };
   const pairUp = async (label: string, big: Launch, base: Launch) => {
     if (!STREAM_PAIRS || !big.stream || !base.stream) return;
-    // Unmeasured: the empty launch sat idle while the big one loaded and settled (V8 may have flushed the streaming
-    // path's code since), so each side streams once before the pairs.
-    await base.stream();
-    await big.stream();
-    const empties = [await base.stream()];
-    const bigs: StreamWindow[] = [];
+    // Unmeasured: the empty launch sat idle while the big one loaded and settled, 2-25 minutes (its first paired
+    // window read 31 ms a chunk after one warm round, against 18-22 for the rest, in runs 6a1b8b26 and 64ec07aa), so
+    // each side streams STREAM_PAIR_WARM times before the pairs.
+    for (let i = 0; i < STREAM_PAIR_WARM; i++) {
+      await pairedRound(base, big);
+      await pairedRound(big, base);
+    }
+    const empties = [await pairedRound(base, big)];
+    const bigs: Awaited<ReturnType<typeof pairedRound>>[] = [];
     for (let i = 0; i < STREAM_PAIRS; i++) {
-      bigs.push(await big.stream());
-      empties.push(await base.stream());
+      bigs.push(await pairedRound(big, base));
+      empties.push(await pairedRound(base, big));
     }
     const ratios = bigs.map((w, i) => w.msPerChunk / ((empties[i]!.msPerChunk + empties[i + 1]!.msPerChunk) / 2));
     pairRatios.set(label, ratios);
-    console.log(
-      `  ${label}: paired streaming ms/chunk, ${base.name} ${empties.map((w) => w.msPerChunk.toFixed(2)).join(", ")}; ` +
-        `${big.name} ${bigs.map((w) => w.msPerChunk.toFixed(2)).join(", ")}; ratios ${ratios.map((r) => r.toFixed(2)).join(", ")}`,
-    );
+    const show = (ws: typeof bigs) =>
+      ws
+        .map((w) => `${w.msPerChunk.toFixed(2)} (other ${w.otherPct.toFixed(1)} %, host ${w.hostPct.toFixed(0)} %)`)
+        .join(", ");
+    console.log(`  ${label}: paired streaming ms/chunk, ${base.name} ${show(empties)}`);
+    console.log(`  ${label}: paired streaming ms/chunk, ${big.name} ${show(bigs)}`);
+    console.log(`  ${label}: paired ratios ${ratios.map((r) => r.toFixed(2)).join(", ")}`);
   };
   if (CASES !== "grown-many" && CASES !== "long-many") {
     const emptyOne = await runLaunch("empty_x1", small, 1, { keep: true });
