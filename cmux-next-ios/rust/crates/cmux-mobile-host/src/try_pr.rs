@@ -375,8 +375,15 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn script(dir: &Path, body: &str) -> Runner {
+        // `fs::write` holds a write fd while it writes; another test thread that forks then
+        // passes it to its child until that child execs, and running try.sh fails with
+        // ETXTBSY (sh exits 126). A separate `cp` writes the executable, so no fd of this
+        // process ever writes the inode that runs (the class: optchat-chief tests/exe/mod.rs).
         let path = dir.join("try.sh");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let source = dir.join("try.sh.src");
+        std::fs::write(&source, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let copied = std::process::Command::new("cp").arg(&source).arg(&path).status().unwrap();
+        assert!(copied.success(), "cp {} {}: {copied}", source.display(), path.display());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         Runner { script: path, shell: PathBuf::from("/bin/sh") }
     }
