@@ -346,6 +346,8 @@ class Speed(unittest.TestCase):
         # seconds. The budget is the gate's own CPU time, not wall time: base linux runs this step beside as many
         # others as the runner has CPUs, and there the same scan took 31 s and 45 s of wall time on 14 s of CPU
         # (feat-cmux-next afdbcbe95 and 1236db9c2, 11-29), so a wall-clock budget measured the runner's load.
+        # Reading cmux-host, cmux-browser-host and cmux-tui-lib too took it from 17 s to 20 s here; STRIP_RE's
+        # literal-first branches brought it to 15.5 s (11-29), so the budget stayed.
         import time
         crate = ROOT / "cmux-tui/crates/acpmux"
         if not (crate / "Cargo.toml").exists():
