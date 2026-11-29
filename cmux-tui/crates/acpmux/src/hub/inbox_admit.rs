@@ -538,10 +538,7 @@ impl Hub {
                     match session.turn() {
                         Some(turn) => {
                             let steers = session.steering.load(Ordering::SeqCst);
-                            let retry = match inbox.refused_at {
-                                0 => 0,
-                                at => at.saturating_add(REFUSED_RETRY_MS),
-                            };
+                            let retry = refused_retry_at(&inbox);
                             // A review box's turn takes no notice: what its inbox held before
                             // it became one waits for the turn's end (module docs). Nor does
                             // the person's own: the notice goes in as a turn after it, never
@@ -693,10 +690,7 @@ impl Hub {
                                 .unwrap_or(flush)
                                 .min(flush)
                             };
-                            let retry = match inbox.refused_at {
-                                0 => 0,
-                                at => at.saturating_add(REFUSED_RETRY_MS),
-                            };
+                            let retry = refused_retry_at(&inbox);
                             let at = due.max(retry);
                             if at == u64::MAX {
                                 // Only folded repeats are new: they go with the next notice.
