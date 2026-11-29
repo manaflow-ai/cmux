@@ -181,6 +181,12 @@ struct FeedListPlan: Equatable {
         return fresh
     }
 
+    /// The "N new" pill's count for rows held while the person scrolls (FEED-15): every row of `next`
+    /// the list never showed (`known` is false), not fold lines, wherever it is.
+    static func heldNewAbove(_ next: [String], anchor: String?, known: (String) -> Bool) -> Int {
+        next.count { !known($0) && !FeedStacks.isFold($0) }
+    }
+
     /// New rows placed above `anchor` (the first row the person sees): the "N new" pill's count.
     func insertedAbove(anchor: String, in order: [String]) -> Int {
         guard let index = order.firstIndex(of: anchor) else { return 0 }

@@ -192,6 +192,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var applyCount = 0
     /// Event rows whose height the table asked for (`heightForRowAt`).
     private(set) var heightQueries = 0
+    /// Event rows whose estimate the table asked for (`estimatedHeightForRowAt`).
+    private(set) var estimateQueries = 0
     /// Row layouts built (`FeedRowLayout.make`), on the main thread or off it.
     private(set) var rowsLaidOut = 0
     /// Event rows handed to a snapshot's `reconfigureItems`.
@@ -1389,6 +1391,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// shown since meets no 140 pt guess that UIKit corrects by moving the offset. A lookup, never a layout.
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
         guard indexPath.section != 0 else { return headerHeight > 0 ? headerHeight : Self.estimatedRowHeight }
+        estimateQueries += 1
         guard let id = dataSource?.itemIdentifier(for: indexPath) else { return Self.estimatedRowHeight }
         return shownHeights[id] ?? shownKeys[id].flatMap { layouts.cached($0)?.height } ?? Self.estimatedRowHeight
     }
@@ -1501,8 +1504,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// The pill counts the held rows that are new (never shown, not a fold line) while they wait.
     private func countHeld(_ next: [FeedItem]) {
-        let fresh = next.reduce(0) { count, item in
-            count + (shownSet.contains(item.id) || everShown.contains(item.id) || FeedStacks.isFold(item.id) ? 0 : 1)
+        let fresh = FeedListPlan.heldNewAbove(next.map(\.id), anchor: visibleAnchor()?.id) {
+            shownSet.contains($0) || everShown.contains($0)
         }
         if fresh != heldCounted {
             control.newAbove += fresh - heldCounted
