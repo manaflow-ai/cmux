@@ -28,6 +28,7 @@ import { FOCUS_LOCATION_EVENT, type NewTabHost, type NewTabChat } from "../newTa
 import type { NewTabStartFailure } from "../newtab/StartFailure";
 import type { NewTabScreenActions } from "../newtab/NewTabScreen";
 import { LazyNewTabPage, LazyNewTabScreen } from "../newtab/lazyNewTab";
+import { type ElementSlot, SlotElement } from "./elementSlot";
 import { HistoryScreen } from "../lazyScreens";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { NewTabAppSlot } from "../newtab/NewTabAppSlot";
@@ -210,7 +211,6 @@ export type PaneBodyDeps = NewTabShown &
     chatMinimapBeside: boolean;
     hasBottomAsk: boolean;
     setPaneMain: (element: HTMLDivElement | null) => void;
-    setToastTop: React.Dispatch<React.SetStateAction<HTMLDivElement | null>>;
     harnessesOpen: boolean;
     newTabApp: string | undefined;
     setNewTab: React.Dispatch<React.SetStateAction<NewTabHost | undefined>>;
@@ -431,13 +431,15 @@ export type PaneBodyDeps = NewTabShown &
     sendPerf: PerfSend;
     /// `_acpmux/history` through the client connected now (the Inspector's Timing tab).
     readInspectorHistory: ReadInspectorHistory;
-    setDock: React.Dispatch<React.SetStateAction<HTMLElement | null>>;
+    /// The chat's bottom stack (App.tsx `dock`), a slot so its arrival draws no pane render again.
+    dock: ElementSlot<HTMLElement>;
     paneToasts: NoticeQueue;
     /// The chat list's place and Evacuate calls (place/usePlace.ts).
     chatListPlace: EvacuateActions;
     /// The running Evacuate, for the chat list (`pane.tabState.evacuate`).
     chatListEvacuate: EvacuateState | undefined;
-    toastTop: HTMLDivElement | null;
+    /// Where the toasts' top anchors are drawn (ToastLayer.tsx), a slot as `dock` is.
+    toastTop: ElementSlot<HTMLDivElement>;
     asks: React.JSX.Element | null;
     hostLine: React.JSX.Element;
     forkPendingLine: React.JSX.Element | undefined;
@@ -530,7 +532,6 @@ export function drawPaneBody({
   chatMinimapBeside,
   hasBottomAsk,
   setPaneMain,
-  setToastTop,
   harnessesOpen,
   newTab,
   newTabApp,
@@ -715,7 +716,7 @@ export function drawPaneBody({
   closeInspector,
   sendPerf,
   readInspectorHistory,
-  setDock,
+  dock,
   paneToasts,
   chatListPlace,
   chatListEvacuate,
@@ -880,7 +881,7 @@ export function drawPaneBody({
           // data-jump-latest: Jump to latest is up (hidden under the inspector), set by setJumpLatestShown.
           ref={setPaneMain}
         >
-          <div ref={setToastTop} className="acpmux-toasts-top" />
+          <div ref={toastTop.ref} className="acpmux-toasts-top" />
           {framesDock}
           {!harnessesOpen && showNewTab && !newTab.history && pageStyle(shownTemplate(newTab)) !== "minimal" && (
             <StyleSwitch
@@ -1738,7 +1739,7 @@ export function drawPaneBody({
                 )}
               </div>
               <div
-                ref={setDock}
+                ref={dock.ref}
                 className="acpmux-dock"
                 style={parkStyle}
                 inert={parked || undefined}
@@ -1748,7 +1749,9 @@ export function drawPaneBody({
                 data-foot={dockFoot ? "" : undefined}
               >
                 {/* The pane's toasts stand on the stack's top edge, over the transcript (ToastLayer.tsx). */}
-                <ToastLayer queue={paneToasts} topHost={toastTop} />
+                <SlotElement slot={toastTop}>
+                  {(topHost) => <ToastLayer queue={paneToasts} topHost={topHost} />}
+                </SlotElement>
                 {asks}
                 {hostLine}
                 {forkPendingLine}
