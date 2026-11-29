@@ -143,8 +143,8 @@ impl SshListings {
                 (None, Some(_), _) => None,
             };
             for name in names {
-                let mut peer = json!({"name": name});
-                let fields = peer.as_object_mut().expect("an object");
+                let mut fields = serde_json::Map::new();
+                fields.insert("name".into(), json!(name));
                 if let Some((at, rows)) = kept {
                     let rows: Vec<Value> =
                         rows.iter().cloned().map(|row| mark(name, row, *at, stale)).collect();
@@ -157,7 +157,7 @@ impl SshListings {
                 if let Some(e) = &error {
                     fields.insert("error".into(), json!(e));
                 }
-                out.push(peer);
+                out.push(Value::Object(fields));
             }
         }
         json!({"peers": out})
