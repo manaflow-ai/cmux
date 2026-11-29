@@ -36,15 +36,18 @@ use crate::mux::Mux;
 use crate::mux::agent_message_pump::Handover;
 use crate::state::agent_message_unsend::{WithdrawError, Withdrawn};
 
+/// Builds a mux's connection table from its stage S1 switch and its apps and scripts slots.
+pub(crate) type NewClients = fn(
+    Arc<crate::rds_switch::InputLaneSwitch>,
+    Arc<crate::apps::AppsSlot>,
+    Arc<crate::scripts::ScriptsSlot>,
+) -> Arc<dyn ClientsPort>;
+
 /// The connection layer's half of the mux. Each field is the `server` function of the same name.
 pub(crate) struct ServerHooks {
     /// The mux's connection table (`server::ClientRegistry::new`), built once per mux. Takes the
     /// mux's stage S1 switch and its apps and scripts slots.
-    pub(crate) new_clients: fn(
-        Arc<crate::rds_switch::InputLaneSwitch>,
-        Arc<crate::apps::AppsSlot>,
-        Arc<crate::scripts::ScriptsSlot>,
-    ) -> Arc<dyn ClientsPort>,
+    pub(crate) new_clients: NewClients,
     /// The chat shares open now (`server::open_chat_shares`).
     #[cfg(unix)]
     pub(crate) open_chat_shares: fn(&Mux) -> HashSet<String>,

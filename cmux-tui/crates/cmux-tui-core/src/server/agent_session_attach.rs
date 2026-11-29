@@ -6,6 +6,8 @@
 //! close with a replay cursor when acpmux or the client falls behind.
 
 use crate::panic_free::JsonFields;
+#[cfg(test)]
+pub(crate) use agent_session_start::ENDPOINT_HARNESS_CAPABILITIES;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};

@@ -44,6 +44,8 @@ use ghostty_vt::{KeyAction, Mods, sys};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(test)]
+use sha2::Digest;
+#[cfg(test)]
 use tungstenite::WebSocket;
 use zeroize::Zeroize;
 
@@ -235,6 +237,10 @@ mod frontend_browser_history;
 mod history_search;
 mod icon_assets;
 mod launch_snapshot;
+#[cfg(test)]
+pub(crate) use launch_snapshot::{
+    LAUNCH_SNAPSHOT_FILE, LaunchSnapshotFlush, MAX_LAUNCH_SNAPSHOT_BYTES,
+};
 #[cfg(unix)]
 mod native_owner;
 mod new_screen;
@@ -292,6 +298,8 @@ mod tab_create_wire;
 mod tab_park;
 mod tab_restart;
 mod websocket_listener;
+#[cfg(test)]
+use crate::tree_wire::screen_json;
 use crate::tree_wire::{node_json, tree_json};
 pub(crate) use cmd_subscribe::AGENT_PRESENCE_REPLAY_CAPABILITY;
 pub(crate) use cmd_subscribe::SCREEN_DEVICE_IDENTITY_CAPABILITY;
@@ -345,6 +353,8 @@ pub use capabilities::{
 mod daemon_build;
 #[cfg(test)]
 use crate::socket_path::default_socket_path_in_runtime_dir;
+#[cfg(all(unix, test))]
+pub(crate) use crate::socket_path::unix_socket_path_fits;
 pub use crate::socket_path::{
     default_socket_path, try_default_socket_path, try_default_socket_path_in_base,
     try_default_socket_path_in_base_scoped, validate_session_name,
@@ -755,6 +765,10 @@ pub fn api_revision_compat() -> &'static cmux_api_compat::Compat {
 #[cfg(test)]
 use crate::protocol_key::PROTOCOL_KEY_TEXT_MAX_BYTES;
 pub use crate::protocol_key::ProtocolKeyInput;
+#[cfg(test)]
+pub(crate) use crate::protocol_key::{
+    decode_terminal_host_clear_history, encode_terminal_host_clear_history,
+};
 
 mod wire_values;
 use wire_values::{default_renderer_capability_ttl_ms, json_line_payload_len, machine_usage_json};
@@ -3195,6 +3209,8 @@ fn layout_request_to_spec(layout: LayoutRequest) -> anyhow::Result<LayoutSpec> {
 }
 
 use tree_json::tree_delta_json;
+#[cfg(test)]
+use tree_json::{ShortIds, pane_json};
 // Tests below `server` build trees through these; the daemon reaches them via `tree_wire`.
 #[cfg(test)]
 use tree_json::{tree_entity_json, workspaces_json};

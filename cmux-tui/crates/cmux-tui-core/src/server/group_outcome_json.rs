@@ -3,6 +3,8 @@
 //! behavior unchanged).
 
 use super::*;
+#[cfg(test)]
+use crate::panic_free::JsonFields;
 pub(super) use crate::tree_wire::{
     pane_tab_group_json, workspace_group_json, workspace_groups_json,
 };
