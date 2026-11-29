@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures exercise picker states and labels, not shipped copy.
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useLayoutEffect } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import type { AcpmuxSnapshot } from "./model";
@@ -33,6 +33,10 @@ type Props = {
   /// A New Tab opened after a chat on this Mac picked Haiku: acpmux saved Haiku as its start
   /// (`start`, source saved) and names New Tab's own start apart (`start.newTab`, Opus 5.5).
   newTabAfterChatPick?: boolean;
+  /// A new chat whose saved effort, Max, the model it starts on (Haiku 5.5) does not offer: acpmux
+  /// starts it on High and reports `start.effortUnfit`. `picked`: the person then picked High for
+  /// it; `cloud`: Cloud is picked, whose chip names Cloud's own level.
+  effortUnfit?: "here" | "picked" | "cloud";
   /// Settings > Model Picker Style set to Menu (#58140): the model button opens the compact menu.
   /// The default, List, opens the one shared columns picker every composer opens (#55848).
   menu?: boolean;
@@ -214,7 +218,62 @@ function GalleryComposerPickers(props: Props) {
     return () => setChatDisplay({});
   }, [props.menu]);
   if (props.newTabAfterChatPick) return <GalleryNewTabAfterChatPick />;
+  if (props.effortUnfit) return <GalleryEffortUnfit place={props.effortUnfit} />;
   return props.newChat ? <GalleryNewChatPickers {...props.newChat} /> : <GalleryStartedPickers {...props} />;
+}
+
+/// acpmux's harness listing when the saved effort, Max, is one Haiku does not offer (start_defaults.rs):
+/// the chat starts on Haiku's High, and `effortUnfit` names the person's Max so the chip keeps it.
+const effortUnfitCatalog: AcpmuxSnapshot["catalog"] = [
+  {
+    id: "claude-sr2",
+    name: "Claude Code",
+    family: "claude-sr2",
+    models: claudeCodeModels,
+    start: {
+      model: "haiku",
+      modelSource: "saved",
+      effort: "high",
+      effortSource: "catalog",
+      effortUnfit: { effort: "max", model: "haiku" },
+    },
+  },
+];
+
+/// Leo 2026-11-28: "Never silently change the model when reasoning effort is unsupported; show the
+/// incompatibility and keep the human's choice."
+function GalleryEffortUnfit({ place }: { place: "here" | "picked" | "cloud" }) {
+  const snapshot: AcpmuxSnapshot = {
+    ...claudeSnapshot,
+    origin: "local",
+    catalog: effortUnfitCatalog,
+    summary: { sessionId: "", harness: "claude-sr2", turnCount: 0, cwd: NEW_CHAT_FOLDER, model: "haiku" },
+    ...(place === "cloud" ? { startsOnCloud: true as const } : {}),
+  };
+  const copy = {
+    here: ["Saved Max, Haiku starts", "The chip keeps naming Max, marked; its title says the chat starts on High."],
+    picked: ["Then High picked", "The person's new pick is theirs: no mark."],
+    cloud: ["Cloud picked", "Cloud's chip names Cloud's own level, never this Mac's saved one."],
+  }[place];
+  return (
+    <ChatAccountsContext.Provider value={galleryAccounts}>
+      <div className="acpmux-composer-gallery-shell">
+        <div className="acpmux-composer-gallery-copy">
+          <strong>{copy[0]}</strong>
+          <span>{copy[1]}</span>
+        </div>
+        <ComposerPickers
+          snapshot={snapshot}
+          harnessesListed
+          onModel={() => undefined}
+          onMode={() => undefined}
+          onEffort={() => undefined}
+          showPlan
+          {...(place === "picked" ? { startLevel: { harness: "claude-sr2", value: "high" } } : {})}
+        />
+      </div>
+    </ChatAccountsContext.Provider>
+  );
 }
 
 /// acpmux's harness listing after a chat picked Haiku (start_defaults.rs): the pick is the next
@@ -692,6 +751,37 @@ export default componentEntry<Props>({
         const names = () => [...ctx.document.querySelectorAll(".acpmux-chips")].map((rail) => rail.textContent ?? "");
         await ctx.waitFor(() => names().length === 2 && names()[0]!.includes("Haiku"));
         if (!names()[1]!.includes("Opus")) throw new Error(`New Tab's rail reads ${names()[1]}, not Opus 5.5`);
+      },
+    },
+    "effort-unfit-here": {
+      height: 260,
+      note: 'Saved effort Max, and the chat starts on Haiku 5.5, which offers no Max: the chip still names Max, marked, its title saying the chat starts on High; acpmux never drops the pick quietly (Leo 2026-11-28: "Never silently change the model when reasoning effort is unsupported; show the incompatibility and keep the human\'s choice.").',
+      props: { effortUnfit: "here" },
+      play: async (ctx) => {
+        const mark = () => ctx.document.querySelector<HTMLElement>(".acpmux-model-detail[data-effort-unfit]");
+        await ctx.waitFor(() => mark() !== null);
+        const title = mark()!.getAttribute("title") ?? "";
+        if (!mark()!.textContent?.includes("Max")) throw new Error(`chip effort reads ${mark()!.textContent}`);
+        if (!title.includes("High")) throw new Error(`unfit title reads ${title}`);
+      },
+    },
+    "effort-unfit-picked": {
+      height: 260,
+      note: "The same chat after the person picks High: their new pick shows unmarked.",
+      props: { effortUnfit: "picked" },
+      play: async (ctx) => {
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-model-detail") !== null);
+        if (ctx.document.querySelector("[data-effort-unfit]")) throw new Error("a picked level is still marked unfit");
+      },
+    },
+    "effort-unfit-cloud": {
+      height: 260,
+      note: "Cloud picked: Cloud's chip names Cloud's own level, never this Mac's saved Max (model-picker-local-cloud-state).",
+      props: { effortUnfit: "cloud" },
+      play: async (ctx) => {
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-chips") !== null);
+        if (ctx.document.querySelector("[data-effort-unfit]"))
+          throw new Error("Cloud's chip shows this Mac's unfit level");
       },
     },
     "new-chat-here": {
