@@ -262,23 +262,16 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // The Home Chief pane (a pinned dock) shows no tab bar while it holds only Home (Lawrence
         // 2026-10-23: "home chief should have no tabbar"); a tab dragged in brings it back while it
         // is there (plans/cmux-next/home-chief-pane.md H1).
-        let dockHides = dock.map { LayoutMapping.dock($0).hidesTabBar(shownTabs: tabs.count + local.count) } ?? false
-        // A window dock in the same no-tab-bar mode (Show/Hide Dock Tab Bar, user 2026-11-05); read only when it decides.
-        let docked = LayoutTunables.dockedWorkspaces.value
-        let windowDockHides = !dockHides && docked && (ownWorkspace.map { state?.docks.hidesTabBar(of: $0.id, shownTabs: tabs.count + local.count) ?? false } ?? false)
-        // The strip rule (app workspace: no strip, `app-screens-v1`; a pinned dock keeps its first tab and has no +,
-        // what it opens goes beside it) is Rust's `pane_intents_strip_chrome`.
-        let chrome = PaneIntentRules.stripChrome(.init(hidesTabBar: hidesTabBar, appWorkspace: ownWorkspace?.app != nil, pinnedDock: pinned,
-                                                       dockHidesTabBar: dockHides, dockedWorkspaces: docked, windowDockHidesTabBar: windowDockHides,
-                                                       firstShownTab: tabs.first?.id, firstRecordTab: pane.tabs.first?.id))
-        return Snapshot(tabs: tabs, items: local, groups: groups,
-                         defaultIndex: pane.defaultTabIndex, generation: store.generation?.rawValue,
-                         hidesStrip: chrome.hidesStrip,
-                         fullWidthTab: services.paneFullWidthTabs.contains(paneKey),
-                         zoomed: ownWorkspace?.screens.contains { $0.zoomedPane == pane.handle } ?? false,
+        // A window dock in the same no-tab-bar mode (Show/Hide Dock Tab Bar, user 2026-11-05). An app workspace's one pane shows its app without a strip
+        // (`app-screens-v1`); what Home's pinned dock opens goes beside it (ChatColumnPlacement, LinkOpener), so its strip has no + (`pane_intents_strip_chrome`).
+        let dockHides = dock.map { LayoutMapping.dock($0).hidesTabBar(shownTabs: tabs.count + local.count) } ?? false, docked = LayoutTunables.dockedWorkspaces.value
+        let chrome = PaneIntentRules.stripChrome(hidesTabBar: hidesTabBar, appWorkspace: ownWorkspace?.app != nil, pinnedDock: pinned, dockHidesTabBar: dockHides, dockedWorkspaces: docked,
+                                                 windowDockHidesTabBar: !dockHides && docked && (ownWorkspace.map { state?.docks.hidesTabBar(of: $0.id, shownTabs: tabs.count + local.count) ?? false } ?? false),
+                                                 firstShownTab: tabs.first?.id, firstRecordTab: pane.tabs.first?.id)
+        return Snapshot(tabs: tabs, items: local, groups: groups, defaultIndex: pane.defaultTabIndex, generation: store.generation?.rawValue, hidesStrip: chrome.hidesStrip,
+                         fullWidthTab: services.paneFullWidthTabs.contains(paneKey), zoomed: ownWorkspace?.screens.contains { $0.zoomedPane == pane.handle } ?? false,
                          verticalTabs: .shown(in: ownWorkspace?.id, unless: chrome.verticalTabsRefused, store: services.workspaceVerticalTabs),
-                         keepsFirstTab: chrome.keepsFirstTab,
-                         takesNewTabs: chrome.takesNewTabs)
+                         keepsFirstTab: chrome.keepsFirstTab, takesNewTabs: chrome.takesNewTabs)
     }
 
     /// Daemon tab `tab`'s strip item; observed one tab at a time (`tabItems`).
@@ -376,11 +369,10 @@ final class PaneController: SurfacePresenter, PresentablePane {
         setStripSelection(selected.map { StripTabID($0) })
         let selectedID = stripModel.selectedID
         sendTopologyIfChanged() // focus learns the selection before the show: the keyboard leaves the old tab first (showSelected)
-        // A tab this window created shows now, except a New Tab page with no view yet (the frame rule, decision 2026-11-16);
-        // a close's neighbour presents; else the next frame shows it (Rust's `pane_intents_after_apply`).
-        let newPage = selectNew != nil && selectedID.map { services.agentTabs.isNewTabPage($0.rawValue) && !selectedContentIsAlive } == true
-        switch PaneIntentRules.afterApply(.init(selectedNew: selectNew != nil, selected: selectedID?.rawValue, current: currentTabKey,
-                                                selectedIsNewTabPage: newPage, selectedContentAlive: false)) {
+        // A tab this window created shows now; a New Tab page with no view yet goes by the frame rule (decision 2026-11-16: no page for a tab no frame shows);
+        // a close's neighbour presents; else the next frame shows it, coalescing transient selections (`pane_intents_after_apply`).
+        let newPage = selectNew != nil && selectedID.map { services.agentTabs.isNewTabPage($0.rawValue) } == true
+        switch PaneIntentRules.afterApply(selectedNew: selectNew != nil, selected: selectedID?.rawValue, current: currentTabKey, selectedIsNewTabPage: newPage, selectedContentAlive: newPage && selectedContentIsAlive) {
         case .present: presentSelection()
         case .showNow: showSelected()
         case .nextFrame: services.presentation.setNeedsShowSelected(self)

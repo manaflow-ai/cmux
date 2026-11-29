@@ -8,6 +8,7 @@ import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextTabs
 import CmuxNextFocus
+import CmuxNextLayout
 import os
 
 // Tab strip intents -> daemon commands. Local-only state (selection,
@@ -64,12 +65,10 @@ extension PaneController {
         drawIfOnScreen("select")
         // The record can list the tab a main-actor hop before this strip (the focus topology) does: else the select is dropped.
         if stripIsStale { syncStripFromStore() }
-        // Rust's `pane_intents_select`: only a switch this action may show is timed (a refused one never ends its
-        // interval); a user's switch may end link-tab opener relations (Chrome's rule), and a person's (a click, a
-        // shortcut, the palette: not a script) feeds the close rule; with no workspace, an action run without
-        // view-change permission selects nothing.
-        let plan = PaneIntentRules.select(.init(source: source, alreadySelected: stripModel.selectedID == id, hasWorkspace: workspace != nil,
-                                                viewChangeAllowed: ActionRunScope.viewChangeAllowed(), personsAction: ActionRunScope.isPersonsAction()))
+        // `pane_intents_select`: only a switch this action may show is timed (a refused one never ends its interval); a user's switch may end
+        // link-tab opener relations (Chrome's rule); a person's (a click, a shortcut, the palette: not a script) feeds the close rule.
+        let plan = PaneIntentRules.select(source: source.rawValue, alreadySelected: stripModel.selectedID == id, hasWorkspace: workspace != nil,
+                                          viewChangeAllowed: ActionRunScope.viewChangeAllowed(), personsAction: ActionRunScope.isPersonsAction())
         if plan.timesSwitch { DebugTabSwitch.began(self) }
         if plan.endsOpeners { services.cache.pageRequests.openers.userActivated(from: selectedTab?.surface, to: tab(id)?.surface) }
         if plan.personSelects { state?.selection.closeRule.personSelects(id.rawValue, in: paneKey) }
@@ -310,9 +309,8 @@ extension PaneController {
         // (close-animation DESIGN.md); the strip has nothing left to animate.
         let paneClose = stripModel.tabs.isEmpty ? showPaneClose() : nil
         return PreparedTabClose(surfaces: surfaces, commands: commands) { [self, services] failed, unknown in
-            // Rust's `pane_intents_close_settle`: a refused close shows what the daemon kept; one that missed its
-            // deadline under load usually still lands, so the tabs stay out until a snapshot ordered after the
-            // closes; else read-your-writes at the daemon's event sequence (its `tab-closed` events came first).
+            // `pane_intents_close_settle`: a refused close shows what the daemon kept; one that missed its deadline under load usually still lands,
+            // so the tabs stay out until a snapshot ordered after the closes; else read-your-writes at the daemon's event sequence.
             let sequence = transaction != nil && !failed && !unknown ? await daemon.connection?.eventSequence() : nil
             let plan = PaneIntentRules.closeSettle(hasTransaction: transaction != nil, failed: failed, unknown: unknown, hasSequence: sequence != nil)
             if let transaction {
@@ -348,14 +346,13 @@ extension PaneController {
     func setPinned(_ id: StripTabID, pinned: Bool) {
         guard let tab = tab(id) else { return }
         let surface = tab.surface
-        // `tab.pin`/`tab.unpin` on a daemon with state resources, else `tab-metadata` (Rust's `pane_intents_pin`).
-        let route = PaneIntentRules.pin(servesStateResources: daemon.store.servesStateResources, hasResource: tab.resourceID != nil,
-                                        tabMetadata: daemon.supports(DaemonCapability.tabMetadata.rawValue))
+        // `tab.pin`/`tab.unpin` on a daemon with state resources, else `tab-metadata` (`pane_intents_pin`).
+        let route = PaneIntentRules.pin(servesStateResources: daemon.store.servesStateResources, hasResource: tab.resourceID != nil, tabMetadata: daemon.supports(DaemonCapability.tabMetadata.rawValue))
+        let resource = route == .state ? tab.resourceID : nil
         guard route != .refuse else {
             services.registry.refuse(daemon.missingCapabilityMessage(DaemonCapability.tabMetadata.rawValue))
             return
         }
-        let resource = route == .state ? tab.resourceID : nil
         services.registry.track(Task { [services] in
             let ok = await daemon.intend("set-tab-pinned", .setTabPinned(surface: surface, pinned: pinned)) { connection in
                 if let resource { return try await connection.state.setTabPinned(resource, pinned) }
