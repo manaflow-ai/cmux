@@ -1063,6 +1063,41 @@ class DispatchProbeRetryTests(unittest.TestCase):
         self.assertEqual(calls.count("POST"), 3)
 
 
+class JudgeEarlierRunUnreadableTest(unittest.TestCase):
+    """Batch 46199718366's judge died on one earlier run's jobs read (HTTP 502, then a dropped stream) and judged nothing."""
+
+    def judge(self, bad: int):
+        args = Namespace(mode="batch", manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",
+                         sha="f" * 40, reds_dir="", dry_run=True, summary=None, github_output=None)
+        seen: list = []
+
+        def run_jobs(repo, rid, api=None):
+            if int(rid) == bad:
+                raise RuntimeError(f"gh api GET repos/o/r/actions/runs/{rid}/jobs: stream error: stream ID 1; CANCEL; received from peer")
+            return []
+
+        def new_reds(sha, verdicts, runs, jobs_of, *a, **k):
+            seen.append(jobs_of(60))
+            return [], []
+
+        with mock.patch.object(pmb, "run_jobs", run_jobs), mock.patch.object(pmb, "list_runs", return_value=[]), \
+                mock.patch.object(pmb, "new_reds", new_reds), mock.patch.object(pmb, "stuck_reds", return_value=[]), \
+                mock.patch.object(pmb, "red_states", return_value=""), mock.patch("sys.stderr"):
+            return pmb.cmd_judge(args), seen
+
+    def test_an_unreadable_earlier_run_reads_as_unjudged(self) -> None:
+        code, seen = self.judge(60)
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, [({}, False)])
+
+    def test_an_unreadable_own_run_still_fails_the_judge(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.judge(70)
+
+    def test_a_dropped_stream_is_a_transient_read(self) -> None:
+        self.assertTrue(pmb.TRANSIENT_READ.search("gh api GET x: stream error: stream ID 1; CANCEL; received from peer"))
+
+
 class JudgeOriginUnreadableTest(unittest.TestCase):
     def judge(self, tries: int):
         args = Namespace(mode=pmb.PROBE, manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",

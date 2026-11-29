@@ -130,7 +130,7 @@
     "CmuxNextDesign": 9,
     "CmuxNextPages": 4,
     "CmuxNextPhone": 1,
-    "CmuxVNCWebRTC": 5,
+    "CmuxVNCWebRTC": 8,
     "MessagesLabHome": 1
    },
    "render_font": {
@@ -168,7 +168,7 @@
     "CmuxNextVSCodeServer": 2,
     "CmuxVNC": 3,
     "CmuxVNCDemoServer": 3,
-    "CmuxVNCWebRTC": 23,
+    "CmuxVNCWebRTC": 24,
     "MessagesLabHome": 2
    }
   }
