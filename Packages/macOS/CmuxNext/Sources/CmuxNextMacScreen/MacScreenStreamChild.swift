@@ -206,6 +206,9 @@ nonisolated public struct MacScreenStreamChild: Sendable, Equatable {
 
     /// Serves the session and exits.
     public func run() -> Never {
+        // libwebrtc, dlopen'd here rather than by dyld at the app's launch (CMUX-631); a missing
+        // engine fails the host's first peer link with the paths it tried.
+        ScreenEngine.load()
         // A write to an app that ended fails with EPIPE instead of killing the child mid-cleanup.
         signal(SIGPIPE, SIG_IGN)
         let output = FileHandle.standardOutput

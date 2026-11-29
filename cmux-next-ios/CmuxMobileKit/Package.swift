@@ -237,7 +237,7 @@ let package = Package(
                 .product(name: "CmuxConversationCore", package: "CmuxConversation"),
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
                 // The process's libwebrtc field trials (WebRTCFieldTrials), set before the call's factory.
-                .product(name: "CmuxVNCWebRTC", package: "CmuxVNCWebRTC", condition: .when(platforms: [.iOS])),
+                .product(name: "CmuxScreenEngineStatic", package: "CmuxVNCWebRTC", condition: .when(platforms: [.iOS])),
                 // libwebrtc for live Chief calls: CmuxVNCWebRTC's, the one build the app links.
                 .product(name: "WebRTC", package: "CmuxVNCWebRTC", condition: .when(platforms: [.iOS])),
             ],

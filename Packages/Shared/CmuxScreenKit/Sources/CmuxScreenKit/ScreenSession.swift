@@ -467,7 +467,7 @@ public final class ScreenSession {
                 #if DEBUG && canImport(UIKit)
                 // After the view's own sinks: libwebrtc calls a track's sinks in order, so the
                 // probe sees each frame after the renderer took it.
-                self?.debugVideoProbe?.attach(box)
+                self?.debugVideoProbe?.attach(box.handle)
                 #endif
             }
         }
