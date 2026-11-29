@@ -178,6 +178,7 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
             allow_large: false,
             timings: false,
             no_focus: false,
+            repo: None,
             chat_name: None,
         }
     );
@@ -3324,6 +3325,7 @@ fn a_prompt_to_a_running_chat_on_a_vm_sends_and_waits_without_a_start() {
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
         chat_name: None,
     };
     let Outcome::Done(answer) = send_to(&mut fake, &asked, "vm-1", "sess-1") else {
@@ -3370,6 +3372,7 @@ fn a_send_to_a_running_chat_past_its_deadline_sends_nothing_and_says_how_to_send
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
         chat_name: None,
     };
     let big = big_prompt(200 * 1024);
@@ -4380,6 +4383,82 @@ fn a_refused_effort_sends_nothing_and_names_the_chat() {
     assert!(message.contains("unknown value turbo") && message.contains("sess-1"), "{message}");
     assert_eq!(error["details"]["answer"]["session_id"], "sess-1");
     assert_eq!(fake.ran.len(), 3, "no send after the refusal: {:?}", fake.ran);
+}
+
+// Leo, 2026-11-29: "autocloud needs to be able to be at least as good if not better than lane start".
+#[test]
+fn repo_is_one_ask_with_its_ref_and_no_other_folder() {
+    let parse_ok = |words: &[&str]| parse(&strings(words), || Ok(String::new()));
+    let Ok(Parsed::Run(asked)) = parse_ok(&["--repo", "manaflow-ai/cmux", "-p", "go"]) else {
+        panic!("--repo parses");
+    };
+    assert_eq!(asked.repo, Some(("manaflow-ai/cmux".to_owned(), None)));
+    for words in [
+        &["--repo", "o/n@main", "-p", "go"][..],
+        &["--repo", "o/n", "--ref", "main", "-p", "go"],
+        &["--repo=o/n", "--ref=main", "-p", "go"],
+    ] {
+        let Ok(Parsed::Run(asked)) = parse_ok(words) else { panic!("{words:?} parses") };
+        assert_eq!(asked.repo, Some(("o/n".to_owned(), Some("main".to_owned()))), "{words:?}");
+    }
+    for refused in [
+        &["--repo", "o/n", "--cwd", "/w", "-p", "go"][..],
+        &["--repo", "o/n", "--no-folder", "-p", "go"],
+    ] {
+        assert_eq!(parse_ok(refused).unwrap_err().0, REPO_WITH_FOLDER, "{refused:?}");
+    }
+    assert!(parse_ok(&["--ref", "main", "-p", "go"]).is_err());
+    assert!(parse_ok(&["--repo", "nope", "-p", "go"]).is_err());
+    assert!(parse_ok(&["--repo", "o/n@main", "--ref", "dev", "-p", "go"]).is_err());
+    assert!(TAKES_VALUE.contains(&"--repo") && TAKES_VALUE.contains(&"--ref"));
+}
+
+// Leo, 2026-11-29: "now we need to have stuff better for autocloud": the first prompt runs in the clone.
+#[test]
+fn a_repo_start_clones_and_sends_the_first_prompt_to_the_chat_in_the_clone() {
+    let attached = json!({"repo": "manaflow-ai/cmux", "folder": "/home/cmux/chats/sess-1/cmux",
+                          "state": "done"});
+    let forked = format!("@@fork\n{}\n@@exit 0", json!({"sessionId": "sess-2"}));
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@started\n"),
+        exec_out(&format!("@@done\n{attached}\n")),
+        exec_out(&forked),
+        exec_out("@@exit 0\n"),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    let asked = request(&["--repo", "manaflow-ai/cmux", "--prompt", "pwd"]);
+    let Outcome::Done(answer) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["session_id"], "sess-2");
+    assert_eq!(answer["started_as"], "sess-1");
+    assert_eq!(answer["cwd"], "/home/cmux/chats/sess-1/cmux");
+    assert_eq!(answer["repo"], attached);
+    assert_eq!(answer["folder"], "repo");
+    assert_eq!(answer["follow_up"]["send"], json!("cmux chat send sess-2 'PROMPT' --wait"));
+    let script = |index: usize| fake.ran[index][5].clone();
+    assert!(script(2).contains("cloud repo add --session sess-1 --repo manaflow-ai/cmux"));
+    assert!(script(4).contains("acp session fork sess-1 --cwd /home/cmux/chats/sess-1/cmux"));
+    assert!(script(5).contains("acp session stop sess-1 --if-idle"));
+    assert!(script(6).contains("acp send --no-wait sess-2 -"), "{}", script(6));
+}
+
+#[test]
+fn a_repo_start_whose_clone_fails_names_the_chat_and_the_cd_that_tries_again() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@started\n"),
+        exec_out(&format!(
+            "@@done\n{}\n",
+            json!({"code": "repo.needs_github", "message": "connect GitHub"})
+        )),
+    ]);
+    let asked = request(&["--repo", "o/n@main", "--prompt", "pwd"]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(error["code"], "repo.needs_github");
+    assert_eq!(error["details"]["chat"]["session_id"], "sess-1");
+    assert_eq!(error["details"]["again"], "cmux chat cd sess-1 --repo o/n --ref main --on vm:vm-1");
 }
 
 /// A machine whose create the server still retries (`list-machines`' `pending_error`, e.g. the provider's VM start
