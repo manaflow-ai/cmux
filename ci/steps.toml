@@ -2164,6 +2164,7 @@ if want tt-objc-selectors-step; then python3 tests/test_check_objc_selectors_ste
 if want tt-package-lane-prebuild; then python3 tests/test_ci_package_lane_prebuild.py || status=1; fi
 if want tt-ios-sim-runtime; then python3 -I tests/test_ios_sim_runtime.py || status=1; fi
 if want tt-ios-sim-create; then python3 -I tests/test_ios_sim_create.py || status=1; fi
+if want tt-ios-sim-one-build; then python3 -I tests/test_ios_sim_one_build.py || status=1; fi
 if want tt-fast-gates-lanes; then python3 -I tests/test_fast_gates_lanes.py || status=1; fi
 if want tt-ios-ffi-cache; then python3 -I tests/test_ios_ffi_cache.py || status=1; fi
 if want tt-ios-chief-benchmark; then python3 -I tests/test_ios_chief_benchmark_route.py || status=1; fi
@@ -3641,6 +3642,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/linux_sandbox/supervisor/*",
   "cmux-tui/crates/acpmux/src/live_models/*",
   "cmux-tui/crates/acpmux/src/login_env/*",
+  "cmux-tui/crates/acpmux/src/mcp_pool/*",
   "cmux-tui/crates/acpmux/src/memory_mount/*",
   "cmux-tui/crates/acpmux/src/pairing/*",
   "cmux-tui/crates/acpmux/src/place_mode/*",

@@ -188,7 +188,7 @@ impl Hub {
             None => thread_key(explicit, &thread_sender, &text),
         };
         let (tx, mut rx) = tokio::sync::watch::channel(None);
-        let mut resent: Option<Option<super::super::queue::Answer>> = None;
+        let mut resent: Option<Option<std::sync::Arc<super::super::queue::Answer>>> = None;
         let mut withdrawn = false;
         let mut from_log = false;
         let fresh = {
@@ -273,7 +273,7 @@ impl Hub {
                             from: sender.to_owned(),
                             from_session: sender_session.clone(),
                             asker: super::super::question_replies::asker_of(provenance),
-                            sender: sender_identity.clone(),
+                            sender: sender_identity.clone().into(),
                             class,
                             report: is_report(provenance),
                             waited,
@@ -316,7 +316,7 @@ impl Hub {
         if let Some(answered) = resent {
             // Noticed, carried by no notice now and with no answer: a notice of the daemon before
             // a restart carried it and never ended, as `logged_inbox` answers.
-            let answer = answered.unwrap_or_else(|| Ok(interrupted(prompt_id)));
+            let answer = answered.map_or_else(|| Ok(interrupted(prompt_id)), |a| (*a).clone());
             let answer = answer.map(|mut done| {
                 merge_mux_meta(&mut done, json!({"duplicate": true, "noticed": true}));
                 done
@@ -431,7 +431,7 @@ impl Hub {
                     from: from.to_owned(),
                     from_session: Some(lane.to_owned()),
                     asker: None,
-                    sender: sender_identity.clone(),
+                    sender: sender_identity.clone().into(),
                     class: PromptClass::Result,
                     report: true,
                     waited: false,

@@ -99,8 +99,16 @@ def job() -> dict:
     return yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["compile-status"]
 
 
+def main_step(j: dict) -> dict:
+    """The job's work step: its first run step past the JOB_END_EPOCH record #67214 puts first."""
+    return next(step for step in j["steps"] if "run" in step and not DEADLINE_STEP.match(step.get("name", "")))
+
+
+DEADLINE_STEP = re.compile(r"Record the job's deadline")
+
+
 def step_script() -> str:
-    return next(step["run"] for step in job()["steps"] if "run" in step)
+    return main_step(job())["run"]
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
@@ -278,7 +286,7 @@ class StatusMapping(unittest.TestCase):
         self.assertTrue(posts[-1]["description"].startswith("[no-verdict] No compile result for this head"))
 
     def test_the_whole_wait_fits_the_step_and_the_token_hour(self):
-        step = next(step for step in job()["steps"] if "run" in step)
+        step = main_step(job())
         self.assertIn("timeout \"$left\" curl", step["run"])
         self.assertIn("WAIT_SECONDS:-2400", step["run"])
         # The deadline starts before the pending post, and the terminal post (waits of at most POST_BUDGET, then
@@ -361,7 +369,7 @@ class StatusMapping(unittest.TestCase):
     def test_the_rate_limit_wait_ends_inside_the_step_and_the_token_hour(self):
         for name, j in (("compile-status", job()), ("compile-status-handoff", handoff_job())):
             with self.subTest(job=name):
-                step = next(step for step in j["steps"] if "run" in step)
+                step = main_step(j)
                 self.assertIn("post_end=$((SECONDS + ${POST_END_SECONDS:-3240}))", step["run"])
                 self.assertLessEqual(3240 + 40, step["timeout-minutes"] * 60)
                 self.assertLessEqual(step["timeout-minutes"], j["timeout-minutes"])
@@ -369,7 +377,7 @@ class StatusMapping(unittest.TestCase):
 
     def run_handoff(self, fast: str, mac: str, **env: str) -> tuple[int, list[dict], str]:
         """compile-status-handoff's publish step, as written, against the fake curl."""
-        script = next(step["run"] for step in handoff_job()["steps"] if "run" in step)
+        script = main_step(handoff_job())["run"]
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp, "bin")
             bin_dir.mkdir()
@@ -520,7 +528,7 @@ class StatusMapping(unittest.TestCase):
 
 class Placement(unittest.TestCase):
     def test_the_fallback_is_named_where_one_runs(self):
-        fallback = next(step for step in job()["steps"] if "run" in step)["env"]["FALLBACK"]
+        fallback = main_step(job())["env"]["FALLBACK"]
         for needle in ("(github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true')", "github.event_name == 'push'",
                        "contains(needs.path_route.outputs.labels, ',full-ci,')",
                        "needs.path_route.outputs.mac_release == 'true'"):
@@ -719,7 +727,7 @@ class ResultsServiceDown(unittest.TestCase):
         return self.bash(step_script(), PROBE_GAP="1", READ_GAP="1", **env)
 
     def handoff(self, down: str, fast: str, mac: str) -> tuple[int, str, str]:
-        script = next(step["run"] for step in handoff_job()["steps"] if "run" in step)
+        script = main_step(handoff_job())["run"]
         return self.bash(script, DOWN=down, FAST=fast, MAC=mac)
 
     def test_a_pull_request_with_a_fallback_gets_the_fallbacks_verdict(self):
