@@ -401,6 +401,7 @@ pub mod sender_program;
 pub mod sender_token;
 pub mod sent_by;
 pub mod server;
+mod heavy_tool_env;
 mod session_budget;
 mod session_disk;
 pub mod session_env;
