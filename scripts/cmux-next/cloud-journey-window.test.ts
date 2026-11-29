@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHAT_START_SIZE, COLD_CREATE_SIZE, COLD_CREATE_STEP, createWithRoom, DEFAULT_SIZE_STEP, defaultSizeProblem, defaultSizeVerdict, sizeReadingProblem, JOURNEY_ONLY_STEPS, publicError, publicMachineFacts, spareFields, spareNotice } from "./cloud-journey";
+import { CHAT_START_SIZE, COLD_CREATE_SIZE, COLD_CREATE_STEP, createWithRoom, DEFAULT_SIZE_STEP, defaultSizeProblem, defaultSizeVerdict, sizeReadingProblem, JOURNEY_ONLY_STEPS, publicError, publicMachineFacts, spareFields, spareNotice, createServerMs, createServerLine, probeRow } from "./cloud-journey";
 import { runJourney } from "./cloud-journey-fake";
 
 const journeyOnly = (name: string) => (JOURNEY_ONLY_STEPS as readonly string[]).includes(name);
@@ -93,6 +93,17 @@ describe("probe.json says whether the row was a spare hit", () => {
     expect(spareFields({ spare_fallback: null, spare_skips: {}, claim: { id: "vm_x" } }).claimed_behind).toBe(false);
     expect(spareNotice("staging", "after", behind)).toBe('::notice title=Cloud journey spare::backend=staging phase=after fallback=null behind=true skips={"image":1}');
     expect(spareNotice("prod", "", spareFields({ spare_fallback: "all_skipped", spare_skips: { image: 2 } }))).toBe('::notice title=Cloud journey spare::backend=prod phase=- fallback=all_skipped behind=null skips={"image":2}');
+  });
+
+  test("the create answer's server split reaches probe.json and the step detail (claimed spare's create -> created)", () => {
+    const answer = { machine: { id: "vm_x" }, timings: { path: "spare", total_ms: 8700, steps: { capability: 12, plan_read: 900, spare_claim: 8100, "vm_abc host": 5, adopt: 8650, bad: "x" } } };
+    const split = createServerMs(answer);
+    expect(split).toEqual({ path: "spare", total_ms: 8700, steps: { capability: 12, plan_read: 900, spare_claim: 8100, adopt: 8650 } });
+    expect(createServerLine(split)).toBe("server spare 8700 ms: capability 12, plan_read 888, spare_claim 7200, adopt 550");
+    expect(createServerMs({ machine: { id: "vm_x" } })).toBeNull();
+    expect(createServerLine(null)).toBe("server split: none answered");
+    const probe = probeRow("cloud-journey-first-text-production", [], undefined, new Date(0), undefined, { create_server_ms: split });
+    expect(probe.create_server_ms).toEqual(split);
   });
 
   test("only counts and reason tokens get through", () => {

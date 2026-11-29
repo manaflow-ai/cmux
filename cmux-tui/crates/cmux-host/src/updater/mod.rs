@@ -239,7 +239,7 @@ pub fn rollout_ring(paths: &Paths) -> cmux_rollout::Ring {
 /// machine id; `None` when neither file names one (the machine waits for 100%).
 pub fn host_id(paths: &Paths) -> Option<String> {
     [crate::config::BOUND_INSTANCE_FILE, crate::config::MACHINE_ID_FILE].iter().find_map(|file| {
-        let text = fs::read_to_string(paths.at(file)).ok()?;
+        let text = std::fs::read_to_string(paths.at(file)).ok()?;
         let id = text.trim();
         (!id.is_empty()).then(|| id.to_owned())
     })
