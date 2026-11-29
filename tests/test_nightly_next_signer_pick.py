@@ -153,10 +153,22 @@ class PickTests(unittest.TestCase):
             self.assertEqual((host, pin), ("cmux15", LABEL_ONLY), why)
 
     def test_a_non_signer_host_is_never_a_slot(self):
-        runners = [runner("cmux7s-mac-mini-glaeda"), *fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True),
-                                                            ultra1_glaeda=runner("ultra1-glaeda", busy=True))]
+        runners = [runner("cmux7s-mac-mini-glaeda", signer=False),
+                   *fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True), ultra1_glaeda=runner("ultra1-glaeda", busy=True))]
         host, _, _ = pick_mod.pick(runners, [])
         self.assertIn(host, pick_mod.HOSTS)
+
+    def test_a_third_signer_host_is_picked_with_no_code_change(self):
+        """Leo, 2026-11-29: "and why is there a cmux15-glaeda called as such anyways". The signers are whoever the
+        census shows with the signer label, not a host list: a third Mac given the label takes a build and the hedge."""
+        runners = [runner("cmux7s-mac-mini-glaeda"), *fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True),
+                                                            ultra1_glaeda=runner("ultra1-glaeda", busy=True))]
+        host, pin, why = pick_mod.pick(runners, [])
+        self.assertEqual(host, "cmux7s-mac-mini", why)
+        self.assertTrue(pin.startswith(f'["{SIGNER}",'), pin)
+        runners = [runner("cmux7s-mac-mini-glaeda"), runner("cmux15-glaeda"), runner("ultra1-glaeda", busy=True)]
+        hedge_host, _, why = pick_mod.hedge(runners, [], "cmux15")
+        self.assertEqual(hedge_host, "cmux7s-mac-mini", why)
 
     def test_a_runner_without_the_signer_label_is_never_pinned(self):
         runners = [runner("ultra1-glaeda", signer=False), runner("cmux15-glaeda", busy=True)]
@@ -175,6 +187,81 @@ class EvaluateTests(unittest.TestCase):
         # the listing, the two open loop runs, and the one finished loop run (its last outcome)
         self.assertEqual(len(api.paths), 4, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
+
+    def test_a_pick_whose_build_job_is_not_listed_yet_claims_its_host(self):
+        """2026-11-29: the picks of runs 46240410133 and 46240936075 ran 6 s apart; both saw no nightly-next-one,
+        both took cmux15, and the second build waited 32 min in nightly-next-one-push-cmux15 while ultra1 was
+        free. The earlier pick takes cmux15 and the later one, seeing it, takes ultra1."""
+        def picker(started, job_id, status="completed"):
+            return {"id": job_id, "name": pick_mod.PICK_JOB, "status": status, "conclusion": "success"
+                    if status == "completed" else None, "started_at": started}
+        earlier, later = picker("2026-11-29T08:08:48Z", 11), picker("2026-11-29T08:09:01Z", 12, "in_progress")
+        runs = [loop_run(1), loop_run(500)]
+        # the earlier run: it has not seen the later one, so it picks as before
+        api = Api(runs, {1: [later], 500: [earlier]})
+        host, _, why = pick_mod.evaluate(env(), api, now=NOW)
+        self.assertEqual(host, "cmux15", why)
+        self.assertNotIn("earlier pick", why)
+        # the later run: the earlier pick's claim on cmux15 is not listed yet, so it takes ultra1
+        api = Api(runs, {1: [earlier], 500: [later]})
+        host, pin, why = pick_mod.evaluate(env(), api, now=NOW)
+        self.assertEqual(host, "ultra1", why)
+        self.assertIn("after 1 earlier pick", why)
+        self.assertIn("ultra1-glaeda", pin)
+        # once the earlier run's nightly-next-one exists it is a claim of its own, counted once
+        api = Api(runs, {1: [earlier, one("queued", labels=json.loads(pick_mod.pin_for("cmux15-glaeda")))],
+                         500: [later]})
+        host, _, why = pick_mod.evaluate(env(), api, now=NOW)
+        self.assertEqual(host, "ultra1", why)
+        self.assertNotIn("earlier pick", why)
+        self.assertFalse(any("/runs/500/" in p for p in api.paths), api.paths)
+
+    def test_a_tied_pick_start_goes_to_the_lower_job_id(self):
+        same = "2026-11-29T08:08:48Z"
+        mine = {"id": 20, "name": pick_mod.PICK_JOB, "status": "in_progress", "started_at": same}
+        theirs = {"id": 19, "name": pick_mod.PICK_JOB, "status": "in_progress", "started_at": same}
+        self.assertEqual(pick_mod.pending_picks({1: [theirs]}, (same, 20)), [(same, 19)])
+        self.assertEqual(pick_mod.pending_picks({1: [mine]}, (same, 19)), [])
+        host, _, why = pick_mod.evaluate(env(), Api([loop_run(1)], {1: [theirs], 500: [mine]}), now=NOW)
+        self.assertEqual(host, "ultra1", why)
+        host, _, why = pick_mod.evaluate(env(), Api([loop_run(1)], {1: [mine], 500: [theirs]}), now=NOW)
+        self.assertEqual(host, "cmux15", why)
+
+    def test_a_failed_or_skipped_pick_claims_nothing(self):
+        dead = {"id": 11, "name": pick_mod.PICK_JOB, "status": "completed", "conclusion": "failure",
+                "started_at": "2026-11-29T08:08:48Z"}
+        mine = {"id": 12, "name": pick_mod.PICK_JOB, "status": "in_progress", "started_at": "2026-11-29T08:09:01Z"}
+        host, _, why = pick_mod.evaluate(env(), Api([loop_run(1)], {1: [dead], 500: [mine]}), now=NOW)
+        self.assertEqual(host, "cmux15", why)
+
+    def test_a_pick_that_started_after_this_one_is_not_counted(self):
+        mine = {"id": 11, "name": pick_mod.PICK_JOB, "status": "in_progress", "started_at": "2026-11-29T08:08:48Z"}
+        theirs = {"id": 12, "name": pick_mod.PICK_JOB, "status": "completed", "conclusion": "success",
+                  "started_at": "2026-11-29T08:09:01Z"}
+        host, _, why = pick_mod.evaluate(env(), Api([loop_run(1)], {1: [theirs], 500: [mine]}), now=NOW)
+        self.assertEqual(host, "cmux15", why)
+        self.assertNotIn("earlier pick", why)
+
+    def test_a_failed_own_run_read_keeps_the_pick(self):
+        class Flaky(Api):
+            def __call__(self, path):
+                if "/runs/500/" in path:
+                    raise OSError("boom")
+                return super().__call__(path)
+        theirs = {"id": 11, "name": pick_mod.PICK_JOB, "status": "completed", "conclusion": "success",
+                  "started_at": "2026-11-29T08:08:48Z"}
+        host, _, why = pick_mod.evaluate(env(), Flaky([loop_run(1)], {1: [theirs]}), now=NOW)
+        self.assertEqual(host, "cmux15", why)
+        self.assertNotIn("pick failed", why)
+
+    def test_two_earlier_picks_fill_both_hosts_and_this_one_waits_behind_the_first(self):
+        a = {"id": 1, "name": pick_mod.PICK_JOB, "status": "completed", "conclusion": "success",
+             "started_at": "2026-11-29T08:08:40Z"}
+        b = dict(a, id=2, started_at="2026-11-29T08:08:45Z")
+        mine = dict(a, id=3, status="in_progress", conclusion=None, started_at="2026-11-29T08:08:50Z")
+        host, pin, why = pick_mod.evaluate(env(), Api([loop_run(1), loop_run(2)], {1: [a], 2: [b], 500: [mine]}),
+                                           now=NOW)
+        self.assertEqual(pin, pick_mod.FALLBACK_PIN, why)
 
     def test_a_host_whose_last_build_failed_goes_after_a_free_healthy_one(self):
         """2026-11-27: four picks in a row sent nightly-next-one to ultra1 while each crashed Xcode there

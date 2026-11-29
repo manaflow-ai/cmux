@@ -39,10 +39,19 @@ pub(crate) struct MeshBook {
     /// (`mesh_book_route_machines`).
     #[cfg(feature = "hub-carrier")]
     machines: BTreeMap<String, String>,
+    /// Each of this person's machines the hub lists, ssh peers too, with its newest heartbeat
+    /// (ms since the epoch). `hosts` leaves ssh peers out; this is the second signal a watch
+    /// needs before it calls an ssh peer offline (`peer_link::offline_verdict`).
+    beats: BTreeMap<String, u64>,
     /// Whether a hub read has filled `machines` since this daemon started: before it, an empty
     /// list means "not read yet", not "the hub lists none" (`mesh_book_machines_once_read`).
     #[cfg(feature = "hub-carrier")]
     machines_read: bool,
+    /// Why the hub's last heartbeat or book read failed with a failure that passes (a 503
+    /// `mesh.unavailable`, no answer); None once a read succeeds. While set, `machines` is the
+    /// last list read, not the hub's current one: a name it lacks is "not known", not "not listed".
+    #[cfg(feature = "hub-carrier")]
+    hub_failure: Option<String>,
     /// Woken by each read of `machines` (`apply_mesh_book`).
     #[cfg(feature = "hub-carrier")]
     machines_changed: Arc<tokio::sync::Notify>,
@@ -226,6 +235,20 @@ pub(crate) fn mine(
     (hosts, sessions)
 }
 
+/// Each of this person's machines the book lists, ssh peers included, with its newest heartbeat.
+pub(crate) fn beats(
+    book: &AddressBook,
+    own_user: &str,
+    own_daemon: Option<&str>,
+) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    for d in book.daemons.iter().filter(|d| is_mine(d, own_user, own_daemon, &|_| false)) {
+        let seen = out.entry(d.host.clone()).or_insert(0);
+        *seen = (*seen).max(d.last_seen_at);
+    }
+    out
+}
+
 /// How old a pushed reading may be and still stand in for a pull: a few heartbeats.
 pub(crate) const PUSHED_FRESH_MS: u64 = 2 * 60_000;
 
@@ -353,8 +376,11 @@ impl Hub {
             self.set_mesh_book_machines(mine_by_key(&book, own_user, own_daemon, &|_| false));
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             book.machines_read = true;
+            book.hub_failure = None;
             book.machines_changed.notify_waiters();
         }
+        let beats = beats(&book, own_user, own_daemon);
+        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).beats = beats;
         let pushed = pushed_health(&book, own_user, own_daemon, &skip);
         let (hosts, sessions) = mine(book, own_user, own_daemon, &skip);
         self.set_mesh_book_with_health(hosts, sessions, pushed);
@@ -369,6 +395,24 @@ impl Hub {
         // A set book is a read one: a move that resolves a name must not wait for a heartbeat.
         book.machines_read = true;
         book.machines_changed.notify_waiters();
+    }
+
+    /// Record that the hub's last call failed in a way that passes (`why`), or, with None, that a
+    /// read succeeded. See `MeshBook::hub_failure`.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) fn set_mesh_hub_failure(&self, why: Option<String>) {
+        let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = book.hub_failure != why;
+        book.hub_failure = why;
+        if changed {
+            book.machines_changed.notify_waiters();
+        }
+    }
+
+    /// Why the hub's last call failed, while it is failing ([`Self::set_mesh_hub_failure`]).
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) fn mesh_hub_failure(&self) -> Option<String> {
+        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).hub_failure.clone()
     }
 
     /// The host of the machine whose hub `daemonId` is `key`, when the book lists it as one of
@@ -724,6 +768,12 @@ impl Hub {
             return self.recent_create(key).filter(|(host, _)| self.peer(host).is_none());
         };
         found.next().is_none().then_some(row)
+    }
+
+    /// Machine `host`'s newest hub heartbeat (ms), an ssh peer's too; `None` when the hub has not
+    /// listed it.
+    pub(crate) fn mesh_book_beat(&self, host: &str) -> Option<u64> {
+        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).beats.get(host).copied()
     }
 
     /// Whether the hub lists machine `host` for this person.

@@ -175,6 +175,10 @@ pub(super) mod page_rule;
 pub(super) mod reader;
 #[path = "inbox_restore.rs"]
 mod restore;
+#[path = "inbox_shown.rs"]
+mod shown;
+use shown::display_sender_name;
+pub(crate) use shown::{address_of_shown, readdress};
 #[path = "inbox_ride_along.rs"]
 mod ride_along;
 #[path = "inbox_surge.rs"]
@@ -243,8 +247,8 @@ pub(super) struct Item {
     pub(super) prompt_id: String,
     /// The notice that carried it, once one went in: a resend answers with its outcome.
     pub(super) notice: Option<String>,
-    /// That notice's answer, once it ended (an `inbox_answered` record): a resend's answer.
-    pub(super) answered: Option<super::queue::Answer>,
+    /// That notice's answer, once it ended (an `inbox_answered` record), one shared by its messages.
+    pub(super) answered: Option<std::sync::Arc<super::queue::Answer>>,
     pub(super) thread: String,
     /// Its sender's name, and its session when it has one here (`sender_session`).
     pub(super) from: String,
@@ -252,9 +256,8 @@ pub(super) struct Item {
     /// The session that asked, as the daemon bound the send (`question_replies::asker_of`): the
     /// only one its reply goes back to. None for a sender no caller token proved.
     pub(super) asker: Option<String>,
-    /// Additive, daemon-derived sender identity. Old records derive this on restore and are not
-    /// rewritten.
-    pub(super) sender: Value,
+    /// Additive, daemon-derived sender identity, shared (`intern_sender`); old records derive it.
+    pub(super) sender: std::sync::Arc<Value>,
     pub(super) class: PromptClass,
     /// A report of work this chat gave (a lane's report, a task's result): it wakes the chat
     /// as its parent's action does.
@@ -264,6 +267,9 @@ pub(super) struct Item {
     pub(super) waited: bool,
     /// The sender requested the receiver's cold batch with `--gather`.
     pub(super) gather: bool,
+    /// A time watch's wake (`cold_wake.rs` `due_wake`): it was due when it came, so it waits
+    /// for no cold batch, only the burst window, as a blocker does.
+    pub(super) watch_due: bool,
     pub(super) at: u64,
     /// The sender's own deadline (`acpmux send --within`), which tightens its class's
     /// ([`Item::due`]).
@@ -292,39 +298,6 @@ pub(super) struct Item {
     /// outbox, a restored message): its notice says no one waits, and a question's reply goes
     /// back to its asker (`question_replies.rs`).
     pub(super) reader: Option<tokio::sync::watch::Receiver<bool>>,
-}
-
-#[cfg(test)]
-impl Item {
-    /// Message `prompt_id` from agent `from`, that a notice carries now.
-    pub(super) fn carried(prompt_id: &str, from: &str, text: &str) -> Self {
-        Self {
-            surge_held: false,
-            verdict: None,
-            prompt_id: prompt_id.to_owned(),
-            notice: None,
-            answered: None,
-            thread: format!("from:{from}"),
-            from: from.to_owned(),
-            from_session: None,
-            asker: None,
-            sender: crate::prompt_provenance::sender_record(None, None, None),
-            class: PromptClass::Result,
-            report: false,
-            waited: false,
-            gather: false,
-            at: now_ms(),
-            within: None,
-            text: text.to_owned(),
-            details: None,
-            tool_notice: None,
-            fire: false,
-            noticed: true,
-            read: false,
-            answer: None,
-            reader: None,
-        }
-    }
 }
 
 /// The waiting `session/prompt` of an inbox message.
@@ -766,30 +739,6 @@ fn display_sender(sender: &Value, fallback: &str) -> String {
     }
 }
 
-fn display_sender_name(sender: &Value, fallback: &str) -> String {
-    if let Some(name) = relayed_name(sender) {
-        return name;
-    }
-    let label = sender.get("label").and_then(Value::as_str).filter(|v| !v.is_empty());
-    let declared = sender.get("labelDeclared").and_then(Value::as_bool) == Some(true);
-    let authenticated = sender.get("authenticated").and_then(Value::as_bool) == Some(true);
-    // A name this host's sender token proved (`sender_token.rs`) is no self-declared label.
-    let token = sender.get(crate::sender_token::VERIFIED_BY_KEY).and_then(Value::as_str)
-        == Some(crate::sender_token::VERIFIED_BY);
-    match (label, declared, authenticated) {
-        (Some(label), true, false) if token => label.to_owned(),
-        (Some(label), true, false) => format!("{label} (self-declared, unauthenticated)"),
-        (Some(label), true, true) if fallback.is_empty() => label.to_owned(),
-        (Some(label), true, true) => format!("{fallback} (label: {label})"),
-        // A session with a given name reads by it, with the name it was known by
-        // (`Mango · HOST/NAME`, `prompt_provenance::display_label`).
-        _ => crate::prompt_provenance::display_label(
-            sender.get("displayName").and_then(Value::as_str),
-            fallback,
-        ),
-    }
-}
-
 fn thread_sender(provenance: Option<&Value>, sender: &str) -> String {
     let identity = crate::prompt_provenance::sender_record(
         provenance,
@@ -1030,7 +979,7 @@ pub(super) fn render_read(items: &[&Item], summaries: &reader::Summaries) -> (St
             "preview": last.map(|i| preview(&i.text)), "newestAt": newest(list),
         });
         if let Some(last) = last.filter(|item| item.sender.is_object()) {
-            part.set("sender", last.sender.clone());
+            part.set("sender", Value::clone(&last.sender));
         }
         if let Some(s) = summary(list) {
             part.set("summary", json!(s.line));
@@ -1070,7 +1019,7 @@ pub(super) fn render_read(items: &[&Item], summaries: &reader::Summaries) -> (St
                     let mut m =
                         json!({"promptId": i.prompt_id, "from": shown, "at": i.at, "text": i.text});
                     if i.sender.is_object() {
-                        m.set("sender", i.sender.clone());
+                        m.set("sender", Value::clone(&i.sender));
                     }
                     if let Some(notice) = &i.tool_notice {
                         m.set("notice", notice.clone());
@@ -1633,15 +1582,16 @@ impl Hub {
             if went_in {
                 inbox.refused_at = 0;
                 inbox.refusals = 0;
-                let answer = if closed { Err(super::queue::closing_error()) } else { result };
+                let answer =
+                    Arc::new(if closed { Err(super::queue::closing_error()) } else { result });
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.answered = Some(answer.clone());
                 }
                 for (_, waiter) in waiters {
-                    waiter.send_replace(Some(answer.clone()));
+                    waiter.send_replace(Some(super::queue::Answer::clone(&answer)));
                 }
                 inbox.settled.notify_waiters();
-                Some(answer)
+                Some(Arc::unwrap_or_clone(answer))
             } else if super::steer_end::is_stopped_steer_refused(&result) {
                 // A Stop kept it out of its turn, or took it back unread: no refusal of the agent's,
                 // so no backoff; it goes in as the next turn (`inbox_review`).
@@ -1744,11 +1694,11 @@ impl Hub {
         let Some(ids) = ids.filter(|ids| scanned.is_ok() && !answered && !ids.is_empty()) else {
             return;
         };
-        let answer = if super::queue::closing(session) {
+        let answer = Arc::new(if super::queue::closing(session) {
             Err(super::queue::closing_error())
         } else {
             result.clone()
-        };
+        });
         {
             let mut inbox = session.inbox();
             for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
@@ -1757,7 +1707,7 @@ impl Hub {
             inbox.settled.notify_waiters();
         }
         let mut msg = json!({"noticePromptId": notice_id, "promptIds": ids});
-        match answer {
+        match Arc::unwrap_or_clone(answer) {
             Ok(answer) => {
                 msg.set("answer", answer);
             }
