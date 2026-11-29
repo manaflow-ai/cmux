@@ -325,6 +325,13 @@ pub fn remember(
             kept.insert(k.clone(), v.clone());
         } else if TOKEN_KEYS.iter().any(|(t, _)| t == k) && !v.is_empty() {
             kept.insert(k.clone(), "set".to_owned());
+        } else if crate::joined_model_plane::routes(&BTreeMap::from([(k.clone(), v.clone())])) {
+            // Only the placeholder is kept (never the rest of the value): [`joined_route`] reads
+            // it. Dropping it left every joined Claude's 401 counted as a sign-in refusal.
+            kept.insert(
+                k.clone(),
+                cmux_vault_egress::placeholder(crate::joined_model_plane::CREDENTIAL_NAME),
+            );
         }
     }
     let found = find(&kept);
