@@ -63,8 +63,12 @@ struct TerminalReadFirstR1Bench {
             let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedSystemFont(ofSize: 30, weight: .regular),
                                                              .foregroundColor: UIColor.green]
             for row in 0..<60 {
-                NSString(string: String(format: "%06d tab %d compiling crate-%d v0.%d.%d in %dms", row, tab, row * 7, row % 13, row % 101, row * 31))
-                    .draw(at: CGPoint(x: 8, y: CGFloat(row) * 36), withAttributes: attributes)
+                let crate: Int = row * 7
+                let minor: Int = row % 13
+                let patch: Int = row % 101
+                let ms: Int = row * 31
+                let line = String(format: "%06d tab %d compiling crate-%d v0.%d.%d in %dms", row, tab, crate, minor, patch, ms)
+                NSString(string: line).draw(at: CGPoint(x: 8, y: CGFloat(row) * 36), withAttributes: attributes)
             }
         }
         return try #require(image.jpegData(compressionQuality: 0.7))
