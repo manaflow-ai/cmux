@@ -21,6 +21,32 @@
    "shot": false
   },
   {
+   "title": "Warm the palette panel (created on first open; the recorder lists this app's windows at its start)",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "p",
+     "modifiers": [
+      "cmd"
+     ]
+    }
+   },
+   "wait": 0.8,
+   "shot": false
+  },
+  {
+   "title": "Close the warm open",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "escape",
+     "target": "palette"
+    }
+   },
+   "wait": 0.8,
+   "shot": false
+  },
+  {
    "title": "Record",
    "rpc": {
     "method": "debug.motion",
