@@ -62,6 +62,8 @@ EXEMPT = {
         "launches the published nightly-next DMG; builds nothing, no Xcode",
     ("nightly-next-update-e2e.yml", "update"):
         "installs the published NIGHTLY and has Sparkle update it with Python; builds nothing, no Xcode",
+    ("stable-next-update-e2e.yml", "update"):
+        "installs the published cmux NEXT Stable and has Sparkle update it with Python (#64600); builds nothing, no Xcode",
     ("cmux-tui.yml", "lint"): "Rust only; no Xcode",
     ("cmux-rd-windows.yml", "live-macos-viewer"):
         "Rust only (the cmux-rd bench, VideoToolbox through the image's SDK); no Swift or xcodebuild",
@@ -101,9 +103,6 @@ EXEMPT = {
         "control job: takes Blacksmith macOS only while Blacksmith Linux overflow is off "
         "(CI_CLOUD_OVERFLOW_SAVED); git, gh and Python only, no Xcode",
     ("nightly.yml", "pick-nightly-build-runner"):
-        "control job: takes Blacksmith macOS only while Blacksmith Linux overflow is off "
-        "(CI_CLOUD_OVERFLOW_SAVED); git, gh and Python only, no Xcode",
-    ("nightly.yml", "pick-nightly-sign-runner"):
         "control job: takes Blacksmith macOS only while Blacksmith Linux overflow is off "
         "(CI_CLOUD_OVERFLOW_SAVED); git, gh and Python only, no Xcode",
     ("nightly.yml", "find-nightly-next-recovery"):
