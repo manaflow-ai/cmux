@@ -8,6 +8,7 @@ import {
   ratioInterval,
   rungSeTarget,
   steadyStart,
+  leastSe,
 } from "../bench/ladderRatio";
 
 describe("sim-ladder marginal ratio", () => {
@@ -156,4 +157,24 @@ test("rungSeTarget: the rung error at which the narrowest span's marginal resolv
   // 10/50/100: the 40-item span, 0.5 ms/s per item at 2 standard errors of two rungs in quadrature.
   expect(rungSeTarget("cpu_window_ms_per_s", [10, 50, 100])).toBeCloseTo((0.5 * 40) / (2 * Math.SQRT2), 6);
   expect(rungSeTarget("script_ms_per_s", [1, 10, 100])).toBeCloseTo((0.25 * 9) / (2 * Math.SQRT2), 6);
+});
+
+describe("the least window's error", () => {
+  test("is (n - 1) / n of the gap from the least to the second least", () => {
+    expect(leastSe([235, 78, 227, 89, 257, 67, 254, 87, 284, 99, 269, 280])).toBeCloseTo((11 / 12) * 11, 6);
+  });
+  test("ignores bursts above the quiet floor, unlike the mean's error", () => {
+    const quiet = [87, 73, 68, 93, 92, 85, 113, 95, 84, 95, 82, 80, 80, 81, 90, 90, 73, 91];
+    // Bursts move only n, not the gap: 21/22 of 5 here, where the mean's error reads 39.3 (base1 chats x50).
+    expect(leastSe([...quiet, 763, 813, 737, 707])).toBeCloseTo((21 / 22) * 5, 6);
+  });
+  test("is none under two samples", () => {
+    expect(leastSe([70])).toBeNull();
+  });
+  test("a flat chats ladder (baseline x10, x50 windows) reads at most 1.2 at its interval's high end", () => {
+    // 67 +- 10.1 at 10, 68 +- 4.8 at 50 and 100 (base1 2026-11-29); the mean's errors (26.4, 39.3) read 3.4 up.
+    const { hi } = ratioInterval("cpu_ms_per_s", [10, 50, 100], [67, 68, 68], [10.1, 4.8, 4.8]);
+    expect(hi).toBeLessThanOrEqual(1.2);
+    expect(ratioInterval("cpu_ms_per_s", [10, 50, 100], [67, 68, 68], [26.4, 39.3, 39.3]).hi).toBeGreaterThan(1.2);
+  });
 });
