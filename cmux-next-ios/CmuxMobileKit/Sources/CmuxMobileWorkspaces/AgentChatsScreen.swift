@@ -339,6 +339,16 @@ struct AgentChatsScreen: View {
         }
     }
 
+    // The list's own load; a drop past the notice bound says "Connecting to your Mac…" again
+    // (#68450 brought the words back; its merge dropped this view, which `content` still uses).
+    private var loading: some View {
+        // placeholder-ok: no cached chat page exists for this Mac yet.
+        CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("agentChats.loading")
+            .placeholderBound("agentChats.loading", .milliseconds(2000))
+    }
+
     private var list: some View {
         let rows = model.visible
         return List {
