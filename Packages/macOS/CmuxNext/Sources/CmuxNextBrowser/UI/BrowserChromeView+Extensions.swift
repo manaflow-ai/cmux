@@ -176,6 +176,7 @@ extension BrowserChromeView {
 
     /// Collapses the toolbar for the pane's width (BrowserToolbarLayout).
     func applyToolbarLayout() {
+        toolbarLayoutResolves += 1
         let resolved = BrowserToolbarLayout.resolve(
             width: widthLeftByToolbarButtons(), pinned: extensionToolbar.pinnedCount,
             showsExtensions: extensionToolbar.isShowingExtensions, metrics: toolbarMetrics
