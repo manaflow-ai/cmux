@@ -1076,6 +1076,20 @@ describe("refusedFirstUsePackages", () => {
 });
 
 describe("image tools (bc, browser on PATH)", () => {
+  test("a failing link check names itself on stderr and stops the chain (roll 46227523819: status 1, empty stderr)", async () => {
+    const m = await import("../scripts/cmux-vm-image/agent-tools");
+    const cmd = [m.namedCheck("first", "true"), m.namedCheck("the /x tool's check", "test -x /nonexistent/x"), "echo reached"].join(" && ");
+    const r = await runChild("sh", ["-c", cmd], { timeout: 20_000 });
+    expect(r.status).not.toBe(0);
+    expect(String(r.stderr)).toContain("agent-tools-link: check failed: the /x tool's check");
+    expect(String(r.stdout)).not.toContain("reached");
+    const ok = await runChild("sh", ["-c", [m.namedCheck("a", "true"), "echo reached"].join(" && ")], { timeout: 20_000 });
+    expect(ok.status).toBe(0);
+    expect(String(ok.stdout)).toContain("reached");
+    const link = m.agentToolsLinkCommand("/opt/x/chrome");
+    for (const label of ["cmux --version", "systemctl daemon-reload", "browser link and headless smoke", "dbus-daemon and dbus-send on PATH"]) expect(link).toContain(`check failed: ${label}`);
+  });
+
   test("the profile exports the baked browser and the bake links and runs it headless", async () => {
     const m = await import("../scripts/cmux-vm-image/agent-tools");
     expect(m.agentToolsProfileScript("/opt/x/chrome")).toContain("export CHROME_BIN=/opt/x/chrome");
