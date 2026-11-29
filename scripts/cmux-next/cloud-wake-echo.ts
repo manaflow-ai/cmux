@@ -182,7 +182,7 @@ const signed = (ms: number) => `${ms >= 0 ? "+" : ""}${Math.round(ms)}`;
 
 export function pauseHeld(gapsLog: string, armedAt: number | null, minGapMs: number, at?: { offset: number; wakeAt: number }): string {
   if (armedAt === null) return "";
-  const gaps: { resumed_wall: number; wall_gap: number }[] = [];
+  const gaps: { resumed_wall: number; wall_gap: number; woke_by?: { peer?: string; proc?: string; rcv_after_resume_ms?: number }[] }[] = [];
   for (const line of gapsLog.split("\n")) {
     if (!line.trim().startsWith("{")) continue;
     try {
@@ -197,8 +197,12 @@ export function pauseHeld(gapsLog: string, armedAt: number | null, minGapMs: num
   const where = top && at
     ? `, stopped ${signed(top.resumed_wall - top.wall_gap - at.offset - at.wakeAt)} and resumed ${signed(top.resumed_wall - at.offset - at.wakeAt)} ms from wake_at`
     : "";
+  // The flows that received data as the guest ran again (the probe's ss lastrcv): what woke a machine that reads paused.
+  const woke = top?.woke_by?.length
+    ? `; data in at the resume: ${top.woke_by.slice(0, 3).map((w) => `${w.peer ?? "?"} ${w.proc ?? ""} ${signed(w.rcv_after_resume_ms ?? 0)} ms`.replace(/\s+/g, " ")).join(", ")}`
+    : "";
   return gaps.length
-    ? `the pause did not hold: since the arm the guest's longest tick gap was ${longest} ms (${gaps.length} gaps)${where}, under the hold's ${minGapMs} ms`
+    ? `the pause did not hold: since the arm the guest's longest tick gap was ${longest} ms (${gaps.length} gaps)${where}, under the hold's ${minGapMs} ms${woke}`
     : `the pause did not hold: the guest ticked through the hold with no gap over 1 s since the arm`;
 }
 
