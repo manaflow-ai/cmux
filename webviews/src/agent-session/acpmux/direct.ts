@@ -2751,6 +2751,7 @@ export class AcpmuxDirectClient {
     // cursor may repeat a boundary record while a page cache catches up, so merge by seq before
     // handing the replay reducer its source of truth.
     const events = new Map<number, EventRecord>();
+    // ends: `after` moves to the page's `through` each pass; a pass that moves nothing throws, and the last page returns.
     for (let after = 0; ;) {
       const page = await this.typed("_acpmux/events", {
         sessionId,
@@ -5957,6 +5958,12 @@ export class AcpmuxDirectClient {
   /// (conversation/runElsewhereModel.ts RunPlan). The person's only: acpmux refuses an agent.
   planRunElsewhere(sessionId: string, command: string): Promise<unknown> {
     return this.request("_acpmux/run_elsewhere/plan", { sessionId, command }, 45_000);
+  }
+
+  /// Whether to offer running `command` elsewhere at once (`{offerNow}`): the plan's `offerOnly` call, which
+  /// reads no tree, asked as a command starts.
+  peekRunElsewhere(sessionId: string, command: string): Promise<unknown> {
+    return this.request("_acpmux/run_elsewhere/plan", { sessionId, command, offerOnly: true }, 10_000);
   }
 
   /// Runs `command` on connected machine `peer` as a background task of chat `sessionId`, if the

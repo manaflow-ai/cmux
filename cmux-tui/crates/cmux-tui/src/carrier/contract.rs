@@ -342,6 +342,13 @@ pub(super) fn route_line(
 /// The longest route-line detail code.
 const MAX_DETAIL_CODE: usize = 24;
 
+/// The tunnel hop `cmux wg dial` names in ssh's stderr, and its code.
+const WG_HOPS: [(&str, &str); 2] = [
+    ("no wireguard handshake with the vm", "wg_no_handshake"),
+    // No "handshake": a cut stderr tail can end at "after the WireGuard".
+    ("tcp connect timed out after the wireguard", "wg_connect_timeout"),
+];
+
 /// Why an attempt failed, as one short code of `[a-z0-9_]` (at most
 /// [`MAX_DETAIL_CODE`]): the relay's WebSocket close code (`1013`), an HTTP
 /// status (`http_503`), the relay's error code (`slot_busy`), or a fixed
@@ -365,10 +372,7 @@ pub(super) fn detail_code(detail: &str) -> Option<String> {
     // ssh exits 255 for any failure of its own; when `cmux wg dial` (its
     // ProxyCommand) said which tunnel hop failed (`provider::socks::
     // hub_reply_reason`, in ssh's stderr), that hop is the code instead.
-    for (marker, word) in [
-        ("no wireguard handshake with the vm", "wg_no_handshake"),
-        ("tcp connect timed out after the wireguard handshake", "wg_connect_timeout"),
-    ] {
+    for (marker, word) in WG_HOPS {
         if lower.contains(marker) {
             return Some(word.into());
         }
@@ -611,11 +615,19 @@ pub(super) fn why_codes_on(detail: &str, tried: Option<&'static str>) -> Option<
     let mut rest = detail;
     let mut text = String::new();
     while let Some((before, after)) = rest.split_once(cmux_remote::provider::SSH_STDERR_MARK) {
-        text.push_str(before);
-        rest = after
-            .strip_prefix('"')
-            .and_then(|quoted| quoted.split_once('"'))
-            .map_or("", |(_, tail)| tail);
+        let quoted = after.strip_prefix('"').and_then(|quoted| quoted.split_once('"'));
+        // The stderr stays out, but the tunnel hop it names (only the fixed
+        // marker) joins the part it explains, so `exit_255` becomes the hop.
+        let said = quoted.map_or(String::new(), |(said, _)| said.to_ascii_lowercase());
+        match WG_HOPS.iter().find(|(marker, _)| said.contains(marker)) {
+            Some((marker, _)) => {
+                text.push_str(before.trim_end().trim_end_matches(';'));
+                text.push(' ');
+                text.push_str(marker);
+            }
+            None => text.push_str(before),
+        }
+        rest = quoted.map_or("", |(_, tail)| tail);
     }
     text.push_str(rest);
     let mut codes: Vec<String> = Vec::new();
