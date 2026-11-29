@@ -1391,7 +1391,7 @@ impl Hub {
                 .harnesses
                 .get("claude")
                 .filter(|c| c.kind == crate::config::HarnessKind::ClaudeStdio)
-                // A `claude` profile that runs sr2 (behind a wrapper too) names no Claude Code.
+                // fleet-only-ok: still the sr2 branch; a `claude` profile that runs sr2 (behind a wrapper too) names no Claude Code.
                 .filter(|c| !sr2::is_sr2(&c.argv))
                 .and_then(|c| c.argv.first().cloned());
             let route = sr2::route(profile); // fleet-only-ok: see the branch above
