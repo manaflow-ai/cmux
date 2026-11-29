@@ -358,8 +358,7 @@ fn popup_fade_opens_closes_and_ignores_a_stale_close() {
     );
 
     let close = json!({"kind": "close", "visible": true, "isKey": true, "parentVisible": true, "frame": frame, "anchor": anchor});
-    let reply =
-        op("popupFade", json!({"state": reply["state"], "events": [close.clone(), close.clone()]}));
+    let reply = op("popupFade", json!({"state": reply["state"], "events": [close.clone(), close]}));
     assert_eq!(reply["state"], json!({"isClosing": true, "generation": 2}));
     assert_eq!(
         reply["effects"],
@@ -501,7 +500,7 @@ fn a_full_screen_transition_counts_as_a_resize_until_it_ends_or_fails() {
 fn only_eight_links_of_a_chain_count() {
     let start = json!([{"kind": "willStartLiveResize", "window": 8}]);
     let eight: Vec<u64> = (1..=8).collect();
-    assert_eq!(resize(start.clone(), json!({"chain": chain(&eight)}))["liveResizing"], true);
+    assert_eq!(resize(start, json!({"chain": chain(&eight)}))["liveResizing"], true);
     let start = json!([{"kind": "willStartLiveResize", "window": 9}]);
     let nine: Vec<u64> = (1..=9).collect();
     assert_eq!(resize(start, json!({"chain": chain(&nine)}))["liveResizing"], false);
@@ -513,7 +512,7 @@ fn fades_animate_during_a_live_resize() {
     let live = json!({"liveResize": true});
     let ring = attention(live.clone(), json!({"style": "steady"}), json!({}));
     assert!(ring["animation"].is_object());
-    let close = op("popup", json!({"action": "close", "policy": live.clone()}));
+    let close = op("popup", json!({"action": "close", "policy": live}));
     assert!(effects_with(&close, "addAnimation").iter().any(|e| e["key"] == "opacity"));
     assert!(op("move", json!({"policy": live, "curve": {"spring": "move"}}))["move"].is_null());
 }
