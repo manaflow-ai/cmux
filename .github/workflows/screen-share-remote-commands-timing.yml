@@ -1,5 +1,5 @@
 name: Screen Sharing remote commands timing (development)
-run-name: ${{ github.event_name == 'push' && 'Register remote commands timing' || format('Remote commands timing for #{0}', inputs.pr) }}
+run-name: "${{ github.event_name == 'push' && 'Register remote commands timing' || format('Remote commands timing for PR {0}', inputs.pr) }}"
 
 # Leo, 2026-11-29: "oh and we should be able to just send commands to the remote machine by default, mac or
 # linux or windows". Seconds from viewing a machine to a command's output through Screen Sharing's More menu
