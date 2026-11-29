@@ -244,12 +244,12 @@ pub fn proc_cpu_ticks(pid: u32) -> Option<u64> {
 
 fn parse_stat(stat: &str) -> Option<u64> {
     // The command name (field 2) may hold spaces and parentheses: split after its last ')'.
-    let rest = &stat[stat.rfind(')')? + 1..];
+    let (_, rest) = stat.rsplit_once(')')?;
     let fields: Vec<&str> = rest.split_whitespace().collect();
     // utime and stime are fields 14 and 15; `rest` starts at field 3.
     let utime: u64 = fields.get(11)?.parse().ok()?;
     let stime: u64 = fields.get(12)?.parse().ok()?;
-    Some(utime + stime)
+    utime.checked_add(stime)
 }
 
 /// The kernel's clock tick rate (USER_HZ), 100 on every Linux build cmux-vmd runs on.
