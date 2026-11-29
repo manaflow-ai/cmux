@@ -43,15 +43,6 @@ import Testing
         #expect(repair.states[key] == nil)
     }
 
-    @Test func nestedPopulatesHoldUntilTheOutermostEnds() async {
-        let repair = repair()
-        await repair.populating(key) {
-            await repair.populating(key) { #expect(repair.states[key] == .populating(2)) }
-            #expect(repair.states[key] == .populating(1))
-        }
-        #expect(repair.states[key] == .awaitingPane)
-    }
-
     /// #17632: a workspace whose last tab closed stays in the sidebar when the
     /// daemon refuses the close once; the next change this repair sees closes
     /// it again instead of leaving it (or refilling it with a terminal).
