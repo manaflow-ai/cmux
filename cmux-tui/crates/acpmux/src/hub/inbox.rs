@@ -264,6 +264,9 @@ pub(super) struct Item {
     pub(super) waited: bool,
     /// The sender requested the receiver's cold batch with `--gather`.
     pub(super) gather: bool,
+    /// A time watch's wake (`cold_wake.rs` `due_wake`): it was due when it came, so it waits
+    /// for no cold batch, only the burst window, as a blocker does.
+    pub(super) due: bool,
     pub(super) at: u64,
     /// The sender's own deadline (`acpmux send --within`), which tightens its class's
     /// ([`Item::due`]).
@@ -313,6 +316,7 @@ impl Item {
             report: false,
             waited: false,
             gather: false,
+            due: false,
             at: now_ms(),
             within: None,
             text: text.to_owned(),
