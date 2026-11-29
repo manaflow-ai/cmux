@@ -147,9 +147,11 @@ export const CreateRefused = Schema.Struct({
   /**
    * queue_full: the wait ahead was already past the budget; wait_expired: queued, and no slot came in time;
    * address_reserve: ours or a spare, and the network's free addresses are down to the customer reserve
-   * (limits/address-reserve.ts).
+   * (limits/address-reserve.ts); past_deadline: the create's own deadline (`x-cmux-create-deadline`, less
+   * CREATE_DEADLINE_MARGIN_MS) has already passed, so no create sent now, or on any later try under that deadline, could
+   * finish: the caller should stop retrying it.
    */
-  reason: Schema.Literal("queue_full", "wait_expired", "address_reserve"),
+  reason: Schema.Literal("queue_full", "wait_expired", "address_reserve", "past_deadline"),
   waitedMs: Schema.Number,
   inFlight: Schema.Number,
   queued: Schema.Number,
@@ -269,9 +271,12 @@ export class CreateAdmissionQueue {
       this.take(slots, holder, held.startedMs, now, settings, held.background === true, held.tenant, held.start === true);
       return { admitted: true, waitedMs: 0, inFlight: slots.size, queued: this.waiters.length };
     }
-    // Past its deadline (less the margin, queueWaitFor): no create sent now could finish, so nothing is sent.
+    // Past its deadline (less the margin, queueWaitFor): no create sent now could finish, so nothing is sent, and the
+    // refusal says so in its own reason. It used to be queue_full, which the platform retried: staging 2026-11-29
+    // 11:41-17:40Z, 127 of 512 refusals were these (retryAfterMs 0, 1 to 3 held, often 0 queued), each one more retry
+    // of a create whose deadline had passed, up to attempt 8.
     if (settings.queueWaitMs < 0) {
-      return { admitted: false, reason: "queue_full", waitedMs: 0, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: 0 };
+      return { admitted: false, reason: "past_deadline", waitedMs: 0, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: 0 };
     }
     // Serve eligible older waiters first. A tenant at its share cannot block other tenants.
     this.pump(slots, now);

@@ -11,6 +11,7 @@ pub mod cmd;
 pub mod console;
 pub mod credproxy;
 pub mod diskstate;
+pub mod edge;
 pub mod fc;
 pub mod fleet;
 pub mod forward;
