@@ -17,20 +17,26 @@
 //! keep an idle master past its ControlPersist.
 //!
 //! Anything this cannot do (no master options, a socket path too long, a master that refuses the
-//! forward, an older ssh) falls back to the `-W` client, as before.
+//! forward, an older ssh) falls back to the `-W` client, as before. So does Windows, whose
+//! daemon has no unix sockets to forward to: there a stream is always `-W`.
 
+#[cfg(unix)]
 use super::SOCKET_PATH_MAX;
 use crate::peer::Peer;
 use crate::peer::ssh_errors;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::time::Duration;
 
+#[cfg(unix)]
 /// How long the master gets to bind a forward (`ssh -O forward` is a local round trip).
 const FORWARD_WITHIN: Duration = Duration::from_secs(10);
 
 /// A stream's carrier: an `ssh -W` process, or a channel of the host's master (no process).
 pub(crate) enum Tunnel {
     Process(tokio::process::Child),
+    #[cfg(unix)]
     /// A handle on the stream's socket, so a stop ends the stream as killing `-W` did.
     Channel(std::os::unix::net::UnixStream),
 }
@@ -42,6 +48,7 @@ impl Tunnel {
             Self::Process(child) => {
                 let _ = child.start_kill();
             }
+            #[cfg(unix)]
             Self::Channel(stream) => {
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
@@ -55,6 +62,7 @@ impl Tunnel {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Tunnel {
     fn drop(&mut self) {
         // A Process ends by `kill_on_drop`; a Channel's socket closes with its last handle, but a
@@ -65,6 +73,7 @@ impl Drop for Tunnel {
     }
 }
 
+#[cfg(unix)]
 /// The socket of the master's forward to `port`: next to the master's own, when it fits.
 pub(super) fn forward_path(master: &Path, port: u16) -> Option<PathBuf> {
     let mut name = master.file_name()?.to_os_string();
@@ -74,6 +83,7 @@ pub(super) fn forward_path(master: &Path, port: u16) -> Option<PathBuf> {
     (path.as_os_str().len() <= SOCKET_PATH_MAX + 17).then_some(path)
 }
 
+#[cfg(unix)]
 /// The lock beside `local` (`<socket>.lock`), held while one stream asks for its forward;
 /// None past `FORWARD_WITHIN` or when it cannot be made.
 async fn forward_lock(local: &Path) -> Option<std::fs::File> {
@@ -97,6 +107,7 @@ async fn forward_lock(local: &Path) -> Option<std::fs::File> {
     }
 }
 
+#[cfg(unix)]
 /// A connected stream, its stop handle, and its failure class: a master that cannot reach the
 /// port closes the stream before its first byte, which is what `-W` reports on stderr as
 /// "connect failed" (`ssh_errors::FORWARD_REFUSED`, so the listener is read again).
@@ -110,12 +121,14 @@ fn channel(stream: tokio::net::UnixStream) -> Option<Opened> {
     Some(Opened::Stream(Tunnel::Channel(handle), Box::new(stream), errors))
 }
 
+#[cfg(unix)]
 /// The stream, telling its failure class whether it closed before its first byte.
 struct Watched {
     inner: tokio::net::UnixStream,
     seen: Option<tokio::sync::watch::Sender<Option<Option<&'static str>>>>,
 }
 
+#[cfg(unix)]
 impl tokio::io::AsyncRead for Watched {
     fn poll_read(
         mut self: std::pin::Pin<&mut Self>,
@@ -134,6 +147,7 @@ impl tokio::io::AsyncRead for Watched {
     }
 }
 
+#[cfg(unix)]
 impl tokio::io::AsyncWrite for Watched {
     fn poll_write(
         mut self: std::pin::Pin<&mut Self>,
@@ -158,12 +172,14 @@ impl tokio::io::AsyncWrite for Watched {
     }
 }
 
+#[cfg(unix)]
 /// What the channel path gave: a stream, or a failed login whose stderr says why.
 enum Opened {
     Stream(Tunnel, crate::peer::carriers::BoxDuplex, ssh_errors::Capture),
     LoginFailed(ssh_errors::Capture),
 }
 
+#[cfg(unix)]
 impl Peer {
     /// `spawn_tunnel`'s stream to `to` over the master, when that applies: a loopback IPv4 port.
     /// A failed login gives no carrier and a stream that ends at once, with the login's stderr as
@@ -234,6 +250,7 @@ impl Peer {
         let waited = login.wait(self, &mut child).await;
         if waited.is_ok() && self.master_path().is_some_and(|m| m.exists()) {
             // `-f` exits once the master is up; reap it without holding the stream on it.
+            // timeout: a reap, not a bound: the master is already up and kill_on_drop ends a child that lingers.
             let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
             return Some(None);
         }
@@ -262,6 +279,7 @@ impl Peer {
     }
 }
 
+#[cfg(unix)]
 /// `ssh ... -f -N -- DESTINATION`: log the host's master in and leave it in the background;
 /// with the master options, it persists past its last channel.
 fn login_argv(destination: &str, connect_secs: u64) -> [String; 8] {
@@ -277,6 +295,7 @@ fn login_argv(destination: &str, connect_secs: u64) -> [String; 8] {
     ]
 }
 
+#[cfg(unix)]
 /// `ssh -O forward -L LOCAL:127.0.0.1:PORT -- DESTINATION`: ask the host's master to listen at
 /// the unix socket `local` and forward each connection to `port` on the machine.
 fn forward_argv(destination: &str, local: &str, port: u16) -> [String; 6] {
@@ -290,6 +309,17 @@ fn forward_argv(destination: &str, local: &str, port: u16) -> [String; 6] {
     ]
 }
 
-#[cfg(test)]
+#[cfg(not(unix))]
+impl Peer {
+    /// Windows has no master channel to ride: every stream is an `ssh -W` client.
+    pub(in crate::peer) async fn channel_tunnel(
+        &self,
+        _to: std::net::SocketAddr,
+    ) -> Option<(Option<Tunnel>, crate::peer::carriers::BoxDuplex, ssh_errors::Capture)> {
+        None
+    }
+}
+
+#[cfg(all(test, unix))]
 #[path = "peer_ssh_channel_tests.rs"]
 mod tests;
