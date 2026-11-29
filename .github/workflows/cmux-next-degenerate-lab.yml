@@ -90,10 +90,31 @@ jobs:
           KEY: ${{ steps.day.outputs.key }}
         run: |
           set -uo pipefail
-          hit="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$KEY&per_page=20" 2>/dev/null \
-            | python3 -I scripts/cmux-next/degenerate-lab/done_today.py "$KEY" || echo false)"
-          echo "tonight's marker $KEY: $hit"
+          listing="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$KEY&per_page=20" 2>/dev/null || echo '{}')"
+          hit="$(printf '%s' "$listing" | python3 -I scripts/cmux-next/degenerate-lab/done_today.py "$KEY" || echo false)"
+          run_id="$(printf '%s' "$listing" | python3 -I scripts/cmux-next/degenerate-lab/done_today.py "$KEY" --run-id || true)"
+          echo "tonight's marker $KEY: $hit${run_id:+ (run $run_id)}"
           echo "hit=$hit" >> "$GITHUB_OUTPUT"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      # A skipped push carries tonight's result: a red night's marker used to make every later push that day a
+      # plan-only success (46214298316 after 46207768846 failed 12 of 12 legs), and NOW dropped the red row while
+      # nightly-next was still red. An unread or unfinished run carries nothing, as before.
+      - name: Carry tonight's result
+        if: steps.done.outputs.hit == 'true' && steps.done.outputs.run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.done.outputs.run_id }}
+        run: |
+          set -uo pipefail
+          conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.conclusion // ""' 2>/dev/null || true)"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          echo "tonight's lab run $url: ${conclusion:-unfinished or unread}"
+          case "$conclusion" in
+            failure|timed_out)
+              echo "::error title=degenerate lab red tonight::tonight's lab run $url ended $conclusion; this push skips the rerun (one matrix a night), so it carries that result"
+              exit 1 ;;
+          esac
 
       - name: Plan the jobs
         id: plan
