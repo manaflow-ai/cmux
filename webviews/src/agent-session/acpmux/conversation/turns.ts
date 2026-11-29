@@ -2808,10 +2808,11 @@ function shapeTurn(
     const outside = (rows: readonly AcpmuxRow[]) =>
       rows.flatMap((row) =>
         out(row)
-          ? // A start line beside the closed fold, whose done lines that fold hides, says they finished
-            // once every one did: "started working" stood under "Worked for 9s" after the subagent had
-            // ended (Leo, 2026-11-25: "dot on left weird").
-            !open && !unlabeled && row.kind === SUBAGENT_STARTED && row.startedAllEnded
+          ? // A start line beside the fold says they finished once every one did: "started working"
+            // stood under "Worked for 9s" after the subagent had ended (Leo, 2026-11-25: "dot on left
+            // weird"). Open or closed alike: opening the fold changed its words to "started working"
+            // and its faces' spacing, and closing it changed them back (Lucas, 2026-11-28).
+            !unlabeled && row.kind === SUBAGENT_STARTED && row.startedAllEnded
             ? [{ ...row, startedEndedLine: true as const, version: row.version * 2 + 1 }]
             : [row]
           : dialogue
