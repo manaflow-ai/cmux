@@ -347,6 +347,7 @@ import { settleTrayExit } from "./subagents/trayMotionModel";
 import { useStopPresence } from "./composer/turnPresence";
 import { configureWorkflowCardOpen, configureWorkflowCardSideTab } from "./summary/workflowCardModel";
 import {
+  chatHatShows,
   type DoneLineCache,
   finishedTrayItems,
   type TrayItem,
@@ -470,7 +471,7 @@ import {
   withAnswered,
 } from "./conversation/waitingAskStore";
 import { turnPreviewUrl, turnServedUrl } from "./conversation/previewUrl";
-import { canFork, forksAnyTurn, forkRefusal, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
+import { canFork, forksAnyTurn, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
 import { callChipHost } from "./chips/host";
 import { type SaveDocument } from "./conversation/ArtifactPanel";
 import { useArtifactCoversPane } from "./conversation/artifactPanelModel";
@@ -1808,10 +1809,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A turn end of the settled view acpmux opened the chat from stands in until the rows hold one
   // (cmuxterm-hq#9655): the fork is offered from the chat's first settled frame.
   const forkSeq = latestForkSeq(snapshot.rows) ?? newestSettledForkSeq(snapshot.settled);
-  /// Whether `/fork` forks now: Fork Conversation's rule (`forkRefusal`), so a working chat forks
-  /// as it is now and an idle one through its latest finished turn.
-  // `forkSeq`, not forkRefusal's rows alone: the settled view's turn end stands in (cmuxterm-hq#9655).
-  const slashForkable = forkRefusal(snapshot) !== "unavailable" && (snapshot.isWorking || forkSeq !== undefined);
   const forkAny = forksAnyTurn(snapshot);
   const tryAnotherApproachInFlight = useRef<Promise<void> | undefined>(undefined);
   // One machine rewind at a time: a second while one runs is refused, so its button says so.
@@ -6757,7 +6754,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudTypeWoke.current = undefined;
     setCloudTypeWaking(false);
   }, [cloudWakeChat]);
-  const hasTray = !quick && !freshView && (trayList.length > 0 || trayFinished.length > 0);
+  const hasTray = chatHatShows({
+    quick,
+    freshView,
+    subagent: shownSubagentId,
+    running: trayList.length,
+    finished: trayFinished.length,
+  });
   // The tray's motion (subagents/trayMotion.tsx): the chat on screen as of this render, which the
   // tray reads as it goes (it plays its exit only while its own chat still shows), and the chat that
   // last rendered without one (a tray that appears in it eases in; one a chat opens with is there).
@@ -6769,10 +6772,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const trayEnters = shownSessionId !== undefined && trayAbsentIn.current === shownSessionId;
   // Absence counts only once the chat's own rows are read: a partial snapshot during a slow switch
   // would make a tray it already had look new.
-  if (!hasTray && snapshot.chatRead === true) trayAbsentIn.current = shownSessionId;
-  // A chat switch, or the tray moving to another placement (another host), is not the tray leaving:
-  // its kept copy goes before the frame paints.
-  useLayoutEffect(() => settleTrayExit(), [shownSessionId, trayPlacement]);
+  // A subagent shown in place hides the chat's hat without its work ending: it counts as no absence.
+  if (!hasTray && snapshot.chatRead === true && shownSubagentId === undefined) trayAbsentIn.current = shownSessionId;
+  // A chat switch, a subagent shown in place or back, or the tray moving to another placement
+  // (another host), is not the tray leaving: its kept copy goes before the frame paints.
+  useLayoutEffect(() => settleTrayExit(), [shownSessionId, shownSubagentId, trayPlacement]);
   const trayNode = hasTray ? (
     <BackgroundTaskOutputContext.Provider value={backgroundTaskOutput}>
       <SubagentClockContext.Provider value={snapshot.clockOffsetMs ?? 0}>
@@ -7840,11 +7844,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // /rename is the header's Rename on a chat's own tab; Quick Chat's panel is no tab to rename.
     if (snapshot.sessionId && !quick) enabledCmuxActions.add("rename");
     if (!quick) enabledCmuxActions.add("cd");
-    // A working chat offers /fork as Fork Conversation does: a fork of the chat as it is now
-    // (forkToTarget), never "unavailable" until the turn ends (cmux#59876).
-    if (slashForkable) enabledCmuxActions.add("fork");
-    // A working chat offers /side too: its fork is of the chat as it is now (#38042).
-    if (sideChatRefusal(snapshot, sidePlace) === undefined) enabledCmuxActions.add("side");
+    // /side and /fork (one action, cmux#65863) are listed in every started chat, whatever its
+    // fork state: a chat that cannot fork right now (no finished turn yet, reconnecting, Quick
+    // Chat's panel) says why when either is sent (cmuxCommandRefusal), instead of the menu
+    // reading "No matching commands" for a command the person knows. A working chat forks as it
+    // is now (#38042).
+    if (snapshot.sessionId) enabledCmuxActions.add("side");
     if (continueAvailable) enabledCmuxActions.add("continue");
     // Reserve /btw even with the kill switch off: it must never become a steer or queued prompt.
     if (snapshot.sessionId && !isSideSession && !quick) enabledCmuxActions.add("btw");
@@ -7890,7 +7895,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudStartFolderShown,
     cloudStartPickShown,
     continueAvailable,
-    slashForkable,
     isSideSession,
     shownStarting,
     shownQueue,
@@ -8521,8 +8525,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// What a cmux-owned command's refusal rule reads (cmuxCommandRefusal), for the chat or New Tab.
   const commandState = (fresh: boolean) => ({
     summary: !fresh && !!snapshot.summary,
-    forkable: !fresh && slashForkable,
-    sideFork: sideChatRefusal(snapshot, sidePlace),
+    sideFork: sideChatRefusal(snapshot, sidePlace, forkSeq),
     sideAvailable: !fresh && sidePlace !== undefined,
     canContinue: !fresh && canContinue,
     sideSessions: opensSideSessions,

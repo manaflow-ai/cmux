@@ -175,7 +175,7 @@ import {
   pageClientLink,
   paneSends,
 } from "../sendWhenReady";
-import { revealedSubagent, SUBAGENT_REVEAL } from "../subagents/subagentPanes";
+import { paneReveal } from "../subagents/subagentPanes";
 import { newChatFolder } from "../startFolderModel";
 import { dismissPlanScopeDrift, keepPlanScopeArea } from "../planScopeDriftStore";
 import { setPaneNotices } from "../paneNoticeStore";
@@ -1093,6 +1093,8 @@ export function paneSnapshotEffect({
         linkScheme?: unknown;
         sessionMustExist?: boolean;
         revealTurn?: unknown;
+        /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
+        subagentPane?: unknown;
         wake?: unknown;
         chooseFolder?: boolean;
         folderNeeded?: { reason?: unknown };
@@ -1141,13 +1143,14 @@ export function paneSnapshotEffect({
       // are the subagent's from the first frame, not the chat's until the client connects (the 41 px
       // composer drop and 40 to 28 px header of a subagent opening into a split, Leo 2026-11-22:
       // "they need to be able to load faster and without layout shifts"). The reveal after connect
-      // runs again and changes nothing. A page built again after its hidden one let go (the person
-      // left the workspace) gets no reveal: the wake state says which subagent the pane showed, so it
-      // never comes back as the chat's own pane.
-      const wokenPane = !reconnect ? readWake(host.wake)?.subagentPane : undefined;
-      if (typeof host.revealTurn === "string" && revealedSubagent(host.revealTurn) !== undefined)
-        revealRef.current(host.revealTurn);
-      else if (wokenPane !== undefined) revealRef.current(SUBAGENT_REVEAL + wokenPane);
+      // runs again and changes nothing. A page built again (its hidden one let go, a crash, a reload)
+      // gets no reveal: the wake state, else the host (`subagentPane`), says which subagent the pane
+      // showed, so it never comes back as the chat's own pane (subagentPanes.ts `paneReveal`).
+      const subagentReveal = paneReveal(
+        host.revealTurn,
+        !reconnect ? { woken: readWake(host.wake)?.subagentPane, shown: host.subagentPane } : undefined,
+      );
+      if (subagentReveal !== undefined) revealRef.current(subagentReveal);
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
       if (typeof host.autoCloudStartKey === "string") setAutoCloudStartKey(host.autoCloudStartKey);
