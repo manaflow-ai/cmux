@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "build": "4631469603401",
+  "notes": "notes/4631469603401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 67000,
+      "title": "cmux-next: log every chat open's time to paint, and opens unloaded at 10 s, in Release",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68640,
+      "title": "live rules: .node-version* and Prototypes/UiLayerHost are no-app (landings skip the rebuild)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68115,
+      "title": "cmux-next: the focused chat gets its own renderer only while a chat streams (memory-per-chat)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68480,
+      "title": "cmux-tui-core: drop unnecessary qualifications from #67316 (base clippy red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68569,
+      "title": "ci: the fast-gates cmux-tui compile reads the base's clippy seed",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68587,
+      "title": "api-workerd gate: node pin test reads .node-version; verdict retention test checks the 3-day cap (base linux red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68368,
+      "title": "ci: one venv helper survives a runner without ensurepip (base linux setup, new-tab split)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68372,
+      "title": "ci: the INTERNAL signer's wait reads no REST endpoint; failing jobs post a marker artifact",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67708,
+      "title": "acpmux self-update: a marker with no committed_at no longer hides a newer R2 channel",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67082,
+      "title": "CmuxNextDesign: group colours read cmux-design-core (tokens.group_*)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/67082/hv-65e921e2f66f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 68444,
+      "title": "cmux NEXT: a browser split's new pane takes the focus in the click's turn (ask-08552f8ea0)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68444/hv-c3450fc5595a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 68621,
+      "title": "cmux-vm: name a create refused past its own deadline createPastDeadline",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67911,
+      "title": "cmux NEXT daemon: repair replayed chats in parallel so restart attaches within 2 s",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68409,
+      "title": "test(acpmux): subagent_retry give-up tests use a dropped connection (hub_integration reds, cmux#66705)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68595,
+      "title": "ci guards: a reusable call may pass signing secrets to a called job that reads them in its own release environment",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68607,
+      "title": "ci guards: ios-internal-nightly-trigger.yml yolo is a named FFI release App reader",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65071,
+      "title": "webviews: floating material to B1 (88/32/1) behind floating-material, default off (RFD 0207)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/65071/hv-c5f0e6a2fa85-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 68111,
+      "title": "acpmux: peers indexes the fleet registry once, not per row",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68616,
+      "title": "ci: the remote commands timing dispatches its target on the cmux-bot App token",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68618,
+      "title": "tooling-tests-2: fast gates test reads Node from .node-version and expects post's deadline step",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68617,
+      "title": "ci(base linux): \"Failed twice\" names only the steps that failed both passes",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68371,
+      "title": "Fix base red: UnpinInEveryMenuTests' parameterized test compiles on the tip check",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68567,
+      "title": "ci: the generated-block drift checks block a pull request, so a hand edit inside one cannot land",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65579,
+      "title": "gallery health: New Tab knows its context at once; detector skips hidden boxes, declares a play's drop growth",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/65579/hv-e7de957cd234-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 68581,
+      "title": "measure: cpu-duress, cmux NIGHTLY vs Claude Code with 25 chats streaming",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68382,
+      "title": "acpmux: a sub-agent's harness starts on the agent VM, never on a work VM",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68322,
+      "title": "acpmux: a gateway's pool-exhausted 429 is capacity, waited out, not a terminal turn failure",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68304,
+      "title": "Agent chat test: composer stays still when scrolling under a hovered screenshot (carries #46097)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65587,
+      "title": "CmuxNext: floating preview close button draws the pack's action.close",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64112,
+      "title": "pair-e2e: flaps=N flapping Wi-Fi/cellular rig (ask-7a463b923d)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67169,
+      "title": "docs(live-code): mark the Mac Swift edit-to-pixels number pending (RFD 0174 slice 6)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68574,
+      "title": "screen-share-replay: hold the display awake for the whole run",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68340,
+      "title": "acpmux: pin minion-code's acp to 0.7.1-0.8.x, the range it imports from",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
