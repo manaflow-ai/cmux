@@ -6,11 +6,11 @@
 //! credentials is drawn as before, and so is any ask that is not a decision form at all (a fact
 //! only the person holds).
 //!
-//! Why: in Leo's 24 h remedial-message meter (leo-workspace `tools/leo_remedial.py`) self-block
-//! is the largest kind, 31 of 89 remedial messages at 2026-11-29 04:08Z, and most are reversible
-//! technical decisions sent to him as wrap_up ask buttons. The end-of-turn rule that flags them
-//! (leo-workspace `machines/turn-rules.json`, `end-question-was-ours`) fires only at the next
-//! prompt, after the person has already been asked; this refuses the ask itself. Leo, 2026-11-28:
+//! Why: asking the person to decide something the agent could decide itself is the largest kind
+//! of remedial message (31 of 89 in a 24 h count at 2026-11-29 04:08Z), and most of those are
+//! reversible technical decisions sent as wrap_up ask buttons. A check at the end of the turn
+//! fires only at the next prompt, after the person has already been asked; this refuses the ask
+//! itself. Leo, 2026-11-28:
 //! "Ok well we can't be letting important rfds like that take breaks unless I put in fleet wide
 //! pauses, esp when this is stuff that materially improves the app".
 //!
@@ -34,8 +34,8 @@ pub(crate) fn on() -> bool {
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
 }
 
-/// The forms of a decision handed to the person, as `end-question-was-ours` matches them
-/// (leo-workspace#15394) plus the wrap_up shapes: a choice list and a bare yes/no imperative.
+/// The forms of a decision handed to the person, plus the wrap_up shapes: a choice list and a
+/// bare yes/no imperative.
 static DECISION: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)",
