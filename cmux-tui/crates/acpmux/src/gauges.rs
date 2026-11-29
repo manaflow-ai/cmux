@@ -106,8 +106,26 @@ impl Gauges {
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
             "hookAnswers": hook_answers().status(),
+            "turnsLost": turns_lost(),
         })
     }
+}
+
+/// Turns this daemon ended with no outcome heard (`turn_result` `outcome_unknown`,
+/// `Hub::append_unknown_outcome`): the turns a restart, a crash or a host that never got the
+/// prompt cut off, counted since this process started. The Cloud updater reads it right after
+/// the restart an update made (cmux-host `updater/role.rs` `commit`), so the census counts the
+/// turns updates lose (the AutoCloud graceful-update goal: 0).
+static TURNS_LOST: AtomicU64 = AtomicU64::new(0);
+
+/// One turn ended `outcome_unknown`.
+pub fn note_turn_lost() {
+    TURNS_LOST.fetch_add(1, Ordering::Relaxed);
+}
+
+/// `gauges.turnsLost` in `_acpmux/status`.
+pub fn turns_lost() -> u64 {
+    TURNS_LOST.load(Ordering::Relaxed)
 }
 
 /// The time chats' records take to be written (`Hub::write_record_locked`): the store's append
