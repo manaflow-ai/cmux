@@ -454,7 +454,7 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     for gone in ["cmux-computer-use", "cmux-sudo"] {
         assert!(!fit.join("skills").join(gone).exists(), "{gone} is listed");
     }
-    for kept in ["cmux-browser", "cmux-chat", "acpmux", "cmux-live"] {
+    for kept in ["cmux-browser", "cmux-chat", "agents", "cmux-live"] {
         assert!(fit.join("skills").join(kept).join("SKILL.md").is_file(), "{kept} is gone");
     }
     assert!(!fit.join("hooks/hooks.json").exists());
