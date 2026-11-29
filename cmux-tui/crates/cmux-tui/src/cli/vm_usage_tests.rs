@@ -127,3 +127,10 @@ fn only_cloud_usage_is_claimed() {
     assert_eq!(run_if_requested(&words(&["cloud", "usage", "--help"])), Some(0));
     assert_eq!(run_if_requested(&words(&["cloud", "usage", "bogus"])), Some(2));
 }
+
+#[test]
+fn the_raw_op_keeps_the_real_ops_catalog_row() {
+    assert_eq!(<Raw<CloudUsageCurrentOp> as Op>::NAME, "cloud.usage.current");
+    assert_eq!(<Raw<CloudMachineListOp> as Op>::NAME, "cloud.machine.list");
+    assert_eq!(<Raw<CloudUsageCurrentOp> as Op>::CLASS, cmux_cloud_wire::WireClass::Read);
+}

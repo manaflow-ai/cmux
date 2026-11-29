@@ -7,10 +7,20 @@
 //! [`summarize`] is the one place that shape is built; the CLI prints it, and the app reads the
 //! same JSON (`cmux vm usage --json`).
 //!
+//! Two routes, as `cloud start-chat` takes them (cloud_start_chat/direct.rs): the signed-in app's
+//! Cloud ops (`cmux apps run cmux/cloud`), or, with `CMUX_CLOUD_ACCESS_TOKEN` set and no
+//! `--app-socket`, the cmux API on `CMUX_CLOUD_API_URL` (a lane VM, a CI job). Same ops, same view.
+//!
 //! Leo, 2026-11-29: "and users should be able to see their usage as well. and have ergonomic cli
 //! commands."
 
-use cmux_cloud_wire::{CloudMachineSize, CloudMachineStatus, CloudUsageCurrent, WireNumber};
+use std::marker::PhantomData;
+use std::time::Duration;
+
+use cmux_cloud_wire::{
+    CloudMachineListOp, CloudMachineSize, CloudMachineStatus, CloudUsageCurrent,
+    CloudUsageCurrentOp, Op, WireNumber,
+};
 use serde_json::{Value, json};
 
 use super::OutputMode;
@@ -240,6 +250,104 @@ fn parse(rest: &[String]) -> Result<Option<Request>, String> {
     Ok(Some(Request { since }))
 }
 
+/// An op `O` whose answer is read as raw JSON, so a field this build's types do not know yet (the
+/// plan block) reaches [`summarize`] as the server sent it.
+struct Raw<O>(PhantomData<O>);
+
+impl<O: Op> Op for Raw<O> {
+    const NAME: &'static str = O::NAME;
+    const CLASS: cmux_cloud_wire::WireClass = O::CLASS;
+    const IDEMPOTENCY: cmux_cloud_wire::WireIdempotency = O::IDEMPOTENCY;
+    const OWNER: &'static str = O::OWNER;
+    const RISK: &'static str = O::RISK;
+    const PRINCIPALS: &'static [cmux_cloud_wire::WirePrincipal] = O::PRINCIPALS;
+    type Params = O::Params;
+    type Result = Value;
+    type Error = O::Error;
+}
+
+/// Where the reads go: the app's Cloud ops, or the cmux API with the caller's own credential.
+enum Reader {
+    App(super::GlobalArgs),
+    Direct {
+        runtime: tokio::runtime::Runtime,
+        http: reqwest::Client,
+        base: String,
+        output: OutputMode,
+    },
+}
+
+impl Reader {
+    fn choose(global: &super::GlobalArgs) -> Result<Self, String> {
+        let env = |key: &str| std::env::var(key).ok();
+        let set = |key: &str| env(key).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        if global.app_socket.is_some() || super::api_tokens::env_credential(env).is_none() {
+            return Ok(Self::App(global.clone()));
+        }
+        let credential = super::api_tokens::env_credential(env).unwrap_or_default();
+        let api = set("CMUX_CLOUD_API_URL")
+            .ok_or("CMUX_CLOUD_ACCESS_TOKEN is set: name its cmux API with CMUX_CLOUD_API_URL")?;
+        let api = cmux_cloud_api::session::secure_origin(&api)?;
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let ua = concat!("cmux/", env!("CARGO_PKG_VERSION"), " vm-usage");
+        let team = set("CMUX_CLOUD_TEAM");
+        let (base, http) = cmux_cloud_client::http(
+            &api,
+            Some(&credential),
+            team.as_deref(),
+            ua,
+            Duration::from_secs(60),
+        )
+        .map_err(|error| error.to_string())?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?;
+        Ok(Self::Direct { runtime, http, base, output: global.output })
+    }
+
+    /// One read's `data`; a failure is reported (unless `quiet`) and its exit code returned.
+    fn read(&self, op: &str, args: Value, quiet: bool) -> Result<Value, i32> {
+        match self {
+            Self::App(global) => {
+                let global = if quiet {
+                    super::GlobalArgs { output: OutputMode::Quiet, ..global.clone() }
+                } else {
+                    global.clone()
+                };
+                read_op(&global, op, args)
+            }
+            Self::Direct { runtime, http, base, output } => {
+                let answer = match op {
+                    "cloud.usage.current" => {
+                        direct::<CloudUsageCurrentOp>(runtime, http, base, args)
+                    }
+                    _ => direct::<CloudMachineListOp>(runtime, http, base, args),
+                };
+                answer.map_err(|(code, message)| {
+                    if quiet { 1 } else { super::app::failure(&code, &message, *output, 1) }
+                })
+            }
+        }
+    }
+}
+
+fn direct<O: Op>(
+    runtime: &tokio::runtime::Runtime,
+    http: &reqwest::Client,
+    base: &str,
+    args: Value,
+) -> Result<Value, (String, String)> {
+    let params: O::Params = serde_json::from_value(args)
+        .map_err(|error| ("usage.invalid".to_owned(), error.to_string()))?;
+    runtime
+        .block_on(cmux_cloud_client::ops::call::<Raw<O>>(http, base, params, None, None))
+        .and_then(cmux_cloud_client::ops::Answer::into_result)
+        .map_err(|error| {
+            (error.code.unwrap_or_else(|| "cloud.unreachable".to_owned()), error.message)
+        })
+}
+
 fn read_op(global: &super::GlobalArgs, op: &str, args: Value) -> Result<Value, i32> {
     let request =
         AppOp { app: "cmux/cloud".to_owned(), op: op.to_owned(), args, idempotency_key: None };
@@ -256,13 +364,12 @@ fn read_op(global: &super::GlobalArgs, op: &str, args: Value) -> Result<Value, i
 }
 
 /// Every page of `cloud.machine.list` (at most [`MAX_PAGES`]); `None` when the first read fails.
-fn read_awake(global: &super::GlobalArgs) -> Option<Awake> {
+fn read_awake(reader: &Reader) -> Option<Awake> {
     let mut machines: Vec<Value> = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_PAGES {
         let args = cursor.as_ref().map_or_else(|| json!({}), |cursor| json!({"cursor": cursor}));
-        let quiet = super::GlobalArgs { output: OutputMode::Quiet, ..global.clone() };
-        let Ok(page) = read_op(&quiet, "cloud.machine.list", args) else {
+        let Ok(page) = reader.read("cloud.machine.list", args, true) else {
             return (!machines.is_empty()).then(|| count_awake(&machines, false));
         };
         if let Some(rows) = page["machines"].as_array() {
@@ -301,7 +408,13 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             return Some(super::app::failure("usage.invalid", &message, global.output, 2));
         }
     };
-    let raw = match read_op(&global, "cloud.usage.current", json!({})) {
+    let reader = match Reader::choose(&global) {
+        Ok(reader) => reader,
+        Err(message) => {
+            return Some(super::app::failure("usage.invalid", &message, global.output, 2));
+        }
+    };
+    let raw = match reader.read("cloud.usage.current", json!({}), false) {
         Ok(raw) => raw,
         Err(code) => return Some(code),
     };
@@ -309,7 +422,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if let Err(message) = check_since(request.since.as_deref(), &served) {
         return Some(super::app::failure("usage.invalid", &message, global.output, 2));
     }
-    let view = match summarize(&raw, read_awake(&global)) {
+    let view = match summarize(&raw, read_awake(&reader)) {
         Ok(view) => view,
         Err(message) => {
             return Some(super::app::failure("usage.unreadable", &message, global.output, 1));
