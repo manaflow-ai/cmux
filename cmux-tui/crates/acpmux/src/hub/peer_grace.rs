@@ -126,7 +126,7 @@ impl Hub {
             };
             let work = tokio::select! {
                 notice = rx.recv() => match notice {
-                    Some((peer, generation, notice)) => Work::Notice(peer, generation, notice),
+                    Some((peer, generation, notice)) => Work::Notice(peer, generation, notice, Instant::now()),
                     None => break,
                 },
                 () = rearmed => continue,
@@ -258,7 +258,10 @@ impl Hub {
                     this.expire_peer_rows(&grace, peer, generation);
                     continue;
                 }
-                Work::Notice(peer, generation, notice) => (peer, generation, notice),
+                Work::Notice(peer, generation, notice, sent) => {
+                    crate::gauges::peer_notices().stages.shard_wait.record(sent.elapsed());
+                    (peer, generation, notice)
+                }
             };
             let started = Instant::now();
             let queued = rx.len() as u64;
@@ -367,11 +370,15 @@ impl Hub {
                                 joins.then(|| (current, mux.to_owned()))
                             };
                             let joined = match &next {
-                                Work::Notice(p, g, n) => joins(p, *g, n),
+                                Work::Notice(p, g, n, _) => joins(p, *g, n),
                                 Work::Expire(..) => None,
                             };
                             match (next, joined) {
-                                (Work::Notice(p, g, n), Some((current, mux))) => {
+                                (Work::Notice(p, g, n, sent), Some((current, mux))) => {
+                                    crate::gauges::peer_notices()
+                                        .stages
+                                        .shard_wait
+                                        .record(sent.elapsed());
                                     {
                                         let mut state = grace.lock();
                                         let key = (p.clone(), g);
@@ -390,15 +397,21 @@ impl Hub {
                             }
                         }
                         let mut warm = vec![peer.clone()];
-                        for change in this.apply_session_changes(run) {
+                        let stages = &crate::gauges::peer_notices().stages;
+                        stages.ran(run.len());
+                        let changes = this.apply_session_changes(run);
+                        let announcing = Instant::now();
+                        for change in changes {
                             if !warm.iter().any(|p| p == change.peer()) {
                                 warm.push(change.peer().to_owned());
                             }
                             this.session_change_announce(change);
                         }
+                        stages.announce.record(announcing.elapsed());
                         for p in &warm {
                             this.warm_peer_copies(p);
                         }
+                        stages.run.record(started.elapsed());
                         // Each joined notice counted as applied, at the run's time.
                         let micros =
                             u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
@@ -456,7 +469,8 @@ fn notice_shard(peer: &str) -> usize {
 }
 
 enum Work {
-    Notice(String, u64, PeerNotice),
+    /// A peer's notice, and when the notice loop handed it to its shard.
+    Notice(String, u64, PeerNotice, Instant),
     /// The timer found this instance's row deadline due (`Grace::firing`).
     Expire(String, u64),
 }
