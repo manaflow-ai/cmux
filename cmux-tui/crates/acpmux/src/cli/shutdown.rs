@@ -349,7 +349,7 @@ async fn run_on(
         // A daemon that still runs still owns its hosts: none is touched.
         return Err(anyhow!(
             "the daemon did not exit after `_acpmux/shutdown`; its agent hosts were not checked; {}",
-            stall_report(&crate::daemon::home().join("daemon.lock"))
+            stall_report(&crate::config::home().join("daemon.lock"))
         ));
     }
     // Pooled hosts are hidden sessions: they never wait for a next daemon.
