@@ -388,7 +388,7 @@ fn hello_answer_takes_a_host_from_before_the_protocol_field() {
 fn hello_answer_refuses_a_version_outside_our_range_with_the_typed_kind() {
     let error = super::hello_answer(&json!({"type": "hello", "protocol": 9})).unwrap_err();
     assert!(error.starts_with("version.incompatible:"), "{error}");
-    assert!(error.contains("update cmux"), "{error}");
+    assert!(error.contains("this daemon is older than cmux Remote serves: "), "{error}");
 }
 
 #[test]

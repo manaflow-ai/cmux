@@ -21,7 +21,7 @@ impl Hub {
         // The turn's end, which its cost is ready after (`turn_cost.rs`).
         let ended = std::time::Instant::now();
         // This turn's number, before taking it lets the next one start (`lane_reports.rs`).
-        let turn = session.meta().turn_count;
+        let turn = session.read_meta(|m| m.turn_count);
         // A turn its agent ended well clears the chat's rate-limit strikes (`rate_hold.rs`):
         // every turn's end comes here, a recovered or carried one's too.
         if matches!(&result, Ok(v) if v.get("stopReason").and_then(Value::as_str) != Some("cancelled"))
@@ -50,6 +50,12 @@ impl Hub {
         let ending = EndUnderWay { hub: self, session, turn_id };
         // Named in this turn's `turn_result`, so a restart before it starts still runs it.
         let carried_next = next.filter(|_| !detached);
+        // A question steered into this turn that its agent reads only in the turn taking its
+        // place is answered there: its reply goes at that turn's end (`question_replies.rs`).
+        // Moved now, before anything here waits, so the carried turn cannot end first.
+        if let Some(n) = carried_next {
+            self.question_replies_carried(session, turn_id, &n.carried.prompt_ids, &n.next.turn_id);
+        }
         // The turn a Stop was stopping has ended (`cancel.rs`): it no longer reads `stopping`,
         // unless its agent runs on in the turn that takes its place (`carried_turn.rs`).
         let was_stopping = take_if_turn(&session.stopping, turn_id);
@@ -96,7 +102,7 @@ impl Hub {
                 self.save_meta(session);
             }
         } else if let Err(e) = &result
-            && session.meta().claude_unstored
+            && session.read_meta(|m| m.claude_unstored)
             && self.unstored_turn_worked(session, &e.message)
         {
             // A failed turn whose agent did work keeps the unstored conversation awake
@@ -138,6 +144,10 @@ impl Hub {
         if let Some(e) = refused {
             result = Err(e);
         }
+        // acpmux ended a turn whose model route never answered (`turn_retry.rs`).
+        if let Some(e) = result.as_ref().ok().and_then(Self::route_unanswered_error) {
+            result = Err(e);
+        }
         if let Some(e) = result.as_ref().ok().and_then(Self::capacity_retry_error) {
             result = Err(e);
         }
@@ -155,7 +165,7 @@ impl Hub {
             let tail: Vec<String> = session.stderr_tail.lock().unwrap().iter().cloned().collect();
             // The last stderr line that says why: not a stack frame, a wrapper tag or a wrapper exit line.
             if let Some(last) = tail.iter().rev().find(|line| explains_exit(line)).cloned() {
-                let agent = session.meta().harness;
+                let agent = session.read_meta(|m| m.harness.clone());
                 e.message = format!("{} ({agent}): {last}", e.message);
             }
         }
@@ -218,6 +228,27 @@ impl Hub {
         // On a Cloud machine, the card's third way in: cmux's gateway, when the image says the
         // machine's team has an account for Claude there (`agent_login::Machine::gateway_access`).
         // Asked only for a sign-in failure it explains.
+        // A joined machine's route refused its credential (`turn_retry.rs` module docs): typed as
+        // the route's, continued once the route answers, never a sign-in to fix.
+        let route_refused = match &mut result {
+            Err(e) if super::super::turn_retry::route_refusal(&session.id, &e.message) => {
+                tracing::warn!(session = %session.id, "route_refused: the hub refused this machine's credential; the turn continues once the route answers");
+                e.message = crate::turn_errors::route_refused_text();
+                crate::recovery::object_data(e);
+                if let Some(Value::Object(data)) = &mut e.data {
+                    data.insert("errorKind".into(), json!(crate::recovery::kind::ROUTE_REFUSED));
+                    data.insert(
+                        "recovery".into(),
+                        json!(
+                            "acpmux continues the turn when the team's model route answers \
+                               again. `acpmux machine status` checks this machine's join."
+                        ),
+                    );
+                }
+                true
+            }
+            _ => false,
+        };
         let gateway = match &result {
             Err(e) if cloud_host && crate::claude_auth::would_explain(&session.id, &e.message) => {
                 let machine = crate::agent_login::Machine {
@@ -247,7 +278,24 @@ impl Hub {
             }
             _ => false,
         };
+        // A remote-origin Claude on a joined machine that has no sign-in of its own: resuming it
+        // never signs it in, so the turn says why and the way out (`joined_model_plane.rs`).
         if let Err(e) = &mut result
+            && !cloud_host
+            && !cfg!(target_os = "macos")
+            && session.meta().remote_origin
+            && crate::joined_model_plane::type_remote_signed_out(
+                e,
+                &session.meta().harness,
+                true,
+                crate::joined_model_plane::now().is_some(),
+            )
+        {
+            tracing::warn!(session = %session.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine is not signed in");
+            signed_out = true;
+        }
+        if let Err(e) = &mut result
+            && !route_refused
             && let Some(text) =
                 crate::claude_auth::explain(&session.id, &e.message, cloud_host, gateway)
         {
@@ -285,7 +333,7 @@ impl Hub {
         // codex's bare missing env var (`codex_cloud_auth::explain_missing_key`). Only a Codex
         // session's text names Codex; another harness's stays as it said it (still typed).
         if let Err(e) = &mut result
-            && session.meta().harness.to_ascii_lowercase().contains("codex")
+            && session.read_meta(|m| m.harness.clone()).to_ascii_lowercase().contains("codex")
             && let Some(text) = crate::codex_cloud_auth::explain_missing_key(&e.message)
         {
             tracing::warn!(session = %session.id, "Codex agent is not signed in");
@@ -302,7 +350,11 @@ impl Hub {
         // A failure acpmux knows the remedy for says it (`recovery.rs`): a full disk, an agent
         // that exited, a harness that cannot start. A sign-in failure already says its fix.
         if let Err(e) = &mut result {
-            crate::recovery::annotate_as(e, Some(&session.meta().cwd), dead && !signed_out);
+            crate::recovery::annotate_as(
+                e,
+                Some(&session.read_meta(|m| m.cwd.clone())),
+                dead && !signed_out,
+            );
             // After the agent's own reason: its fallback could not take the turn, and why.
             super::fallback_start::say_fallback(e);
         }
@@ -582,12 +634,12 @@ impl Hub {
         joined: &super::digest::DigestTurn,
         rules: Option<&super::auto_resume::RefusedRules<'_>>,
     ) {
-        let turn = session.meta().turn_count;
+        let turn = session.read_meta(|m| m.turn_count);
         let trigger = session.turn().is_some_and(|t| t.trigger && t.turn_id == turn_id);
         // Who drives the turn now (a Web steer while its agent started made it a Web turn).
         let control = session.turn().filter(|t| t.turn_id == turn_id).map(|t| t.control);
         self.end_trigger_background(session, turn_id);
-        *session.turn.lock().unwrap() = None;
+        session.clear_turn();
         // It no longer reads `stopping`: a Stop that came while its agent started (`cancel.rs`)
         // ends it as stopped, also when the start then failed.
         let was_stopping = take_if_turn(&session.stopping, turn_id);
@@ -623,7 +675,7 @@ impl Hub {
             return;
         }
         let mut e = e.clone();
-        crate::recovery::annotate(&mut e, Some(&session.meta().cwd));
+        crate::recovery::annotate(&mut e, Some(&session.read_meta(|m| m.cwd.clone())));
         let typed = crate::recovery::fields(&e);
         let mut record =
             json!({"error": e.message, "code": e.code, "turnId": turn_id, "turnSeq": 0});

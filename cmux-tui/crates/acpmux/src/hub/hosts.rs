@@ -10,6 +10,7 @@ use super::person::ANSWERED_BY_SLOT;
 use super::*;
 use crate::agent::{Attached, HostKind, LateHostKind};
 use crate::agent_host::{self, Liveness};
+use crate::protocol::range;
 use cmux_json::JsonSet as _;
 use futures_util::StreamExt;
 
@@ -745,7 +746,7 @@ impl Hub {
         // learned its conversation (no agent session id), so every prompt to it would answer
         // "no agent session". It ends, and the chat's next prompt starts its agent as the cut
         // start would have (a fork from its chat's conversation: `fork_start.rs`; cmux#50096).
-        if session.meta().agent_session_id.is_none() {
+        if session.read_meta(|m| m.agent_session_id.clone()).is_none() {
             let dir = agent_host::hosts_dir();
             let ended = end_host_blocking(
                 dir.clone(),
@@ -763,7 +764,7 @@ impl Hub {
             return Ok(());
         }
         let of = incarnation.clone();
-        if session.meta().remote_origin
+        if session.read_meta(|m| m.remote_origin)
             && !self
                 .read_whole_log(session, move |hub, s| hub.remote_host_env_current(s, &of))
                 .await?
@@ -806,7 +807,7 @@ impl Hub {
         let tap = self.session_tap(session);
         let caller_token = record.caller_token.clone();
         let attached = ChildAgent::attach_hosted(
-            &session.meta().harness,
+            &session.read_meta(|m| m.harness.clone()),
             record,
             resume_after,
             Vec::new(),
@@ -829,10 +830,9 @@ impl Hub {
                     hold.take();
                     return Ok(());
                 }
-                self.mark_unadoptable(
-                    session,
-                    json!({"hostProtocol": [min, max], "hostBuild": host_build}),
-                );
+                let ours = (agent_host::PROTOCOL_MIN, agent_host::PROTOCOL_MAX);
+                let (_, detail) = range::agent_host_incompatible(ours, (min, max), &host_build);
+                self.mark_unadoptable(session, detail);
                 return Ok(());
             }
         };
