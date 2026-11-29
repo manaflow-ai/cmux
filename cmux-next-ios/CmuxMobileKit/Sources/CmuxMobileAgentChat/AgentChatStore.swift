@@ -2020,10 +2020,9 @@ private final class EarlierHistorySource: AgentSessionSource {
 
 extension AgentChatStore {
     /// What the chat's loading state says. Connecting first: a chat whose start is over but
-    /// whose Mac dropped (a task that never left the phone) waits on the link, not its agent,
-    /// and says so only once ``quietStatus`` shows (10 s); a reconnect inside it reads as loading.
+    /// whose Mac dropped (a task that never left the phone) waits on the link, not its agent.
     public var loadingText: String {
-        if quietStatus.isShown, summary.status == .disconnected || isOffline && !awaitsFirstPrompt {
+        if summary.status == .disconnected || isOffline && !awaitsFirstPrompt {
             return "Connecting to \(summary.macName)…"
         }
         return showsStarting ? Self.startingText(summary) : "Loading chat…"

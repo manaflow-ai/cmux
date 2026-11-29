@@ -523,10 +523,6 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         // Publish the waiting phase synchronously: link observation otherwise
         // runs after this MainActor test yields, which would test the fallback.
         live.phaseChanged(first)
-        // #49567 holds a "Reconnecting" banner for the quiet bound (QuietStatusGate.threshold,
-        // 10 s) on purpose: nothing shows yet. Put it on screen as the bound's end does.
-        #expect(live.banner == nil, "a reconnect inside the quiet bound shows nothing (#49567)")
-        live.bannerHold.show(.reconnecting(to: "Aziz's MacBook Pro", identity: "m1"))
         try #require(live.banner?.identity == "m1")
         // The displayed banner still belongs to m1 when focus moves to m2.
         live.focusedMacID = "m2"

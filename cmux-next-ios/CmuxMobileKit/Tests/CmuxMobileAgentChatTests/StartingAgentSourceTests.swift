@@ -86,10 +86,8 @@ import Testing
         let store = AgentChatStore(source: source)
         #expect(store.loadingText == "Starting Claude…")
         source.inFlight = false
-        // Inside the quiet bound it loads like any chat (#63648: never "Starting <agent>…" for good).
-        #expect(store.loadingText == "Loading chat…", "nothing about the link inside the quiet bound")
-        let shown = AgentChatStore(source: source, quietStatus: QuietStatusGate(delay: .zero))
-        #expect(shown.loadingText == "Connecting to Mac…", "past the bound it says what it waits for")
+        // Never "Starting <agent>…" for good (#63648): it says what it waits for.
+        #expect(store.loadingText == "Connecting to Mac…")
     }
 
     @Test func theChatStaysStartingUntilItsFirstSendEnds() {

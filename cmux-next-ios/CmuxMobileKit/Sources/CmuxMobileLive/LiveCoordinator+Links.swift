@@ -1270,8 +1270,9 @@ extension LiveCoordinator {
 
     /// The app is in front again with `session`'s link down: its outage counts from `now`
     /// (``LinkOutageClock/foregrounded(at:)``), and what the old count put up while the app was
-    /// away comes down: terminals offline (Send refused, "Mac offline"), the stall's "Not
-    /// responding", the banner. Each shows again only once the outage, from now, lasts its bound.
+    /// away comes down: terminals offline (Send refused, "Mac offline") and the stall's "Not
+    /// responding" show again only once the outage, from now, lasts its bound; the banner is set
+    /// again from the link's phase.
     func outageRestarted(_ session: MacSession, at now: ContinuousClock.Instant) {
         session.outage.foregrounded(at: now)
         let macID = session.macID
@@ -1279,7 +1280,7 @@ extension LiveCoordinator {
             store.macConnection[macID] = .connecting
             if store.macFailure[macID] == .hostUnreachable { store.macFailure[macID] = nil }
         }
-        if session === focused { bannerHold.show(nil) }
+        if session === focused { banner = nil }
         phaseChanged(session)
     }
 
@@ -1367,45 +1368,36 @@ extension LiveCoordinator {
         let phase = session.link.phase
         bannerTask?.cancel()
         let name = session.link.target?.name ?? "Mac"
-        // A link coming up or coming back shows nothing until it took longer than
-        // the shared 10 s bound (QuietStatusGate.threshold); a state with an
-        // action (offline with Retry, can't reach, sign in) shows at once.
         switch phase {
         case .idle:
-            bannerHold.show(nil)
+            banner = nil
         case .macOffline:
-            bannerHold.show(.macOffline(name, identity: session.macID))
+            banner = .macOffline(name, identity: session.macID)
         case .signedOut:
-            bannerHold.show(.signedOut)
+            banner = .signedOut
         case .connected:
-            // "Connected" only answers a banner that was on screen; a held one never showed.
-            if everConnected, let shown = banner, shown != .connected {
-                bannerHold.show(.connected)
+            if everConnected, banner != nil, banner != .connected {
+                banner = .connected
                 bannerTask = Task { [weak self, clock] in
                     do { try await clock.sleep(for: .milliseconds(1500)) } catch { return }
-                    self?.bannerHold.show(nil)
+                    self?.banner = nil
                 }
             } else {
-                bannerHold.show(nil)
+                banner = nil
             }
             everConnected = true
             if let macID = session.link.target?.macID { connectedMacIDs.insert(macID) }
         case .connecting(_, let attempt):
             if attempt == 1, !everConnected {
-                bannerHold.hold(.connecting(to: name, identity: session.macID), for: QuietStatusGate.threshold)
+                banner = .connecting(to: name, identity: session.macID)
             } else {
-                bannerHold.hold(.reconnecting(to: name, identity: session.macID), for: QuietStatusGate.threshold)
+                banner = .reconnecting(to: name, identity: session.macID)
             }
         case .waiting(let transport, let attempt, let reason, _):
-            let state = Self.waitingBanner(
+            banner = Self.waitingBanner(
                 macName: name, transport: transport, reason: reason, attempt: attempt,
                 wasConnected: session.link.target.map { connectedMacIDs.contains($0.macID) } ?? false,
                 relayAvailable: relayAvailable, identity: session.macID)
-            if state == .reconnecting(to: name, identity: session.macID) {
-                bannerHold.hold(state, for: QuietStatusGate.threshold)
-            } else {
-                bannerHold.show(state)
-            }
         }
     }
 
