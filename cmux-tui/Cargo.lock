@@ -3118,6 +3118,7 @@ dependencies = [
  "hyper-util",
  "iroh",
  "libc",
+ "noq",
  "rand_core 0.9.5",
  "rcgen",
  "ring",

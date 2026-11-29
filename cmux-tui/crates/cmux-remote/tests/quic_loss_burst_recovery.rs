@@ -165,7 +165,7 @@ async fn one_transfer(lossy: bool, seed: u64) -> Result<Run, String> {
     roots.add(cert_der).map_err(|e| e.to_string())?;
     let client_config =
         noq::ClientConfig::with_root_certificates(Arc::new(roots)).map_err(|e| e.to_string())?;
-    let mut client =
+    let client =
         noq::Endpoint::client((Ipv4Addr::LOCALHOST, 0).into()).map_err(|e| e.to_string())?;
     client.set_default_client_config(client_config);
     let conn = client
