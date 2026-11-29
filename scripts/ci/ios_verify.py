@@ -286,7 +286,8 @@ def stream(cmd: list[str], tag: str, env: dict | None = None) -> tuple[int, str]
     """Run CMD, echo each line to stderr as "[TAG] line" while it runs, and return its exit code and output. A
     capture-only run printed nothing until the step ended, so a step waiting in the fleet queue (a pinned worker busy
     with a runner job) looked hung: two proofs sat silent for 90 min and ended at the caller's timeout, exit 124."""
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                         env=env, cwd=REPO_ROOT if env is not None else None)
     lines = []
     for line in p.stdout:
         lines.append(line)
@@ -298,6 +299,9 @@ def stream(cmd: list[str], tag: str, env: dict | None = None) -> tuple[int, str]
 # account: "fleet registry reservation lease-...: nothing is moved to or tested on it ... omit target_worker so the job
 # places on the rest of the fleet". A worker hint was then a FAIL unrelated to the PR (cmux/ios-fast red on a lease).
 LEASE_REFUSAL = re.compile(r"reservation lease|omit target_worker", re.I)
+# A controller older than `slim` refuses the step before it runs: `invalid ci-step: ... got "slim"` (2026-11-29,
+# cmux#63286's proof: every shard refused, the verify failed with nothing run).
+SLIM_REFUSAL = re.compile(r'invalid ci-step:.*got "slim"')
 
 
 def short(host: str | None) -> str:
@@ -325,16 +329,85 @@ def placements_for(step: dict, workers: list[str], strict: bool, leased: set[str
     return [w for w in order if short(w) not in leased] + [None]
 
 
+# Slot route (Leo, 2026-11-29, on the iOS dev loop: "IMPROVE ALL OF THEM"). The fleet `simulator` queue waited 215 min p50
+# for a `test` step over the day to 02:09Z 11-29 (319 steps, 14 min p50 run), while the ios-live slots on the same
+# Macs sat free: a slot lease is the admission, with no fleet queue. `--via slot` (or auto, the default) runs each
+# `test` shard as `ios-live test` on a slot of its own, warm, and falls back to the fleet when no slot is free or
+# the slot's tooling fails before the test ran. pair-e2e (two signed-in apps) and pinned runs stay on the fleet.
+IOS_LIVE = REPO_ROOT / "scripts" / "ios-live" / "ios-live"
+SLOT_DONE = re.compile(r"^ios-live: test (\S+) exit (\d+); waited (\S+) s for the slot, ran (\S+) s; .*evidence: (\S+)$", re.M)
+SLOT_HOST = re.compile(r"^ios-live: test \S+ on (\S+?)/\S+ at ", re.M)
+
+
+def via_mode(arg: str | None, environ=os.environ) -> str:
+    v = (arg or environ.get("CMUX_IOS_VERIFY_VIA") or "auto").strip()
+    return v if v in ("auto", "slot", "fleet") else "auto"
+
+
+def slot_owner(step: dict, pr: int, attempt: str) -> str:
+    digest = hashlib.sha256(step["name"].encode()).hexdigest()[:8]
+    return f"ios-verify/{pr}/{digest}/{attempt}"
+
+
+def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None:
+    """STEP run as `ios-live test` on a slot of its own, or None when it could not run there (no free slot, a slot
+    tooling failure before the test ran): the caller then sends it to the fleet."""
+    if step["mode"] != "test" or not IOS_LIVE.is_file():
+        return None
+    env = {**os.environ, "IOS_LIVE_OWNER": slot_owner(step, pr, attempt)}
+    t0 = time.monotonic()
+    try:
+        take = subprocess.run([str(IOS_LIVE), "lease", "take", "120"], cwd=REPO_ROOT, env=env,
+                              capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"ios verify: {step['name']}: no ios-live slot ({e}); the fleet runs it", file=sys.stderr, flush=True)
+        return None
+    if take.returncode:
+        print(f"ios verify: {step['name']}: no free ios-live slot ({take.stderr.strip()[-200:]}); the fleet runs it",
+              file=sys.stderr, flush=True)
+        return None
+    try:
+        code, text = stream([str(IOS_LIVE), "test", "--ref", head, *step["args"]], step["name"], env=env)
+    finally:
+        subprocess.run([str(IOS_LIVE), "lease", "drop"], cwd=REPO_ROOT, env=env, capture_output=True, timeout=300)
+    done = SLOT_DONE.search(text)
+    if not done:
+        print(f"ios verify: {step['name']}: the slot gave no result (exit {code}); the fleet runs it",
+              file=sys.stderr, flush=True)
+        return None
+    host = SLOT_HOST.search(text)
+    rc = int(done.group(2))
+    evidence = REPO_ROOT / done.group(5) / "evidence.zip"
+    return {"name": step["name"], "mode": step["mode"], "worker": host.group(1) if host else None,
+            "args": step["args"], "step": None, "route": "ios-live slot", "run_id": done.group(1),
+            "evidence": str(evidence) if evidence.is_file() else None,
+            "result": "pass" if rc == 0 else "fail", "exit": rc, "seconds": round(time.monotonic() - t0),
+            "slot_wait_s": done.group(3), "run_s": done.group(4), "tail": text.strip()[-400:]}
+
+
 def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
-             workers: list[str] | None = None, leased: set[str] | None = None, queue_s: int | None = None) -> dict:
+             workers: list[str] | None = None, leased: set[str] | None = None, queue_s: int | None = None,
+             via: str = "fleet") -> dict:
     """Run STEP on the first placement the controller takes. A placement refused for a reservation lease (and only
-    that refusal) moves to the next; under --pin-strict the refusal is the result."""
+    that refusal) moves to the next; under --pin-strict the refusal is the result. VIA slot or auto first tries an
+    ios-live slot (slot_step), unless the run is pinned."""
+    if via in ("slot", "auto") and not strict and not step["worker"]:
+        run = slot_step(step, head, pr, attempt)
+        if run is not None:
+            return run
     refused = []
     for where in placements_for(step, workers or [], strict, leased or set()):
         # A fallback gets its own key: off --pin-strict the key leaves the worker out, so the refused step's key
         # would dedupe the retry back onto the refusal.
         tries = attempt if not refused else f"{attempt}-fallback{len(refused)}"
         run = dispatch_step({**step, "worker": where}, head, pr, strict, tries, queue_s)
+        if run["result"] == "fail" and "slim" in step["args"] and SLIM_REFUSAL.search(run["tail"]):
+            # The head's script takes `slim` but the live controller's ci-step check does not yet (it validates the
+            # words before any Mac runs): the same step without it packs a bigger artifact and is the same work.
+            print(f"ios verify: {step['name']}: the controller does not take `slim` yet; sending it without",
+                  file=sys.stderr, flush=True)
+            step = {**step, "args": unslim(step["args"])}
+            run = dispatch_step({**step, "worker": where}, head, pr, strict, f"{tries}-noslim", queue_s)
         if strict or where is None or run["result"] in ("pass", "queued", "detached") or not LEASE_REFUSAL.search(run["tail"]):
             run["refused_workers"] = refused
             return run
@@ -349,6 +422,22 @@ def queue_timeout(environ=os.environ) -> int | None:
     bound, the client waits as it always did."""
     raw = (environ.get("IOS_VERIFY_QUEUE_TIMEOUT_S") or "").strip()
     return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
+def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=os.environ) -> int:
+    """Seconds an unsigned step may wait in the fleet queue before it parks (0: no bound).
+
+    No signed-in step: --queue-timeout, else IOS_VERIFY_QUEUE_TIMEOUT_S. A signed-in pair-e2e step needs this client
+    to follow it to the end (cmux-ci --sign-in) and is never parked (dispatch_step), so its run keeps the others
+    waiting longer than the short flag, but still to IOS_VERIFY_QUEUE_TIMEOUT_S, never unbounded: run 46229212428
+    (11-29 05:27Z) held a gateway Mac 150 min to its timeout-minutes, cancelled with nothing posted, while one unsigned
+    shard sat 130 min in the fleet queue and the signed step had already been refused at 05:28. Parked, the head's
+    next run reuses each step that ran by its key.
+    """
+    fallback = queue_timeout(environ) or 0
+    if any(sign_in(s) for s in steps if s["name"] not in reused):
+        return fallback
+    return fallback if flag is None else max(flag, 0)
 
 
 def detach_on(environ=os.environ) -> bool:
@@ -463,13 +552,32 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     code, text = stream(cmd, step["name"], {**os.environ, "CMUX_CI_PR": str(pr)})
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     sid = (receipt or {}).get("id") or (m.group(1) if m else None)
-    return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
-            "step": sid,
-            # A controller without check runs makes a --detach client wait for the step instead: its exit is then
-            # the step's verdict, as without --detach.
-            "result": "detached" if receipt else "pass" if code == 0 else
-                      "queued" if wait and code == QUEUED_EXIT else "fail",
-            "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+    run = {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
+           "step": sid,
+           # A controller without check runs makes a --detach client wait for the step instead: its exit is then
+           # the step's verdict, as without --detach.
+           "result": "detached" if receipt else
+                     "queued" if wait and code == QUEUED_EXIT else run_result(code, bool(sid)),
+           "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+    if run["result"] == "error":
+        run["reason"] = not_run_reason(text)
+    return run
+
+
+def run_result(code: int, placed: bool) -> str:
+    """pass on exit 0. A non-zero exit with no step id is `error`: the controller never took the step (placement,
+    dispatch, budget or auth refused), so nothing ran on a simulator. Only a placed step's non-zero exit is `fail`.
+    Before, both were `fail`: cmux#65607's two proofs posted "AppReviewGateUITests failed" after 24 s and 58 s
+    with no step, and its lane read a test red that never ran (as did #62242, #59863, #38805, #62661)."""
+    if code == 0:
+        return "pass"
+    return "fail" if placed else "error"
+
+
+def not_run_reason(text: str) -> str:
+    """The last meaningful line of a step the controller never took, for the record (hosts are scrubbed later)."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return (lines[-1] if lines else "cmux-ci run exited with no output")[:200]
 
 
 def detach_receipt(text: str) -> dict | None:
@@ -555,6 +663,23 @@ def run_script(script: str) -> dict:
 FETCH_STALL_S = int(os.environ.get("CMUX_IOS_VERIFY_FETCH_STALL_S", "180"))
 FETCH_TIMEOUT_S = int(os.environ.get("CMUX_IOS_VERIFY_FETCH_TIMEOUT_S", "2700"))
 FETCH_POLL_S = 5.0
+
+
+def extract(z: Path, into: Path) -> list[Path]:
+    """The screenshots and video in evidence zip Z, extracted under INTO."""
+    with zipfile.ZipFile(z) as zf:
+        for n in zf.namelist():
+            if n.endswith((".png", ".mp4")) and ".." not in n and not n.startswith("/"):
+                zf.extract(n, into)
+    return sorted(p for p in into.rglob("*") if p.suffix in (".png", ".mp4"))
+
+
+def extract_read(z: Path, into: Path) -> tuple[list[Path], str | None]:
+    """extract() for a slot's local evidence zip, in fetch_read's shape: the files, and why none were read."""
+    try:
+        return extract(z, into), None
+    except (zipfile.BadZipFile, OSError) as e:
+        return [], f"evidence.zip unreadable: {e}"
 
 
 def bytes_in(d: Path) -> int:
@@ -967,7 +1092,7 @@ def public_runs(runs: list[dict]) -> list[dict]:
     """RUNS as the posted record holds them: no output tail and no worker. The record is PR text, and a public repo's
     PR text names no fleet host (public-body-guard refused the proof on cmux#61688 for naming two); no gate reads the
     worker, and the step id still leads to it. The worker stays in this run's stderr."""
-    return [{k: v for k, v in r.items() if k not in ("tail", "worker", "refused_workers")} for r in runs]
+    return [{k: v for k, v in r.items() if k not in ("tail", "worker", "refused_workers", "evidence")} for r in runs]
 
 
 def scrub_hosts(body: str, hosts: list[str]) -> str:
@@ -1134,6 +1259,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--attempt", default="1", help="use a new attempt ID to rerun an identical failed simulator step")
     ap.add_argument("--from-step", action="append", default=[], metavar="ID",
                     help="post from this finished simulator step instead of running it again (repeatable)")
+    ap.add_argument("--via", choices=("auto", "slot", "fleet"), default=None,
+                    help="where test shards run: an ios-live slot (no fleet queue), the fleet, or auto (default; env "
+                    "CMUX_IOS_VERIFY_VIA): a slot, else the fleet")
     ap.add_argument("--queue-timeout", type=int, default=None,
                     metavar="S", help="stop waiting for a step still queued after S seconds; it keeps its place, "
                     f"nothing is posted, exit {QUEUED_EXIT} (default: IOS_VERIFY_QUEUE_TIMEOUT_S, unset: wait without limit)")
@@ -1216,14 +1344,11 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr, flush=True)
             return UNSIGNED_EXIT
         leased = set() if a.pin_strict or not workers or reused else leased_hosts()
-        # A signed-in pair-e2e step needs this client to follow it to the end (cmux-ci --sign-in), so a run that has
-        # one waits as before; parking the others would only queue it again after they ran.
-        queue_s = 0 if any(sign_in(s) for s in steps if s["name"] not in reused) else (
-            queue_timeout() or 0 if a.queue_timeout is None else max(a.queue_timeout, 0))
+        queue_s = step_queue_bound(steps, reused, a.queue_timeout)
         with cf.ThreadPoolExecutor(max_workers=len(steps) + len(selection["scripts"]) or 1) as pool:
             futs = [pool.submit(lambda r: r, reused[s["name"]]) if s["name"] in reused else
                     pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased,
-                                queue_s)
+                                queue_s, via_mode(a.via))
                     for s in steps]
             futs += [pool.submit(run_script, s) for s in selection["scripts"]]
             runs = [f.result() for f in futs]
@@ -1251,17 +1376,19 @@ def main(argv: list[str] | None = None) -> int:
                   "cmux/ios-fast stays pending", file=sys.stderr, flush=True)
             return QUEUED_EXIT
         shots, video, unread, base_notes = [], None, [], []
-        tests = [r for r in runs if r.get("step") and r["mode"] == "test"]
+        tests = [r for r in runs if r["mode"] == "test" and (r.get("step") or r.get("evidence"))]
         # The head's reads and the baseline's run at once: each is network-bound, and in turn they added up.
         with cf.ThreadPoolExecutor(max_workers=len(tests) + 1) as pool:
             base_fut = pool.submit(baseline, repo, view["baseRefName"], work, None, base_notes)
-            reads = [(r, pool.submit(fetch_read, r["step"], work / r["step"])) for r in tests]
+            reads = [(r, pool.submit(fetch_read, r["step"], work / r["step"]) if r.get("step")
+                      else pool.submit(extract_read, Path(r["evidence"]), work / f"slot-{r['run_id']}"))
+                     for r in tests]
             again = (f"python3 scripts/ci/ios_verify.py --pr {view['number']} --repo {repo} --no-merge-base " +
                      " ".join(f"--from-step {r['step']}" for r in runs if r.get("step")))
             for r, f in reads:
                 got, why = f.result()
                 if why:
-                    unread.append({"what": f"step {r['step']} ({r['name']})", "why": why, "rerun": again})
+                    unread.append({"what": f"step {r.get('step') or 'slot-' + str(r['run_id'])} ({r['name']})", "why": why, "rerun": again})
                 shots += [p for p in got if p.suffix == ".png"]
                 video = video or next((str(p.relative_to(work)) for p in got if p.name == "ui-video-small.mp4"), None)
             base_meta, base_shots = base_fut.result()

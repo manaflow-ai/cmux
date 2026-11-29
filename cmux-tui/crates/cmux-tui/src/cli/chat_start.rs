@@ -165,6 +165,8 @@ pub(super) struct Start {
     pub force: bool,
     /// `--timings`: a Cloud chat's `stages` as a table on stderr (`cloud start-chat --timings`).
     pub timings: bool,
+    /// `--dry-run`: the plan printed, nothing started (dry_run.rs).
+    pub dry_run: bool,
     /// `--brief FILE`: the first prompt, read from FILE when the chat starts (brief.rs).
     pub brief: Option<String>,
     /// `--done-merged|--done-in-nightly|--done-readback`: the typed done-when the first prompt
@@ -282,6 +284,7 @@ pub(super) fn parse_with(
         allow_large: false,
         force: false,
         timings: false,
+        dry_run: false,
         brief: None,
         done: brief::DoneWhen::default(),
         no_focus: false,
@@ -372,6 +375,7 @@ pub(super) fn parse_with(
             "--no-wait" => start.wait = false,
             "--allow-large" => start.allow_large = true,
             "--timings" => start.timings = true,
+            "--dry-run" => start.dry_run = true,
             "--no-focus" => start.no_focus = true,
             "--make-room" => start.make_room = true,
             "--account" => {
@@ -979,6 +983,8 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
         eprintln!("{EMPTY_CLOUD_FOLDER}");
     }
     let start = match route {
+        // A dry run clones nothing; it reports where the clone would go (dry_run.rs).
+        Route::Here if start.dry_run => start,
         // Every other argument is checked before anything is cloned.
         // So are the files `--attach` names: the start below refuses the same ones.
         Route::Here
@@ -1008,6 +1014,9 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
         }
         Route::Joined(_) => start,
     };
+    if start.dry_run {
+        return dry_run::run(global, &start, &route);
+    }
     match route {
         Route::Here => match here_wait(&start) {
             // `--wait`: start, wait for the turn and print the reply (agents/turn.rs).
@@ -1102,28 +1111,31 @@ fn cloud_repo_refused(repo: &Repo) -> Option<UsageError> {
 /// `--repo`, `start` as it is. `--cwd` with `--repo` names where the clone goes.
 fn in_repo(mut start: Start, output: OutputMode) -> Result<Start, Failure> {
     let Some(repo) = start.repo.clone() else { return Ok(start) };
-    let dir = match &start.cwd {
-        Some(cwd) if std::path::Path::new(cwd).is_absolute() => std::path::PathBuf::from(cwd),
-        Some(cwd) => {
-            return Err(Failure::Usage(UsageError::new(format!(
-                "--cwd {cwd}: give the clone's folder as an absolute path"
-            ))));
-        }
-        None => {
-            let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
-                return Err(Failure::Usage(UsageError::new(
-                    "--repo clones into ~/cmux/repos, but HOME is not set; give --cwd DIR",
-                )));
-            };
-            local_repo::default_dir(std::path::Path::new(&home), &repo)
-        }
-    };
+    let dir = repo_dir(&start, &repo).map_err(Failure::Usage)?;
     if output == OutputMode::Human {
         eprintln!("cmux: {} in {}", repo.display(), dir.display());
     }
     local_repo::ensure(&repo.url(), repo.r#ref.as_deref(), &dir).map_err(Failure::Repo)?;
     start.cwd = Some(dir.to_string_lossy().into_owned());
     Ok(start)
+}
+
+/// The folder `repo`'s clone goes in: `--cwd` (absolute), else ~/cmux/repos/HOST/OWNER/NAME.
+fn repo_dir(start: &Start, repo: &Repo) -> Result<std::path::PathBuf, UsageError> {
+    match &start.cwd {
+        Some(cwd) if std::path::Path::new(cwd).is_absolute() => Ok(std::path::PathBuf::from(cwd)),
+        Some(cwd) => Err(UsageError::new(format!(
+            "--cwd {cwd}: give the clone's folder as an absolute path"
+        ))),
+        None => {
+            let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
+                return Err(UsageError::new(
+                    "--repo clones into ~/cmux/repos, but HOME is not set; give --cwd DIR",
+                ));
+            };
+            Ok(local_repo::default_dir(std::path::Path::new(&home), repo))
+        }
+    }
 }
 
 /// Where `start` runs. An environment makes the chat's machine, so `--on cloud --environment`
@@ -1423,6 +1435,7 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
 }
 
 mod auto_place;
+mod dry_run;
 pub(super) mod hybrid_start;
 pub(super) mod joined;
 

@@ -3469,30 +3469,6 @@ pub(super) fn upload_prompt(
     Ok(file)
 }
 
-/// A failure of a step before the chat existed.
-fn app_failure(error: Value) -> Outcome {
-    let message = at(&error, "message").as_str().unwrap_or("the cmux app refused").to_owned();
-    if signed_out(&error) {
-        return failed(
-            "cloud.signed_out",
-            format!("{message} (run `cmux login`, then this command again)"),
-            json!({"sign_in": "cmux login", "app": error}),
-            1,
-        );
-    }
-    // An agent chat's start asks nobody (`cloud.agentsStartWithoutAsking`, on by default), so a
-    // refusal here is the app's own; when the person turned asking back on, the app's refusal (Not
-    // now, or no answer) already names the command to run again.
-    // A refusal that names when it passes (`agent.limit_reached`'s `until_at`, cmux-cloud-start-core
-    // `agent_check`) says it at the top of `details`, beside its code, so a caller reads no words.
-    let mut details = json!({"app": error});
-    if let Some(until) = error.pointer("/data/until_at").filter(|until| until.is_string()) {
-        details.set("until_at", until.clone());
-    }
-    let code = at(&error, "code").as_str().unwrap_or("cloud.start_failed").to_owned();
-    failed(&code, message, details, 1)
-}
-
 /// A start the app refused: a machine cap names the account's machines and the commands that
 /// make room ([`cap`]); any other refusal is [`app_failure`].
 fn start_refused(error: Value, listed: &Value, request: &Request) -> Outcome {
@@ -3609,7 +3585,9 @@ mod fresh;
 mod internal;
 mod link_send;
 use link_send::{link_send_landed, send_over_link};
+mod no_connection;
 mod recover;
+use no_connection::app_failure;
 mod refusal;
 use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 mod settings_exec;

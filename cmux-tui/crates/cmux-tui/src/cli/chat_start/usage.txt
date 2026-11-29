@@ -3,7 +3,8 @@ usage: cmux chat [--on TARGET] [--environment ENV] [--harness HARNESS] [--model 
                  [--done-in-nightly TEXT] [--done-readback TEXT]
                  [--account ACCOUNT] [--make-room] [--no-focus]
                  [--cwd DIR | --from-folder DIR | --no-folder] [--repo URL] [--name NAME]
-                 [--attach FILE]... [-w] [--timeout DURATION] [--json] [[--prompt] TEXT]
+                 [--attach FILE]... [-w] [--timeout DURATION] [--dry-run] [--json]
+                 [[--prompt] TEXT]
 
 Starts an agent chat, right here (or in Cloud when this machine is busy) unless --on
 names another target:
@@ -91,6 +92,10 @@ names another target:
                      (--json always has it as stages)
   --timeout DURATION How long --wait waits: 30s, 5m, 1h (a bare number is seconds;
                      default 15m, at most 4h)
+  --dry-run          Start nothing: print the target, the machine, the folder, the
+                     harness and the command the start would run (--json: one object
+                     with dry_run: true). The route is read as the start reads it and
+                     every argument is checked; nothing is cloned, copied or sent
 
 EXAMPLES
   cmux chat 'Summarize README.md'
@@ -109,6 +114,7 @@ EXAMPLES
                                             (the same start, by agents chat new's name)
   cmux chat --on vm:dev --cwd /home/cmux/work --prompt 'Run the tests' --json
   cmux chat --on auto --brief brief.md --done-merged 'cmux#123 merged' --done-readback me
+  cmux chat --on cloud --dry-run 'Run the tests'   (where it would run; nothing starts)
 
 With --wait the answer has session_id, workspace_id, tab_id and reply, here
 and in Cloud; on another machine (--on MACHINE), session_id and reply. The chat goes on with cmux chat send TEXT --wait, cmux chat wait
