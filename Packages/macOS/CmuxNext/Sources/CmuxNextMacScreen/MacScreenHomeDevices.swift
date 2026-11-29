@@ -261,27 +261,6 @@ extension MacScreenHomeView {
         return MacScreenHomeParts.section(L.t("macScreen.home.yourDevices", "Your Devices"), content: content)
     }
 
-    /// Your Devices over a windowed list (``MacScreenDeviceRows``): the page updates its rows as values,
-    /// and only the rows near the viewport are views.
-    func yourDevicesList() -> NSView {
-        let rows = MacScreenDeviceRows(make: { [weak self] row in self?.rowView(row) ?? NSView() },
-                                       separator: { MacScreenFill(\.separator) },
-                                       paint: { [weak self] view in self?.paint(view) })
-        rows.onHeightChange = { [weak self] in self?.needsLayout = true }
-        deviceRows = rows
-        return MacScreenHomeParts.section(L.t("macScreen.home.yourDevices", "Your Devices"), content: rows)
-    }
-
-    /// The view of one row.
-    private func rowView(_ row: MacScreenDeviceRow) -> NSView {
-        switch row {
-        case let .quiet(device, state): quietRow(device, state: state)
-        case let .classic(device): classicRow(device, placement: devicePlacement)
-        case let .offlineGroup(count, _): offlineGroupRow(count: count)
-        case let .offlineCount(count): offlineCountRow(count)
-        }
-    }
-
     // MARK: Quiet rows (Leo 2026-11-16: "this needs to shut up")
 
     /// What a row can do now, which is all it says.
@@ -307,35 +286,8 @@ extension MacScreenHomeView {
         return device.macScreenShared ? .usable : .sharingOff
     }
 
-    /// The rows of `list` in `look`, as values: one pass over the devices, no views.
-    func deviceRowValues(_ list: [MacScreenHomeSnapshot.Device], look: MacScreenDevicesLook) -> [MacScreenDeviceRow] {
-        look == .classic ? list.map(MacScreenDeviceRow.classic) : quietRows(list, look: look)
-    }
-
-    /// Viewable Macs first, then online ones that are not, then offline ones (folded, listed or counted by `look`).
-    private func quietRows(_ list: [MacScreenHomeSnapshot.Device], look: MacScreenDevicesLook) -> [MacScreenDeviceRow] {
-        var groups: [RowState: [MacScreenDeviceRow]] = [:]
-        for device in list {
-            let state = Self.rowState(device)
-            groups[state, default: []].append(.quiet(device, state))
-        }
-        var rows = [RowState.usable, .sharingOff, .blocked, .notViewable].flatMap { groups[$0] ?? [] }
-        let offline = groups[.offline] ?? []
-        guard !offline.isEmpty else { return rows }
-        switch look {
-        case .quiet:
-            rows.append(.offlineGroup(count: offline.count, expanded: offlineExpanded))
-            if offlineExpanded { rows += offline }
-        case .offlineLines, .classic:
-            rows += offline
-        case .onlineOnly:
-            rows.append(.offlineCount(offline.count))
-        }
-        return rows
-    }
-
     /// The online-only look's "N offline" row.
-    private func offlineCountRow(_ offline: Int) -> NSView {
+    func offlineCountRow(_ offline: Int) -> NSView {
         let count = MacScreenText(String(format: L.t("macScreen.home.offlineCount", "%d offline"), offline),
                                   font: MacScreenType.caption, ink: \.tertiary)
         count.setAccessibilityIdentifier("macScreen.home.offlineCount")
@@ -343,7 +295,7 @@ extension MacScreenHomeView {
                                    insets: NSEdgeInsets(top: 8, left: 54, bottom: 8, right: 14))
     }
 
-    private func quietRow(_ device: MacScreenHomeSnapshot.Device, state: RowState) -> NSView {
+    func quietRow(_ device: MacScreenHomeSnapshot.Device, state: RowState) -> NSView {
         let offline = state == .offline
         let glyph = MacScreenGlyph(device.glyph, font: MacScreenType.glyph,
                                    ink: offline ? \.tertiary : \.secondary, width: 26)
@@ -418,7 +370,7 @@ extension MacScreenHomeView {
     }
 
     /// The quiet look's one row for every offline Mac: a chevron, "Offline" and the count; a click opens it.
-    private func offlineGroupRow(count: Int) -> NSView {
+    func offlineGroupRow(count: Int) -> NSView {
         let toggle: () -> Void = { [weak self] in
             guard let self else { return }
             offlineExpanded.toggle()
@@ -439,7 +391,7 @@ extension MacScreenHomeView {
 
     // MARK: Classic rows (Debug Settings `macScreen.devicesLook` = classic)
 
-    private func classicRow(_ device: MacScreenHomeSnapshot.Device, placement: MacScreenSetupPlacement) -> NSView {
+    func classicRow(_ device: MacScreenHomeSnapshot.Device, placement: MacScreenSetupPlacement) -> NSView {
         let glyph = MacScreenGlyph(device.glyph, font: MacScreenType.glyph, width: 26)
         let status = MacScreenStack.make(.horizontal, spacing: 6, alignment: .centerY, [
             MacScreenFill.dot(device.online ? \.success : \.tertiary, side: 7),
