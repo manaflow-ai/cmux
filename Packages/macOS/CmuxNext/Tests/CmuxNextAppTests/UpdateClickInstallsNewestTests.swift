@@ -42,7 +42,7 @@ import Testing
         let installs = Installs()
         h.updater.preflightOverride = { nil }
         h.updater.installStaged = { installs.count += 1 }
-        h.updater.acceptAvailable = { installs.downloads += 1 }
+        h.updater.acceptAvailable = { _ in installs.downloads += 1; return false }
         return (h, installs)
     }
 
