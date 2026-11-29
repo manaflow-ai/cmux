@@ -231,7 +231,7 @@ benches = ["ChiefFaceFlushBenchTests"]
 name = "Agent pane transport (daemon → pane)"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane"]
 situations = ["main-thread"]
-benches = ["AgentPaneTransportBench", "AgentPaneTransportBenchParse", "AgentPaneBridgeHopBench", "AgentPageProviderBridgeGapBench", "ChatTailJSONPathBench", "AcpmuxPaneInboundScanBench", "app-stream-bytes"]
+benches = ["AgentPaneTransportBudgets", "AgentPaneTransportBench", "AgentPaneTransportBenchParse", "AgentPaneBridgeHopBench", "AgentPageProviderBridgeGapBench", "ChatTailJSONPathBench", "AcpmuxPaneInboundScanBench", "app-stream-bytes"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextAgentPaneTests"]
 # The local-chat probe (a local chat gets its first reply in the pane) is this area's red.
 probes = ["local-chat-replies-nightly", "local-chat-probe"]

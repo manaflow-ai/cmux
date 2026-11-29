@@ -504,6 +504,14 @@ jobs:
       contents: read
       id-token: write
 
+  cmux-next-pane-transport-bench:
+    name: cmux-next pane transport bench
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-pane-transport-bench.yml') }}
+    uses: ./.github/workflows/cmux-next-pane-transport-bench.yml
+    permissions:
+      contents: read
+
   cmux-next-sidebar-bench:
     name: cmux-next sidebar bench
     needs: route
