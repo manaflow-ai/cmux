@@ -9,10 +9,16 @@ struct TerminalFrameOwnership {
     var embedderPresents = false
     /// The frame the host wants now.
     var wanted: CGRect?
+    /// The wanted size is a key press's: its host drew it ahead for the press (``TerminalHostView`` `aheadOfKeyResize`)
+    /// when its placement asked it. A press whose snap shows while the last press's frame still waits for its program
+    /// keeps its grid and its hold when that frame lands (review of f7d99d41: they went with the host's mark).
+    var keyResize = false
     /// The edge a kept frame rides while the host's area moves.
     var anchor: PaneMotionAnchor = .top
     /// The size asked of Ghostty and not shown yet (one at a time).
     var inFlight: CGSize?
+    /// A size is drawn ahead or asked and not shown yet.
+    var asksSize: Bool { ahead != nil || inFlight != nil }
     /// The view takes the size Ghostty already has: no new size goes to Ghostty, and the cursor box follows after the
     /// Core Animation lock (``TerminalSurfaceView/frameDidLand()``).
     var landing = false
@@ -57,6 +63,8 @@ extension TerminalSurfaceView {
             if self.frame != frame { self.frame = frame }
             return
         }
+        // A new wanted size is a key press's when its host drew it ahead for it (the host's mark goes after this).
+        if frameOwnership.wanted?.size != frame.size { frameOwnership.keyResize = keyPressPlacement }
         frameOwnership.wanted = frame
         frameOwnership.anchor = anchor
         guard frameOwnership.inFlight == nil else { return keepOrigin() }
@@ -138,6 +146,8 @@ extension TerminalSurfaceView {
         frameOwnership.pendingAhead = size
         presenter.drawAhead(self)
     }
+
+    private var keyPressPlacement: Bool { (superview as? TerminalHostView)?.aheadOfKeyResize == true }
 
     /// After this turn's pass (``TerminalFramePresenter``): the draw-ahead size goes to Ghostty (its reflow preview
     /// re-wraps the text at it) and its grid to the PTY through the coalescer, so the program redraws at it before the
