@@ -39,6 +39,25 @@ Subcommands: fetch-state, plan, fleet-check, run-part, part-cleanup, run-linux-p
 replay-results (see each --help). Tests: scripts/cmux-next/tests/test_perf_cron.py (decisions) and test_perf_cron_io.py (GitHub, git, the
 fleet client and multi-tick runs, faked) (run them yourself; no CI job runs them).
 """
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 import argparse, collections, concurrent.futures, copy, datetime, hashlib, importlib.util, io, json, os, random, re, shutil, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request, zipfile
 
@@ -2725,6 +2744,11 @@ def with_read_tokens(what, read):
     raise AssertionError("unreachable")
 
 
+# GitHub answers these when it, not the request, failed; a GET reads again after each pause.
+GH_TRANSIENT = (500, 502, 503, 504)
+GH_RETRY_PAUSES = (2, 5, 10)
+
+
 def gh_request(path, method="GET", body=None, raw=False, timeout=30):
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     url = path if path.startswith("http") else f"{api}{path}"
@@ -2735,9 +2759,20 @@ def gh_request(path, method="GET", body=None, raw=False, timeout=30):
         req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-perf-cron"})
-        GH_CALLS[what] += 1
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read()
+        for attempt, pause in enumerate(GH_RETRY_PAUSES + (None,)):
+            GH_CALLS[what] += 1
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    return r.read()
+            except urllib.error.HTTPError as error:
+                # GitHub's own hiccup (500/502/503/504) answers nothing about the read: a GET tries again after a
+                # pause. 2026-11-29 run 46267584195: one 502 on a jobs read in github_busy failed the whole plan
+                # tick (base-red `check:cmux-next perf budgets / perf cron plan`). Writes are not retried.
+                if method != "GET" or error.code not in GH_TRANSIENT or pause is None:
+                    raise
+                print(f"perf-cron: {what} answered HTTP {error.code}; trying again in {pause}s "
+                      f"({attempt + 1} of {len(GH_RETRY_PAUSES)})", flush=True)
+                job_deadline.sleep(pause, what)
 
     if method == "GET":
         payload = with_read_tokens(what, call)
@@ -4333,7 +4368,7 @@ def cmd_fetch_state(o):
                 raise
             print(f"perf-cron: GitHub rate limit ({error}); waiting {error.wait} s for its reset to keep this run's result",
                   flush=True)
-            time.sleep(error.wait + LIMIT_WAIT_SLACK_S)  # sleep-ok: GitHub's named rate-limit reset time
+            job_deadline.sleep(error.wait + LIMIT_WAIT_SLACK_S, "GitHub read (rate limit)")  # sleep-ok: GitHub's named rate-limit reset time
             SPENT_TOKENS.clear()  # the soonest reset has passed: each token may answer again
             fetch_state(o.repo, o.dir)
     except RateLimited as error:
@@ -5952,6 +5987,13 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
         # Oldest rows first; a part that stored none (it may read no row at all) after those. On a tie the shortest
         # job first (linux_job_minutes: its run_seconds, or the default cap): one Linux pass stores every part's rows
         # at once, and in PARTS order web-ui-god's 145-minute job went ahead of the 40-55 minute goal parts.
+        # A part's last side ask counts as its age too, so an ask that stored nothing (yielded: no idle Linux worker,
+        # or failed) goes behind the other goal parts. 2026-11-29 11:12Z-12:00Z: infinite-items was asked at every new
+        # tip (tries start again per tip), yielded each time and kept its old rows, so it stayed oldest and
+        # web-ui-orchestrator (rows from 03:33Z, at a tip before its fix) was never asked.
+        last = parse_started(ask.get("asked_at"))
+        if last and (not at or last > at):
+            at = last
         key = (0, iso(at), linux_job_minutes(name)) if at else (1, "", linux_job_minutes(name))
         if best is None or key < best[0]:
             best = (key, name)
