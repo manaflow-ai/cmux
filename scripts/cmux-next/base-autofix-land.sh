@@ -191,7 +191,28 @@ main() {
       echo "The Swift rewrites already wait on $sources_branch (${previous:0:12}) for their pull request's compile."
       return 0
     fi
-    if ! with_token git push --quiet --force "$remote" "$commit:refs/heads/$sources_branch"; then
+    # Two pushes, as cloud-devbox-image-rebake.yml does: first the branch at <base> (already on BRANCH, so
+    # it adds no commit), then the one rewrite commit on top. One force push from a proposal made on an
+    # older base makes GitHub check every commit between them for workflow files, which times out on this
+    # repository and refuses the push ("Unable to determine if workflow can be created or updated due to
+    # timeout; `workflows` scope may be required", run 46206767346, 2026-11-29): the rewrite reached
+    # neither branch and the run failed after 93 minutes. A refused push is tried again, as the compile
+    # gate's is (base-autofix-compile-gate.sh); from the second try the branch is deleted first, so the
+    # branch is made new at <base>, the shape the devbox rebake's pushes land in (its open pull request
+    # closes with it, and the one below opens again on the new head).
+    push_sources() {
+      local attempt
+      for attempt in 1 2 3; do
+        if ((attempt > 1)); then
+          with_token git push --quiet "$remote" ":refs/heads/$sources_branch" 2>/dev/null || true
+        fi
+        with_token git push --quiet --force "$remote" "$on:refs/heads/$sources_branch" \
+          && with_token git push --quiet "$remote" "$commit:refs/heads/$sources_branch" && return 0
+        echo "::warning title=Base autofix Swift rewrites::push to $sources_branch refused (attempt $attempt of 3)" >&2
+      done
+      return 1
+    }
+    if ! push_sources; then
       echo "::warning title=Base autofix Swift rewrites::could not push them to $sources_branch; they are left out of $branch and the run fails, so the next run's since still covers them" >&2
       sources_left+="$paths"$'\n'
       return 0
@@ -224,6 +245,11 @@ none" >/dev/null; then
   # stayed stale after #56006 until a person regenerated them (#56493).
   sources_left=""
   finish() {
+    if [[ -n "$unproven" ]]; then
+      echo "::error::a made-at this run was given is not a commit between the base and the tip (a workflow defect, not a move); its files wait:" >&2
+      printf '%s' "$unproven" | sort -u | sed 's/^/  /' >&2
+      exit 1
+    fi
     if [[ -n "$sources_left" ]]; then
       echo "::error::these Swift rewrites reached neither $branch nor $sources_branch; the next run makes them again:" >&2
       printf '%s' "$sources_left" | sort -u | sed 's/^/  /' >&2
@@ -279,18 +305,21 @@ none" >/dev/null; then
     local auth status=0
     : > "$work/held"
     : > "$work/compile_held"
+    : > "$work/unproven"
     split_sources "$1" || return 0
     if [[ -n "$token" ]]; then
       auth="$(printf 'x-access-token:%s' "$token" | base64 -w0)"
       env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
         GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" CMUX_BASE_AUTOFIX_HELD="$work/held" CMUX_BASE_AUTOFIX_COMPILE_HELD="$work/compile_held" \
         CMUX_BASE_AUTOFIX_COMPILE_GATE="$compile_gate" COMPILE_GATE_TOKEN="$gate_token" CMUX_BASE_AUTOFIX_COMPILED="$work/compiled" \
-        "$push_script" "$remote" "$branch" "$@" || status=$?
+        CMUX_BASE_AUTOFIX_UNPROVEN="$work/unproven" "$push_script" "$remote" "$branch" "$@" || status=$?
     else
       CMUX_BASE_AUTOFIX_HELD="$work/held" CMUX_BASE_AUTOFIX_COMPILE_HELD="$work/compile_held" \
         CMUX_BASE_AUTOFIX_COMPILE_GATE="$compile_gate" COMPILE_GATE_TOKEN="$gate_token" CMUX_BASE_AUTOFIX_COMPILED="$work/compiled" \
-        "$push_script" "$remote" "$branch" "$@" || status=$?
+        CMUX_BASE_AUTOFIX_UNPROVEN="$work/unproven" "$push_script" "$remote" "$branch" "$@" || status=$?
     fi
+    # A made-at that is not between the base and the tip is a workflow defect, not a move: the run fails for it.
+    if grep -q . "$work/unproven"; then unproven+="$(grep . "$work/unproven")"$'\n'; fi
     # Swift the build fleet did not pass is a refusal, not a move: the run fails for it.
     if grep -q . "$work/compile_held"; then refused+="$(grep . "$work/compile_held")"$'\n'; fi
     return "$status"
@@ -298,6 +327,7 @@ none" >/dev/null; then
 
   waits=""    # held files (their inputs moved) no round here makes: left to the next run, not red
   refused=""  # held files a round here was refused making: the run fails for them
+  unproven=""  # a SETTINGS_MADE_AT or ACTIONS_MADE_AT the push could not place between base and tip: red
   round=1
   status=0
   push "$base" "$settings_made_at" "$actions_made_at" || status=$?

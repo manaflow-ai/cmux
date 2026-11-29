@@ -112,6 +112,7 @@ pub mod customize_run;
 pub mod cwd_pin;
 pub mod daemon;
 pub(crate) mod daemon_parts;
+pub(crate) mod daemon_pause;
 pub mod daemon_priority;
 pub mod daemon_skew;
 mod dead_temps;
@@ -155,6 +156,7 @@ pub mod hypervisor;
 pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
 pub mod journal_replay;
+pub(crate) mod kept_credential;
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;

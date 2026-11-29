@@ -116,6 +116,8 @@ output_areas() {
       # The Cargo locks (base-autofix.sh --locks) follow every Cargo manifest (autofix-areas.sh locks); before
       # cmux-tui/*, which would claim cmux-app-ffi's lock for formatting.
       Cargo.lock | */Cargo.lock) echo locks ;;
+      # The phone's app-level API contract (base-autofix.sh 5b2); unclaimed, it would never land on a moved tip.
+      cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json | cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json) echo phoneapi ;;
       # The iPhone app's uniffi Swift bindings (base-autofix.sh 5a).
       cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/*) echo iosffi ;;
       # Undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix).
@@ -338,6 +340,11 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       if grep -qx actions <<<"$actions_areas"; then moved_areas+=$'\n'actions; fi
       moved_areas="$(grep . <<<"$moved_areas" | sort -u || true)"
       todo="$( { printf '%s\n' "$todo"; git diff --name-only --no-renames "$actions_from" "$repair" -- "${action_exports[@]}"; } | grep . | sort -u)"
+    fi
+    # CMUX_BASE_AUTOFIX_UNPROVEN names a file for a bad made-at (a workflow defect, no move): base-autofix-land.sh
+    # fails the run for it even when it leaves the held files to the next run (#65735 made those green).
+    if [[ -n "${CMUX_BASE_AUTOFIX_UNPROVEN:-}" ]]; then
+      printf '%s\n' "$actions_unproven" "$settings_unproven" | grep . > "$CMUX_BASE_AUTOFIX_UNPROVEN" || true
     fi
     if [[ -n "$actions_unproven" ]]; then
       echo "::error::$actions_unproven; they wait." >&2

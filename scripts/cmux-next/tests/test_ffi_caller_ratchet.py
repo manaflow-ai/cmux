@@ -6,12 +6,14 @@ under Packages/, outside comments (a string literal counts: dlsym). Typedefs, fu
 the extern "C" wrapper are not exports. A new uncalled export fails by name, and so does one that loses its last
 caller; a baseline line whose function gained a caller fails until --update drops it; --update never adds a line;
 --rev reads the commit, not the working tree. On this checkout the baseline matches the measured count. An export
-the app's pinned library (app-ffi-pin.json's cmux-app-ffi-<sha> source) lacks is a note, not a finding, until the
-pin has it; a pin that cannot be read (no file, no tag, a sha git cannot read, no git repo) judges as before.
+the app's pinned library (app-ffi-pin.json's cmux-app-ffi-<sha> source) lacks (step A) is not drift, but it must be
+in the baseline, and --update writes its line: the re-pin that brings it in is then never refused (#65686,
+2026-11-29). A pin that cannot be read (no file, no tag, a sha git cannot read, no git repo) judges as before.
 
 The layer (prepush-gate.py port_drift): refuses a push that adds an uncalled export, does not blame a push for the
 base's own debt, and skips a push whose Swift lines name no cmux_/acpmux_ function. A push adding an export the pin
-lacks is not refused; one whose pinned source has it is. A push that only re-pins is not judged; one that re-pins
+lacks is refused until its baseline line is there; one whose pinned source has it is refused. A push that only
+re-pins is not judged; one that re-pins
 and adds a caller for one of two awaited exports is refused for the other.
 
 Not a CI job (Lawrence 2026-10-23: no new CI gates, lifted 2026-11-18): run it yourself after a change to the ratchet:
@@ -203,21 +205,38 @@ class CheckerTests(unittest.TestCase):
         code, out = self.fx.check("--rev", good)
         self.assertEqual(code, 0, out)
 
-    def test_an_export_the_pinned_library_lacks_is_a_note_not_drift(self) -> None:
+    def test_a_step_a_export_must_be_listed_and_update_lists_it(self) -> None:
         self.fx.pin(self.fx.commit("pinned source"))
         self.fx.write(HEADER, NEW_EXPORT_HEADER)
         code, out = self.fx.check()
-        self.assertEqual(code, 0, out)
-        notes = [line for line in out.splitlines() if line.startswith("ffi-caller-ratchet-note: ")]
-        self.assertEqual(len(notes), 1, out)
-        self.assertIn(f"cmux_demo_new ({HEADER}) is not exported by the pinned app library (cmux-app-ffi-", notes[0])
-        self.assertIn("needs its Swift caller (step B)", notes[0])
-        self.assertIn("ffi-caller-ratchet: ok: 6 exported functions, 4 with no Swift caller: 3 in the baseline, 1"
-                      " awaiting the pin", out)
+        self.assertEqual(code, 1, out)
+        found = [line for line in out.splitlines() if line.startswith("ffi-caller-ratchet: ")]
+        self.assertEqual(len(found), 1, out)
+        self.assertIn(f"cmux_demo_new ({HEADER}) is not exported by the pinned app library (cmux-app-ffi-", found[0])
+        self.assertIn("not in the baseline, so the re-pin that brings it in would be refused", found[0])
+        self.assertIn("--update", found[0])
         self.assertNotIn("is exported in", out)
+        code, out = self.fx.check("--update")
+        self.assertEqual(code, 0, out)
+        self.assertIn("baseline 3 -> 4 entries (1 awaiting the pin added)", out)
+        self.assertIn(f"{HEADER}\tcmux_demo_new\n", (self.fx.dir / BASELINE).read_text())
+        code, out = self.fx.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("ffi-caller-ratchet: ok: 6 exported functions, 4 with no Swift caller, all in the baseline", out)
         code, out = self.fx.check("--report")
         self.assertEqual(code, 0, out)
         self.assertIn("4 have none; 1 of those are not in the pinned app library yet", out)
+
+    def test_a_repin_of_a_listed_step_a_export_passes(self) -> None:
+        # #65686 (2026-11-29): the release bot's re-pin brought 7 step A exports into the app library; none was in
+        # the baseline, so the merge went red here while its base passed, and the pin sat 143 min behind main.
+        self.fx.pin(self.fx.commit("pinned source"))
+        self.fx.write(HEADER, NEW_EXPORT_HEADER)
+        self.assertEqual(self.fx.check("--update")[0], 0)
+        self.fx.pin(self.fx.commit("step A merged, listed"))
+        code, out = self.fx.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("ok: 6 exported functions, 4 with no Swift caller, all in the baseline", out)
 
     def test_once_the_pin_has_the_export_it_is_drift(self) -> None:
         self.fx.write(HEADER, NEW_EXPORT_HEADER)
@@ -268,10 +287,10 @@ class CheckerTests(unittest.TestCase):
         self.fx.pin(pinned)
         self.fx.write(HEADER, NEW_EXPORT_HEADER)
         code, out = self.fx.check()
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 1, out)
         self.assertNotIn("judged without the pin", out)
         self.assertIn("cmux_demo_new", out)
-        self.assertIn("1 awaiting the pin", out)
+        self.assertIn("is not exported by the pinned app library", out)
         # A developer's full clone (prepush-gate runs this on it) must not become shallow from the fetch.
         self.assertEqual(self.fx.git("rev-parse", "--is-shallow-repository"), "false")
 
@@ -297,9 +316,10 @@ class CheckerTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(shallow)], capture_output=True,
                                 text=True)
         out = result.stdout + result.stderr
-        self.assertEqual(result.returncode, 0, out)
+        self.assertEqual(result.returncode, 1, out)
         self.assertNotIn("judged without the pin", out)
-        self.assertIn("1 awaiting the pin", out)
+        self.assertIn("cmux_demo_new (", out)
+        self.assertIn("is not exported by the pinned app library", out)
 
     def test_a_repo_that_is_no_git_repo_judges_as_before(self) -> None:
         self.fx.pin(self.fx.commit("pinned source"))
@@ -321,8 +341,8 @@ class CheckerTests(unittest.TestCase):
         before = (self.fx.dir / BASELINE).read_text()
         code, out = self.fx.check("--update")
         self.assertEqual(code, 0, out)
-        self.assertIn("baseline 3 -> 3 entries", out)
-        self.assertNotIn("cmux_demo_new", (self.fx.dir / BASELINE).read_text())
+        self.assertIn("baseline 3 -> 4 entries (1 awaiting the pin added)", out)
+        self.assertIn("cmux_demo_new", (self.fx.dir / BASELINE).read_text())
         # A listed function that gains a caller still has to leave, and --update still never adds a line.
         self.fx.write(SWIFT, SWIFT_TEXT.replace("cmux_demo_called()", "cmux_demo_uncalled(nil)"))
         code, out = self.fx.check()
@@ -336,33 +356,33 @@ class CheckerTests(unittest.TestCase):
         baseline = (self.fx.dir / BASELINE).read_text()
         self.assertNotIn("cmux_demo_uncalled", baseline)
         self.assertNotIn("cmux_demo_called", baseline)
-        self.assertNotIn("cmux_demo_new", baseline)
+        self.assertIn("cmux_demo_new", baseline)  # still awaiting the pin: its line stays until step B
         self.assertNotEqual(before, baseline)
 
     def assert_report_matches_baseline(self, code: int, out: str, listed: int) -> None:
-        """--report's uncalled count is the baseline plus the exports the pin lacks (a step A header on base). A
-        checkout that cannot read the pinned source (a shallow one) cannot judge, so the test skips; a pinned,
-        uncalled, unlisted export (after the re-pin, before step B) is true drift and fails by name."""
+        """--report's uncalled count is the baseline: a step A export the pin lacks is listed too, so the count holds
+        with or without the pinned source. An unlisted export fails by name; a checkout that cannot read the pin
+        (a shallow one) and has one skips."""
         note = next((line for line in out.splitlines() if "judged without the pin" in line), None)
         if note:
             self.skipTest(note)
         self.assertEqual(code, 0, out)
         match = re.search(r"; (\d+) have none; (\d+) of those are not in the pinned app library yet", out)
         self.assertIsNotNone(match, out)
-        self.assertEqual(int(match.group(1)), listed + int(match.group(2)), out)
+        self.assertEqual(int(match.group(1)), listed, out)
 
     def test_this_checkout_matches_its_baseline(self) -> None:
         result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--report"], capture_output=True, text=True)
         listed = [line for line in (ROOT / BASELINE).read_text().splitlines() if line and not line.startswith("#")]
         self.assert_report_matches_baseline(result.returncode, result.stdout + result.stderr, len(listed))
 
-    def test_the_baseline_match_holds_with_a_step_a_header_and_skips_without_the_pin(self) -> None:
+    def test_the_baseline_match_holds_with_a_step_a_header_with_or_without_the_pin(self) -> None:
         self.fx.pin(self.fx.commit("pinned source"))
         self.fx.write(HEADER, NEW_EXPORT_HEADER)
-        self.assert_report_matches_baseline(*self.fx.check("--report"), 3)  # 4 have none = 3 listed + 1 awaiting
+        self.assertEqual(self.fx.check("--update")[0], 0)
+        self.assert_report_matches_baseline(*self.fx.check("--report"), 4)  # 3 listed before + step A's line
         (self.fx.dir / PIN).unlink()
-        with self.assertRaises(unittest.SkipTest):
-            self.assert_report_matches_baseline(*self.fx.check("--report"), 3)
+        self.assert_report_matches_baseline(*self.fx.check("--report"), 4)
 
 
 class GateLayerTests(unittest.TestCase):
@@ -412,11 +432,16 @@ class GateLayerTests(unittest.TestCase):
         self.fx.git("update-ref", "-d", "refs/remotes/origin/feat-cmux-next")
         self.assertEqual(len(self.drift(head)), 1)
 
-    def test_a_push_adding_an_export_the_pin_lacks_is_not_refused(self) -> None:
+    def test_a_push_adding_an_export_the_pin_lacks_is_refused_until_it_is_listed(self) -> None:
         self.fx.pin(self.base)
         self.base = self.fx.commit("pin the app to the base")
         self.fx.write(HEADER, NEW_EXPORT_HEADER)
-        self.assertEqual(self.drift(self.fx.commit("step A: a new export")), [])
+        found = self.drift(self.fx.commit("step A: a new export"))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("cmux_demo_new (", found[0])
+        self.assertIn("--update", found[0])
+        self.fx.write(BASELINE, (self.fx.dir / BASELINE).read_text() + f"{HEADER}\tcmux_demo_new\n")
+        self.assertEqual(self.drift(self.fx.commit("step A: listed")), [])
 
     def test_a_push_whose_pinned_source_has_the_export_is_refused(self) -> None:
         self.fx.write(HEADER, NEW_EXPORT_HEADER)

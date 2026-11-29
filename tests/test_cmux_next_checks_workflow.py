@@ -1614,6 +1614,10 @@ class PushPreflightBehavior(unittest.TestCase):
             git.write_text('''#!/bin/bash
 case "$*" in
   *ls-remote*) [[ -z "$REMOTE_SHA" ]] && exit 1; printf '%s\\trefs/heads/feat-cmux-next\\n' "$REMOTE_SHA" ;;
+  # cmux_tui_tree_key.py keys a revision by its own inputs list (#57274): `git show REV:LIST`
+  # answers it here, else it took the fake ls-tree's blob for the list, "fetched" it (touching the
+  # remote marker) and read an empty list.
+  *" show "*:scripts/cmux-next/cmux-tui-tree-inputs.txt*) cat "$TREE_INPUTS" ;;
   *fetch*) touch "$REMOTE_FETCH_MARKER" ;;
   *diff*) exit 0 ;;
   *cat-file*) exit 0 ;;
@@ -1663,6 +1667,7 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
                    "REMOTE_SHA": remote, "PUBLISHED": str(published).lower(),
                    "REMOTE_TREE_KEY": remote_tree_key, "REMOTE_FETCH_MARKER": str(root / "remote-fetched"),
                    "MISSING": missing, "MALFORMED": str(malformed).lower(),
+                   "TREE_INPUTS": str(ROOT / "scripts/cmux-next/cmux-tui-tree-inputs.txt"),
                    "HEAD_REPOSITORY": "outside/fork" if fork else "manaflow-ai/cmux",
                    "REPOSITORY": "manaflow-ai/cmux", "SERVER_URL": "https://github.com",
                    "GH_TOKEN": "fixture", "RUN_ID": "123", "API_URL": "https://api.github.com"}
@@ -5224,6 +5229,49 @@ class SwiftPmFetchesStepAroundADeadProxy(unittest.TestCase):
         self.assertIn("github-egress-direct.sh", script)
         self.assertIn("github_egress_probe", script)
         self.assertIn('github_egress_retry_direct "$log"', script)
+
+
+class NetemJobsAskForTheNetemCap(unittest.TestCase):
+    """A job on our Linux labels whose steps need tc netem asks for `cmux-has-netem`: cmux-linux and
+    cmux-fleet-linux-x64 also start on Freestyle fsr-* VMs, whose kernel has no sch_netem (note-206). The
+    screen-share drop gate asked for bare cmux-linux and failed on every fsr-* start (runs 46199228282,
+    46208978674: `tc qdisc replace ... netem` exit 2) while its pool runs passed. A step that applies netem
+    only when the kernel has it (`if sudo tc qdisc ...`, `|| true`) does not need the cap."""
+
+    NETEM_SCRIPTS = ("screen-share-netem.py",)
+
+    def needs_netem(self, code: str) -> bool:
+        if any(f"/{name}" in code or code.startswith(name) for name in self.NETEM_SCRIPTS):
+            return True
+        if re.search(r"\btc qdisc (add|replace|change)\b.*\bnetem\b", code):
+            return not (re.match(r"\s*(if|elif|until|while)\b", code) or "|| true" in code or "|| :" in code)
+        return False
+
+    def test_every_netem_job_on_our_linux_labels_asks_for_the_cap(self):
+        missing = []
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            try:
+                jobs = (load_yaml(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+            except yaml.YAMLError:
+                continue
+            for job_id, job in jobs.items():
+                if not isinstance(job, dict):
+                    continue
+                runs_on = str(job.get("runs-on") or "")
+                if not re.search(r"cmux-(linux|fleet-linux-x64)\b", runs_on) or "cmux-has-netem" in runs_on:
+                    continue
+                for step in job.get("steps") or []:
+                    lines = [line.split("#", 1)[0] for line in step_run(step).splitlines()]
+                    if any(self.needs_netem(code) for code in lines if "summary" not in code):
+                        missing.append(f"{path.name}#{job_id}")
+                        break
+        self.assertEqual([], missing)
+
+    def test_the_rule_reads_strict_and_tolerant_netem(self):
+        self.assertTrue(self.needs_netem('sudo -E python3 cmux-tui/crates/cmux-rd-host/scripts/screen-share-netem.py "$BIN" \\'))
+        self.assertTrue(self.needs_netem("sudo tc qdisc replace dev eth0 root netem delay 50ms"))
+        self.assertFalse(self.needs_netem('if sudo tc qdisc replace dev "$dev" root netem delay 150ms; then'))
+        self.assertFalse(self.needs_netem("sudo tc qdisc add dev eth0 root netem loss 1% || true"))
 
 
 if __name__ == "__main__":
