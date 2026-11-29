@@ -263,13 +263,18 @@ fn a_forks_session_info_never_copies_its_chats_history() {
         writer.save(&fork).unwrap();
         writer.flush().unwrap();
     }
+    let copied = sessions.join("fork").join("events").join("000000.ndjson");
+    eprintln!("DIAGBT stage setup {}", copied.exists()); // DIAG
     let hub = hub_over(&sessions);
+    eprintln!("DIAGBT stage hub {}", copied.exists()); // DIAG
     let fork = hub.resolve("fork").unwrap();
+    eprintln!("DIAGBT stage resolve {}", copied.exists()); // DIAG
     hub.seed_time_breakdown(&fork, true);
+    eprintln!("DIAGBT stage seed {}", copied.exists()); // DIAG
     let breakdown = hub.session_detail(&fork)["timeBreakdown"].clone();
+    eprintln!("DIAGBT stage detail {}", copied.exists()); // DIAG
     assert!(breakdown.is_object(), "{breakdown}");
     assert!(fork.meta().history_from.is_some(), "the fork's history is still a reference");
-    let copied = sessions.join("fork").join("events").join("000000.ndjson");
     assert!(!copied.exists(), "the chat's history was copied into the fork");
     let _ = std::fs::remove_dir_all(&root);
 }

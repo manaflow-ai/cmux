@@ -1417,6 +1417,7 @@ impl Store for LocalStore {
     }
 
     fn append(&self, id: &str, record: &EventRecord) -> Result<()> {
+        if id == "fork" { eprintln!("DIAGBT append fork {}\n{}", record.kind, std::backtrace::Backtrace::force_capture()); } // DIAG
         let mut line = serde_json::to_string(record)?;
         line.push('\n');
         note_write_budget(record, line.len());
@@ -1462,6 +1463,7 @@ impl Store for LocalStore {
 
     /// Segment `000000`, written beside the log under a temporary name and renamed in whole.
     fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
+        if id == "fork" { eprintln!("DIAGBT history_writer fork\n{}", std::backtrace::Backtrace::force_capture()); } // DIAG
         // An archived log comes back before a segment is written beside it.
         self.rehydrate(id)?;
         #[cfg(test)]

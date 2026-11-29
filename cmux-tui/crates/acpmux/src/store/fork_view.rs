@@ -313,6 +313,7 @@ impl ForkView {
     fn materialize_locked(&self, id: &str) -> Result<()> {
         // Read under the lock: a write that ran first left none.
         let Some(reference) = self.reference(id)? else { return Ok(()) };
+        eprintln!("DIAGBT materialize {id}\n{}", std::backtrace::Backtrace::force_capture()); // DIAG
         // A fork reserved and not saved yet has no meta to hold the history's end, and no folder
         // made with it: the history would go nowhere, or into a folder its meta's save then
         // takes as already there. Its first save comes under `dropping` too, so the chat waits
