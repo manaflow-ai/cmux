@@ -46,6 +46,7 @@ export const FOLD_TURN_KEYS = [
   "streamingAssistantMessageId",
   "streamingSegment",
   "assistantCut",
+  "personCut",
   "streamingActivity",
   "planRow",
   "progressRow",
@@ -90,7 +91,10 @@ export const FOLD_LIVE_KEYS = [
 
 /// The index of the first record in `events` (oldest first) at or after `seq`: a binary search, so
 /// a read of the newest records costs O(log held), not a walk over every one.
-export function firstHeldFrom(events: readonly EventRecord[], seq: number): number {
+export function firstHeldFrom(
+  events: readonly EventRecord[],
+  seq: number,
+): number {
   let low = 0;
   let high = events.length;
   while (low < high) {
@@ -105,7 +109,10 @@ export function firstHeldFrom(events: readonly EventRecord[], seq: number): numb
 /// not be a held seq (a prompt drawn before its record comes back sits at `latest + 0.5`, `placeLocalLast`; a page read
 /// with a kinds filter leaves holes), so a cut moved back to where a row begins steps to the record before it, never
 /// to the same record again (`spanCut`).
-export function heldAtOrBefore(events: readonly EventRecord[], seq: number): number {
+export function heldAtOrBefore(
+  events: readonly EventRecord[],
+  seq: number,
+): number {
   const at = firstHeldFrom(events, seq);
   return events[at]?.seq === seq ? at : at - 1;
 }
@@ -115,7 +122,11 @@ export function heldAtOrBefore(events: readonly EventRecord[], seq: number): num
 /// within `cut` passes; 0 or less when that reaches the oldest record held. Stepping to the first record at or after
 /// where the row begins instead (`firstHeldFrom`) found the same cut again when no held record lay between, and spun
 /// with the page's main thread held: Leo's NIGHTLY renderer at 100% CPU and 14 GB, its pages unclosable.
-export function spanCut(events: readonly EventRecord[], cut: number, spanningFrom: (seq: number) => number): number {
+export function spanCut(
+  events: readonly EventRecord[],
+  cut: number,
+  spanningFrom: (seq: number) => number,
+): number {
   while (cut > 0) {
     const { seq } = events[cut]!;
     const from = spanningFrom(seq);
@@ -124,7 +135,9 @@ export function spanCut(events: readonly EventRecord[], cut: number, spanningFro
     // ends: `older` holds a seq at or before `from`, below `seq`, so the cut moves to an older record every pass. A
     // pass that does not (a `spanningFrom` that breaks that) is logged and keeps the cut, never spins.
     if (older >= cut) {
-      console.error(`agent pane: a shed cut at seq ${seq} did not move back (row from ${from}); kept`);
+      console.error(
+        `agent pane: a shed cut at seq ${seq} did not move back (row from ${from}); kept`,
+      );
       break;
     }
     cut = older;
@@ -147,7 +160,8 @@ export function rebuildCut(
   let at = Math.min(events.length - window, firstHeldFrom(events, changedFrom));
   // Back to the turn a subagent still running started in (`openSince`, its start time).
   while (at > 0 && events[at]!.at >= openSince) at -= 1;
-  while (at > 0 && !(startsTurn(events[at]!) && endsTurnBefore(events, at))) at -= 1;
+  while (at > 0 && !(startsTurn(events[at]!) && endsTurnBefore(events, at)))
+    at -= 1;
   return at;
 }
 
@@ -156,7 +170,11 @@ export function rebuildCut(
 /// and that no row or subagent drawn from the records before it goes on in (`spanningFrom`, as `spanCut` reads
 /// it): the rows kept are what a fold of the records kept draws, and a page read on from there folds on from a
 /// turn's start. -1 when no such record is held. O(the records walked), each at most once.
-export function newerCut(events: readonly EventRecord[], from: number, spanningFrom: (seq: number) => number): number {
+export function newerCut(
+  events: readonly EventRecord[],
+  from: number,
+  spanningFrom: (seq: number) => number,
+): number {
   for (let at = Math.max(1, from); at < events.length; at += 1) {
     const event = events[at]!;
     if (!startsTurn(event) || !endsTurnBefore(events, at)) continue;
@@ -194,7 +212,10 @@ export function midTurnCut(
 /// Whether the turn before `events[at]` ended before it: its `turn_result` comes after the agent's
 /// last update before `at`. A prompt into a running turn (no result between) goes on drawing that
 /// turn's reply in the same row, so a refold that started at it would draw the reply's rest again.
-export function endsTurnBefore(events: readonly EventRecord[], at: number): boolean {
+export function endsTurnBefore(
+  events: readonly EventRecord[],
+  at: number,
+): boolean {
   for (let index = at - 1; index >= 0; index -= 1) {
     const event = events[index]!;
     if (event.dir === "mux" && event.kind === "turn_result") return true;
@@ -206,7 +227,10 @@ export function endsTurnBefore(events: readonly EventRecord[], at: number): bool
 /// Merges `added` into the held `events` (oldest first) in place: records past the newest held one
 /// are appended, others merged into the newest part from the oldest of them, so a read of a recent
 /// hole costs O(hole), not a copy of every held record. A record already held is replaced.
-export function mergeIntoHeld(events: EventRecord[], added: readonly EventRecord[]): void {
+export function mergeIntoHeld(
+  events: EventRecord[],
+  added: readonly EventRecord[],
+): void {
   if (added.length === 0) return;
   const sorted = [...added].sort((left, right) => left.seq - right.seq);
   const from = firstHeldFrom(events, sorted[0]!.seq);

@@ -19,14 +19,19 @@ import { turnView, WORKED } from "./turns";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
-const saved = { window: scope.window, document: scope.document, had: "window" in scope };
+const saved = {
+  window: scope.window,
+  document: scope.document,
+  had: "window" in scope,
+};
 beforeAll(() => {
   scope.window = dom.window;
   scope.document = dom.window.document;
 });
 afterAll(async () => {
   await settleReact();
-  if (saved.had) Object.assign(scope, { window: saved.window, document: saved.document });
+  if (saved.had)
+    Object.assign(scope, { window: saved.window, document: saved.document });
   else {
     delete scope.window;
     delete scope.document;
@@ -69,7 +74,13 @@ const LINES: Line[] = [
       client: "peer",
       promptId: "msg-1",
       text: "[message 1 from helper (an agent)] Map cloud chat start hops: finished",
-      _meta: { provenance: { from: "fromAgent", fromName: "helper", kind: "agent_message" } },
+      _meta: {
+        provenance: {
+          from: "fromAgent",
+          fromName: "helper",
+          kind: "agent_message",
+        },
+      },
     },
   },
   {
@@ -85,17 +96,36 @@ const LINES: Line[] = [
 
 /// A turn of work, then one reply streamed in chunks that `line` steers into and is read in the
 /// middle of, then the turn's end (unless `ended` is false).
-function chat(line: Line, family: "claude" | "codex", ended = true): EventRecord[] {
+function chat(
+  line: Line | Line[],
+  family: "claude" | "codex",
+  ended = true,
+): EventRecord[] {
   let seq = 0;
   const events: EventRecord[] = [];
   const at = (n: number) => 1_795_910_380_000 + n * 1_000;
   const push = (dir: "mux" | "in", kind: string, msg: EventRecord["msg"]) =>
-    events.push({ seq: (seq += 1), at: at(seq), dir, kind, msg, sessionId: SESSION });
-  const update = (kind: string, data: Record<string, unknown>, meta?: Record<string, unknown>) =>
+    events.push({
+      seq: (seq += 1),
+      at: at(seq),
+      dir,
+      kind,
+      msg,
+      sessionId: SESSION,
+    });
+  const update = (
+    kind: string,
+    data: Record<string, unknown>,
+    meta?: Record<string, unknown>,
+  ) =>
     push("in", kind, {
       jsonrpc: "2.0",
       method: "session/update",
-      params: { sessionId: SESSION, ...(meta && { _meta: meta }), update: { sessionUpdate: kind, ...data } },
+      params: {
+        sessionId: SESSION,
+        ...(meta && { _meta: meta }),
+        update: { sessionUpdate: kind, ...data },
+      },
     });
   const say = (text: string) =>
     update(
@@ -103,12 +133,18 @@ function chat(line: Line, family: "claude" | "codex", ended = true): EventRecord
       {
         messageId: "msg_reply",
         content: { type: "text", text },
-        ...(family === "codex" && { _meta: { codex: { phase: "final_answer" } } }),
+        ...(family === "codex" && {
+          _meta: { codex: { phase: "final_answer" } },
+        }),
       },
       { acpmux: { segment: "t-1.a.5" } },
     );
   push("mux", "created", { harness: family });
-  push("mux", "user_message", { client: "pane", promptId: "p-1", text: "why is a Cloud chat start slow?" });
+  push("mux", "user_message", {
+    client: "pane",
+    promptId: "p-1",
+    text: "why is a Cloud chat start slow?",
+  });
   push("mux", "turn_started", { promptId: "p-1", turnId: "t-1" });
   for (const [id, title] of [
     ["c-1", "cmux new --cloud --timings"],
@@ -125,17 +161,33 @@ function chat(line: Line, family: "claude" | "codex", ended = true): EventRecord
   }
   // Streamed in pieces, as the daemon logs them; the line lands and is read mid-message.
   const chunks = REPLY.match(/[\s\S]{1,18}/g)!;
-  const cut = chunks.findIndex((_, index) => chunks.slice(0, index).join("").length >= HEAD.length);
+  const cut = chunks.findIndex(
+    (_, index) => chunks.slice(0, index).join("").length >= HEAD.length,
+  );
   chunks.forEach((chunk, index) => {
     if (index === cut) {
-      push("mux", "user_message", { ...line.steer, steer: true, turnId: "t-1" });
-      push("mux", "steer_read", { promptId: line.steer.promptId, turnId: "t-1" });
+      for (const each of [line].flat()) {
+        push("mux", "user_message", {
+          ...each.steer,
+          steer: true,
+          turnId: "t-1",
+        });
+        push("mux", "steer_read", {
+          promptId: each.steer.promptId,
+          turnId: "t-1",
+        });
+      }
     }
     say(chunk);
   });
   if (!ended) return events;
   push("mux", "turn_end", { stopReason: "end_turn", turnId: "t-1" });
-  push("mux", "turn_result", { promptId: "p-1", status: "completed", stopReason: "end_turn", turnId: "t-1" });
+  push("mux", "turn_result", {
+    promptId: "p-1",
+    status: "completed",
+    stopReason: "end_turn",
+    turnId: "t-1",
+  });
   return events;
 }
 
@@ -157,7 +209,9 @@ function replay(events: readonly EventRecord[]): AcpmuxRow[] {
 const ARMS: Record<string, string>[] = [
   {},
   { "claude-turn-fold": "runs" },
-  ...["nested-open", "nested", "header", "split"].map((arm) => ({ "turn-fold-steered": arm })),
+  ...["nested-open", "nested", "header", "split"].map((arm) => ({
+    "turn-fold-steered": arm,
+  })),
   ...["groups", "runs", "replies"].map((arm) => ({ "turn-fold-replies": arm })),
 ];
 function eachArm(check: (arm: string) => void) {
@@ -171,7 +225,8 @@ function eachArm(check: (arm: string) => void) {
   }
 }
 
-const replies = (rows: readonly AcpmuxRow[]) => rows.filter((row) => row.kind === "assistant");
+const replies = (rows: readonly AcpmuxRow[]) =>
+  rows.filter((row) => row.kind === "assistant");
 
 for (const family of ["claude", "codex"] as const)
   for (const line of LINES) {
@@ -200,17 +255,29 @@ for (const family of ["claude", "codex"] as const)
     });
   }
 
-test("the person's own steer still ends the row: the words after its read answer them, below it (#45049)", () => {
-  const person: Line = {
-    name: "the person's steer",
-    steer: { client: "pane", promptId: "p-steer", text: "and the flicker?" },
-  };
-  const rows = replay(chat(person, "claude"));
+const PERSON: Line = {
+  name: "the person's steer",
+  steer: { client: "pane", promptId: "p-steer", text: "and the flicker?" },
+};
+/// The person's steer cuts the reply in two at its read: the words before it, then the rest below.
+function expectCutAtPerson(rows: readonly AcpmuxRow[]) {
   const texts = replies(rows).map((row) => row.text ?? "");
   expect(texts.length).toBe(2);
   expect(texts[0]!.startsWith(HEAD)).toBe(true);
   expect(texts.join("")).toBe(REPLY);
-});
+}
+
+for (const family of ["claude", "codex"] as const) {
+  test(`${family}: the person's own steer still ends the row: the words after its read answer them, below it (#45049)`, () => {
+    expectCutAtPerson(replay(chat(PERSON, family)));
+    expectCutAtPerson(replay(chat(PERSON, family, false)));
+  });
+
+  test(`${family}: a notice then the person's steer: the person's read still ends the row`, () => {
+    expectCutAtPerson(replay(chat([LINES[0]!, PERSON], family)));
+    expectCutAtPerson(replay(chat([PERSON, LINES[1]!], family)));
+  });
+}
 
 /// A stand-in acpmux serving `all` in pages of `limit` records, newest first, the newest page
 /// starting inside the reply (as a settled view cut by its bytes does).
@@ -244,35 +311,62 @@ function daemon(all: EventRecord[], newestFrom: number, limit: number) {
     }
     close() {}
     send(text: string) {
-      const message = JSON.parse(text) as { id?: number; method: string; params?: Record<string, any> };
+      const message = JSON.parse(text) as {
+        id?: number;
+        method: string;
+        params?: Record<string, any>;
+      };
       if (message.id === undefined) return;
       const params = message.params ?? {};
       let result: unknown = null;
       if (message.method === "initialize")
-        result = { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
-      else if (message.method === "_acpmux/watch") result = { sessions: [summary] };
+        result = {
+          protocolVersion: 1,
+          _meta: {
+            acpmux: { origin: "local", extensions: [], operations: [] },
+          },
+        };
+      else if (message.method === "_acpmux/watch")
+        result = { sessions: [summary] };
       else if (message.method === "_acpmux/attach") {
         const events = all.filter((event) => event.seq >= newestFrom);
-        const turnOpener = [...all].reverse().find((event) => event.kind === "user_message" && event.seq < newestFrom);
-        result = { session: summary, lastSeq: all.at(-1)!.seq, events, hasMore: true, turnOpener: turnOpener ?? null };
+        const turnOpener = [...all]
+          .reverse()
+          .find(
+            (event) => event.kind === "user_message" && event.seq < newestFrom,
+          );
+        result = {
+          session: summary,
+          lastSeq: all.at(-1)!.seq,
+          events,
+          hasMore: true,
+          turnOpener: turnOpener ?? null,
+        };
       } else if (message.method === "_acpmux/events") {
-        const beforeSeq = params.beforeSeq === undefined ? Number.POSITIVE_INFINITY : Number(params.beforeSeq);
+        const beforeSeq =
+          params.beforeSeq === undefined
+            ? Number.POSITIVE_INFINITY
+            : Number(params.beforeSeq);
         result = { ...before(beforeSeq), lastSeq: all.at(-1)!.seq };
       }
-      setTimeout(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) }), 0);
+      setTimeout(
+        () =>
+          this.onmessage?.({
+            data: JSON.stringify({ jsonrpc: "2.0", id: message.id, result }),
+          }),
+        0,
+      );
     }
   };
 }
 
-test("restored: a chat that opens on a page starting inside the straddled reply draws it whole once its page above is in", async () => {
+async function restored(all: EventRecord[], newestFrom: number) {
   const { mockHost } = await import("../mock");
   const { forgetTail } = await import("../tailCache");
   forgetTail(SESSION);
-  const all = chat(LINES[0]!, "claude");
-  // The newest page starts after the reply's first chunks, past the notice and its read.
-  const read = all.findIndex((event) => event.kind === "steer_read");
-  const Socket = daemon(all, all[read + 2]!.seq, 400);
-  const state: { snapshot?: { rows: AcpmuxRow[]; canLoadOlder?: boolean } } = {};
+  const Socket = daemon(all, newestFrom, 400);
+  const state: { snapshot?: { rows: AcpmuxRow[]; canLoadOlder?: boolean } } =
+    {};
   const client = await AcpmuxDirectClient.connect(
     mockHost,
     (next) => {
@@ -283,12 +377,50 @@ test("restored: a chat that opens on a page starting inside the straddled reply 
   );
   try {
     await client.select(SESSION);
-    for (let asks = 0; state.snapshot?.canLoadOlder && asks < 5; asks++) await client.loadOlder();
+    for (let asks = 0; state.snapshot?.canLoadOlder && asks < 5; asks++)
+      await client.loadOlder();
+    return state.snapshot!.rows;
+  } finally {
+    client.close();
+  }
+}
+
+test("restored: the person's steer and its read on two pages still cut the reply at the read", async () => {
+  const all = chat(PERSON, "claude");
+  const read = all.findIndex((event) => event.kind === "steer_read");
+  // The newest page starts at the read: the steer and the reply's first words come in with loadOlder.
+  expectCutAtPerson(await restored(all, all[read]!.seq));
+});
+
+test("restored: a chat that opens on a page starting inside the straddled reply draws it whole once its page above is in", async () => {
+  const { mockHost } = await import("../mock");
+  const { forgetTail } = await import("../tailCache");
+  forgetTail(SESSION);
+  const all = chat(LINES[0]!, "claude");
+  // The newest page starts after the reply's first chunks, past the notice and its read.
+  const read = all.findIndex((event) => event.kind === "steer_read");
+  const Socket = daemon(all, all[read + 2]!.seq, 400);
+  const state: { snapshot?: { rows: AcpmuxRow[]; canLoadOlder?: boolean } } =
+    {};
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (next) => {
+      state.snapshot = next as never;
+    },
+    undefined,
+    () => new Socket() as unknown as WebSocket,
+  );
+  try {
+    await client.select(SESSION);
+    for (let asks = 0; state.snapshot?.canLoadOlder && asks < 5; asks++)
+      await client.loadOlder();
     const rows = state.snapshot!.rows;
     expect(replies(rows).map((row) => row.text)).toEqual([REPLY]);
     eachArm((arm) => {
       expect(
-        replies(turnView(rows, new Set(), { agentFamily: "claude" })).map((row) => row.text),
+        replies(turnView(rows, new Set(), { agentFamily: "claude" })).map(
+          (row) => row.text,
+        ),
         arm,
       ).toEqual([REPLY]);
     });
