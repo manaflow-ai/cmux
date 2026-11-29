@@ -347,9 +347,11 @@ impl Hub {
     }
 
     /// The history a moved chat here still awaits, for Session Info (`historyFollowing`):
-    /// `{throughSeq, sinceMs}`, None once it arrived (or it never followed). One small file read.
+    /// `{throughSeq, sinceMs}`, None once it arrived (or it never followed). One small file read,
+    /// at the folder's path (`session_path`): `session_dir` would write a fork's referenced history
+    /// into its own log first, on every Session Info.
     pub(in crate::hub) fn history_following(&self, id: &str) -> Option<Value> {
-        let note = read_json(&self.pending_note(id)?)?;
+        let note = read_json(&self.store.session_path(id)?.join(PENDING_FILE))?;
         let through = field(&note, "afterSeq").as_u64()?;
         Some(json!({"throughSeq": through, "sinceMs": field(&note, "at").as_u64()}))
     }
