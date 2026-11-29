@@ -686,3 +686,7 @@ pub(crate) fn github_app_state(status: u16, body: &[u8]) -> &'static str {
         GitHubApp::Unknown => "unknown",
     }
 }
+
+#[cfg(test)]
+#[path = "owner_token_tests.rs"]
+mod owner_token_tests;
