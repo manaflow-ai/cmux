@@ -76,12 +76,18 @@ nonisolated extension SidebarLayout {
         guard o.filterMatches == nil else { return drawn }
         let indices = 0..<((drawn.map { $0.index }.max() ?? -1) + 1)
         // A sunk archived row draws past the row limit's cut, so it never counts toward it nor hides behind it.
-        let sinks = o.sinksArchived && !o.archiveSection && !o.foldsArchived
+        let sinks = sinksArchived(o)
         let counted = indices.map { limits($0) && !(sinks && workspace($0)?.isArchived == true) }
         let rule = ListRule(rule: "fold", drawn: entries(drawn), workspaces: indices.map { workspace($0).map(ListWorkspace.init) },
                             limits: counted, options: ListOptions(o, list: id))
         let folded = rules(rule)?.drawn?.map { ($0.index, $0.depth) } ?? drawn
         return sinks ? sinkingArchived(folded, workspace: workspace) : folded
+    }
+
+    /// Whether this layout draws archived workspaces last in their list (``SidebarLayoutOptions/sinksArchived``, with
+    /// neither the Archive section nor the "Archived (N)" row on, and no filter).
+    static func sinksArchived(_ o: SidebarLayoutOptions) -> Bool {
+        o.sinksArchived && !o.archiveSection && !o.foldsArchived && o.filterMatches == nil
     }
 
     /// `drawn` with every run (a top-level entry and the nested entries drawn right after it) whose first entry is an
