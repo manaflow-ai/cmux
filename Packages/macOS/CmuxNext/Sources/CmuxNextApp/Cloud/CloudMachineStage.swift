@@ -101,18 +101,12 @@ extension CloudMachineSession: CloudMachineHolder {}
         [.running, .paused, .pausing, .starting, .provisioning].contains(status)
     }
 
-    /// The session for `machineID`, confirmed by its own record when the app does not hold or list it (``lookup(_:listed:)``);
-    /// nil when the platform says the machine is gone or its record cannot be read. `listed`: the session must also be on
+    /// The session for `machineID`, confirmed by its own record when the app does not hold or list it (``lookup(_:listed:)``):
+    /// nil only when the platform says the machine is gone, `unread`'s error when its record could not be read, so a
+    /// refusal says why and keeps its Retry instead of calling the machine deleted. `listed`: the session must also be on
     /// this account's list (``CloudService/listedMachineIDs``), as a send's and a start's are.
-    func session(_ machineID: String, listed: Bool = false) async -> CloudMachineSession? {
-        if case .held(let session) = await lookup(machineID, listed: listed) { return session }
-        return nil
-    }
-
-    /// ``session(_:listed:)`` for a move or a bring back: nil when the platform says the machine is gone, and `unread`'s
-    /// error when its record could not be read, so that refusal says why and keeps its Retry instead of calling it deleted.
-    func session(_ machineID: String, unread: (String) -> any Error) async throws -> CloudMachineSession? {
-        switch await lookup(machineID) {
+    func session(_ machineID: String, listed: Bool = false, unread: (String) -> any Error) async throws -> CloudMachineSession? {
+        switch await lookup(machineID, listed: listed) {
         case .held(let session): return session
         case .gone: return nil
         case .unread(let reason): throw unread(reason)
@@ -239,7 +233,7 @@ extension CloudMachineSession: CloudMachineHolder {}
     }
 
     /// ``run(_:_:_:gone:body:_:)`` for an effect handler: `effect` runs on a session the app holds; one it does not hold is
-    /// confirmed by its own record first (``session(_:listed:)``), so an effect never refuses a running machine the last
+    /// confirmed by its own record first (``lookup(_:listed:)``), so an effect never refuses a running machine the last
     /// list left out.
     static func bindEffect(_ id: ActionID, _ registry: ActionRegistry, _ context: AppActionContext, reason: @escaping @MainActor () -> String?,
                            _ effect: @escaping @MainActor (ActionInvocation, CloudMachineSession) -> ActionEffect) {
@@ -254,8 +248,11 @@ extension CloudMachineSession: CloudMachineHolder {}
                 let found = ConfirmedMachine()
                 // action-wait-allow: only a miss waits, on the network (the first list, then the machine's record).
                 return registry.trackedWorkEffect(cancellationFailure: unknown, authorize: {
-                    found.session = await confirm.session(missed)
-                    return found.session == nil ? unknown : nil
+                    switch await confirm.lookup(missed) {
+                    case .held(let session): found.session = session; return nil
+                    case .gone: return unknown
+                    case .unread(let reason): return ActionWorkFailure(refusal: .unavailable, reason: reason) // never "no such machine"
+                    }
                 }, start: { [weak registry] in
                     guard let session = found.session, let registry else { return unknown }
                     registry.settle(effect(invocation, session), of: id, invocation)
