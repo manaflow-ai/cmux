@@ -45,13 +45,22 @@ export const ChatAccountsContext = createContext<ChatAccounts | undefined>(undef
 
 export const useChatAccounts = () => useContext(ChatAccountsContext);
 
+/// A sign-in a launcher harness brings with it (`launcher` in `session_status.rs`: `sr2 claude`, the
+/// `claude-sr2` wrappers, `sr claude proxy`). The harness is the account there: it has no login of
+/// its own to name, and its pool is the same for every chat on it, whoever started the chat.
+const LAUNCHER_SIGN_IN = /\((?:sr2 claude|sr claude proxy)\)\s*$/;
+
 /// A chat's reported sign-in (`authSource`, `session_status.rs`) as an account's name: its kind,
-/// without where it came from ("SR2 token (sr2 claude)" → "SR2 token"). Undefined for none.
+/// without where it came from ("Claude subscription (keychain)" → "Claude subscription"). Undefined
+/// for none, and for a launcher's: a chat on `claude-sr2` named "SR2 token" while a new chat on the
+/// same harness, in the composer before its agent reported, named the harness ("Claude Code (sr2
+/// internal)"), so a chat an agent or the CLI started read as another, Cloud-only account
+/// (cmux#66547). The default account of a launcher harness is named as the composer names it.
 export function signInName(source: string | undefined): string | undefined {
   const text = source?.trim();
   // acpmux found none it could read (a keychain on Linux, a launcher it does not know): no name, not
   // "No sign-in found" on a chat that works.
-  if (!text || /^no sign-in/i.test(text)) return undefined;
+  if (!text || /^no sign-in/i.test(text) || LAUNCHER_SIGN_IN.test(text)) return undefined;
   return text.replace(/\s*\(.*\)\s*$/, "") || text;
 }
 

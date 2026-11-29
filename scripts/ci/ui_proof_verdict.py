@@ -112,7 +112,10 @@ DECLARED_NONE = re.compile(r"^\s*Visual:\s*none\b[\s:(—-]*(?P<why>.*)$", re.M 
 DECLARED_COMPLETE = re.compile(r"^\s*Visible-UI:\s*complete\b", re.M | re.I)
 # Leo, 2026-11-28 (ask c-601949839a): don't wait for screenshots when a fix logically does what you expect, and
 # don't hold a fix as "UI". A PR titled as a fix that adds no new view lands without a look; a failed look still fails.
-FIX_TITLE = re.compile(r"^\s*(?:fix|hotfix|bugfix)(?:\([^)]*\))?!?:|^\s*fix(?:es|ed)?\b", re.I)
+# An area before the fix counts too ("Update cards: fix ...", "Gallery health fix: ..."): cmux#60966 and #65178 are
+# fixes to an existing surface that the bare form held for a look.
+FIX_TITLE = re.compile(r"^\s*(?:fix|hotfix|bugfix)(?:\([^)]*\))?!?:|^\s*fix(?:es|ed)?\b"
+                       r"|^[^:\n]{1,60}:\s*(?:fix|hotfix|bugfix)(?:es|ed)?\b|^[^:\n]{1,60}\b(?:fix|hotfix|bugfix):", re.I)
 FIX_NO_LOOK = "Fix to an existing surface, no new UI: lands without a look (Leo 2026-11-28)"
 DECLARED_NOT_NEW = re.compile(r"^\s*Visible-UI:\s*none\b", re.M | re.I)
 PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {pr}"
@@ -124,6 +127,13 @@ LOOK_WAIT = "Visual change, "
 # bounded by the controller (cmuxterm-hq build-fleet/cmd/controller/hot_verify_look.go: submit 30 min, queue 3 h,
 # run 45 min). A pending older than this has no look coming: the controller never saw the request or never reported.
 STALE_HOURS = 6
+# When verdict()'s rules last changed (bump it with them). A pending posted before it was judged by older rules and
+# nothing re-judges an unchanged head: cmux#62573 ("Fix New Tab first-use refresh ...", no new view) sat pending
+# "Visual change, no look" from 16:01Z on 2026-11-28 though FIX_NO_LOOK (18:26Z) passes it, and the sweep would only
+# have turned it a look failure at 6 h. The sweep reruns such a gate once (rerun_gate_rest's AFTER skips a gate job
+# that completed after RULES_AT), REJUDGE_MAX per pass, newest-updated PRs first.
+RULES_AT = "2026-11-28T23:00:00Z"  # area-prefixed fix titles (FIX_TITLE)
+REJUDGE_MAX = 25
 
 
 def _match(path: str, patterns) -> bool:
@@ -406,20 +416,36 @@ def api(path: str, token: str, method: str = "GET", body: dict | None = None):
 def post_status(state: str, description: str, repo: str, sha: str, tokens: list[str], target_url: str = "") -> bool:
     body = {"state": state, "context": STATUS_CONTEXT, "description": description[:140],
             **({"target_url": target_url} if target_url else {})}
-    for attempt in range(3):
+    # A rate limit refuses before the call runs, so asking again cannot double the post (the rule of
+    # gh_http.request_through_rate_limit; this file is checked out alone and cannot import it): when every token in a
+    # round was rate limited, wait the limit out (a minute a round, ten minutes in all) instead of leaving the
+    # status pending, which a land then waits on for hours (cmux#60053's cmux/ios-fast).
+    limited_rounds = 0
+    attempt = 0
+    while attempt < 3 + limited_rounds and limited_rounds < 10:
+        limited = 0
         for token in tokens:
             try:
                 api(f"repos/{repo}/statuses/{sha}", token, "POST", body)
                 return True
-            except Exception as e:  # noqa: BLE001 - the next token, then the next round
+            except urllib.error.HTTPError as e:
                 why = ""
-                if isinstance(e, urllib.error.HTTPError):  # the refusal's own words: "Forbidden" alone hid a spent hour
-                    try:
-                        why = " " + e.read().decode("utf-8", "replace")[:200]
-                    except Exception:  # noqa: BLE001
-                        pass
-                print(f"{STATUS_CONTEXT}: post refused ({type(e).__name__}: {e}){why}", file=sys.stderr)
-        time.sleep(5 * (attempt + 1))
+                try:  # the refusal's own words: "Forbidden" alone hid a spent hour
+                    why = " " + e.read().decode("utf-8", "replace")[:200]
+                except Exception:  # noqa: BLE001
+                    pass
+                print(f"{STATUS_CONTEXT}: post refused (HTTP {e.code}){why}", file=sys.stderr)
+                if e.code in (403, 429) and (e.headers.get("retry-after") or e.headers.get("x-ratelimit-remaining") == "0"
+                                             or e.code == 429):
+                    limited += 1
+            except Exception as e:  # noqa: BLE001 - the next token, then the next round
+                print(f"{STATUS_CONTEXT}: post refused ({type(e).__name__}: {e})", file=sys.stderr)
+        if limited == len(tokens):
+            limited_rounds += 1
+            time.sleep(60)
+        else:
+            time.sleep(5 * (attempt + 1))
+        attempt += 1
     return False
 
 
@@ -645,7 +671,7 @@ def rerun_gate_rest(repo: str, sha: str, tokens: list[str], after: str = "") -> 
 
 
 def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = None, post=None,
-          answered=None, rerun=None) -> list[dict]:
+          answered=None, rerun=None, rules_at: str = RULES_AT) -> list[dict]:
     """Every open PR whose cmux/ui-proof waits on a look: a trusted record posted after the pending re-runs the gate
     (the look answered, the gate never read it); else a pending past HOURS turns the look failure. A look failure
     with a trusted record posted after it re-runs the gate too (answered_failures).
@@ -658,8 +684,16 @@ def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = 
     rerun = rerun or (lambda sha, after="": rerun_gate_rest(repo, sha, tokens, after))
     now = now or dt.datetime.now(dt.timezone.utc)
     prs = proof_record.with_tokens(lambda token: open_prs(repo, token), tokens)
-    out = []
+    out, rejudged = [], 0
     for s in stale_pending(prs, now, 0):
+        # Judged by older rules (RULES_AT): the gate judges it again first, once, before any look failure.
+        if rules_at and s["since"] < rules_at and rejudged < REJUDGE_MAX:
+            why = rerun(s["sha"], rules_at)
+            if why.startswith("reran"):
+                rejudged += 1
+                s["rerun"], s["rejudged"] = why, True
+                out.append(s)
+                continue
         try:
             at = answered(s["pr"], s["sha"])
         except Exception as e:  # noqa: BLE001 - an unread record is no record: the bound still holds
@@ -692,6 +726,13 @@ def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = 
 # at HEAD when (1) every first-parent step from HEAD back to R is a merge commit (a push of the PR's own is not), and
 # (2) every file the PR changes at HEAD (the merge commit's diff against the base tip) has the same blob at R and at
 # HEAD. Then HEAD is the base tip outside the PR's files and R's text inside them: what the look saw, on a newer base.
+# (2') a file whose blob moved still counts when the PR's own patch to it is unchanged: the base merge rewrote lines
+# the PR does not touch (cmux#65423, 2026-11-29: looked at 76b57638, the train merged #65784's ComputerIcon edit into
+# ComposerContext.tsx, a file the PR also edits, and the head 95a67abc waited for a new Mac look with its own diff
+# byte-identical). Own patch: the PR's diff against its base, read as the compare of R against the first merged base
+# commit (three dots: from R's fork point) and of HEAD against the last merged one; equal per file once hunk headers
+# (line numbers alone) are dropped, as git patch-id does. A conflict resolution inside the PR's own hunks changes the
+# patch and carries nothing. Both compares are PR-sized: the base side is the merge-base, never the base's history.
 # Reads are the small Git-data and directory listings (a compare of a base merge 246 commits back is over 2 MB).
 # Anything unread or past the caps carries nothing: the head waits for its own look, as before. land-judge's iOS
 # carry (leo-workspace tools/land_judge/engine.py ios_proven_carry) holds the same two conditions for a SHIP.
@@ -726,7 +767,7 @@ def base_merge_carry(repo: str, older: str, head: str, files: list[str], token: 
     call = call or api
     if not (older and head and files):
         return "unread: an older head, the head and the PR's files are all needed"
-    at, merges = head, 0
+    at, merges, bases = head, 0, []
     while at != older:
         parents = [p.get("sha") for p in (call(f"repos/{repo}/git/commits/{at}", token) or {}).get("parents") or []]
         if len(parents) != 2:
@@ -734,14 +775,40 @@ def base_merge_carry(repo: str, older: str, head: str, files: list[str], token: 
         merges += 1
         if merges > CARRY_MAX_MERGES:
             return f"{older[:12]} is not within {CARRY_MAX_MERGES} first-parent merges of {head[:12]}"
+        bases.append(parents[1])
         at = parents[0]
     if len({f.rpartition("/")[0] for f in files}) > CARRY_MAX_DIRS:
         return f"the PR's files span more than {CARRY_MAX_DIRS} directories"
     then, now = _blobs(repo, older, files, token, call), _blobs(repo, head, files, token, call)
     moved = [f for f in files if then.get(f) != now.get(f)]
     if moved:
-        return f"the PR's own files differ from {older[:12]}: {', '.join(moved[:3])}"
+        changed = own_patch_changed(repo, older, bases[-1], head, bases[0], moved, token, call)
+        if changed:
+            return f"the PR's own changes differ from {older[:12]}: {', '.join(changed[:3])}"
     return ""
+
+
+_HUNK = re.compile(r"^@@ .*$", re.M)
+
+
+def _own_patches(repo: str, base: str, ref: str, token: str, call) -> dict[str, str | None]:
+    """path -> the PR's own patch to it at REF (compare BASE...REF: from their merge-base), None when GitHub sent
+    no patch text (binary, or past its size cap)."""
+    out = call(f"repos/{repo}/compare/{base}...{ref}", token) or {}
+    return {f.get("filename"): (None if f.get("patch") is None else _HUNK.sub("@@", f["patch"]))
+            for f in out.get("files") or []}
+
+
+def own_patch_changed(repo: str, older: str, older_base: str, head: str, head_base: str, files: list[str],
+                      token: str, call) -> list[str]:
+    """FILES whose own patch at HEAD (against HEAD_BASE) is not the one at OLDER (against OLDER_BASE's merge-base
+    with OLDER); unread or patchless counts as changed."""
+    try:
+        then = _own_patches(repo, older_base, older, token, call)
+        now = _own_patches(repo, head_base, head, token, call)
+    except Exception:  # noqa: BLE001 - unread carries nothing
+        return list(files)
+    return [f for f in files if then.get(f) is None or then.get(f) != now.get(f)]
 
 
 def carried_records(repo: str, sha: str, comments: list[dict], suites, bots: list[str], can_write, files,
@@ -949,7 +1016,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"#{s['pr']} {s['sha'][:12]} pending since {s['since']}: "
                   + (f"record found, {s['rerun']}" if "rerun" in s else f"failure posted={s['posted']}"))
         failed = [s for s in stale if "posted" in s]
-        print(f"{STATUS_CONTEXT} sweep: {len(failed)} pending past {args.hours:g} h, {len(stale) - len(failed)} re-gated")
+        again = sum(1 for s in stale if s.get("rejudged"))
+        print(f"{STATUS_CONTEXT} sweep: {len(failed)} pending past {args.hours:g} h, {len(stale) - len(failed)} re-gated"
+              f" ({again} judged by rules older than {RULES_AT})")
         return 0 if all(s["posted"] for s in failed) else 1
     if args.cmd == "gate":
         repo, pr, sha = os.environ.get("REPO", ""), os.environ.get("PR", ""), os.environ.get("SHA", "")
