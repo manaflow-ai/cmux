@@ -114,8 +114,9 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
         "Attach Files…",
         "Insert Mention",
         "✓Scroll to bottom when I send",
-        "✓Attachments Inline",
-        "Attachments at Top",
+        // Attachments at Top (`strip`) is the default since #55723 ("an attachment shows once, in the tray").
+        "Attachments Inline",
+        "✓Attachments at Top",
       ],
       selected: "Rename the retry helper",
       undone: true,
