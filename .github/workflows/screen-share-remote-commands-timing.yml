@@ -106,7 +106,7 @@ jobs:
     # The owned GUI pool's per-job user while vars.CI_PR_POOL_OWNED is 1 (cloud-chat-proof.yml's first term),
     # else the declared macos_26 pool; never a laptop.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
-    timeout-minutes: 150
+    timeout-minutes: 240
     permissions:
       contents: read
       # Dispatch the target's machine-join run and read its state.
@@ -288,8 +288,18 @@ jobs:
               break
             fi
             echo "::warning::dispatch attempt $attempt failed: $said"
+            # Run 46296768051: the installation's API budget was spent ("API rate limit exceeded for
+            # installation"); a few seconds never outlast that, so wait for its reset (rate_limit is free).
+            if printf '%s' "$said" | grep -q 'rate limit'; then
+              reset="$(gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
+              wait_s=$(( reset - $(date +%s) + 5 ))
+              (( wait_s > 0 && wait_s <= 3900 )) || wait_s=300
+              echo "waiting ${wait_s}s for the API budget's reset"
+              sleep "$wait_s"
+            else
+              sleep $((attempt * 10))
+            fi
             said=""
-            sleep $((attempt * 10))
           done
           [ -n "$said" ] || { echo "::error::could not dispatch the target's machine-join run"; exit 1; }
           run_id="$(printf '%s\n' "$said" | grep -oE '/actions/runs/[0-9]+' | head -1 | grep -oE '[0-9]+$' || true)"
