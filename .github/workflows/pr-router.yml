@@ -107,6 +107,10 @@ jobs:
       machine_channel_lto: ${{ steps.machine-channel.outputs.lto }}
       machine_channel_artifact_prefix: ${{ steps.machine-channel.outputs.artifact_prefix }}
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 5 * 60 ))" >> "$GITHUB_ENV"'
+
       - name: Checkout the router (the merge commit and the base tip)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -239,6 +243,9 @@ jobs:
           # A head that reaches no iOS target skips pr-pipeline.yml's ios fast verdict runner (pr_router.py
           # ios_fast_skip); 0 starts it on every pipeline.
           CI_IOS_FAST_ROUTER_SKIP: ${{ vars.CI_IOS_FAST_ROUTER_SKIP || '1' }}
+          # 1 (unset: as before) runs the ios fast verdict of a ready-to-land pull request only on the event that adds
+          # the label, not on each later push (pr_router.py ios_fast_at_land); cmux/ios-fast waits there for land's label.
+          CI_IOS_FAST_AT_LAND: ${{ vars.CI_IOS_FAST_AT_LAND }}
           # 0 turns the UI proof gate off (scripts/ci/ui_proof_verdict.py); cmux/ui-proof then posts success.
           CI_UI_PROOF: ${{ vars.CI_UI_PROOF }}
           # Heavy jobs run only on the event that hands a head to land (head_tier.py's heavy-at-land rule); 0 turns that off.
@@ -373,6 +380,12 @@ jobs:
               [ "$wait_s" -ge 5 ] || wait_s=5
               if [ "$waited" = 0 ] && [ "$wait_s" -le "$max_wait" ]; then
                 echo "every token is rate-limited; the first budget resets in ${wait_s} s: waiting once"
+                # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+                if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait_s:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+                  until_z="$(date -u -d "@$(($(date +%s) + wait_s))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait_s))" +%H:%MZ)"
+                  echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait_s}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+                  exit 1
+                fi
                 sleep "$wait_s"
                 waited=1
                 continue
@@ -448,6 +461,10 @@ jobs:
     permissions:
       statuses: write
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 14 * 60 ))" >> "$GITHUB_ENV"'
+
       - name: Mint the land tier status token
         id: land-status-token
         if: ${{ vars.CMUX_BOT_APP_ID != '' }}
@@ -519,6 +536,14 @@ jobs:
     permissions:
       contents: read
       id-token: write
+
+  cmux-next-pane-transport-bench:
+    name: cmux-next pane transport bench
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-pane-transport-bench.yml') }}
+    uses: ./.github/workflows/cmux-next-pane-transport-bench.yml
+    permissions:
+      contents: read
 
   cmux-next-ui-shells:
     name: ui shells build
@@ -740,7 +765,9 @@ jobs:
   ios-fast-status:
     name: ios fast verdict status
     needs: [route, pipeline]
-    if: ${{ !cancelled() && needs.route.outputs.ios_status == 'pending' && (needs.pipeline.result != 'skipped' || contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')) && github.event.pull_request.head.repo.full_name == github.repository }}
+    # A head whose runner the route skipped (ios_fast_skip: CI_IOS_FAST_AT_LAND defers it to land's label) keeps the
+    # route's pending, which names that label: this job would post `error` for a verdict that was never to run.
+    if: ${{ !cancelled() && needs.route.outputs.ios_status == 'pending' && needs.route.outputs.ios_fast_skip != 'true' && (needs.pipeline.result != 'skipped' || contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')) && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     env:
