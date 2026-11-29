@@ -128,6 +128,7 @@ jobs:
       # tests/test_ci_checkout_branch_ref_exact.py keeps every checkout on main this way.
       - name: Checkout the classifier at the tip of the pull request's base branch
         if: steps.raw.outputs.ok != 'true'
+        timeout-minutes: 3  # a stalled fetch fails the grade with this step named, not a silent 10 min cancel
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: refs/heads/${{ github.event.pull_request.base.ref }}
@@ -372,9 +373,12 @@ jobs:
       # next-autoland's LIVE_CHECKED still treats it as advisory (the merge paths read the freezes again
       # right before merging). Same checker (main's merge_freeze.py), same exit codes, same draft skip.
       # A red here never turns risk evidence red. vars.MERGE_FREEZE_OWN_RUNNER=1 restores the own job.
+      # A sparse blobless checkout's promisor fetch has no deadline of its own; when it stalled it held the job to its
+      # 10 min timeout (5 of 12 sampled risk evidence timeouts, 2026-11-28). The status is advisory, so it fails fast.
       - name: Checkout the merge freeze checker from main
         if: ${{ !cancelled() && vars.MERGE_FREEZE_OWN_RUNNER != '1' && !github.event.pull_request.draft }}
         continue-on-error: true
+        timeout-minutes: 2
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: refs/heads/main
@@ -415,9 +419,14 @@ jobs:
             *) state=failure; desc="Could not read the merge freezes (exit $status)" ;;
           esac
           { printf '### merge freeze: %s\n\n%s\n' "$state" "$desc"; [ -z "$out" ] || printf '\n```\n%s\n```\n' "$out"; } >> "$GITHUB_STEP_SUMMARY"
-          GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+          # The status is a report. A refused POST (GITHUB_TOKEN's installation budget, the only token here with
+          # statuses: write) is a warning, not the step's ##[error]: on cmux#55855 run 46224681913 (2026-11-29
+          # 04:31:53Z) that error sat one step above the job's real red (a takeback) and was read as its cause.
+          if ! err=$(GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
             -f state="$state" -f context="merge freeze / merge freeze" \
-            -f description="${desc:0:140}" -f target_url="$RUN_URL" > /dev/null
+            -f description="${desc:0:140}" -f target_url="$RUN_URL" 2>&1 > /dev/null); then
+            echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
+          fi
 
       # Only an unowned takeback keeps this check red (any tier): a squash from a stale base that quietly
       # reverts a change merged in the last week breaks the base. Nothing else does. A BLOCK, or a
