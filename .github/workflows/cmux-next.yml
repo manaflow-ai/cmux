@@ -2945,6 +2945,7 @@ jobs:
           sparse-checkout: |
             .github/actions/fleet-client
             scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
             scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
           persist-credentials: false
       - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
@@ -3911,6 +3912,7 @@ jobs:
           sparse-checkout: |
             .github/actions/fleet-client
             scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
             scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
           persist-credentials: false
@@ -4447,6 +4449,7 @@ jobs:
           sparse-checkout: |
             .github/actions/fleet-client
             scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
             scripts/ci/cmux-next-steps/daemon-test-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
           persist-credentials: false
@@ -6116,6 +6119,7 @@ jobs:
           sparse-checkout: |
             .github/actions/fleet-client
             scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
             scripts/ci/cmux-next-steps/dev-release-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
           persist-credentials: false

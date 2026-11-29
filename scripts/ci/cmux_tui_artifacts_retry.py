@@ -63,6 +63,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import gh_http  # noqa: E402 - beside this file (the sys.path line above)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_tui_tree_handoff import compile_error_failure  # noqa: E402
 
@@ -157,8 +159,8 @@ def _api(method: str, url: str, token: str) -> object:
     # and wait out a short limit instead of leaving the failed publish unretried.
     for attempt in range(1, API_ATTEMPTS + 1):
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                body = response.read()
+            # gh_http: one deadline for the whole call; a read is asked again on a refusal that can change.
+            _, body, _ = gh_http.request(request, 30, raise_errors=True)
             return json.loads(body) if body else None
         except urllib.error.HTTPError as err:
             detail = err.read().decode("utf-8", "replace")[:500]
@@ -176,8 +178,8 @@ def _log_text(url: str, token: str) -> str | None:
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
                                                    "X-GitHub-Api-Version": "2022-11-28"})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return response.read().decode("utf-8", "replace")
+        _, body, _ = gh_http.request(request, 60, raise_errors=True)
+        return body.decode("utf-8", "replace")
     except (urllib.error.URLError, OSError) as err:
         print(f"GET {url}: {err}", file=sys.stderr)
         return None

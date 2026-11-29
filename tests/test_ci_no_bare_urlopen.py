@@ -56,7 +56,6 @@ LEGACY = {
     "cmux_binaries_prune.py": 1,
     "cmux_machine_channel_latency.py": 1,
     "cmux_machine_channel_pr_head.py": 1,
-    "cmux_tui_artifacts_retry.py": 1,
     "cmux_tui_channel_heal.py": 1,
     "cmux_tui_channel_keeper.py": 1,
     "cmux_tui_superseded_push.py": 1,

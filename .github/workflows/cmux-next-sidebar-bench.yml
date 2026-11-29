@@ -54,6 +54,7 @@ jobs:
           sparse-checkout: |
             .github/actions/fleet-client
             /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/deadline_http.py
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChiefLagTests.swift
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBenchTests.swift
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytesPerRowTests.swift
