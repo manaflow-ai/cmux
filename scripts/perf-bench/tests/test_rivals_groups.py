@@ -166,6 +166,12 @@ class ByProcess(unittest.TestCase):
         self.assertEqual(rivals.renderer_pages([], extension), {940: "(extension)"})
         self.assertEqual(rivals.renderer_pages([], {}, [{"pid": 941, "extension": True}]), {941: "(extension)"})
 
+    def test_soak_log_lines_keep_only_why_lines(self):
+        text = "12:00:01 cmux web spare window made\n12:00:02 cmux typed a key\n12:00:03 extension host started\n"
+        self.assertEqual(rivals.soak_log_lines(text), ["12:00:01 cmux web spare window made",
+                                                       "12:00:03 extension host started"])
+        self.assertEqual(len(rivals.soak_log_lines("window\n" * 500)), 300)
+
     def test_renderer_pages_reads_renderers_list_helpers(self):
         # renderers.list (Release too) names each helper's client and each page's owner; it wins over ps args
         commands = {932: "cmux Helper (Renderer) --type=renderer", 940: "cmux Helper (Renderer) --renderer-client-id=9"}

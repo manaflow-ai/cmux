@@ -212,6 +212,25 @@ def growth_by_process(series: dict, settle_cut: float) -> list[dict]:
     return sorted(out, key=lambda row: -row["added_mb"])
 
 
+SOAK_LOG_PATTERN = re.compile(r"spare|extension|warm|background|renderer|window|wake|hibernat|restart", re.I)
+
+
+def soak_log_lines(text: str, limit: int = 300) -> list[str]:
+    """The lines of `log show` output that say why Chromium made a window or a renderer, at most `limit`."""
+    return [line[:300] for line in text.splitlines() if SOAK_LOG_PATTERN.search(line)][:limit]
+
+
+def soak_log(pid: int, seconds: float) -> list[str]:
+    """The app process's own log notices of the last `seconds` (macOS `log show`), filtered by `soak_log_lines`."""
+    try:
+        out = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--last", f"{int(seconds) + 1}s",
+                              "--predicate", f"processID == {int(pid)}"],
+                             capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        return [f"(log show failed: {error})"]
+    return soak_log_lines(out)
+
+
 def renderer_pages(pages: list[dict], commands: dict, helpers: list | None = None) -> dict[int, str]:
     """{pid: page} for the cmux renderers that host `pages` (`renderers.list`, Release too, or `debug.cef_pages` on
     bench and DEV builds: origin, path, hidden, renderer_clients, owner), matched by `renderers.list`'s helper
@@ -643,6 +662,14 @@ class Run:
                     pressure = False
         if not points:
             return
+        born_late = [pid for pid, entry in series.items()
+                     if entry["kind"] == "renderer" and entry["points"] and entry["points"][0][0] > points[0][0]]
+        mains = [pid for pid, entry in series.items() if entry["kind"] == "main"]
+        if born_late and mains and sys.platform == "darwin":
+            # Why a renderer was born mid-soak: the app's own notices from the soak (spare windows, warmup,
+            # extensions), read once at the end so the soak's samples carry no extra work (RFD 0062).
+            self.record(app.name, round_no, f"{prefix}-born-log", len(born_late), born=born_late,
+                        lines=soak_log(mains[0], time.monotonic() - began + 30))
         settled = [p for p in points if p[0] >= a.settle_cut]
         self.record(app.name, round_no, f"{prefix}-memory-start", points[0][1])
         self.record(app.name, round_no, f"{prefix}-memory-end", points[-1][1], kinds=(last_memory or {}).get("kinds"))
