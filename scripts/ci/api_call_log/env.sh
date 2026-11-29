@@ -39,11 +39,13 @@ _api_call_log_setup() {
   # 8 min after each reset on 2026-11-28 (1,943 of 5,000 spent in the first 3.3 min after the 10:55Z reset), which
   # stalled every Nightly `decide` from about :10 to :55 each hour. The third (2026-11-29 06:00 to 14:00 UTC)
   # attributes it again after the pr-router and verdict-cache cuts (#65989, #66021): the 03:55Z hour still ran
-  # dry 12.2 min in, from about 600 runs created a minute, not a release of waiters at the reset.
+  # dry 12.2 min in, from about 600 runs created a minute, not a release of waiters at the reset. The fourth
+  # (2026-11-29 15:00 to 2026-11-30 03:00 UTC) adds pull_request_target jobs, github-script steps and refused calls (#67594).
   local hour
   hour="$(date -u +%Y%m%d%H 2>/dev/null || echo 9999999999)"
   [ "$hour" -lt 2026112300 ] || { [ "$hour" -ge 2026112812 ] && [ "$hour" -lt 2026112820 ]; } ||
-    { [ "$hour" -ge 2026112906 ] && [ "$hour" -lt 2026112914 ]; } || return 1
+    { [ "$hour" -ge 2026112906 ] && [ "$hour" -lt 2026112914 ]; } ||
+    { [ "$hour" -ge 2026112915 ] && [ "$hour" -lt 2026113003 ]; } || return 1
   local src dir sink
   src=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd) || src=""
   dir="$RUNNER_TEMP/api-call-log"
