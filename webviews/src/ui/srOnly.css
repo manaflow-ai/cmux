@@ -1,0 +1,13 @@
+/* Words for screen readers only. Its own sheet so every surface that renders .ui-sr-only loads it:
+   the agent pane does not load ui.css, so there the status dot's live words drew as visible text in
+   the quiet row and, as a row item, soaked up the room the fit freed, so the model chip stuck on
+   "Opus Med" and flipped (Leo, 2026-11-28: "we just have insanely wack looking loading states"). */
+.ui-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

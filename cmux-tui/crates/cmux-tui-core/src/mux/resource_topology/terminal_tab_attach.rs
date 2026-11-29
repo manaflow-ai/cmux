@@ -16,17 +16,16 @@ impl Mux {
     /// tab"). A tab of another pane is refused before anything spawns.
     pub(super) fn terminal_spot_after(
         &self,
-        fields: &serde_json::Map<String, Value>,
+        fields: &Map<String, Value>,
         pane: PaneId,
     ) -> anyhow::Result<tab_strip::tab_place::Spot> {
         let mut spot = tab_strip::tab_place::Spot::of(fields);
-        let Some(tab) =
-            fields.get(crate::mux::browser_tab_create::PUBLIC_AFTER_FIELD).and_then(Value::as_str)
+        let Some(tab) = fields.get(browser_tab_create::PUBLIC_AFTER_FIELD).and_then(Value::as_str)
         else {
             return Ok(spot);
         };
         let index = self.with_state(|state| {
-            let surface = crate::mux::browser_tab_create::public_after_in_pane(state, pane, tab)?;
+            let surface = browser_tab_create::public_after_in_pane(state, pane, tab)?;
             state
                 .panes
                 .get(&pane)

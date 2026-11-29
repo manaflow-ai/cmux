@@ -279,18 +279,24 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
     /// the snapshot already holds (a crash between a compaction's save and the journal's removal)
     /// changes nothing.
     pub fn replay(&mut self, line: Snapshot<K, V>) {
-        let known = line.entries.iter().all(|(_, e)| self.history.contains_key(&e.dot));
+        // Held: in the history, or beaten by the key's winner (a beaten edit leaves the history).
+        let held = |(key, e): &(K, Entry<V>)| {
+            self.history.contains_key(&e.dot)
+                || self.entries.get(key).is_some_and(|mine| mine.stamp > e.stamp)
+        };
+        let known = line.entries.iter().all(held);
         if known && self.vv.dominates(&line.vv) {
             return;
         }
+        // Each line's edit takes the key through `win`, as it did live: an edit a later line
+        // beats leaves the history with it, and one already beaten is not kept.
         for (key, entry) in line.entries {
-            self.history.entry(entry.dot.clone()).or_insert_with(|| (key.clone(), entry.clone()));
             let wins = match self.entries.get(&key) {
                 Some(mine) => entry.stamp > mine.stamp,
                 None => true,
             };
             if wins {
-                self.entries.insert(key, entry);
+                self.win(key, entry);
             }
         }
         self.vv.join(&line.vv);
@@ -421,6 +427,34 @@ mod tests {
             ..a.snapshot()
         });
         assert_eq!(old.snapshot().history.len(), 2, "a snapshot that kept beaten edits drops them");
+    }
+
+    /// A journal replayed over its base gives back the replica that wrote it, history too: an
+    /// edit a later line beats leaves the history as it did live (`win`, #66822). The replay kept
+    /// every edit it read, so each restart grew the history again (acpmux
+    /// hub::synced::tests::a_restart_gets_back_edits_kept_only_in_the_journal, run 46297576926).
+    #[test]
+    fn a_replayed_journal_keeps_only_each_keys_winner_as_the_writer_did() {
+        let mut a = r("a");
+        let base = a.snapshot();
+        let mut lines = Vec::new();
+        for (i, v) in ["typing", "typing more", "done"].into_iter().enumerate() {
+            let d = a.set(k("draft"), k(v), i as u64);
+            lines.push(a.journal_line(d.entries));
+        }
+        let d = a.set(k("title"), k("t"), 9);
+        lines.push(a.journal_line(d.entries));
+        let mut b: R = Replica::restore(base);
+        for line in lines.iter().cloned() {
+            b.replay(line);
+        }
+        assert_eq!(b.snapshot(), a.snapshot());
+        assert_eq!(b.snapshot().history.len(), 2, "{:?}", b.snapshot().history);
+        // Replayed again (a crash before the journal went), nothing changes.
+        for line in lines {
+            b.replay(line);
+        }
+        assert_eq!(b.snapshot(), a.snapshot());
     }
 
     #[test]
