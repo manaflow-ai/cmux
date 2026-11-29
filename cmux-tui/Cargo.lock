@@ -2129,7 +2129,9 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-config",
  "cmux-motion",
+ "cmux-theme-tokens",
  "serde",
  "serde_json",
 ]
@@ -2469,6 +2471,7 @@ dependencies = [
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
+ "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
  "cmux-rd-proto",
@@ -2684,10 +2687,13 @@ dependencies = [
 name = "cmux-mobile-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "cmux-cloud-config",
  "cmux-conversation",
  "cmux-feed-push-core",
  "cmux-mobile-core",
  "cmux-rd-screen",
+ "serde",
  "serde_json",
  "uniffi",
 ]
@@ -3144,12 +3150,18 @@ dependencies = [
 name = "cmux-remote-web"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "cmux-remote",
  "cmux-remote-protocol",
+ "futures-util",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "serde",
  "serde_json",
  "snow",
+ "tokio",
+ "tokio-tungstenite",
  "wasm-bindgen",
 ]
 
@@ -3596,6 +3608,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-transcript-view"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-transport"
 version = "0.1.0"
 dependencies = [
@@ -3795,6 +3815,7 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "url",
  "zeroize",
 ]
@@ -4329,6 +4350,7 @@ dependencies = [
  "axum",
  "base64",
  "chrono",
+ "cmux-egress",
  "cmux-process",
  "cmux-scope",
  "cmux-tui-machine-protocol",

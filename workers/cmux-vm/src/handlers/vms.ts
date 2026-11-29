@@ -237,8 +237,15 @@ const createFailureOf = (exit: Exit.Exit<unknown, unknown>, provider: UpstreamEr
   const error = failure.value;
   if (error instanceof UpstreamError) return { step: error.operation, status: error.status };
   const tag = typeof error === "object" && error !== null ? Reflect.get(error, "_tag") : undefined;
+  // A 503 after the provider call (the grow, the journal fence or the ownership write of a found VM) carries its
+  // dependency's name in its message (errors.ts unavailable). Staging 2026-11-29 06:25-06:28Z: 9 retries that found
+  // their cut create's VM failed in 0.4-17 s with failedStep "ServiceUnavailable" only, so no line said which step.
+  const dependency = tag === "ServiceUnavailable" ? FAILED_DEPENDENCY.exec(String(Reflect.get(Object(error), "message")))?.slice(1) : undefined;
+  if (dependency?.[0] !== undefined) return { step: dependency[0], status: dependency[1] === undefined ? null : Number(dependency[1]) };
   return { step: typeof tag === "string" ? tag : "unknown", status: null };
 };
+/** The dependency name and its HTTP status at the end of a ServiceUnavailable message (errors.ts dependencyOf). */
+const FAILED_DEPENDENCY = /\(([A-Za-z][A-Za-z0-9._-]{0,63})(?: \((?:HTTP (\d{3})|no response)\))?\)$/;
 
 /**
  * The vm_create line: one per create that reached the provider. A phase that made no provider call is null
@@ -710,16 +717,25 @@ const ownedAt = (phases: TimedPhases) =>
     if (steps?.["connect"] !== undefined) phases["dbConnectMs"] = Math.round(steps["connect"]);
   })));
 
+/**
+ * admitMs is the start's wait for a provider slot (the request's `admit` step, upstream/live.ts startVm), which startMs
+ * includes, so startMs - admitMs is the provider's own start call. Staging 2026-11-29 04:14-04:22Z: startMs was p50
+ * 2.0 s and 15-36 s in 4 of 23 starts, while the creates beside them waited 0.8-53 s for a slot in 29 of 54; the line
+ * could not say whether a start's time was that queue or the provider. Absent when the environment has no queue.
+ */
+const admitOf = Effect.map(FiberRef.get(UpstreamTime), (tally) => tally?.steps?.["admit"]);
+
 const timedStart = <A, E, R>(route: "start" | "resume", run: (phases: TimedPhases) => Effect.Effect<A, E, R>) =>
   Effect.flatMap(Clock.currentTimeMillis, (entered) => {
     const phases: TimedPhases = { enteredAt: entered };
     return run(phases).pipe(Effect.onExit((exit) => "startMs" in phases
-      ? Effect.flatMap(Clock.currentTimeMillis, (at) => logTimedEvent("vm_start", {
+      ? Effect.flatMap(Effect.zip(Clock.currentTimeMillis, admitOf), ([at, admit]) => logTimedEvent("vm_start", {
           vmId: phases["vmId"] ?? null, route, ok: Exit.isSuccess(exit), stateBefore: phases["stateBefore"] ?? null, stateAfter: phases["stateAfter"] ?? null,
           ...("readMs" in phases ? { readMs: phases["readMs"] } : {}),
           ...("ownMs" in phases ? { ownMs: phases["ownMs"] } : {}), ...("gateMs" in phases ? { gateMs: phases["gateMs"] } : {}),
           ...("rateMs" in phases ? { rateMs: phases["rateMs"] } : {}), ...("ownReadMs" in phases ? { ownReadMs: phases["ownReadMs"] } : {}),
           ...("dbConnectMs" in phases ? { dbConnectMs: phases["dbConnectMs"] } : {}),
+          ...(admit === undefined ? {} : { admitMs: Math.round(admit) }),
           startMs: phases["startMs"], totalMs: at - entered,
         }))
       : Effect.void));
