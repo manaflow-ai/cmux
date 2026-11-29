@@ -329,6 +329,7 @@ class TranscriptScrollView: NSScrollView, UIScrollViewDelegate {
         guard let cv = collection else { return }
         let y = cv.contentOffset.y + shift
         guard clip.bounds.origin.y != y else { return }
+        if holdsBottomSettle(target: y) { return }
         if let p = pushed, p.target == y, p.origin == clip.bounds.origin.y, p.document == document.frame.height,
            p.clip == clip.bounds.height { return }
         TranscriptScrollView.modelSyncs += 1
@@ -340,6 +341,32 @@ class TranscriptScrollView: NSScrollView, UIScrollViewDelegate {
         pinContent()
         applyingModel -= 1
     }
+
+    /// cmux (ask-f2414f5c8e): the person scrolled to the bottom and AppKit's rubber band carried the clip past it.
+    /// That pins the transcript, and the next change while the Chief works (a row, the typing dots, the working
+    /// line) put the clip back on the bottom at once: the band's settle cut short, a jolt up of a few points.
+    /// While the person's scroll, or the settle after it, is past the bottom and the model wants the bottom too,
+    /// AppKit lands there itself; the model follows from the clip moves (`clipMoved`).
+    private func holdsBottomSettle(target: CGFloat) -> Bool {
+        let b = clip.bounds, d = clip.documentRect, i = clip.contentInsets
+        let e = NSApp.currentEvent
+        let wheelAge = e.flatMap { $0.type == .scrollWheel ? ProcessInfo.processInfo.systemUptime - $0.timestamp : nil }
+        return Self.holdsBottomSettle(clipY: b.minY, target: target, bottomY: d.maxY + i.bottom - b.height,
+                                      live: liveScrolling, wheelAge: wheelAge)
+    }
+
+    /// Pure, for tests: hold the model's push while the clip is past the bottom (`bottomY`, AppKit's last origin),
+    /// the model's target is the bottom or past it, and the person's scroll runs or its settle does (a wheel
+    /// event of theirs is still current, made within `bottomSettleWindow`).
+    static func holdsBottomSettle(clipY: CGFloat, target: CGFloat, bottomY: CGFloat, live: Bool, wheelAge: TimeInterval?) -> Bool {
+        guard clipY > bottomY + 0.5, target >= bottomY - 0.5 else { return false }
+        if live { return true }
+        guard let wheelAge else { return false }
+        return wheelAge < bottomSettleWindow
+    }
+
+    /// Seconds after the person's last wheel event during which an overshoot past the bottom is their settle.
+    static let bottomSettleWindow: TimeInterval = 1.5
 
     // MARK: Scroller
 
