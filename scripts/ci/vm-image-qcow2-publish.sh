@@ -59,6 +59,17 @@ rm -f "$probe" "$probe.out"
   bun ../images/cmux-vm/qcow2-export.ts --snapshot "$SNAPSHOT" --tag "$TAG" --out-dir "$OUT_DIR") | tee "$OUT_DIR/qcow2-export.out"
 read -r _ tar_sha _ < <(grep '^ROOTFS_TAR ' "$OUT_DIR/qcow2-export.out" | tail -1)
 
+# QCOW2_SKIP=1: the rootfs tarball is the whole export (a cmux-vmd host builds its ext4 from it with
+# scripts/cmux-vmd/host-artifacts.sh rootfs); the qcow2 build, over an hour on a pool runner, is skipped.
+if [ "${QCOW2_SKIP:-0}" = 1 ]; then
+  jq -n --arg tag "$TAG" --arg snapshot "$SNAPSHOT" --arg bucket "$R2_BUCKET" --arg rootfs "$prefix/rootfs.tar.zst" \
+    --arg rootfs_sha256 "$tar_sha" '{tag: $tag, snapshot_id: $snapshot, bucket: $bucket, qcow2: null, rootfs_tar: {key: $rootfs, sha256: $rootfs_sha256}}' \
+    > "$OUT_DIR/qcow2.json"
+  cat "$OUT_DIR/qcow2.json"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "- rootfs only: \`$R2_BUCKET/$prefix/rootfs.tar.zst\`, sha256 \`$tar_sha\`, from snapshot \`$SNAPSHOT\`" >> "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
+
 work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/qcow2-$TAG"
 mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
