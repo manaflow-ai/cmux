@@ -318,8 +318,9 @@ public final class HomeNativeFixture {
     /// With `ago` S, the run began S seconds ago, so its working agents' pills show how long they have worked; each
     /// agent's session began 2, 3, 4… minutes after it (as the Chief's lanes say), and its pill counts from there.
     public func debugAgentMessages(notes: Bool = false, open: Bool = false, group: Bool = false, step: Int = 0, pill: String? = nil,
-                                   queued: Bool = false, ago: TimeInterval = 0) -> Bool {
+                                   queued: Bool = false, ago: TimeInterval = 0, hidden: Bool? = nil) -> Bool {
         guard let shown else { return false }
+        if let hidden { store.setShowsAgentRows(!hidden); return true } // Show Subagents in Chief off/on (cmux#66633)
         if let pill {
             guard let view else { return false }
             // As a click on it: over its drawn pill when it shows. The pill's frame is MessagesLab's DEBUG-only
@@ -450,7 +451,6 @@ public final class HomeNativeFixture {
         ("a1033", true, "Title: Swift new tab page\n\nBuild a native new tab page for browser tabs."),
         ("a1034", true, "Title: Custom sidebar JS backend\n\nA JS backend drives a native sidebar through declarative rows; example preset from the last 24h of PRs."),
     ]
-
     /// The notes fixture run: five status notes in the Chief producer's words, a real report.
     private static let agentNotes: [(peer: String, outgoing: Bool, text: String)] =
         ["a931", "a933", "a936", "a939", "a940"].map { ($0, false, "(stopped without a report: its session is Disconnected)") }
