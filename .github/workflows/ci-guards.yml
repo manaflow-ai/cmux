@@ -1130,6 +1130,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_base_coalesce_direct_push.py
 
+      - name: Check that each cargo-groups.sh caller leads with the cmux-tui critical path
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cargo_groups_lead_is_critical_path.py
+
       - name: Check that a cmux-rd-host change runs its macOS clippy and tests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rd_host_macos_route.py
@@ -1368,6 +1372,7 @@ jobs:
         # GitHub read is asked again after a refusal that can change (gh_http.py).
         run: |
           python3 tests/test_ci_no_github_token_polling.py
+          python3 tests/test_ci_no_github_token_own_run_reads.py
           python3 tests/test_ci_no_bare_urlopen.py
           python3 tests/test_ci_gh_http.py
 
