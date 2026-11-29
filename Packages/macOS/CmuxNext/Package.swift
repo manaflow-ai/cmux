@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: e2b1bec03f7c9c209fadf4bd168b38306c9ad3e3cde2537f589d5e1796a3d9ff
+// app-ffi-pin-checksum: f44d5bd7de461893019bcb22010b27c05a1da4b5341756769192d3ff9d71f789
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -472,6 +472,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextHomeModel",
                 "CmuxNextHostPressure",
                 "CmuxNextHostPressureTunables",
+                "CmuxNextHostPressureUI",
                 "CmuxNextHostedChief",
                 "CmuxNextIcons",
                 "CmuxNextImportCards",
@@ -550,6 +551,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
                 "CmuxNextAgentPane",
+                // The banner badge for an OSC 7501 alert (StatusNotificationImage, ProgramStatusNotification).
+                "CmuxNextBridge",
                 "CmuxNextCompat",
                 "CmuxNextControl",
                 "CmuxNextDaemon",
@@ -1223,7 +1226,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
             ],
-            swiftSettings: daemonSwiftSettings
+            swiftSettings: daemonSwiftSettings,
+            // The FFI's request and reply types cmux-tui/bindings/codegen/swift_ffi/window_rules.json lists,
+            // generated from the Rust crate cmux-window-rules by every build (never committed, RFD 0048).
+            plugins: [
+                .plugin(name: "WindowRulesWireTypesPlugin"),
+            ]
         ),
         .target(
             name: "CmuxNextFocusUI",
@@ -1607,6 +1615,19 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextHostPressure",
             ],
             swiftSettings: daemonSwiftSettings
+        ),
+        // Host pressure's gauges (RFD 0182 B10): the one view that draws every pressure the verdict
+        // carries (cmux-host-budget `gauges.rs` computes them), out of CmuxNextApp; the popover places it.
+        .target(
+            name: "CmuxNextHostPressureUI",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextDesign",
+                "CmuxNextHostPressure",
+                "CmuxNextHostPressureTunables",
+            ],
+            resources: [.process("Resources")],
+            swiftSettings: uiSwiftSettings
         ),
         // VS Code (Inline): the one `serve-web` server on 127.0.0.1 behind Open Folder in VS Code
         // (Inline) and Stop/Restart VS Code Inline Server. The App opens its URL in a browser tab.
@@ -2058,7 +2079,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWakeups",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
             ],
-            swiftSettings: daemonSwiftSettings
+            swiftSettings: daemonSwiftSettings,
+            plugins: ["DeviceGlyphGeneratorPlugin"]
         ),
         .testTarget(
             name: "CmuxNextDevicesTests",
@@ -2091,10 +2113,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
+        // CmuxScreenKit's rules are Rust (cmux-rd-core screen_kit); its
+        // Swift is thin wrappers over the C ABI, so its tests link
+        // CCmuxAppFFI here instead of running in their own package.
         .testTarget(
-            // CmuxScreenKit's rules are Rust (cmux-rd-core screen_kit); its
-            // Swift is thin wrappers over the C ABI, so its tests link
-            // CCmuxAppFFI here instead of running in their own package.
             name: "CmuxScreenKitTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
@@ -2270,7 +2292,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
                 .product(name: "CmuxAuthRuntime", package: "CmuxAuthRuntime"),
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
-                .product(name: "CmuxInstallAuthCore", package: "CmuxInstallAuthCore"),
             ],
             swiftSettings: daemonSwiftSettings
         ),
@@ -2510,7 +2531,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings,
-            // BackdropArt+Entries.swift (the works' records), from art/manifest.json.
+            // BackdropArt.swift (the enum and titles) and BackdropArt+Entries.swift (the works' records), from art/manifest.json.
             plugins: [.plugin(name: "BackdropArtEntriesPlugin")]
         ),
         // Runs scripts/cmux-next/art/generate_backdrop_art.py --entries-out into its work directory.
@@ -2597,6 +2618,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         // Runs cmux-tui/bindings/codegen/swift_app/generate.py --out into its work directory.
         .plugin(name: "DaemonWireTypesPlugin", capability: .buildTool()),
+        // Runs cmux-tui/bindings/codegen/swift_ffi/generate.py --out into its work directory.
+        .plugin(name: "WindowRulesWireTypesPlugin", capability: .buildTool()),
         // Runs scripts/cmux-next/gen-daemon-capabilities.py --swift-out into its work directory.
         .plugin(name: "DaemonCapabilitiesPlugin", capability: .buildTool()),
         .testTarget(
@@ -3147,8 +3170,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 .product(name: "CmuxGhosttyKit", package: "CmuxGhosttyKit"),
                 .product(name: "CmuxHomeCore", package: "CmuxHomeCore"),
                 .product(name: "CmuxHomeRender", package: "CmuxHomeRender"),
-                // MacInstallTeamAuthTests signs team challenges with the install key.
-                .product(name: "CmuxInstallAuthCore", package: "CmuxInstallAuthCore"),
                 .product(name: "CmuxTheme", package: "CmuxTheme"),
                 // UpdateLoadingIndicatorTests feeds Sparkle's update states.
                 .product(name: "CmuxUpdater", package: "CmuxUpdater"),
@@ -3238,6 +3259,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: ["CmuxNextActions"],
             swiftSettings: uiSwiftSettings
         ),
+        .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin"),
     ] + [appFFI]
 
 /// Targets in the Linux shape, each with every dependency it names also in it.
@@ -3289,7 +3311,6 @@ let package = !targetsLinux ? Package(
         .package(path: "../../Shared/CmuxGhosttyKit"),
         .package(path: "../../Shared/CmuxLiveCode"),
         .package(path: "../../Shared/CMUXAuthCore"),
-        .package(path: "../../Shared/CmuxInstallAuthCore"),
         .package(path: "../../Shared/CmuxAuthRuntime"),
         .package(path: "../../Shared/CmuxTheme"),
         // App Attest and DeviceCheck: the free tier's device proof (cx-ds09i).
