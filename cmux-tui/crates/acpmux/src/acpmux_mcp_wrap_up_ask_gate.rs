@@ -14,7 +14,9 @@
 //! "Ok well we can't be letting important rfds like that take breaks unless I put in fleet wide
 //! pauses, esp when this is stuff that materially improves the app".
 //!
-//! Off unless [`SWITCH_ENV`] is on, because it changes what every chat's wrap_up accepts.
+//! Off unless [`SWITCH_ENV`] or the [`SETTING`] in the settings file is on, because it changes
+//! what every chat's wrap_up accepts. The setting is how an owner opts a set of hosts in (the
+//! fleet's machines/fleet-cmux-settings.json) without a daemon env of its own on each.
 
 use regex::Regex;
 use std::sync::LazyLock;
@@ -29,9 +31,33 @@ is asked only what is irreversible, spends money, goes outward or needs their ha
 put the reason in the recap, do it, and call wrap_up again without ask; if it really is one of \
 those, say so in the ask (for example [irreversible], [money], [outward] or [physical]).";
 
+/// The settings-file switch (`cmux-next.json`): `true` turns the gate on where [`SWITCH_ENV`]
+/// is unset.
+pub(crate) const SETTING: &str = "agents.wrapUpAskGate.enabled";
+
 pub(crate) fn on() -> bool {
-    crate::tool_env::var(SWITCH_ENV)
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
+    let env = crate::tool_env::var(SWITCH_ENV);
+    if env.is_some() {
+        return on_in(None, env.as_deref());
+    }
+    let doc = match crate::user_settings::read() {
+        crate::user_settings::Settings::Parsed(doc) => Some(doc),
+        _ => None,
+    };
+    on_in(doc.as_ref(), None)
+}
+
+/// Whether the gate is on, given the settings file (`doc`) and [`SWITCH_ENV`] (`env`): the env
+/// wins when it says on or off; else the [`SETTING`]; else off.
+pub(crate) fn on_in(doc: Option<&serde_json::Value>, env: Option<&str>) -> bool {
+    match env.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "on" | "true" | "yes") => return true,
+        Some("0" | "off" | "false" | "no") => return false,
+        _ => {}
+    }
+    doc.and_then(|d| crate::user_settings::value(d, SETTING))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
 }
 
 /// The forms of a decision handed to the person, plus the wrap_up shapes: a choice list and a
