@@ -36,25 +36,4 @@ extension WindowRules {
         struct Request: Encodable { var candidates: [TargetRef?], kinds: [String] }
         return call("window_target_explicit", Request(candidates: candidates, kinds: kinds), as: Index.self)?.index
     }
-
-    /// The tab ids a `tabs` argument names (comma-separated, trimmed, no empty entry).
-    public func tabIDs(_ list: String) -> [String] {
-        struct Request: Encodable { var list: String }
-        struct Reply: Decodable { var ids: [String] }
-        return call("window_target_tab_ids", Request(list: list), as: Reply.self)?.ids ?? []
-    }
-
-    /// Why tabs found in `panes` cannot act together (`noTab`, `tabsInDifferentPanes`); nil: they can.
-    public func onePaneRefusal(_ panes: [String]) -> String? {
-        struct Request: Encodable { var panes: [String] }
-        struct Reply: Decodable { var refusal: String? }
-        return call("window_target_one_pane", Request(panes: panes), as: Reply.self)?.refusal
-    }
-
-    /// The refusal a thrown failure becomes (not found first, then quiet); shown when the FFI does not answer.
-    public func refusal(notFound: Bool, quiet: Bool) -> Refusal {
-        struct Request: Encodable { var notFound: Bool, quiet: Bool }
-        struct Reply: Decodable { var refusal: Refusal }
-        return call("window_target_refusal", Request(notFound: notFound, quiet: quiet), as: Reply.self)?.refusal ?? .shown
-    }
 }
