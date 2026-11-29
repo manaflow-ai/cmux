@@ -338,7 +338,7 @@ extension AcpmuxEnvironment {
 
 /// Whether each `_acpmux/connections.changed` line names a state other than the last one seen.
 /// One per watch connection: a new watch's first note is always new.
-public final class ConnectionsChangeFilter: Sendable {
+public nonisolated final class ConnectionsChangeFilter: Sendable {
     private let last = Mutex<Data?>(nil)
 
     public init() {}
