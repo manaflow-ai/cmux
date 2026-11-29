@@ -479,6 +479,7 @@
         "Packages/macOS/CmuxNext/Sources/CmuxNextResources/Resources/Localizable.xcstrings",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Resources/Localizable.xcstrings",
         "web/data/model-catalog/**",
+        "web/services/upstreamError.ts",
         "release-notes/next/highlights/**",
         "first-party-apps/*/preview/scenes.json"
       ],
