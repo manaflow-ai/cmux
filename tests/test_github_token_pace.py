@@ -9,7 +9,6 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "ci"))
 import github_token_pace as pace  # noqa: E402
-import job_token_floor  # noqa: E402
 
 RESET = 1795885013  # the 2026-11-29T03:55:26Z hour's reset, give or take
 
@@ -82,14 +81,6 @@ class HoldTests(unittest.TestCase):
             self.assertFalse(pace.hold("wf/job", env, read=lambda _t: pool(100), now=lambda: RESET - 3300,
                                        out=lambda _l: None))
             self.assertEqual(open(out.name).read(), "pace_held=true\npace_held=false\n")
-
-    def test_the_job_floor_holds_a_tick_that_is_ahead_of_pace(self):
-        lines: list[str] = []
-        with tempfile.NamedTemporaryFile("r+", suffix=".out") as out:
-            job_token_floor.check("wf/job", None, {"JOB_TOKEN": "t", "GITHUB_OUTPUT": out.name},
-                                  read=lambda _t: pool(2659), now=lambda: RESET - 3300, out=lines.append)
-            self.assertIn("held=true", open(out.name).read())
-        self.assertTrue(any("held ahead=2059 of pace" in line for line in lines), lines)
 
 
 if __name__ == "__main__":

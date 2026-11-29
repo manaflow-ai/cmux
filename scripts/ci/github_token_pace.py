@@ -7,8 +7,9 @@
 Every workflow in the repository draws on one GITHUB_TOKEN hour (5,000 core calls). Floors stop a spender once
 the pool is low, but nothing stopped the pool being spent all at once: on 2026-11-29 the hour from 03:55:26Z had
 used 2,659 calls in its first 5 minutes and was dry 12.2 minutes in (ci-token-budget-sampler.yml run
-46219794657), so every later caller in that hour got "API rate limit exceeded for installation". Waiters slept to
-the reset and all woke together, and every new job spent at once. The binding rule (cmuxterm-hq docs/handbook/
+46219794657), so every later caller in that hour got "API rate limit exceeded for installation". About 600 runs
+are created a minute, so the hour opens to steady demand; a waiter that sleeps to the reset and retries at once
+spends at the hour's open with everyone else, so waiters ask this pace first. The binding rule (cmuxterm-hq docs/handbook/
 shared-quota-drained.md): "a shared limit has one authority, and every writer that spends it asks that authority
 first."
 
