@@ -228,11 +228,13 @@ impl Hub {
         let effort_pinned = effort.is_some() || !eligible || profile.effort.is_some();
         let pinned_model =
             if model_pinned { model.or_else(|| defaults.model.clone()) } else { None };
-        let (start_model, start_effort) = if eligible {
+        let (start_model, start_effort, unfit_effort) = if eligible {
             self.start_defaults(agent, &profile, &defaults, pinned_model.as_deref())
         } else {
-            (None, None)
+            (None, None, None)
         };
+        // Only a start whose effort acpmux chose passed the person's level over.
+        let unfit_effort = unfit_effort.filter(|_| !effort_pinned);
         // A catalog default (not a saved pick) is skipped when the harness doesn't offer it.
         let model_from_catalog = !model_pinned
             && start_model
@@ -682,6 +684,16 @@ impl Hub {
                     }
                     Err(err) => return Err(RpcError::invalid_params(format!("effort {e:?} for {agent}: {}", err.message))),
                 }
+            }
+            // The person's level the model lacks: the chat names it where it starts, so the
+            // level it runs on instead is never a silent change (start_defaults.rs UnfitEffort).
+            if let Some(u) = &unfit_effort {
+                self.append(
+                    &session,
+                    "mux",
+                    "start_default_skipped",
+                    json!({"effort": u.effort, "modelId": u.model, "reason": "unsupported_by_model"}),
+                );
             }
             // The permission mode a new chat starts in (start_mode.rs): full
             // access unless the person picked or set otherwise. Soft.

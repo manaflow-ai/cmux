@@ -319,6 +319,8 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         // A flag another command takes says which, and what this one does instead; a root word
         // a command group takes names that command; under --json any other is the envelope.
         Err(e) => {
+            // A cmux word (`acpmux identify`, `acpmux pane current …`) is that cmux command.
+            crate::cli::cmux_forward::forward_cmux_word(&e, &argv, at, name);
             // Only help and errors need front-door spellings. Normal calls use the
             // unchanged engine grammar, including its canonical variant names.
             grammar = build_grammar(name == "cmux agent");
