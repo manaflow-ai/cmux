@@ -1089,7 +1089,6 @@ function TranscriptView({
   // Debug measurement (acpmuxPerf): off until the first debug call.
   const renderStart = acpmuxPerf.enabled ? performance.now() : 0;
   acpmuxPerf.span("vt.renders", 1);
-  if (acpmuxPerf.enabled) acpmuxPerf.render("transcript");
   const scrollRef = useRef({ top: 0, delta: 0 });
   /// What the last committed render drew from the scroll offset (`scrollDrawsAt` below): a scroll
   /// frame whose offset draws the same skips the transcript's render (`scrollUnchanged`).
