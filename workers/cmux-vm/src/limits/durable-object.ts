@@ -11,7 +11,7 @@ import type { GeneratedCreation, GeneratedCreationPage } from "../domain/generat
 import { DurableObject } from "cloudflare:workers";
 import type { AddressCensus } from "../upstream/address-census.ts";
 import { AddressReserve } from "./address-reserve.ts";
-import { CreateAdmissionQueue, type CreateAdmission } from "./create-admission.ts";
+import { CreateAdmissionQueue, type CreateAdmission, type CreateQueueSnapshot } from "./create-admission.ts";
 import {
   TenantLedger,
   type LedgerStorage,
@@ -67,6 +67,7 @@ export class TenantLimitsObject extends DurableObject {
     return outcome;
   }
   releaseCreate(holder: string): Promise<void> { return this.createQueue.release(holder); }
+  readCreateQueue(): Promise<CreateQueueSnapshot> { return this.createQueue.snapshot(); }
   /** The last address census (src/upstream/address-census.ts), kept by the queue object for admission to read. */
   async recordAddressCensus(census: AddressCensus): Promise<void> {
     await this.ctx.storage.put(ADDRESS_CENSUS_KEY, census);

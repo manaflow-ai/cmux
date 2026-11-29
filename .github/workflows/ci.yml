@@ -286,6 +286,7 @@ jobs:
             !/webviews/bench/
             Package.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /examples/gallery/gallery.json
 
       # A draft head runs the cheap tier: the Linux guards and checks, no macOS, web app, Swift package or

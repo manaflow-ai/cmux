@@ -16,12 +16,12 @@
 # Exit: the host half's exit (0 measured, 1 failed, 3 unreachable), 2 bad arguments, 4 no viewer address,
 # 5 a half was refused at submit (a refused viewer means the host is never sent; a refused host cancels the viewer), 6 a Mac is offline, paused or reserved,
 # 7 the worker list could not be read (a slow or unreachable controller, not a missing Mac: retry)
-# (--queue-anyway queues behind a pause or offline Mac instead, never a reservation; each half is pinned strictly, so it waits for that Mac and never moves).
+# (--queue-anyway queues behind a pause or offline Mac instead, never someone else's reservation (a lease you hold passes); each half is pinned strictly, so it waits for that Mac and never moves).
 # Whenever the launcher exits, it cancels any of its steps still queued or running, so no half outlives it.
 set -uo pipefail
 [[ $# -ge 2 ]] || { sed -n '3,4p' "$0" >&2; exit 2; }
 host_mac=$1 viewer_mac=$2; shift 2
-[[ "$host_mac" =~ ^[a-z0-9-]+$ && "$viewer_mac" =~ ^[a-z0-9-]+$ && "$host_mac" != "$viewer_mac" ]] \
+[[ "$host_mac" =~ ^[A-Za-z0-9.-]+$ && "$viewer_mac" =~ ^[A-Za-z0-9.-]+$ && "$host_mac" != "$viewer_mac" ]] \
   || { echo "HOST_MAC and VIEWER_MAC are two different fleet Mac names" >&2; exit 2; }
 ref="" viewer_ip="" run_args=() host_labels=() queue_anyway=
 while [[ $# -gt 0 ]]; do
@@ -54,19 +54,21 @@ common=(--class exclusive --measurement --label measure --script "$script" --ref
 # "still queued"). A paused Mac frees up when its runner job ends; a reservation does not, so only pauses queue.
 for mac in "$host_mac" "$viewer_mac"; do
   table=$(cmux-ci workers --name "$mac" --table 2>&1); rc=$?
-  line=$(grep -E "^$mac " <<<"$table" | head -1)
+  line=$(awk -v m="$mac" '$1 == m' <<<"$table" | head -1)
   why=""
   # A slow controller is not a missing Mac: say so, so the caller retries instead of picking another Mac.
   (( rc == 0 )) || { echo "launch: could not read the worker list for $mac (cmux-ci workers exit $rc): $(tail -1 <<<"$table"); retry, raise CMUX_CI_READ_TIMEOUT, or pass --queue-anyway" >&2; exit 7; }
   # The reservation is read from the worker JSON: the --table form prints no RESERVED line on every route (a lane VM's
   # cmux-ci printed none for cmux17 while its lease held it), so a grep of the table passed a reserved Mac.
   reserved=$(cmux-ci workers --name "$mac" 2>/dev/null | python3 -c '
-import json, sys, time
+import json, os, socket, sys, time
+# A lease this caller holds is its own pin (the controller takes pins from the lease owner account): pass it.
+mine = {"node:" + socket.gethostname().split(".")[0], os.environ.get("CMUX_CI_ACCOUNT", "")} - {"", "node:"}
 try: o = json.load(sys.stdin)
 except ValueError: sys.exit()
 w = o.get(sys.argv[1]) if isinstance(o, dict) else None
 r = (w or {}).get("reservation") or {}
-if r.get("state") == "reserved" and (r.get("until") or 0) > time.time():
+if r.get("state") == "reserved" and (r.get("until") or 0) > time.time() and r.get("owner") not in mine:
     print("reserved by %s until %s: %s" % (r.get("owner"), time.strftime("%H:%MZ", time.gmtime(r["until"])), (r.get("purpose") or "")[:160]))
 ' "$mac")
   [[ -n "$reserved" ]] && { echo "launch: $mac is $reserved; pick another Mac (--queue-anyway never waits out a reservation)" >&2; exit 6; }

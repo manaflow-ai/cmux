@@ -88,6 +88,13 @@ pub struct Config {
     /// Guest memory the host may hand out, summed over machines (0: total RAM less 2 GiB).
     /// Forks share their snapshot's pages until they write, so this budget is conservative.
     pub max_mem_mib: u64,
+    /// Pause a running machine after this many seconds with no guest call in flight or finished
+    /// (exec, file read or write) and no create, fork or resume; 0 is off. A machine's own
+    /// `cmux.vmd/idle-pause-seconds` label overrides it. The next guest call resumes it
+    /// ([`Host::guest`]), so an agent's machine sleeps between its tool calls and wakes on the next.
+    /// Only a caller that drives the guest through this API should opt in: work the guest starts
+    /// on its own (a background build, a model stream it holds) does not count as activity.
+    pub idle_pause_seconds: u64,
 }
 
 impl Default for Config {
@@ -103,6 +110,7 @@ impl Default for Config {
             ipv6: true,
             warm_slots: 8,
             max_mem_mib: 0,
+            idle_pause_seconds: 0,
         }
     }
 }
@@ -112,15 +120,6 @@ impl Default for Config {
 pub enum RunState {
     Running,
     Paused,
-}
-
-impl RunState {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Paused => "paused",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,6 +197,35 @@ struct State {
     warm: Vec<u16>,
     /// Memory held by creates and forks still on their way up.
     reserved_mib: u64,
+    /// When each machine last ran a guest call, was made or was resumed (idle pause reads it).
+    last_active: HashMap<String, Instant>,
+    /// Guest calls in flight per machine; idle pause never pauses a machine with one.
+    inflight: HashMap<String, u32>,
+}
+
+/// The label that sets one machine's idle-pause window in seconds (0 or unparseable: the host's).
+pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
+
+/// How often the idle-pause sweep looks.
+const IDLE_SWEEP: Duration = Duration::from_secs(1);
+
+/// One guest call counted in flight until it drops, then the machine's activity time.
+struct InFlight<'a> {
+    host: &'a Host,
+    id: String,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        let mut st = self.host.lock_state();
+        if let Some(n) = st.inflight.get_mut(&self.id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                st.inflight.remove(&self.id);
+            }
+        }
+        st.last_active.insert(self.id.clone(), Instant::now());
+    }
 }
 
 /// Memory a create or fork holds against the budget until it returns.
@@ -346,6 +374,16 @@ impl Host {
                 host.fill_warm().await;
                 drop(host);
                 wanted.notified().await;
+            }
+        });
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("idle-pause", async move {
+            let mut tick = tokio::time::interval(IDLE_SWEEP);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let Some(host) = weak.upgrade() else { return };
+                host.pause_idle(Instant::now()).await;
             }
         });
         Ok(host)
@@ -675,6 +713,11 @@ impl Host {
         if m.state == RunState::Paused {
             return Err(VmdError::InvalidState { operation: "pause", state: "paused" });
         }
+        self.pause_locked(id).await
+    }
+
+    /// Pause a running machine; the caller holds its machine lock.
+    async fn pause_locked(&self, id: &str) -> Result<serde_json::Value> {
         let t = Instant::now();
         fc::call(
             &self.machine_dir(id).join("api.sock"),
@@ -695,6 +738,11 @@ impl Host {
         if m.state == RunState::Running {
             return Err(VmdError::InvalidState { operation: "resume", state: "running" });
         }
+        self.resume_locked(id).await
+    }
+
+    /// Resume a paused machine and step its clock; the caller holds its machine lock.
+    async fn resume_locked(&self, id: &str) -> Result<serde_json::Value> {
         let t = Instant::now();
         fc::call(
             &self.machine_dir(id).join("api.sock"),
@@ -705,6 +753,7 @@ impl Host {
         .await?;
         let resume_ms = ms(t);
         self.set_state(id, RunState::Running).await?;
+        self.lock_state().last_active.insert(id.to_owned(), Instant::now());
         let clock = sync_clock(&self.machine_dir(id).join("v.sock")).await;
         Ok(json!({"resume_ms": resume_ms, "clock": clock}))
     }
@@ -876,6 +925,8 @@ impl Host {
         st.machines.remove(id);
         st.slots.remove(&m.slot);
         st.locks.remove(id);
+        st.last_active.remove(id);
+        st.inflight.remove(id);
         Ok(())
     }
 
@@ -894,14 +945,89 @@ impl Host {
         req: GuestRequest,
         timeout: Duration,
     ) -> Result<GuestResponse> {
-        let m = self.machine(id)?;
-        if m.state == RunState::Paused {
-            return Err(VmdError::InvalidState { operation, state: m.state.name() });
-        }
+        let _call = self.begin_guest_call(id, operation).await?;
         match vsock::request(&self.machine_dir(id).join("v.sock"), &req, timeout).await? {
             GuestResponse::Error { message } => Err(VmdError::Backend(anyhow!("guest: {message}"))),
             other => Ok(other),
         }
+    }
+
+    /// Count a guest call in flight and resume the machine first if it is paused (resume on
+    /// demand: a paused machine answers its next exec instead of refusing it). Taken under the
+    /// machine lock, so an idle pause cannot land between the resume and the call.
+    async fn begin_guest_call(&self, id: &str, operation: &'static str) -> Result<InFlight<'_>> {
+        let lock = self.machine_lock(id);
+        let _g = lock.lock().await;
+        let m = self.machine(id)?;
+        *self.lock_state().inflight.entry(id.to_owned()).or_default() += 1;
+        let call = InFlight { host: self, id: id.to_owned() };
+        if m.state == RunState::Paused {
+            let t = self.resume_locked(id).await.map_err(|e| match e {
+                VmdError::Backend(e) => {
+                    VmdError::Backend(e.context(format!("resume to {operation} it")))
+                }
+                e => e,
+            })?;
+            eprintln!("cmux-vmd: resumed {id} on demand to {operation} it: {t}");
+        }
+        Ok(call)
+    }
+
+    /// The idle-pause window of `m`, or None when it has none: its label, else the host's.
+    fn idle_window(&self, m: &MachineMeta) -> Option<Duration> {
+        let own = m.labels.get(IDLE_PAUSE_LABEL).and_then(|v| v.trim().parse::<u64>().ok());
+        let secs = own.filter(|s| *s > 0).unwrap_or(self.cfg.idle_pause_seconds);
+        (secs > 0).then(|| Duration::from_secs(secs))
+    }
+
+    /// Pause every running machine idle past its window at `now`: none of its guest calls in
+    /// flight and none finished, nor a create, fork or resume, within the window. A machine
+    /// first seen here starts its window now (one a previous daemon left running). Returns the
+    /// ids it paused.
+    pub async fn pause_idle(&self, now: Instant) -> Vec<String> {
+        let due: Vec<String> = {
+            let mut st = self.lock_state();
+            let running: Vec<(String, Duration)> = st
+                .machines
+                .values()
+                .filter(|m| m.state == RunState::Running)
+                .filter_map(|m| self.idle_window(m).map(|w| (m.id.clone(), w)))
+                .collect();
+            running
+                .into_iter()
+                .filter(|(id, w)| {
+                    let last = *st.last_active.entry(id.clone()).or_insert(now);
+                    !st.inflight.contains_key(id) && now.saturating_duration_since(last) >= *w
+                })
+                .map(|(id, _)| id)
+                .collect()
+        };
+        let mut paused = Vec::new();
+        for id in due {
+            let lock = self.machine_lock(&id);
+            let _g = lock.lock().await;
+            // A guest call may have started, or a person resumed or paused it, while we waited.
+            let still = {
+                let st = self.lock_state();
+                let m = st.machines.get(&id);
+                let last = st.last_active.get(&id).copied().unwrap_or(now);
+                let w = m.and_then(|m| self.idle_window(m));
+                m.is_some_and(|m| m.state == RunState::Running)
+                    && !st.inflight.contains_key(&id)
+                    && w.is_some_and(|w| now.saturating_duration_since(last) >= w)
+            };
+            if !still {
+                continue;
+            }
+            match self.pause_locked(&id).await {
+                Ok(t) => {
+                    eprintln!("cmux-vmd: paused idle {id}: {t}");
+                    paused.push(id);
+                }
+                Err(e) => eprintln!("cmux-vmd: idle pause of {id} failed: {e}"),
+            }
+        }
+        paused
     }
 
     pub async fn read_file(&self, id: &str, path: &str) -> Result<Vec<u8>> {
@@ -1059,6 +1185,207 @@ mod tests {
         let clock = sync_clock(&dir.join("v.sock")).await;
         assert!(clock["error"].as_str().unwrap().contains("unknown variant"), "{clock}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A stand-in for one machine on a host, with no Firecracker or KVM: `api.sock` answers every
+    /// Firecracker API call 204 and records "METHOD PATH BODY", `v.sock` answers every guest
+    /// connection (set_clock with a 0 step, exec with exit 0 and "hi").
+    struct FakeMachine {
+        host: Arc<Host>,
+        id: String,
+        fc_calls: Arc<Mutex<Vec<String>>>,
+        root: PathBuf,
+    }
+
+    async fn fake_machine(
+        name: &str,
+        state: RunState,
+        labels: &[(&str, &str)],
+        idle_s: u64,
+    ) -> FakeMachine {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        let root =
+            std::env::temp_dir().join(format!("cmux-vmd-idle-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let id = format!("vm-{name}");
+        let dir = root.join("machines").join(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fc_calls = Arc::new(Mutex::new(Vec::new()));
+        let api = tokio::net::UnixListener::bind(dir.join("api.sock")).unwrap();
+        let seen = Arc::clone(&fc_calls);
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = api.accept().await {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let (head, mut body) = loop {
+                    let n = s.read(&mut chunk).await.unwrap();
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break (
+                            String::from_utf8_lossy(&buf[..i]).to_string(),
+                            buf[i + 4..].to_vec(),
+                        );
+                    }
+                };
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.strip_prefix("Content-Length: ").and_then(|v| v.trim().parse().ok())
+                    })
+                    .unwrap_or(0);
+                while body.len() < len {
+                    let n = s.read(&mut chunk).await.unwrap();
+                    body.extend_from_slice(&chunk[..n]);
+                }
+                let line = head
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .rsplit_once(' ')
+                    .map(|x| x.0)
+                    .unwrap_or_default();
+                seen.lock().unwrap().push(format!("{line} {}", String::from_utf8_lossy(&body)));
+                s.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+            }
+        });
+        let vs = tokio::net::UnixListener::bind(dir.join("v.sock")).unwrap();
+        tokio::spawn(async move {
+            while let Ok((s, _)) = vs.accept().await {
+                tokio::spawn(async move {
+                    let mut s = BufReader::new(s);
+                    let mut line = String::new();
+                    s.read_line(&mut line).await.unwrap();
+                    s.get_mut().write_all(b"OK 1073741824\n").await.unwrap();
+                    let mut len = [0u8; 4];
+                    s.read_exact(&mut len).await.unwrap();
+                    let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
+                    s.read_exact(&mut body).await.unwrap();
+                    let reply = match serde_json::from_slice::<GuestRequest>(&body).unwrap() {
+                        GuestRequest::SetClock { .. } => GuestResponse::Clock { stepped_ns: 0 },
+                        GuestRequest::Exec { .. } => GuestResponse::Exec {
+                            exit_code: 0,
+                            stdout: B64.encode("hi"),
+                            stderr: String::new(),
+                        },
+                        _ => GuestResponse::Ok,
+                    };
+                    let out = serde_json::to_vec(&reply).unwrap();
+                    s.get_mut().write_all(&(out.len() as u32).to_be_bytes()).await.unwrap();
+                    s.get_mut().write_all(&out).await.unwrap();
+                });
+            }
+        });
+        let host = Arc::new(Host {
+            cfg: Config { root: root.clone(), idle_pause_seconds: idle_s, ..Config::default() },
+            state: Mutex::new(State::default()),
+            scope: cmux_scope::Scope::new("cmux-vmd idle test"),
+            warm_wanted: Arc::new(tokio::sync::Notify::new()),
+        });
+        let meta = MachineMeta {
+            id: id.clone(),
+            name: id.clone(),
+            image: "default".into(),
+            vcpus: 2,
+            mem_mib: 1024,
+            labels: labels.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+            egress: Egress::None,
+            slot: 0,
+            pid: 1,
+            state,
+            from_snapshot: None,
+            created_unix_ms: now_ms(),
+        };
+        host.lock_state().machines.insert(id.clone(), meta);
+        FakeMachine { host, id, fc_calls, root }
+    }
+
+    fn exec_echo() -> ExecRequest {
+        ExecRequest {
+            program: "echo".into(),
+            args: vec!["hi".into()],
+            timeout_ms: 5000,
+            ..Default::default()
+        }
+    }
+
+    /// Resume on demand: an exec on a paused machine resumes it and answers, where it used to
+    /// refuse with "cannot exec on a paused machine".
+    #[tokio::test]
+    async fn an_exec_on_a_paused_machine_resumes_it_and_runs() {
+        let m = fake_machine("ondemand", RunState::Paused, &[], 0).await;
+        let t = Instant::now();
+        let (code, out, _) = m.host.exec(&m.id, exec_echo()).await.unwrap();
+        let wake_ms = ms(t);
+        assert_eq!((code, out.as_slice()), (0, b"hi".as_slice()));
+        assert_eq!(m.host.get(&m.id).unwrap().state, RunState::Running);
+        let calls = m.fc_calls.lock().unwrap().clone();
+        assert_eq!(calls, vec![r#"PATCH /vm {"state":"Resumed"}"#.to_owned()], "{calls:?}");
+        // The resume is written through, so a restarted daemon reads the machine as running.
+        let meta: MachineMeta = serde_json::from_slice(
+            &std::fs::read(m.root.join("machines").join(&m.id).join("meta.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(meta.state, RunState::Running);
+        eprintln!("resume-on-demand exec, fake vmm: {wake_ms} ms");
+        std::fs::remove_dir_all(&m.root).unwrap();
+    }
+
+    /// Idle pause between tool calls: a machine that opted in pauses once its window passes with
+    /// no guest call, not before, and the next exec wakes it.
+    #[tokio::test]
+    async fn an_opted_in_machine_pauses_when_idle_and_wakes_on_the_next_exec() {
+        let m = fake_machine("idle", RunState::Running, &[(IDLE_PAUSE_LABEL, "5")], 0).await;
+        let t0 = Instant::now();
+        assert!(m.host.pause_idle(t0).await.is_empty(), "first sight starts the window");
+        assert!(m.host.pause_idle(t0 + Duration::from_secs(4)).await.is_empty());
+        assert_eq!(m.host.pause_idle(t0 + Duration::from_secs(5)).await, vec![m.id.clone()]);
+        assert_eq!(m.host.get(&m.id).unwrap().state, RunState::Paused);
+        m.host.exec(&m.id, exec_echo()).await.unwrap();
+        assert_eq!(m.host.get(&m.id).unwrap().state, RunState::Running);
+        // The exec restarted the window.
+        let after = Instant::now();
+        assert!(m.host.pause_idle(after + Duration::from_secs(4)).await.is_empty());
+        assert_eq!(m.host.pause_idle(after + Duration::from_secs(6)).await, vec![m.id.clone()]);
+        let calls = m.fc_calls.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            vec![
+                r#"PATCH /vm {"state":"Paused"}"#.to_owned(),
+                r#"PATCH /vm {"state":"Resumed"}"#.to_owned(),
+                r#"PATCH /vm {"state":"Paused"}"#.to_owned(),
+            ]
+        );
+        std::fs::remove_dir_all(&m.root).unwrap();
+    }
+
+    /// Off by default: with no label and no host window nothing pauses, however long it idles.
+    #[tokio::test]
+    async fn idle_pause_is_off_unless_asked() {
+        let m = fake_machine("off", RunState::Running, &[], 0).await;
+        let t0 = Instant::now();
+        m.host.pause_idle(t0).await;
+        assert!(m.host.pause_idle(t0 + Duration::from_secs(86_400)).await.is_empty());
+        assert!(m.fc_calls.lock().unwrap().is_empty());
+        // The host's window applies to every machine without its own label.
+        let h = fake_machine("hostwide", RunState::Running, &[], 30).await;
+        h.host.pause_idle(t0).await;
+        assert_eq!(h.host.pause_idle(t0 + Duration::from_secs(30)).await, vec![h.id.clone()]);
+        std::fs::remove_dir_all(&m.root).unwrap();
+        std::fs::remove_dir_all(&h.root).unwrap();
+    }
+
+    /// A guest call in flight holds the machine awake past its window.
+    #[tokio::test]
+    async fn a_call_in_flight_is_never_paused_under() {
+        let m = fake_machine("busy", RunState::Running, &[(IDLE_PAUSE_LABEL, "1")], 0).await;
+        let t0 = Instant::now();
+        m.host.pause_idle(t0).await;
+        let call = m.host.begin_guest_call(&m.id, "exec on").await.unwrap();
+        assert!(m.host.pause_idle(t0 + Duration::from_secs(60)).await.is_empty());
+        drop(call);
+        let after = Instant::now();
+        assert_eq!(m.host.pause_idle(after + Duration::from_secs(1)).await, vec![m.id.clone()]);
+        std::fs::remove_dir_all(&m.root).unwrap();
     }
 
     #[test]

@@ -44,7 +44,13 @@
 #                                   and is recorded with its owner and a deadline for the budget's reaper
 #   side-instance.sh stop NAME      quit it: the pid launch recorded, then what still runs from the copy
 #                                   (its terminal daemon and helpers outlive the app otherwise)
-#   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)")
+#   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
+#                                   the copy's bundled CLI at the copy: CMUX_SOCKET_PATH (its control socket) and
+#                                   CMUX_BUNDLE_ID, with the caller's acpmux names unset (FOREIGN_CLI_KEYS). Eval it
+#                                   before driving the copy's `cmux`, from bash or a Python child
+#   side-instance.sh cli-env NAME   only those CLI exports and unsets (eval "$(... cli-env NAME)")
+#   side-instance.sh cli NAME -- ARGS...
+#                                   run the copy's bundled `cmux` with that environment
 #   side-instance.sh path NAME      the copy's .app
 #   side-instance.sh socket NAME    the copy's control socket (CMUX_NEXT_SOCKET_PATH in its LSEnvironment), for
 #                                   `cmux --app-socket` and hot-verify.py: NAME/control.sock, or
@@ -115,6 +121,20 @@ marker="$dir/.side-instance"
 # The copy's .app, from the marker make wrote.
 app_of() { [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"; sed -n 's/^app=//p' "$marker"; }
 pid_of() { [[ -f "$dir/pid" ]] && cat "$dir/pid" || true; }
+# The caller's acpmux and sign-in names, never the copy's: with the runner's ACPMUX_SOCKET and no CMUX_SOCKET_PATH,
+# the copy's CLI asked a daemon nobody started (chat-move readback runs 46212427562 and 46217165940: "cannot start the
+# chat: no acpmux daemon at /tmp/acpmux-501/<hash>.sock"). cmux#66509 fixed that one script; every copy needs it.
+FOREIGN_CLI_KEYS=(ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID CMUX_CI_SIGNIN_FILE)
+socket_of() { sed -n 's/^socket=//p' "$marker"; }
+cli_env() {
+  local copy sock bundle
+  copy="$(app_of)"; sock="$(socket_of)"
+  bundle="$("$buddy" -c "Print :CFBundleIdentifier" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  printf 'unset %s\n' "${FOREIGN_CLI_KEYS[*]}"
+  [[ -n "$bundle" ]] && printf 'export CMUX_BUNDLE_ID=%q\n' "$bundle"
+  [[ -n "$sock" ]] && printf 'export CMUX_SOCKET_PATH=%q\n' "$sock"
+  return 0
+}
 # True when the recorded pid is still that copy's process.
 running() {
   local pid; pid="$(pid_of)"; [[ -n "$pid" ]] || return 1
@@ -522,6 +542,39 @@ PY
         --stop-env "{\"CMUX_SIDE_ROOT\": \"$root\"}" || true
     fi
     echo "$name: pid $launched ($placement$([[ -f "$dir/park.pid" ]] && echo ", on park display screen $(sed -n 's/.*screen=\([0-9]*\).*/\1/p' "$dir/park.ready")"))"
+    # Fail fast when the copy's own CLI cannot reach the copy's app: every later `cmux` step would read as a
+    # product failure (or ask the runner's daemon). Up to SIDE_INSTANCE_CLI_WAIT_S (default 90); 0 skips it.
+    cli_wait="${SIDE_INSTANCE_CLI_WAIT_S:-90}"
+    if [[ "$cli_wait" != 0 && -x "$app/Contents/Resources/bin/cmux" && -n "$(socket_of)" ]]; then
+      health="" rc=3
+      cli_deadline=$((SECONDS + cli_wait))
+      while (( SECONDS < cli_deadline )); do
+        # perl's alarm bounds one call (macOS has no timeout(1)): a socket that accepts and never answers.
+        # Exit 3 is the CLI's "no app answered" (cmux#66509's app_health); 142 is the alarm. Any other exit is an
+        # answer, a build without `app health` included.
+        rc=0
+        health="$( (eval "$(cli_env)"; exec perl -e 'alarm shift; exec @ARGV' 20 "$app/Contents/Resources/bin/cmux" app health --json) 2>&1)" || rc=$?
+        [[ "$rc" != 3 && "$rc" != 142 ]] && break
+        kill -0 "$launched" 2>/dev/null || break
+        /bin/sleep 1
+      done
+      printf '%s\n' "$health" >"$dir/app-health.json"
+      if [[ "$rc" == 3 || "$rc" == 142 ]]; then
+        die "$name: its own CLI got no answer from its app at $(socket_of) within ${cli_wait} s (exit $rc: ${health: -300}); every \`cmux\` step would fail. Its logs: $dir/app.stderr.log"
+      fi
+      bad="$(python3 - "$dir/app-health.json" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit()
+d = d.get("result", d) if isinstance(d, dict) else {}
+checks = d.get("checks") if isinstance(d.get("checks"), list) else []
+print("; ".join("%s: %s" % (c.get("name"), c.get("reason")) for c in checks if isinstance(c, dict) and not c.get("ok")))
+PY
+)"
+      if [[ -n "$bad" ]]; then echo "$name: app health: $bad (in $dir/app-health.json)" >&2; fi
+    fi
     ;;
   stop)
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
@@ -562,10 +615,20 @@ PY
     # head's ABI 9.
     printf 'export CMUX_NEXT_CONFIG_FILE=%q CMUX_CUSTOMIZE_DIR=%q CMUX_WEB_OVERLAY_DIR=%q CMUX_WEB_SLOT_STATE_DIR=%q CMUX_WEB_OVERLAY_APP=%q\n' \
       "$dir/config/cmux-next.json" "$dir/config/customize" "$dir/web-overlay" "$dir/web-slot" "$copy"
+    cli_env
+    ;;
+  cli-env)
+    cli_env
+    ;;
+  cli)
+    [[ "${1:-}" == -- ]] && shift
+    copy="$(app_of)"
+    eval "$(cli_env)"
+    exec "$copy/Contents/Resources/bin/cmux" "$@"
     ;;
   socket)
     app_of >/dev/null
-    sock="$(sed -n 's/^socket=//p' "$marker")"
+    sock="$(socket_of)"
     [[ -n "$sock" ]] || die "$name was made before side instances named their socket: side-instance.sh make $name again"
     echo "$sock"
     ;;

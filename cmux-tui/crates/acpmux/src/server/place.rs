@@ -276,6 +276,55 @@ pub(super) async fn subsession_host(
     placed_here(&verdict).map(Some)
 }
 
+/// What a `start_session` asks that decides where it may run (`subsession_off_here`).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct SubsessionAsk {
+    /// A `host` was named (`local`, this machine, `auto`, another): kept as today.
+    pub host: bool,
+    /// The caller is an agent session, not the person (the app).
+    pub agent: bool,
+    /// A `cwd` or `worktree: true`: the work is this machine's checkout.
+    pub here_files: bool,
+    /// An explicit `fork: true` or a named `parent`: the family lives on this daemon.
+    pub fork: bool,
+}
+
+/// Off switch for `subsession_off_here`: `ACPMUX_SUBSESSION_PLACE=0`.
+pub(super) fn subsession_place_off() -> bool {
+    std::env::var("ACPMUX_SUBSESSION_PLACE").is_ok_and(|v| v.trim() == "0")
+}
+
+/// Whether an agent's sub-session start goes to a fleet host instead of this daemon: this
+/// machine is one a person works at (`placement::interactive`, registry-driven: no registry,
+/// no change) and the ask names nothing that binds it here (`SubsessionAsk`). `new` already
+/// does this for a command-line start (`cli/place.rs` `new_target`); agents' helpers did not,
+/// so every coordinator's helpers ran on the person's Mac.
+pub(super) fn subsession_off_here(
+    registry: Option<&Value>,
+    here: &str,
+    ask: SubsessionAsk,
+    off: bool,
+) -> bool {
+    !off && ask.agent
+        && !ask.host
+        && !ask.here_files
+        && !ask.fork
+        && crate::placement::interactive(registry, here)
+}
+
+/// The fleet host `pick` places `work` on, off this machine; `None` when it places it here or
+/// finds none (the start then stays here, as before).
+pub(super) async fn fleet_host(hub: &Hub, work: Work) -> Option<String> {
+    fleet_pick(&pick(hub, work).await)
+}
+
+fn fleet_pick(v: &Value) -> Option<String> {
+    if v.get("local").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    v.get("pick").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
 /// The placed line of a verdict on this machine alone, or why it has no room.
 fn placed_here(verdict: &Value) -> Result<String, RpcError> {
     if let Some(placed) = crate::placement::placed(verdict) {

@@ -6,7 +6,7 @@ import { Effect, Layer, Redacted } from "effect";
 import { makeWebHandler } from "./app.ts";
 import { stackLayers } from "./auth/credentials.ts";
 import { ciTrustLayer, parseCiTrust } from "./auth/ci-trust.ts";
-import { serviceKeysLayer } from "./auth/service-keys.ts";
+import { parseServiceKeys, serviceKeysLayer } from "./auth/service-keys.ts";
 import { checkSchema, makeSchemaGate } from "./db/schema-check.ts";
 import { hyperdriveSqlLayer, withRequestConnection } from "./db/sql.ts";
 import { parseDbFault, withDbFault } from "./db/fault.ts";
@@ -16,6 +16,7 @@ import type { PausedReplicaObject } from "./replica/durable-object.ts";
 import { durableObjectReplicaLayer } from "./replica/store.ts";
 import { durableObjectLimitsLayer } from "./limits/service.ts";
 import { durableObjectCreateAdmission, parseCreateAdmission, parseInternalBackground, PROVIDER_CREATE_QUEUE_NAME } from "./limits/create-admission.ts";
+import { CREATE_QUEUE_READ_PATH, handleCreateQueueRead } from "./handlers/create-queue-read.ts";
 import { parseEnvironment, parseTenantList, parseVmQuotas, tenantPolicyLayer, withCiTeamQuotas } from "./policy.ts";
 import { parseHttpsProxyOrigins } from "./network-origin.ts";
 import { entitlementsFromPolicyLayer } from "./proofs/tenant-may-create.ts";
@@ -336,8 +337,22 @@ export const withCommit = (response: Response, env: Pick<Env, "COMMIT_SHA">): Re
   return named;
 };
 
+/** The operator read of the provider create queue (handlers/create-queue-read.ts); platform-wide service keys only. */
+const readCreateQueue = (request: Request, env: Env): Promise<Response> => {
+  const namespace = env.TENANT_LIMITS;
+  const queue = () => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME));
+  return handleCreateQueueRead(request, {
+    serviceKeys: parseServiceKeys(env.CMUX_VM_SERVICE_KEYS).keys,
+    settings: parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS),
+    read: () => queue().readCreateQueue(),
+    addresses: () => queue().addressCensus(),
+    now: () => Date.now(),
+  });
+};
+
 export default {
   async fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response> {
+    if (new URL(request.url).pathname === CREATE_QUEUE_READ_PATH) return readCreateQueue(request, env);
     const response = await served(env).handler(request, (work) => context.waitUntil(work));
     return new URL(request.url).pathname === "/healthz" ? withCommit(response, env) : response;
   },

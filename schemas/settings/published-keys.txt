@@ -33,6 +33,7 @@ agentPane.display.inspector.placement
 agentPane.display.layout.composer
 agentPane.display.layout.header
 agentPane.display.layout.messages
+agentPane.display.liveLineTokens
 agentPane.display.minimap
 agentPane.display.modelChipIcon
 agentPane.display.modelPickerOrder

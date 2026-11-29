@@ -56,6 +56,12 @@ jobs:
     permissions:
       contents: read
     steps:
+      # The journey's deadline, from the job's own start: 13 of its 15 min. cloud-journey-ci.sh stops each run before
+      # it and retries only when another run fits, so a slow staging create ends red with its verdict for
+      # machine-channel-settle instead of a 15 min timeout kill with none (12 of these on 2026-11-28/29, e.g. run
+      # 46186513387: a staging retry started at minute 7 and was cancelled mid-journey).
+      - name: Set the journey's deadline
+        run: echo "JOURNEY_DEADLINE_EPOCH=$(( $(date +%s) + 13 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -105,6 +111,12 @@ jobs:
       verdict: ${{ steps.journey.outputs.verdict }}
       commit: ${{ steps.channel.outputs.commit }}
     steps:
+      # The journey's deadline, from the job's own start: 13 of its 15 min. cloud-journey-ci.sh stops each run before
+      # it and retries only when another run fits, so a slow staging create ends red with its verdict for
+      # machine-channel-settle instead of a 15 min timeout kill with none (12 of these on 2026-11-28/29, e.g. run
+      # 46186513387: a staging retry started at minute 7 and was cancelled mid-journey).
+      - name: Set the journey's deadline
+        run: echo "JOURNEY_DEADLINE_EPOCH=$(( $(date +%s) + 13 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -136,7 +148,7 @@ jobs:
           no-cache: true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: steps.channel.outputs.commit == github.sha
-        continue-on-error: true  # no baseline: every red step counts (cloud-journey.ts newReds)
+        continue-on-error: true  # no baseline: a red is red, never regressed, so no rollback (cloud-journey-ci.sh)
         with:
           name: machine-channel-journey-baseline
           path: ${{ runner.temp }}/cloud-journey/baseline-test-team

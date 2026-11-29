@@ -763,11 +763,15 @@ class BaseMergeCarryTest(unittest.TestCase):
     OLD, MID, NEW, B1, B2 = ("1" * 40, "2" * 40, "3" * 40, "c" * 40, "d" * 40)
     FILES = ["webviews/src/a.tsx", "README.md"]
 
-    def carry(self, chain, blobs=None, files=None):
-        """CHAIN: sha -> parents. BLOBS: ref -> {path: blob} (default: the same blobs at every ref)."""
-        blobs = blobs or {}
+    def carry(self, chain, blobs=None, files=None, patches=None):
+        """CHAIN: sha -> parents. BLOBS: ref -> {path: blob} (default: the same blobs at every ref). PATCHES:
+        "BASE...REF" -> {path: patch} (absent: the compare reads no files)."""
+        blobs, patches = blobs or {}, patches or {}
 
         def call(path, token):
+            if "/compare/" in path:
+                files_ = patches.get(path.split("/compare/", 1)[1], {})
+                return {"files": [{"filename": f, **({} if v is None else {"patch": v})} for f, v in files_.items()]}
             if "/git/commits/" in path:
                 sha = path.rsplit("/", 1)[1]
                 return {"parents": [{"sha": p} for p in chain.get(sha, [])]}
@@ -791,6 +795,34 @@ class BaseMergeCarryTest(unittest.TestCase):
         self.assertIn("webviews/src/a.tsx", self.carry({self.NEW: [self.OLD, self.B1]}, moved))
         gone = {self.OLD: {"README.md": "y"}}  # added by the merge resolution: absent at the look
         self.assertIn("differ", self.carry({self.NEW: [self.OLD, self.B1]}, gone))
+
+    # cmux#65423, 2026-11-29: looked at 76b57638; the train merged feat-cmux-next (#65784 rewrote ComputerIcon in
+    # ComposerContext.tsx, a file the PR also edits) into 95a67abc. Its own diff stayed byte-identical (git patch-id
+    # equal for all 7 files), but the blob moved and the gate said "the PR's own files differ" and waited for a new look.
+    OWN = "@@ -40,6 +40,7 @@ function BranchChip() {\n   const x = 1;\n+  return <BranchGlyph />;\n }\n"
+    OWN_SHIFTED = "@@ -44,6 +44,7 @@ function BranchChip() {\n   const x = 1;\n+  return <BranchGlyph />;\n }\n"
+
+    def base_rewrote_the_file(self, old_patch, new_patch):
+        moved = {self.NEW: {"webviews/src/a.tsx": "z", "README.md": "y"}}
+        patches = {f"{self.B1}...{self.OLD}": {"webviews/src/a.tsx": old_patch},
+                   f"{self.B1}...{self.NEW}": {"webviews/src/a.tsx": new_patch}}
+        return self.carry({self.NEW: [self.OLD, self.B1]}, moved, patches=patches)
+
+    def test_a_base_edit_to_a_pr_file_carries_when_its_own_patch_is_unchanged(self) -> None:
+        # before: "the PR's own files differ from 111111111111: webviews/src/a.tsx"; after: carries
+        self.assertEqual(self.base_rewrote_the_file(self.OWN, self.OWN_SHIFTED), "")
+
+    def test_a_changed_own_hunk_does_not_carry(self) -> None:
+        resolved = self.OWN_SHIFTED.replace("<BranchGlyph />", "<BranchGlyph small />")  # a conflict resolution
+        self.assertIn("own changes differ", self.base_rewrote_the_file(self.OWN, resolved))
+        self.assertIn("own changes differ", self.base_rewrote_the_file(None, None))  # no patch text: unread
+
+    def test_two_merges_read_the_first_and_last_merged_base(self) -> None:
+        moved = {self.NEW: {"webviews/src/a.tsx": "z", "README.md": "y"}}
+        patches = {f"{self.B1}...{self.OLD}": {"webviews/src/a.tsx": self.OWN},
+                   f"{self.B2}...{self.NEW}": {"webviews/src/a.tsx": self.OWN_SHIFTED}}
+        chain = {self.NEW: [self.MID, self.B2], self.MID: [self.OLD, self.B1]}
+        self.assertEqual(self.carry(chain, moved, patches=patches), "")
 
     def test_caps_and_unread_carry_nothing(self) -> None:
         far = {self.NEW: [self.MID, self.B1], self.MID: [self.MID, self.B2]}  # never reaches OLD

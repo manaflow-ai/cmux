@@ -105,6 +105,11 @@ pub(crate) fn render(v: &Value, by: By) -> String {
                 let pid =
                     row.get("pid").and_then(Value::as_u64).map_or("-".into(), |p| p.to_string());
                 let client = row.get("client").and_then(Value::as_str).filter(|c| !c.is_empty());
+                // A peer link names its machine (`caller_stats::PEER_MACHINE_FIELD`).
+                let client = match (client, row.get("host").and_then(Value::as_str)) {
+                    (Some(c), Some(h)) => Some(format!("{c}@{h}")),
+                    (c, _) => c.map(str::to_owned),
+                };
                 let session = row.get("session").and_then(Value::as_str).map_or_else(
                     || "-".to_owned(),
                     |s| {
@@ -134,7 +139,7 @@ pub(crate) fn render(v: &Value, by: By) -> String {
                     human(u(row, "replyBytes")),
                     row.get("origin").and_then(Value::as_str).unwrap_or("?"),
                     pid,
-                    client.unwrap_or("(unnamed)"),
+                    client.as_deref().unwrap_or("(unnamed)"),
                     session,
                     methods.join(", "),
                 );

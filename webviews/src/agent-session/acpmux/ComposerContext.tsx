@@ -82,7 +82,7 @@ import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
 import { useConnectionQuiet } from "../../ui/lasting";
 import { repickMachine, type RepickMachine } from "./cloudRepick";
-import { CONTEXT_LABELS, splitForMiddleTruncation } from "./composerContextModel";
+import { CONTEXT_LABELS, splitForMiddleTruncation, locationMenuResize } from "./composerContextModel";
 import {
   FOLDER_CHIP_LABELS,
   FOLDERLESS_CLOUD_LABELS,
@@ -1495,14 +1495,7 @@ function BranchPicker({ branch }: { branch: string }) {
         <MenuButton className="acpmux-location-button ui-ghost ui-ghost-sm" label={t("changes.scope.branch")}>
           <LocationFace icon={<BranchIcon />} value={branch} chevron />
         </MenuButton>
-        <MenuPopup
-          side={side}
-          flip={flip}
-          anchor={anchor}
-          className="acpmux-menu acpmux-location-menu"
-          align="end"
-          resize={{ id: "composer.branch" }}
-        >
+        <MenuPopup side={side} flip={flip} anchor={anchor} className="acpmux-menu acpmux-location-menu" align="end">
           <MenuRadioGroup value={branch} onValueChange={() => undefined}>
             <MenuRadioItem value={branch} disabled className="acpmux-menu-item">
               <span className="acpmux-menu-text">
@@ -1829,6 +1822,7 @@ function LocationPicker({
   const [query, setQuery] = useState("");
   const [addingExtra, setAddingExtra] = useState(false);
   const { control, anchor, open, setOpen: setPopoverOpen, side, flip } = useLocationPopover();
+  const resize = locationMenuResize(kind);
   const setOpen = (next: boolean) => {
     if (next && closeOnTrustAsk) return;
     setPopoverOpen(next);
@@ -1923,7 +1917,7 @@ function LocationPicker({
         className="acpmux-menu acpmux-location-menu"
         side={side}
         flip={flip}
-        resize={{ id: "composer.location" }}
+        {...(resize ? { resize } : {})}
       >
         <Combobox
           key={addingExtra ? "extra" : "pick"}

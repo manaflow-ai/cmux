@@ -58,6 +58,7 @@ import {
   heldTab,
   initialOf,
   leadRoute,
+  menuSizeNames,
   runsOffers,
   searchGroups,
   symbolOf,
@@ -444,24 +445,31 @@ function Columns({
     sizeHold.current = observer;
   }, []);
   const modelsList = useRef<HTMLDivElement | null>(null);
-  // A search or a tab removes rows: the rows that stay would jump up to their new slots in one frame.
+  // A search removes rows: the rows that stay would jump up to their new slots in one frame.
   // A row that moves a short way (two rows at most) keeps its old place for the frame it lands and
   // glides to the new one on one clock (a CSS keyframe, see quickModelColumns.css). A row that moves
   // further would fly across the list, under headings that do not glide, and leave frames with no
   // rows at all (Lucas 2026-11-25: "make the searching less snappy"): after a keystroke it fades in
-  // at its new slot, as a row the search just found does; after a tab it is there at once. A
+  // at its new slot, as a row the search just found does. A tab is another list: its rows are there
+  // at once, also one the old tab listed too (tabbed, below). A
   // keystroke that only removes rows glides the rest up; one that brings rows in fades them in.
   const flipSlots = useRef<Map<string, number>>(new Map());
   const flipQuery = useRef(query);
+  const flipTab = useRef(tab);
   useLayoutEffect(() => {
     const list = modelsList.current;
     if (!list) {
       flipSlots.current = new Map();
       flipQuery.current = query;
+      flipTab.current = tab;
       return;
     }
     const typed = flipQuery.current !== query;
+    // Another tab is another list: a model it shares (a starred one under its harness) is there at
+    // once, never a glide from its slot in the old list.
+    const tabbed = !typed && !query && flipTab.current !== tab;
     flipQuery.current = query;
+    flipTab.current = tab;
     // Each keystroke shows its matches from the top, the first one's heading too.
     if (typed) list.scrollTop = 0;
     const top = list.getBoundingClientRect().top - list.scrollTop;
@@ -480,7 +488,7 @@ function Columns({
       const key = row.dataset.flip ?? "";
       const { slot, height } = places[at]!;
       slots.set(key, slot);
-      if (reduced || before.size === 0) return;
+      if (reduced || tabbed || before.size === 0) return;
       const was = before.get(key);
       const dy = was === undefined ? Number.POSITIVE_INFINITY : was - slot;
       if (Math.abs(dy) < 0.5) return;
@@ -589,17 +597,7 @@ function Columns({
   // Every model name the models column can show the person (each tab's models and its Legacy ones; not
   // the providers, which the effort column lists): the default width fits the widest (Lucas 2026-11-11:
   // "the size of the widest model name available to the user"), measured as the menu opens.
-  const names = useMemo(
-    () => [
-      ...new Set(
-        list.flatMap((family) =>
-          // A tag ("New") draws after the name, a gap away: it is measured with it.
-          [...family.models, ...family.more].map((model) => (model.tag ? `${model.name}  ${model.tag}` : model.name)),
-        ),
-      ),
-    ],
-    [list],
-  );
+  const names = useMemo(() => menuSizeNames(list), [list]);
   // A face that loads after the menu opened (the UI font, a fallback first) changes every name's
   // width: the canvas measured the fallback. Each finished font load measures again, so the default
   // width never depends on whether the face was ready when the menu opened.
@@ -647,7 +645,11 @@ function Columns({
     ];
     return labels;
   }, [list, effort?.levels, fast, t]);
-  const effortKey = effortLabels.map((label) => label.text).join("\u0000");
+  // Sorted for the same reason as the names: the rail's order is not the column's width.
+  const effortKey = effortLabels
+    .map((label) => label.text)
+    .sort()
+    .join("\u0000");
   useLayoutEffect(() => {
     widthOf(popupNode);
     const column = popupNode?.ownerDocument.querySelector(CHAT_COLUMN);
@@ -744,12 +746,15 @@ function Columns({
   // The chat's harness changing under an open menu (a New Tab's chat started on another harness, a
   // switch landed) moves it to that harness's tab: a menu kept open across it still showed the old
   // harness's tab and models (cmux#55750: an Antigravity chat's picker on Claude Code's). A reply
-  // streaming in keeps the harness, so the tab and the typed filter stay.
+  // streaming in keeps the harness, so the tab and the typed filter stay. A switch this menu made that
+  // lands while Starred shows keeps Starred: the picked row stays where it was clicked (Lucas
+  // 2026-11-28: the menu jumped to the harness's tab and the row flew in from the search row).
   const [seenCurrent, setSeenCurrent] = useState(families.current);
   if (families.current !== seenCurrent) {
     setSeenCurrent(families.current);
+    const pickedHere = !!pending && pending.model.family === families.current && !!shown?.starred && !query;
     if (open && families.current) {
-      setTab(heldTab(families) ?? families.current);
+      if (!pickedHere) setTab(heldTab(families) ?? families.current);
       setCol(1);
       setModelHl(-1);
       setHeld(undefined);
@@ -1262,9 +1267,9 @@ function Columns({
   const signIn = onChatTab && !activeAccount && onDefault ? signInName(menu.signIn) : undefined;
   const signedOut = (!!owner?.note && !!owner.logIn) || (onChatTab && !!auth && canSessionLogin(auth.verdict));
   const authNote = auth ? authText(auth.verdict, t) : undefined;
-  // No harness (an empty Starred tab) or one this Mac does not have: no account, so the corner draws
-  // nothing (first-run cuts, 2026-11-21: an empty person ring there was decoration). The rail's fill
-  // still runs up through it, so nothing moves when a tab with an account brings the avatar back.
+  // No harness (an empty Starred tab) or one this Mac does not have: no account to open. An empty
+  // Starred tab draws a plain person ring there, not a button; a harness this Mac does not have draws
+  // nothing. The corner keeps the avatar's size, so nothing moves when a tab brings the avatar back.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = routes.length > 1 && owner ? { id: owner.id, name: owner.name } : undefined;
   const face: Face | undefined = signedOut
@@ -1746,6 +1751,13 @@ function Columns({
                   >
                     <Avatar face={face} size={24} {...(badge ? { badge } : {})} />
                   </button>
+                )}
+                {/* No model on Starred (nothing starred, nothing picked): no account, so a plain person
+                    ring, not a button (Lucas 2026-11-28: an empty corner read as missing). */}
+                {!owner && (
+                  <span className="acpmux-cols-profile" data-placeholder="">
+                    <Avatar size={24} />
+                  </span>
                 )}
                 {card}
               </span>

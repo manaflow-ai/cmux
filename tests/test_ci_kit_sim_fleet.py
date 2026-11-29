@@ -51,6 +51,10 @@ FAKE_CLIENT = textwrap.dedent("""\
         if not result:
             sys.exit(1)
         shutil.copy(result, sys.argv[-1])
+    if sys.argv[1] == "log":
+        with open(os.path.join(os.environ["FAKE"], "log.n"), "a") as f:
+            f.write(".")
+        print(os.environ.get("FAKE_LOG", ""))
 """)
 
 
@@ -154,7 +158,7 @@ class Pool(unittest.TestCase):
 
     def pool(self, rc, result, **env):
         return self.fake.run("pool", CI_CLIENT=str(self.fake.dir / "ci-client.py"), FAKE_RC=str(rc),
-                             FAKE_RESULT=result, HEAD_SHA="a" * 40, PRODUCTS="1/kit-sim-fleet-products-1-1", **env)
+                             FAKE_RESULT=result, KIT_SIM_LOG_PAUSE="0", HEAD_SHA="a" * 40, PRODUCTS="1/kit-sim-fleet-products-1-1", **env)
 
     def skips(self):
         args = (self.fake.dir / "run.args").read_text().splitlines()
@@ -195,6 +199,22 @@ class Pool(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual((out["verdict"], out["cases"]), ("none", "0"))
         self.assertIn("exit 2, 0 test cases", (self.fake.dir / "summary").read_text())
+        self.assertEqual((self.fake.dir / "log.n").read_text(), "....")
+
+    def test_a_failed_spilled_step_reads_its_verdict_from_its_whole_log(self):
+        # Step d8a01cf883c5e8a1f6f047ed (kit run 46208133402): the overflow run uploads no artifact for a failed
+        # step, so 3275 passed and 29 failed came back as "0 test cases" and no verdict.
+        log = ("2026-11-29T01:35:53.9181806Z suite kit: exit 1, pool up 1 s, total 995 s, "
+               "passed 3275, failed 29, skipped 0\n")
+        done, out = self.pool(1, "", FAKE_LOG=log)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((out["verdict"], out["cases"]), ("fail", "3304"))
+        self.assertIn("passed 3275, failed 29", done.stdout)
+
+    def test_a_passed_run_with_a_result_never_reads_the_log(self):
+        done, out = self.pool(0, self.fake.result(3), FAKE_LOG="suite kit: exit 1, passed 9, failed 9")
+        self.assertEqual((out["verdict"], out["cases"]), ("pass", "3"))
+        self.assertFalse((self.fake.dir / "log.n").exists())
 
 
 class Reach(unittest.TestCase):

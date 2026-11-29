@@ -21,7 +21,7 @@ import { rowPresence, type RowPresenceHints } from "./conversation/rowPresence";
 import { LayeredMap } from "./conversation/layeredMap";
 import { setEffectKeyframes } from "./conversation/keyframeKinds";
 import { dockClearSpans, dockClearStops } from "./conversation/dockClear";
-import { KeptLayouts } from "./conversation/keptLayouts";
+import { keptLayouts } from "./transcriptKeptLayouts";
 import { isAgentMotionOff } from "../shared/motion";
 import { LoadFadeWindow } from "../shared/loadFade";
 import { entranceAllowed, pageAway } from "../shared/pageReveal";
@@ -234,6 +234,7 @@ import { type OlderReserve, olderReserve } from "./conversation/olderReserve";
 import { floorEnd, type HeldRoom, roomUnder } from "./conversation/roomUnder";
 import { type ChatOpen, type ChatRows, drawnKey, happenedAfterOpen, openChat } from "./conversation/openBreakpoint";
 import { hasPromptTops, keepPromptTops, knownPromptTop } from "./conversation/transcriptHeights";
+import { pageDrawn } from "../../pages/shared/drawnAway";
 import { holdWebSwap } from "../../pages/shared/webSwap";
 import { playChatSwitch, type ChatSwitchPlay } from "./chatSwitch";
 import { chatSwitchMotion } from "./chatSwitch.experiment";
@@ -290,6 +291,7 @@ import {
   restingAnchor,
   warmAnchor,
   warmAnchorTop,
+  heldWarmAnchor,
   heldReaderPlace,
 } from "./transcript/scrollAnchors";
 import { jumpToLatestWith, placeViewWith, pressUpWith } from "./transcript/jumpWiring";
@@ -777,9 +779,6 @@ function coldOpenRoughAbove(
   if (openAt && rows.some((row) => row.id === openAt.rowId)) return undefined;
   return (HISTORY_VIEWPORTS + 2) * view.height;
 }
-
-/// The layouts of the chats this page's transcripts showed (conversation/keptLayouts.ts).
-const keptLayouts = new KeptLayouts<DrawnHeights, AcpmuxRow>();
 
 function TranscriptView({
   rows: paneRows,
@@ -2354,6 +2353,10 @@ function TranscriptView({
   // the rows mount at the same offset in the `visibilitychange` that shows the page, inside
   // `flushSync`, so the placement pass and the rows' measures run before its first frame paints: the
   // view comes back where the reader left it (`anchorNow` still reads that place throughout).
+  // Only a page the engine stopped drawing lets go: one the host keeps drawn out of sight (a chat tab
+  // the pane stopped showing, AgentPageDrawnParking.swift) reads "hidden" too, and letting go there drew
+  // an empty transcript under the composer that the switch back showed before the rows came back
+  // (https://github.com/manaflow-ai/cmux/issues/66573).
   // The release waits one task: the page's own hide work (the chat copy written on hide,
   // chatSnapshot/live.ts) reads the rows first. A row the reader focused, or text selected in the
   // transcript, keeps the rows mounted: letting go of them would lose that focus or selection.
@@ -2380,14 +2383,16 @@ function TranscriptView({
     const changed = () => {
       clearTimeout(timer);
       timer = undefined;
-      if (doc.visibilityState !== "hidden") {
+      // Hidden to the reader but still drawn (a chat tab parked drawn, ../../pages/shared/drawnAway.ts):
+      // the rows stay, since the pane shows what the page last drew the moment it takes the tab back.
+      if (pageDrawn(doc)) {
         if (rowsReleasedRef.current) set(false);
         return;
       }
       timer = setTimeout(() => {
         timer = undefined;
         const scroller = ref.current;
-        if (doc.visibilityState !== "hidden" || !scroller || rowsReleasedRef.current) return;
+        if (pageDrawn(doc) || !scroller || rowsReleasedRef.current) return;
         const active = doc.activeElement;
         if (active && active !== scroller && scroller.contains(active)) return;
         const selection = doc.getSelection();
@@ -3964,6 +3969,52 @@ function TranscriptView({
       registry: rowHeights.current.registry,
     });
   }, [sessionId, drawn, estimated, chatLook, attachmentView]);
+  // The chats offered ahead (`layoutAhead`) are measured here, one an idle slot, with what this
+  // transcript measures with now: the first show of one then measures none of its rows that came out
+  // the same (settled-page bench, chat_switch: its estimate measured every row's text in the switch).
+  const aheadWith = useRef({ sessionId, chatLook, attachmentView, registry, width: scaledRowWidth });
+  aheadWith.current = { sessionId, chatLook, attachmentView, registry, width: scaledRowWidth };
+  useEffect(() => {
+    let idle: number | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const measure = () => {
+      idle = timer = undefined;
+      const now = aheadWith.current;
+      if (now.width <= 0) return;
+      const next = keptLayouts.takeAhead(now.sessionId);
+      if (!next) return;
+      const heights: RowHeights = new WeakMap();
+      layoutConversation(
+        next.rows,
+        now.width,
+        new Map(),
+        (row, measureWidth) => now.registry[rowKind(row)]?.measure?.(row, measureWidth),
+        heights,
+        undefined,
+        next.sessionId,
+      );
+      keptLayouts.recordAhead(next.sessionId, {
+        rows: next.rows,
+        heights,
+        look: now.chatLook,
+        view: now.attachmentView,
+        registry: now.registry,
+      });
+      schedule();
+    };
+    const schedule = () => {
+      if (idle !== undefined || timer !== undefined) return;
+      if (typeof requestIdleCallback === "function") idle = requestIdleCallback(measure, { timeout: 2000 });
+      else timer = setTimeout(measure, 0);
+    };
+    const stop = keptLayouts.onAhead(schedule);
+    schedule();
+    return () => {
+      stop();
+      if (idle !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, []);
   // A row that draws moves only the rows below it: place them again, measuring none.
   const measured = useMemo(() => {
     const layoutStart = acpmuxPerf.enabled ? performance.now() : 0;
@@ -4516,9 +4567,10 @@ function TranscriptView({
   const liveWarmAt = Math.round((renderScroll.top - origin) / warmStep) * warmStep;
   const warmOutrun = Math.abs(unplacedScroll.delta) * SCROLL_LEAD_STEPS > height * WARM_VIEWPORTS;
   const heldWarmBefore = heldWarmAt.current;
+  // A held place whose row is gone is held as no place (heldWarmAnchor, `warmLost` below).
   const warmAt =
     warmOutrun && heldWarmAt.current !== undefined
-      ? heldWarmAt.current
+      ? heldWarmAnchor(layout, rows, heldWarmAt.current)
       : warmAnchor(layout, rows, liveWarmAt, warmStep);
   heldWarmAt.current = sessionSwitched ? undefined : warmAt;
   flingMount.current = warmOutrun && !sessionSwitched;
@@ -4565,6 +4617,11 @@ function TranscriptView({
   }, [showingView]);
   const deferredWarmTop = warmAnchorTop(layout, rows, useDeferredValue(warmAt));
   const warmTop = deferredWarmTop ?? liveWarmAt;
+  // A scroll that outruns the warm rows with no held place for them mounts none. Falling back to the
+  // live offset built 4.7 viewports of rows around each frame of a fling once its first older page
+  // landed: 105 rows mounted where 18 drew the view, and 18.6 rows a 1,000 px against 8 in a chat
+  // that never pages (bench/transcript-scroll-up.bench.ts MOUNT_RUNS=1, 100,000 rows against 1,000).
+  const warmLost = warmOutrun && deferredWarmTop === undefined;
   // Above the view the warm rows reach HISTORY_VIEWPORTS: history to scroll up into, built between
   // frames as the rest of them are.
   const warm = visibleLayoutRange(
@@ -4582,7 +4639,9 @@ function TranscriptView({
       ? visibleLayoutRange(layout, shownTop - height * HISTORY_VIEWPORTS, height * HISTORY_VIEWPORTS, 0)
       : undefined;
   const scrolledRanges = mergeRowRanges([
-    ...(deferHistory || showingView || warm.last < range.first || warm.first > range.last ? ahead : [...ahead, warm]),
+    ...(deferHistory || showingView || warmLost || warm.last < range.first || warm.first > range.last
+      ? ahead
+      : [...ahead, warm]),
     ...(history ? [history] : []),
   ]);
   // A held row (gutterSelect.ts) is at its index, or as far from the end as it was when older history
@@ -7761,7 +7820,9 @@ function TranscriptView({
     const run = lead.find((each) => each.first <= inView.first && inView.first < each.last) ?? inView;
     const liveAt = Math.round((top - at) / warmStep) * warmStep;
     const outrun = Math.abs(delta) * SCROLL_LEAD_STEPS > height * WARM_VIEWPORTS;
-    const anchor = outrun && held !== undefined ? held : warmAnchor(layout, rows, liveAt, warmStep);
+    const anchor =
+      outrun && held !== undefined ? heldWarmAnchor(layout, rows, held) : warmAnchor(layout, rows, liveAt, warmStep);
+    const lost = outrun && deferredWarmTop === undefined;
     const warmRun = visibleLayoutRange(
       layout,
       (deferredWarmTop ?? liveAt) - height * HISTORY_VIEWPORTS - warmStep / 2,
@@ -7773,7 +7834,7 @@ function TranscriptView({
         ? visibleLayoutRange(layout, shown - height * HISTORY_VIEWPORTS, height * HISTORY_VIEWPORTS, 0)
         : undefined;
     const mounted = mergeRowRanges([
-      ...(deferred || warmRun.last < run.first || warmRun.first > run.last ? lead : [...lead, warmRun]),
+      ...(deferred || lost || warmRun.last < run.first || warmRun.first > run.last ? lead : [...lead, warmRun]),
       ...(past ? [past] : []),
     ]);
     const left = layout.totalHeight - height - (top - at);

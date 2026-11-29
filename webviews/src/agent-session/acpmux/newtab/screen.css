@@ -1627,6 +1627,10 @@ html:root :is(.nt-composer > .nt-composer-surface, .nt-popover.nt-composer-surfa
   min-height: 0;
   font-size: var(--uc-field-text);
   line-height: var(--uc-field-line);
+  /* The editor's and its stand-in's one-line floors (markdownField.css, .nt-field .acpmux-md above)
+     read this token: on the line drawn here, not the chat's taller one, so a one-line draft is one
+     line tall and the first wrap grows the card a whole line. */
+  --text-content--line-height: var(--uc-field-line);
   letter-spacing: -0.006em;
 }
 :root .nt-screen .nt-field.acpmux-md-field .acpmux-md-placeholder {

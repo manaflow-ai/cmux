@@ -644,6 +644,9 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
     {
         "agent_session_attach",
         "agent_session_stream",  # Existing attach events moved here; same wire family.
+        # cmux#66086: rides the owner's agent session attachment stream, dispatched
+        # beside agent-session-attach; same wire family.
+        "agent_session_host_call",
         "loopback_forward",
         "scripts",
         "terminal_snapshot",

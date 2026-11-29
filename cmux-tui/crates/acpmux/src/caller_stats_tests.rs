@@ -7,6 +7,7 @@ fn caller(client: &str, pid: u32) -> Caller {
         pid: Some(pid),
         session: Some("s-1".to_owned()),
         proven: true,
+        host: None,
     }
 }
 
@@ -144,4 +145,43 @@ fn caller_stats_hasher_bench() {
         runs.sort_by(f64::total_cmp);
         println!("{name}: p50 {:.1} ns/lookup min {:.1} max {:.1}", runs[2], runs[0], runs[4]);
     }
+}
+
+/// Every peer link names itself `acpmux-peer`; its declared machine keeps each peer on its own
+/// row, so the busiest one is named (fs-agent-lane-28, 11-29: one row for every peer).
+#[test]
+fn each_peer_machine_is_its_own_caller() {
+    let stats = CallerStats::new();
+    let peer = |host: &str| Caller {
+        client: crate::peer::CLIENT_NAME.to_owned(),
+        origin: "peer",
+        pid: None,
+        session: None,
+        proven: false,
+        host: Some(host.to_owned()),
+    };
+    for _ in 0..40 {
+        stats.observe_request_at(&peer("coord-a"), "_acpmux/info", 60, 50);
+        stats.observe_reply_at(&peer("coord-a"), "_acpmux/info", 50_000, 50);
+    }
+    stats.observe_request_at(&peer("lane-b"), "_acpmux/info", 60, 51);
+    let report = stats.report_at(59, 60, 10);
+    let callers = report["callers"].as_array().unwrap();
+    assert_eq!(callers.len(), 2, "{report}");
+    assert_eq!(callers[0]["host"], "coord-a");
+    assert_eq!(callers[0]["requests"], 40);
+    assert_eq!(callers[0]["replyBytes"], 2_000_000);
+    assert_eq!(callers[1]["host"], "lane-b");
+    assert_eq!(callers[1]["requests"], 1);
+}
+
+#[test]
+fn a_declared_peer_machine_is_kept_only_when_plain() {
+    let hello = |name: Value| json!({"_meta": {"acpmux": {PEER_MACHINE_FIELD: name}}});
+    assert_eq!(peer_machine(&hello(json!("fs-agent-lane-4"))).as_deref(), Some("fs-agent-lane-4"));
+    assert_eq!(peer_machine(&hello(json!(""))), None);
+    assert_eq!(peer_machine(&hello(json!("a b\n"))), None);
+    assert_eq!(peer_machine(&hello(json!("x".repeat(65)))), None);
+    assert_eq!(peer_machine(&hello(json!(7))), None);
+    assert_eq!(peer_machine(&json!({})), None);
 }

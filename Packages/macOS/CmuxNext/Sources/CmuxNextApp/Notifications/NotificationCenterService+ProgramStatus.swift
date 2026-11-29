@@ -48,9 +48,8 @@ extension NotificationCenterService {
         }
     }
 
-    /// Where the tab is for the user now (status-indicators.md visibility
-    /// rule): drawn by a visible window, while cmux is active. A tab on an
-    /// inactive screen, under a top page or scrolled out of view is not.
+    /// Where the tab is for the user now (status-indicators.md): drawn by a visible window, while cmux is active, and
+    /// whether it is the key window's focused content. A tab on an inactive screen, under a top page or scrolled off is not.
     func visibility(of located: LocatedTab) -> TerminalVisibility {
         guard let services else { return .hidden }
         // One window must both draw the tab (``WindowController/showsOnScreen(_:in:)``) and be visible; flags
@@ -64,6 +63,7 @@ extension NotificationCenterService {
             visibility.tabSelected = true
             visibility.paneOnScreen = true
             visibility.windowShown = true
+            visibility.focused = isViewed(located.tab.id)
         }
         return visibility
     }

@@ -559,15 +559,14 @@ final class NotificationCenterService {
             acknowledge(located.tab)
             return
         }
-        // A turn that finished in front of the user is already seen (cx-slk1h) when the dismissal
-        // reads a pane on sight (`focus`, the default): the history keeps it, read. Under `click`
-        // its ring stays until the pane is clicked or typed in. An agent that asks or
-        // fails stays unread even there, and so does an earlier ask or error the tab still holds
-        // (acknowledging reads the whole tab).
+        // A turn that finished in front of the user posts no banner (cx-slk1h); it is read at once only in the pane they
+        // are in (`isWatched`) under `focus`. One only on screen (a split, Home's terminals beside its chat) keeps its dot
+        // and ring until gone into (cmux#66250), as does any under `click`. An ask or error, or an earlier one the tab
+        // still holds, stays unread even there (acknowledging reads the whole tab).
         let shown = visibility ?? self.visibility(of: located)
         if notification.isFinishedTurn, shown.isVisible, !located.tab.holdsUnreadAsk(besides: notification) {
-            guard NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
-                // Seen finishing, so no banner; the ring waits for a click in the pane.
+            guard shown.isWatched, NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
+                // Seen finishing, so no banner; the ring waits for the person to go into the pane.
                 return keepSeenUnread(located, decision: decision, note: "finished turn visible: kept unread, no banner")
             }
             note("finished turn visible: read at once")
@@ -601,11 +600,10 @@ final class NotificationCenterService {
                  decision held: NotificationPolicy.Decision, program: ProgramStatusNotification?,
                  visibility: TerminalVisibility? = nil, machine: String? = nil) {
         var decision = held
-        // An OSC 7501 done for a terminal the user can see posts nothing (cx-kxa2). It is read at
-        // once when the dismissal reads a pane on sight (`focus`); under `click` its ring stays
-        // until the pane is clicked or typed in.
-        if let program, !program.notifies(visibility: visibility ?? self.visibility(of: located)) {
-            guard NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
+        // An OSC 7501 done for a terminal the user can see posts nothing (cx-kxa2); read at once only in the pane they
+        // are in under `focus`, else it keeps its ring until gone into (cmux#66250).
+        if let program, case let shown = visibility ?? self.visibility(of: located), !program.notifies(visibility: shown) {
+            guard shown.isWatched, NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
                 return keepSeenUnread(located, decision: decision, note: "program status \(program.reason.rawValue) visible: kept unread, no banner")
             }
             note("program status \(program.reason.rawValue) visible: read at once")

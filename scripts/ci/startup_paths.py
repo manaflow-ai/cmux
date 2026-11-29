@@ -203,7 +203,28 @@ def open_button(state: dict, want: str = "Open") -> tuple[dict | None, list[str]
                         token = TEXT_TREE_TOKEN.search(line)
                         if token:
                             hit["element_token"] = token.group(1)
+    if hit is not None and "element_index" in hit and "element_token" not in hit:
+        # Text-tree drivers take an index only as `<snapshot_id>:<index>` from the same get_window_state reply
+        # ("Call get_window_state, then pass \"<snapshot_id>:5\"": startup-matrix fresh-install 2026-11-29, step
+        # d20b5883, both rounds refused, so Open was never pressed and the launch sat 150 s on the prompt).
+        sid = snapshot_id(state)
+        if sid:
+            hit["element_token"] = f"{sid}:{hit['element_index']}"
     return hit, labels
+
+
+def snapshot_id(state) -> str | None:
+    """The snapshot id of a get_window_state reply: a snapshot_id key anywhere in it, or `snapshot_id: X` in its text."""
+    for found in walk(state, lambda o: isinstance(o, dict) and o.get("snapshot_id")):
+        return str(found["snapshot_id"])
+    for text in walk(state, lambda o: isinstance(o, str) and "snapshot" in o):
+        m = SNAPSHOT_ID.search(text)
+        if m:
+            return m.group(1)
+    return None
+
+
+SNAPSHOT_ID = re.compile(r'snapshot[_ ]id\W{0,3}([\w.-]+)')
 
 
 TEXT_TREE_BUTTON = re.compile(r'\[(\d+)\]\s*(AX\w*Button)\b[^"\n]*"([^"\n]*)"')
@@ -656,6 +677,10 @@ def self_test() -> int:
     finally:
         cua = real
     assert reply.get("ok") and reply["pressed_by"] == "target" and len(reply["refused"]) == 2, (reply, calls)
+    hit, _ = open_button({"snapshot_id": "s42", "tree": '[7] AXButton "Cancel"\n[8] AXButton "Open"'})
+    assert hit["element_token"] == "s42:8" and press_candidates(hit)[0] == {"element_token": "s42:8"}, hit
+    hit, _ = open_button({"tree": 'snapshot_id: s43\n[8] AXButton "Open"'})
+    assert hit["element_token"] == "s43:8", hit
     hit, labels = open_button({"elements": [{"role": "AXButton", "title": "Open", "element_token": "t1"}]})
     assert hit and hit["element_token"] == "t1" and labels == ["AXButton:Open"], (hit, labels)
     shape = tree_shape({"window": {"role": "AXWindow"}, "markdown": "x" * 50})

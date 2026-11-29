@@ -2444,7 +2444,7 @@ CmuxNextApp	enum	WorkspaceSetVerbs	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Source
 CmuxNextApp	enum	WorkspaceStructureHandlers	0	MIXED	20	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceStructureHandlers.swift	duplicate workspace plan (name, color, dirs, pages)
 CmuxNextApp	enum	WorkspaceUnreadMark	0	MIXED	45	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/WorkspaceUnreadMark.swift	Intent send 31; mark/unmark step rule 25
 CmuxNextApp	enum	WorkspaceVerbHandlers	0	MIXED	20	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceVerbHandlers.swift	workspace verbs: create placement next to target, machine pick
-CmuxNextApp	enum	WorkspaceVerbStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceVerbStrings.swift	thin action binder: parses args, calls model/daemon intent
+CmuxNextDaemonService	enum	WorkspaceVerbStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/WorkspaceVerbStrings.swift	thin action binder: parses args, calls model/daemon intent
 CmuxNextApp	enum	WorkspaceViewSet	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/WorkspaceViewSet.swift	Workspaces side-by-side split tree model (multiView)
 CmuxNextApp	extension	ActionRegistry	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/ActionRegistry+PaneCreationMenu.swift	AppKit/SwiftUI view, host or thin daemon call site
 CmuxNextApp	extension	ActionRegistry	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ActionRegistry+Bind.swift	ActionRegistry bind helpers: wiring and capability gating of handlers

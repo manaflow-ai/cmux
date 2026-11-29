@@ -13,8 +13,9 @@ whose private-store writer, hashing and typed projection this reuses. On top of 
   only when its parsed log line names that id in every identity field of that kind (ID_KEYS) and names it at
   least once: a missing, duplicate, non-string or conflicting identity drops the event, before counting. A URL or
   search term never proves ownership.
-- `team_of:vm_...` first reads that machine's own lines and then reads the one team they name (TEAM_OF); none or
-  several refuse. A machine read's header lists its lines' team tags (`teams`).
+- `team_of:vm_...` first reads that machine's own lines and then reads the one team they name (TEAM_OF); when they
+  name none or several, the machine's own lines are the read (its header counts the teams in `team_of_teams`).
+  A machine read's header lists its lines' team tags (`teams`).
 - Needles are required and only refine the kept rows; the private header says only whether any row was kept.
 - A Worker console line keeps its fields only when its `msg` is exactly one of PLATFORM_MSGS, the constant msg
   literals of cmux-platform's src/server; ids print as `h:` plus a sha256 prefix.
@@ -1007,7 +1008,8 @@ def work_machine(j):
 VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_start"})
 VM_EVENT_MS = ("preMs", "recoverMs", "verifyImageMs", "createMs", "recoverAfterMs", "resizeMs", "recordMs", "memberMs",
                "providerTotalMs", "totalMs", "admitWaitMs", "admitQueueMs", "admitRetryAfterMs", "admitInFlight",
-               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs", "dbConnectMs")
+               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs", "dbConnectMs",
+               "admitMs")
 # vm_start's fixed words: its route, and the VM's state before and after (workers/cmux-vm src/api.ts VmState).
 VM_START_ROUTES = ("start", "resume")
 VM_STATES = ("starting", "running", "pausing", "paused", "stopped", "unknown")
@@ -1141,6 +1143,97 @@ REAP_MODES = ("off", "warn", "on")
 SWEEP_CODE = re.compile(r"^[a-z][a-z_]{0,31}(?:\.[a-z][a-z_]{0,31}){0,4}$")
 
 
+# cmux-vm's address census (workers/cmux-vm src/upstream/address-census.ts censusLogLines, cmux#66133): every 5 minutes
+# `cmux_vm_address_census` counts the provider account's VMs by state, splits the address holders into ours and
+# customers' (paused apart), and lists every private network's held addresses against its usable size;
+# `cmux_vm_address_alert` is one network at or over 80%. Unlisted, a read kept 0 rows (cmux run 46220753998,
+# production 11-29 03:01-03:41Z), so nobody could say how full any network was. Kept: counts, ratios, flags, the
+# environment word, and a network's CIDR only when it is a private IPv4 block; a network's provider id and slug never.
+CENSUS_EVENTS = frozenset({"cmux_vm_address_census", "cmux_vm_address_alert", "cmux_vm_address_census_failed"})
+CENSUS_ACCOUNT = ("total", "running", "starting", "paused", "pausing", "stopped", "holding")
+CENSUS_OWNERS = ("internal", "customer", "internalPaused", "customerPaused", "listed")
+CENSUS_ALERT_INTS = ("held", "capacity", "internal", "customer", "internal_paused", "customer_paused")
+CENSUS_ENVIRONMENTS = ("production", "staging", "development", "preview")
+CENSUS_NETWORKS_MAX = 400
+PRIVATE_CIDR = re.compile(r"^(?:10\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|172\.(?:1[6-9]|2\d|3[01])|192\.168)"
+                          r"(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2}/(?:[89]|[12]\d|3[0-2])$")
+
+
+def census_ratio(v):
+    """A fill ratio 0..2 rounded to 3 places, else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 2:
+        return None
+    return round(float(v), 3)
+
+
+def census_cidr(v):
+    """A private IPv4 CIDR block, else None: 10/8, 172.16/12 or 192.168/16, prefix /8-/32."""
+    if not isinstance(v, str):
+        return None
+    return v if PRIVATE_CIDR.match(v) else None
+
+
+def census_ints(src, keys):
+    out = {}
+    if isinstance(src, dict):
+        for k in keys:
+            v = base.typed(INT, src.get(k))
+            if v is not None:
+                out[k] = v
+    return out
+
+
+def census_network(n):
+    """One network's use: CIDR (private only), held, capacity, ratio; `default` named as such; never its id or slug."""
+    if not isinstance(n, dict):
+        return None
+    out = census_ints(n, ("held", "capacity"))
+    cidr = census_cidr(n.get("cidr"))
+    if cidr is not None:
+        out["cidr"] = cidr
+    if n.get("id") == "default":
+        out["default"] = True
+    ratio = census_ratio(n.get("ratio"))
+    if ratio is not None:
+        out["ratio"] = ratio
+    return out or None
+
+
+def census_event(j):
+    """The kept fields of a CENSUS_EVENTS line: counts, ratios, flags, fixed words and private CIDRs only."""
+    out = {"event": j["event"]}
+    if j.get("environment") in CENSUS_ENVIRONMENTS:
+        out["environment"] = j["environment"]
+    account = census_ints(j.get("account"), CENSUS_ACCOUNT)
+    if account:
+        out["account"] = account
+    owners = census_ints(j.get("owners"), CENSUS_OWNERS)
+    if isinstance(j.get("owners"), dict) and isinstance(j["owners"].get("complete"), bool):
+        owners["complete"] = j["owners"]["complete"]
+    if owners:
+        out["owners"] = owners
+    networks = j.get("networks")
+    if isinstance(networks, list):
+        kept = [x for x in (census_network(n) for n in networks[:CENSUS_NETWORKS_MAX]) if x is not None]
+        out["networks"] = sorted(kept, key=lambda x: (-x.get("ratio", 0), x.get("cidr", "")))
+    if isinstance(j.get("networksComplete"), bool):
+        out["networksComplete"] = j["networksComplete"]
+    alerts = base.typed(INT, j.get("alerts"))
+    if alerts is not None:
+        out["alerts"] = alerts
+    out.update(census_ints(j, CENSUS_ALERT_INTS))
+    cidr = census_cidr(j.get("cidr"))
+    if cidr is not None:
+        out["cidr"] = cidr
+    if j.get("network") == "default":
+        out["default"] = True
+    for k in ("ratio", "threshold"):
+        v = census_ratio(j.get(k))
+        if v is not None:
+            out[k] = v
+    return out
+
+
 def snapshot_event(j):
     """The kept fields of a SNAPSHOT_EVENTS line: its event, counts, flags and fixed words only."""
     out = {"event": j["event"]}
@@ -1198,6 +1291,8 @@ def public_log(j):
         return snapshot_event(j), None
     if "msg" not in j and j.get("event") in MACHINE_EVENTS:
         return machine_event(j), None
+    if "msg" not in j and j.get("event") in CENSUS_EVENTS:
+        return census_event(j), None
     msg = j.get("msg")
     if not isinstance(msg, str) or msg not in PLATFORM_MSGS:
         return None, "unlisted"
@@ -1558,7 +1653,8 @@ def window_needle(needles):
     The literal is our own constant, never a tenant's word; any other needle filters only the rows, as before."""
     return needles[0] if len(needles) == 1 and (needles[0] in PLATFORM_MSGS or needles[0] in VM_EVENTS
                                                     or needles[0] in SNAPSHOT_EVENTS
-                                                    or needles[0] in MACHINE_EVENTS) else None
+                                                    or needles[0] in MACHINE_EVENTS
+                                                    or needles[0] in CENSUS_EVENTS) else None
 
 
 def query(token, service, frm, to, offset=None, needle=None):
@@ -1641,14 +1737,22 @@ def main():
     private_token = base.private_destination()
     token = sys.stdin.readline().strip()
     resolved = {}
+    fetched = None
     if resolve_from:
-        teams = machine_teams(fetch(token, service, frm, to, resolve_from)[0], resolve_from)
-        if len(teams) != 1:
-            # A count only: the public log never names an id.
-            sys.exit(f"id: the machine's own lines name {len(teams)} teams in this window, not one; read the vm itself")
-        ident = teams.pop()
-        resolved = {"team_of": base.tag(resolve_from)}
-    events, complete = fetch(token, service, frm, to, window_needle(needles) if kind == WINDOW else ident)
+        fetched = fetch(token, service, frm, to, resolve_from)
+        teams = machine_teams(fetched[0], resolve_from)
+        if len(teams) == 1:
+            ident, fetched = teams.pop(), None
+            resolved = {"team_of": base.tag(resolve_from)}
+        else:
+            # The machine's lines name no one team in this window: publish them as the vm read the old refusal told the
+            # caller to rerun by hand (run 46216484085, 2026-11-29, a 1-minute window named 0 teams and failed the run,
+            # which NOW then listed as a base red). The private header says how many teams were named.
+            ident, kind = resolve_from, "vm"
+            resolved = {"team_of": base.tag(resolve_from), "team_of_teams": len(teams)}
+            print(f"id: the machine's own lines name {len(teams)} teams in this window, not one; publishing the vm read",
+                  file=sys.stderr)
+    events, complete = fetched or fetch(token, service, frm, to, window_needle(needles) if kind == WINDOW else ident)
     head, rows = window_totals(events, needles) if kind == WINDOW else publish(events, needles, ident)
     pointer = base.private_upload(private_token, {
         "service": service, "id_kind": kind, "id": WINDOW if kind == WINDOW else base.tag(ident), **resolved,

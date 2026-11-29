@@ -1,6 +1,6 @@
 // A drag on a popup's edge or corner sets its size; the edges nearest its anchor stay put. The model
-// menu (QuickModelColumns.tsx) and every composer dropdown (PopupResize.tsx) share this drag and the
-// size store, so they all resize the same way (cmux#51745): a menu that opens up grows from its top
+// menu (QuickModelColumns.tsx) and the composer dropdowns whose lists grow (folders, through
+// PopupResize.tsx) share this drag and the size store, so they resize the same way: a menu that opens up grows from its top
 // edge, the side edge away from the chip, and the corner between them; one that opens down grows
 // from its bottom edge, the same side edge, and that corner.
 

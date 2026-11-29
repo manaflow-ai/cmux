@@ -3161,7 +3161,7 @@ fn start_punch(carrier: &Arc<HubCarrier>, port: u16) -> Option<tokio::task::Join
 /// than reading it as replaced.
 pub async fn start_kept(hub: &Arc<crate::hub::Hub>, websocket: Option<SocketAddr>) {
     use crate::no_panic::LockExt;
-    // The lock the WireGuard transport holds, when it runs; else the carrier takes its own.
+    // The WireGuard transport's lock, when it runs; else the carrier takes its own.
     let held = hub.wireguard.as_ref().and_then(|transport| transport.key_holder());
     let Some(serving) = start_configured(hub, &crate::config::home(), websocket, held).await else {
         return;
@@ -3173,7 +3173,7 @@ pub async fn start_kept(hub: &Arc<crate::hub::Hub>, websocket: Option<SocketAddr
 }
 
 /// Stops the carrier [`start_kept`] started, if it runs: dropping its registration unregisters
-/// this machine's slot on the relay. True when one was running.
+/// this machine's slot on the relay. True when one ran.
 pub fn stop_kept(hub: &crate::hub::Hub) -> bool {
     use crate::no_panic::LockExt;
     let carrier = hub.hub_carrier.clear();
@@ -3190,7 +3190,7 @@ mod serve_reason;
 pub mod tickets;
 
 #[path = "hub_carrier_mux.rs"]
-mod mux;
+pub(crate) mod mux;
 
 #[path = "hub_carrier_broker.rs"]
 pub mod broker;

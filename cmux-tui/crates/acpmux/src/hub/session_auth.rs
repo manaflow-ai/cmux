@@ -380,8 +380,9 @@ impl Hub {
                 return Err(provider_route());
             }
             if super::spawn::launch_requires_claude_machine_login(&meta) {
-                profile.env = crate::server::claude_machine_login_env(&cfg)
-                    .ok_or_else(super::spawn::claude_route_unavailable)?;
+                profile.env = crate::server::claude_machine_login_env(&cfg).ok_or_else(|| {
+                    super::spawn::claude_route_unavailable("claude.auth.no_machine_login")
+                })?;
                 return Ok((profile, None));
             }
         }

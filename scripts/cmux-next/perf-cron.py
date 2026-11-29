@@ -193,9 +193,9 @@ PARTS = [
     {"name": "stress", "args": [*MEASURE, "--suite=pane-perf", "--layouts=stress", "--rounds=1", "--actions=split,close,column,zoom"],
      "artifact": "artifacts/split-spring/report.json", "kind": "panes", "needs": "stress", "run_seconds": 1500},
     {"name": "motion", "args": [*MEASURE, "--suite=budgets", "--only=panes,new_surfaces"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets"},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "tabs-keep-speed"},
     {"name": "switch", "args": [*MEASURE, "--suite=budgets", "--only=tab_switch,palette"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets"},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "goal": "tabs-keep-speed"},
     {"name": "perf-gate", "args": [*MEASURE, "--suite=perf-gate", "--frames=auto"],
      "artifact": "artifacts/split-spring/perf-gate.json", "kind": "perf_gate", "needs": "perf-gate"},
     {"name": "launch", "args": [*MEASURE, "--suite=launch", "--profile", "empty", "--mode", "warm", "--runs", "5", "--timeout", "20"],
@@ -240,7 +240,8 @@ PARTS = [
     # to encode and warn sometimes if those get slow"): tab switch at 2 and 30 tabs, 20 quick Cmd-W on terminal and chat
     # tabs, Cmd-T and Ctrl-` at 10 and 30 workspaces. Not timed yet: 25 minutes, as the other multi-bench parts.
     {"name": "tabs", "args": [*MEASURE, "--suite=budgets", "--only=tab_scale,tab_close,surfaces_scale"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "tabs", "run_seconds": 1500},
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "tabs", "run_seconds": 1500,
+     "goal": "tabs-keep-speed"},
     # The app's idle memory, empty and with 10 idle agent chats open (memory-agents-cron.py, bench_memory.py on the
     # acpmux test agent): the rows behind goals ram-baseline and memory-per-chat in cmuxterm-hq's NOW (CMUX-571). Its
     # settled samples (150 s after the launch and after the last open, memory.app_agents.settled.) add about 5 minutes.
@@ -2674,26 +2675,43 @@ def read_tokens():
 
 
 def with_read_tokens(what, read):
-    """READ(token) with each read token in turn while GitHub refuses for the rate limit. The last refusal raises
-    RateLimited (its wait the soonest reset seen); any other error raises at once."""
+    """READ(token) with each read token in turn while GitHub refuses for the rate limit or refuses the token itself
+    (401). The last refusal raises RateLimited (its wait the soonest reset seen) when any token was refused for the
+    limit, else the 401; any other error raises at once."""
     tokens = read_tokens()
     if not tokens:
         # Every token was spent earlier in this process: KeyError without GH_TOKEN, as before.
         if not os.environ.get("GH_TOKEN"):
             raise KeyError("GH_TOKEN")
         raise RateLimited(f"{what}: every token spent")
-    waits = []
+    waits, limited = [], None
     for i, token in enumerate(tokens):
+        last = i == len(tokens) - 1
         try:
             return read(token)
         except urllib.error.HTTPError as error:
+            if error.code == 401:
+                # A token GitHub no longer accepts (2026-11-29: the job token's hour was spent, the first pool token
+                # answered 401 and the walk stopped there with the second pool token untried, so the report never
+                # checked the issue body, run 46213130334). It is no answer about the read:
+                # the next token goes on, and the token is not tried again in this process.
+                SPENT_TOKENS.add(token)
+                if not last:
+                    print(f"perf-cron: {what} refused token {i + 1} of {len(tokens)} itself (HTTP 401); trying the "
+                          "next", flush=True)
+                    continue
+                if limited is None:
+                    raise
+                limited.wait = min(waits) if waits else None
+                limited.args = (f"{what}: refused by each of {len(tokens)} tokens (the rate limit, HTTP 401)",)
+                raise limited from error
             if not rate_limited(error):
                 raise
             SPENT_TOKENS.add(token)
-            refused = refused_for_the_limit(what, error)
+            refused = limited = refused_for_the_limit(what, error)
             if refused.wait is not None:
                 waits.append(refused.wait)
-            if i == len(tokens) - 1:
+            if last:
                 refused.wait = min(waits) if waits else None
                 if len(tokens) > 1:
                     refused.args = (f"{what}: HTTP {error.code} with each of {len(tokens)} tokens",)

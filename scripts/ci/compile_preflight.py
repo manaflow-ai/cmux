@@ -225,6 +225,9 @@ def error_lines(log: str) -> list[str]:
 DEPTHS = (300, 2000, 20000)
 
 
+FETCH_DEADLINE_S = 180
+
+
 def git_run(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     cmd = ["git", "-C", str(root)]
     token = os.environ.get("GIT_AUTH_TOKEN", "")
@@ -232,7 +235,16 @@ def git_run(root: Path, *args: str, check: bool = True) -> subprocess.CompletedP
         import base64
         basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         cmd += ["-c", f"http.https://github.com/.extraheader=AUTHORIZATION: basic {basic}"]
-    return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True)
+    if not (args and args[0] == "fetch"):
+        return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True)
+    # A fetch that stalls (under 1 KB/s for 60 s) aborts, and none runs past FETCH_DEADLINE_S, so a stuck link fails
+    # this step with its cause instead of holding the job until its timeout cancels it with no reason given.
+    cmd += ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"]
+    try:
+        return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True, timeout=FETCH_DEADLINE_S)
+    except subprocess.TimeoutExpired:
+        print(f"::error::git fetch ran past its {FETCH_DEADLINE_S} s deadline: {' '.join(args)}", file=sys.stderr)
+        raise SystemExit(1)
 
 
 def cmd_merge_live_base(root: Path, base_ref: str, pr: str) -> int:

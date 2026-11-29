@@ -12937,6 +12937,22 @@
           },
           "description": "Pinned and custom sections keep a closed workspace (drawn dimmed) and an empty group."
         },
+         "host_group": {
+           "required": false,
+           "type": {
+             "kind": "primitive",
+             "name": "boolean"
+           },
+           "description": "A machine section made a remote group: it draws its header (the host's name and status) even when the sidebar is one list. Absent means false."
+         },
+         "host_group_opt_out": {
+           "required": false,
+           "type": {
+             "kind": "primitive",
+             "name": "boolean"
+           },
+           "description": "A person explicitly removed this machine's remote-group header; never set together with host_group. Absent means false."
+         },
         "extra": {
           "required": false,
           "type": {
@@ -13097,7 +13113,7 @@
               "name": "SidebarSectionSnapshot"
             }
           },
-          "description": "Sections in display order: {id, kind, title?, shows_title, region, look, arrangement, align, gap?, columns?, max_rows?, scroll, room?, order, keeps_closed}; unknown keys are kept."
+          "description": "Sections in display order: {id, kind, title?, shows_title, region, look, arrangement, align, gap?, columns?, max_rows?, scroll, room?, order, keeps_closed, host_group?, host_group_opt_out?}; unknown keys are kept."
         },
         "items": {
           "required": true,

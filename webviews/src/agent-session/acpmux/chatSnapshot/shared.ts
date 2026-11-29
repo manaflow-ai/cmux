@@ -50,6 +50,10 @@ export const SNAPSHOT_SCROLL_ATTRIBUTE = "data-cmux-snapshot-scroll";
 /// The plain field drawn over the copy's prompt, which takes clicks and typing until the live prompt is
 /// up (skeleton.ts); it lives in the page's light DOM, outside `#root`.
 export const SNAPSHOT_SKELETON_ATTRIBUTE = "data-cmux-snapshot-skeleton";
+/// On the page's root while that field holds text: the live prompt's placeholder under it hides
+/// (markdownField.css), however late the live composer mounts, so the two never draw over each other
+/// (https://github.com/manaflow-ai/cmux/issues/66496).
+export const SNAPSHOT_TYPED_ATTRIBUTE = "data-cmux-snapshot-typed";
 /// A shadow root's adopted sheets, by index in the snapshot's `sheets`.
 export const SNAPSHOT_SHEETS_ATTRIBUTE = "data-cmux-snapshot-sheets";
 /// The page's stylesheet, a `<link>` to `pane.css` beside the page (build-agent-pane-web.sh). Its

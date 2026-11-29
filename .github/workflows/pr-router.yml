@@ -625,6 +625,9 @@ jobs:
       source_ref: ${{ github.sha }}
       validate_live_base: true
       force_web: ${{ contains(fromJSON(needs.route.outputs.table || '[]'), 'web-browser') }}
+      # The bundles' only readers here: size-budget and web-pipeline (their `if:`s, start and table). Without them it
+      # validates the live base and uploads no artifact (the callee's publish input).
+      publish: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-size-budget.yml') || (contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml') && contains(fromJSON(needs.route.outputs.table || '[]'), 'web-browser')) }}
     permissions:
       contents: read
       id-token: write

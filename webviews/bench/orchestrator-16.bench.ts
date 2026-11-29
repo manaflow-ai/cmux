@@ -51,11 +51,16 @@ const UNTHROTTLED = process.env.UNTHROTTLED === "1";
 /// ORCH_PROFILE=1: an unminified, source-mapped build and a CPU profile of the streaming window, its top functions per
 /// second (inclusive and self) printed after the rows. The profiler costs frame time: its run is not a row to publish.
 const PROFILE = process.env.ORCH_PROFILE === "1";
-/// ORCH_ROUNDS=N: N idle+streaming windows on the same page, rows from the median round by streaming p99 (all rounds in
-/// summary.json). One 30 s window's p99 is its ~18th-worst frame, so one host stall moves it: the fleet pool read 3.0, 7.9
+/// ORCH_ROUNDS=N: N idle+streaming windows on the same page, rows from the median round by streaming p99 among the quiet
+/// rounds (idle p99 <= QUIET_IDLE_P99_MS), or among all when none is quiet (all rounds and the pick in summary.json).
+/// One 30 s window's p99 is its ~18th-worst frame, so one host stall moves it: the fleet pool read 3.0, 7.9
 /// and 3.4 ms on three back-to-back runs of one commit (cmux#65689), and NOW reads the worst host's newest run.
 /// ORCH_PROFILE profiles only the first round.
 const ROUNDS = Math.max(1, Math.floor(Number(process.env.ORCH_ROUNDS ?? 1)));
+/// A round whose idle p99 is over this was measured on a contended host: cmuxterm-hq's
+/// tools/fleet-reconcilers/now_competitive_orchestrator.py skips such a run, so picking it publishes nothing NOW reads
+/// (probe run 46215147190: rounds 7.3/13.9/12.7 ms at idle 2.2/3.4/4.5 ms published the skipped 12.7).
+const QUIET_IDLE_P99_MS = 4;
 const FRAME_MS = 1000 / 60;
 /// The goal's bar: a frame that takes longer than this is over.
 const FRAME_BAR_MS = 16;
@@ -583,8 +588,12 @@ try {
     stopStream();
   }
   const roundP99 = (r: Round) => pct(r.busy.work, 0.99);
-  const byP99 = [...rounds].sort((a, b) => roundP99(a) - roundP99(b));
-  const { idle, busy, streamed } = byP99[Math.floor((byP99.length - 1) / 2)]!;
+  const roundIdleP99 = (r: Round) => pct(r.idle.work, 0.99);
+  const quiet = rounds.filter((r) => roundIdleP99(r) <= QUIET_IDLE_P99_MS);
+  const pool = quiet.length > 0 ? quiet : rounds;
+  const byP99 = [...pool].sort((a, b) => roundP99(a) - roundP99(b));
+  const picked = byP99[Math.floor((byP99.length - 1) / 2)]!;
+  const { idle, busy, streamed } = picked;
   const trayChildren = await page.evaluate(
     (names) => names.filter((name) => document.body.innerText.includes(name)).length,
     Array.from({ length: CHILDREN }, (_, i) => childName(i)),
@@ -617,7 +626,16 @@ try {
     events_per_s: streamed.events / SECONDS,
     changes_per_s: streamed.changes / SECONDS,
     children_named_on_page: trayChildren,
-    rounds: rounds.map((r) => ({ frame_ms_p99: roundP99(r), idle_frame_ms_p99: pct(r.idle.work, 0.99) })),
+    rounds: rounds.map((r) => ({ frame_ms_p99: roundP99(r), idle_frame_ms_p99: roundIdleP99(r) })),
+    round_picked: {
+      index: rounds.indexOf(picked),
+      quiet_rounds: quiet.length,
+      quiet_idle_p99_ms: QUIET_IDLE_P99_MS,
+      why:
+        quiet.length > 0
+          ? `median by streaming p99 of the ${quiet.length} round(s) with idle p99 <= ${QUIET_IDLE_P99_MS} ms`
+          : `no round had idle p99 <= ${QUIET_IDLE_P99_MS} ms: median by streaming p99 of all ${rounds.length}`,
+    },
   });
   fs.writeFileSync(path.join(runDir, "summary.json"), JSON.stringify(summary, null, 2));
   fs.writeFileSync(path.join(runDir, "frames.json"), JSON.stringify({ busy, idle }));

@@ -554,6 +554,8 @@ jobs:
           POST_MERGE_GALLOP: ${{ vars.POST_MERGE_GALLOP }}
           # 0: a culprit's confirm round renders again even when the same round already finished (earlier_confirm_round).
           POST_MERGE_CONFIRM_REUSE: ${{ vars.POST_MERGE_CONFIRM_REUSE }}
+          # 0: a culprit's confirm round starts all its runs at once; else red-1/green-1 first, the rest once they agree.
+          POST_MERGE_CONFIRM_STAGED: ${{ vars.POST_MERGE_CONFIRM_STAGED }}
           # Daily probe cap per suite job (job_probes_per_day): over it a red is named only, no new bisect. 0: no cap.
           POST_MERGE_JOB_PROBES_PER_DAY: ${{ vars.POST_MERGE_JOB_PROBES_PER_DAY }}
         run: |

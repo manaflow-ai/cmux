@@ -383,6 +383,30 @@ if run > "$tmp/out" 2>&1; then fail "a refused proposal push ended green: $(cat 
 [[ "$(remote_show "$graph")" == "graph for manifest v1" ]] || fail "the graph beside a refused proposal did not land: $(cat "$tmp/out")"
 [[ "$(remote_show "$setting")" == "setting v1" ]] || fail "a refused Swift rewrite was pushed onto the branch"
 grep -qF "$setting" "$tmp/out" || fail "the failed run does not name the rewrite it left out: $(cat "$tmp/out")"
+# GitHub refuses a push to base-autofix-sources that brings new commits touching workflow files with it
+# (run 46206767346: "Unable to determine if workflow can be created or updated due to timeout"). The
+# proposal is pushed as the base (no new commit) and then its one commit, so it still lands.
+setup
+cat > "$tmp/remote.git/hooks/pre-receive" <<'HOOK'
+#!/usr/bin/env bash
+while read -r old new ref; do
+  [[ "$ref" == refs/heads/base-autofix-sources && "$new" != 0000000000000000000000000000000000000000 ]] || continue
+  for c in $(git rev-list "$new" --not --all); do
+    git diff-tree --no-commit-id --name-only -r "$c" | grep -q '^\.github/workflows/' \
+      && { echo "Unable to determine if workflow can be created or updated due to timeout" >&2; exit 1; }
+  done
+  [[ "$(git rev-list --count "$new" --not --all)" -le 1 ]] || { echo "too many new commits for $ref" >&2; exit 1; }
+done
+exit 0
+HOOK
+chmod +x "$tmp/remote.git/hooks/pre-receive"
+(cd "$tmp/bot" && echo "setting rewritten" > "$setting" \
+  && git commit -q -am "chore(next): base autofix at ${base:0:12}" -m "- namespace rewrite in $setting")
+run > "$tmp/out" 2>&1 || fail "a proposal on the base was refused: $(cat "$tmp/out")"
+[[ "$(git -C "$tmp/remote.git" show "base-autofix-sources:$setting")" == "setting rewritten" ]] \
+  || fail "the Swift rewrite did not reach base-autofix-sources: $(cat "$tmp/out")"
+[[ "$(git -C "$tmp/remote.git" rev-parse base-autofix-sources^)" == "$(remote_tip)" ]] \
+  || fail "the proposal is not one commit on the base"
 # The uniffi bindings (scripts/ios-ffi-bindings.sh) are generator output, no rewrite: they land on the branch.
 setup
 ffi=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift

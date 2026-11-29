@@ -1237,6 +1237,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
         for inventory, flags, message in (
                 ({"commit": "b" * 40, "updated": 3, "update_failed": 0}, {}, "not the channel's"),
                 ({"commit": self.BUILD, "updated": 3, "update_failed": 1}, {}, "1 update-failed"),
+                ({"commit": self.BUILD, "updated": 3, "update_failed": 0, "turns_lost": 2}, {}, "2 turns lost"),
                 ({"commit": self.BUILD, "updated": 0, "update_failed": 0}, {}, "0 of the 1 machines"),
                 ({"commit": self.BUILD, "updated": 2, "update_failed": 0}, {"min_updated": 5}, "2 of the 5"),
                 ({"commit": self.BUILD, "updated": "3", "update_failed": 0}, {}, "not counts"),
@@ -1311,6 +1312,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
                 (None, "no inventory"),
                 ({"commit": "b" * 40, "updated": 3, "update_failed": 0}, "no inventory"),
                 ({"commit": self.BUILD, "updated": 3, "update_failed": 2}, "2 update-failed"),
+                ({"commit": self.BUILD, "updated": 3, "update_failed": 0, "turns_lost": 1}, "1 turns lost"),
                 ({"commit": self.BUILD, "updated": 0, "update_failed": 0}, "0 of the 1"),
                 ({"commit": self.BUILD, "updated": "3", "update_failed": 0}, "no inventory")):
             with self.subTest(inventory=inventory):
@@ -1409,6 +1411,20 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertEqual(self.shares(), (0, 100))
         code, _, err = self.step({"commit": self.BUILD, "updated": 3, "update_failed": 1})
         self.assertEqual(code, channel.HOLD)
+
+    def test_turns_lost_holds_every_ring_and_its_absence_or_zero_does_not(self):
+        """A graceful update cuts no turn (census rollout `turns_lost`): any holds like an update-failed; 0, a missing
+        field (a census from before it) or a value that is not a count changes nothing."""
+        self.assert_ok(self.point(self.ring_build(10, 100)))
+        code, out, err = self.step(self.ok() | {"turns_lost": 1})
+        self.assertEqual(code, channel.HOLD, err)
+        self.assertIn("1 turns lost", err)
+        self.assertFalse(out.exists())
+        for value in (0, None, "3", True):
+            with self.subTest(value=value):
+                inventory = self.ok() if value is None else self.ok() | {"turns_lost": value}
+                code, _, err = self.step(inventory)
+                self.assertEqual(code, 0, err)
 
     def test_a_one_ring_file_steps_as_before(self):
         self.assert_ok(self.point(self.build(pct=10)))
@@ -1737,16 +1753,46 @@ class CloudMachinePoint(unittest.TestCase):
         path.write_bytes(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
         return path
 
-    def point(self, payload, *extra, run_id="1"):
+    def point(self, payload, *extra, run_id="1", env_extra=None, ok=True):
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
         env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
                "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
                "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
-               "FAKE_TREE_KEYS": json.dumps(self.trees)}
+               "FAKE_TREE_KEYS": json.dumps(self.trees), **(env_extra or {})}
         result = subprocess.run(["bash", "scripts/ci/cmux-machine-channel-point.sh", str(payload), str(scratch),
                                  *extra], cwd=self.repo, env=env, text=True, capture_output=True)
-        self.assert_ok(result)
+        if ok:
+            self.assert_ok(result)
         return result
+
+    def fake_skew(self, code, last_line):
+        # scripts/ci/protocol_skew_check.py, as the gate sees it: its last line and exit code.
+        republish.Sandbox._exe(self.repo / "scripts/ci/protocol_skew_check.py",
+                               f"#!/usr/bin/env python3\nprint({last_line!r})\nraise SystemExit({code})\n")
+
+    def test_a_build_that_refuses_a_shipped_mac_app_holds_the_channel(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        self.fake_skew(1, "protocol skew: 1 refusal(s) against base, nightly 249ce9c515d")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2", ok=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("would refuse a Mac app still shipped", result.stdout)
+        self.assertEqual((self.moves(), self.published()), (1, (self.B, THIN)))
+
+    def test_the_override_moves_past_a_skew_and_says_why(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        self.fake_skew(1, "protocol skew: 1 refusal(s) against base")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2",
+                            env_extra={"CLOUD_CHANNEL_SKEW_OVERRIDE": "fix forward #1"})
+        self.assertIn("CLOUD_CHANNEL_SKEW_OVERRIDE=fix forward #1", result.stdout)
+        self.assertEqual((self.moves(), self.published()), (2, (self.D, OTHER)))
+
+    def test_a_skew_check_that_could_not_run_warns_and_moves(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        for code, line in ((2, "protocol skew: the channel's commit could not be read (x)"), (1, "Traceback")):
+            self.fake_skew(code, line)
+            result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2")
+            self.assertIn("moves unjudged", result.stdout)
+        self.assertEqual(self.published(), (self.D, OTHER))
 
     def moves(self):
         log = self.tmp / "uploads.log"

@@ -732,7 +732,10 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     server.code_mode = code_mode;
     server.computer_use_only = computer_use_only;
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
-    server.exec_listings = upstream_listing::default_dir();
+    // Behind acpmux's MCP gateway no notice of this server reaches the client, so a stored first
+    // answer could never be corrected there; the gateway starts a chat from its own kept answers.
+    server.exec_listings = upstream_listing::default_dir()
+        .filter(|_| std::env::var_os(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV).is_none());
     server.upstreams = upstream::specs(std::env::var_os(upstream::ENV))
         .into_iter()
         .map(|spec| upstream::Proxied::new(upstream::Upstream::new(spec)))
@@ -1077,8 +1080,9 @@ impl<B: Backend> Server<B> {
         let Some((key, sent)) = self.exec_stale.take() else { return };
         let tools = code_mode::descriptors(&self.list(), self.computer_use_only);
         if !self.listed_whole() {
-            // The app or daemon did not answer: the stored answer, a whole one, stays; the watch
-            // tells the client once the app is back (`watch.rs`).
+            // The app did not answer: the stored answer, a whole one, stays; the watch tells the
+            // client to list again once the app answers (`watch.rs`). Not checked again here: a
+            // hung app would hold each message up for its read timeout.
             return;
         }
         if let Some(dir) = &self.exec_listings {

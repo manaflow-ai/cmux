@@ -72,6 +72,31 @@ fn a_restart_keeps_the_replica_and_its_actor() {
 }
 
 #[test]
+fn an_exchange_with_nothing_new_writes_no_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = Synced::open(Some(dir.path().join("a").join(FILE)));
+    let b = Synced::open(Some(dir.path().join("b").join(FILE)));
+    std::fs::create_dir_all(dir.path().join("a")).unwrap();
+    std::fs::create_dir_all(dir.path().join("b")).unwrap();
+    for i in 0..200 {
+        a.record(title_key(&format!("s{i}")), json!(format!("chat {i}")));
+    }
+    exchange(&a, &b);
+    let written = |s: &Synced| s.saved_bytes.load(std::sync::atomic::Ordering::Relaxed);
+    let (wa, wb) = (written(&a), written(&b));
+    assert!(wb > 0, "the first exchange saves what it brought");
+    // A peer reconnecting 50 times with nothing new: each exchange used to rewrite both files.
+    for _ in 0..50 {
+        exchange(&a, &b);
+    }
+    assert_eq!((written(&a), written(&b)), (wa, wb), "no bytes for exchanges that change nothing");
+    // A real edit still saves.
+    a.record(read_key("s1"), json!(true));
+    exchange(&a, &b);
+    assert!(written(&b) > wb);
+}
+
+#[test]
 fn keys_name_their_field() {
     assert_eq!(field(&title_key("a")), Some(Field::Title("a".into())));
     assert_eq!(field(&read_key("b")), Some(Field::Read("b".into())));

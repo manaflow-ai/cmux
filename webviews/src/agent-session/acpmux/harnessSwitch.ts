@@ -19,6 +19,7 @@ import {
   SIGN_IN_REQUIRED,
 } from "./startRefusal";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import { sentRowContent } from "./direct/queue";
 
 // A harness or model switch as an intent. The pick changes the
 // picker, the composer and the session header in the frame it happens: the store records it and
@@ -128,7 +129,9 @@ export const PREWARM_REPEAT_MS = 30_000;
 export const PICK_SESSION_POLL_MS = 50;
 
 export type SwitchConfig = { model?: string; mode?: string; options: Readonly<Record<string, string>> };
-export type QueuedSwitchPrompt = { id: string; text: string; at: number };
+/// A prompt the switch holds until its session takes it: its words and the attachments it goes with
+/// (a paste's chip, an image), which its row draws from the send on.
+export type QueuedSwitchPrompt = { id: string; text: string; attachments: readonly ComposerAttachment[]; at: number };
 
 /// The switch as the pane draws it. A new object on every change (useSyncExternalStore).
 export type SwitchView = {
@@ -1111,7 +1114,7 @@ export class HarnessSwitch {
           code: intent.code,
           ...(intent.signInExpired && { signInExpired: true as const }),
           ...(intent.cause && { cause: intent.cause }),
-          queued: intent.queued.map(({ id, text, at }) => ({ id, text, at })),
+          queued: intent.queued.map(({ id, text, attachments, at }) => ({ id, text, attachments, at })),
           config: intent.config,
           cwd: intent.cwd,
         },
@@ -1295,14 +1298,17 @@ export function applySwitch(
     ...(intent.cause && { cause: intent.cause }),
   };
   // A held prompt reads as sent: no start status on it (the Thinking line under it covers the
-  // start, conversation/turns.ts), and its footer keeps the room the sent prompt's has.
+  // start, conversation/turns.ts), and its footer keeps the room the sent prompt's has. It draws
+  // what its send's row and acpmux's echo draw (direct/queue.ts `sentRowContent`): its pastes and
+  // images with its words from the Enter, never its words alone with the rest popping in once the
+  // agent is up (#66280).
   const queued: AcpmuxRow[] = intent.queued.map((prompt) => ({
     id: `local-${prompt.id}`,
     // The sent prompt keeps this id as version 1, so its row draws again once it went.
     version: 0,
     at: prompt.at,
     kind: "user",
-    text: prompt.text,
+    ...sentRowContent(prompt.text, [...prompt.attachments]),
     pending: true,
     queued: prompt.id,
   }));

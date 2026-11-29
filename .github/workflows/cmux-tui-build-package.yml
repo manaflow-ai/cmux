@@ -383,7 +383,16 @@ jobs:
     # 60 fit the 16 vCPU Blacksmith legs with a warm sticky disk; a 4 vCPU
     # GitHub-hosted runner builds every fat-LTO cargo group cold (see "Make
     # room on a GitHub-hosted Linux runner").
-    timeout-minutes: 120
+    # FEAT_BUILD_HUNG_SLOT: a feat-cmux-next push's first attempt builds in the one feat-push group (one running,
+    # one pending), so a build whose runner died (outside shutdown signal, job still 'in_progress') holds the
+    # channel's only build slot until this timeout. 2026-11-29: run 46213756130 (window 02:00Z) sat in its three
+    # build jobs (141193163998, 141193164034, 141196300186) past 100 min while that branch's builds end in 5-10
+    # min; the cli channel stayed on b18fd87 (deploy_lag cli 108 min over 60). The first attempt gets 75 min;
+    # a re-run (attempt > 1, retry runners) and every other ref keep 120.
+    # Not 40: healthy feat-cmux-next Linux legs on a cold R2 cache run 40-47 min (run 46218316524: x86_64
+    # 03:02-03:42, aarch64 03:03-03:50), and run 46222825383 had both musl legs (141221334699, 141221334566)
+    # cancelled at exactly 40 min mid-cargo, so no cmux-tui tree published and nightly-next stayed on dddad3eb.
+    timeout-minutes: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1) && 75 || 120 }}
     permissions:
       contents: read
     strategy:

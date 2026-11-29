@@ -65,18 +65,19 @@ where
 
 /// An explicit Cloud start uses the image's team plane even if the profile carries a personal key.
 /// Managed settings can outrank our settings flag, so refuse if they control provider selection.
+/// A refusal names its gate (`claude.team.*`), which the start's error carries as `gate`: every
+/// gate here once refused with the same `route.unavailable` and a failed probe could not say
+/// which (production probe, 2026-11-29 00:52Z).
 pub(crate) async fn required_team_pair<F, Fut>(
     inputs: &Inputs<'_>,
     resolves: F,
-) -> Option<[(String, String); 2]>
+) -> Result<[(String, String); 2], &'static str>
 where
     F: FnOnce(String) -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
-    if !inputs.root.join("etc/cmux/agent-auth.sh").is_file()
-        || managed_provider_override(inputs.root)
-    {
-        return None;
+    if !inputs.root.join("etc/cmux/agent-auth.sh").is_file() {
+        return Err("claude.team.no_agent_auth");
     }
     let path = inputs.root.join("etc/cmux/model-plane.env");
     let owner = inputs.owner_cloud_image();
@@ -91,10 +92,18 @@ where
     // kept only the OpenAI pair hides the image's origin from `model_plane_var`, and every
     // explicit Cloud start refused with no route (production probe, 2026-11-28 07:45Z on).
     let origin = if owner { inputs.team_origin() } else { var("CMUX_CODEROUTER_URL") }
-        .filter(|origin| origin.starts_with("https://"))?;
+        .filter(|origin| origin.starts_with("https://"))
+        .ok_or(if owner { "claude.team.no_owner_origin" } else { "claude.team.no_origin" })?;
+    // A cmux Cloud image installs its edge route as managed settings (cmux-vm bake.ts
+    // `agentModelRouteFiles`) wherever the edge resolves: that is this very team route, not a
+    // provider that outranks it. Refusing it refused every explicit Cloud start on a gateway
+    // team's machine (production replies probe, 2026-11-29 00:52Z, image a41b4e66).
+    if managed_provider_override(inputs.root) && !managed_is_team_route(inputs.root, &origin) {
+        return Err("claude.team.managed_override");
+    }
     let base = var("ANTHROPIC_BASE_URL").unwrap_or_else(|| origin.clone());
     let key = var("ANTHROPIC_API_KEY").unwrap_or_else(|| PLACEHOLDER_KEY.to_owned());
-    cloud_pair(origin, base, key, resolves).await
+    cloud_pair(origin, base, key, resolves).await.ok_or("claude.team.host_unresolved")
 }
 
 async fn cloud_pair<F, Fut>(
@@ -359,6 +368,42 @@ fn managed_credential(path: &Path) -> bool {
 /// Managed provider settings outrank the endpoint's launch environment.
 pub(crate) fn managed_provider_override(root: &Path) -> bool {
     managed_credential(&root.join(MANAGED_SETTINGS))
+}
+
+/// Whether the managed settings route Claude to the team `origin` only: their
+/// `ANTHROPIC_BASE_URL` is on the origin's host, any key is the edge placeholder (as a value or
+/// the image's `printf` helper), and they set no other credential, header, provider switch or
+/// helper. The image's own managed route is exactly that; anything else outranks team mode.
+pub(crate) fn managed_is_team_route(root: &Path, origin: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(root.join(MANAGED_SETTINGS)) else { return false };
+    let Ok(Value::Object(settings)) = serde_json::from_str::<Value>(&text) else { return false };
+    let host = |url: &str| {
+        url.strip_prefix("https://")
+            .and_then(|rest| rest.split(['/', '?', '#']).next())
+            .filter(|h| !h.is_empty() && !h.contains('@'))
+            .map(str::to_ascii_lowercase)
+    };
+    let Some(team_host) = host(origin) else { return false };
+    let env = settings.get("env").and_then(Value::as_object);
+    let set = |k: &str| {
+        env.and_then(|e| e.get(k)).is_some_and(|v| {
+            !matches!(v, Value::Null) && v.as_str().is_none_or(|s| !s.trim().is_empty())
+        })
+    };
+    let base_ok = env
+        .and_then(|e| e.get("ANTHROPIC_BASE_URL"))
+        .and_then(Value::as_str)
+        .and_then(|b| host(b.trim()))
+        .is_some_and(|h| h == team_host);
+    let key_ok = env
+        .and_then(|e| e.get("ANTHROPIC_API_KEY"))
+        .is_none_or(|v| v.as_str() == Some(PLACEHOLDER_KEY));
+    let placeholder_helper = format!("printf %s '{PLACEHOLDER_KEY}'");
+    let helpers_ok = HELPERS.iter().all(|h| match settings.get(*h) {
+        None => true,
+        Some(v) => *h == "apiKeyHelper" && v.as_str() == Some(placeholder_helper.as_str()),
+    });
+    base_ok && key_ok && helpers_ok && !TEAM_CLEARS.iter().any(|k| set(k))
 }
 
 /// Keep the endpoint credential's launch independent of file and profile settings.

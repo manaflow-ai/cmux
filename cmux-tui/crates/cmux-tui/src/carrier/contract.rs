@@ -527,6 +527,16 @@ pub(super) fn phases_line_on(
     )
 }
 
+/// `line` (a phases line, newline-ended) with ` ticket_split=<name:ms,...>` last when the
+/// platform split the ticket, so readers that take the earlier fields by key read it as before.
+pub(super) fn with_ticket_split(mut line: String, split: Option<&str>) -> String {
+    if let Some(split) = split {
+        let at = line.len() - usize::from(line.ends_with('\n'));
+        line.insert_str(at, &format!(" ticket_split={split}"));
+    }
+    line
+}
+
 /// The carriers line, appended only to the connect log after an attempt's
 /// phases line (and after each resume's route line):
 /// `carrier.routes machine=<vm_id> phase=<connect|reconnect|resume> [ssh=<on|no_candidate|no_tunnel|no_key>] carrier=<relay:0|ssh:0|none> outcome=<ok|error_code> [why=<codes>] [ssh_stderr="<tail>"]`.

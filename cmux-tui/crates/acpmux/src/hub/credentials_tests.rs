@@ -737,6 +737,34 @@ async fn a_named_cloud_connection_refuses_respawn_until_the_owner_redelivers() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resending_a_bound_chats_credential_keeps_its_agent() {
+    // A Cloud chat's credential is bound to its connection; the Mac resends it. Its warm agent
+    // already runs on that token, so the resend restarts nothing and is acknowledged at once.
+    let hub = hub();
+    let bound = AgentCredential::parse(&json!({
+        "env": {CLAUDE_OAUTH: FIRST}, "connection": "personal-models"
+    }))
+    .unwrap();
+    let session = hub
+        .new_session(NewRequest {
+            cwd: Some(std::env::temp_dir()),
+            credential: Some(bound.clone()),
+            ..NewRequest::default()
+        })
+        .await
+        .unwrap();
+    let before = hub.child_for(&session).await.unwrap().generation;
+    for _ in 0..3 {
+        let reply = hub.update_credential(&session.id, bound.clone(), false).await.unwrap();
+        assert_eq!(reply["restart"], "none");
+    }
+    assert_eq!(hub.child_for(&session).await.unwrap().generation, before, "the same agent");
+    assert!(!session.respawn_when_quiet.load(std::sync::atomic::Ordering::SeqCst));
+    assert_ne!(hub.session_summary(&session)["credentialOnlyHere"], true, "the agent carries it");
+    hub.shutdown_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn legacy_refresh_cannot_replace_a_bound_chatgpt_credential() {
     let hub = hub_for("codex", &["python3", FAKE, "app-server"]);
     let credential =

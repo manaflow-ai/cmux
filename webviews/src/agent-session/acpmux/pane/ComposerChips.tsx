@@ -1,8 +1,9 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type AcpmuxSnapshot } from "../model";
 import { newTabChipSnapshot } from "../newtab/chipDefaults";
 import { useHarnessesPage } from "../harnesses/harnessesPage";
 import { holdCloudModePick } from "../cloudModePick";
+import { type NewChatModeBucket, rememberNewChatMode } from "../newChatMode";
 import {
   cloudPickShown,
   holdCloudAgentEffort,
@@ -144,15 +145,20 @@ function PickerChips({
   // page's snapshot names it goes to that agent's chat, never back to the one the page showed before
   // (cmux#59716: Opus 5.5, then Medium, switched the page back to Codex).
   const pickedHarness = useRef<string | undefined>(undefined);
-  // Dropped once the page names that agent itself, or has a session.
-  if (snapshot.summary?.sessionId || snapshot.summary?.harness === pickedHarness.current)
-    pickedHarness.current = undefined;
+  // Dropped once the page names that agent itself, or has a session (an effect, so render reads
+  // no ref; `start` applies the same test for a pick before the effect runs).
+  const summarySession = snapshot.summary?.sessionId;
+  const summaryHarness = snapshot.summary?.harness;
+  useEffect(() => {
+    if (summarySession || summaryHarness === pickedHarness.current) pickedHarness.current = undefined;
+  }, [summarySession, summaryHarness]);
   // `chat.new` for the same agent and folder is the switch already running, so a second pick
   // never restarts it.
   // `faceHarness`: the agent the chips name where the snapshot names none yet (ComposerPickers'
   // chip harness), the one a New Tab's mode pick starts.
   const start = (faceHarness?: string) => {
-    const harness = pickedHarness.current ?? snapshot.summary?.harness ?? faceHarness;
+    const picked = summarySession || summaryHarness === pickedHarness.current ? undefined : pickedHarness.current;
+    const harness = picked ?? summaryHarness ?? faceHarness;
     if (!startsChat || !harness || snapshot.summary?.sessionId) return;
     void callNative("chat.new", { harness, ...inFolder }).catch(() => undefined);
   };
@@ -175,6 +181,10 @@ function PickerChips({
       holdCloudModePick(shown.summary?.harness ?? faceHarness, modeId);
       return Promise.resolve();
     }
+    // The pick is also its bucket's last one (newChatMode.ts, cmux#57157), the mode the next new chat
+    // there starts in: Auto's and a Cloud chat's go to Cloud's bucket, a chat on This Mac's to This Mac's.
+    const bucket = modeBucket(snapshot);
+    if (bucket) rememberNewChatMode(bucket, shown.summary?.harness ?? faceHarness, modeId);
     if (!startsChat || window.cmuxAcpmuxActions?.["chat.mode"] !== undefined) return pickMode(modeId, faceHarness);
     return holdModePick(modeId, (held) => pickMode(held, faceHarness));
   };
@@ -289,4 +299,13 @@ function PickerChips({
 function withoutSession(snapshot: AcpmuxSnapshot): AcpmuxSnapshot {
   const { sessionId: _sessionId, ...rest } = snapshot;
   return rest as AcpmuxSnapshot;
+}
+
+/// The bucket a mode pick on this chat is remembered in (newChatMode.ts): Cloud's for Auto and a chat on a
+/// Cloud machine, This Mac's for a chat this Mac runs, none for another machine's (its own daemon keeps it).
+export function modeBucket(snapshot: AcpmuxSnapshot): NewChatModeBucket | undefined {
+  const summary = snapshot.summary;
+  if (snapshot.startsOnCloud === true || snapshot.cloudPicker === true || summary?.hostKind === "cloud") return "cloud";
+  if (snapshot.origin === "remote" || snapshot.origin === "peer" || summary?.peer || summary?.host) return undefined;
+  return "local";
 }

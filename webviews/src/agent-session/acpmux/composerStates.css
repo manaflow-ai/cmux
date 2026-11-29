@@ -91,8 +91,18 @@
   --agent-motion-send: 0ms !important;
   --agent-motion-send-fade: 0ms !important;
   --agent-motion-send-rise: 0ms !important;
-  /* A look's streamed-text fade (cmux.agentPane.style/1) goes to 0 with the host's. */
+  /* A look's streamed-text fade and send-slot morph (cmux.agentPane.style/1) go to 0 with the host's. */
   --cmux-motion-stream: 0ms !important;
+  --cmux-motion-morph: 0ms !important;
+}
+/* Off or reduced motion keeps cmux's send-slot morph, whatever a look sets (the guaranteed-invalid
+   value, so the reads above fall back to the host's move step and ease-out). */
+:root[data-agent-motion="off"],
+:root[data-agent-motion="reduced"],
+:root[data-cmux-motion="off"],
+:root[data-cmux-motion="reduced"] {
+  --cmux-motion-morph: initial;
+  --cmux-ease-morph: initial;
 }
 [data-chat-motion="minimal"] .acpmux-scroll[data-send-entrance] {
   --agent-motion-send: 0ms !important;
@@ -508,7 +518,6 @@
 :where(button).acpmux-plan:active,
 .acpmux-steer:active,
 .acpmux-mic:active,
-.acpmux-fast:active,
 .acpmux-location-button:active {
   transition-duration: 0s;
 }
@@ -580,8 +589,10 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-agent-motion="off"]) .acpmux-send > .acpmux-send-layer {
-    animation-duration: var(--agent-motion-move, 180ms);
-    animation-timing-function: var(--agent-ease-out);
+    /* A look may time the glyph turn itself (--cmux-motion-morph, --cmux-ease-morph,
+       cmux.agentPane.style/1); unset, the move step on the host's ease-out. */
+    animation-duration: var(--cmux-motion-morph, var(--agent-motion-move, 180ms));
+    animation-timing-function: var(--cmux-ease-morph, var(--agent-ease-out));
     animation-fill-mode: both;
   }
   :root:not([data-agent-motion="off"]) .acpmux-send-layer[data-send-morph="scale"][data-send-layer="in"] {
@@ -757,8 +768,7 @@ button.acpmux-send:disabled:not(.acpmux-cancel):not(.acpmux-send-ready) {
   .acpmux-send {
     transition: background-color var(--agent-motion-hover) var(--agent-ease-out);
   }
-  .acpmux-mic,
-  .acpmux-fast {
+  .acpmux-mic {
     transition:
       background-color var(--agent-motion-hover) var(--agent-ease-out),
       color var(--agent-motion-hover) var(--agent-ease-out);

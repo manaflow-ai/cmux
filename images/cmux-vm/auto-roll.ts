@@ -508,6 +508,21 @@ const gitOut = (args: string[]) => {
   return r.stdout.trim();
 };
 
+/**
+ * The line of a failed pin-cmux-tui.ts that says why. Bun ends an uncaught throw with its own banner
+ * ("Bun v1.4.4 (Linux x64)"), so the last stderr line named Bun, not the error: roll 46211767997 (2026-11-29 01:40Z)
+ * read "cmux-tui 25866b365996 is not published for the image: Bun v1.4.4 (Linux x64)" for a build the Cloud machine
+ * channel was serving, and the same pin passed by hand an hour later. The error line wins; else the last line that is
+ * not the banner or a stack frame.
+ */
+export function pinError(stderr: string): string {
+  const lines = stderr.split("\n").map((l) => l.trim()).filter(Boolean);
+  const error = lines.find((l) => /^(error:|\w*Error\b)/u.test(l));
+  if (error) return error;
+  const rest = lines.filter((l) => !/^Bun v\d/u.test(l) && !/^at\s/u.test(l) && !/^\d+\s*\|/u.test(l));
+  return rest.pop() ?? "no stderr";
+}
+
 export type FixCommit = { sha: string; mergedAt: string; subject: string };
 const FIX_LIMIT = 100;
 const fixCommits = (range: string, paths: string[]): FixCommit[] => {
@@ -520,6 +535,19 @@ const fixCommits = (range: string, paths: string[]): FixCommit[] => {
 };
 
 export type Plan = { roll: boolean; reason: string; pin: string; cmuxTui: string; dryRun: boolean; fixes: FixCommit[]; fixesTruncated: boolean };
+
+/**
+ * What a plan means for the run: "rolled" bakes; "not-rolled" is a routine no-op (nothing new, already pinned, off);
+ * "stuck" is a no-op because something failed (a pin that would not fetch, no commit list, no published build), so the
+ * image falls behind. Run 46211767997 was "stuck" and read green with one summary line; the workflow now writes
+ * NOT ROLLED and a warning for it, a notice for "not-rolled", and neither fails the run.
+ */
+export type Outcome = "rolled" | "not-rolled" | "stuck";
+const STUCK = [/could not be pinned/u, /no commit list after the pin/u, /newest commits after the pin has a published build/u];
+export function outcomeOf(p: Pick<Plan, "roll" | "reason">): Outcome {
+  if (p.roll) return "rolled";
+  return STUCK.some((r) => r.test(p.reason)) ? "stuck" : "not-rolled";
+}
 
 export function modeOf(text: string): "off" | "dry-run" | "live" {
   const mode = (JSON.parse(text) as { mode?: unknown }).mode;
@@ -725,7 +753,7 @@ async function plan(opts: { event: string; commit: string; before: string; dryRu
 
   // What the build would change in the lock (files.cmux.com only); unchanged binaries roll nothing.
   const pin = spawnSync("bun", [path.join(ROOT, "images/cmux-vm/pin-cmux-tui.ts"), "--commit", commit, "--lock", opts.lock], { encoding: "utf8", timeout: 180_000 });
-  if (pin.status !== 0) return none(`cmux-tui ${commit.slice(0, 12)} is not published for the image: ${pin.stderr.trim().split("\n").pop() ?? ""}`);
+  if (pin.status !== 0) return none(`cmux-tui ${commit.slice(0, 12)} could not be pinned (pin-cmux-tui.ts exit ${pin.status ?? pin.signal}): ${pinError(pin.stderr ?? "")}`);
   if ((JSON.parse(pin.stdout) as { unchanged: boolean }).unchanged) return none(`cmux-tui ${commit.slice(0, 12)} carries the pinned binaries`);
 
   const base = gitOk(["merge-base", "--is-ancestor", pinned, commit]) ? pinned : gitOut(["merge-base", pinned, commit]);
@@ -774,7 +802,7 @@ async function main(argv: string[]): Promise<number> {
       lock,
       channel: arg(rest, "--channel", process.env.CMUX_CLOUD_MACHINE_CHANNEL || CLOUD_MACHINE_CHANNEL),
     });
-    console.log(JSON.stringify(result, null, 2));
+    console.log(JSON.stringify({ ...result, outcome: outcomeOf(result) }, null, 2));
     return 0;
   }
   if (command === "behind") {

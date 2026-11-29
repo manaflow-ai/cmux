@@ -36,6 +36,8 @@ pub mod first_party_dir;
 #[cfg(all(test, unix))]
 mod fork_tests;
 mod lock_rank;
+#[cfg(unix)]
+pub(crate) mod machine_state_push;
 pub mod remote_host;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;
@@ -153,6 +155,7 @@ mod terminal_tail;
 pub use cmux_tui_util::terminal_respawn_text;
 #[cfg(test)]
 mod walk_counters;
+mod worker_admission;
 mod workspace_registry;
 /// A synthetic registry of a long-lived owner's shape (startup measurements).
 pub use workspace_registry::synth as synth_registry;

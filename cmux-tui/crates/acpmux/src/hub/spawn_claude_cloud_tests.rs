@@ -345,6 +345,36 @@ async fn a_discovered_claude_with_no_sign_in_gets_the_team_plane() {
     assert!(!data.to_string().contains("fixture-file-secret"));
     assert!(!refused.message.contains("fixture-file-secret"));
 
+    // The image's own managed edge route (cmux-vm bake.ts `agentModelRouteFiles`, installed
+    // where the edge resolves) is the team route: the explicit Cloud start takes it. Before, every
+    // explicit start on a gateway team's machine refused `route.unavailable` (production replies
+    // probe, 2026-11-29 00:52Z). Managed settings that route anywhere else still refuse.
+    std::fs::create_dir_all(root.join("etc/claude-code")).unwrap();
+    let managed = root.join("etc/claude-code/managed-settings.json");
+    let image_route = json!({
+        "cleanupPeriodDays": 99999,
+        "env": {"ANTHROPIC_BASE_URL": "https://localhost"},
+        "apiKeyHelper": format!("printf %s '{}'", crate::codex_cloud_auth::PLACEHOLDER_KEY),
+    });
+    std::fs::write(&managed, image_route.to_string()).unwrap();
+    let team = hub
+        .spawn_profile_for(&requested, &personal, &none)
+        .await
+        .unwrap_or_else(|e| panic!("the image's managed team route refused: {e:?}"));
+    assert_eq!(team.env["ANTHROPIC_BASE_URL"], "https://localhost");
+    for foreign in [
+        json!({"env": {"ANTHROPIC_BASE_URL": "https://other.test"}}),
+        json!({"env": {"ANTHROPIC_BASE_URL": "https://localhost", "ANTHROPIC_AUTH_TOKEN": "t"}}),
+        json!({"env": {"ANTHROPIC_BASE_URL": "https://localhost"}, "apiKeyHelper": "cat /k"}),
+        json!({"env": {"ANTHROPIC_BASE_URL": "https://localhost", "CLAUDE_CODE_USE_BEDROCK": "1"}}),
+    ] {
+        std::fs::write(&managed, foreign.to_string()).unwrap();
+        let refused = hub.spawn_profile_for(&requested, &personal, &none).await.err();
+        let reason = refused.and_then(|e| e.data).map(|d| d["reason"].clone());
+        assert_eq!(reason, Some(json!("route.unavailable")), "{foreign}");
+    }
+    std::fs::remove_file(&managed).unwrap();
+
     std::fs::remove_file(root.join("etc/cmux/model-plane.env")).unwrap();
     let refused = hub.spawn_profile_for(&requested, &personal, &none).await.err().unwrap();
     assert_eq!(refused.data.unwrap()["reason"], "route.unavailable");

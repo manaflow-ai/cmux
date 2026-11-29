@@ -1467,7 +1467,7 @@ impl Worker {
     /// sampled woken machines held a 443 socket in close_wait or last_ack). Closing here, right
     /// after the answer, ends the connection well before the 2 s the Cloud waits after the newest
     /// reply before it pauses (cmux-platform#2613). The next report dials a fresh connection.
-    fn drive(&mut self, mut queue: Vec<OpRequest>) {
+    fn drive(&mut self, queue: Vec<OpRequest>) {
         let sent = !queue.is_empty();
         self.drive_queue(queue);
         if sent && let Some(live) = &self.live {

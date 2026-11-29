@@ -18,7 +18,9 @@ name: cmux-next base autofix
 # scripts/cmux-next/autofix-clippy.sh --affected), cargo fmt
 # in cmux-tui and the OptChat crates, the acpmux protocol IR and ABI surface (acpmux's
 # protocol tests with ACPMUX_PROTOCOL_BLESS=1, which bless the surface only when every
-# ABI break has a compat rule), and every tracked Cargo.lock that no longer
+# ABI break has a compat rule), the phone API contract (cmux-mobile-host's
+# phone_api_contract test with CMUX_UPDATE_PHONE_API=1, likewise only under a
+# phone-api.compat.json rule for every break), and every tracked Cargo.lock that no longer
 # matches its workspace's manifests (scripts/cmux-next/cargo-locks.py fix: a
 # manifest change in one workspace can leave another's lock stale, as
 # eb4f3eb1d94's direct push did to cmux-app-ffi). Each
@@ -1288,6 +1290,7 @@ jobs:
           CLOUD: ${{ steps.areas.outputs.cloud }}
           LOCKS: ${{ steps.areas.outputs.locks }}
           ACPMUXIR: ${{ steps.areas.outputs.acpmuxir }}
+          PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
           FMT: ${{ steps.areas.outputs.fmt }}
           CLIPPY: ${{ steps.areas.outputs.clippy }}
@@ -1411,6 +1414,7 @@ jobs:
           CLOUD: ${{ steps.areas.outputs.cloud }}
           LOCKS: ${{ steps.areas.outputs.locks }}
           ACPMUXIR: ${{ steps.areas.outputs.acpmuxir }}
+          PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
           FMT: ${{ steps.areas.outputs.fmt }}
           CLIPPY: ${{ steps.areas.outputs.clippy }}

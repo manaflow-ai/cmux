@@ -1434,7 +1434,7 @@ export const SubagentTray = memo(function SubagentTray({
               aria-label={t("tray.tuck")}
               onClick={onTuck}
             >
-              <Icon name="action.hide" size={14} row />
+              <Icon name="action.hide" size={12} />
             </Button>
           </Tooltip>
         )}
@@ -1447,7 +1447,7 @@ export const SubagentTray = memo(function SubagentTray({
               aria-label={t("backgroundTasks.open")}
               onClick={onOpenPanel}
             >
-              <Icon name="panel.right" size={14} row />
+              <Icon name="panel.right" size={12} />
             </Button>
           </Tooltip>
         )}

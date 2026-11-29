@@ -82,6 +82,7 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+            /cmux-next-ios/verify/agent-cli-hybrid/
           sparse-checkout-cone-mode: false
       - name: Checkout
         if: ${{ !(format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted')) }}
