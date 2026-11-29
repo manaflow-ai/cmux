@@ -14,7 +14,9 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     let list: ChatTranscriptList
     private let running: () -> Bool
     /// Whether the end is followed (the reader on it, by their own scroll or at rest there).
-    private(set) var follow: SubagentFollow
+    private(set) var follow: SubagentFollow {
+        didSet { syncFollowing() }
+    }
     /// The first layout with rows placed the transcript (its top, or its end while running).
     private(set) var positioned = false
     private var contentHeight: CGFloat = 0
@@ -45,6 +47,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
             return self.follow.sizeChangeAnchor(running: self.running()) == .bottom
         }
         list.collectionView.didLayout = { [weak self] in self?.laidOut() }
+        syncFollowing()
     }
 
     @available(*, unavailable)
@@ -52,6 +55,17 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
 
     /// The end is kept in view: the reader is on it and the subagent runs.
     var follows: Bool { follow.follows && running() }
+
+    /// The list reads from its surface (`following`) whether the end is followed. While it is not,
+    /// the list anchors the reader (rows laid out or resized above them move nothing they see) and
+    /// lays out streamed rows off screen only when they come into view. The surface is this host's
+    /// own and said following always, so a reader away from the end was never anchored: each
+    /// off-main layout landing above them moved what they read by its estimate's error (#47189
+    /// review). It says `follows`, the state the layout's size-change anchor reads too.
+    private func syncFollowing() {
+        let follows = follows
+        if list.surface.following != follows { list.surface.following = follows }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -85,6 +99,8 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         guard scrollView.bounds.height > 0, scrollView.contentSize.height > 0 else { return }
         let grew = scrollView.contentSize.height > contentHeight
         contentHeight = scrollView.contentSize.height
+        // The subagent can finish with no change to `follow` (which syncs it as it changes).
+        syncFollowing()
         // Under the finger nothing moves the transcript but the finger.
         guard !scrollView.isTracking, !scrollView.isDragging else { return }
         if !positioned {

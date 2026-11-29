@@ -286,13 +286,6 @@ struct SubagentFollow: Equatable {
         }
         return follows && running && grew
     }
-
-    /// The content offset after the content's height changes from `old` to `new` under `anchor`
-    /// (SwiftUI's size-change anchor: the top keeps the offset, the bottom keeps the distance to
-    /// the end).
-    static func offset(_ offset: Double, anchor: Anchor, old: Double, new: Double) -> Double {
-        anchor == .bottom ? offset + (new - old) : offset
-    }
 }
 
 /// How far below the screen the end of a following subagent transcript got, over every layout

@@ -397,6 +397,10 @@ final class EventInspectorRows {
         let first = journal.firstID
         if generation == journal.generation {
             matched += held[heldHead...].filter { $0.id >= first }
+            // The tap took in every record since the hold began (`held` has the ones that match),
+            // so the next read starts after them. Left where the last read put it, the next read
+            // added the records since then a second time: duplicate ids in the list (#47189 review).
+            nextID = journal.nextID
         }
         held = []
         heldHead = 0
@@ -405,10 +409,17 @@ final class EventInspectorRows {
         released &+= 1
     }
 
-    /// The pill: the held records land. Returns the newest landed record's id (where the jump goes).
+    /// The pill: the held records land, and the list goes on holding, since the reader is still
+    /// away from the top (the jump leaves the section header above the newest row). The hold is
+    /// driven by the reader's place changing (24 pt from the top), and a release with no change of
+    /// place left the list not holding while away: rows came in above the reader every frame
+    /// (#47189 review). Back at the top, the place changes and the hold ends. Returns the newest
+    /// landed record's id (where the jump goes).
     func landHeld(journal: AgentEventJournal) -> Int? {
         let newest = newestHeldID
+        let away = holding
         setHolding(false, journal: journal)
+        if away { setHolding(true, journal: journal) }
         return newest
     }
 
@@ -452,6 +463,12 @@ final class EventInspectorRows {
 
     init(offMainAbove: Int = 64 << 10) {
         self.offMainAbove = offMainAbove
+    }
+
+    /// Left while holding (the reader went back from a scrolled list): the journal, which lives as
+    /// long as the chat's source, keeps no tap of ours.
+    isolated deinit {
+        if let tapToken { tappedJournal?.untap(tapToken) }
     }
 
     func setQuery(_ text: String, journal: AgentEventJournal) {
@@ -561,6 +578,20 @@ final class EventInspectorRows {
             head = 0
             nextID = journal.firstID
             dropHeld()
+            if holding {
+                // Cleared while held: what came after the Clear stays held behind the pill. The
+                // records the tap held since then were let go with the old ones just above, and
+                // the hold reads from the journal's end, so they would never come back (#47189
+                // review: "7 events" over 2 rows).
+                for event in journal.events(from: journal.firstID) {
+                    if !shownQuery.isEmpty {
+                        matchCalls += 1
+                        guard event.matches(shownQuery) else { continue }
+                    }
+                    held.append(event)
+                }
+                arrivedWhileHeld = held.count
+            }
         }
         if holding {
             // Only counted (each record matched once, as it comes); the rows stay as they are.
