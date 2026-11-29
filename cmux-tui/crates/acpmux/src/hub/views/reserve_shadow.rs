@@ -137,6 +137,7 @@ impl Shadow {
     }
 }
 
+// test-hook-allow: holds no hook; the daemon's shadow-run state, plain data (cmux-host-budget's ReserveTracker and ReserveReason)
 static SHADOW: Mutex<Option<Shadow>> = Mutex::new(None);
 
 /// `host_pressure.reserve` for this daemon now, or `None` when the rule has nothing to read

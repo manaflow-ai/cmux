@@ -331,7 +331,7 @@ pub(crate) async fn run(cmd: ChatsCmd, json_out: bool) -> Result<()> {
             let result = client.request("_acpmux/chat_export", params).await?;
             let text = result.get("content").and_then(Value::as_str).unwrap_or("{}").to_owned();
             if let Some(path) = output {
-                crate::home_fs::write(&path, text)?;
+                std::fs::write(&path, text)?;
                 if json_out {
                     print_json(&json!({"path": path, "chatCount": result.get("chatCount")}));
                 } else {
