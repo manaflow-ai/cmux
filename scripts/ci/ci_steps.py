@@ -766,8 +766,9 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             # (the long ones: 15 to 65 minutes) would only spend the machine, so it is skipped. `alone_on_red`
             # (the post-merge batch, which nothing re-runs) runs it anyway: it is that commit's only run of it.
             alone = [s for s in steps if s.alone]
-            red = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
-            if red is not None and alone_on_red and alone_deadline is not None and alone:
+            # Not `red`: run_and_print reads that Event when it runs an alone step below.
+            red_before_alone = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
+            if red_before_alone is not None and alone_on_red and alone_deadline is not None and alone:
                 # Red already: a turn of the order, so each alone step gets its run on a base that stays red.
                 turn = alone_turn % len(alone)
                 alone = alone[turn:] + alone[:turn]
