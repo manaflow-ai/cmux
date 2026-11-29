@@ -8,6 +8,7 @@ pub mod color_transition;
 pub mod path;
 pub mod policy;
 pub mod scene;
+pub mod schedules;
 pub mod spring;
 pub mod tokens;
 
@@ -437,7 +438,7 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             let r: ColorRequest = parse(request)?;
             reply(&r.transition.mix(r.from, r.to, r.t))
         }
-        _ => Err(OpError::Unknown),
+        _ => schedules::call(name, request),
     }
 }
 
