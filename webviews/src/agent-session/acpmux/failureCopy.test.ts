@@ -5,10 +5,10 @@ import {
   failureCopy,
   failureKind,
   failureRecovery,
+  isAccountLimit,
   isAuthenticationFailure,
   isTeamMachineSignIn,
   limitResetsAt,
-  isAccountLimit,
   limitResetWords,
 } from "./failureCopy";
 import { currentLanguage, STRING_TABLES, type Translate, translatorFor } from "./i18n";
@@ -47,6 +47,24 @@ test("capacity, a quit agent and a typed exit keep their own kind", () => {
   expect(failureKind("503 Service Unavailable: stream disconnected")).toBe("rate-limited");
   expect(failureKind("agent process closed: broken pipe")).toBe("agent-exited");
   expect(failureKind("stream disconnected", undefined, "agent_exited")).toBe("agent-exited");
+});
+
+// cmux#57823: the sr2 gateway's own first-byte deadline is a 503 `overloaded_error`, and the card
+// said "rate limited or out of capacity" while the gateway, not the model, was stuck. It says what
+// happened, with the wait the gateway names; a deadline after the model was called stays capacity.
+test("the gateway's own deadline before calling the model is not a rate limit", () => {
+  const t = translatorFor("en");
+  const sr2 = { name: "Claude Code (sr2 internal)", harness: "claude-sr2" };
+  const stalled =
+    "API Error: 503 subrouter gateway had no response within 1m0s (before the upstream call); retry. This is a server-side issue, usually temporary \u2014 try again in a moment. If it persists, check your inference gateway (127.0.0.1:58741).";
+  expect(failureKind(stalled, sr2)).toBe("gateway-stalled");
+  expect(failureCopy(t, stalled, sr2)).toBe(
+    "Claude Code (sr2 internal)'s gateway did not answer within 1m0s and never reached the model. This is the gateway, not a rate limit: try again, or switch model.",
+  );
+  expect(failureRecovery("gateway-stalled")).toBe("retry");
+  const upstream =
+    "API Error: 503 subrouter gateway had no response within 1m30s (waiting for the upstream's response headers); retry";
+  expect(failureKind(upstream, sr2)).toBe("rate-limited");
 });
 
 // A team Cloud machine takes no personal login (CloudHarnessLoginDecision `guest-not-owner`, guest
@@ -223,6 +241,19 @@ test("an own key's account out of credit reads as no-credit, not a rate limit", 
   ])
     expect(failureKind(message, claude), message).toBe("rate-limited");
   expect(failureKind(undefined, claude, "rate_limited")).toBe("rate-limited");
+  // Read by the vocabulary every surface shares (web/services/upstreamError.ts, ask-616b73f6bc):
+  // the worker gateway's "at its call limit" is capacity (was "other"), and a status after an
+  // underscore is a status as the crate reads it (was "other").
+  for (const message of [
+    "502 the gateway is at its call limit; retry",
+    "502 the gateway is at its call limit; retry-after: 5",
+    "upstream status_529",
+    "HTTP_429",
+  ])
+    expect(failureKind(message, claude), message).toBe("rate-limited");
+  // ... and a number that only contains 503/529 is not one.
+  for (const message of ["waited 2503s for the build", "request id 5290 failed"])
+    expect(failureKind(message, claude), message).not.toBe("rate-limited");
   expect(failureKind("Not enough cmux credits for this call. Add credits or use your own API key.")).toBe(
     "needs-credits",
   );
