@@ -157,10 +157,13 @@ public struct WorkspaceSpawn: Sendable {
                                       currentMachine: setting.currentMachine, named: setting.named),
             placing: SpawnPlacing(hasSlot: slot != nil, placesBySetting: placesBySetting, placesFromCurrent: placesFromCurrent))
         guard let answer = WorkspaceCreationFFI.call("spawn_placement", request, as: SpawnPlacementReply.self) else { return (nil, nil) }
-        func slot(_ answered: AnchorReply?) -> NewWorkspaceDefaultSlot? {
-            answered.map { var rule = setting; rule.current = $0.current; return rule }
+        func kept(_ answered: AnchorReply?) -> NewWorkspaceDefaultSlot? {
+            guard let answered else { return nil }
+            var rule = setting
+            rule.current = answered.current
+            return rule
         }
-        return (slot(answer.row), slot(answer.rule))
+        return (kept(answer.row), kept(answer.rule))
     }
 
     /// What a new workspace's first terminal starts with (``TerminalStart``). On this Mac (`local`) it gets the app's
