@@ -887,7 +887,7 @@ jobs:
     # Why: note-87. A pull request skips it (its step only asks on a feat-cmux-next push; dependents take a
     # pull request as current): about 7,000 PR runs a day held a runner to print current=true.
     needs: [postmerge-batch]
-    if: ${{ !cancelled() && (inputs.same_tree_sha == '') && github.event_name != 'pull_request' }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && (inputs.same_tree_sha == '') }}
     name: cmux-next push head preflight
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-linux' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && 'cmux-linux' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 2
@@ -4430,10 +4430,45 @@ jobs:
           overwrite: true
 
   # Why: note-55
+  # Why: 2026-11-29-daemon-test-fleet.md
+  daemon-test-fleet:
+    needs: [path_route, push-head-preflight, web-bundles]
+    if: ${{ inputs.same_tree_origin != 'push' && !cancelled() && github.event_name != 'pull_request' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && needs.path_route.outputs.daemon == 'true' && needs.push-head-preflight.outputs.current == 'true' && needs.path_route.outputs.tree_state == 'ready') || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'daemon'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_CMUX_NEXT_DAEMON_TEST_STEP != '0' && needs.path_route.outputs.generated_host != 'daemon-test' }}
+    name: cmux-next daemon tests (build fleet)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    permissions:
+      contents: read
+    timeout-minutes: 135
+    outputs:
+      verdict: ${{ steps.run.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            .github/actions/fleet-client
+            scripts/ci/fleet_client_fetch.py
+            scripts/ci/cmux-next-steps/daemon-test-fleet-wait.sh
+            scripts/ci/reset-stale-submodules.sh
+          persist-credentials: false
+      - run: scripts/ci/reset-stale-submodules.sh
+      - id: fleet
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      - id: run
+        env:
+          REF: ${{ inputs.same_tree_sha || github.sha }}
+          TREE_KEY: ${{ inputs.same_tree_sha == '' && needs.path_route.outputs.tree_fetch_key || '' }}
+          PUBLISHER_SHA: ${{ inputs.same_tree_sha == '' && github.event_name != 'pull_request' && github.sha || '' }}
+          XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
+        run: bash scripts/ci/cmux-next-steps/daemon-test-fleet-wait.sh
+
   daemon-test:
-    needs: [path_route, macos-placement, push-head-preflight, web-bundles]
+    needs: [path_route, macos-placement, push-head-preflight, web-bundles, daemon-test-fleet]
     # Why: note-240
-    if: ${{ (inputs.same_tree_origin != 'push' && !cancelled() && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && (github.event.pull_request.head.repo.full_name == github.repository || contains(needs.path_route.outputs.labels, ',full-ci,'))) && ((inputs.same_tree_sha == '' && needs.path_route.outputs.daemon == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && needs.path_route.outputs.tree_state == 'ready') || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'daemon')))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ ((inputs.same_tree_origin != 'push' && !cancelled() && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && (github.event.pull_request.head.repo.full_name == github.repository || contains(needs.path_route.outputs.labels, ',full-ci,'))) && ((inputs.same_tree_sha == '' && needs.path_route.outputs.daemon == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && needs.path_route.outputs.tree_state == 'ready') || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'daemon')))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && !contains(fromJSON('["pass","fail"]'), needs.daemon-test-fleet.outputs.verdict) }}
     name: cmux-next daemon tests
     # Why: note-443
     concurrency:
@@ -4952,8 +4987,9 @@ jobs:
           echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
           echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
       - name: Install checkout tools
-        timeout-minutes: 5
-        run: for try in 1 2 3; do apt-get update -qq -o Acquire::Retries=3 && apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
+        # Each apt-get is bounded at 80 s, so three tries plus their waits fit in 9 minutes.
+        timeout-minutes: 9
+        run: for try in 1 2 3; do timeout 80 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 80 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
       - name: Checkout
         id: checkout
         continue-on-error: true
@@ -5888,9 +5924,9 @@ jobs:
 
   # Why: note-70
   swift-exports-cache:
-    needs: [path_route, checks, generated-files-linux, generated-files, generated-verdict, swift-test, daemon-test]
+    needs: [path_route, checks, generated-files-linux, generated-files, generated-verdict, swift-test, daemon-test, daemon-test-fleet]
     # Why: note-292
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.path_route.result == 'success' && needs.checks.result == 'success' && (needs.generated-files-linux.result == 'success' && needs.generated-files-linux.outputs.verdict != '' || (needs.generated-files.result == 'success' || needs.generated-files.result == 'skipped' && needs.generated-verdict.result == 'success')) && needs.swift-test.result == 'success' && needs.daemon-test.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.path_route.result == 'success' && needs.checks.result == 'success' && (needs.generated-files-linux.result == 'success' && needs.generated-files-linux.outputs.verdict != '' || (needs.generated-files.result == 'success' || needs.generated-files.result == 'skipped' && needs.generated-verdict.result == 'success')) && needs.swift-test.result == 'success' && (needs.daemon-test.result == 'success' || needs.daemon-test-fleet.outputs.verdict == 'pass') }}
     name: cmux-next Swift exports cache
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-2vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404') }} # frozen-label: checks out without submodules and has no stale-submodule reset; the next-checks workflow test keeps it off a reused workspace
     timeout-minutes: 10
@@ -6063,10 +6099,55 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: bash scripts/cmux-next/scheme-fleet.sh read || true
 
+  # Why: 2026-11-29-dev-release-fleet.md
+  dev-release-fleet:
+    needs: [path_route, push-head-preflight, dev-daily-tree-wait, web-bundles]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && github.ref == 'refs/heads/feat-cmux-next' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && inputs.dev_daily_sha == github.sha && needs.path_route.outputs.scheme == 'true' && needs.push-head-preflight.outputs.current == 'true' && (needs.path_route.outputs.tree_state == 'ready' || needs.dev-daily-tree-wait.outputs.tree_state == 'ready')) || (inputs.same_tree_sha != '' && inputs.dev_daily_sha == inputs.same_tree_sha && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'scheme'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_DEV_RELEASE_FLEET != '0' && vars.CMUX_NEXT_HYBRID_REF_CAPTURE != '1' && inputs.hybrid_ref_capture != true }}
+    name: cmux NEXT DEV Release compile (build fleet)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    permissions:
+      contents: read
+    timeout-minutes: 115
+    outputs:
+      verdict: ${{ steps.run.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            .github/actions/fleet-client
+            scripts/ci/fleet_client_fetch.py
+            scripts/ci/cmux-next-steps/dev-release-fleet-wait.sh
+            scripts/ci/reset-stale-submodules.sh
+          persist-credentials: false
+      - run: scripts/ci/reset-stale-submodules.sh
+      - id: fleet
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      - id: run
+        env:
+          REF: ${{ inputs.dev_daily_sha }}
+          TREE_KEY: ${{ inputs.same_tree_sha == '' && (needs.dev-daily-tree-wait.outputs.tree_fetch_key || needs.path_route.outputs.tree_fetch_key) || '' }}
+          PUBLISHER_SHA: ${{ inputs.same_tree_sha == '' && github.sha || '' }}
+          XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
+          SWIFT_MODE: ${{ vars.CMUX_NEXT_DEV_SWIFT_COMPILATION_MODE || 'auto' }}
+        run: bash scripts/ci/cmux-next-steps/dev-release-fleet-wait.sh
+      - name: Upload the cmux NEXT DEV Release app
+        if: steps.run.outputs.verdict == 'pass'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-next-dev-daily-unsigned-${{ inputs.dev_daily_sha }}
+          path: ${{ steps.run.outputs.archive }}
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
   cmux-scheme-compile:
-    needs: [path_route, macos-placement, push-head-preflight, dev-daily-tree-wait, dev-daily-place, cmux-scheme-compile-fleet, web-bundles]
+    needs: [path_route, macos-placement, push-head-preflight, dev-daily-tree-wait, dev-daily-place, cmux-scheme-compile-fleet, web-bundles, dev-release-fleet]
     # Why: note-294
-    if: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'OWNER') && contains(needs.path_route.outputs.labels, ',dev-build,')) && (!cancelled() && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && needs.path_route.outputs.scheme == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.path_route.outputs.tree_state == 'ready' || needs.dev-daily-tree-wait.outputs.tree_state == 'ready')) || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'scheme'))))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'OWNER') && contains(needs.path_route.outputs.labels, ',dev-build,')) && (!cancelled() && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && needs.path_route.outputs.scheme == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.path_route.outputs.tree_state == 'ready' || needs.dev-daily-tree-wait.outputs.tree_state == 'ready')) || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'scheme'))))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(inputs.dev_daily == true && contains(fromJSON('["pass","fail"]'), needs.dev-release-fleet.outputs.verdict)) }}
     name: ${{ inputs.dev_daily == true && 'cmux NEXT DEV Release compile' || 'cmux app scheme compile (Debug)' }}
     # Why: note-363
     concurrency:
@@ -6609,7 +6690,7 @@ jobs:
 
   # Why: note-352
   same-tree-status-daemon:
-    needs: [same-tree-cmux-tui, daemon-test]
+    needs: [same-tree-cmux-tui, daemon-test, daemon-test-fleet]
     if: ${{ !cancelled() && (inputs.same_tree_status_sha != '' && contains(inputs.same_tree_tiers, 'daemon')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: same-tree status (daemon)
     environment: ${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}
@@ -6988,8 +7069,8 @@ jobs:
           overwrite: true
 
   request-cmux-next-dev-publish:
-    needs: cmux-scheme-compile
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && needs.cmux-scheme-compile.result == 'success' && (inputs.same_tree_sha == '' || inputs.same_tree_sha == github.sha) && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' }}
+    needs: [cmux-scheme-compile, dev-release-fleet]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && (needs.cmux-scheme-compile.result == 'success' || needs.dev-release-fleet.outputs.verdict == 'pass') && (inputs.same_tree_sha == '' || inputs.same_tree_sha == github.sha) && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' }}
     name: Request cmux NEXT DEV publication
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Why: note-336
@@ -7138,7 +7219,7 @@ jobs:
       own_checks_green: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
 
   push-attribution:
-    needs: [checks, generated-files-linux, generated-files, generated-verdict, swift-canary, swift-test, swift-test-fleet, daemon-test, release-compile, cmux-scheme-compile, crash-ends-app]
+    needs: [checks, generated-files-linux, generated-files, generated-verdict, swift-canary, swift-test, swift-test-fleet, daemon-test, daemon-test-fleet, release-compile, cmux-scheme-compile, crash-ends-app]
     # Why: 2026-11-26-push-attribution.md
     if: ${{ (failure() && inputs.dev_daily != true && (github.event_name == 'push' || inputs.same_tree_origin == 'push' || inputs.base_tier == true || inputs.tip_swift_suite == true || inputs.tip_daemon_suite == true) && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next push attribution
@@ -7304,182 +7385,7 @@ jobs:
           FALLBACK: ${{ (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name == 'push' || contains(needs.path_route.outputs.labels, ',full-ci,') || needs.path_route.outputs.mac_release == 'true') }}
           # Why: note-554 (undo: vars.CMUX_NEXT_SUPERSEDED_COMPILE_GATE = '0')
           SUPERSEDED_GATE: ${{ vars.CMUX_NEXT_SUPERSEDED_COMPILE_GATE || '1' }}
-        run: |
-          set -uo pipefail
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=Compile check::bad head sha '$SHA'"; exit 1; }
-          [[ -z "${PR:-}" || "$PR" =~ ^[1-9][0-9]*$ ]] || PR=""
-          # Why: note-460
-          deadline=$((SECONDS + ${WAIT_SECONDS:-2400}))
-          # Why: note-547
-          post_end=$((SECONDS + ${POST_END_SECONDS:-3240}))
-          # Why: note-10 (a refused status post)
-          post() {  # state, description, target url[, seconds it may wait; POST_BUDGET (600) by default]
-            local body code said pause min limited tries=0 until=$((SECONDS + ${4:-${POST_BUDGET:-600}})) cap
-            # Why: note-461
-            cap=$until; [[ -z "${4:-}" ]] && (( ${post_end:-0} > until )) && cap=$post_end
-            local out="$RUNNER_TEMP/status-post.out" hdr="$RUNNER_TEMP/status-post.hdr"
-            body="$(jq -nc --arg s "$1" --arg d "${2:0:140}" --arg u "$3" \
-              '{state: $s, description: $d, target_url: $u, context: "cmux-next/compile"}')"
-            while :; do
-              tries=$((tries + 1))
-              : > "$out"; : > "$hdr"
-              code="$(timeout 40 curl -sS --connect-timeout 10 --max-time 30 -D "$hdr" -o "$out" -w '%{http_code}' \
-                -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-                "$API/statuses/$SHA" -d "$body")" || true
-              [[ "${code:=000}" =~ ^2[0-9][0-9]$ ]] && return 0
-              said="HTTP $code: $(head -c 200 "$out" | tr -s '\r\n\t' '   ' || true)"
-              # Why: note-462
-              pause="" limited=""
-              if [[ "$code" =~ ^(403|429)$ ]] && grep -qiE 'rate limit|^retry-after:|^x-ratelimit-remaining: *0' "$out" "$hdr"; then
-                said="$said (rate limited)" limited=1
-                pause="$(grep -iE '^retry-after: *[0-9]+' "$hdr" | head -n1 | tr -dc '0-9' || true)"
-                if grep -qiE '^x-ratelimit-remaining: *0\b' "$hdr"; then
-                  min="$(grep -iE '^x-ratelimit-reset: *[0-9]+' "$hdr" | head -n1 | tr -dc '0-9' || true)"
-                  [[ -z "$min" ]] || pause=$(( min - $(date +%s) + 1 ))
-                fi
-                min=$(( ${LIMIT_GAP:-60} << (tries - 1) ))
-                [[ -n "$pause" ]] && (( pause >= min )) || pause=$min
-              elif [[ "$code" =~ ^(000|5[0-9][0-9])$ ]]; then
-                pause="${POST_GAP:-10}"
-              fi
-              if [[ -z "$pause" ]] || (( tries >= 6 || SECONDS + pause > (limited ? cap : until) )); then
-                echo "::warning title=Compile check::GitHub refused the $1 status for cmux-next/compile after $tries tries: $said"
-                post_said="$said"
-                return 1
-              fi
-              echo "::warning title=Compile check::GitHub refused the $1 status ($said); posting again in $pause s"
-              # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
-              if [ -n "${JOB_END_EPOCH:-}" ] && [ "${pause:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
-                until_z="$(date -u -d "@$(($(date +%s) + pause))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + pause))" +%H:%MZ)"
-                echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${pause}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
-                exit 1
-              fi
-              sleep "$pause"
-            done
-          }
-          reply="$RUNNER_TEMP/compile-check.json"
-          url="$RESULTS/$SHA?repo=${REPO/\//%2F}${PR:+&pr=$PR}"
-          # Why: 2026-11-24-compile-status-1.md
-          if [[ -n "${PR:-}" ]]; then
-            tip_code="$(timeout 30 curl -sS -o "$reply" -w '%{http_code}' --connect-timeout 10 --max-time 20 "$url&phase=tip" 2>/dev/null)" || tip_code=000
-            if [[ "$tip_code" == 200 ]] && jq -e --arg sha "$SHA" --arg repo "$REPO" '
-                .sha == $sha and .repo == $repo and .recipe_version == 2 and
-                .configuration == "release-onone" and .state == "awaiting_land" and
-                .status_poster == "controller"' "$reply" >/dev/null 2>&1; then
-              echo "state=awaiting_land" >> "$GITHUB_OUTPUT"
-              echo "::notice title=Compile check::$SHA: Release compile deferred to land"
-              exit 0
-            fi
-          fi
-          # Why: note-463
-          post pending "The Release compile (-Onone) of this head is running" "$RUN_URL" "${PENDING_BUDGET:-30}" \
-            || echo "::warning title=Compile check::no pending cmux-next/compile on $SHA; the verdict still posts"
-          state="" down="" last="" reads=0
-          # Why: note-82 (compile-status: the results service down)
-          ok_at=$SECONDS  # the last usable answer (200 or 404): one start time, before the first read
-          # Why: note-10 (the controller posts the status itself)
-          controller="" poster_unknown="${PR:+1}"
-          # Why: note-554
-          superseded="" head_read=""
-          tip_moved() {  # a push head whose branch moved on: the controller's newer tip check covers it
-            [[ -z "${PR:-}" && "${SUPERSEDED_GATE:-1}" != 0 && -z "$head_read" ]] || return 1
-            head_read=1
-            local head
-            head="$(timeout 30 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 ls-remote \
-              "${GITHUB_SERVER_URL:-https://github.com}/$REPO.git" "${GITHUB_REF:-refs/heads/feat-cmux-next}" 2>/dev/null |
-              awk 'NR==1{print $1}')" || head=""
-            [[ "$head" =~ ^[0-9a-f]{40}$ && "$head" != "$SHA" ]]
-          }
-          controller_posts() {  # the reply in $1 is a non-terminal receipt of this head the controller posts
-            [[ -n "${PR:-}" ]] && jq -e --arg sha "$SHA" --arg repo "$REPO" '.sha == $sha and .repo == $repo and
-              .recipe_version == 2 and .configuration == "release-onone" and .status_poster == "controller" and
-              (.state == "queued" or .state == "running")' "$1" >/dev/null 2>&1
-          }
-          for probe in 1 2; do
-            code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 20 "$url&wait=1" 2>/dev/null)" || true
-            [[ "${code:=000}" =~ ^(000|52[0-9]|530)$ ]] || { [[ "$code" =~ ^(200|404)$ ]] && ok_at=$SECONDS; break; }
-            (( probe == 2 )) && down="HTTP $code" || sleep "${PROBE_GAP:-30}"
-          done
-          while [[ -z "$down" && -z "$controller" ]]; do
-            # Why: note-520
-            end=$(( deadline < ok_at + ${BAD_BOUND:-300} ? deadline : ok_at + ${BAD_BOUND:-300} ))
-            left=$((end - SECONDS))
-            (( left > 1 )) || break
-            wait=$(( left > 60 ? left - 30 : left / 2 )); wait=$(( wait < 1800 ? wait : 1800 ))
-            [[ -z "$poster_unknown" ]] || wait=1
-            code="$(timeout "$left" curl -sS -o "$reply" -w '%{http_code}' --connect-timeout 10 \
-              --max-time "$left" "$url&wait=$wait")" || true
-            case "${code:=000}" in
-              200) reads=$((reads + 1)) ok_at=$SECONDS last=""
-                state="$(jq -r --arg sha "$SHA" --arg repo "$REPO" '
-                  if .sha != $sha or .repo != $repo or .recipe_version != 2 or .configuration != "release-onone"
-                  then "mismatch" else (.state // "") end' "$reply" 2>/dev/null || echo unreadable)"
-                echo "read $reads: $state"
-                case "$state" in pass|fail|unavailable|mismatch|unreadable) break ;; esac
-                [[ "$state" == superseded ]] && tip_moved && { superseded=1; break; }
-                controller_posts "$reply" && { controller=1; break; }
-                poster_unknown="" ;;
-              404) ok_at=$SECONDS last="" ;;  # no result yet
-              *) last="HTTP $code"; echo "::warning title=Compile check::the results service answered HTTP $code for $SHA" ;;
-            esac
-            gap=$(( end - SECONDS < ${READ_GAP:-30} ? end - SECONDS : ${READ_GAP:-30} ))
-            (( gap <= 0 )) || sleep "$gap"
-          done
-          # Why: note-521
-          [[ -z "$down" && -n "$last" ]] && down="$last for $((SECONDS - ok_at)) s"
-          echo "state=${state:-none}" >> "$GITHUB_OUTPUT"
-          if [[ -n "$superseded" ]]; then
-            by="$(jq -r '.superseded_by // empty' "$reply" 2>/dev/null || true)"
-            [[ "$by" =~ ^[0-9a-f]{7,40}$ ]] || by="a newer push"
-            post error "[no-verdict] [superseded] The controller checks ${by:0:12} instead; that tip check covers this commit" "$RUN_URL" || true
-            echo "::notice title=Compile check::superseded push $SHA: the controller checks ${by:0:12} instead and the branch moved on; no 40-minute wait"
-            exit 0
-          fi
-          if [[ -n "$controller" ]]; then
-            echo "::notice title=Compile check::$SHA: the controller posts cmux-next/compile itself"
-            exit 0
-          fi
-          if [[ -n "$down" ]]; then
-            # Why: note-83 (compile-status-handoff)
-            if [[ "$FALLBACK" == true ]]; then
-              echo "handoff=$down" >> "$GITHUB_OUTPUT"
-              post pending "The results service is down ($down); the Mac Release compile decides this head" "$RUN_URL" \
-                || { echo "::error title=Compile check::could not post the handoff status"; exit 1; }
-              echo "::warning title=Compile check::results service down ($down); compile-status-handoff posts the Mac Release compile's verdict"
-              exit 0
-            fi
-            # Why: note-346 (overflow handoff)
-            if [[ -n "${PR:-}" ]]; then
-              post pending "[overflow] Results service down ($down); the overflow compile of this head posts the verdict" "$RUN_URL" \
-                || { echo "::error title=Compile check::could not post the overflow handoff status"; exit 1; }
-              echo "::warning title=Compile check::results service down ($down); the overflow compile posts cmux-next/compile for $SHA"
-              exit 0
-            fi
-            # Why: 2026-11-24-compile-status-down-superseded.md
-            if tip_moved; then
-              post error "[no-verdict] [superseded] Results service down ($down); the branch moved on and its newer tip check covers this commit" "$RUN_URL" || true
-              echo "::notice title=Compile check::results service down ($down) for superseded push $SHA; the branch moved on"
-              exit 0
-            fi
-            # Why: note-84 ([no-verdict])
-            post error "[no-verdict] No compile verdict: results service down ($down); no fallback compile runs here, re-run this job" "$RUN_URL" || true
-            echo "::error title=Compile check::cmux-next/compile is not a pass for $SHA (results service down, $down)"
-            exit 1
-          fi
-          log_url="$(jq -r '.log_url // empty' "$reply" 2>/dev/null || true)"
-          post_said=""
-          [[ "$log_url" =~ ^https://github\.com/ ]] || log_url="$RUN_URL"
-          case "$state" in
-            pass) post success "The app compiled and linked in SwiftPM Release (-Onone)" "$log_url" && exit 0 ;;
-            fail) post failure "The app did not compile in SwiftPM Release (-Onone); see the log" "$log_url" || true ;;
-            unavailable) post failure "[no-verdict] The compile check gave no verdict (unavailable); re-run this job" "$RUN_URL" || true ;;
-            mismatch|unreadable) post failure "[no-verdict] The compile result does not match this head; re-run this job" "$RUN_URL" || true ;;
-            *) post failure "[no-verdict] No compile result for this head in 40 minutes${state:+ (last: $state)}" "$RUN_URL" || true ;;
-          esac
-          # Why: note-522
-          [[ -z "$post_said" ]] || echo "::error title=Compile check::NO_VERDICT: GitHub refused the cmux-next/compile verdict (${state:-no result}) for $SHA ($post_said); its status stays as last posted: re-run this job, $RUN_URL"
-          echo "::error title=Compile check::cmux-next/compile is not a pass for $SHA (${state:-no result})"
-          exit 1
+        run: bash -e scripts/ci/cmux-next-steps/compile-status-wait-for-the-fleet-release-compile-and-publish-cmux-next-com.sh
 
   # Why: 2026-11-24-compile-status-2.md, note-83
   compile-status-handoff:
@@ -7516,68 +7422,7 @@ jobs:
           DOWN: ${{ needs.compile-status.outputs.handoff }}
           FAST: ${{ needs.release-compile-fast.result }}/${{ needs.release-compile-fast.outputs.verdict }}
           MAC: ${{ needs.release-compile.result }}
-        run: |
-          set -uo pipefail
-          # Why: note-548
-          post_end=$((SECONDS + ${POST_END_SECONDS:-3240}))
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=Compile check::bad head sha '$SHA'"; exit 1; }
-          # Why: note-549
-          case "$FAST/$MAC" in
-            success/pass/*|*/success) state=success d="The Release compile (fallback) compiled this head; the results service was down" ;;
-            */fail/*|*/failure) state=failure d="The Release compile (fallback) failed at this head; see its log" ;;
-            *) state=error d="[no-verdict] No compile verdict: results service was down ($DOWN) and no fallback compile ran; re-run all jobs" ;;
-          esac
-          # Why: note-10 (a refused status post)
-          post() {  # state, description, target url[, seconds it may wait; POST_BUDGET (600) by default]
-            local body code said pause min limited tries=0 until=$((SECONDS + ${4:-${POST_BUDGET:-600}})) cap
-            # Why: note-461
-            cap=$until; [[ -z "${4:-}" ]] && (( ${post_end:-0} > until )) && cap=$post_end
-            local out="$RUNNER_TEMP/status-post.out" hdr="$RUNNER_TEMP/status-post.hdr"
-            body="$(jq -nc --arg s "$1" --arg d "${2:0:140}" --arg u "$3" \
-              '{state: $s, description: $d, target_url: $u, context: "cmux-next/compile"}')"
-            while :; do
-              tries=$((tries + 1))
-              : > "$out"; : > "$hdr"
-              code="$(timeout 40 curl -sS --connect-timeout 10 --max-time 30 -D "$hdr" -o "$out" -w '%{http_code}' \
-                -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-                "$API/statuses/$SHA" -d "$body")" || true
-              [[ "${code:=000}" =~ ^2[0-9][0-9]$ ]] && return 0
-              said="HTTP $code: $(head -c 200 "$out" | tr -s '\r\n\t' '   ' || true)"
-              # Why: note-462
-              pause="" limited=""
-              if [[ "$code" =~ ^(403|429)$ ]] && grep -qiE 'rate limit|^retry-after:|^x-ratelimit-remaining: *0' "$out" "$hdr"; then
-                said="$said (rate limited)" limited=1
-                pause="$(grep -iE '^retry-after: *[0-9]+' "$hdr" | head -n1 | tr -dc '0-9' || true)"
-                if grep -qiE '^x-ratelimit-remaining: *0\b' "$hdr"; then
-                  min="$(grep -iE '^x-ratelimit-reset: *[0-9]+' "$hdr" | head -n1 | tr -dc '0-9' || true)"
-                  [[ -z "$min" ]] || pause=$(( min - $(date +%s) + 1 ))
-                fi
-                min=$(( ${LIMIT_GAP:-60} << (tries - 1) ))
-                [[ -n "$pause" ]] && (( pause >= min )) || pause=$min
-              elif [[ "$code" =~ ^(000|5[0-9][0-9])$ ]]; then
-                pause="${POST_GAP:-10}"
-              fi
-              if [[ -z "$pause" ]] || (( tries >= 6 || SECONDS + pause > (limited ? cap : until) )); then
-                echo "::warning title=Compile check::GitHub refused the $1 status for cmux-next/compile after $tries tries: $said"
-                post_said="$said"
-                return 1
-              fi
-              echo "::warning title=Compile check::GitHub refused the $1 status ($said); posting again in $pause s"
-              # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
-              if [ -n "${JOB_END_EPOCH:-}" ] && [ "${pause:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
-                until_z="$(date -u -d "@$(($(date +%s) + pause))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + pause))" +%H:%MZ)"
-                echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${pause}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
-                exit 1
-              fi
-              sleep "$pause"
-            done
-          }
-          post "$state" "$d" "$RUN_URL" \
-            || { echo "::error title=Compile check::NO_VERDICT: could not post the fallback's verdict ($state) for $SHA (${post_said:-refused}); its status stays as last posted: re-run this job, $RUN_URL"; exit 1; }
-          echo "cmux-next/compile: $state ($d)"
-          # Why: note-550
-          [[ "$state" != error ]] || { echo "::error::no verdict: cmux-next/compile for $SHA: the results service was down and no fallback compile ran ($FAST/$MAC); re-run all jobs"; exit 3; }
-          [[ "$state" == success ]] || { echo "::error title=Compile check::the Release compile (fallback) of $SHA failed ($FAST/$MAC); see its log"; exit 1; }
+        run: bash -e scripts/ci/cmux-next-steps/compile-status-handoff-publish-the-fallback-s-verdict-as-cmux-next-compile.sh
 
   # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast
   app-compile-fleet-fail-fast:
