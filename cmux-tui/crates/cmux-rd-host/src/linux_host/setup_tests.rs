@@ -223,6 +223,53 @@ fn a_mapped_app_window_keeps_the_virtual_display_in_use() {
     assert!(display_in_use(n), "a display that does not answer is never stopped");
 }
 
+/// On a real Xvfb, as a window manager just started there sees it: `_NET_CLIENT_LIST` is set and
+/// still empty while an app's window is already mapped (openbox lists it ~11 ms later). The
+/// display is in use, so the session terminal does not open over the app; the session terminal
+/// alone, framed the same way, leaves it idle (row 2026-11-29T06:28:30Z, the agent's click went
+/// to `cmux@cmux: ~`).
+#[test]
+#[ignore = "needs Xvfb; run with --ignored on a Linux host"]
+fn an_app_the_window_manager_has_not_listed_yet_keeps_the_display_in_use() {
+    use std::io::BufRead as _;
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, PropMode, WindowClass};
+    use x11rb::wrapper::ConnectionExt as _;
+    let mut xvfb = std::process::Command::new("Xvfb")
+        .args(["-displayfd", "1", "-screen", "0", "640x480x24", "-nolisten", "tcp"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("Xvfb");
+    let mut line = String::new();
+    std::io::BufReader::new(xvfb.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let n: u32 = line.trim().parse().expect("Xvfb printed its display");
+    let (x, screen) = x11rb::connect(Some(&format!(":{n}"))).unwrap();
+    let root = x.setup().roots[screen].root;
+    let list = x.intern_atom(false, b"_NET_CLIENT_LIST").unwrap().reply().unwrap().atom;
+    x.change_property32(PropMode::REPLACE, root, list, AtomEnum::WINDOW, &[]).unwrap();
+    // A frame (no class of its own) holding a client with `class`, both mapped.
+    let framed = |class: &[u8]| {
+        let (frame, client) = (x.generate_id().unwrap(), x.generate_id().unwrap());
+        for (win, parent) in [(frame, root), (client, frame)] {
+            x.create_window(0, win, parent, 0, 0, 100, 100, 0, WindowClass::INPUT_OUTPUT, 0,
+                &CreateWindowAux::new()).unwrap();
+        }
+        x.change_property8(PropMode::REPLACE, client, AtomEnum::WM_CLASS, AtomEnum::STRING, class).unwrap();
+        x.map_window(client).unwrap();
+        x.map_window(frame).unwrap();
+        x.sync().unwrap();
+        frame
+    };
+    let terminal = framed(b"xterm\0CmuxDesktop\0");
+    assert!(!display_in_use(n), "the session terminal alone leaves the display idle");
+    x.unmap_window(terminal).unwrap();
+    framed(b"google-chrome\0cmux-desktop-journey\0");
+    assert!(display_in_use(n), "an app the window manager has not listed yet is on the display");
+    drop(x);
+    let _ = xvfb.kill();
+    let _ = xvfb.wait();
+}
+
 #[test]
 fn a_headless_host_unit_needs_no_graphical_session() {
     let unit = headless_host_unit();
