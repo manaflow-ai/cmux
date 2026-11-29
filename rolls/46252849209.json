@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46252849209",
+  "recorded_at": "2026-11-29T10:47:28Z",
+  "reason": "cmux-tui b27fa4d99154 changes the image's cmux-tui (pinned 6e5f123ecac4)",
+  "dry_run": false,
+  "cmux_tui": "b27fa4d99154a1272e9f1717915b3e5393774e22",
+  "fixes": [
+    {
+      "sha": "d22235148c71dc28d5357ad7759fdf0136eeda55",
+      "mergedAt": "2026-11-29T10:02:55Z",
+      "subject": "acpmux: fix forward two misc-unit base reds (memory_mount idle pass, last_reply re-run steer reply) (#66381)"
+    },
+    {
+      "sha": "d24e8030bdbbaf60b9e7096b788270d2b913a394",
+      "mergedAt": "2026-11-29T10:02:47Z",
+      "subject": "cmux chat: --brief, --done-*, --on vm:new:NAME, --no-focus, --account, --make-room: one command starts a lane (#67005)"
+    },
+    {
+      "sha": "beeabbc277242ebc127366b6a79843e5cc66ca14",
+      "mergedAt": "2026-11-29T10:01:10Z",
+      "subject": "acpmux: a chat's inbox read from inside its own restore no longer wedges the daemon (#65916)"
+    },
+    {
+      "sha": "d71ac7e7f7b9515850231ce4c2c0f68db41e41fd",
+      "mergedAt": "2026-11-29T10:00:10Z",
+      "subject": "autofix feat-cmux-next: drop the landed remote.install repin entry; template theme reads its selection (#66428) (#67202)"
+    },
+    {
+      "sha": "0400451ab18d46baf53029deeb78108ab8868bd2",
+      "mergedAt": "2026-11-29T09:59:16Z",
+      "subject": "cloud start-chat: a stuck machine missing from a degraded list is waited on, not called gone (#67177)"
+    },
+    {
+      "sha": "a2aa3c1d356d5f53a7b6ad8bb814365074b09757",
+      "mergedAt": "2026-11-29T09:56:43Z",
+      "subject": "acpmux: session move --send-env over a hub move (RFD 0181 B7 step 10) (#67296)"
+    },
+    {
+      "sha": "1117aa8252cdd5863e4a005c085c5a5cf651f70e",
+      "mergedAt": "2026-11-29T09:54:26Z",
+      "subject": "cmux-design-core: port the backdrop catalog to Rust (wallpaper/catalog) (#66904)"
+    },
+    {
+      "sha": "5e08401a3502034942fa3c7f224c9b437fcd3ec6",
+      "mergedAt": "2026-11-29T09:49:33Z",
+      "subject": "cmux-tui-core: move the VM activity stream's state below server (RFD 0174 step 3f) (#67161)"
+    },
+    {
+      "sha": "eb76105b7a055b7391efebe6eb996fb7e8576ecc",
+      "mergedAt": "2026-11-29T09:47:46Z",
+      "subject": "acpmux: a quiet peer link pings each 2 s (in use: 500 ms, detection unchanged); warm RSS per chat measured (#66735)"
+    },
+    {
+      "sha": "ff213a5ae22ddb71984c938ecfeddfdd546f6a3b",
+      "mergedAt": "2026-11-29T09:47:44Z",
+      "subject": "cloud start-chat: a stuck machine with chats on it, or made before the run, is kept, never deleted (#67309)"
+    },
+    {
+      "sha": "43cdafa85916aa582ef2e199c9f0ac16d6541281",
+      "mergedAt": "2026-11-29T09:47:34Z",
+      "subject": "cmux-design-core: motion paths and small schedules move to Rust (step A) (#66818)"
+    },
+    {
+      "sha": "5a4563db7fc76ecdb773eadf4cd9827ae1481f5d",
+      "mergedAt": "2026-11-29T09:47:24Z",
+      "subject": "acpmux: a remote-origin Claude turn on a joined machine with no sign-in names its cause (#66829)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T10:47:28Z",
+    "snapshot_id": "sh-33e5c795804244138b089d3f4cb451b3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46252849209): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "feeef0d4640ef92ccad872de7be5db58cf714cfc",
+    "image": "cloud-native-auto-b27fa4d9-46252849209-1",
+    "revision": "ci-46252849209-1",
+    "at": "2026-11-29T10:47:28Z"
+  },
+  "rolled_back": false
+}
