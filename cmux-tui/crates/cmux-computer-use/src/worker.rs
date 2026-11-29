@@ -538,7 +538,7 @@ fn control(
             };
             match engine.raise_window(&window) {
                 Ok(pid) => {
-                    reply(out, id, Ok(json!({"raised": true, "pid": pid, "window": window})))
+                    reply(out, id, Ok(json!({"raised": true, "pid": pid, "window": window})));
                 }
                 Err(error) => reply(
                     out,

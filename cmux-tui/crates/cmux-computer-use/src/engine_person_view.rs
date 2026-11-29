@@ -41,7 +41,7 @@ impl Engine {
         }
         let window = match self.desktop.window(window_id) {
             Ok(Some(window)) => window,
-            Ok(None) | Err(crate::desktop::DesktopError::TargetNotFound(_)) => {
+            Ok(None) | Err(DesktopError::TargetNotFound(_)) => {
                 return Capture::Closed;
             }
             Err(_) => return Capture::Skip,
@@ -55,7 +55,7 @@ impl Engine {
         }
         match self.desktop.capture(&CaptureTarget::Window(window_id.to_string())) {
             Ok(frame) => Capture::Frame(frame),
-            Err(crate::desktop::DesktopError::TargetNotFound(_)) => Capture::Closed,
+            Err(DesktopError::TargetNotFound(_)) => Capture::Closed,
             Err(_) => Capture::Skip,
         }
     }
@@ -64,14 +64,14 @@ impl Engine {
     pub fn preview_window_open(&self, window_id: &str) -> bool {
         !matches!(
             self.desktop.window(window_id),
-            Ok(None) | Err(crate::desktop::DesktopError::TargetNotFound(_))
+            Ok(None) | Err(DesktopError::TargetNotFound(_))
         )
     }
 
     /// Show Window (the person's menu bar row): raises `window_id` within
     /// its app, never activating it (the cmux app brings the app forward,
     /// since the person asked). The window's process.
-    pub fn raise_window(&self, window_id: &str) -> Result<u32, crate::desktop::DesktopError> {
+    pub fn raise_window(&self, window_id: &str) -> Result<u32, DesktopError> {
         self.desktop.raise_window(window_id)
     }
 }
