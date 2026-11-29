@@ -356,6 +356,8 @@
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacSession.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/RetryBounds.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/DaemonClient.swift",

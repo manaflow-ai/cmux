@@ -75,9 +75,21 @@ final class MacSession {
     var chatsRebind: Task<Void, Never>?
     var daemonError: String?
     var workspacesTimeout: Task<Void, Never>?
-    /// The workspaces bound again by themselves after their channel was lost on a link that stays
-    /// up (bounded, `RetryBounds.workspacesRebindDelay`); a bind that holds or a newer link ends it.
-    var workspacesRebind: Task<Void, Never>?
+    /// The workspaces bound again by themselves after their channel was lost on `link`, a link that
+    /// stays up (bounded, `RetryBounds.workspacesRebindDelay`). One per session, and only for its
+    /// own link: a bind that holds, a bind of the coordinator's own (a link served, Retry), a newer
+    /// link (`linkChanged`, also a link that closed) or the Mac's removal ends it.
+    struct WorkspacesRebind {
+        let id: UUID
+        let link: any MacLink
+        let task: Task<Void, Never>
+    }
+    var workspacesRebind: WorkspacesRebind?
+    /// The rebind tries this link used (`RetryBounds.workspacesRebindDelay`), and when the list last
+    /// came back from one: a loss within `RetryBounds.workspacesRebindHeld` of that keeps counting.
+    /// A new link and a bind of the coordinator's own (a link served, Retry) start them over.
+    var workspacesRebindTries = 0
+    var workspacesRebindHeldSince: ContinuousClock.Instant?
     /// The link fed this Mac's data and connection state (cleared when it closes).
     var fedData = false
     /// The Mac's host predates the `version` service (link protocol 1).

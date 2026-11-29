@@ -30,6 +30,11 @@ public enum RetryBounds {
         return backoff[attempt]
     }
 
+    /// The tries above are one link's: a list bound again that is lost again within this keeps
+    /// counting them, so a Mac that drops each new channel soon after its list never loads the list
+    /// over and over. Held this long, the next loss starts the tries over.
+    public static let workspacesRebindHeld: Duration = .seconds(30)
+
     /// Pairing asks the Mac again by itself at most this many times on one link (about 2.5 min;
     /// a rate limit, 3 times a minute apart). After that the refusal stays with Retry; a new link
     /// (foreground, network change, Retry) starts the count over.
