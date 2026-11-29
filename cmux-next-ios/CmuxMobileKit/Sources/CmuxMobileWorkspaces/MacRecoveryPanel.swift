@@ -16,8 +16,6 @@ struct MacRecoveryPanel: View {
     let now: Date
     let retry: (() -> Void)?
     let signIn: (() -> Void)?
-    /// Replaces the state's own title (several Macs: "Your Macs are offline").
-    var title: String? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,7 +23,7 @@ struct MacRecoveryPanel: View {
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(theme.colors.label)
                 .accessibilityHidden(true)
-            Text(title ?? reach.title(macName: macName))
+            Text(reach.title(macName: macName))
                 .font(theme.type.emptyTitle)
                 .foregroundStyle(theme.colors.label)
                 .multilineTextAlignment(.center)

@@ -1286,13 +1286,13 @@ extension LiveCoordinator {
     /// The stall's line (``updateMacStalled(_:down:)``).
     static let stalledLine = "Not responding"
 
-    /// How long a redial may run before the Mac's view says it isn't responding: the shared quiet
+    /// How long a redial may run before the Mac's view says it didn't answer: the shared quiet
     /// bound, twice that for a first dial (a slow connect is not a dead Mac).
     static let macStallAfter: Duration = QuietStatusGate.threshold
 
     /// A Mac whose link stays down while the phone keeps redialing it (frozen, overloaded, or a
     /// socket the service still holds open, so it lists the Mac online): past ``macStallAfter`` its
-    /// view says "<Mac> isn't responding" with Retry, instead of the service's "Online" for as long
+    /// view says the Mac didn't answer (``MacReachability/noAnswer``) with Retry, instead of the service's "Online" for as long
     /// as the redials last (cmux#52200 walk: a frozen Mac read "Online" for 5 minutes). Not while a
     /// Retry runs: that has its own steps and deadline. A connected link clears it (`updateMacState`).
     private func updateMacStalled(_ session: MacSession, down: Duration) {

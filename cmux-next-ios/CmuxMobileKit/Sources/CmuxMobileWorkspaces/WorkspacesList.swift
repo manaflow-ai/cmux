@@ -43,10 +43,6 @@ public struct WorkspacesList: View {
     var switchTeam: ((String) -> Void)?
     /// Opens Settings → Account (the empty state, when no Mac uses this account).
     var openAccount: (() -> Void)?
-    /// Told whether a Mac's panel (one Mac's recovery, or every Mac offline) is on the page: the
-    /// shell then hides its floating "Mac offline" chip, which the panel already says, with its
-    /// Retry (cmux#52200 walk: the chip sat over the panel's icon).
-    var macPanelShown: ((Bool) -> Void)?
     @State private var filter: MacFilter
     /// Reloads the failed team/Mac discovery, not just already-connected workspaces.
     var retryLoad: (() async -> Void)?
@@ -111,10 +107,9 @@ public struct WorkspacesList: View {
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
                 refresh: (() async -> Void)? = nil, retryLoad: (() async -> Void)? = nil,
                 switchTeam: ((String) -> Void)? = nil, openAccount: (() -> Void)? = nil,
-                filter: MacFilter = MacFilter(), macPanelShown: ((Bool) -> Void)? = nil,
+                filter: MacFilter = MacFilter(),
                 rememberedWorkspaceID: String? = nil,
                 open: @escaping (Workspace) -> Void) {
-        self.macPanelShown = macPanelShown
         self.store = store
         self.creator = creator
         self.accountEmail = accountEmail
@@ -303,11 +298,9 @@ public struct WorkspacesList: View {
             let reach = store.macReachability(mac)
             // A dial under way adds no words: the Mac's presence stays (Leo, 2026-11-23: "stop showing
             // that bullshit fucking connecting messages. they are way too long and unactionable").
-            // While the Mac's panel shows, it carries the last-seen time and what to do: the
-            // header keeps to a few words, so it never truncates (cmux#52200 walk, step 2).
             let line = reach == .connecting
                 ? RelativeStamp(now: now).presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
-                : showsRecovery(mac) ? reach.shortStatus : reach.statusText(now: now)
+                : reach.statusText(now: now)
             return "\(displayName(mac)) · " + line
         }
         // A refresh of rows already on screen says nothing: the rows update in place, in the
@@ -477,17 +470,12 @@ public struct WorkspacesList: View {
             }
             .onAppear {
                 isShown = true
-                macPanelShown?(showsMacPanel)
                 if let request = store.revealRequest, request.id != revealedRequest { reveal(request.workspaceID) }
                 restoreLastWorkspace(inbox)
                 // Back from a workspace: its row shows the selection fill, then it fades out.
                 if returnHighlight.appeared() != nil { endReturnHighlight() }
             }
-            .onDisappear {
-                isShown = false
-                macPanelShown?(false)
-            }
-            .onChange(of: showsMacPanel, initial: true) { _, shown in macPanelShown?(shown) }
+            .onDisappear { isShown = false }
     }
 
     /// Once per launch, scrolls to the remembered row as soon as cached or live rows include it. Backing out of a
@@ -590,8 +578,8 @@ public struct WorkspacesList: View {
             }
         }
         if let id = input.recoveryMacID, !input.searching { add("recovery", [("recovery.\(id)", .recovery(id))]) }
-        // Every Mac offline: one panel. Over rows it heads the list; with no row the page's empty
-        // state is that same panel (never both: cmux#52200 walk drew two, one over the other).
+        // Every Mac asleep: over rows it heads the list; with no row the page's empty state says
+        // it, never both (cmux#52200 walk drew two, one over the other).
         if inbox.allAsleep && !input.searching && !inbox.isEmpty { add("asleep", [("asleep", .asleep)]) }
         if !inbox.needsYou.isEmpty { add("needs", [("title.needs", .title("Needs You"))] + rows(inbox.needsYou)) }
         if !inbox.pinned.isEmpty { add("pinned", [("title.pinned", .title("Pinned"))] + rows(inbox.pinned)) }
@@ -664,7 +652,7 @@ public struct WorkspacesList: View {
         case let .title(title):
             AnyView(SectionTitle(title: title))
         case .asleep:
-            AnyView(OnMinute { now in allMacsPanel(now: now) })
+            AnyView(asleepHeader)
         case let .recovery(macID):
             AnyView(OnMinute { now in recoveryPanel(macID, now: now) })
         case let .group(header):
@@ -1020,31 +1008,24 @@ public struct WorkspacesList: View {
         .contentShape(.rect)
     }
 
-    /// Every listed Mac is offline (All Macs): one state for all of them, with the newest
-    /// last-seen time and one Retry that tries every Mac (cmux#52200 walk, step 2, All Macs).
-    private func allMacsPanel(now: Date) -> some View {
-        let offline = macs.filter { !$0.isOnline }
-        let attempts = offline.compactMap { store.macRecovery[$0.id] }
-        return MacRecoveryPanel(
-            macName: offline.count == 1 ? offline.first.map(displayName) ?? "Your Mac" : "your Macs",
-            reach: .offline(lastSeenAt: offline.compactMap(\.lastSeenAt).max()),
-            attempt: MacRecoveryAttempt.combined(attempts),
-            now: now,
-            retry: reconnect.map { reconnect in {
-                theme.haptics.impactLight()
-                for mac in offline { reconnect(mac.id) }
-            } },
-            signIn: nil,
-            title: offline.count == 1 ? nil : "Your Macs are offline"
-        )
+    private var asleepHeader: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "moon.zzz")
+                .font(.system(size: 28))
+                .foregroundStyle(theme.colors.label)
+                .accessibilityHidden(true)
+            Text("Your Macs are asleep")
+                .font(theme.type.emptyTitle)
+                .foregroundStyle(theme.colors.label)
+            Text("Wake a Mac or open cmux on it to open its workspaces.")
+                .font(theme.type.rowSubtitle)
+                .foregroundStyle(theme.colors.label2)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("workspaces.empty.asleep")
-    }
-
-    /// Whether the page shows a Mac's panel now (its recovery, or every Mac offline).
-    private var showsMacPanel: Bool {
-        guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
-        if let mac = scopedMac { return showsRecovery(mac) }
-        return inbox.allAsleep && store.tracksMacData
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -1061,8 +1042,6 @@ public struct WorkspacesList: View {
                 primary: { createTapStart(on: target.id) }
             )
             .accessibilityIdentifier("workspaces.empty.all")
-        } else if store.tracksMacData {
-            ScrollingPanel { OnMinute { now in allMacsPanel(now: now) } }
         } else {
             EmptyState(
                 symbol: "moon.zzz",

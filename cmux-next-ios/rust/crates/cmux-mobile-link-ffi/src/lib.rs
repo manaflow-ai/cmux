@@ -96,7 +96,7 @@ pub use mac_reachability::{
     MacLinkFailureKind, MacLinkState, MacReachabilityInput, MacReachabilityKind, MacRecoveryActionKind,
     MacRecoveryAttemptState, MacRecoveryObservation, MacRecoveryResult, MacRecoveryStep,
     mac_reachability_action, mac_reachability_late_quiet, mac_reachability_resolve, mac_reachability_span,
-    mac_recovery_advanced, mac_recovery_combined, mac_recovery_timed_out,
+    mac_recovery_advanced, mac_recovery_timed_out,
 };
 pub use mac_screen::{MacScreenAnswer, MacScreenDisplay, MacScreenIceServer, MacScreenObserver, MacScreenRd};
 pub use read_store::{PhoneReadKey, PhoneReadStore, PhoneReadStoreError};

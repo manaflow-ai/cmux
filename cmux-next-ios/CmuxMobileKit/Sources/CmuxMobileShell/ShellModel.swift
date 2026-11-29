@@ -75,8 +75,6 @@ final class ShellModel {
             updateShownMacs()
         }
     }
-    /// The Workspaces list shows a Mac's panel (its recovery, or every Mac offline).
-    var workspacesMacPanelShown = false
     var feedPath: [AgentChatDestination] = [] {
         didSet {
             holdRootTransition(.feed, wasEmpty: oldValue.isEmpty, isEmpty: feedPath.isEmpty)

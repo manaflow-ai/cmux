@@ -33,7 +33,7 @@ import Testing
         let linked = try mac(store)
         #expect(linked.isOnline)
         #expect(!linked.listedOnline)
-        // The Workspaces list: no "Your Macs are offline" panel and no offline fold.
+        // The Workspaces list: no "Your Macs are asleep" header and no offline fold.
         let inbox = WorkspaceInbox(scope: .all, macs: store.activeTeam?.macs ?? [], workspaces: store.workspaces)
         #expect(!inbox.allAsleep)
         #expect(inbox.folds.isEmpty)
