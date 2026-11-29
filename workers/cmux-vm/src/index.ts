@@ -33,6 +33,8 @@ import { upstreamMeshLayer } from "./upstream/live-mesh.ts";
 import { sqlMembershipCacheLayer, sqlWebhookDeliveryStoreLayer } from "./db/identity.ts";
 import { deletedVmIds, recordedVmIds, sweepableTunnelDevices } from "./db/orphans.ts";
 import { sweepOrphanTunnels, sweepOrphanVms } from "./upstream/orphan-sweep.ts";
+import { addressCensus, censusLogLines, parseDefaultNetworkAddresses } from "./upstream/address-census.ts";
+import { parseAddressReserve } from "./limits/address-reserve.ts";
 import { sweepIdleVms } from "./upstream/idle-sweep.ts";
 import { cronPlan } from "./cron-plan.ts";
 import type { DeferringHandler } from "./after-response.ts";
@@ -93,6 +95,10 @@ export interface Env {
   readonly PROVIDER_CREATE_CONCURRENCY?: string;
   /** The longest a create waits in that queue before a retryable 503, in ms (0..120000). Default 25000 (the platform's 270 s create budget less 245 s of create work). */
   readonly PROVIDER_CREATE_QUEUE_WAIT_MS?: string;
+  /** Usable addresses of a provider network every VM outside a listed private network shares (src/upstream/address-census.ts). Unset: none is assumed, and the address reserve has nothing to keep. */
+  readonly PROVIDER_DEFAULT_NETWORK_ADDRESSES?: string;
+  /** The share (0..0.9) of that default network kept for customers: ours and spares may not take it (src/limits/address-reserve.ts). Default 0.2; "0" turns it off. */
+  readonly CUSTOMER_ADDRESS_RESERVE?: string;
   /** Staging only: the database fault switch, off unless set (src/db/fault.ts). Every other environment ignores it. */
   readonly CMUX_VM_DB_FAULT?: string;
 }
@@ -150,7 +156,8 @@ const createAdmissionOf = (env: Env) => {
   const settings = parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS);
   if (settings === null) return {};
   const namespace = env.TENANT_LIMITS;
-  return { createAdmission: durableObjectCreateAdmission(() => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME)), settings) };
+  const reserve = { internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)), ratio: parseAddressReserve(env.CUSTOMER_ADDRESS_RESERVE) };
+  return { createAdmission: durableObjectCreateAdmission(() => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME)), settings, reserve) };
 };
 
 /** The provider snapshot and terminal clients (slice S3a). */
@@ -249,6 +256,26 @@ const runOrphanSweep = async (env: Env) => {
   }
 };
 
+/**
+ * One address census (src/upstream/address-census.ts) where the cron plan runs it: provider reads only, no database,
+ * so it runs even when the schema gate holds the sweeps. Logs `cmux_vm_address_census` every pass and
+ * `cmux_vm_address_alert` per network at 80% or more, and keeps the census in the provider create queue's object.
+ */
+const runAddressCensus = async (env: Env) => {
+  if (!cronPlan(env.ENVIRONMENT).census || !env.UPSTREAM_API_KEY) return;
+  const environment = parseEnvironment(env.ENVIRONMENT);
+  const config = { baseUrl: env.UPSTREAM_API_URL, apiKey: Redacted.make(env.UPSTREAM_API_KEY), environment };
+  const defaultNetworkAddresses = parseDefaultNetworkAddresses(env.PROVIDER_DEFAULT_NETWORK_ADDRESSES);
+  const census = await Effect.runPromise(addressCensus(config, {
+    nowMs: Date.now(), internalTenants: parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS), ...(defaultNetworkAddresses === undefined ? {} : { defaultNetworkAddresses }),
+  }));
+  for (const { level, line } of censusLogLines(census, environment)) console[level](line);
+  if (env.TENANT_LIMITS) {
+    const queue = env.TENANT_LIMITS.get(env.TENANT_LIMITS.idFromName(PROVIDER_CREATE_QUEUE_NAME));
+    await queue.recordAddressCensus(census);
+  }
+};
+
 const makeServed = (env: Env): Served => {
   try {
     if (!env.HYPERDRIVE || !env.TENANT_LIMITS || !env.PAUSED_REPLICAS || !env.UPSTREAM_API_KEY || !env.STACK_PROJECT_ID || !env.STACK_SECRET_SERVER_KEY) {
@@ -312,7 +339,7 @@ export default {
     const response = await served(env).handler(request, (work) => context.waitUntil(work));
     return new URL(request.url).pathname === "/healthz" ? withCommit(response, env) : response;
   },
-  /** Cron (wrangler.jsonc triggers): the agent reaper and the orphan sweep. */
+  /** Cron (wrangler.jsonc triggers): the agent reaper, the orphan sweep and the address census. */
   scheduled(_controller: ScheduledController, env: Env, context: ExecutionContext): void {
     context.waitUntil(
       served(env)
@@ -324,5 +351,6 @@ export default {
         .sweep()
         .catch(() => console.error(JSON.stringify({ event: "cmux_vm_orphan_sweep_failed" }))),
     );
+    context.waitUntil(runAddressCensus(env).catch(() => console.error(JSON.stringify({ event: "cmux_vm_address_census_failed" }))));
   },
 } satisfies ExportedHandler<Env>;
