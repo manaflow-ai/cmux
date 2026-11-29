@@ -24,6 +24,7 @@ import { chatUnderHoverCard, hostGlassCover } from "./chatUnderGlass";
 import { installUiPointer, type UiPointerControl } from "./uiPointer/picker";
 import { reportChatSnapshot } from "./chatSnapshot/live";
 import { PaneViewContext } from "./paneViewStore";
+import { startEarlyClient } from "./pane/earlyClient";
 
 // The chat's snapshot drew in the document's first frame (chatSnapshot/boot.ts): the host shows the
 // page now, before the handshake, instead of keeping its loading state until the rows are read.
@@ -96,6 +97,8 @@ export function mountAcpmux(initialChat?: InitialChat): void {
   // (paneViewStore.ts: its own header, tab row, notices and cards), so a bench can
   // measure what a hidden chat costs as a view in a shared document (bench/chat-pages-memory.bench.ts SHARED=1).
   const mounts = Math.max(1, Math.min(64, Number(new URLSearchParams(location.search).get("mounts")) || 1));
+  // One pane, one chat: its client starts now, before the pane's first render (pane/earlyClient.ts).
+  if (mounts === 1) startEarlyClient();
   for (let index = 0; index < mounts; index += 1) {
     let container = root;
     if (mounts > 1) {
