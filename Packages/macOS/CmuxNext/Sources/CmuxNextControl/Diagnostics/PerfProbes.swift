@@ -14,7 +14,7 @@ import Foundation
 ///
 /// Cost while off: no display link and no run-loop observer exist (the frame probe makes them at
 /// its `start` only), the tab and workspace switch timers keep their one `isRecording` check per
-/// switch, the input-latency recorder one Bool read per key event (`PerfInputLatencyProbe`; its display link and
+/// switch, the input-latency recorder nothing (`PerfInputLatencyProbe`: its key monitor, display link and
 /// run-loop observer exist only between its `start` and `stop`), the scroll driver nothing (a measurement driver:
 /// `perf.drive.scroll` makes in-process scroll events only while a run asked for one is on), and the layout counters are one integer add per layout change (as
 /// `LayoutRootView.layoutPasses` always was). The gate is one relaxed atomic load per `perf.*`
@@ -54,6 +54,15 @@ public final class PerfProbes {
         self.layoutCounters = layoutCounters
         recorders = ["perf.frames": frames, "perf.tab_switch": tabSwitch, "perf.workspace_switch": workspaceSwitch,
                      "perf.input_latency": inputLatency, "perf.drive.scroll": driveScroll]
+    }
+
+    /// A probe whose params and reply are Foundation values (`NSNumber`, `String`, arrays, dictionaries), as the
+    /// probes in packages without `JSONValue` (CmuxNextDesign's) take and give.
+    public static func foundation(_ probe: @escaping @MainActor ([String: Any]) -> [String: Any]) -> Probe {
+        { params in
+            let plain = (JSONValue.object(params).foundationObject as? [String: Any]) ?? [:]
+            return JSONValue(foundation: probe(plain)) ?? .null
+        }
     }
 
     /// A probe this host does not build: answers `null`.

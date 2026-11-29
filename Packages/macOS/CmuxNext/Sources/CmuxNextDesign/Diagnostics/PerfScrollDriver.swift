@@ -30,10 +30,11 @@ public final class PerfScrollDriver {
 
     /// `action`: "start" with `px_per_s`, `seconds` and optionally `x`, `y` (points from the content view's top
     /// left; default its center); "stop"; anything else reads.
-    public func handle(action: String?, pxPerSecond: Double?, seconds: Double?, x: Double?, y: Double?) -> [String: Any] {
-        switch action ?? "read" {
+    public func handle(_ params: [String: Any]) -> [String: Any] {
+        func number(_ key: String) -> Double? { (params[key] as? NSNumber)?.doubleValue }
+        switch params["action"] as? String ?? "read" {
         case "start":
-            start(pxPerSecond: pxPerSecond ?? 2_000, seconds: seconds ?? 5, x: x, y: y)
+            start(pxPerSecond: number("px_per_s") ?? 2_000, seconds: number("seconds") ?? 5, x: number("x"), y: number("y"))
         case "stop":
             finish()
         default:

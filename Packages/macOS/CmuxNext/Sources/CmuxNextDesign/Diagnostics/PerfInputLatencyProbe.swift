@@ -16,8 +16,10 @@ import CmuxNextWakeups
 /// What it does not see: a surface that draws in another process after the main thread hands the key on (the chat
 /// page in Chromium, a Ghostty terminal's IOSurface) can show the glyph frames after `frame`. For the chat composer the
 /// page's own key-to-paint (perf.ts, keydown `event.timeStamp`, the same OS event time, to after the frame that drew
-/// it) is in `agent.chat.perf`'s `typing`; read both. Recording nothing is the default: the app's input monitor
-/// calls ``noteKey(eventTime:)`` for every key, and while no run is on that is one Bool read.
+/// it) is in `agent.chat.perf`'s `typing`; read both.
+///
+/// Off (the default, and after `stop`, the run's hour, or the `perf.probes` gate closing) it has no key monitor, no
+/// display link and no run-loop observer: `start` makes all three and `stop` removes them, so off costs nothing.
 @MainActor
 public final class PerfInputLatencyProbe {
     static let maximumRun: Duration = .seconds(3_600)
@@ -27,6 +29,7 @@ public final class PerfInputLatencyProbe {
     }
     private let expiry = DemandTimer(owner: "perf.input_latency.expiry")
     private var observer: CFRunLoopObserver?
+    private var keyMonitor: Any?
     private(set) var log = InputLatencyLog()
     /// Whether a run is on; the only thing a key reads while off.
     public private(set) var isRecording = false
@@ -34,8 +37,8 @@ public final class PerfInputLatencyProbe {
     public init() {}
 
     /// `action`: "start" (clears and records), "stop" (answers, then stops), "reset", anything else reads.
-    public func handle(action: String?) -> [String: Any] {
-        switch action ?? "read" {
+    public func handle(_ params: [String: Any]) -> [String: Any] {
+        switch params["action"] as? String ?? "read" {
         case "start":
             log = InputLatencyLog()
             start()
@@ -51,11 +54,10 @@ public final class PerfInputLatencyProbe {
         return report()
     }
 
-    /// From the app's local key monitor, before the key is dispatched.
-    public func noteKey(eventTime: TimeInterval) {
+    /// A key from the run's local monitor, before the app dispatches it.
+    func noteKey(eventTime: TimeInterval) {
         guard isRecording else { return }
         log.key(eventTime: eventTime)
-        client.activate()
     }
 
     private func start() {
@@ -68,6 +70,13 @@ public final class PerfInputLatencyProbe {
             CFRunLoopAddObserver(CFRunLoopGetMain(), made, .commonModes)
             observer = made
         }
+        if keyMonitor == nil {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let time = event.timestamp
+                MainActor.assumeIsolated { self?.noteKey(eventTime: time) } // main-proof: a local event monitor runs on the main thread
+                return event
+            }
+        }
         client.activate()
         expiry.schedule(after: Self.maximumRun) { @MainActor [weak self] in self?.stop() }
     }
@@ -78,6 +87,8 @@ public final class PerfInputLatencyProbe {
         expiry.cancel()
         if let observer { CFRunLoopObserverInvalidate(observer) }
         observer = nil
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
     }
 
     private func report() -> [String: Any] {
