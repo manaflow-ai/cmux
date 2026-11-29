@@ -6473,7 +6473,8 @@ class SideLinuxRequestTests(unittest.TestCase):
         self.assertEqual(cron.SIDE_ASKS_MAX, 3)
         self.assertEqual(len(asked), cron.SIDE_ASKS_MAX, "one new ask per tick, up to SIDE_ASKS_MAX waiting")
         self.assertEqual(len(set(asked)), len(asked), "each of another part")
-        self.assertEqual(asked, ["web-ui-flat", "web-ui-ladder", "web-ui-flat-grown"], "oldest first, shortest on a tie")
+        # Shortest on a tie: web-ui-ladder's 55 minutes, web-ui-flat-grown's 65, web-ui-flat's 90 (cmux#67792).
+        self.assertEqual(asked, ["web-ui-ladder", "web-ui-flat-grown", "web-ui-flat"], "oldest first, shortest on a tie")
         later = t + datetime.timedelta(minutes=30)
         self.assertEqual(cron.side_linux_pick(state, self.TIP, later, True, True), "", "three wait: no fourth")
         state["side_asks"]["web-ui-ladder"]["answered_at"] = cron.iso(later)
