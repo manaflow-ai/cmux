@@ -37,6 +37,7 @@ import json
 import os
 import plistlib
 import pty
+import re
 import select
 import shutil
 import signal
@@ -425,11 +426,85 @@ def run_cmux(opts, url: str, work: str) -> dict:
         before = rpc.updates
         out["stream"] = Sampler(members, cmux_kind).window(opts.window)
         out["stream"]["session_updates_per_s"] = round((rpc.updates - before) / out["stream"]["window_s"], 1)
+        if opts.profile > 0:
+            out["profile"] = profile(members, cmux_kind, opts.profile, os.path.join(opts.out, "profile"))
         out["turns_ended"], out["errors"] = len(turns), errors[:10]
     finally:
         stop.set()
         end_tree(members(), app)
     return out
+
+
+PROFILE_KINDS = ("renderer", "main", "acpmux", "cmux-tui", "gpu")
+
+
+def busiest(members, kind, seconds: float = 3.0) -> dict[str, int]:
+    """The pid with the most CPU over a short look, per kind in PROFILE_KINDS."""
+    import procs
+    first = {pid: (procs.counters(pid) or (0, 0))[1] for pid in members()}
+    time.sleep(seconds)  # bench: a short CPU look before sampling
+    best: dict[str, tuple[int, int]] = {}
+    for pid, cmd in members().items():
+        k = kind(cmd)
+        got = procs.counters(pid)
+        if k not in PROFILE_KINDS or got is None or pid not in first:
+            continue
+        used = got[1] - first[pid]
+        if k not in best or used > best[k][1]:
+            best[k] = (pid, used)
+    return {k: pid for k, (pid, _used) in best.items()}
+
+
+def top_of_stack(text: str, limit: int = 25) -> list[dict]:
+    """`sample`'s "Sort by top of stack" rows, idle waits dropped: the frames that burn CPU."""
+    rows, on = [], False
+    idle = ("__psynch_cvwait", "mach_msg2_trap", "kevent", "__semwait_signal", "__workq_kernreturn",
+            "__select", "semaphore_wait_trap", "__psynch_mutexwait", "__ulock_wait", "poll", "__sigsuspend")
+    for line in text.splitlines():
+        if line.startswith("Sort by top of stack"):
+            on = True
+            continue
+        if not on:
+            continue
+        if not line.strip():
+            if rows:
+                break
+            continue
+        match = re.match(r"\s+(.*?)\s+(\d+)$", line)
+        if not match:
+            continue
+        frame, count = match.group(1), int(match.group(2))
+        if any(frame.startswith(w) for w in idle):
+            continue
+        rows.append({"frame": frame[:160], "samples": count})
+    rows.sort(key=lambda r: -r["samples"])
+    return rows[:limit]
+
+
+def profile(members, kind, seconds: float, folder: str) -> dict:
+    """Under the streaming load, `sample` the busiest process of each kind at once for `seconds`; keep each
+    full sample under `folder` and its top CPU frames in the report."""
+    os.makedirs(folder, exist_ok=True)
+    targets = busiest(members, kind)
+    runs = {}
+    for k, pid in targets.items():
+        path = os.path.join(folder, f"{k}-{pid}.txt")
+        runs[k] = (pid, path, subprocess.Popen(["sample", str(pid), str(int(seconds)), "1", "-mayDie", "-file", path],
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    result = {}
+    for k, (pid, path, proc) in runs.items():
+        try:
+            proc.wait(seconds + 120)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        try:
+            with open(path, errors="replace") as handle:
+                text = handle.read()
+        except OSError:
+            result[k] = {"pid": pid, "failed": "no sample output"}
+            continue
+        result[k] = {"pid": pid, "file": os.path.relpath(path, os.path.dirname(folder)), "top": top_of_stack(text)}
+    return result
 
 
 def end_tree(found: dict[int, str], root: subprocess.Popen | None):
@@ -584,6 +659,10 @@ def markdown(report: dict) -> str:
         if row:
             kinds = ", ".join(f"{k} {v['cpu_pct']}%" for k, v in row["by_kind"].items())
             lines.append(f"- {arm['arm']}: {kinds}")
+    for arm in report["arms"]:
+        for k, got in (arm.get("profile") or {}).items():
+            lines += ["", f"Top CPU frames, {arm['arm']} {k} (pid {got.get('pid')}):", ""]
+            lines += [f"- {r['samples']} {r['frame']}" for r in got.get("top", [])[:12]] or [f"- {got.get('failed')}"]
     return "\n".join(lines) + "\n"
 
 
@@ -599,6 +678,9 @@ def main():
     ap.add_argument("--idle", type=float, default=30.0)
     ap.add_argument("--warm", type=float, default=30.0)
     ap.add_argument("--window", type=float, default=90.0)
+    ap.add_argument("--profile", type=float, default=0.0,
+                    help="after the cmux stream window, `sample` its busiest renderer, main, acpmux, cmux-tui and gpu "
+                         "process this many seconds while the chats still stream (0: off)")
     opts = ap.parse_args()
     opts.claude = os.path.realpath(opts.claude)
     os.makedirs(opts.out, exist_ok=True)
