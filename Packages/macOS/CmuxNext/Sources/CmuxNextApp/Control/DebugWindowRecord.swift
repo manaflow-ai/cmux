@@ -2,6 +2,7 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextScreenshots
 import CmuxNextSettings
 import CmuxNextWakeups
 import ImageIO
@@ -44,7 +45,7 @@ final class DebugWindowRecord {
     /// recording at once. Each frame also carries its time since the process
     /// started (`processMs`), the launch marks' clock. Looks for 30 s.
     /// Runs from the app delegate as soon as the services exist, before the first window is made.
-    func watchLaunch() {
+    func watchLaunch(services: AppServices) {
         guard let request = Self.launchRequest, launchWatch == nil else { return }
         let watch = FrameClient(owner: "debug.record_launch", isAnimation: false, on: .app) { [weak self] _ in
             guard let self else { return false }
@@ -53,7 +54,8 @@ final class DebugWindowRecord {
                 let dir = URL(fileURLWithPath: request.dir).appendingPathComponent("window-\(launchSeen.count)")
                 guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else { continue }
                 let id = ObjectIdentifier(window)
-                let recorder = Recorder(window: window, dir: dir, seconds: request.seconds, sinceLaunch: true) { [weak self] in
+                let recorder = Recorder(window: window, dir: dir, seconds: request.seconds, sinceLaunch: true,
+                                        pages: PagePictures { [weak services] window in services.map { AppWindowImage.pageSources(in: window, services: $0) } ?? [] }) { [weak self] in
                     self?.launchRecorders.removeAll { ObjectIdentifier($0.window) == id }
                 }
                 launchRecorders.append(recorder)
@@ -119,6 +121,10 @@ final class DebugWindowRecord {
         /// shift score and alpha changes.
         private var movedRects: [[MovedRect]] = []
         private var alphas: [Double] = []
+        /// Launch recordings: Chromium's images of the window's pages painted over each frame (``PagePictures``), and per
+        /// frame how many pages showed and were painted (fewer painted: launch_shift.py's blind frames).
+        private let pages: PagePictures?
+        private var pagesShown: [Int] = [], pagesPainted: [Int] = []
         private var viewLayouts: [Int] = []
         private var windowLayouts: [Int] = []
         private var geometry: WindowViewGeometry?
@@ -133,12 +139,8 @@ final class DebugWindowRecord {
         /// Per-frame brightness, touched only on `encoder`.
         private let brightness: WindowFrameBrightness
 
-        init(window: NSWindow, dir: URL, seconds: Double, sinceLaunch: Bool = false, done: @escaping () -> Void) {
-            self.window = window
-            self.dir = dir
-            self.seconds = seconds
-            self.sinceLaunch = sinceLaunch
-            self.done = done
+        init(window: NSWindow, dir: URL, seconds: Double, sinceLaunch: Bool = false, pages: PagePictures? = nil, done: @escaping () -> Void) {
+            (self.window, self.dir, self.seconds, self.sinceLaunch, self.pages, self.done) = (window, dir, seconds, sinceLaunch, pages, done)
             // A launch recording also keeps each frame's 16x16 luminance grid: what changed where after the first frame.
             brightness = WindowFrameBrightness(grid: sinceLaunch)
         }
@@ -183,15 +185,16 @@ final class DebugWindowRecord {
             }
             let url = dir.appendingPathComponent(String(format: "frame-%05d.jpg", index))
             let brightness = brightness
+            let painting = pages?.frame(of: window, now: now), size = window.frame.size
+            if let painting { pagesShown.append(painting.shown); pagesPainted.append(painting.painted) }
             encoder.async {
-                // Off the main thread, beside the encode: this is a frame of a
-                // recording other scenarios read for motion proof, so the
-                // display-link tick must not grow by a resample per frame. The
-                // queue is serial, so the two arrays stay in frame order and
-                // `finish`, queued last, sees all of them.
-                brightness.measure(image)
+                let frame = painting.flatMap { WindowImageLayer.composite(base: image, windowSize: size, layers: $0.layers) } ?? image
+                // Off the main thread, beside the encode (the page paint and the brightness resample): this is a frame of a recording
+                // other scenarios read for motion proof, so the display-link tick must not grow by a resample per frame. The queue
+                // is serial, so the arrays stay in frame order and `finish`, queued last, sees all of them.
+                brightness.measure(frame)
                 guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return }
-                CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+                CGImageDestinationAddImage(dest, frame, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
                 CGImageDestinationFinalize(dest)
             }
             return true
@@ -237,7 +240,7 @@ final class DebugWindowRecord {
             let brightness = brightness
             let launch: [String: any Sendable] = sinceLaunch ? ["window": windowFrames, "moved": moved, "movedViews": movedViews,
                                                                 "viewLayouts": viewLayouts, "windowLayouts": windowLayouts,
-                                                                "alpha": alphas, "endedBy": endedBy,
+                                                                "alpha": alphas, "endedBy": endedBy, "pagesShown": pagesShown, "pagesPainted": pagesPainted,
                                                                 // The launch marks so far: launch_shift.py's tti.
                                                                 "launchMarks": DebugTimings.launchMarkTimes()] : [:]
             let movedRects = sinceLaunch ? self.movedRects : []

@@ -167,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Where each agent chat rests, beside the snapshot, so a relaunch reopens it there (cx-6bgzj).
         AgentPaneScrollAnchors.shared = AgentPaneScrollAnchors(directory: environment.sidebarSnapshotFile?.url.deletingLastPathComponent(), files: services.agentPaneStateFiles)
         #if DEBUG || CMUX_BENCH_HOOKS
-        services.windowRecord.watchLaunch() // `--record-launch`: before the first window is made
+        services.windowRecord.watchLaunch(services: services) // `--record-launch`: before the first window is made
         #endif
         // A launch harness's `layout.*` marks (LaunchLayoutSettle): before the first window is made.
         LaunchLayoutSettle.start(when: LaunchMarkSink.shared.isActive, isShell: { $0 is ShellWindow }, now: { DebugTimings.millisecondsSinceProcessStart() },

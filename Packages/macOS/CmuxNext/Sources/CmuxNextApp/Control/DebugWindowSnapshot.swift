@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextBrowser
 import CmuxNextControl
 import CmuxNextDesign
 import CmuxNextPages
@@ -80,23 +79,6 @@ enum DebugWindowSnapshot {
                         "backdrop_number": backdrop.map { JSONValue($0.windowNumber) } ?? .null])
     }
     #endif
-
-    /// The Chromium pages shown in `window`'s panes, with the page area in
-    /// window coordinates (beside a docked DevTools, which has its own layer).
-    @MainActor
-    static func chromiumPages(in window: NSWindow, services: AppServices) -> [(CEFTab, NSRect)] {
-        guard let controller = services.windows.controllers.first(where: { $0.window === window }) else { return [] }
-        var result: [(CEFTab, NSRect)] = []
-        for pane in controller.content?.panes.values.map({ $0 }) ?? [] {
-            guard case .browser(let entry)? = pane.currentContent, let page = entry.tab as? CEFTab,
-                  page.contentView.window === window, !page.contentView.isHiddenOrHasHiddenAncestor else { continue }
-            let rect = page.devToolsDiagnosticFrames.map { window.convertFromScreen($0.page) }
-                ?? page.contentView.convert(page.contentView.bounds, to: nil)
-            guard rect.width > 0, rect.height > 0 else { continue }
-            result.append((page, rect))
-        }
-        return result
-    }
 
     /// The window `params` names.
     static func window(_ params: [String: JSONValue], services: AppServices) -> NSWindow? {
