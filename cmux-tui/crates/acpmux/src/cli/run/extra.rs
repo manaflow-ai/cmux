@@ -1789,7 +1789,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 }
                 PeerCmd::Echo { name, count } => {
                     let v = client
-                        .request("_acpmux/machine_echo", json!({"machine": name, "count": count}))
+                        .request(method::MUX_MACHINE_ECHO, json!({"machine": name, "count": count}))
                         .await?;
                     if json_out {
                         print_json(&v);
