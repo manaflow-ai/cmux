@@ -474,6 +474,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
 /// windows (`WindowOverlayLayer`).
 final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWindowOcclusionProviding, TitlebarAccessoryHosting, WindowChromeHosting,
     CursorRectHoldHosting, TrafficLightsResting, ContentAreaMotionHosting, WindowZoomFinishing, WindowControlsAvoidanceHosting {
+    private static var launchLayoutMarked = false // MainActor: set by the first layoutIfNeeded (startup-tti present split)
     /// The traffic lights' last windowed place (``WindowedTrafficLights``).
     private var windowedLights = WindowedTrafficLights()
     /// Between `willExitFullScreen` and its end (WindowController+FullScreen).
@@ -577,9 +578,10 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         #endif
         let layouts = LayoutPassGuard.shared.viewLayoutCalls // AppKit runs this pass before every display (each key): one that laid out no view moved no traffic light
         overlayLayer.windowWillLayout()
-        DebugTimings.markLaunch("window.present.layout_start") // startup-tti: the window's first layout pass (first only)
+        let marksLayout = !Self.launchLayoutMarked // startup-tti: the window's first layout pass only; a per-display pass skips the mark lock
+        if marksLayout { Self.launchLayoutMarked = true; DebugTimings.markLaunch("window.present.layout_start") }
         super.layoutIfNeeded()
-        DebugTimings.markLaunch("window.present.layout_done")
+        if marksLayout { DebugTimings.markLaunch("window.present.layout_done") }
         // The outermost pass only, and before the overlay layer's own after-pass work, so an occluder change it causes joins that work.
         if overlayLayer.layoutDepth == 1 {
             (contentView as? WindowRootView)?.windowDidLayout(placesTrafficLights: !LayoutPassGuard.shared.isInstalled || LayoutPassGuard.shared.viewLayoutCalls != layouts)
