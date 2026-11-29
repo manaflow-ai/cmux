@@ -691,15 +691,25 @@ fn the_team_comes_from_the_flag_else_the_environment_and_is_checked() {
 }
 
 #[test]
-fn the_connect_log_is_only_appended_and_stops_at_its_cap() {
+fn the_connect_log_is_appended_and_a_full_one_moves_aside_for_the_next_line() {
+    use super::route_log::{MAX_BYTES, append, previous};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("carrier").join("connect.log");
-    super::route_log::append(&path, "a\n");
-    super::route_log::append(&path, "b\n");
+    append(&path, "a\n");
+    append(&path, "b\n");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\nb\n");
-    std::fs::write(&path, vec![b'x'; super::route_log::MAX_BYTES as usize - 1]).unwrap();
-    super::route_log::append(&path, "c\n");
-    assert_eq!(std::fs::metadata(&path).unwrap().len(), super::route_log::MAX_BYTES - 1);
+    std::fs::write(&path, vec![b'x'; MAX_BYTES as usize - 1]).unwrap();
+    append(&path, "c\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "c\n", "a full log still takes lines");
+    assert_eq!(std::fs::metadata(previous(&path)).unwrap().len(), MAX_BYTES - 1);
+    std::fs::write(&path, vec![b'y'; MAX_BYTES as usize]).unwrap();
+    append(&path, "d\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "d\n");
+    assert_eq!(
+        std::fs::read(previous(&path)).unwrap()[0],
+        b'y',
+        "only the newest full log is kept"
+    );
 }
 
 #[test]
