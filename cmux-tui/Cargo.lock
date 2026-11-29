@@ -3990,6 +3990,7 @@ dependencies = [
  "cmux-layout-reducer",
  "cmux-lifeline",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-migrate",
  "cmux-no-checkout",
  "cmux-palette-ranker",
