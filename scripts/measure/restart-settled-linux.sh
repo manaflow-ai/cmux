@@ -94,8 +94,8 @@ if [[ "$only" != terminal ]]; then
         grep -v BABEL "$out/chat-$link.log" | tail -n 20
       }
     grep -E "^RESTART_SETTLED_JSON |^restart split" "$out/chat-$link.log" || true
-    # A round measured while other processes held a core, or while a fixed spin ran half again as long as the run's
-    # quietest (bench/hostBusy.ts), is the machine's time, not the change's: say so beside the row.
+    # A round measured while other processes kept a quarter of the cores or more busy (bench/hostBusy.ts) is the
+    # machine's time, not the change's: say so beside the row.
     python3 - "$out/chat-$link.log" "$link" <<'LOADED' || true
 import json, sys
 for line in open(sys.argv[1], errors="replace"):

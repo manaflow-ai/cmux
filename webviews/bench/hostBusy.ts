@@ -70,15 +70,13 @@ export async function readHostLoad(windowMs = 250): Promise<HostLoad> {
   return { busyCores: between?.busyCores ?? null, stealPct: between?.stealPct ?? null, spinMs: spinMs() };
 }
 
-/// The quietest spin of a run's readings is what this machine does undisturbed; a round is loaded when other
-/// processes held a core or more before it, or its spin ran half again as long as that.
-export const LOADED_BUSY_CORES = 1;
-export const LOADED_SPIN_RATIO = 1.5;
+/// A round is loaded when other processes kept a quarter of the machine's cores or more busy just before it. Measured
+/// on a 32-core fleet VM beside Swift builds (job 34275743f687ab219ceacbd4, same code every arm): first content read
+/// 120 to 137 ms with 1 to 6 cores busy, 147 at 11, 199 at 16 and 226 to 332 at 24 to 32. The spin is printed but
+/// is no part of the rule: it read 19.6 to 25.3 ms across all of those, one thread still finding a core.
+export const LOADED_BUSY_SHARE = 0.25;
 
-/// How many of READINGS were loaded (pure).
-export function loadedRounds(readings: readonly HostLoad[]): number {
-  if (!readings.length) return 0;
-  const quiet = Math.min(...readings.map((one) => one.spinMs));
-  return readings.filter((one) => (one.busyCores ?? 0) >= LOADED_BUSY_CORES || one.spinMs > quiet * LOADED_SPIN_RATIO)
-    .length;
+/// How many of READINGS were loaded on a machine of CORES cores (pure). A reading with no busy count (not Linux) is not.
+export function loadedRounds(readings: readonly HostLoad[], cores: number): number {
+  return readings.filter((one) => one.busyCores !== null && one.busyCores >= cores * LOADED_BUSY_SHARE).length;
 }
