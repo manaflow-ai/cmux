@@ -21,10 +21,10 @@ struct WindowResizeAvoidersOnceTests {
     /// `NSSplitView`) does: when its top moves, the page moves with it before its layout.
     final class Workspace: NSView {
         let page: NSView
-        let flipped: Bool
+        let keepsPageTop: Bool // not `flipped`: NSView's isFlipped is the Objective-C property `flipped`
         init(page: NSView, flipped: Bool = false) {
             self.page = page
-            self.flipped = flipped
+            self.keepsPageTop = flipped
             super.init(frame: .zero)
             page.autoresizingMask = []
             addSubview(page)
@@ -33,7 +33,7 @@ struct WindowResizeAvoidersOnceTests {
         @available(*, unavailable)
         required init?(coder: NSCoder) { nil }
 
-        override var isFlipped: Bool { flipped }
+        override var isFlipped: Bool { keepsPageTop }
 
         override func layout() {
             super.layout()
